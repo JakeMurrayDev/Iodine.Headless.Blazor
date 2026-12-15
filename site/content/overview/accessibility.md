@@ -74,11 +74,10 @@ Roles, names, states, keyboard behavior and focus follow Base UI v1.9.0's implem
 |---|---|
 | The attributes that each part renders | Automated component tests |
 | Keyboard, focus, dismissal and positioning | Automated browser tests, under both the Server and the WebAssembly render mode |
-| The rules of [axe-core](https://github.com/dequelabs/axe-core) for WCAG 2.2 level A and AA, and its best practices | Automated browser tests, on every component, in 41 states, under the Server render mode |
-| The names, descriptions and states that the browser gives to assistive technology | Automated browser tests |
+| The rules of [axe-core](https://github.com/dequelabs/axe-core) for WCAG 2.2 level A and AA, and its best practices | Automated browser tests, on every component, in 41 states, in Chromium, under the Server render mode |
+| The names, descriptions and states that the browser gives to assistive technology | Automated browser tests in Chromium |
 | Screen readers | Not tested yet, with any of them |
 
-<!-- TODO (browsers): replace the next sentence with what the automated tests cover. A WebKit run is not a Safari or iPhone test. -->
-The automated browser tests run in Chromium.
+All automated browser tests run in Chromium. The ones whose result depends on the browser, keyboard and focus among them, also run in [Firefox and in a build of WebKit](/overview/support-policy#browsers), which is not Safari.
 
 Automated checks find only some accessibility problems, so this is not a claim of WCAG conformance. If something doesn't work with your assistive technology, [report it](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues).

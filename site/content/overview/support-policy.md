@@ -39,8 +39,16 @@ Differences between the hosting models that are listed under [Known limitations]
 
 The current versions of Chrome, Edge, Firefox and Safari are supported, on desktop and mobile, [as for Blazor itself](https://learn.microsoft.com/aspnet/core/blazor/supported-platforms). A bug in one of them is a bug in the library; report it with the browser's version.
 
-<!-- TODO (browsers): replace the next sentence with what the automated tests cover. A WebKit run is not a Safari or iPhone test. -->
-The automated browser tests run in Chromium, under both Server and WebAssembly.
+This is what the project tests, under both Server and WebAssembly:
+
+| Browser | Tested |
+|---|---|
+| Chromium, the engine of Chrome and Edge | All automated browser tests |
+| Firefox | The automated tests whose result depends on the browser: focus, keyboard, text input, pointers, positioning, scrolling and forms |
+| Safari | Not tested. The same tests as for Firefox run in the WebKit build that comes with Playwright. WebKit is Safari's engine, but this is not Safari itself, and not an iPhone or iPad |
+| Phones and tablets | Not tested on devices. A few automated tests imitate a touch screen |
+
+[Known limitations](/overview/known-limitations#browsers) lists what differs between the browsers.
 
 The CSS and JavaScript features the library uses need at least the versions below. They are Base UI v1.9.0's: it uses what was [widely available](https://web.dev/baseline) when Base UI 1.0 was released. These older versions are not tested.
 
