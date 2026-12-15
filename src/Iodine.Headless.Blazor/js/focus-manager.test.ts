@@ -1647,6 +1647,28 @@ describe('FloatingFocusManager', () => {
       expect(document.activeElement).toBe(target);
     });
 
+    it('port: a popup closed before the manager attached and hidden after it waits for the target C# sends', async () => {
+      const trigger = element('button', 'trigger', { id: 'trigger' });
+      const target = element('input', 'target', { id: 'target' });
+      const popup = element('div');
+      const close = element('button', 'close');
+      popup.append(close);
+      document.body.append(trigger, target, popup);
+      close.focus();
+      const manager = attachManager(popup, { domReferenceId: 'trigger' });
+      await settle();
+
+      close.blur();
+      popup.setAttribute('hidden', '');
+      await settle();
+      expect(document.activeElement).toBe(document.body);
+
+      manager.update({ returnFocusId: 'target', explicitReturnFocus: true });
+      manager.handle.dispose();
+      await settle();
+      expect(document.activeElement).toBe(target);
+    });
+
     it('does not return focus while open when the reference changes', async () => {
       const first = element('button', 'first', { id: 'first' });
       const second = element('button', 'second', { id: 'second' });

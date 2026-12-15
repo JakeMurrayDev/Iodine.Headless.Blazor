@@ -1147,9 +1147,11 @@ export function attach(
     options.treatPopupAsFloatingElement ? popup : isHTMLElement(popup.parentElement) ? popup.parentElement : popup;
   // Base UI stops the manager in the commit that hides the popup: `disabled={!mounted}` there, `hidden: !mounted` on the
   // popup or its positioner. `options.disabled` says the same a round trip later on Server, where other popups that end
-  // meanwhile find the focus on the body and return it too. Only a batch seen here counts: a popup that closed before the
-  // attach arrived is armed as before and released by C#, whose next update may still name the return target.
+  // meanwhile find the focus on the body and return it too. It counts only once the popup was seen open here, as C#'s
+  // options for a close then arrive before its batch. A popup that closed before the attach arrived is released by C#,
+  // whose next update may still name the return target.
   let hidden = false;
+  let seenOpen = open;
   // The session's anchor (its active trigger), else the id C# sends.
   const domReferenceElement = (): HTMLElement | null => {
     const anchor = session?.domReferenceElement ?? null;
@@ -2143,12 +2145,13 @@ export function attach(
     }
     open = matches;
     if (open) {
+      seenOpen = true;
       closeRequested = false;
     }
     sync();
   });
   const hiding = new (ownerWindow(popup).MutationObserver)(() => {
-    hidden = popup.hasAttribute('hidden') || floatingElement()?.hasAttribute('hidden') === true;
+    hidden = seenOpen && (popup.hasAttribute('hidden') || floatingElement()?.hasAttribute('hidden') === true);
     sync();
   });
   for (const element of [popup, floatingElement()]) {
