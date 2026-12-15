@@ -1147,8 +1147,9 @@ export function attach(
     options.treatPopupAsFloatingElement ? popup : isHTMLElement(popup.parentElement) ? popup.parentElement : popup;
   // Base UI stops the manager in the commit that hides the popup: `disabled={!mounted}` there, `hidden: !mounted` on the
   // popup or its positioner. `options.disabled` says the same a round trip later on Server, where other popups that end
-  // meanwhile find the focus on the body and return it too.
-  const isHidden = (): boolean => popup.hasAttribute('hidden') || floatingElement()?.hasAttribute('hidden') === true;
+  // meanwhile find the focus on the body and return it too. Only a batch seen here counts: a popup that closed before the
+  // attach arrived is armed as before and released by C#, whose next update may still name the return target.
+  let hidden = false;
   // The session's anchor (its active trigger), else the id C# sends.
   const domReferenceElement = (): HTMLElement | null => {
     const anchor = session?.domReferenceElement ?? null;
@@ -1984,7 +1985,7 @@ export function attach(
     if (!open) {
       closedOpenFocus = session?.dataRef.current[LIST_OPEN_FOCUS_KEY];
     }
-    const disabled = disposed || removed || isHidden() || options.disabled === true;
+    const disabled = disposed || removed || hidden || options.disabled === true;
     const modal = options.modal !== false;
     const closeOnFocusOut = options.closeOnFocusOut !== false;
     // FLT-DOM-15, FOC-11, KEY-04, ARIA-01/03 (FloatingFocusManager.tsx:295): a typeable combobox anchor with initialFocus off.
@@ -2146,7 +2147,10 @@ export function attach(
     }
     sync();
   });
-  const hiding = new (ownerWindow(popup).MutationObserver)(() => sync());
+  const hiding = new (ownerWindow(popup).MutationObserver)(() => {
+    hidden = popup.hasAttribute('hidden') || floatingElement()?.hasAttribute('hidden') === true;
+    sync();
+  });
   for (const element of [popup, floatingElement()]) {
     if (element) {
       hiding.observe(element, { attributes: true, attributeFilter: ['hidden'] });
