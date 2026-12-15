@@ -32,6 +32,18 @@
             <ComboboxPortal><ComboboxPositioner><ComboboxPopup><ComboboxList TValue="Person"><ItemContent Context="item"><ComboboxItem TValue="Person" Value="item.Value" data-testid="item" title="@Family">@item.Value.Show()</ComboboxItem></ItemContent></ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal>
         </ComboboxRoot>
         break;
+    case "Combobox structs":
+        <ComboboxRoot TValue="Option" Items="options" ItemToStringLabel="@(static option => option.Person.Name)" DefaultOpen="true">
+            <ComboboxInput aria-label="list" />
+            <ComboboxPortal><ComboboxPositioner><ComboboxPopup><ComboboxList TValue="Option"><ItemContent Context="item"><ComboboxItem TValue="Option" Value="item.Value" data-testid="item">@item.Value.Person.Name</ComboboxItem></ItemContent></ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal>
+        </ComboboxRoot>
+        break;
+    case "ComboboxValue struct":
+        <ComboboxRoot TValue="Option" Value="options[0]" ItemToStringLabel="@(static option => option.Person.Name)"><ComboboxTrigger><span data-testid="item"><ComboboxValue TValue="Option"><ValueContent Context="option">@option.Person.Name</ValueContent></ComboboxValue></span></ComboboxTrigger></ComboboxRoot>
+        break;
+    case "SelectValue struct":
+        <SelectRoot TValue="Option" Value="options[0]" ItemToStringLabel="@(static option => option.Person.Name)"><SelectTrigger><span data-testid="item"><SelectValue TValue="Option"><ValueContent Context="option">@option.Person.Name</ValueContent></SelectValue></span></SelectTrigger></SelectRoot>
+        break;
     case "ComboboxValue template":
         <ComboboxRoot TValue="Person" Value="people[0]" ItemToStringLabel="@(static person => person.Name)"><ComboboxTrigger><span data-testid="item"><ComboboxValue TValue="Person"><ValueContent Context="person">@person.Name</ValueContent></ComboboxValue></span></ComboboxTrigger></ComboboxRoot>
         break;
@@ -85,10 +97,15 @@
     public Person First => people[0];
 
     private readonly List<Person> people = [new() { Name = "a" }, new() { Name = "b" }, new() { Name = "c" }];
+    private readonly List<Option> options;
     private readonly List<LabeledValue<string>> labels = [new("a", "a")];
 
     /// <summary>Initializes a new instance of the <see cref="ReceivedDataConsumer"/> class.</summary>
-    public ReceivedDataConsumer() => groups = [new("g", inner)];
+    public ReceivedDataConsumer()
+    {
+        groups = [new("g", inner)];
+        options = [.. people.Select(static (person, index) => new Option(index, person))];
+    }
 
     /// <summary>Gets or sets the family and the form of its data.</summary>
     [Parameter]
@@ -114,6 +131,11 @@
 
         StateHasChanged();
     }
+
+    /// <summary>A value whose object an app changes in place.</summary>
+    /// <param name="Id">The number of the option.</param>
+    /// <param name="Person">The object.</param>
+    public readonly record struct Option(int Id, Person Person);
 
     /// <summary>An item an app changes in place.</summary>
     public sealed class Person

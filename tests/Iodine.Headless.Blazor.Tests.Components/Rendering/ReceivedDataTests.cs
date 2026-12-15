@@ -29,7 +29,7 @@ public sealed class ReceivedDataTests : BunitContext
             rows.Add(family, "replace", "z,b,c");
         }
 
-        foreach (string family in (string[])["Combobox objects", "ComboboxValue values", "SelectValue values"])
+        foreach (string family in (string[])["Combobox objects", "Combobox structs", "ComboboxValue values", "SelectValue values"])
         {
             rows.Add(family, "rename", "z,b,c");
         }
@@ -40,6 +40,8 @@ public sealed class ReceivedDataTests : BunitContext
             rows.Add(family, "replace", "z");
         }
 
+        rows.Add("ComboboxValue struct", "rename", "z");
+        rows.Add("SelectValue struct", "rename", "z");
         rows.Add("SelectValue items", "replace", "z");
         rows.Add("Select rows", "add", "a,d");
         rows.Add("Select rows", "clear", "");

@@ -13,8 +13,11 @@ internal static class ParameterChange
 {
     /// <summary>Determines whether values of a type can change in place, so that the same value can show something else.</summary>
     /// <typeparam name="T">The type of the values.</typeparam>
-    /// <returns><see langword="false"/> for a value type and for <see cref="string"/>; otherwise, <see langword="true"/>.</returns>
-    public static bool InPlace<T>() => !typeof(T).IsValueType && typeof(T) != typeof(string);
+    /// <returns>
+    /// <see langword="false"/> for <see cref="string"/> and for a value type that holds no object; otherwise,
+    /// <see langword="true"/>, since an app can change the object a value type holds.
+    /// </returns>
+    public static bool InPlace<T>() => typeof(T) != typeof(string) && RuntimeHelpers.IsReferenceOrContainsReferences<T>();
 
     /// <summary>Determines whether a delegate parameter may have changed.</summary>
     /// <param name="current">The delegate the part holds.</param>
@@ -33,13 +36,14 @@ internal static class ParameterChange
     /// <returns><see langword="true"/> when the values differ, or when <paramref name="next"/> is an object that can change in place; otherwise, <see langword="false"/>.</returns>
     public static bool OfValue<T>(T current, T next)
     {
-        // A JIT-time constant for a value type and for string, whose comparison is the whole test.
+        // Both are JIT-time constants. Without an object the comparison is the whole test; a value type that holds one counts
+        // as changed, unboxed, as Blazor's own test counts it.
         if (!InPlace<T>())
         {
             return !Equality.Is(current, next);
         }
 
-        return OfObject(current, next);
+        return typeof(T).IsValueType || OfObject(current, next);
     }
 
     /// <summary>Determines whether an attribute value may have changed.</summary>
