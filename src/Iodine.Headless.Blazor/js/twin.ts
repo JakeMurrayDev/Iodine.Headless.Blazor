@@ -1,6 +1,7 @@
 // The JavaScript half of the twin contract: what every module receives from `attach` and what it
-// hands back. No module-level registries: everything a handle needs lives in the handle's closure. The one page-global
-// state is the map of shadow roots the `portal` module moved nodes into, on `globalThis` (`registerShadowRoot`).
+// hands back. No module-level registries: everything a handle needs lives in the handle's closure. The page-global state,
+// all on `globalThis`, is the map of shadow roots the `portal` module moved nodes into (`registerShadowRoot`), the runtimes
+// that reported themselves (`markRuntime`) and the live handles a closed circuit disposes (`disposeCircuitHandles`).
 import { eventInfo } from './event-info';
 
 /** The twin's `DotNetObjectReference`, as Blazor's JS interop revives it. */
@@ -105,6 +106,15 @@ function reportFailure(error: unknown): void {
   });
 }
 
+// Blazor Server's dispatcher throws before the call leaves the page.
+function answersSynchronously(twin: DotNetTwin): boolean {
+  try {
+    return twin.invokeMethod<boolean>('Ping') === true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Creates a module's channel to its twin.
  * @param twin The twin's `DotNetObjectReference` received with `attach`.
@@ -129,14 +139,7 @@ export function createTwinChannel(twin: DotNetTwin): TwinChannel {
   }
 
   function supportsSynchronousInvoke(): boolean {
-    if (synchronous === undefined) {
-      try {
-        synchronous = twin.invokeMethod<boolean>('Ping') === true;
-      } catch {
-        synchronous = false;
-      }
-    }
-    return synchronous;
+    return (synchronous ??= answersSynchronously(twin));
   }
 
   return {
@@ -190,17 +193,72 @@ export function disposeOnLost<T extends { dispose(): void }>(channel: TwinChanne
   if (!channel) {
     return handle;
   }
+  trackHandle(handle, () => channel.synchronous);
+  channel.onLost(() => handle.dispose());
+  return handle;
+}
+
+// The pause and resume of a circuit (ADR 04 Amendments 2026-12-01, "Page-global state across circuits"): a page can go on
+// in a new circuit, by `Blazor.resumeCircuit()`, which the project template's reconnect dialog also calls once the server
+// no longer holds the old one. C# then never disposes the old circuit's handles, so an open dialog stayed on the page with
+// its scroll lock and its inert page, and the new circuit's tokens, which start again, met the old sessions. Blazor tells
+// the page when a circuit closes, before the next one starts (`initializer.ts`), and every live handle of it is disposed
+// then. Kept on `globalThis`, as the shadow roots are: the initializer is a bundle of its own.
+const circuitHandlesKey = Symbol.for('iodine.circuitHandles');
+
+/** A live handle: whether its twin answers synchronously (WebAssembly), and its disposal. */
+interface LiveHandle {
+  synchronous(): boolean;
+  dispose(): void;
+}
+
+function liveHandles(): Set<LiveHandle> {
+  const global = globalThis as unknown as Record<symbol, Set<LiveHandle> | undefined>;
+  return (global[circuitHandlesKey] ??= new Set<LiveHandle>());
+}
+
+function trackHandle<T extends { dispose(): void }>(handle: T, synchronous: () => boolean): void {
   const dispose = handle.dispose;
+  const entry: LiveHandle = { synchronous, dispose: () => handle.dispose() };
   let disposed = false;
   handle.dispose = function disposeOnce(this: T) {
     if (disposed) {
       return;
     }
     disposed = true;
+    liveHandles().delete(entry);
     dispose.call(this);
   };
-  channel.onLost(() => handle.dispose());
+  liveHandles().add(entry);
+}
+
+/**
+ * Disposes `handle` when its Server circuit closes, and makes its `dispose` run once: `disposeOnLost` for a handle that
+ * reports nothing through a channel.
+ * @param twin The twin's `DotNetObjectReference` received with `attach`.
+ * @param handle The handle the module returns to C#.
+ * @returns `handle`.
+ */
+export function disposeWithCircuit<T extends { dispose(): void }>(twin: DotNetTwin, handle: T): T {
+  trackHandle(handle, () => answersSynchronously(twin));
   return handle;
+}
+
+/**
+ * Disposes every live handle of the page's Server circuit, whose C# half is gone; a WebAssembly runtime's handles stay. A
+ * handle whose disposal throws does not stop the others; its error is reported as an uncaught one.
+ */
+export function disposeCircuitHandles(): void {
+  for (const entry of [...liveHandles()]) {
+    if (entry.synchronous()) {
+      continue;
+    }
+    try {
+      entry.dispose();
+    } catch (error) {
+      reportFailure(error);
+    }
+  }
 }
 
 // ADR 04 Amendments 2026-10-28 (design point 9 of M4 track 8): the shadow roots the `portal` module moved nodes into,

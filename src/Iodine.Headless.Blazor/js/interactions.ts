@@ -25,6 +25,7 @@ import { cancelFrame, requestFrame } from './transitions';
 import {
   attachTarget,
   createTwinChannel,
+  disposeWithCircuit,
   type AttachTarget,
   parseOptions,
   type DotNetTwin,
@@ -7380,12 +7381,14 @@ export function attach(
   _references?: TwinReferences,
   captures?: TwinCaptures,
 ): TwinHandle {
-  const options = parseOptions<InteractionsOptions>(optionsJson);
+  return disposeWithCircuit(twinReference, attachRole(attachTarget(elementOrId, captures), parseOptions<InteractionsOptions>(optionsJson), twinReference));
+}
+
+function attachRole(element: HTMLElement | null, options: InteractionsOptions, twinReference: DotNetTwin): TwinHandle {
   if (options.provider) {
     return attachProvider(options.provider.token ?? '', options, twinReference);
   }
   const token = options.sessionToken ?? '';
-  const element = attachTarget(elementOrId, captures);
   if (element === null) {
     return attachSession(token, options, twinReference);
   }
