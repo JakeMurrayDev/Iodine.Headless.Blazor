@@ -8,7 +8,7 @@ namespace Iodine.Headless.Blazor.Site.Content;
 
 /// <summary>
 /// Renders a fenced code block as the site's code figure: an optional title from the fence's <c>title="…"</c> argument,
-/// the highlighted code, and a copy button. <c>```razor title="Anatomy"</c> becomes a figure captioned "Anatomy".
+/// the highlighted code (focusable, so the keyboard scrolls a long line), and a copy button. <c>```razor title="Anatomy"</c> becomes a figure captioned "Anatomy".
 /// </summary>
 public sealed partial class SiteCodeBlockRenderer : HtmlObjectRenderer<CodeBlock>
 {
@@ -23,7 +23,7 @@ public sealed partial class SiteCodeBlockRenderer : HtmlObjectRenderer<CodeBlock
             ? ""
             : $"<figcaption>{WebUtility.HtmlEncode(title)}</figcaption>";
         var lang = string.IsNullOrEmpty(language) ? "text" : WebUtility.HtmlEncode(language);
-        return $"<figure class=\"code-block\">{caption}<button type=\"button\" class=\"copy-button\" data-copy aria-label=\"Copy code\">Copy</button><pre><code class=\"language-{lang}\">{Highlighter.Highlight(code, language)}</code></pre></figure>\n";
+        return $"<figure class=\"code-block\">{caption}<button type=\"button\" class=\"copy-button\" data-copy aria-label=\"Copy code\">Copy</button><pre tabindex=\"0\"><code class=\"language-{lang}\">{Highlighter.Highlight(code, language)}</code></pre></figure>\n";
     }
 
     /// <inheritdoc />

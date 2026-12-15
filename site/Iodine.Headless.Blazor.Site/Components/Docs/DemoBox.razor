@@ -1,7 +1,7 @@
 @inject ContentStore Content
 
 @* A live demo in both flavours. The site's flavour switch (CSS or Tailwind) shows one; both are live islands. *@
-<section class="demo" aria-label="Demo">
+<section class="demo" aria-label="Demo: @Name.Replace('/', ' ').Replace('-', ' ')">
     <div class="demo-toolbar">
         <div class="flavour-switch" role="group" aria-label="Styling">
             <button type="button" data-flavour-set="css">CSS</button>

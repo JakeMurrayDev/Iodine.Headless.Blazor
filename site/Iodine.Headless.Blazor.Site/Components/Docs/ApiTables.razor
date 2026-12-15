@@ -9,7 +9,7 @@
         }
         @if (api.Parameters.Count > 0)
         {
-            <div class="table-wrap">
+            <div class="table-wrap" tabindex="0" role="group" aria-label="@api.DisplayName parameters">
                 <table class="api-table">
                     <caption>@api.DisplayName parameters</caption>
                     <thead><tr><th scope="col">Parameter</th><th scope="col">Type</th><th scope="col">Default</th><th scope="col">Description</th></tr></thead>
@@ -29,7 +29,7 @@
         }
         @if (api.DataAttributes.Count > 0)
         {
-            <div class="table-wrap">
+            <div class="table-wrap" tabindex="0" role="group" aria-label="@api.DisplayName data attributes">
                 <table class="api-table">
                     <caption>@api.DisplayName data attributes</caption>
                     <thead><tr><th scope="col">Attribute</th><th scope="col">Description</th></tr></thead>
@@ -44,7 +44,7 @@
         }
         @if (api.CssVariables.Count > 0)
         {
-            <div class="table-wrap">
+            <div class="table-wrap" tabindex="0" role="group" aria-label="@api.DisplayName CSS variables">
                 <table class="api-table">
                     <caption>@api.DisplayName CSS variables</caption>
                     <thead><tr><th scope="col">Variable</th><th scope="col">Description</th></tr></thead>
