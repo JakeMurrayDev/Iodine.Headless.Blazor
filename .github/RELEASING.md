@@ -70,7 +70,7 @@ The pushed tag deploys the documentation site at once (`pages.yml`), some minute
 |---|---|---|
 | 13 | Read the package page: README, icon, licence, dependencies, the source repository link. | https://www.nuget.org/packages/Iodine.Headless.Blazor |
 | 14 | The site shows the release. | The deployed quick start's install command installs `<version>` |
-| 15 | After the first stable version only: set `PackageValidationBaselineVersion` to it (`src/Iodine.Headless.Blazor/Iodine.Headless.Blazor.csproj`), so that every later pack is compared with it. | The `pack` job is green with the baseline |
+| 15 | After the first stable version only: set `PackageValidationBaselineVersion` to it (`Directory.Build.props`), so that every later pack is compared with it. | The `pack` job is green with the baseline |
 
 ## When something is wrong
 
