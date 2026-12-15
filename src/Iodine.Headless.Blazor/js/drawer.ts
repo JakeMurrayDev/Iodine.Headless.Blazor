@@ -1086,14 +1086,24 @@ function attachSwipeArea(
       // whose verdict rests on the threshold alone, committing or not (the audit of 2026-12-01, F2), waits for C#'s answer
       // and is judged against the rendered popup then, as Base UI's release always sees it; meanwhile the popup is held at
       // the release's position once it renders (F7).
+      // The answer may also have come during the gesture, a moment before the popup has a layout box: that release waits for
+      // the box alone.
       const sizeUnknown = !popup || popupSize(popup) === null;
-      if (towardOpen && openPending && sizeUnknown && velocity < VELOCITY_THRESHOLD) {
-        deferredClose = { request: openRequests, event: details.event, displacement, commit };
+      const answeredOpen = openedBySwipe && !openPending && options.open;
+      if (towardOpen && (openPending || answeredOpen) && sizeUnknown && velocity < VELOCITY_THRESHOLD) {
+        const release = { event: details.event, displacement, commit };
+        if (openPending) {
+          deferredClose = { request: openRequests, ...release };
+        }
         finish();
         hold = 'pending';
         deltaX = details.deltaX;
         deltaY = details.deltaY;
         watchForPopup();
+        if (answeredOpen) {
+          judging = release;
+          judgeRelease();
+        }
         return false;
       }
       if (commit) {

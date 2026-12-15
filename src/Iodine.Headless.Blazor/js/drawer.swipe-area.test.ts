@@ -239,6 +239,29 @@ describe('drawer module: the swipe area (DrawerSwipeArea.test.tsx)', () => {
     expect(far.requests().map((request) => request.open)).toEqual([true]);
   });
 
+  // DRW-PTR-30 on Blazor Server (2026-12-16): the answer can also arrive during the gesture, a moment before the popup has a
+  // layout box (the portal's node is `display: none` until the `portal` module moves it). The release then waits for the box
+  // as one before the answer does, rather than resting on the 40 px fallback.
+  it('port: a release after the answer and before the popup has a box is judged against the popup once it has one', () => {
+    const release = (clientX: number) => {
+      const swiped = swipeArea();
+      Object.defineProperty(swiped.popup, 'offsetWidth', { value: 0, configurable: true });
+      pointer('pointerdown', swiped.area, 200, 0);
+      pointer('pointermove', swiped.area, 190, 0, 200);
+      pointer('pointermove', swiped.area, clientX, 0, 200);
+      swiped.opened({ answeredOpen: 1 });
+      pointer('pointerup', swiped.area, clientX, 0, 400);
+      expect(swiped.requests().map((request) => request.open)).toEqual([true]);
+
+      Object.defineProperty(swiped.popup, 'offsetWidth', { value: 100, configurable: true });
+      swiped.update({ frontmostHeight: 1 });
+      return swiped.requests().map((request) => request.open);
+    };
+
+    expect(release(155)).toEqual([true, false]);
+    expect(release(140)).toEqual([true]);
+  });
+
   // DRW-PTR-30 on Blazor Server, the side that does not commit on the fallback (the audit of 2026-12-01, F2): half of a
   // 60 px popup is 30 px, under the 40 px fallback, so a slow 35 px release before the popup has a size waits for the popup
   // the answer renders, and the drawer stays open, as Base UI's release against that popup opens it.
