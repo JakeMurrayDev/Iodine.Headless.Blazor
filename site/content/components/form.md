@@ -60,6 +60,8 @@ Blazor's own schema validation is DataAnnotations, through an `EditForm`. Fields
 
 <demo name="form/validation"></demo>
 
+Unlike `Form`, an `EditForm` does not move the focus to the first invalid control when a submission fails. See [Moving the focus to the first invalid control](/handbook/forms#moving-the-focus-to-the-first-invalid-control).
+
 To validate a model inside a `Form` instead, place a validator component inside it that registers an `IFormValidator` with the form's `IFormValidationHost`; the form waits for it on submission, and `FormErrorSummary` shows the messages no field shows. See [Validating with a validator component](/handbook/forms#validating-with-a-validator-component). For a one-off check, validate the values in `OnFormSubmit` and return the messages as a `FormErrors` instance mapped to each field's `Name`, as in [Returning errors from a server](#returning-errors-from-a-server).
 
 ## API reference

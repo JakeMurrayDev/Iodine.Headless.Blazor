@@ -435,6 +435,7 @@ public static class FixtureCatalog
         // Release readiness 1.0.0: pages composed as a consumer composes them (tests/browser/accessibility*.spec.ts).
         ["accessibility-controls"] = new(typeof(AccessibilityControlsFixture)),
         ["accessibility-fields"] = new(typeof(AccessibilityFieldsFixture)),
+        ["accessibility-edit-form"] = new(typeof(AccessibilityEditFormFixture)),
         ["accessibility-disclosure"] = new(typeof(AccessibilityDisclosureFixture)),
         ["accessibility-lists"] = new(typeof(AccessibilityListsFixture)),
         ["accessibility-menus"] = new(typeof(AccessibilityMenusFixture)),

@@ -1,0 +1,65 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.AccessibilityFixtures
+@using System.ComponentModel.DataAnnotations
+@using Iodine.Headless.Blazor
+@using Microsoft.AspNetCore.Components.Forms
+@inherits AccessibilityFixtureBase
+
+@*
+    The `accessibility-edit-form` fixture: Blazor's EditForm, which leaves the focus on the submit button, and the handler
+    the documentation's forms page gives to move it to the first invalid control ("Moving the focus to the first invalid
+    control", site/content/handbook/forms.md), which the checkbox turns on.
+*@
+<AccessibilityPage Name="accessibility-edit-form" Title="EditForm" Attached="@Attached">
+    <label><input type="checkbox" @bind="moveFocus" /> Move the focus</label>
+    <EditForm Model="server" OnInvalidSubmit="@(context => moveFocus ? FocusFirstInvalidAsync(context) : Task.CompletedTask)" OnValidSubmit="@(() => submitted = true)" data-submitted="@(submitted ? "true" : "false")">
+        <DataAnnotationsValidator />
+        <FieldRoot class="a11y-field">
+            <FieldLabel>Server name</FieldLabel>
+            <FieldControl @ref="serverName" @bind-Value="server.ServerName" />
+            <FieldError class="a11y-error" />
+        </FieldRoot>
+        <FieldRoot class="a11y-field">
+            <NumberFieldRoot @bind-Value="server.NumOfInstances">
+                <FieldLabel>Number of instances</FieldLabel>
+                <NumberFieldInput @ref="instances" />
+            </NumberFieldRoot>
+            <FieldError class="a11y-error" />
+        </FieldRoot>
+        <button type="submit">Launch server</button>
+    </EditForm>
+</AccessibilityPage>
+
+@code {
+    private readonly Server server = new();
+    private FieldControl? serverName;
+    private NumberFieldInput? instances;
+    private bool moveFocus;
+    private bool submitted;
+
+    protected override IEnumerable<Task?> Attachments => [serverName?.TwinAttached, instances?.TwinAttached];
+
+    private async Task FocusFirstInvalidAsync(EditContext context)
+    {
+        // The messages render first, so a screen reader reads them with the control.
+        await Task.Yield();
+
+        ElementReference? invalid =
+            !context.IsValid(context.Field(nameof(Server.ServerName))) ? serverName?.Element
+            : !context.IsValid(context.Field(nameof(Server.NumOfInstances))) ? instances?.Element
+            : null;
+        if (invalid is { } element)
+        {
+            await element.FocusAsync();
+        }
+    }
+
+    private sealed class Server
+    {
+        [Required(ErrorMessage = "Enter a server name.")]
+        public string? ServerName { get; set; }
+
+        [Required(ErrorMessage = "Enter a number.")]
+        [Range(1, 64, ErrorMessage = "Choose between 1 and 64 instances.")]
+        public double? NumOfInstances { get; set; }
+    }
+}

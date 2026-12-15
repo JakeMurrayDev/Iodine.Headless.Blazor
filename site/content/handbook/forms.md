@@ -19,11 +19,11 @@ Use `FieldLabel` or a native `<label>` to label these controls:
 - [Input](/components/input)
 - [Number Field](/components/number-field)
 - [OTP Field](/components/otp-field)
-- [Autocomplete](/components/autocomplete), with `FieldLabel`
-- [Combobox](/components/combobox) (input outside the popup), with `FieldLabel`
 - [Checkbox](/components/checkbox)
 - [Radio](/components/radio-group)
 - [Switch](/components/switch)
+
+For an [Autocomplete](/components/autocomplete), or a [Combobox](/components/combobox) whose input is outside the popup, use `FieldLabel`, or give a visible `<label>` an `id` and point the input's `aria-labelledby` at it. A separate `<label for>` alone is not enough: while the list is open, the rest of the page is hidden from screen readers, and Chromium then drops the label from the input's name.
 
 A `FieldLabel` that encloses a `CheckboxRoot`, a `RadioRoot` or a `SwitchRoot` labels it implicitly:
 
@@ -455,6 +455,49 @@ Use `EditForm` in place of `Form`, as HTML does not nest forms. Its `OnValidSubm
     private async Task SubmitAsync()
     {
         await Http.PostAsJsonAsync("https://api.example.com", server);
+    }
+}
+```
+
+### Moving the focus to the first invalid control
+
+A `Form` moves the focus to its first invalid control when a submission fails, so a screen reader reads the control with its error. An `EditForm` leaves the focus on the submit button, and nothing announces the errors. In an interactive render mode, move the focus in `OnInvalidSubmit`, through the `Element` that every part exposes:
+
+```razor title="Focusing the first invalid control"
+<EditForm Model="server" OnInvalidSubmit="FocusFirstInvalidAsync">
+    <DataAnnotationsValidator />
+    <FieldRoot>
+        <FieldLabel>Server name</FieldLabel>
+        <FieldControl @ref="serverName" @bind-Value="server.ServerName" />
+        <FieldError />
+    </FieldRoot>
+    <FieldRoot>
+        <NumberFieldRoot @bind-Value="server.NumOfInstances">
+            <FieldLabel>Number of instances</FieldLabel>
+            <NumberFieldInput @ref="instances" />
+        </NumberFieldRoot>
+        <FieldError />
+    </FieldRoot>
+    <button type="submit">Launch server</button>
+</EditForm>
+
+@code {
+    private FieldControl? serverName;
+    private NumberFieldInput? instances;
+
+    private async Task FocusFirstInvalidAsync(EditContext context)
+    {
+        // Let the messages render first, so a screen reader reads them with the control.
+        await Task.Yield();
+
+        ElementReference? invalid =
+            !context.IsValid(context.Field(nameof(Server.ServerName))) ? serverName?.Element
+            : !context.IsValid(context.Field(nameof(Server.NumOfInstances))) ? instances?.Element
+            : null;
+        if (invalid is { } element)
+        {
+            await element.FocusAsync();
+        }
     }
 }
 ```

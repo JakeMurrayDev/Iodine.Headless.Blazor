@@ -148,6 +148,38 @@ test.describe('errors', { tag: '@coverage' }, () => {
     expect(focused?.states.invalid).toBe('true');
     expect(await page.getByText('Enter a server name').evaluate((element) => element.closest('[aria-live], [role="alert"], [role="status"]'))).toBeNull();
   });
+
+  // Blazor's EditForm knows no controls. The handler is the one the forms page of the documentation gives.
+  test('an invalid submit of an EditForm leaves the focus on the button, and its OnInvalidSubmit can move it to the first invalid control', async ({ page, mode }) => {
+    await gotoAccessibility(page, mode, 'accessibility-edit-form');
+    const submit = button(page, 'Launch server');
+    const name = page.getByRole('textbox', { name: 'Server name' });
+    await submit.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('Enter a server name.')).toBeVisible();
+    await expect(submit).toBeFocused();
+
+    await page.getByRole('checkbox', { name: 'Move the focus' }).check();
+    await name.fill('api');
+    await name.fill('');
+    // What a screen reader reads when the focus arrives: the control is already marked invalid and its message rendered.
+    await name.evaluate((element) => {
+      element.addEventListener('focus', () => {
+        const message = (element.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' ');
+        element.setAttribute('data-read-on-focus', `${element.getAttribute('aria-invalid')} ${message.trim()}`);
+      });
+    });
+    await submit.focus();
+    await page.keyboard.press('Enter');
+    await expect(name).toBeFocused();
+    await expect(name).toHaveAttribute('data-read-on-focus', 'true Enter a server name.');
+
+    await name.fill('api');
+    await submit.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('textbox', { name: 'Number of instances' })).toBeFocused();
+    await expect(page.getByText('Enter a number.')).toBeVisible();
+  });
 });
 
 test.describe('modal isolation', { tag: '@coverage' }, () => {
