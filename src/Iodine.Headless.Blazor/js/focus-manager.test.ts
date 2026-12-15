@@ -1602,6 +1602,34 @@ describe('FloatingFocusManager', () => {
       expect(document.activeElement).toBe(opener);
     });
 
+    // The scenario suite, 2026-12-16: Base UI's item has left the document with its menu by the time the dialog returns focus.
+    it('port: a dialog a menu item opened returns focus past the item when one batch hides both', async () => {
+      const trigger = element('button', 'trigger', { id: 'trigger' });
+      const menu = element('div', undefined, { 'data-open': '' });
+      const item = element('button', 'item');
+      menu.append(item);
+      const dialog = element('div', undefined, { 'data-open': '' });
+      const field = element('button', 'field');
+      dialog.append(field);
+      document.body.append(trigger, menu);
+      trigger.focus();
+      attachManager(menu, { domReferenceId: 'trigger' });
+      await settle();
+      expect(document.activeElement).toBe(item);
+      menu.removeAttribute('data-open');
+      document.body.append(dialog);
+      attachManager(dialog, { domReferenceId: undefined });
+      await settle();
+      expect(document.activeElement).toBe(field);
+
+      dialog.removeAttribute('data-open');
+      await settle();
+      menu.setAttribute('hidden', '');
+      dialog.setAttribute('hidden', '');
+      await settle();
+      expect(document.activeElement).toBe(trigger);
+    });
+
     it('does not return focus while open when the reference changes', async () => {
       const first = element('button', 'first', { id: 'first' });
       const second = element('button', 'second', { id: 'second' });

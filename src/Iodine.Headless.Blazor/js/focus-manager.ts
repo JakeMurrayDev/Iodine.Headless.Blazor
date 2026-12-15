@@ -1851,11 +1851,14 @@ export function attach(
       // C# stops the manager before the `portal` module takes the moved popup out of the document, while Base UI's cleanup
       // runs once its portal node left it: an element focused inside the popup when the effect armed (a re-arm while open),
       // or recorded as the popup lost its focus to the body, is disconnected there, so it is no return target here either.
-      const isLeaving = (element: Element) => (disposed || removed || isHidden()) && contains(portalNode(floating) ?? floating, element);
+      // The same goes for an element of any popup that is hidden, such as the menu whose item opened this dialog when one
+      // batch ends both: Base UI has removed it, and here it cannot take the focus.
+      const isGone = (element: Element) =>
+        element.closest('[hidden]') !== null || ((disposed || removed) && contains(portalNode(floating) ?? floating, element));
       const previousReturnElement =
         elementFocusedBeforeOpen?.isConnected &&
         getNodeName(elementFocusedBeforeOpen) !== 'body' &&
-        !isLeaving(elementFocusedBeforeOpen)
+        !isGone(elementFocusedBeforeOpen)
           ? elementFocusedBeforeOpen
           : null;
 
@@ -1864,7 +1867,7 @@ export function attach(
         : referenceReturnElement || previousReturnElement;
 
       if (!defaultReturnElement) {
-        defaultReturnElement = getPreviouslyFocusedElement(isLeaving) || null;
+        defaultReturnElement = getPreviouslyFocusedElement(isGone) || null;
       }
 
       if (!hasTarget(options.returnFocusElement, options.returnFocusId)) {
