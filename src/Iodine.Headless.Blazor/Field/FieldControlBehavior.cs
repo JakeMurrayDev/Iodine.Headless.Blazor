@@ -841,6 +841,11 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
         }
 
         sentOptions = KeptAsSent(options);
+
+        // Frozen from the attach call on, as TabsIndicator's values are: the module reports text typed before it attached inside
+        // the attach, so on Server the consumer's render of that text can run before the answer, and its `value` would land on
+        // what the user typed since. A later value reaches the module as an update, behind the attach.
+        valueFrozen = true;
         if (element is { } reference)
         {
             handle = await twin.AttachAsync(reference, options).ConfigureAwait(true);
@@ -855,11 +860,11 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
             {
                 // A substitute that renders no element leaves nothing to attach to; the next render tries again.
                 sentOptions = null;
+                valueFrozen = false;
                 return;
             }
         }
 
-        valueFrozen = true;
         attachedSource.TrySetResult();
     }
 
