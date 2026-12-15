@@ -257,7 +257,8 @@ test.describe('Form', () => {
       expect(await page.evaluate(() => sessionStorage.getItem('form-prerender-submit'))).toBe('prevented');
       expect(page.url()).toBe(url);
       await expect(page.locator(Fixture.interactive(fixtureName))).toHaveCount(0);
-      expect(held.length).toBeGreaterThan(0);
+      // The hold matched a request. The runtime may ask for its first one after all of the above, so the guard waits for it.
+      await expect.poll(() => held.length).toBeGreaterThan(0);
     });
   }
 
