@@ -1,0 +1,32 @@
+ContextMenuTrigger: <div data-popup-open data-pressed style="-webkit-touch-callout: none">
+  "Area"
+<div style="display: contents">
+  ContextMenuPortal: <div data-base-ui-portal id="id1" style="display: none">
+    ContextMenuBackdrop: <div data-open role="presentation" style="user-select: none; -webkit-user-select: none">
+    <div data-base-ui-inert id="id2-backdrop" role="presentation" style="position: fixed; inset: 0; user-select: none; -webkit-user-select: none">
+    ContextMenuPositioner: <div data-align="start" data-open data-side="bottom" role="presentation" style="position: fixed; top: 0px; left: 0px; --available-width: 100vw; --available-height: 100vh; opacity: 0; pointer-events: none;">
+      <span aria-hidden="true" data-base-ui-focus-guard data-type="inside" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">
+      ContextMenuPopup: <div data-align="start" data-base-ui-focusable data-open data-rootownerid="id3" data-side="bottom" id="id2" role="menu" tabindex="-1">
+        ContextMenuArrow: <div aria-hidden="true" data-align="start" data-open data-side="bottom" data-uncentered id="id4" style="position: absolute;">
+        ContextMenuItem: <div id="id5" role="menuitem" tabindex="-1">
+          "Item"
+        ContextMenuItem: <div aria-disabled="true" data-disabled id="id6" role="menuitem" tabindex="-1">
+          "Disabled"
+        ContextMenuLinkItem: <a href="/docs" id="id7" role="menuitem" tabindex="-1">
+          "Link"
+        ContextMenuSeparator: <div aria-orientation="horizontal" data-orientation="horizontal" role="separator">
+        ContextMenuCheckboxItem: <div aria-checked="true" data-checked id="id8" role="menuitemcheckbox" tabindex="-1">
+          ContextMenuCheckboxItemIndicator: <span aria-hidden="true" data-checked>
+          "Checked"
+        ContextMenuGroup: <div aria-labelledby="id9" role="group">
+          ContextMenuGroupLabel: <div aria-hidden="true" id="id9">
+            "Group"
+          ContextMenuRadioGroup: <div role="group">
+            ContextMenuRadioItem: <div aria-checked="true" data-checked id="id10" role="menuitemradio" tabindex="-1">
+              ContextMenuRadioItemIndicator: <span aria-hidden="true" data-checked>
+              "One"
+            ContextMenuRadioItem: <div aria-checked="false" data-unchecked id="id11" role="menuitemradio" tabindex="-1">
+              "Two"
+        ContextMenuSubmenuTrigger: <div aria-expanded="false" aria-haspopup="menu" id="id12" role="menuitem" tabindex="-1">
+          "More"
+      <span aria-hidden="true" data-base-ui-focus-guard data-type="inside" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">

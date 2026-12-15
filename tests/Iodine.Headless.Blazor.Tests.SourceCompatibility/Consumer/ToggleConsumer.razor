@@ -1,0 +1,11 @@
+<Toggle @bind-Pressed="bold" Disabled="false" NativeButton="true" Value="bold" OnPressedChange="@(args => bold = args.Value)" aria-label="Bold">B</Toggle>
+<Toggle DefaultPressed="true">I</Toggle>
+<ToggleGroup @bind-Value="alignment" Multiple="false" Disabled="false" LoopFocus="true" Orientation="Orientation.Horizontal" OnValueChange="@(args => alignment = args.Value)">
+    <Toggle Value="left">Left</Toggle>
+</ToggleGroup>
+<ToggleGroup DefaultValue="@(["left"])"><Toggle Value="left">Left</Toggle></ToggleGroup>
+
+@code {
+    private bool bold;
+    private IReadOnlyList<string>? alignment = ["left"];
+}

@@ -1,0 +1,31 @@
+@* Without a form: the field validates by itself. *@
+<FieldRoot Name="email" Disabled="false" Invalid="false" Dirty="false" Touched="false" Validate="ValidateAsync" ValidationMode="ValidationMode.OnChange"
+           ValidationDebounceTime="300" @ref="field">
+    <FieldLabel NativeLabel="true">Email</FieldLabel>
+    <FieldControl @bind-Value="email" AutoFocus="false" Disabled="false" Name="email" OnValueChange="HandleValueChange" type="email" required />
+    <FieldDescription>Work address</FieldDescription>
+    <FieldError Match="ValidityFlag.ValueMissing">Required</FieldError>
+    <FieldError Match="true" />
+    <FieldValidity Context="state">@state.Error @state.Validity.ValueMissing</FieldValidity>
+</FieldRoot>
+<FieldRoot>
+    <FieldItem Disabled="false"><FieldLabel>Plan</FieldLabel><CheckboxRoot /></FieldItem>
+    <FieldControl DefaultValue="Ana" />
+    <FieldControl Value="@email" ValueChanged="@(value => email = value)" ValueExpression="@(() => email)" />
+    <FieldControl @bind-Value="email"><Render><textarea></textarea></Render></FieldControl>
+</FieldRoot>
+
+@code {
+    private FieldRoot? field;
+    private string? email;
+
+    private void HandleValueChange(ValueChangeEventArgs<string> args) => _ = args.Details.Trigger;
+
+    private async ValueTask<FieldValidationResult?> ValidateAsync(FieldValidationArguments arguments)
+    {
+        await Task.Yield();
+        return arguments.Value is string { Length: > 3 } ? null : "Too short";
+    }
+
+    private Task ValidateFromCodeAsync() => field!.ValidateAsync();
+}

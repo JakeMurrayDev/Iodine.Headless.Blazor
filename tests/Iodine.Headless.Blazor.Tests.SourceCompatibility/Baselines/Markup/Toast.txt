@@ -1,0 +1,20 @@
+<div style="display: contents">
+  ToastPortal: <div data-base-ui-portal id="id1" style="display: none">
+    <span aria-hidden="true" data-base-ui-focus-guard style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="-1">
+    ToastViewport: <div aria-atomic="false" aria-label="Notifications" aria-live="polite" aria-relevant="additions text" role="region" tabindex="-1">
+      <span aria-hidden="true" data-base-ui-focus-guard style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="-1">
+      ToastRoot: <div aria-describedby="id2" aria-labelledby="id3" aria-modal="false" data-starting-style data-type="success" role="dialog" style="--toast-swipe-movement-x: 0px; --toast-swipe-movement-y: 0px; --toast-index: 0; --toast-offset-y: 0px" tabindex="0">
+        ToastContent: <div>
+          ToastTitle: <h2 data-type="success" id="id3">
+            "Saved"
+          ToastDescription: <p data-type="success" id="id2">
+            "Text"
+          ToastAction: <button data-type="success" tabindex="0" type="button">
+            "Undo"
+          ToastClose: <button aria-hidden="true" data-type="success" tabindex="0" type="button">
+            "Close"
+      ToastPositioner: <div data-align="center" data-side="top" role="presentation" style="position: fixed; top: 0px; left: 0px; --available-width: 100vw; --available-height: 100vh; opacity: 0; pointer-events: none; transition: none; --toast-index: 0">
+        ToastRoot: <div aria-modal="false" data-starting-style data-type="success" role="dialog" style="--toast-swipe-movement-x: 0px; --toast-swipe-movement-y: 0px; --toast-index: 0; --toast-offset-y: 0px" tabindex="0">
+          ToastArrow: <div aria-hidden="true" data-align="center" data-side="top" data-uncentered id="id4" style="position: absolute;">
+          "Anchored"
+      <span aria-hidden="true" data-base-ui-focus-guard style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="-1">

@@ -1,0 +1,57 @@
+@* The handle form with a payload, and the controlled form. *@
+<AlertDialogTrigger Handle="handle" Payload="@(new Draft("Report"))" Disabled="false" NativeButton="true" id="discard">Discard</AlertDialogTrigger>
+
+<AlertDialogRoot Handle="handle" DefaultOpen="false" DefaultTriggerId="discard" OnOpenChange="HandleOpenChange" OnOpenChangeComplete="@(open => completed = open)">
+    <PayloadContent Context="draft">
+        <AlertDialogPortal Container="@("#app")" KeepMounted="true">
+            <AlertDialogBackdrop ForceRender="true" />
+            <AlertDialogViewport>
+                <AlertDialogPopup InitialFocus="@cancelButton" FinalFocus="true">
+                    <AlertDialogTitle>Discard @draft?.Name?</AlertDialogTitle>
+                    <AlertDialogDescription>This cannot be undone.</AlertDialogDescription>
+                    <button @ref="cancelButton">Cancel</button>
+                    <AlertDialogClose Disabled="false" NativeButton="true">Discard</AlertDialogClose>
+                </AlertDialogPopup>
+            </AlertDialogViewport>
+        </AlertDialogPortal>
+    </PayloadContent>
+</AlertDialogRoot>
+
+<AlertDialogRoot TPayload="NoPayload" @bind-Open="open" @ref="root" TriggerId="@triggerId">
+    <AlertDialogPortal>
+        <AlertDialogPopup InitialFocusResolver="@(type => type == InteractionType.Touch ? false : null)" FinalFocusResolver="ResolveFinalFocus">
+            <AlertDialogTitle>Sign out?</AlertDialogTitle>
+        </AlertDialogPopup>
+    </AlertDialogPortal>
+</AlertDialogRoot>
+
+@code {
+    private readonly AlertDialogHandle<Draft> handle = new();
+    private AlertDialogRoot<NoPayload>? root;
+    private ElementReference cancelButton;
+    private bool open;
+    private bool completed;
+    private string? triggerId;
+
+    private Task OpenFromCodeAsync() => handle.OpenWithPayloadAsync(new Draft("Notes"));
+
+    private async Task CloseFromCodeAsync()
+    {
+        await handle.CloseAsync();
+        await root!.CloseAsync();
+        root.Unmount();
+    }
+
+    private void HandleOpenChange(ValueChangeEventArgs<bool> args)
+    {
+        if (args.Details is OpenChangeEventDetails details && !args.Value)
+        {
+            details.PreventUnmountOnClose();
+            triggerId = details.Trigger?.Id;
+        }
+    }
+
+    private static FocusTargetValue? ResolveFinalFocus(InteractionType type) => "fallback";
+
+    private sealed record Draft(string Name);
+}

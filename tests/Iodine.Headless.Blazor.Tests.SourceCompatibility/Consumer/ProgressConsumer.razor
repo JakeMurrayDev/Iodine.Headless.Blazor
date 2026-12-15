@@ -1,0 +1,9 @@
+<ProgressRoot Value="@progress" Min="0" Max="100" Format="P0" Culture="CultureInfo.InvariantCulture" GetAriaValueText="@((formatted, value) => value is null ? "working" : formatted)">
+    <ProgressLabel>Export</ProgressLabel>
+    <ProgressTrack><ProgressIndicator /></ProgressTrack>
+    <ProgressValue><ValueContent Context="arguments">@arguments.FormattedValue (@arguments.Value)</ValueContent></ProgressValue>
+</ProgressRoot>
+
+@code {
+    private double? progress = 40;
+}

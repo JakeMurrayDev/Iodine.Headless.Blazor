@@ -1,0 +1,30 @@
+<TooltipProvider Delay="600" CloseDelay="0" Timeout="400">
+    <TooltipTrigger Handle="handle" Payload="@("Bold")" Disabled="false" CloseOnClick="true" Delay="300" CloseDelay="0" id="bold">B</TooltipTrigger>
+    <TooltipRoot Handle="handle" DefaultOpen="false" DefaultTriggerId="bold" Disabled="false" DisableHoverablePopup="false" TrackCursorAxis="TooltipTrackCursorAxis.None"
+                 OnOpenChange="@(args => open = args.Value)" OnOpenChangeComplete="@(_ => { })">
+        <PayloadContent Context="text">
+            <TooltipPortal Container="@("#app")" KeepMounted="true">
+                <TooltipPositioner Side="Side.Top" Align="Align.Center" SideOffset="8" AlignOffset="0" Anchor="@("bold")" ArrowPadding="5" Sticky="false"
+                                   CollisionAvoidance="@(new CollisionAvoidance())" CollisionPadding="5" CollisionBoundary="@CollisionBoundaryValue.ClippingAncestors"
+                                   DisableAnchorTracking="false" PositionMethod="PositionMethod.Absolute">
+                    <TooltipPopup><TooltipArrow /><TooltipViewport>@text</TooltipViewport></TooltipPopup>
+                </TooltipPositioner>
+            </TooltipPortal>
+        </PayloadContent>
+    </TooltipRoot>
+</TooltipProvider>
+<TooltipRoot TPayload="NoPayload" @bind-Open="open" TriggerId="@triggerId" @ref="root"><TooltipTrigger TPayload="NoPayload">Open</TooltipTrigger></TooltipRoot>
+
+@code {
+    private readonly TooltipHandle<string> handle = new();
+    private TooltipRoot<NoPayload>? root;
+    private string? triggerId;
+    private bool open;
+
+    private async Task CloseAsync()
+    {
+        triggerId = null;
+        await root!.CloseAsync();
+        root.Unmount();
+    }
+}

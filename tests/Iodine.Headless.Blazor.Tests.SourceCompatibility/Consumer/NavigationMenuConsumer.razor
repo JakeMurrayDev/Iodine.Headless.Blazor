@@ -1,0 +1,29 @@
+<NavigationMenuRoot TValue="string" @bind-Value="value" Delay="50" CloseDelay="@TimeSpan.FromMilliseconds(50)" Orientation="Orientation.Horizontal" @ref="root"
+                    OnValueChange="@(args => value = args.Value)" OnOpenChangeComplete="@(_ => { })">
+    <NavigationMenuList>
+        <NavigationMenuItem Value="@("products")">
+            <NavigationMenuTrigger Disabled="false" NativeButton="true">Products <NavigationMenuIcon /></NavigationMenuTrigger>
+            <NavigationMenuContent KeepMounted="true"><NavigationMenuLink Active="true" CloseOnClick="true" href="/products">All</NavigationMenuLink></NavigationMenuContent>
+        </NavigationMenuItem>
+    </NavigationMenuList>
+    <NavigationMenuPortal Container="@("#app")" KeepMounted="true">
+        <NavigationMenuBackdrop />
+        <NavigationMenuPositioner Side="Side.Bottom" Align="Align.Center" SideOffset="4" AlignOffset="0" Anchor="@("nav")" ArrowPadding="5" Sticky="false"
+                                  CollisionAvoidance="@(new CollisionAvoidance())" CollisionPadding="5" CollisionBoundary="@CollisionBoundaryValue.ClippingAncestors"
+                                  DisableAnchorTracking="false" PositionMethod="PositionMethod.Absolute">
+            <NavigationMenuPopup><NavigationMenuArrow /><NavigationMenuViewport /></NavigationMenuPopup>
+        </NavigationMenuPositioner>
+    </NavigationMenuPortal>
+</NavigationMenuRoot>
+<NavigationMenuRoot DefaultValue="@("products")"><NavigationMenuList /></NavigationMenuRoot>
+
+@code {
+    private NavigationMenuRoot<string>? root;
+    private string? value;
+
+    private async Task CloseAsync()
+    {
+        await root!.CloseAsync();
+        root.Unmount();
+    }
+}

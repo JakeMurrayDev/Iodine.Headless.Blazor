@@ -1,0 +1,43 @@
+ComboboxLabel: <div id="id1-label">
+  "Fruit"
+ComboboxInputGroup: <div data-popup-open data-popup-side="bottom" data-pressed id="id2" role="group">
+  <span aria-label="Dismiss" id="id3" role="button" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: -1px; position: absolute">
+  ComboboxInput: <input aria-autocomplete="list" aria-controls="id4" aria-expanded="true" aria-haspopup="listbox" aria-required="true" autocapitalize="none" autocomplete="off" autocorrect="off" data-popup-open data-popup-side="bottom" data-pressed id="id1" role="combobox" spellcheck="false" value="apple">
+  ComboboxClear: <button data-popup-open data-visible id="id5" tabindex="-1" type="button">
+    "Clear"
+  ComboboxTrigger: <button aria-controls="id4" aria-expanded="true" aria-haspopup="listbox" aria-labelledby="id1-label" data-popup-open data-popup-side="bottom" data-pressed id="id6" tabindex="-1" type="button">
+    ComboboxIcon: <span aria-hidden="true">
+      "▼"
+<div style="display: contents">
+  ComboboxPortal: <div data-base-ui-portal id="id7" style="display: none">
+    ComboboxBackdrop: <div data-open role="presentation" style="user-select: none; -webkit-user-select: none">
+    ComboboxPositioner: <div data-align="center" data-open data-side="bottom" role="presentation" style="position: fixed; top: 0px; left: 0px; --available-width: 100vw; --available-height: 100vh; opacity: 0; pointer-events: none;">
+      ComboboxPopup: <div data-align="center" data-base-ui-focusable data-open data-side="bottom" role="presentation" tabindex="-1">
+        ComboboxArrow: <div aria-hidden="true" data-align="center" data-open data-side="bottom" data-uncentered id="id8" style="position: absolute;">
+        ComboboxStatus: <div aria-atomic="true" aria-live="polite" role="status">
+          "Status"
+        ComboboxEmpty: <div aria-atomic="true" aria-live="polite" role="status">
+        ComboboxList: <div id="id4" role="listbox" tabindex="-1">
+          ComboboxGroup: <div aria-labelledby="id9" role="group">
+            ComboboxGroupLabel: <div aria-hidden="true" id="id9">
+              "Group"
+            ComboboxItem: <div aria-selected="true" data-selected id="id10" role="option">
+              ComboboxItemIndicator: <span aria-hidden="true" data-selected>
+                "✔️"
+              "apple"
+            ComboboxItem: <div aria-selected="false" id="id11" role="option">
+              "avocado"
+          ComboboxSeparator: <div data-orientation="horizontal" role="presentation">
+      <span aria-label="Dismiss" id="id12" role="button" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: -1px; position: absolute">
+<input aria-hidden="true" name="fruit" required style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: -1px; position: absolute" tabindex="-1" value="apple">
+ComboboxChips: <div id="id13" role="toolbar">
+  ComboboxChip: <div id="id14" tabindex="-1">
+    "a"
+    ComboboxChipRemove: <button aria-disabled="false" tabindex="-1" type="button">
+      "x"
+  ComboboxInput: <input aria-autocomplete="list" aria-controls="id15" aria-expanded="true" aria-haspopup="grid" autocapitalize="none" autocomplete="off" autocorrect="off" data-popup-open data-pressed id="id16" role="combobox" spellcheck="false" value>
+ComboboxList: <div aria-multiselectable="true" id="id15" role="grid" tabindex="-1">
+  ComboboxRow: <div role="row">
+    ComboboxItem: <div aria-selected="true" data-selected id="id17" role="gridcell">
+      "a"
+<input aria-hidden="true" id="id18-hidden-input" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="-1" value>

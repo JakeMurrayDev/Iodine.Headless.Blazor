@@ -1,0 +1,8 @@
+Button: <button tabindex="0" type="button">
+  "Default"
+Button: <button data-disabled disabled tabindex="0" type="button">
+  "Disabled"
+Button: <button aria-disabled="true" data-disabled tabindex="0" type="button">
+  "Disabled, focusable"
+Button: <span role="button" tabindex="0">
+  "Not a button element"

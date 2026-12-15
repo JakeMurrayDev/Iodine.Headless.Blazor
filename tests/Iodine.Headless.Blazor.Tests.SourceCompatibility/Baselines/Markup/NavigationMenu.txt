@@ -1,0 +1,29 @@
+NavigationMenuRoot: <nav data-open>
+  NavigationMenuList: <ul data-open>
+    NavigationMenuItem: <li>
+      NavigationMenuTrigger: <button aria-controls="id1" aria-disabled="false" aria-expanded="true" data-base-ui-navigation-menu-trigger data-popup-open data-pressed id="id2" tabindex="0" type="button">
+        "Open"
+        NavigationMenuIcon: <span aria-hidden="true" data-popup-open>
+          "▼"
+      <span aria-hidden="true" data-base-ui-focus-guard style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">
+      <span aria-owns="id3" style="clip-path: inset(50%); position: fixed; top: 0; left: 0">
+      <span aria-hidden="true" data-base-ui-focus-guard style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">
+      <div style="display: contents">
+        NavigationMenuContent: <div data-open id="id4" style="display: none">
+          NavigationMenuLink: <a aria-current="page" data-active href="/a" id="id5">
+            "Link"
+    NavigationMenuItem: <li>
+      NavigationMenuTrigger: <button aria-disabled="false" aria-expanded="false" data-base-ui-navigation-menu-trigger id="id6" tabindex="0" type="button">
+        "Closed"
+      <div style="display: contents">
+        NavigationMenuContent: <div data-closed hidden id="id7" style="display: none">
+          "Text"
+  <div style="display: contents">
+    NavigationMenuPortal: <div data-base-ui-portal id="id8" style="display: none">
+      NavigationMenuBackdrop: <div data-open role="presentation" style="user-select: none; -webkit-user-select: none">
+      NavigationMenuPositioner: <div data-align="center" data-open data-side="bottom" role="presentation" style="position: fixed; top: 0px; left: 0px; --available-width: 100vw; --available-height: 100vh; opacity: 0; pointer-events: none;">
+        NavigationMenuPopup: <nav data-align="center" data-open data-side="bottom" id="id1" tabindex="-1">
+          NavigationMenuArrow: <div aria-hidden="true" data-align="center" data-open data-side="bottom" data-uncentered id="id9" style="position: absolute;">
+          <span aria-hidden="true" data-base-ui-focus-guard style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">
+          NavigationMenuViewport: <div id="id3">
+          <span aria-hidden="true" data-base-ui-focus-guard style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">

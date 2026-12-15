@@ -1,0 +1,39 @@
+<MenuRoot TPayload="NoPayload" DefaultOpen="true">
+    <MenuTrigger TPayload="NoPayload">Open</MenuTrigger>
+    <MenuPortal>
+        <MenuBackdrop />
+        <MenuPositioner>
+            <MenuPopup>
+                <MenuArrow />
+                <MenuViewport>
+                    <MenuItem>Item</MenuItem>
+                    <MenuItem Disabled="true">Disabled</MenuItem>
+                    <MenuLinkItem href="/docs">Link</MenuLinkItem>
+                    <MenuSeparator />
+                    <MenuCheckboxItem DefaultChecked="true"><MenuCheckboxItemIndicator />Checked</MenuCheckboxItem>
+                    <MenuGroup>
+                        <MenuGroupLabel>Group</MenuGroupLabel>
+                        <MenuRadioGroup DefaultValue="1">
+                            <MenuRadioItem Value="1"><MenuRadioItemIndicator />One</MenuRadioItem>
+                            <MenuRadioItem Value="2">Two</MenuRadioItem>
+                        </MenuRadioGroup>
+                    </MenuGroup>
+                    <MenuSubmenuRoot><MenuSubmenuTrigger>More</MenuSubmenuTrigger></MenuSubmenuRoot>
+                </MenuViewport>
+            </MenuPopup>
+        </MenuPositioner>
+    </MenuPortal>
+</MenuRoot>
+<MenuFilterProvider DefaultValue="n">
+    <MenuRoot TPayload="NoPayload" DefaultOpen="true">
+        <MenuTrigger TPayload="NoPayload">Filter</MenuTrigger>
+        <MenuPortal><MenuPositioner><MenuPopup><MenuInput /><MenuClear>Clear</MenuClear><MenuEmpty>Empty</MenuEmpty><MenuList><MenuItem>New</MenuItem></MenuList></MenuPopup></MenuPositioner></MenuPortal>
+    </MenuRoot>
+</MenuFilterProvider>
+<MenuFilterProvider DefaultValue="no match">
+    <MenuRoot TPayload="NoPayload" DefaultOpen="true">
+        <MenuTrigger TPayload="NoPayload">No match</MenuTrigger>
+        <MenuPortal><MenuPositioner><MenuPopup><MenuInput /><MenuEmpty>Empty</MenuEmpty><MenuList /></MenuPopup></MenuPositioner></MenuPortal>
+    </MenuRoot>
+</MenuFilterProvider>
+<MenuRoot TPayload="NoPayload"><MenuTrigger TPayload="NoPayload">Closed</MenuTrigger></MenuRoot>

@@ -1,0 +1,30 @@
+<AutocompleteRoot ItemGroups="groups" DefaultValue="a" DefaultOpen="true" Name="q">
+    <AutocompleteInputGroup><AutocompleteInput /><AutocompleteClear>Clear</AutocompleteClear><AutocompleteTrigger><AutocompleteIcon /></AutocompleteTrigger></AutocompleteInputGroup>
+    <AutocompletePortal>
+        <AutocompleteBackdrop />
+        <AutocompletePositioner>
+            <AutocompletePopup>
+                <AutocompleteArrow />
+                <AutocompleteStatus>Status</AutocompleteStatus>
+                <AutocompleteEmpty>Empty</AutocompleteEmpty>
+                <AutocompleteList>
+                    <GroupContent Context="group">
+                        <AutocompleteGroup Items="group.Items">
+                            <AutocompleteGroupLabel>@group.Label</AutocompleteGroupLabel>
+                            <AutocompleteCollection><ItemContent Context="item"><AutocompleteItem Value="item.Value">@item.Value</AutocompleteItem></ItemContent></AutocompleteCollection>
+                        </AutocompleteGroup>
+                        <AutocompleteSeparator />
+                    </GroupContent>
+                </AutocompleteList>
+            </AutocompletePopup>
+        </AutocompletePositioner>
+    </AutocompletePortal>
+</AutocompleteRoot>
+<AutocompleteRoot Items="@(["a"])" Grid="true" Inline="true" DefaultOpen="true">
+    <AutocompleteInput />
+    <AutocompleteList><ItemContent Context="item"><AutocompleteRow><AutocompleteItem Value="item.Value">@item.Value</AutocompleteItem></AutocompleteRow></ItemContent></AutocompleteList>
+</AutocompleteRoot>
+
+@code {
+    private readonly IReadOnlyList<ComboboxItemGroup<string>> groups = [new("g", ["apple", "avocado"]) { Label = "Group" }];
+}

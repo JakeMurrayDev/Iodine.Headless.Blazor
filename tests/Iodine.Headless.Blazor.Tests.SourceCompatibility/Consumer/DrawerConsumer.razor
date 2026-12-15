@@ -1,0 +1,53 @@
+<DrawerProvider>
+    <DrawerIndentBackground />
+    <DrawerIndent>
+        <div>
+            <DrawerTrigger Handle="handle" Payload="7" Disabled="false" NativeButton="true" id="drawer">Open</DrawerTrigger>
+            <DrawerRoot Handle="handle" DefaultOpen="false" DefaultTriggerId="drawer" DefaultSnapPoint="0.5" SnapPoints="points" SnapToSequentialPoints="true"
+                        SwipeDirection="SwipeDirection.Down" Modal="true" DisablePointerDismissal="false" OnOpenChange="@(args => open = args.Value)"
+                        OnOpenChangeComplete="@(_ => { })" OnSnapPointChange="HandleSnapPointChange">
+                <PayloadContent Context="count">
+                    <DrawerPortal Container="@("#app")" KeepMounted="true">
+                        <DrawerBackdrop ForceRender="true" />
+                        <DrawerViewport>
+                            <DrawerPopup InitialFocus="true" FinalFocus="true">
+                                <DrawerContent>
+                                    <DrawerTitle>@count notifications</DrawerTitle>
+                                    <DrawerDescription>All read.</DrawerDescription>
+                                    <DrawerClose Disabled="false" NativeButton="true">Close</DrawerClose>
+                                </DrawerContent>
+                            </DrawerPopup>
+                        </DrawerViewport>
+                    </DrawerPortal>
+                </PayloadContent>
+            </DrawerRoot>
+        </div>
+    </DrawerIndent>
+</DrawerProvider>
+
+<DrawerRoot TPayload="NoPayload" @bind-Open="open" @bind-SnapPoint="snap" SnapPoints="points" TriggerId="@triggerId" @ref="root">
+    <DrawerSwipeArea Disabled="false" SwipeDirection="SwipeDirection.Up" />
+    <DrawerVirtualKeyboardProvider>
+        <DrawerPortal>
+            <DrawerPopup InitialFocusResolver="@(_ => null)" FinalFocusResolver="@(_ => null)"><DrawerTitle>Sheet</DrawerTitle></DrawerPopup>
+        </DrawerPortal>
+    </DrawerVirtualKeyboardProvider>
+</DrawerRoot>
+
+@code {
+    private readonly DrawerHandle<int> handle = new();
+    private readonly IReadOnlyList<SnapPointValue> points = [0.5, "148px", 1];
+    private DrawerRoot<NoPayload>? root;
+    private SnapPointValue? snap = 0.5;
+    private string? triggerId;
+    private bool open;
+
+    private void HandleSnapPointChange(ValueChangeEventArgs<SnapPointValue?> args) => snap = args.Value;
+
+    private async Task CloseAsync()
+    {
+        triggerId = null;
+        await root!.CloseAsync();
+        root.Unmount();
+    }
+}

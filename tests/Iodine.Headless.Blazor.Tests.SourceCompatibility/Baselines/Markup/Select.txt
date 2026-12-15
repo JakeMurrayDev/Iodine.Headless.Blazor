@@ -1,0 +1,58 @@
+SelectLabel: <div id="id1-label">
+  "Font"
+SelectTrigger: <button aria-controls="id1-list" aria-expanded="true" aria-haspopup="listbox" aria-labelledby="id1-label" aria-required="true" data-base-ui-click-trigger data-popup-open data-popup-side="bottom" data-pressed id="id1" role="combobox" tabindex="0" type="button">
+  SelectValue: <span>
+    "a"
+  SelectIcon: <span aria-hidden="true" data-popup-open>
+    "▼"
+<span aria-hidden="true" data-base-ui-focus-guard data-type="outside" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">
+<span aria-owns="id2" style="clip-path: inset(50%); position: fixed; top: 0; left: 0">
+<div style="display: contents">
+  SelectPortal: <div data-base-ui-portal id="id2" style="display: none">
+    SelectBackdrop: <div data-open role="presentation" style="user-select: none; -webkit-user-select: none">
+    <div data-base-ui-inert data-iodine-cutout="id1" id="id1-backdrop" role="presentation" style="position: fixed; inset: 0; user-select: none; -webkit-user-select: none">
+    SelectPositioner: <div data-align="center" data-open data-side="bottom" role="presentation" style="position: fixed; top: 0px; left: 0px; --available-width: 100vw; --available-height: 100vh; opacity: 0; pointer-events: none;">
+      SelectScrollUpArrow: <div aria-hidden="true" data-direction="up" data-side="none" style="position: absolute">
+        "▲"
+      <style>
+        ".base-ui-disable-scrollbar{scrollbar-width:none}.base-ui-disable-scrollbar::-webkit-scrollbar{display:none}"
+      <span aria-hidden="true" data-base-ui-focus-guard data-type="inside" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">
+      SelectPopup: <div data-align="center" data-base-ui-focusable data-open data-side="none" role="presentation" tabindex="-1">
+        SelectList: <div class="base-ui-disable-scrollbar" id="id1-list" role="listbox">
+          SelectGroup: <div aria-labelledby="id3" role="group">
+            SelectGroupLabel: <div aria-hidden="true" id="id3">
+              "Group"
+            SelectItem: <div aria-selected="true" data-selected id="id4" role="option" tabindex="-1">
+              SelectItemIndicator: <span aria-hidden="true" data-selected>
+                "✔️"
+              SelectItemText: <div id="id5">
+                "A"
+            SelectItem: <div aria-disabled="true" aria-selected="false" data-disabled id="id6" role="option" tabindex="-1">
+              SelectItemText: <div id="id7">
+                "B"
+          SelectSeparator: <div data-orientation="horizontal" role="presentation">
+      <span aria-hidden="true" data-base-ui-focus-guard data-type="inside" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">
+      SelectScrollDownArrow: <div aria-hidden="true" data-direction="down" data-side="none" style="position: absolute">
+        "▼"
+<span aria-hidden="true" data-base-ui-focus-guard data-type="outside" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">
+<input aria-hidden="true" name="font" required style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: -1px; position: absolute" tabindex="-1" value="a">
+SelectTrigger: <button aria-expanded="false" aria-haspopup="listbox" data-base-ui-click-trigger data-disabled data-placeholder disabled id="id8" role="combobox" tabindex="0" type="button">
+  SelectValue: <span data-placeholder>
+    "Pick one"
+<input aria-hidden="true" disabled id="id8-hidden-input" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="-1" value>
+SelectTrigger: <button aria-controls="id9-list" aria-expanded="true" aria-haspopup="listbox" data-base-ui-click-trigger data-placeholder data-popup-open data-popup-side="bottom" data-pressed id="id9" role="combobox" tabindex="0" type="button">
+  SelectValue: <span data-placeholder>
+<span aria-hidden="true" data-base-ui-focus-guard data-type="outside" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">
+<span aria-owns="id10" style="clip-path: inset(50%); position: fixed; top: 0; left: 0">
+<div style="display: contents">
+  SelectPortal: <div data-base-ui-portal id="id10" style="display: none">
+    <div data-base-ui-inert data-iodine-cutout="id9" id="id9-backdrop" role="presentation" style="position: fixed; inset: 0; user-select: none; -webkit-user-select: none">
+    SelectPositioner: <div data-align="center" data-open data-side="bottom" role="presentation" style="position: fixed; top: 0px; left: 0px; --available-width: 100vw; --available-height: 100vh; opacity: 0; pointer-events: none;">
+      <style>
+        ".base-ui-disable-scrollbar{scrollbar-width:none}.base-ui-disable-scrollbar::-webkit-scrollbar{display:none}"
+      <span aria-hidden="true" data-base-ui-focus-guard data-type="inside" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">
+      SelectPopup: <div data-align="center" data-base-ui-focusable data-open data-side="bottom" id="id9-list" role="listbox" tabindex="-1">
+        SelectArrow: <div aria-hidden="true" data-align="center" data-open data-side="bottom" data-uncentered id="id11" style="position: absolute;">
+      <span aria-hidden="true" data-base-ui-focus-guard data-type="inside" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">
+<span aria-hidden="true" data-base-ui-focus-guard data-type="outside" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="0">
+<input aria-hidden="true" id="id9-hidden-input" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="-1" value>

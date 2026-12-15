@@ -1,0 +1,27 @@
+<Button @onclick="HandleClick" Disabled="@busy" FocusableWhenDisabled="true" NativeButton="true" type="submit">Save</Button>
+<Button @onclick="HandleClickAsync">Save in the background</Button>
+<Button @onclick="@(() => count++)" NativeButton="false" ClassValue="@(state => state.Disabled ? "off" : "on")" StyleValue="@(_ => "color: red")">
+    <Render><span></span></Render>
+    <ChildContent>Count @count</ChildContent>
+</Button>
+<Button @attributes="splat" @ref="button">
+    <RenderFunction Context="props"><button @attributes="props.Attributes" data-off="@props.State.Disabled">@props.ChildContent</button></RenderFunction>
+    <ChildContent>Render function</ChildContent>
+</Button>
+
+@code {
+    private readonly Dictionary<string, object> splat = new() { ["aria-label"] = "Save", ["data-testid"] = "splat" };
+    private Button? button;
+    private bool busy;
+    private int count;
+
+    private ElementReference? Element => button?.Element;
+
+    private void HandleClick(MouseEventArgs e)
+    {
+        e.PreventPartHandler();
+        busy = e.PartHandlerPrevented();
+    }
+
+    private async Task HandleClickAsync() => await Task.Yield();
+}

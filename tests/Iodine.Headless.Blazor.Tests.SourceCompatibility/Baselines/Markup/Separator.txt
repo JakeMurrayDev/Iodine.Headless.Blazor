@@ -1,0 +1,2 @@
+Separator: <div aria-orientation="horizontal" data-orientation="horizontal" role="separator">
+Separator: <div aria-orientation="vertical" data-orientation="vertical" role="separator">

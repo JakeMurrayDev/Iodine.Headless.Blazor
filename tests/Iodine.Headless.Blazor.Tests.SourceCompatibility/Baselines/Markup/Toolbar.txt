@@ -1,0 +1,10 @@
+ToolbarRoot: <div aria-orientation="horizontal" data-orientation="horizontal" role="toolbar">
+  ToolbarGroup: <div data-orientation="horizontal" role="group">
+    ToolbarButton: <button aria-disabled="false" data-focusable data-orientation="horizontal" id="id1" tabindex="-1" type="button">
+      "One"
+    ToolbarButton: <button aria-disabled="true" data-disabled data-focusable data-orientation="horizontal" id="id2" tabindex="-1" type="button">
+      "Two"
+  ToolbarSeparator: <div aria-orientation="vertical" data-orientation="vertical" role="separator">
+  ToolbarLink: <a data-orientation="horizontal" href="/a" id="id3" tabindex="-1">
+    "Link"
+  ToolbarInput: <input data-focusable data-orientation="horizontal" id="id4" tabindex="-1" value="a">

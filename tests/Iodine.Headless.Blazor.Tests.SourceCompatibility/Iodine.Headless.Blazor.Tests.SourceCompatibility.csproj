@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <!--
+    What a consumer's Razor code relies on and no assembly check sees (CONTEXT.md): parameter names and their silent failure,
+    inference, `@bind-*`, slots, parameter defaults, required parameters and the rendered markup. The library must not name
+    this project in InternalsVisibleTo: the code here compiles against the public surface only, as a consumer's does.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <!-- Outside the library's namespace, so the Razor code needs the same `@using` lines a consumer writes. -->
+    <RootNamespace>ConsumerApp</RootNamespace>
+    <!-- The tests read the C# the Razor compiler wrote for Consumer/ (ParameterBindingTests). -->
+    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+    <CompilerGeneratedFilesOutputPath>$(BaseIntermediateOutputPath)$(Configuration)/razor-generated</CompilerGeneratedFilesOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="bunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Iodine.Headless.Blazor\Iodine.Headless.Blazor.csproj" />
+    <!-- The shipped generator, which the package gives a consumer as an analyzer. -->
+    <ProjectReference Include="..\..\src\Iodine.Headless.Blazor.Generators\Iodine.Headless.Blazor.Generators.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <!-- Where the tests find the generated C# and the checked-in baselines. -->
+  <ItemGroup>
+    <AssemblyMetadata Include="ProjectDirectory" Value="$(MSBuildProjectDirectory)" />
+    <AssemblyMetadata Include="RazorGenerated" Value="$(MSBuildProjectDirectory)/$(CompilerGeneratedFilesOutputPath)" />
+  </ItemGroup>
+
+</Project>

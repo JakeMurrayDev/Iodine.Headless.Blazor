@@ -1,0 +1,78 @@
+<MenuTrigger Handle="handle" Payload="@("file")" Disabled="false" NativeButton="true" OpenOnHover="true" Delay="100" CloseDelay="50" id="file">File</MenuTrigger>
+<MenuRoot Handle="handle" DefaultOpen="false" DefaultTriggerId="file" Modal="true" Disabled="false" HighlightItemOnHover="true" LoopFocus="true" Orientation="Orientation.Vertical"
+          CloseParentOnEsc="false" OnOpenChange="@(args => open = args.Value)" OnOpenChangeComplete="@(_ => { })" OnItemHighlighted="@(args => highlighted = args.ItemId)">
+    <PayloadContent Context="name">
+        <MenuPortal Container="@("#app")" KeepMounted="true">
+            <MenuBackdrop />
+            <MenuPositioner Side="Side.Bottom" Align="Align.Start" SideOffset="@(new Offset(4) { Overrides = [new OffsetOverride(Side.Top, null, 8)] })" AlignOffset="0" Anchor="@("file")" ArrowPadding="5" Sticky="true"
+                            CollisionAvoidance="@(new CollisionAvoidance(FallbackAxisSide: FallbackAxisSide.End))" CollisionPadding="5"
+                            CollisionBoundary="@CollisionBoundaryValue.ClippingAncestors" DisableAnchorTracking="true" PositionMethod="PositionMethod.Fixed">
+                <MenuPopup FinalFocus="@("file")">
+                    <MenuArrow />
+                    <MenuViewport>
+                        <MenuItem CloseOnClick="true" Disabled="false" Label="New" NativeButton="false" @onclick="@(() => highlighted = name)">New</MenuItem>
+                        <MenuLinkItem CloseOnClick="true" Label="Docs" href="/docs">Docs</MenuLinkItem>
+                        <MenuSeparator Orientation="Orientation.Horizontal" />
+                        <MenuCheckboxItem @bind-Checked="wrap" CloseOnClick="false" Disabled="false" Label="Wrap" NativeButton="false" OnCheckedChange="@(args => wrap = args.Value)">
+                            <MenuCheckboxItemIndicator KeepMounted="true" /> Wrap
+                        </MenuCheckboxItem>
+                        <MenuCheckboxItem DefaultChecked="true">Ruler</MenuCheckboxItem>
+                        <MenuGroup>
+                            <MenuGroupLabel>Sort</MenuGroupLabel>
+                            <MenuRadioGroup TValue="string" @bind-Value="sort" Disabled="false" OnValueChange="@(args => sort = args.Value)">
+                                <MenuRadioItem Value="@("name")" CloseOnClick="false" Disabled="false" Label="Name" NativeButton="false">
+                                    <MenuRadioItemIndicator KeepMounted="true" /> Name
+                                </MenuRadioItem>
+                            </MenuRadioGroup>
+                            <MenuRadioGroup DefaultValue="1"><MenuRadioItem Value="1">One</MenuRadioItem></MenuRadioGroup>
+                        </MenuGroup>
+                        <MenuSubmenuRoot @bind-Open="submenuOpen" Disabled="false" HighlightItemOnHover="true" LoopFocus="true" Orientation="Orientation.Vertical" CloseParentOnEsc="true"
+                                         OnOpenChange="@(args => submenuOpen = args.Value)" OnOpenChangeComplete="@(_ => { })" OnItemHighlighted="@(args => highlighted = args.ItemId)">
+                            <MenuSubmenuTrigger Delay="100" CloseDelay="50" Disabled="false" Label="More" NativeButton="false" OpenOnHover="true">More</MenuSubmenuTrigger>
+                        </MenuSubmenuRoot>
+                        <MenuSubmenuRoot DefaultOpen="false"><MenuSubmenuTrigger>Other</MenuSubmenuTrigger></MenuSubmenuRoot>
+                    </MenuViewport>
+                </MenuPopup>
+            </MenuPositioner>
+        </MenuPortal>
+    </PayloadContent>
+</MenuRoot>
+
+@* With a filter. *@
+<MenuFilterProvider @bind-Value="query" OnValueChange="@(args => query = args.Value)" Filter="filter.Contains" AutoHighlight="@AutoHighlightValue.Always" Culture="CultureInfo.InvariantCulture">
+    <MenuRoot TPayload="NoPayload" @bind-Open="open" TriggerId="@triggerId" @ref="root">
+        <MenuTrigger TPayload="NoPayload">Find</MenuTrigger>
+        <MenuPortal>
+            <MenuPositioner>
+                <MenuPopup FinalFocusResolver="@(_ => null)">
+                    <MenuInput Disabled="false" />
+                    <MenuClear Disabled="false" NativeButton="true">Clear</MenuClear>
+                    <MenuList><MenuItem>New</MenuItem></MenuList>
+                    <MenuEmpty>Nothing</MenuEmpty>
+                </MenuPopup>
+            </MenuPositioner>
+        </MenuPortal>
+    </MenuRoot>
+</MenuFilterProvider>
+<MenuFilterProvider DefaultValue="n"><MenuRoot TPayload="NoPayload" /></MenuFilterProvider>
+
+@code {
+    private readonly MenuHandle<string> handle = new();
+    private readonly MenuFilter filter = MenuFilter.Create();
+    private MenuRoot<NoPayload>? root;
+    private string? highlighted;
+    private string? triggerId;
+    private string? query = string.Empty;
+    private string? sort = "name";
+    private bool open;
+    private bool submenuOpen;
+    private bool wrap;
+
+    private async Task CloseAsync()
+    {
+        triggerId = null;
+        await handle.CloseAsync();
+        await root!.CloseAsync();
+        root.Unmount();
+    }
+}

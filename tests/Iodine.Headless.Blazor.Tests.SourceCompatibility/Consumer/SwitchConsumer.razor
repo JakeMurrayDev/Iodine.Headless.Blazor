@@ -1,0 +1,10 @@
+<SwitchRoot @bind-Checked="on" Disabled="false" ReadOnly="false" Required="false" Name="wifi" Value="1" UncheckedValue="0" Form="settings" NativeButton="false"
+            OnCheckedChange="HandleChangeAsync"><SwitchThumb /></SwitchRoot>
+<SwitchRoot DefaultChecked="true" />
+<SwitchRoot Checked="on" CheckedChanged="@(value => on = value)" CheckedExpression="@(() => on)" />
+
+@code {
+    private bool on;
+
+    private async Task HandleChangeAsync(ValueChangeEventArgs<bool> args) => await Task.Delay(0);
+}

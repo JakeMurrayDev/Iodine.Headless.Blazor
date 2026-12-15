@@ -1,0 +1,84 @@
+<AutocompleteRoot TValue="Tag" Items="tags" @bind-Value="query" @bind-Open="open" OnValueChange="HandleValueChange" OnOpenChange="@(args => open = args.Value)"
+                  OnOpenChangeComplete="@(_ => { })" OnItemHighlighted="@(args => highlighted = args.Highlighted ? args.Value : null)"
+                  Mode="AutocompleteMode.Both" AutoHighlight="true" KeepHighlight="false" HighlightItemOnHover="true" LoopFocus="true"
+                  Filter="filter.Contains" ItemToStringValue="@(tag => tag.Name)" Limit="10" Culture="CultureInfo.InvariantCulture"
+                  OpenOnInputClick="true" SubmitOnItemClick="false" Modal="false" Virtualized="false" Disabled="false" ReadOnly="false" Required="true"
+                  Id="tag" Name="tag" Form="search" @ref="root">
+    <AutocompleteInputGroup>
+        <AutocompleteInput Disabled="false" placeholder="Tag" />
+        <AutocompleteClear Disabled="false" KeepMounted="true" NativeButton="true">Clear</AutocompleteClear>
+        <AutocompleteTrigger Disabled="false" NativeButton="true"><AutocompleteIcon /></AutocompleteTrigger>
+    </AutocompleteInputGroup>
+    <AutocompleteValue><TextContent Context="text">@text</TextContent></AutocompleteValue>
+    <AutocompletePortal Container="@("#app")" KeepMounted="true">
+        <AutocompleteBackdrop />
+        <AutocompletePositioner Side="Side.Bottom" Align="Align.Start" SideOffset="4" AlignOffset="0" Anchor="@("tag-anchor")" ArrowPadding="5" Sticky="false"
+                                CollisionAvoidance="@(new CollisionAvoidance(CollisionAvoidanceMode.Flip))" CollisionPadding="5"
+                                CollisionBoundary="@CollisionBoundaryValue.ClippingAncestors" DisableAnchorTracking="false" PositionMethod="PositionMethod.Absolute">
+            <AutocompletePopup InitialFocus="false" FinalFocus="true">
+                <AutocompleteArrow />
+                <AutocompleteStatus>@tags.Count tags</AutocompleteStatus>
+                <AutocompleteEmpty>No tags</AutocompleteEmpty>
+                <AutocompleteList>
+                    <ItemContent Context="item">
+                        <AutocompleteItem Value="item.Value" Index="item.Index" Disabled="false" NativeButton="false">@item.Value.Name</AutocompleteItem>
+                    </ItemContent>
+                </AutocompleteList>
+            </AutocompletePopup>
+        </AutocompletePositioner>
+    </AutocompletePortal>
+</AutocompleteRoot>
+
+@* Groups, inline, with the collection part; the query stays the part's own. *@
+<AutocompleteRoot ItemGroups="groups" FilteredItemGroups="groups" DefaultValue="b" DefaultOpen="false" Inline="true" Grid="true">
+    <AutocompleteInput />
+    <AutocompletePortal>
+        <AutocompletePositioner>
+            <AutocompletePopup InitialFocusResolver="@(_ => null)" FinalFocusResolver="@(_ => null)">
+                <AutocompleteList>
+                    <GroupContent Context="group">
+                        <AutocompleteGroup Items="group.Items">
+                            <AutocompleteGroupLabel>@group.Label</AutocompleteGroupLabel>
+                            <AutocompleteCollection>
+                                <ItemContent Context="item"><AutocompleteRow><AutocompleteItem Value="item.Value">@item.Value.Name</AutocompleteItem></AutocompleteRow></ItemContent>
+                            </AutocompleteCollection>
+                        </AutocompleteGroup>
+                        <AutocompleteSeparator Orientation="Orientation.Horizontal" />
+                    </GroupContent>
+                </AutocompleteList>
+            </AutocompletePopup>
+        </AutocompletePositioner>
+    </AutocompletePortal>
+</AutocompleteRoot>
+
+@* Filtered elsewhere: the consumer passes the filtered items. *@
+<AutocompleteRoot TValue="Tag" Items="tags" FilteredItems="tags" Value="@query" ValueChanged="@(value => query = value)" ValueExpression="@(() => query)">
+    <AutocompleteInput />
+    <AutocompleteValue>static</AutocompleteValue>
+</AutocompleteRoot>
+
+@code {
+    private readonly List<Tag> tags = [new("bug"), new("docs")];
+    private readonly AutocompleteFilter<Tag> filter = AutocompleteFilter.Create<Tag>();
+    private readonly List<ComboboxItemGroup<Tag>> groups = [new("All", [new Tag("bug")])];
+    private AutocompleteRoot<Tag>? root;
+    private Tag? highlighted;
+    private string? query = "b";
+    private bool open;
+
+    private void HandleValueChange(ValueChangeEventArgs<string> args)
+    {
+        if (args.Value.Length > 20)
+        {
+            args.Details.Cancel();
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        await root!.CloseAsync();
+        root.Unmount();
+    }
+
+    private sealed record Tag(string Name);
+}
