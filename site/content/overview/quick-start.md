@@ -160,7 +160,7 @@ The registration is the same as for Auto: both projects. Two rules follow from h
 
 #### Static server rendering
 
-A page without a render mode needs the registration in the server project. The components render their HTML, attributes and styles there, but no component opens, closes, toggles, moves focus or answers the keyboard. The parts that are native elements keep working as the browser's: a `Button`, an `Input` or `FieldControl`, and a `Form` that posts to the server.
+A page without a render mode needs the registration in the server project. The components render their HTML, attributes and styles there, but no component opens, closes, toggles, moves focus or answers the keyboard. The parts that are native elements keep working as the browser's: a `Button`, an `Input` and a `FieldControl`. To receive a form in a static page, see [Forms in static pages](/handbook/forms#forms-in-static-pages).
 
 #### An app at a sub-path
 

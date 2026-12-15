@@ -38,7 +38,7 @@ app.Use(async (context, next) =>
 });
 ```
 
-Then read the nonce while the page renders on the server and hand it to the interactive part of your app as a parameter. A cascading value from a statically rendered component, such as `App.razor`, does not reach interactive components, so the provider belongs inside the interactive root:
+Then read the nonce while the page renders on the server and hand it to the interactive part of your app as a parameter. A cascading value from a statically rendered component, such as `App.razor`, does not reach interactive components, so the provider belongs inside the interactive root, around the `Router` that `Routes.razor` already has:
 
 ```razor title="App.razor"
 <Routes @rendermode="InteractiveServer" Nonce="@Nonce" />
@@ -53,11 +53,7 @@ Then read the nonce while the page renders on the server and hand it to the inte
 
 ```razor title="Routes.razor"
 <CspProvider Nonce="@Nonce">
-    <Router AppAssembly="typeof(Program).Assembly">
-        <Found Context="routeData">
-            <RouteView RouteData="routeData" />
-        </Found>
-    </Router>
+    @* Keep the Router of your app here, unchanged. *@
 </CspProvider>
 
 @code {

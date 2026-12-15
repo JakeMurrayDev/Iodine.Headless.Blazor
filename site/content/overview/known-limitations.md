@@ -11,7 +11,8 @@ The components aim to behave as Base UI v1.9.0's do. This page lists where they 
 Without an interactive render mode, the components are HTML:
 
 - **Nothing responds.** Popups don't open, and checkboxes, switches, selects, tabs and sliders don't change. Give the component, or the page, an interactive render mode.
-- **Native form elements keep working.** An `Input`, a `FieldControl`, a `Button` and a `Form` with `method` and `action` attributes post as plain HTML does. A checkbox, radio group or select posts its initial value, because the user can't change it.
+- **Native form elements keep working.** An `Input`, a `FieldControl` and a `Button` work as plain HTML does. A checkbox, radio group or select posts its initial value, because the user can't change it.
+- **A Blazor page can't receive a post from the library's `Form`.** Blazor answers 400, because the form has no name, and `@formname` is only accepted on a `<form>` element. Use Blazor's `EditForm` with a `FormName` around the same fields, or post the `Form` to an endpoint of your own: see [Forms in static pages](/handbook/forms#forms-in-static-pages).
 - **What starts hidden stays hidden.** An open dialog or popover is rendered inside a hidden portal element until JavaScript moves it to the `<body>`, and an avatar keeps its fallback, because only JavaScript can tell that the image loaded.
 
 ## Prerendering
@@ -20,9 +21,9 @@ Prerendering is on by default in a Blazor Web App. The page arrives as HTML, and
 
 - **Register the services in the server project too**, or prerendering fails. See [Register the services](/overview/quick-start#register-the-services).
 - **Early input is lost.** Text typed into a field and clicks made before the component is interactive are not kept. This is Blazor's behaviour for every interactive component, a plain `<input @bind>` included. It matters most on the first WebAssembly visit, while the runtime downloads. To avoid it, turn prerendering off for that form, or disable the controls until `RendererInfo.IsInteractive` is `true`.
-- **An early submit is stopped.** A `Form` in an interactive component does not post to the server before it is interactive; the submission is dropped, not queued. If the form must work before that, or without JavaScript, render it statically.
+- **An early submit is stopped.** A `Form` in an interactive component does not post to the server before it is interactive; the submission is dropped, not queued. If the form must work before that, or without JavaScript, put it in a [static page](/handbook/forms#forms-in-static-pages).
 - **Focus set by `autofocus` is restored by the library, other focus isn't.** Use the `AutoFocus` parameter of `Input` or `FieldControl`.
-- **The HTML differs slightly before interactivity.** A control inside a `FieldRoot` has a generated `id` instead of yours until it is interactive, as in Base UI, so don't rely on that `id` in a script or stylesheet that runs earlier. Elements that need measuring, such as the tabs indicator and the thumbs of a slider with `ThumbAlignment.Edge`, stay hidden until then.
+- **The HTML differs slightly before interactivity.** A control inside a `FieldRoot` has a generated `id` instead of yours until it is interactive, as in Base UI, so don't rely on that `id` in a script or stylesheet that runs earlier. Elements that need measuring, such as the tabs indicator and the thumbs of a slider with `SliderThumbAlignment.Edge`, stay hidden until then.
 - **Toasts added while prerendering are dropped.** Add them from an event handler or from `OnAfterRenderAsync`.
 
 ## Blazor Server and latency
@@ -49,7 +50,11 @@ builder.Services.AddRazorComponents()
 
 ### Long text
 
-Blazor Server accepts messages of up to 32 KB from the browser and closes the connection when one is larger. A form control sends its whole text with each change, so about 30,000 plain characters is the most it can hold, and fewer with accents, emoji or line breaks. Beyond that, the connection closes and comes back, and your app doesn't receive the text. A plain `<input @bind>` behaves the same way. Set a `maxlength` on the control, or raise the limit:
+Blazor Server accepts messages of up to 32 KB from the browser and closes the connection when one is larger. A form control sends its whole text with each change, so about 30,000 plain characters is the most it can hold, and fewer with accents, emoji or line breaks. Beyond that, the connection closes and comes back, and your app doesn't receive the text. A plain `<input @bind>` behaves the same way.
+
+Two events send the text without a change. Leaving a control that holds such a text closes the connection once. An `@onfocus` handler on the control closes it again and again, because Blazor sends the text with every focus event; on a plain `<input>` it does the same.
+
+Set a `maxlength` on the control, or raise the limit:
 
 ```csharp title="Program.cs"
 builder.Services.AddRazorComponents()
@@ -61,7 +66,7 @@ With Auto, a first visit runs on the server, so all of this applies to it.
 
 ## Events and callbacks
 
-- **`@onclick:preventDefault` and the other event directives are not supported on parts**, and throw. Use `PreventPartHandler()` in C#, or a JavaScript listener. See [Customization](/handbook/customization#stopping-a-parts-own-handler).
+- **`@onclick:preventDefault` and the other event directives are not supported on parts.** You get a compiler error, an exception when the part renders, or no message at all: [Troubleshooting](/overview/troubleshooting#an-event-directive-on-a-part) says when. Use `PreventPartHandler()` in C#, or a JavaScript listener. See [Customization](/handbook/customization#stopping-a-parts-own-handler).
 - **Decide before the first `await`.** `Cancel()`, `AllowPropagation()`, `PreventUnmountOnClose()` and the assignment of a controlled value are read when your handler first yields. A controlled `Input` whose `ValueChanged` handler awaits before it stores the value puts the old text back. Store the value first, then await.
 - **A text edit can't be canceled on an uncontrolled field.** The browser has already changed the text, so `Cancel()` on a typed change doesn't restore it. To limit what can be typed, control the value.
 - **Events in a popup don't reach the component that declares it.** React sends events through its component tree; in the browser's DOM a portaled popup is at the end of the `<body>`. A `@onclick` or `@onkeydown` on an element around a `DialogRoot` doesn't see what happens in the dialog. Put the handler on the popup.
@@ -70,7 +75,7 @@ With Auto, a first visit runs on the server, so all of this applies to it.
 
 - **An element stays where the portal was declared.** It has `display: contents`, so it takes no space, but it counts for selectors such as `:last-child` and `* + *`.
 - **JavaScript animation libraries aren't integrated.** CSS transitions and animations are detected. For anything else, keep the popup mounted yourself and tell the Root when you are done: see [Manual unmounting](/handbook/animation#manual-unmounting).
-- **`ThumbAlignment.Edge` on Slider behaves as `EdgeClientOnly`.** Base UI places the thumbs with an inline script in the server's HTML; the port has no inline scripts, so the thumbs appear once the component is interactive.
+- **`SliderThumbAlignment.Edge` behaves as `SliderThumbAlignment.EdgeClientOnly`.** Base UI places the thumbs with an inline script in the server's HTML; the port has no inline scripts, so the thumbs appear once the component is interactive.
 
 ## Content that reads static data
 

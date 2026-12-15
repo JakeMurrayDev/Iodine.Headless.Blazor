@@ -459,6 +459,47 @@ Use `EditForm` in place of `Form`, as HTML does not nest forms. Its `OnValidSubm
 }
 ```
 
+### Forms in static pages
+
+A page without an interactive render mode can receive a form as well. Give the `EditForm` a `FormName`, take the model with `[SupplyParameterFromForm]`, and set each field's `Name` to the path of its value, which starts with the name of that parameter:
+
+```razor title="SignUpPage.razor"
+@page "/sign-up"
+@using System.ComponentModel.DataAnnotations
+
+<EditForm Model="SignUp" FormName="sign-up" OnValidSubmit="Save">
+    <DataAnnotationsValidator />
+    <FieldRoot Name="SignUp.Email">
+        <FieldLabel>Email</FieldLabel>
+        <FieldControl type="email" @bind-Value="SignUp!.Email" />
+        <FieldError />
+    </FieldRoot>
+    <Button type="submit">Sign up</Button>
+</EditForm>
+
+@code {
+    [SupplyParameterFromForm]
+    private SignUpModel? SignUp { get; set; }
+
+    protected override void OnInitialized() => SignUp ??= new();
+
+    private void Save()
+    {
+        // SignUp.Email holds what the user typed.
+    }
+
+    private sealed class SignUpModel
+    {
+        [Required(ErrorMessage = "Enter your email address.")]
+        public string? Email { get; set; }
+    }
+}
+```
+
+Without the `Name`, the field posts as `Email`, and Blazor leaves `SignUp.Email` empty. Only the controls that are native elements, `Input` and `FieldControl`, can be edited in a static page; the others post their initial value.
+
+The library's own `Form` renders a `<form>` without a name, so a Blazor page answers its post with 400. Post it to an endpoint of yours instead, such as one added with `app.MapPost`, through its `method` and `action` attributes.
+
 ## Managing field state yourself
 
 When the values and the validation live in your own component, or in a validation library you call from C#, give each field the verdict you reached instead of letting it validate itself. `FieldRoot` takes it through three parameters:
