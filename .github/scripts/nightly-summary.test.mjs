@@ -65,6 +65,13 @@ describe('nightly summary', () => {
     expect(summarizeNightly(nested).failures).toEqual([{ file: 'tabs.spec.ts', title: 'indicator › moves', project: 'wasm', failedRepeats: 1 }]);
   });
 
+  it('fails a run in which no test ran', () => {
+    const empty = summarizeNightly({ suites: [], stats: {} });
+    expect(empty.ok).toBe(false);
+    expect(empty.markdown).toContain('**No test ran.**');
+    expect(summarizeNightly(report([spec('server only', [test('wasm', 'skipped')])], { skipped: 1 })).ok).toBe(false);
+  });
+
   it('heads the summary with the run it is given, the Chromium nightly by default', () => {
     const passed = report([spec('moves', [test('server', 'expected')])], { expected: 1 });
     expect(summarizeNightly(passed).markdown).toMatch(/^### Nightly L4 \(full, both render modes/);
@@ -78,8 +85,9 @@ describe('nightly summary', () => {
         [
           spec('pinches', [excluded('firefox-server'), excluded('firefox-server'), excluded('webkit-server')]),
           spec('server only', [{ ...test('firefox-wasm', 'skipped'), annotations: [{ type: 'skip', description: 'Server only' }] }]),
+          spec('moves', [test('firefox-server', 'expected')]),
         ],
-        { skipped: 4 },
+        { expected: 1, skipped: 4 },
       ),
     );
     expect(ok).toBe(true);

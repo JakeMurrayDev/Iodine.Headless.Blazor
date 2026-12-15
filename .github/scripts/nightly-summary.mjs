@@ -30,6 +30,7 @@ export function summarizeNightly(report, { heading = NIGHTLY_HEADING } = {}) {
   const quarantined = new Set();
   let flaky = 0;
   let total = 0;
+  let skipped = 0;
 
   for (const fileSuite of report.suites ?? []) {
     for (const { spec, titles } of specsOf(fileSuite, [])) {
@@ -37,6 +38,7 @@ export function summarizeNightly(report, { heading = NIGHTLY_HEADING } = {}) {
       if (spec.tags?.includes('quarantine')) quarantined.add(`${fileSuite.file}::${title}`);
       for (const test of spec.tests ?? []) {
         total += 1;
+        if (test.status === 'skipped') skipped += 1;
         if (test.status === 'flaky') flaky += 1;
         if (test.annotations?.some(({ type, description }) => type === 'skip' && description?.startsWith(EXCLUSION))) {
           if (!excludedByProject.has(test.projectName)) excludedByProject.set(test.projectName, new Set());
@@ -53,7 +55,9 @@ export function summarizeNightly(report, { heading = NIGHTLY_HEADING } = {}) {
 
   const failures = [...failuresByTest.values()];
   flaky = Math.max(flaky, report.stats?.flaky ?? 0);
-  const ok = failures.length === 0 && flaky === 0;
+  // A run whose reports hold no executed test tested nothing: its shards were cancelled, or every title was skipped.
+  const ran = total - skipped;
+  const ok = failures.length === 0 && flaky === 0 && ran > 0;
   const stats = report.stats ?? {};
 
   const lines = [
@@ -65,6 +69,7 @@ export function summarizeNightly(report, { heading = NIGHTLY_HEADING } = {}) {
     ...(excludedByProject.size > 0 ? [`Excluded by tests/browser/cross-browser.ts: ${[...excludedByProject].map(([project, titles]) => `${project} ${titles.size}`).join(', ')}`] : []),
     '',
   ];
+  if (ran === 0) lines.push('**No test ran.**', '');
   if (failures.length > 0) {
     lines.push('**Failures**', '');
     for (const failure of failures) {
