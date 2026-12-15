@@ -1266,6 +1266,11 @@ export interface CompositeListOptions {
   deriveDisabledIndices?: boolean | undefined;
   /** The selected item's index; absent when none is selected. */
   selectedIndex?: number | undefined;
+  /**
+   * The highest act C# had received when it last changed `selectedIndex`; absent for none. A change older than the module's
+   * last act moves no highlight of the open list (decision 6's revision rule, as a highlight request's `act`).
+   */
+  selectedIndexAct?: number | undefined;
   /** Whether the items are a grid; absent for `false`. */
   grid?: boolean | undefined;
   // CMP-ALG-13.
@@ -4629,7 +4634,9 @@ function attachList(
       if (focusItemOnOpenOf(list) !== focusItemOnOpenOf(previous) && (!isOpen(state, session) || focusItemOnOpenOf(list) !== 'auto')) {
         state.focusItemOnOpen = focusItemOnOpenOf(list);
       }
-      if (selectedIndexOf(list) !== selectedIndexOf(previous)) {
+      // Decision 6's revision rule (the scenario suite, 2026-12-15): an index C# sent before it heard of the user's last
+      // highlight in the open list is older than that highlight, and moves neither it nor the word being typed.
+      if (selectedIndexOf(list) !== selectedIndexOf(previous) && (!isOpen(state, session) || state.acts <= (list.selectedIndexAct ?? 0))) {
         onSelectedIndexChange(state, handle);
       }
       applyHighlightRequest(state, handle);

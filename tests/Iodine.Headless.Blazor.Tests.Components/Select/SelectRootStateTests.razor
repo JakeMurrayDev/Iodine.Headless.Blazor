@@ -74,6 +74,33 @@
             .Select(options => options.GetProperty("session").TryGetProperty("answered", out JsonElement answered) ? answered.GetInt32() : 0)]);
     }
 
+    // The scenario suite, 2026-12-15: the index C# works out from the order the list reports carries the last of the user's moves
+    // C# had heard of, so the module drops one that a newer move overtook on its way (decision 6's revision rule).
+    [Fact(DisplayName = "port: the selected index says which of the user's moves C# had heard of")]
+    [Trait("Requirement", "CMP-STA-33")]
+    public async Task The_selected_index_says_which_of_the_users_moves_it_had_heard_of()
+    {
+        IRenderedComponent<SelectHost> cut = RenderSelect(@<SelectRoot TValue="string" DefaultValue="@("b")">
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectPortal>
+                <SelectPositioner>
+                    <SelectPopup>
+                        <SelectItem Value="@("a")">a</SelectItem>
+                        <SelectItem Value="@("b")">b</SelectItem>
+                        <SelectItem Value="@("c")">c</SelectItem>
+                    </SelectPopup>
+                </SelectPositioner>
+            </SelectPortal>
+        </SelectRoot>);
+        await cut.InvokeAsync(() => CompositeTwinOf("\"reference\":")!.OnListOpenRequest($$"""{"open":true,"reason":"list-navigation","event":{{Key("ArrowDown")}},"triggerId":null}"""));
+        await HighlightMovesAsync(cut, 0, 2);
+        await PublishOrderAsync(cut);
+
+        string[] sent = OnRenderer<string[]>(() => [.. CompositeHandle.Invocations["update"].Select(update => update.Arguments[0] as string ?? string.Empty).Where(json => json.Contains("selectedIndex", StringComparison.Ordinal))]);
+        Assert.NotEmpty(sent);
+        Assert.All(sent, json => Assert.Contains("\"selectedIndex\":1,\"selectedIndexAct\":2", json, StringComparison.Ordinal));
+    }
+
     [Fact(DisplayName = "sets the disabled state")]
     [Trait("Requirement", "SEL-API-13")]
     [Trait("Requirement", "SEL-DOM-03")]

@@ -39,6 +39,7 @@ internal sealed class ListNavigationBehavior : IDisposable
     private CompositeListOptions? options;
     private CompositeHighlightRequest? highlightRequest;
     private int seenAct;
+    private int selectedIndexAct;
     private bool enabled = true;
     private bool loopFocus;
     private string? orientation = Vertical;
@@ -195,7 +196,21 @@ internal sealed class ListNavigationBehavior : IDisposable
 
     /// <summary>Gets or sets the index of the selected item, which the list opens on.</summary>
     /// <value>The index, or <see langword="null"/>, the default, when no item is selected.</value>
-    public int? SelectedIndex { get => selectedIndex; set => Set(ref selectedIndex, value); }
+    public int? SelectedIndex
+    {
+        get => selectedIndex;
+        set
+        {
+            if (selectedIndex != value)
+            {
+                selectedIndex = value;
+
+                // Decision 6's revision rule, as for a highlight request: an index older than the user's last highlight moves nothing.
+                selectedIndexAct = seenAct;
+                options = null;
+            }
+        }
+    }
 
     /// <summary>Gets or sets a value indicating whether the items are a grid.</summary>
     /// <value><see langword="true"/> for a grid; the default is <see langword="false"/>.</value>
@@ -539,6 +554,7 @@ internal sealed class ListNavigationBehavior : IDisposable
         DisabledIndices = disabledIndices,
         DeriveDisabledIndices = deriveDisabledIndices,
         SelectedIndex = selectedIndex,
+        SelectedIndexAct = selectedIndexAct,
         Grid = grid,
         KeepOpenOnCrossOrientationKey = keepOpenOnCrossOrientationKey,
         NestedReturnFocusElement = nestedReturnFocusElement,

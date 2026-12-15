@@ -2931,6 +2931,32 @@ describe('list navigation rows without a Base UI title (port)', () => {
     expect(harness.highlights.at(-1)).toMatchObject({ index: 2, revision: 2 });
   });
 
+  // The scenario suite, 2026-12-15: C# learns the items' order, and with it the selected item's index, from the list that just
+  // showed, so on Server the index reaches the module a round trip later, behind the first keys typed into the list.
+  it('port: a selected index C# sent before a newer user highlight moves nothing, and one sent after it moves the highlight', async () => {
+    const harness = app({ items: ['UTC', 'Manila', 'Denver', 'Detroit'], list: { typeahead: { resetMs: 750 } } });
+    keyDown(harness.reference, 'ArrowDown');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(harness.item(0));
+    });
+    keyDown(menu(harness), 'd');
+    expect(document.activeElement).toBe(harness.item(2));
+
+    harness.update({ selectedIndex: 0 });
+    expect(document.activeElement).toBe(harness.item(2));
+    expect(harness.highlights.at(-1)).toMatchObject({ index: 2 });
+    // The word goes on where it was.
+    keyDown(menu(harness), 'e');
+    keyDown(menu(harness), 't');
+    expect(document.activeElement).toBe(harness.item(3));
+
+    const latest = (harness.highlights.at(-1) as { act?: number }).act ?? 0;
+    harness.update({ selectedIndex: 1, selectedIndexAct: latest });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(harness.item(1));
+    });
+  });
+
   // Issue 271 (PR 348's verification): a list attached again starts a new list state, while C# keeps the highest act it
   // received from the earlier one; a request stamped with that act, made before C# saw the new list's act, still loses to it.
   it('port: a C# highlight request stamped before a re-attached list\'s first user highlight loses to it', async () => {
