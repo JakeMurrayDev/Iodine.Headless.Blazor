@@ -290,6 +290,7 @@ describe('no L4', () => {
     const result = run([
       'tests/Iodine.Headless.Blazor.Tests/Store/StoreTests.cs',
       'tests/Iodine.Headless.Blazor.Tests.Components/Rendering/RenderPipelineTests.cs',
+      'tests/Iodine.Headless.Blazor.Tests.SourceCompatibility/Consumer/TabsConsumer.razor',
       'tests/Iodine.Headless.Blazor.Tests.Generators/PartState/PartStateGeneratorTests.cs',
     ]);
     expect(result).toMatchObject({ docs: false, code: true, l4: 'none', runL4: false });

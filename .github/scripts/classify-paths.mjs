@@ -44,6 +44,7 @@ const fixtureRoot = 'tests/Iodine.Headless.Blazor.Fixtures.Client/';
 const inertPrefixes = [
   'tests/Iodine.Headless.Blazor.Tests/',
   'tests/Iodine.Headless.Blazor.Tests.Components/',
+  'tests/Iodine.Headless.Blazor.Tests.SourceCompatibility/',
   'tests/Iodine.Headless.Blazor.Tests.Generators/',
   'samples/',
   'site/',
