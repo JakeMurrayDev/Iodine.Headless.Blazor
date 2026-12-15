@@ -45,7 +45,7 @@ The library is written for the browsers Base UI v1.9.0 supports: the features th
 | Firefox | 113 |
 | Safari, on macOS and iOS | 16.4 |
 
-Every change is tested automatically in Chromium, under both Server and WebAssembly. A bug in any of the browsers above is a bug in the library; report it with the browser's version. A minor release can raise these versions when it moves to a Base UI release that does.
+The automated browser tests run in Chromium, under both Server and WebAssembly. A bug in any of the browsers above is a bug in the library; report it with the browser's version. A minor release can raise these versions when it moves to a Base UI release that does.
 
 ## What stays stable
 
