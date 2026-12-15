@@ -622,6 +622,22 @@ describe('positioning module: the anchor', () => {
     expect(third.style.getPropertyValue('position')).toBe('absolute');
   });
 
+  // The scenario suite, 2026-12-15: a row removed with the menu it opened, while the popup is still on the page.
+  it('port: runs no pass against a trigger that left the document with nothing in its place', async () => {
+    stubViewport();
+    const { trigger, positioner } = setup();
+    await settle();
+    const transform = positioner.style.transform;
+    const passes = spies.computePosition.mock.calls.length;
+
+    trigger.remove();
+    window.dispatchEvent(new Event('resize'));
+    await settle();
+
+    expect(spies.computePosition.mock.calls.slice(passes).map((call) => call[0])).toEqual([]);
+    expect(positioner.style.transform).toBe(transform);
+  });
+
   it('starts no positioning pass while the anchor does not resolve, and starts when it does (FLT-STA-09)', async () => {
     const { update } = setup({ triggerId: 'missing' });
     await settle();

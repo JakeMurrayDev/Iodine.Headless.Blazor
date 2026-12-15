@@ -1333,7 +1333,11 @@ export function attach(
     if (isDetached() && refresh()) {
       return;
     }
+    // The trigger left the document and nothing took its place (a row deleted under its open menu): the popup stays put.
     const passReference = reference;
+    if (passReference === null) {
+      return;
+    }
     const strategy = options.positionMethod ?? 'absolute';
     // Issue 535: while `!isPositioned` the Positioner keeps `position: fixed` to prevent autoFocus scroll jumps, but
     // Floating UI's `getTrueOffsetParent` returns `null` and `getClippingElementAncestors` treats the chain as fixed
