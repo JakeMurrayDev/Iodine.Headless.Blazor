@@ -27,6 +27,8 @@ public sealed class PartIdGenerator
 
     private string prefix = Prefix;
     private int last;
+    private CultureInfo? culture;
+    private CultureInfo? uiCulture;
 
     /// <summary>Gets the scope a <see cref="PartIdScope"/> set for this generator's runtime.</summary>
     /// <value>The scope's prefix, for example <c>w</c>; <see langword="null"/> while no scope is set.</value>
@@ -64,11 +66,22 @@ public sealed class PartIdGenerator
     /// <summary>Records that a root received another setting, so that every part renders at its next parameter set.</summary>
     internal void ConfigurationChanged() => Configuration = unchecked((ushort)(Configuration + 1));
 
-    /// <summary>Determines whether a root received another setting since <paramref name="seen"/>, which takes the current number.</summary>
+    // Static content that reads a resource string or formats a number captures nothing, so the culture it was rendered in
+    // counts as a setting: an app that changes its language without a reload shows the new one at its next render.
+    /// <summary>Determines whether a root received another setting, or the culture changed, since <paramref name="seen"/>, which takes the current number.</summary>
     /// <param name="seen">The number the caller saw at its last parameter set.</param>
     /// <returns><see langword="true"/> if the number differs.</returns>
     internal bool HasNewConfiguration(ref ushort seen)
     {
+        CultureInfo currentCulture = CultureInfo.CurrentCulture;
+        CultureInfo currentUICulture = CultureInfo.CurrentUICulture;
+        if (!ReferenceEquals(culture, currentCulture) || !ReferenceEquals(uiCulture, currentUICulture))
+        {
+            culture = currentCulture;
+            uiCulture = currentUICulture;
+            ConfigurationChanged();
+        }
+
         ushort current = Configuration;
         if (seen == current)
         {
