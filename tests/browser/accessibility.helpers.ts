@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect, type CDPSession, type Locator, type Page } from '@playwright/test';
 import { Fixture, fixtureUrl, type RenderMode } from './helpers';
 
 // The accessibility specs' helpers (accessibility.spec.ts, accessibility.tree.spec.ts, accessibility.behavior.spec.ts).
@@ -106,6 +106,25 @@ interface AxNode {
   readonly childIds?: readonly string[];
 }
 
+const sessions = new WeakMap<Page, Promise<CDPSession>>();
+
+/**
+ * The page's one DevTools session, with the accessibility tree on until the page closes, as it is for a screen reader. A
+ * session per read, detached after it, switches the tree on and off: on a page that kept changing, Chromium's renderer
+ * crashed in 8 of 10 runs that way, and in none of 10 this way.
+ */
+function accessibilitySession(page: Page): Promise<CDPSession> {
+  let session = sessions.get(page);
+  if (!session) {
+    session = page.context().newCDPSession(page).then(async (created) => {
+      await created.send('Accessibility.enable');
+      return created;
+    });
+    sessions.set(page, session);
+  }
+  return session;
+}
+
 /**
  * The accessibility tree Chromium hands to assistive technology (the DevTools protocol's `Accessibility` domain): names and
  * descriptions as the browser computes them, which the attributes alone do not show. Ignored nodes are left out.
@@ -114,33 +133,29 @@ interface AxNode {
  * @returns The nodes in tree order.
  */
 export async function accessibilityTree(page: Page, ...roles: readonly string[]): Promise<AccessibleNode[]> {
-  const session = await page.context().newCDPSession(page);
-  try {
-    const { nodes } = (await session.send('Accessibility.getFullAXTree')) as unknown as { nodes: AxNode[] };
-    const byId = new Map(nodes.map((node) => [node.nodeId, node]));
-    const found: AccessibleNode[] = [];
-    const visit = (node: AxNode | undefined): void => {
-      if (!node) {
-        return;
-      }
-      const role = node.role?.value ?? '';
-      if (!node.ignored && (roles.length === 0 || roles.includes(role))) {
-        found.push({
-          role,
-          name: node.name?.value ?? '',
-          description: node.description?.value ?? '',
-          states: Object.fromEntries((node.properties ?? []).map((property) => [property.name, property.value.value])),
-        });
-      }
-      for (const child of node.childIds ?? []) {
-        visit(byId.get(child));
-      }
-    };
-    visit(nodes[0]);
-    return found;
-  } finally {
-    await session.detach();
-  }
+  const session = await accessibilitySession(page);
+  const { nodes } = (await session.send('Accessibility.getFullAXTree')) as unknown as { nodes: AxNode[] };
+  const byId = new Map(nodes.map((node) => [node.nodeId, node]));
+  const found: AccessibleNode[] = [];
+  const visit = (node: AxNode | undefined): void => {
+    if (!node) {
+      return;
+    }
+    const role = node.role?.value ?? '';
+    if (!node.ignored && (roles.length === 0 || roles.includes(role))) {
+      found.push({
+        role,
+        name: node.name?.value ?? '',
+        description: node.description?.value ?? '',
+        states: Object.fromEntries((node.properties ?? []).map((property) => [property.name, property.value.value])),
+      });
+    }
+    for (const child of node.childIds ?? []) {
+      visit(byId.get(child));
+    }
+  };
+  visit(nodes[0]);
+  return found;
 }
 
 /** The states a line of `describeNodes` shows, in this order; Chromium leaves the rest out of some roles' nodes. */
