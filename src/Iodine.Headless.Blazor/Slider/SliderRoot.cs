@@ -143,6 +143,7 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
     private object? boxedFieldValue;
     private int boxedVersion = -1;
     private bool warnedRange;
+    private RenderTurn? turn;
     private bool disposed;
 
     /// <summary>Initializes a new instance of the <see cref="SliderRoot"/> class.</summary>
@@ -447,6 +448,11 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
             return;
         }
 
+        if (!Enabled)
+        {
+            turn?.Rendered();
+        }
+
         await thumbList!.AfterRenderAsync(Enabled, Element, Id);
 
         // The part can go while the browser answers: what follows would attach a behavior nothing disposes, to no element.
@@ -465,6 +471,7 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
         if (disposing && !disposed)
         {
             disposed = true;
+            turn?.Rendered();
             DirectionContext?.RemoveListener(directionChanged);
             if (context is not null)
             {
@@ -495,6 +502,7 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        turn?.Rendered();
         thumbList!.AddAttributes(attributes, Id);
         if (context!.State.LabelledBy is { } labelledBy)
         {
@@ -999,6 +1007,17 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
                 Answered(request);
                 Flush();
                 throw;
+            }
+        }
+
+        if (applied && !SameRaw(candidate, RawValue))
+        {
+            // A busy circuit runs the consumer's render after this point (RenderTurn), so its value is read once that render
+            // ran; the requests behind this one wait for it too.
+            await (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
+            if (disposed)
+            {
+                return;
             }
         }
 

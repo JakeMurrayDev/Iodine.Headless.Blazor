@@ -91,6 +91,9 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
     private string? reactedSerialized;
     private WaitingCommit? waitingCommit;
     private string? commitProbe;
+    private RenderTurn? turn;
+    private Task? heldEdit;
+    private int lastEdit;
     private RenderKey renderedKey;
     private bool rendered;
     private bool initialized;
@@ -249,6 +252,7 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
     public void AddAttributes(AttributeList attributes, EventCallback onFocus)
     {
         rendered = true;
+        turn?.Rendered();
         renderedKey = CurrentKey();
         if (!valueFrozen)
         {
@@ -941,6 +945,16 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
         // The last review of ADR 05 Amendments 2026-12-03, item 3: an Enter's deferred commit compares the form's submission
         // count with the one at its keydown, so the count is the event's, whatever the keydown waits for below.
         int submitCount = form.SubmitCount;
+        if (heldEdit is { IsCompleted: false } held && StartsCommit(report))
+        {
+            // An edit whose answer a busy circuit holds back (RenderTurn): the commit validates the value it leaves.
+            await held.ConfigureAwait(true);
+            if (disposed)
+            {
+                return;
+            }
+        }
+
         bool waited = false;
         while (waitingCommit is { Ready: false } earlier && StartsCommit(report))
         {
@@ -1008,6 +1022,19 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
             if (!canceled)
             {
                 await SynchronousPart(parameters.ValueChanged.InvokeAsync(value)).ConfigureAwait(true);
+            }
+
+            // A busy circuit runs the consumer's render after this point (RenderTurn), so its value is read once that render ran;
+            // an edit a later one overtook meanwhile is left to the later edit's comparison.
+            lastEdit = report.Revision;
+            if (!string.Equals(controlled.Value, value, StringComparison.Ordinal))
+            {
+                heldEdit = (turn ??= new RenderTurn(stateHasChanged)).ReachAsync();
+                await heldEdit.ConfigureAwait(true);
+                if (disposed || lastEdit != report.Revision)
+                {
+                    return;
+                }
             }
 
             valueRevision = Math.Max(valueRevision, report.Revision);
@@ -1243,6 +1270,7 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
     // ADR 05 Amendments 2026-12-03, item 1: a commit still waiting for its states ends with the element it waits on.
     private void Unmount()
     {
+        turn?.Rendered();
         DropWaitingCommit();
         if (fieldScope is null)
         {

@@ -78,6 +78,7 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     private Task reports = Task.CompletedTask;
     private int refreshedRevision;
     private string serializedValue = string.Empty;
+    private RenderTurn? turn;
     private bool disposed;
     private NumberFieldRootState? state;
     private RenderFragment? cascade;
@@ -462,11 +463,15 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
         if (disposing)
         {
             disposed = true;
+            turn?.Rendered();
             fieldHalf?.Dispose();
         }
 
         base.Dispose(disposing);
     }
+
+    /// <inheritdoc />
+    protected override void AddPartAttributes(AttributeList attributes) => turn?.Rendered();
 
     // NUM-STR-01, NUM-DOM-06/07, NUM-ARIA-10; number-field/root/NumberFieldRoot.tsx:500-540.
     /// <inheritdoc />
@@ -571,6 +576,14 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
 
         // The format can change the text even when the value did not, so the parts render either way.
         UpdateState();
+        if (shouldFireChange && !Equality.StrictEquals(validated, CurrentValue))
+        {
+            // A busy circuit runs the consumer's render after this point (RenderTurn), so the next report, a step from the
+            // value that render brings, waits for it.
+            await (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
+            return true;
+        }
+
         StateHasChanged();
         return shouldFireChange;
     }
