@@ -1,0 +1,16 @@
+@* A family's tree the test can take away while the rest of the page, and its circuit, live on. *@
+@if (Show)
+{
+    <StaticTree Family="@Family" Root="@Root" />
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public string Family { get; set; } = string.Empty;
+
+    [Parameter]
+    public IReadOnlyDictionary<string, object>? Root { get; set; }
+
+    [Parameter]
+    public bool Show { get; set; } = true;
+}

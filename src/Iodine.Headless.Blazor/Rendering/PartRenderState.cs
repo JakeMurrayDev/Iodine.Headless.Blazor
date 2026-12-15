@@ -58,8 +58,6 @@ internal sealed class PartRenderState : IDisposable
         this.host = host;
     }
 
-    public AttributeList Merged => RenderWorkspace.LastMerged;
-
     public bool HasSlots => slots is { Count: > 0 };
 
     public List<HandlerSlot>? Slots => slots;

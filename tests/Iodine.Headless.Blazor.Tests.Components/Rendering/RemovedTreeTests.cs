@@ -1,0 +1,167 @@
+using System.Runtime.CompilerServices;
+using Bunit;
+using Iodine.Headless.Blazor.Tests.Components.Rendering.Consumers;
+using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.JSInterop;
+
+namespace Iodine.Headless.Blazor.Tests.Components.Rendering;
+
+/// <summary>
+/// What a family leaves behind when its tree goes while the circuit lives on, which is every navigation of an interactive
+/// page: no browser-side behavior, no .NET reference the browser could call, and no component the garbage collector cannot
+/// take. A circuit that is gone raises nothing.
+/// </summary>
+[Collection(StaticContentSkipCollection.Name)]
+public sealed class RemovedTreeTests
+{
+    private const string WarningsSwitch = "Iodine.Headless.Blazor.DevelopmentWarnings";
+
+    public static TheoryData<string, bool> Families() => StaticContentEquivalenceTests.Families();
+
+    [Theory(DisplayName = "port: a removed tree leaves no browser behavior, no .NET reference and no component behind")]
+    [Trait("Requirement", "ADR16-11")]
+    [MemberData(nameof(Families))]
+    public async Task A_removed_tree_leaves_nothing_behind(string family, bool developmentWarnings)
+    {
+        AppContext.SetSwitch(WarningsSwitch, developmentWarnings);
+        RecordingRuntime runtime = new();
+        Instances instances = new();
+        await using BunitContext context = Context(runtime, instances, new FailureLog());
+        try
+        {
+            IRenderedComponent<RemovableTree> cut = MountAndRemove(context, family);
+
+            await ReleasedAsync(context, cut, runtime);
+            Assert.Empty(instances.Alive());
+        }
+        finally
+        {
+            AppContext.SetSwitch(WarningsSwitch, true);
+        }
+    }
+
+    [Theory(DisplayName = "port: a tree whose circuit is gone is removed without an error")]
+    [Trait("Requirement", "ADR16-11")]
+    [MemberData(nameof(Families))]
+    public async Task A_tree_whose_circuit_is_gone_is_removed_without_an_error(string family, bool developmentWarnings)
+    {
+        AppContext.SetSwitch(WarningsSwitch, developmentWarnings);
+        RecordingRuntime runtime = new();
+        FailureLog log = new();
+        await using BunitContext context = Context(runtime, new Instances(), log);
+        try
+        {
+            IRenderedComponent<RemovableTree> cut = Mount(context, family);
+            log.Failures.Clear();
+            runtime.Disconnected = true;
+
+            cut.Render(p => p.Add(x => x.Show, false));
+            await cut.InvokeAsync(static () => { });
+
+            Assert.Empty(runtime.Behaviors.LiveReferences);
+            Assert.Empty(log.Failures);
+            Assert.False(context.Renderer.UnhandledException.IsCompleted);
+        }
+        finally
+        {
+            AppContext.SetSwitch(WarningsSwitch, true);
+        }
+    }
+
+    // A removed tree renders no more, so nothing but the dispatcher's own work says when its cleanup is through: the checks
+    // run between two items of that work, up to a ceiling.
+    private static async Task ReleasedAsync(BunitContext context, IRenderedComponent<RemovableTree> cut, RecordingRuntime runtime)
+    {
+        long started = Environment.TickCount64;
+        while ((runtime.Behaviors.Live.Any() || runtime.Behaviors.LiveReferences.Count > 0) && Environment.TickCount64 - started < 5_000)
+        {
+            await cut.InvokeAsync(static () => { });
+            await Task.Yield();
+        }
+
+        // An exception the renderer cannot route to a component ends a Server circuit.
+        Assert.Null(context.Renderer.UnhandledException.IsCompleted ? await context.Renderer.UnhandledException : null);
+        Assert.Empty(runtime.Behaviors.Live);
+        Assert.Empty(runtime.Behaviors.LiveReferences);
+    }
+
+    private static BunitContext Context(RecordingRuntime runtime, Instances instances, FailureLog log)
+    {
+        BunitContext context = new();
+        context.Services.AddSingleton<IJSRuntime>(runtime);
+        context.Services.AddSingleton<IComponentActivator>(instances);
+        context.Services.AddLogging(logging => logging.AddProvider(log));
+        context.Services.AddIodineHeadlessBlazor();
+        context.Renderer.SetRendererInfo(new RendererInfo("Server", isInteractive: true));
+        return context;
+    }
+
+    // Not inlined: the mounted tree's components must be out of the caller's frame.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static IRenderedComponent<RemovableTree> Mount(BunitContext context, string family) =>
+        context.Render<RemovableTree>(p => p.Add(x => x.Family, family).Add(x => x.Root, StaticContentEquivalenceTests.s_trees[family].Base.ToDictionary(pair => pair.Name, pair => pair.Value, StringComparer.Ordinal)));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static IRenderedComponent<RemovableTree> MountAndRemove(BunitContext context, string family)
+    {
+        IRenderedComponent<RemovableTree> cut = Mount(context, family);
+        cut.Render();
+        cut.Render(p => p.Add(x => x.Show, false));
+        return cut;
+    }
+
+    // Every component of the library the renderer created, weakly.
+    private sealed class Instances : IComponentActivator
+    {
+        private readonly List<(string Name, WeakReference Instance)> created = [];
+
+        public IComponent CreateInstance(Type componentType)
+        {
+            IComponent instance = (IComponent)Activator.CreateInstance(componentType)!;
+            if (componentType.Assembly == typeof(Button).Assembly)
+            {
+                created.Add((componentType.Name, new WeakReference(instance)));
+            }
+
+            return instance;
+        }
+
+        public IEnumerable<string> Alive()
+        {
+            Assert.NotEmpty(created);
+            for (int i = 0; i < 5 && created.Any(entry => entry.Instance.IsAlive); i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+
+            return created.Where(entry => entry.Instance.IsAlive).Select(entry => entry.Name);
+        }
+    }
+
+    private sealed class FailureLog : ILoggerProvider, ILogger
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<string> Failures { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Error;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel >= LogLevel.Error)
+            {
+                Failures.Enqueue(formatter(state, exception) + exception);
+            }
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+}
