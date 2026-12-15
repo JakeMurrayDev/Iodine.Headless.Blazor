@@ -572,6 +572,8 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
     private bool observedPresent;
 
+    private TValue[]? observedValues;
+
     private bool highlightDeferred;
 
     private (bool Emitted, TValue? Value, int Index) lastHighlight;
@@ -738,6 +740,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
     /// <summary>Gets a value indicating whether a query was typed since the popup opened.</summary>
     public bool QueryChangedAfterOpen => queryChangedAfterOpen;
+
+    /// <summary>Gets a value indicating whether the last parameter set brought another selection than the one observed before it.</summary>
+    public bool SelectionMoved { get; private set; }
 
     /// <summary>Gets a value indicating whether the root was given an input value or a default input value at its first render.</summary>
     public bool HasInputValue => HasInputValueParameter;
@@ -1266,7 +1271,8 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
         // AriaCombobox.tsx:1295-1308 (handleSelectedValueChanged): a controlled value the consumer changed outside a commit
         // resyncs the input to its label, whether or not the query changed since the open.
-        if (ObserveSelectedValue() && !firstSet && Single && !HasInputValueParameter && !State.InputInsidePopup)
+        SelectionMoved = ObserveSelection() && !firstSet;
+        if (SelectionMoved && Single && !HasInputValueParameter && !State.InputInsidePopup)
         {
             labelSynced = false;
             labelSyncPending = true;
@@ -1810,6 +1816,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             return false;
         }
 
+        int selection = State.SelectionRevision;
         await valueState.CommitAsync(value, inputs.ValueChanged);
         if (!valueState.IsControlled)
         {
@@ -1818,7 +1825,13 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
         // A controlled value the consumer has not taken yet leaves the selection as it was: its label sync waits for the
         // consumer's change (useValueChanged(selectedValue) runs on a change only).
-        OnSelectionCommitted(ObserveSelectedValue());
+        bool moved = ObserveSelection();
+
+        // A consumer that took the value in its callback rendered the root, whose parameter set ran the follow-ups.
+        if (State.SelectionRevision == selection)
+        {
+            OnSelectionCommitted(moved);
+        }
 
         // AUT-PTR-02, §16 Q7 (AriaCombobox.tsx:866-868; design point 1 (iii) of M5 track 11, settled by the orchestrator
         // 2026-11-12): None mode fills only while a Popup part is mounted (popupRef.current), so an inline list without one never fills.
@@ -1838,8 +1851,16 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             return false;
         }
 
+        int selection = State.SelectionRevision;
         await valuesState.CommitAsync(values, inputs.ValuesChanged);
-        OnSelectionCommitted();
+        ObserveSelection();
+
+        // A consumer that took the values in its callback rendered the root, whose parameter set ran the follow-ups.
+        if (State.SelectionRevision == selection)
+        {
+            OnSelectionCommitted();
+        }
+
         return true;
     }
 
@@ -2460,9 +2481,22 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
     }
 
-    // useValueChanged(selectedValue): whether the single selection moved since it was last observed, which records it.
-    private bool ObserveSelectedValue()
+    // useValueChanged(selectedValue): whether the selection moved since it was last observed, which records it. Controlled
+    // values compare by content with a copy, so a list the consumer changed in place moves the selection and an equal new
+    // list does not (ADR 16 rule 11).
+    private bool ObserveSelection()
     {
+        if (Multiple)
+        {
+            if (!valuesState.IsControlled || (observedValues is { } seen && !ItemEquality.IsDirty(SelectedValues, seen, null)))
+            {
+                return false;
+            }
+
+            observedValues = [.. SelectedValues];
+            return true;
+        }
+
         TValue? value = singlePresent ? valueState.Value : default;
         if (observedPresent == singlePresent && Equality.Is(observedValue, value))
         {

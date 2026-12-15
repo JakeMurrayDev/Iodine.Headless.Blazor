@@ -218,7 +218,6 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
         store.OnOpenChange = next.OnOpenChange;
         store.OpenChanged = next.OpenChanged;
         store.OnOpenChangeComplete = next.OnOpenChangeComplete;
-        bool wasSelected = store.State.HasSelectedValue;
         int selection = store.State.SelectionRevision;
         ComboboxSettings before = ComboboxSettings.Of(store.State);
         store.ApplyInputs(next, field?.Disabled ?? false, field?.Labelable.ControlId);
@@ -229,7 +228,7 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
 
         applied = true;
         store.ApplyOpenParameters(store.OpenState.IsControlled ? store.OpenState.Value : null, next.DefaultOpen);
-        if ((store.ValueState.IsControlled || store.ValuesState.IsControlled) && store.State.SelectionRevision == selection && wasSelected != store.State.HasSelectedValue)
+        if ((store.ValueState.IsControlled || store.ValuesState.IsControlled) && store.State.SelectionRevision == selection && store.SelectionMoved)
         {
             // A controlled value the consumer changed: the selection's follow-ups (CMB-STA-20) run once.
             store.OnControlledSelectionChanged();
