@@ -275,7 +275,7 @@ internal sealed class PositionerBehavior : IDisposable
         attaching = true;
         try
         {
-            handle = element is { } attached ? await twin.AttachAsync(attached, options, references) : await twin.AttachAsync(id!, options, references);
+            handle = element is { } attached ? await twin.AttachOrThrowAsync(attached, options, references) : await twin.AttachAsync(id!, options, references);
         }
         catch (JSException)
         {

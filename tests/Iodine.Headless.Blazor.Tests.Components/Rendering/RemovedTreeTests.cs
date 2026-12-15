@@ -178,6 +178,61 @@ public sealed class RemovedTreeTests
         Assert.True(problems.IsEmpty, $"{problems.Count} of {positions} positions failed:\n{string.Join('\n', problems.Order(StringComparer.Ordinal))}");
     }
 
+    // A part can lose its element and stay: `Render` gives another one, or `Enabled` goes off. What waits to attach to the old
+    // element then finds none. The first run answers everything before the change, which says when the last attach to an element
+    // the change takes was sent: no later position can fail. `Enabled`, which takes the id too, goes through the first alone.
+    [Theory(DisplayName = "port: a part that loses its element after any one answer of the browser raises nothing")]
+    [Trait("Requirement", "ADR16-11")]
+    [InlineData(nameof(Button.Render), true)]
+    [InlineData(nameof(Button.Enabled), false)]
+    public async Task A_part_that_loses_its_element_after_any_one_answer_raises_nothing(string parameter, bool everyPosition)
+    {
+        ConcurrentBag<string> problems = [];
+        int positions = 0;
+        await Parallel.ForEachAsync(await PartsWithAsync(parameter), Xunit.TestContext.Current.CancellationToken, async (part, _) =>
+        {
+            int last = await LoseElementAsync(int.MaxValue);
+            for (int answers = 0; answers <= (everyPosition ? last : 0); answers++)
+            {
+                await LoseElementAsync(answers);
+            }
+
+            async Task<int> LoseElementAsync(int answers)
+            {
+                RecordingRuntime runtime = new() { Stepwise = true };
+                Instances instances = new();
+                FailureLog log = new();
+                await using BunitContext context = Context(runtime, instances, log);
+                IRenderedComponent<RemovableTree> cut = Mount(context, part.Mount);
+                log.Failures.Clear();
+                for (int answered = 0; answered < answers && await AnswerNextAsync(cut, runtime); answered++)
+                {
+                }
+
+                HashSet<string> gone = instances.Elements();
+                cut.Render(p => p.Add(x => x.Path, part.Path).Add(x => x.Given, part.Given));
+                gone.ExceptWith(instances.Elements());
+                runtime.Removed = gone;
+                while (await AnswerNextAsync(cut, runtime))
+                {
+                }
+
+                Interlocked.Increment(ref positions);
+                string? problem = context.Renderer.UnhandledException.IsCompleted ? $"unhandled: {await context.Renderer.UnhandledException}" : log.Failures.FirstOrDefault();
+                if (problem is not null)
+                {
+                    problems.Add($"{part.Mount}, {part.Part.Name}.{parameter}, after {answers} answers: {problem}");
+                }
+
+                // The context waits for the disposals, which wait for the browser.
+                runtime.Stepwise = false;
+                return gone.Max(id => (int?)runtime.AttachSentAfter.GetValueOrDefault(id, -1)) ?? -1;
+            }
+        });
+
+        Assert.True(problems.IsEmpty, $"{problems.Count} of {positions} positions failed:\n{string.Join('\n', problems.Order(StringComparer.Ordinal))}");
+    }
+
     [Theory(DisplayName = "port: a tree whose circuit is gone is removed without an error")]
     [Trait("Requirement", "ADR16-11")]
     [MemberData(nameof(Families))]
@@ -216,7 +271,9 @@ public sealed class RemovedTreeTests
             {
                 if (part.GetProperty(parameter) is { } property && !given.ContainsKey(parameter))
                 {
-                    parts.TryAdd(part.Name, (mount, path, part, new Dictionary<string, object?>(StringComparer.Ordinal) { [parameter] = ParameterPool.ValuesOf(property, null)![^1] }));
+                    object? current = property.GetValue(Activator.CreateInstance(part));
+                    object? other = ParameterPool.ValuesOf(property, null)!.First(value => !Equals(value, current));
+                    parts.TryAdd(part.Name, (mount, path, part, new Dictionary<string, object?>(StringComparer.Ordinal) { [parameter] = other }));
                 }
             }
         }
@@ -345,6 +402,10 @@ public sealed class RemovedTreeTests
 
             return instance;
         }
+
+        // The ids of the elements the parts have now.
+        public HashSet<string> Elements() =>
+            [.. created.Select(static entry => entry.Instance.Target is { } part && part.GetType().GetProperty("Element")?.GetValue(part) is ElementReference element ? element.Id : null).OfType<string>()];
 
         public IEnumerable<string> Alive()
         {

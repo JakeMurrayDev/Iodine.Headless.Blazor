@@ -1,4 +1,5 @@
 using Iodine.Headless.Blazor.Interop;
+using Microsoft.AspNetCore.Components;
 using Microsoft.JSInterop;
 
 namespace Iodine.Headless.Blazor.Tests.Components.Interop;
@@ -28,6 +29,42 @@ public sealed class TwinAttachDisposalTests
         await disposing;
         await handle.UpdateAsync(new TestTwinOptions { Threshold = 1 });
         Assert.Equal(["import", "attach"], runtime.Calls);
+    }
+
+    // A part that stays can lose its element while the module loads: items arrive and take a menu's Empty part, or `Enabled`
+    // goes off. On Server the message carries the script's stack.
+    [Fact(DisplayName = "port: an attach whose element has left the page yields a no-op handle")]
+    [Trait("Requirement", "ADR04-attach-after-render")]
+    public async Task An_attach_whose_element_has_left_the_page_yields_a_no_op_handle()
+    {
+        StallingRuntime runtime = new();
+        await using TestTwin twin = new(runtime);
+
+        Task<TwinHandle<TestTwinOptions>> attaching = twin.AttachAsync(new ElementReference("1"), new TestTwinOptions()).AsTask();
+        runtime.FailAttach(new JSException("Iodine: no element for the reference\nError: Iodine: no element for the reference\n    at resolveElement"));
+
+        TwinHandle<TestTwinOptions> handle = await attaching;
+        await handle.UpdateAsync(new TestTwinOptions { Threshold = 1 });
+        Assert.Equal(["import", "attach"], runtime.Calls);
+    }
+
+    [Theory(DisplayName = "port: an attach that fails for another reason reports the error")]
+    [Trait("Requirement", "ADR04-attach-after-render")]
+    [InlineData("element", false, "Iodine: the module failed")]
+    [InlineData("element that the part attaches again itself", true, "Iodine: no element for the reference")]
+    [InlineData("id", false, "Iodine: no element for id 'base-ui-1'")]
+    public async Task An_attach_that_fails_for_another_reason_reports_the_error(string target, bool throwsWhenGone, string message)
+    {
+        StallingRuntime runtime = new();
+        await using TestTwin twin = new(runtime);
+
+        ValueTask<TwinHandle<TestTwinOptions>> attaching = target is "id" ? twin.AttachAsync("base-ui-1", new TestTwinOptions())
+            : throwsWhenGone ? twin.AttachOrThrowAsync(new ElementReference("1"), new TestTwinOptions())
+            : twin.AttachAsync(new ElementReference("1"), new TestTwinOptions());
+        runtime.FailAttach(new JSException(message));
+
+        JSException reported = await Assert.ThrowsAsync<JSException>(attaching.AsTask);
+        Assert.Equal(message, reported.Message);
     }
 
     // The module import completes at once; the attach waits until the test fails it. Every call is recorded.

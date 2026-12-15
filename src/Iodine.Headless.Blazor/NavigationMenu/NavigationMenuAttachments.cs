@@ -112,7 +112,7 @@ internal sealed class NavigationMenuModule : IAsyncDisposable
     {
         try
         {
-            handle = await Twin.AttachAsync(element, options, References(root));
+            handle = await Twin.AttachOrThrowAsync(element, options, References(root));
         }
         catch (JSException)
         {
@@ -269,7 +269,7 @@ internal sealed class NavigationMenuTransitions : IAsyncDisposable
         TransitionsOptions first = options();
         try
         {
-            handle = await Twin.AttachAsync(element, first);
+            handle = await Twin.AttachOrThrowAsync(element, first);
         }
         catch (JSException)
         {

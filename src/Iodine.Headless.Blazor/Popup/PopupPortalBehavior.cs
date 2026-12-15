@@ -312,7 +312,7 @@ internal sealed class PopupPortalBehavior : IAsyncDisposable
         TwinHandle<PortalOptions> attached;
         try
         {
-            attached = await twin.AttachAsync(node, options, references);
+            attached = await twin.AttachOrThrowAsync(node, options, references);
         }
         catch (JSException)
         {

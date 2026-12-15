@@ -249,7 +249,7 @@ internal sealed class DialogTransitions : IAsyncDisposable
         TwinHandle<TransitionsOptions> attached;
         try
         {
-            attached = await twin.AttachAsync(element, options);
+            attached = await twin.AttachOrThrowAsync(element, options);
         }
         catch (JSException)
         {

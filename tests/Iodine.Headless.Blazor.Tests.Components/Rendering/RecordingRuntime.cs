@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Reflection;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Components;
@@ -14,6 +15,7 @@ internal sealed class RecordingRuntime : IJSRuntime
     private readonly List<(string? Module, TaskCompletionSource Answer)> unanswered = [];
     private readonly HashSet<string> imported = new(StringComparer.Ordinal);
     private int inFlight;
+    private int answered;
 
     /// <summary>Gets the behaviors the browser holds.</summary>
     public RecordedBehaviors Behaviors { get; } = new();
@@ -29,6 +31,12 @@ internal sealed class RecordingRuntime : IJSRuntime
 
     /// <summary>Gets or sets a value indicating whether the page removed the tree: an attach sent from then on finds no element.</summary>
     public bool ElementsGone { get; set; }
+
+    /// <summary>Gets or sets the ids of the elements the page removed while the tree stayed: an attach sent to one finds none.</summary>
+    public IReadOnlySet<string>? Removed { get; set; }
+
+    /// <summary>Gets the number of answers the browser had given when the last attach to an element was sent, by the element's id.</summary>
+    public ConcurrentDictionary<string, int> AttachSentAfter { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Gets or sets a value indicating whether every call waits for an <see cref="AnswerNext"/> of its own.</summary>
     public bool Stepwise { get; set; }
@@ -106,6 +114,7 @@ internal sealed class RecordingRuntime : IJSRuntime
                 next = 0;
             }
 
+            answered++;
             answer = unanswered[next].Answer;
             unanswered.RemoveAt(next);
         }
@@ -123,7 +132,13 @@ internal sealed class RecordingRuntime : IJSRuntime
         private async ValueTask<TValue> Answer<TValue>(string identifier, object?[]? args)
         {
             runtime.Behaviors.AddReferences(args);
-            bool gone = runtime.ElementsGone && args is [ElementReference or string, ..] && typeof(TValue) == typeof(IJSObjectReference);
+            if (typeof(TValue) == typeof(IJSObjectReference) && args is [ElementReference target, ..])
+            {
+                runtime.AttachSentAfter[target.Id] = Volatile.Read(ref runtime.answered);
+            }
+
+            bool gone = typeof(TValue) == typeof(IJSObjectReference)
+                && ((runtime.ElementsGone && args is [ElementReference or string, ..]) || (args is [ElementReference element, ..] && runtime.Removed?.Contains(element.Id) is true));
             await runtime.BeforeAsync(typeof(TValue) == typeof(IJSObjectReference) ? "attach" : identifier);
             if (gone)
             {
