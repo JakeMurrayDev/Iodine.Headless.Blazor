@@ -86,7 +86,7 @@ public sealed partial class MenuRadioItem<TValue> : PartBase<MenuRadioItemState>
     // MNU-API-47
     /// <summary>Gets or sets the value the group takes when the item is selected.</summary>
     /// <value>The item's value, compared with the group's by strict equality.</value>
-    [Parameter]
+    [Parameter, EditorRequired]
     public TValue Value { get; set; } = default!;
 
     /// <summary>Gets or sets a value indicating whether a click on the item closes the menu.</summary>
