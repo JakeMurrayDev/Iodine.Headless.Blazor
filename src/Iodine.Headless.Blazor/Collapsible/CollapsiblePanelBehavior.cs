@@ -397,7 +397,7 @@ internal sealed class CollapsiblePanelBehavior : IDisposable
         Freeze();
         try
         {
-            handle = element is { } reference ? await twin.AttachOrThrowAsync(reference, options) : await twin.AttachAsync(PanelId, options);
+            handle = element is { } reference ? await twin.AttachOrThrowAsync(reference, options) : await twin.AttachOrThrowAsync(PanelId, options);
         }
         catch (JSException)
         {

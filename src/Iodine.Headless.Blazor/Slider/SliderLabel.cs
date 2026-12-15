@@ -304,7 +304,7 @@ public sealed partial class SliderLabel : PartBase<SliderLabelState>
         {
             try
             {
-                handle = await attachingTwin.AttachAsync(LabelId, options).ConfigureAwait(true);
+                handle = await attachingTwin.AttachOrThrowAsync(LabelId, options).ConfigureAwait(true);
             }
             catch (JSException)
             {

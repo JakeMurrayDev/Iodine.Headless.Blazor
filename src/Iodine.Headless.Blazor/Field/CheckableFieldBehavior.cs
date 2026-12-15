@@ -624,7 +624,7 @@ internal sealed class CheckableFieldBehavior : IDisposable, IFieldControlSource,
             {
                 try
                 {
-                    rootHandle = await attached.AttachAsync(rootId, rootOptions).ConfigureAwait(true);
+                    rootHandle = await attached.AttachOrThrowAsync(rootId, rootOptions).ConfigureAwait(true);
                 }
                 catch (JSException)
                 {

@@ -259,7 +259,7 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
         {
             attached = element is { } reference
                 ? await twin.AttachOrThrowAsync(reference, options, references)
-                : await twin.AttachAsync(id!, options, references);
+                : await twin.AttachOrThrowAsync(id!, options, references);
         }
         catch (JSException)
         {

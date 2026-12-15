@@ -854,7 +854,7 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
         {
             try
             {
-                handle = await twin.AttachAsync(renderedKey.Id, options).ConfigureAwait(true);
+                handle = await twin.AttachOrThrowAsync(renderedKey.Id, options).ConfigureAwait(true);
             }
             catch (JSException)
             {

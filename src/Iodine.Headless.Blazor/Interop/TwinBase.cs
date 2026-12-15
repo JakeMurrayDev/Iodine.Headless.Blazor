@@ -22,7 +22,7 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     where TOptions : TwinOptions
 {
     // twin.ts's resolveElement. On Server the message carries the script's stack after it.
-    private const string ElementGone = "Iodine: no element for the reference";
+    private const string ElementGone = "Iodine: no element for ";
 
     private readonly IJSRuntime jsRuntime;
     private readonly string modulePath;
@@ -224,10 +224,23 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     /// The elements and script-held objects the options name by index, sent after the twin's reference; or
     /// <see langword="null"/>, or an empty instance, to send none.
     /// </param>
-    /// <returns>The handle for the element; on a disposed twin, a handle that does nothing.</returns>
+    /// <returns>
+    /// The handle for the element; on a disposed twin, or when no element on the page has the id, a handle that does nothing.
+    /// </returns>
     public ValueTask<TwinHandle<TOptions>> AttachAsync(string elementId, TOptions options, TwinReferences? references = null)
     {
         return AttachAsync(elementId, elementId, elementCaptureId: null, options, references);
+    }
+
+    /// <summary>Attaches as the other overload does, for a part that attaches again when no element on the page had the id.</summary>
+    /// <param name="elementId">The <c>id</c> attribute of the element to attach to.</param>
+    /// <param name="options">The options sent with <c>attach</c>.</param>
+    /// <param name="references">The elements and script-held objects the options name by index, or <see langword="null"/>.</param>
+    /// <returns>The handle for the element; on a disposed twin, a handle that does nothing.</returns>
+    /// <exception cref="JSException">No element on the page has the id.</exception>
+    public ValueTask<TwinHandle<TOptions>> AttachOrThrowAsync(string elementId, TOptions options, TwinReferences? references = null)
+    {
+        return AttachAsync(elementId, elementId, elementCaptureId: null, options, references, throwsWhenGone: true);
     }
 
     // ADR 04 Amendments 2026-10-27 (decision 3, the token form; chosen by the user 2026-10-27): a popup Root, a tooltip
@@ -510,8 +523,9 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     // Amendments 2026-10-29 (gap 17 of M4 track 5): so does an attach whose twin was disposed while it was in flight,
     // since the part that left took its element with it ("no element for the reference"). The release-readiness review of
     // 2026-12-16: a part that stays can lose its element too while the module loads (items arrive and take a menu's Empty part,
-    // `Enabled` goes off). The handle then does nothing, as that of an element that left right after its attach. An id that names
-    // no element still throws: only a substitute renders one, and the sites that allow it catch that.
+    // `Enabled` goes off). The handle then does nothing, as that of an element that left right after its attach. So does an id that
+    // names no element, which only a substitute's attach sends: the element may have left, or the substitute never put the id on
+    // one. The script cannot tell which, so development warnings name the id. A site that attaches again catches the exception.
     private async Task<IJSObjectReference?> AttachCoreAsync<TTarget>(TTarget elementOrId, TOptions options, object[]? references, string?[]? captures, bool throwsWhenGone)
     {
         IJSObjectReference? imported = await ImportAsync();
@@ -544,7 +558,24 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         }
         catch (JSException exception) when (disposed || (!throwsWhenGone && exception.Message.Contains(ElementGone, StringComparison.Ordinal)))
         {
+            if (DevelopmentWarnings.IsEnabled && !disposed && elementOrId is string id)
+            {
+                _ = WarnNoElementAsync(id);
+            }
+
             return null;
+        }
+    }
+
+    private async Task WarnNoElementAsync(string id)
+    {
+        try
+        {
+            await jsRuntime.InvokeVoidAsync("console.error", $"Iodine: no element has the id '{id}' of a part, so the part's script does nothing. This is expected when the element was just removed. Otherwise, put the attributes that `Render` or `RenderFunction` receives, the id included, on the element it renders.");
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException)
+        {
+            // A development aid only.
         }
     }
 

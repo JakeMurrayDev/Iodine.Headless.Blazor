@@ -35,6 +35,13 @@ public sealed class RemovedTreeTests
             ])
             .ToDictionary(StringComparer.Ordinal);
 
+    private static readonly RenderFragment s_anotherElement = static builder =>
+    {
+        builder.OpenElement(0, "section");
+        builder.AddAttribute(1, "id", "another-id");
+        builder.CloseElement();
+    };
+
     public static TheoryData<string, bool> Families()
     {
         TheoryData<string, bool> data = [];
@@ -292,6 +299,72 @@ public sealed class RemovedTreeTests
 
     // A button's behavior works on one element. `Render` can give the part another one, and `Enabled` takes it and gives a new one
     // back: after the behavior was attached, or while its attach waits, which then finds no element.
+    // The review of the circuit fixes, 2026-12-16: the title above renders elements with a reference. A part whose element
+    // `RenderFunction` renders attaches by id, and the module names that id when the element has gone.
+    [Theory(DisplayName = "port: a part that attaches by id and loses its element before the browser answered raises nothing")]
+    [Trait("Requirement", "ADR16-11")]
+    [InlineData(nameof(Button.Enabled), "import")]
+    [InlineData(nameof(Button.Enabled), "attach")]
+    [InlineData(nameof(Button.Render), "import")]
+    [InlineData(nameof(Button.Render), "attach")]
+    public async Task A_part_that_attaches_by_id_and_loses_its_element_raises_nothing(string change, string held)
+    {
+        ConcurrentBag<string> problems = [];
+        int lost = 0;
+        await Parallel.ForEachAsync(await PartsWithAsync(nameof(Button.RenderFunction)), Xunit.TestContext.Current.CancellationToken, async (part, _) =>
+        {
+            Dictionary<string, object?> given = new(part.Given, StringComparer.Ordinal);
+            if (change is nameof(Button.Enabled))
+            {
+                if (part.Part.GetProperty(change) is null)
+                {
+                    return;
+                }
+
+                given[change] = false;
+            }
+            else
+            {
+                given[nameof(Button.RenderFunction)] = null;
+                given[nameof(Button.Render)] = s_anotherElement;
+            }
+
+            RecordingRuntime runtime = new() { Held = held };
+            FailureLog log = new();
+            await using BunitContext context = Context(runtime, new Instances(), log);
+            (string family, (string Name, object Value)[] parameters) = s_mounts[part.Mount];
+            IRenderedComponent<RemovableTree> cut = context.Render<RemovableTree>(p => p
+                .Add(x => x.Family, family)
+                .Add(x => x.Root, parameters.ToDictionary(static pair => pair.Name, static pair => pair.Value, StringComparer.Ordinal))
+                .Add(x => x.Path, part.Path)
+                .Add(x => x.Given, part.Given));
+            cut.Render();
+            await SettleAsync(cut, runtime, held: true);
+            log.Failures.Clear();
+            HashSet<string> gone = Ids(cut);
+            cut.Render(p => p.Add(x => x.Given, given));
+            gone.ExceptWith(Ids(cut));
+            runtime.Removed = gone;
+            if (gone.Count > 0)
+            {
+                Interlocked.Increment(ref lost);
+            }
+
+            await cut.InvokeAsync(runtime.Gate.SetResult);
+            await SettleAsync(cut, runtime);
+            string? problem = context.Renderer.UnhandledException.IsCompleted ? $"unhandled: {(await context.Renderer.UnhandledException).Message}" : log.Failures.FirstOrDefault();
+            if (problem is not null)
+            {
+                problems.Add($"{part.Mount}, {part.Part.Name}: {problem}");
+            }
+        });
+
+        Assert.True(lost > 0 && problems.IsEmpty, $"{lost} parts lost their id, {problems.Count} failed:\n{string.Join('\n', problems.Order(StringComparer.Ordinal))}");
+
+        static HashSet<string> Ids(IRenderedComponent<RemovableTree> cut) =>
+            [.. cut.FindAll("[id]").Select(static element => element.Id!)];
+    }
+
     [Theory(DisplayName = "port: the behavior of every button follows the part to a new element")]
     [Trait("Requirement", "ADR04-REATTACH")]
     [InlineData(nameof(Button.Render), false)]

@@ -32,7 +32,10 @@ internal sealed class RecordingRuntime : IJSRuntime
     /// <summary>Gets or sets a value indicating whether the page removed the tree: an attach sent from then on finds no element.</summary>
     public bool ElementsGone { get; set; }
 
-    /// <summary>Gets or sets the ids of the elements the page removed while the tree stayed: an attach sent to one finds none.</summary>
+    /// <summary>
+    /// Gets or sets the elements the page removed while the tree stayed, by their reference's id or their own: an attach sent to
+    /// one finds none.
+    /// </summary>
     public IReadOnlySet<string>? Removed { get; set; }
 
     /// <summary>Gets the number of answers the browser had given when the last attach to an element was sent, by the element's id.</summary>
@@ -137,13 +140,13 @@ internal sealed class RecordingRuntime : IJSRuntime
                 runtime.AttachSentAfter[target.Id] = Volatile.Read(ref runtime.answered);
             }
 
-            bool gone = typeof(TValue) == typeof(IJSObjectReference)
-                && ((runtime.ElementsGone && args is [ElementReference or string, ..]) || (args is [ElementReference element, ..] && runtime.Removed?.Contains(element.Id) is true));
+            string? named = args is [ElementReference element, ..] ? element.Id : args is [string elementId, ..] ? elementId : null;
+            bool gone = typeof(TValue) == typeof(IJSObjectReference) && named is not null && (runtime.ElementsGone || runtime.Removed?.Contains(named) is true);
             await runtime.BeforeAsync(typeof(TValue) == typeof(IJSObjectReference) ? "attach" : identifier);
             if (gone)
             {
                 // The page answers it in its turn, like every other call.
-                throw new JSException("Iodine: no element for the reference");
+                throw new JSException(args is [string, ..] ? $"Iodine: no element for id '{named}'" : "Iodine: no element for the reference");
             }
 
             if (typeof(TValue) != typeof(IJSObjectReference))
