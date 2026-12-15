@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { takeEarlyPress } from './early-press';
 import { attach } from './form';
 import * as initializer from './initializer';
 import { beforeServerStart, guardFormSubmissions } from './initializer';
@@ -16,6 +17,7 @@ import { createFakeTwin } from './test-support/fake-twin';
 import { disposeWithCircuit, type DotNetTwin, type TwinHandle } from './twin';
 
 const handles: TwinHandle[] = [];
+const recorderInstalled = Symbol.for('iodine.earlyPress.recorder');
 
 afterEach(() => {
   for (const handle of handles.splice(0)) {
@@ -70,6 +72,33 @@ describe('form guard', () => {
 
     expect(reported).toHaveLength(1);
     expect(submit(form)).toBe(true);
+  });
+});
+
+describe('the press recorder', () => {
+  // A standalone Server host calls `beforeServerStart` and no other hook before its page shows.
+  it.each(['beforeWebStart', 'beforeServerStart', 'beforeStart'] as const)('port: %s keeps the press made on a trigger before its module', { tags: ['coverage'] }, async (hook) => {
+    document.body.innerHTML = '<button data-base-ui-click-trigger></button>';
+    const trigger = document.querySelector('button')!;
+    vi.resetModules();
+    const fresh = await import('./initializer');
+    const add = vi.spyOn(document, 'addEventListener');
+    // The recorder is installed once per document, and an earlier test of this file installed it.
+    const marks = document as unknown as Record<symbol, boolean | undefined>;
+    const installed = marks[recorderInstalled];
+    marks[recorderInstalled] = undefined;
+    try {
+      fresh[hook]();
+      expect(add.mock.calls.map(([type]) => type)).toContain('click');
+      trigger.click();
+      expect(takeEarlyPress(trigger)?.type).toBe('click');
+    } finally {
+      for (const [type, listener, options] of add.mock.calls) {
+        document.removeEventListener(type, listener as EventListener, options);
+      }
+      add.mockRestore();
+      marks[recorderInstalled] = installed;
+    }
   });
 });
 

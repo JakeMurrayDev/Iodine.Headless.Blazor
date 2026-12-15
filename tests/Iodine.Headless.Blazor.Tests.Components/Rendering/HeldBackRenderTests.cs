@@ -113,6 +113,33 @@ public sealed class HeldBackRenderTests : IDisposable
         Assert.Equal(23, slider.LastOptions.GetProperty("values")[0].GetDouble());
     }
 
+    // What follows the wait, here the field's touched state, must not wait until the slider is turned on again.
+    [Fact(DisplayName = "port: a slider turned off while its step waits for a held back render finishes the step")]
+    [Trait("Requirement", "SLD-EVT-01")]
+    public async Task A_slider_turned_off_while_its_step_waits_for_a_held_back_render_finishes_the_step()
+    {
+        bool on = true;
+        IRenderedComponent<FieldRoot> cut = slider.Context.Render<FieldRoot>(field => field
+            .AddUnmatched("data-testid", "field")
+            .Add(x => x.ChildContent, SliderTestContext.Part<BusyScreen<double?>>(p => p
+                .Add(x => x.Value, 20)
+                .Add(x => x.ChildContent, screen => SliderTestContext.Part<SliderRoot>(root => root
+                    .Add(x => x.Enabled, on)
+                    .Add(x => x.Value, screen.Value)
+                    .Add(x => x.ValueChanged, screen.ValueChanged)
+                    .Add(x => x.ChildContent, SliderTestContext.Part<SliderControl>(control => control.Add(x => x.ChildContent, SliderTestContext.Part<SliderThumb>()))))))));
+        await slider.ReportThumbsAsync(cut);
+        BusyScreen<double?> busy = cut.FindComponent<BusyScreen<double?>>().Instance;
+
+        await busy.WhileRendersAreHeldBackAsync(() =>
+        {
+            _ = slider.RequestAsync(cut, "keyboard", 0, [21], baseRevision: 0);
+            on = false;
+        });
+
+        Assert.True(cut.Find("[data-testid=field]").HasAttribute("data-touched"));
+    }
+
     [Fact(DisplayName = "port: keeps the number field's steps when the consumer's renders are held back")]
     [Trait("Requirement", "NUM-KEY-12")]
     public async Task Keeps_the_number_fields_steps_when_the_consumers_renders_are_held_back()

@@ -1154,6 +1154,29 @@ describe.each([false, true])('useClick (synchronous: %s)', (synchronous) => {
       expect(waited.popup.changes).toEqual([]);
     });
 
+    // Blazor dispatched the press long ago, so C# takes the verdict of the consumer's onclick from that dispatch.
+    it('port: the replayed press says that its event is over', { tags: ['coverage'] }, () => {
+      const { popup, reference, attachTrigger } = Early();
+      click(reference);
+      attachTrigger();
+
+      const presses = synchronous ? popup.pressings : popup.requests.filter((request) => request.method === 'OnPress').map((request) => request.payload);
+      expect(presses).toEqual([expect.objectContaining({ open: true, deferred: true })]);
+    });
+
+    // The consumer's own handler for the press can open the popup in the task between the trigger's attach and the replay.
+    it('port: asks for nothing when the popup opened after the trigger attached', { tags: ['coverage'] }, () => {
+      const { popup, reference } = Early();
+      click(reference);
+      popup.attachTrigger(reference, { trigger: { click: {} } });
+      popup.setReference(reference);
+      popup.setOpen(true, 'none');
+      const changes = popup.changes.length;
+      vi.advanceTimersByTime(0);
+
+      expect([popup.open, popup.changes.length]).toEqual([true, changes]);
+    });
+
     it('port: leaves alone a popup that opened meanwhile, and a press its trigger already handled', () => {
       const open = Early({ initialOpen: true });
       click(open.reference);

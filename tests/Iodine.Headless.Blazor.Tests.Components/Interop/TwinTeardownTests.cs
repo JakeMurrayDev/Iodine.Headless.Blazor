@@ -41,11 +41,14 @@ public sealed class TwinTeardownTests
 
     // The circuit's end cancels every call still waiting for the browser's answer, and a client that is away lets it time out:
     // both reach the disposal as a canceled task, which ended the circuit.
-    [Fact(DisplayName = "port: a twin whose dispose call times out while the client is away tears down quietly")]
+    [Theory(DisplayName = "port: a twin whose dispose call times out while the client is away tears down quietly")]
     [Trait("Requirement", "ADR04-reattach-in-flight")]
-    public async Task A_twin_whose_dispose_call_times_out_while_the_client_is_away_tears_down_quietly()
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_twin_whose_dispose_call_times_out_while_the_client_is_away_tears_down_quietly(bool asTask)
     {
-        TwoAttachRuntime runtime = new() { DisposeFailure = new TaskCanceledException("The interop call timed out.") };
+        const string Message = "The interop call timed out.";
+        TwoAttachRuntime runtime = new() { DisposeFailure = asTask ? new TaskCanceledException(Message) : new OperationCanceledException(Message) };
         TestTwin twin = new(runtime);
         await twin.AttachAsync("base-ui-2", new TestTwinOptions { Threshold = 1 });
         await twin.AttachAsync("base-ui-3", new TestTwinOptions { Threshold = 2 });
