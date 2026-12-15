@@ -15,8 +15,10 @@
                 </AutocompleteEmpty>
                 <AutocompleteList TValue="string" class="@ListClass">
                     @* Each item is 2rem tall (32px), the size Virtualize is told. *@
-                    <Virtualize @ref="virtualize" Items="@filtered" ItemSize="32" OverscanCount="20" Context="item">
-                        <AutocompleteItem TValue="string" @key="item" Value="@item" class="@ItemClass">@item</AutocompleteItem>
+                    @* Only a window of the options is in the page, so each one states the length of the whole list and its place in it. *@
+                    <Virtualize @ref="virtualize" Items="@rows" ItemSize="32" OverscanCount="20" Context="row">
+                        <AutocompleteItem TValue="string" @key="row.Item" Value="@row.Item" Index="@row.Index"
+                                          aria-setsize="@rows.Length" aria-posinset="@(row.Index + 1)" class="@ItemClass">@row.Item</AutocompleteItem>
                     </Virtualize>
                 </AutocompleteList>
             </AutocompletePopup>
@@ -41,14 +43,16 @@
 
     private static readonly AutocompleteFilter<string> s_filter = AutocompleteFilter.Create<string>();
 
-    private Virtualize<string>? virtualize;
+    private Virtualize<(int Index, string Item)>? virtualize;
     private string[] filtered = s_items;
+    private (int Index, string Item)[] rows = [.. s_items.Index()];
 
     // The root is told the list is virtualized and given the filtered items, which Virtualize renders a window of.
     private void FilterItems(ValueChangeEventArgs<string> args)
     {
         string query = args.Value.Trim();
         filtered = query.Length == 0 ? s_items : [.. s_items.Where(item => s_filter.Contains(item, query))];
+        rows = [.. filtered.Index()];
     }
 
     // An item outside the rendered window has no element to scroll to, so a keyboard highlight is revealed through

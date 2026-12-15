@@ -301,7 +301,7 @@ Create a new item when the filter matches no items, opening a creation [Dialog](
 
 ### Virtualized
 
-Handle large lists efficiently with Blazor's `Virtualize` component. Set `Virtualized="true"` on the root, render the filtered values with `Virtualize` inside `ComboboxList`, and pass the same list as `FilteredItems`. `OnItemHighlighted` reports the highlighted index, so the keyboard highlight can be scrolled into view with `ScrollToItemAsync`.
+Handle large lists efficiently with Blazor's `Virtualize` component. Set `Virtualized="true"` on the root, render the filtered values with `Virtualize` inside `ComboboxList`, and pass the same list as `FilteredItems`. `OnItemHighlighted` reports the highlighted index, so the keyboard highlight can be scrolled into view with `ScrollToItemAsync`. Only a window of the items is in the page, so give each one `aria-setsize` (the number of filtered items) and `aria-posinset` (its position, from 1), or a screen reader counts only the rendered ones.
 
 <demo name="combobox/virtualized"></demo>
 

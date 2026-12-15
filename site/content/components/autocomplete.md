@@ -142,7 +142,7 @@ Display items in a grid layout: set `Grid="true"` on the root and wrap each row 
 
 ### Virtualized
 
-Efficiently handle large datasets with Blazor's `Virtualize` component. Set `Virtualized="true"` on the root, filter the items yourself and pass the result to the root's `FilteredItems` and to `Virtualize`. An item outside the rendered window has no element, so reveal a keyboard highlight from `OnItemHighlighted` with `Virtualize.ScrollToItemAsync`. An item without an `Index` takes its position among the filtered items.
+Efficiently handle large datasets with Blazor's `Virtualize` component. Set `Virtualized="true"` on the root, filter the items yourself and pass the result to the root's `FilteredItems` and to `Virtualize`. An item outside the rendered window has no element, so reveal a keyboard highlight from `OnItemHighlighted` with `Virtualize.ScrollToItemAsync`. An item without an `Index` takes its position among the filtered items. Only a window of the items is in the page, so give each one `aria-setsize` (the number of filtered items) and `aria-posinset` (its position, from 1), or a screen reader counts only the rendered ones.
 
 <demo name="autocomplete/virtualized"></demo>
 
