@@ -24,7 +24,7 @@ Implements the parts as C# classes in the namespace `Iodine.Headless.Blazor` (fl
 Every public and protected member is a promise for the whole of 1.x. The promise is written down twice, and the build compares the code with both records:
 
 - `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` in this folder (`Microsoft.CodeAnalysis.PublicApiAnalyzers`, build-time only): every public symbol, the members the generators emit included, with its type, nullability, parameter names, parameter defaults, constant values and enum values. A difference fails the build (RS0016 for a symbol the files do not list, RS0017 for a line no symbol matches).
-- The last stable package on nuget.org (the SDK's package validation, in `dotnet pack`), once `PackageValidationBaselineVersion` in `Directory.Build.props` names it. Empty means no comparison and no download, which is how 1.0.0 itself is built.
+- The last stable package on nuget.org (the SDK's package validation, in `dotnet pack`), once `PackageValidationBaselineVersion` in `Directory.Build.props` names it. Empty means no comparison and no download, which is how 1.0.0 itself is built. It compares attributes too, except those in `ApiCompatExcludedAttributes.txt`: the compiler's and the generator's own, which an ordinary fix changes. An attribute goes on that list only when no consumer can notice the difference, with the reason beside it.
 
 What neither sees (a parameter's initializer, `[EditorRequired]`, `[CascadingTypeParameter]`, a Razor attribute that no longer binds, the rendered markup) is held by `tests/Iodine.Headless.Blazor.Tests.SourceCompatibility`.
 

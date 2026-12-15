@@ -37,6 +37,7 @@
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'Iodine.Headless.Blazor'">
     <PackageReference Include="MinVer" PrivateAssets="all" />
     <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
+    <ApiCompatExcludeAttributesFile Include="$(MSBuildThisFileDirectory)src/Iodine.Headless.Blazor/ApiCompatExcludedAttributes.txt" />
   </ItemGroup>
 
 </Project>

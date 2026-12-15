@@ -1,0 +1,23 @@
+# The attributes package validation does not compare with the last stable package (Directory.Build.props,
+# CONTEXT.md "Public API"). Listed only when a change that consumers cannot notice alters the attribute; every
+# other attribute ([Parameter], [EditorRequired], [CascadingTypeParameter], the trimming annotations, ...) stays compared.
+
+# The compiler writes them. Their argument is the name of the generated state machine, which counts the members
+# above the method, so any member added to the class changes it; a method may also stop being async or an iterator.
+T:System.Runtime.CompilerServices.AsyncStateMachineAttribute
+T:System.Runtime.CompilerServices.AsyncIteratorStateMachineAttribute
+T:System.Runtime.CompilerServices.IteratorStateMachineAttribute
+
+# The compiler writes it on an auto-property's accessors and a record's members: writing one by hand removes it.
+T:System.Runtime.CompilerServices.CompilerGeneratedAttribute
+
+# The compiler writes both as a compressed form of nullability: the context is whatever most members of the type have,
+# so one more member can flip it. Nullability itself is recorded in PublicAPI.Shipped.txt.
+T:System.Runtime.CompilerServices.NullableAttribute
+T:System.Runtime.CompilerServices.NullableContextAttribute
+
+# Read by the library's own generator while the library compiles, never from its assembly. They say how a state reaches
+# the element's attributes, which may change; the attributes themselves are the tests' to hold.
+T:Iodine.Headless.Blazor.Rendering.PartStateAttribute
+T:Iodine.Headless.Blazor.Rendering.MirroredFieldAttribute
+T:Iodine.Headless.Blazor.Rendering.NotProjectedAttribute
