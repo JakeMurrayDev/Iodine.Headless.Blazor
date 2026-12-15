@@ -8,7 +8,7 @@
 | Docs page | `docs/src/app/(docs)/react/components/popover/page.mdx` |
 | Prefix | `POP` |
 | Status | implemented |
-| Revised | 2026-12-08 |
+| Revised | 2026-12-15 |
 | Builds on | none |
 | Derived by | none (Menu, PreviewCard and Tooltip share the same popup store and floating mechanisms but have their own documents) |
 | Depends on | [rendering-and-composition](../architecture/rendering-and-composition.md), [event-details-and-reasons](../architecture/event-details-and-reasons.md), [popup-store-and-handles](../architecture/popup-store-and-handles.md), [floating-and-positioning](../architecture/floating-and-positioning.md), [transitions-and-mounting](../architecture/transitions-and-mounting.md), [button-behavior](../architecture/button-behavior.md), [shared-utilities](../architecture/shared-utilities.md) |
@@ -1045,6 +1045,7 @@ Vocabulary: *post-commit, pre-paint*, *next frame*, *microtask* and *on animatio
   Port note 2026-12-01 (audit F3/F4, [issue 176](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues/176); ADR 04 Amendments 2026-12-01; conventions §3.5): C# attaches the Viewport's role at its first after-render, not after the portal's move (on a page's first popup the module attaches it when it loads, from the session the Viewport names in `data-iodine-viewport`, and C#'s attach adopts it), so a trigger change C# renders after the opening batch morphs, under latency too (ADR 01's row of 2026-11-19, narrowed the same day). The viewport suite no longer lags the switch's request (issue 441's `lagSwitchRequests`) nor waits for the handle (`waitForViewportAttached`). Tests (added): [L4] `viewportConformanceTests.ts` "port: morphs a trigger change made as soon as the opening render is in the page, under a 50 ms one-way circuit delay on Server" and "…, under a 150 ms one-way circuit delay on Server" (Server only; red 8 of 8 across the four families on the module before).
 - **POP-ANI-11** — MUST. Interaction handlers (dismiss listeners and the trigger/popup prop bags) are mounted while the popup is open or mounted, and permanently while the Root has a `handle` (PSH-STA-42/43); after a close-and-unmount without a handle they are torn down and re-created on the next open, with identical behavior.
   Source: `popover/root/PopoverRoot.tsx:86,91,232-265`. Test: [L2] `PopoverRoot.test.tsx` "rewires dismiss interactions after closing and reopening".
+  Port note 2026-12-15 (the scenario suite; ADR 04 Amendments 2026-11-11 and 2026-12-15): the session of a closed popover carries its dismissal options too, as Menu's and Dialog's do, since the `interactions` module reads them for an Escape inside the opening press's round trip; its listeners still run only while the popover is open or a press's open is on its way. Before, that Escape was lost on Server and the popover stayed open. Test (added): [L2] `PopoverRootTests.cs` "port: the session of a closed popover knows its dismissal, for an Escape that follows the opening press"; [L4] `scenarios.lifecycle.spec.ts` "Escape right after the press that opens a menu, a dialog and a popover closes them".
 
 **Server relaxations** (decisions/01-hosting-model-and-timing.md, relaxation table):
 

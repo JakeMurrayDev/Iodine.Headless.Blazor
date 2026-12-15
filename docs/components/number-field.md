@@ -8,7 +8,7 @@
 | Docs page | `docs/src/app/(docs)/react/components/number-field/page.mdx` |
 | Prefix | `NUM` |
 | Status | implemented |
-| Revised | 2026-12-08 |
+| Revised | 2026-12-15 |
 | Builds on | none |
 | Derived by | none |
 | Depends on | [rendering-and-composition](../architecture/rendering-and-composition.md), [event-details-and-reasons](../architecture/event-details-and-reasons.md), [button-behavior](../architecture/button-behavior.md), [field-and-form-infrastructure](../architecture/field-and-form-infrastructure.md), [shared-utilities](../architecture/shared-utilities.md) |
@@ -672,6 +672,7 @@ All keyboard handling is on the visible `Input`. The stepper buttons are outside
 - **NUM-KEY-12** — MUST. A keyboard step MUST start from the parsed display text when the text is dirty (sync suspended) — so stepping from typed `1.5` yields `2.5` even if the consumer never mirrored `1.5` back — and from the numeric value when the text is synced (never from the rounded display text, so `1.23456` steps to `2.23456`). When starting from the numeric value, the "last changed value" MUST first be reset to the current value so that a canceled step cannot later commit a stale value. If the dirty text does not parse, the step starts from the numeric value (via NUM-STA-17 when `null`).
   Source: `number-field/input/NumberFieldInput.tsx:283,367-373,387-400`. Test: [L4] `NumberFieldInput.test.tsx` "steps keyboard from dirty input text when the controlled value lags onValueChange", "increments with keyboard from numeric state, not rounded display text", "decrements with keyboard from numeric state, not rounded display text", "increments with keyboard from numeric state after a no-edit blur cycle", "does not commit a stale value when a synced keyboard step is canceled after an external change". Docs: CHANGELOG.md v1.6.0 "Fix committed values and keyboard stepping".
   Port note 2026-11-19 (M6 track 6, issue 277, PR 6b): green: L2 for the first two titles (`NumberFieldTypingTests`), L4 on both render modes for the other three (`number-field.input-a.spec.ts`).
+  Port note 2026-12-15 (the scenario suite; ADR 04 Amendments 2026-12-15, settled by the release-readiness work, the owner may overturn it): on a Server circuit whose renders are held back (FLD-API-15's note of that date) a change waits, before the next report runs, for the render that brings the consumer's value back, so each step starts from the value the one before it left. Test (added): [L2] `HeldBackRenderTests.cs` "port: keeps the number field's steps when the consumer's renders are held back", "port: steps the number field from the value the consumer kept once its held back render ran"; [L4] `scenarios.lifecycle.spec.ts` "edits made while the circuit holds its renders back are kept".
 
 ### 6.2 Pointer and touch
 

@@ -109,7 +109,7 @@ public sealed class HeldBackRenderTests : IDisposable
     }
 
     [Fact(DisplayName = "port: keeps the number field's steps when the consumer's renders are held back")]
-    [Trait("Requirement", "NUM-STA-17")]
+    [Trait("Requirement", "NUM-KEY-12")]
     public async Task Keeps_the_number_fields_steps_when_the_consumers_renders_are_held_back()
     {
         IRenderedComponent<BusyScreen<double?>> cut = RenderNumberField();
@@ -126,7 +126,7 @@ public sealed class HeldBackRenderTests : IDisposable
     }
 
     [Fact(DisplayName = "port: steps the number field from the value the consumer kept once its held back render ran")]
-    [Trait("Requirement", "NUM-STA-17")]
+    [Trait("Requirement", "NUM-KEY-12")]
     public async Task Steps_the_number_field_from_the_value_the_consumer_kept_once_its_held_back_render_ran()
     {
         IRenderedComponent<BusyScreen<double?>> cut = RenderNumberField(refuses: true);

@@ -8,7 +8,7 @@
 | Docs page | `docs/src/app/(docs)/react/components/slider/page.mdx` |
 | Prefix | `SLD` |
 | Status | implemented |
-| Revised | 2026-12-08 |
+| Revised | 2026-12-15 |
 | Builds on | none |
 | Derived by | none |
 | Depends on | [rendering-and-composition](../architecture/rendering-and-composition.md), [event-details-and-reasons](../architecture/event-details-and-reasons.md), [field-and-form-infrastructure](../architecture/field-and-form-infrastructure.md), [composite-and-list-navigation](../architecture/composite-and-list-navigation.md), [transitions-and-mounting](../architecture/transitions-and-mounting.md), [shared-utilities](../architecture/shared-utilities.md) |
@@ -826,6 +826,7 @@ Not applicable — the slider has no popup; nothing is dismissed by outside pres
 
 - **SLD-EVT-01** — MUST. Every candidate that passes SLD-STA-09 MUST be reported through `onValueChange(candidate, details)` **before** any state is updated; `details` MUST expose `reason`, `event` (SLD-EVT-04), `activeThumbIndex`, `cancel()`, `allowPropagation()`, `isCanceled`, `isPropagationAllowed` and `trigger` (`undefined`) per EVD-API-01.
   Source: `slider/root/SliderRoot.tsx:193-226,236-238`, `slider/control/SliderControl.tsx:298-303`. Test: [L2] `SliderRoot.test.tsx` "should call handlers", "provides the change reason for input events".
+  Port note 2026-12-15 (the scenario suite; ADR 04 Amendments 2026-12-15, settled by the release-readiness work, the owner may overturn it): on a Server circuit whose renders are held back (FLD-API-15's note of that date) a request waits, before the next one starts, for the render that brings the consumer's value back, so each key steps from the value the one before it left. Test (added): [L2] `HeldBackRenderTests.cs` "port: keeps the slider's steps when the consumer's renders are held back"; [L4] `scenarios.lifecycle.spec.ts` "edits made while the circuit holds its renders back are kept".
 - **SLD-EVT-02** — MUST. `reason` MUST be `'input-change'` for a native change of the range input, `'keyboard'` for §6.1, `'track-press'` for the initial press of §6.2, and `'drag'` for tracked moves; no slider code path emits `'none'`. Port note (2026-11-18; design point 7 (a) of M6 track 4, settled by the orchestrator 2026-11-18): the `input-change` L4 title sets `input.value` and dispatches `input` in the page (the `list-values.spec.ts` precedent); the module reports `input` and a `change` that changed the value.
   Source: `slider/root/SliderRoot.tsx:233`, `slider/control/SliderControl.tsx:347,434,539`. Test: [L2] `SliderRoot.test.tsx` "provides the change reason for input events", "provides the change reason for keyboard interactions", "provides the change reason for track presses", "should update aria-valuenow"; `SliderThumb.test.tsx` "handles change events" (L4 for the keyboard, track-press and drag clauses).
 - **SLD-EVT-03** — MUST. Calling `details.cancel()` inside `onValueChange` MUST prevent the commit (EVD-EVT-05): the raw value, every attribute and `onValueCommitted` stay untouched for that candidate; a drag continues from the previously applied value, a canceled swap keeps the originally pressed thumb (SLD-PTR-10), and the gesture's commit (if any) uses the last non-canceled value (SLD-EVT-12).
