@@ -129,10 +129,11 @@ internal sealed class ComboboxListBehavior<TValue> : IAsyncDisposable
 
         data = new ReceivedDataReader(store.Data, services.RequestRender);
 
-        // The open state reaches the list's sync.Handle with no render of the list (decision 11: its items render only on a
-        // membership change).
+        // The open state, and an input that mounts or goes after the list did, reach the list's sync.Handle with no render of
+        // the list (decision 11: its items render only on a membership change).
         openSubscription = new SelectorSubscription<ComboboxStoreState>(store, onOpenChanged);
         openSubscription.Select(ComboboxStoreState.Open);
+        openSubscription.Select(ComboboxStoreState.InsidePopup);
         composite.SetList(store.ListNavigation, CompositeListRole.Floating);
         composite.ReportItems = !store.State.HasItems;
         twin = new ComboboxTwin(services.JSRuntime);
@@ -664,14 +665,10 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         item = new CompositeItemBehavior(composite, services.Family + "Item", onKeyDown, services.RequestRender);
         SelectorSubscription<ComboboxStoreState> subscription = subscribe(store);
         subscription.Select(static state => state.Disabled);
-        subscription.Select(static state => state.SelectionMode);
 
         // ComboboxItem.tsx:224-286: a virtualized item resolves its index from the filtered values, so it renders again when
-        // they change (the flag is stable for an item's lifetime).
-        if (store.State.Virtualized)
-        {
-            subscription.Select(static state => state.MembershipRevision);
-        }
+        // they change. One selection with the mode, so an item of a plain list holds nothing for it; the root's flag can change.
+        subscription.Select(static state => (state.SelectionMode, IndexedMembership(state)));
 
         // Base UI's `isSelected` selector with the item's value as its argument: re-evaluated on a selection change and when
         // the value changes (the argument compares by value, so the owner alone would never re-evaluate).
@@ -737,7 +734,7 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
             item!.SetConsumerAttributes(disabled ? null : consumerAttributes);
         }
 
-        if (follows || (explicitIndex is null && root.State.Virtualized && resolvedMembership != root.State.MembershipRevision))
+        if (follows || (explicitIndex is null && resolvedMembership != IndexedMembership(root.State)))
         {
             Register(root);
         }
@@ -831,15 +828,17 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         await item!.AfterRenderAsync(element);
     }
 
+    private static int IndexedMembership(ComboboxStoreState state) => state.Virtualized ? state.MembershipRevision : -1;
+
     // ComboboxItem.tsx:73-81: the index is the explicit one, else, under a virtualized root, the item's position among the
     // filtered values, else the module's document order; an index of -1 leaves the item unregistered, with no id unless the
     // consumer gave one, and the module's registry drops it.
     private void Register(ComboboxStore<TValue> root)
     {
         int? index = explicitIndex;
+        resolvedMembership = IndexedMembership(root.State);
         if (index is null && root.State.Virtualized)
         {
-            resolvedMembership = root.State.MembershipRevision;
             index = root.FilteredIndexOf(value, NullItem);
         }
 

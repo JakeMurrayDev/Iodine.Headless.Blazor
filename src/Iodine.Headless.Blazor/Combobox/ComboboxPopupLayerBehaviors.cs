@@ -503,6 +503,9 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
 
     private bool published;
 
+    // The input's place the focus manager's inputs were last made for.
+    private bool guardedInside;
+
     private string? id;
 
     private string? dismissId;
@@ -632,7 +635,16 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
 
     /// <summary>Renders the focus manager's guard before the popup.</summary>
     /// <param name="builder">The part's render tree builder.</param>
-    public void BuildBeforeElement(RenderTreeBuilder builder) => focus.BuildBeforeElement(builder);
+    public void BuildBeforeElement(RenderTreeBuilder builder)
+    {
+        // An input that mounts or goes after the popup did changes the guards, with no parameter set of the popup.
+        if (guardedInside != Store.State.InputInsidePopup)
+        {
+            focus.SetInputs(FocusInputs());
+        }
+
+        focus.BuildBeforeElement(builder);
+    }
 
     /// <summary>Renders the end dismiss button and the focus manager's guard after the popup.</summary>
     /// <param name="builder">The part's render tree builder.</param>
@@ -702,6 +714,7 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
         ComboboxStoreState state = Store.State;
         PopupLifecycleState lifecycle = state.Lifecycle;
         bool inside = state.InputInsidePopup;
+        guardedInside = inside;
         bool modal = !inside || state.Modal;
         InteractionType method = lifecycle.OpenMethod ?? InteractionType.Unknown;
         List<string> insideIds = [];
