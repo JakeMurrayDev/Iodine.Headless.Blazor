@@ -20,6 +20,7 @@
 import { classifyClick, dispatchClickWithModifiers, type InteractionType } from './button';
 import { decide } from './decide';
 import { activeElement, closest, contains, getTarget, isElement, isHTMLElement, isMouseWithinBounds, observeBackdropInsertions, ownerDocument, ownerWindow, platform } from './dom';
+import { takeEarlyPress } from './early-press';
 import { eventInfo, type EventInfo } from './event-info';
 import { cancelFrame, requestFrame } from './transitions';
 import {
@@ -3421,6 +3422,7 @@ function createClickController(context: HandleContext): Controller {
   const element = context.element as HTMLElement;
   const frame = createFrameRequest();
   const touchOpenTimeout = createTimer();
+  const earlyPressTimer = createTimer();
   let pointerType: 'mouse' | 'pen' | 'touch' | 'virtual' | string | undefined;
   // The enhanced click handler's last pointerdown type (PSH-ALG-19), kept apart from useClick's own record.
   let lastPressPointerType: PressInteractionType = '';
@@ -3573,6 +3575,7 @@ function createClickController(context: HandleContext): Controller {
 
   // FLT-PTR-03.
   const onClick = (event: MouseEvent) => {
+    takeEarlyPress(element);
     if (ignoreClick) {
       ignoreClick = false;
       return;
@@ -3644,9 +3647,23 @@ function createClickController(context: HandleContext): Controller {
     startedEvent = null;
     frame.cancel();
     touchOpenTimeout.clear();
+    earlyPressTimer.clear();
   };
 
   install();
+
+  // A press made before the trigger listened (early-press.ts) opens the popup now, in a task of its own, once C# has the
+  // handle. It only opens: a popup open by then was opened meanwhile, as by the consumer's own handler for the press. Its
+  // dispatch is over, so it takes the verdict of the consumer's onclick that ran there, as a deferred press does.
+  const earlyPress = takeEarlyPress(element);
+  if (earlyPress !== null && clickOptions() !== null) {
+    earlyPressTimer.start(0, () => {
+      if (!effectiveOpen(record)) {
+        markPressRequest(record, earlyPress);
+        press(true, earlyPress, element, true);
+      }
+    });
+  }
   return {
     update() {
       const options = clickOptions();

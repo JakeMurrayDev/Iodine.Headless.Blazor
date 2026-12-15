@@ -30,6 +30,7 @@ import {
   type SessionNode,
   type SessionOpenChangeDetails,
 } from './interactions';
+import { recordEarlyPresses } from './early-press';
 import { resetFrameScheduler } from './transitions';
 import { createFakeTwin } from './test-support/fake-twin';
 import { createPopupHarness, type HarnessChangeDetails, type PopupHarness } from './test-support/interactions-harness';
@@ -1101,6 +1102,73 @@ describe.each([false, true])('useClick (synchronous: %s)', (synchronous) => {
     menu.setOpen(true, 'trigger-hover', second.id, 'mouseenter');
 
     expect(menuOpenEvent()).toBeUndefined();
+  });
+
+  describe('port: a press made before the trigger attaches', () => {
+    function Early(props: { initialOpen?: boolean } = {}) {
+      vi.useFakeTimers();
+      recordEarlyPresses();
+      const popup = harness({ synchronous, open: props.initialOpen ?? false });
+      popup.attachSession();
+      const reference = element('button');
+      reference.setAttribute('data-base-ui-click-trigger', '');
+      const attachTrigger = () => {
+        popup.attachTrigger(reference, { trigger: { click: {} } });
+        popup.setReference(reference);
+        vi.advanceTimersByTime(0);
+      };
+      return { popup, reference, attachTrigger };
+    }
+
+    it('port: opens the popup as the trigger attaches, once', () => {
+      const { popup, reference, attachTrigger } = Early();
+
+      click(reference);
+      expect(popup.open).toBe(false);
+      attachTrigger();
+
+      expect(popup.changes.map((change) => [change.open, change.details.reason])).toEqual([[true, 'trigger-press']]);
+      vi.advanceTimersByTime(1_000);
+      click(reference);
+      expect(popup.open).toBe(false);
+    });
+
+    it('port: is given up for the later input of the user, and for a wait of more than five seconds', () => {
+      const pressed = Early();
+      click(pressed.reference);
+      pressed.reference.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      pressed.attachTrigger();
+      expect(pressed.popup.changes).toEqual([]);
+
+      const moved = Early();
+      click(moved.reference);
+      document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      moved.attachTrigger();
+      expect(moved.popup.changes).toEqual([]);
+
+      const waited = Early();
+      click(waited.reference);
+      vi.advanceTimersByTime(5_001);
+      waited.attachTrigger();
+      expect(waited.popup.changes).toEqual([]);
+    });
+
+    it('port: leaves alone a popup that opened meanwhile, and a press its trigger already handled', () => {
+      const open = Early({ initialOpen: true });
+      click(open.reference);
+      open.attachTrigger();
+      expect(open.popup.open).toBe(true);
+
+      const handled = Early();
+      handled.attachTrigger();
+      click(handled.reference);
+      click(handled.reference);
+      expect(handled.popup.open).toBe(false);
+      const changes = handled.popup.changes.length;
+      handled.popup.dispose();
+      handled.attachTrigger();
+      expect(handled.popup.changes).toHaveLength(changes);
+    });
   });
 
   it('stickIfOpen false closes a hover-opened popup on first click', () => {

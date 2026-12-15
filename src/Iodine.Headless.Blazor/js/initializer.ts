@@ -1,7 +1,8 @@
 // The JS initializer, built to wwwroot/Iodine.Headless.Blazor.lib.module.js. Importing `platform` computes the
 // flags once per page; the modules share the same chunk, so no module recomputes them. Custom event
-// types are registered here as they appear (none yet). It also guards the forms the form module has not attached yet, and
-// disposes a closed Server circuit's handles.
+// types are registered here as they appear (none yet). It also guards the forms the form module has not attached yet, keeps
+// the press made on a popup trigger before its module attached, and disposes a closed Server circuit's handles.
+import { recordEarlyPresses } from './early-press';
 import { platform } from './platform';
 import { disposeCircuitHandles } from './twin';
 
@@ -55,9 +56,15 @@ function registerCustomEventTypes(_blazor: BlazorLike): void {
   // None yet.
 }
 
-/** Blazor Web App hook, called before blazor.web.js starts: the form guard is in place before any runtime starts. */
-export function beforeWebStart(): void {
+// What the document listens for before any module attaches.
+function watchDocument(): void {
   guardFormSubmissions();
+  recordEarlyPresses();
+}
+
+/** Blazor Web App hook, called before blazor.web.js starts: the document is watched before any runtime starts. */
+export function beforeWebStart(): void {
+  watchDocument();
 }
 
 /**
@@ -66,13 +73,13 @@ export function beforeWebStart(): void {
  * @param options The circuit's start options.
  */
 export function beforeServerStart(options?: CircuitOptionsLike): void {
-  guardFormSubmissions();
+  watchDocument();
   disposeHandlesWithCircuit(options);
 }
 
 /** Hook for a standalone WebAssembly host that is not a Web App, called before Blazor starts. */
 export function beforeStart(): void {
-  guardFormSubmissions();
+  watchDocument();
 }
 
 /**
@@ -80,7 +87,7 @@ export function beforeStart(): void {
  * @param blazor The Blazor object, used to register custom event types.
  */
 export function afterWebStarted(blazor: BlazorLike): void {
-  guardFormSubmissions();
+  watchDocument();
   void platform;
   registerCustomEventTypes(blazor);
 }
@@ -90,7 +97,7 @@ export function afterWebStarted(blazor: BlazorLike): void {
  * @param blazor The Blazor object, used to register custom event types.
  */
 export function afterStarted(blazor: BlazorLike): void {
-  guardFormSubmissions();
+  watchDocument();
   void platform;
   registerCustomEventTypes(blazor);
 }
