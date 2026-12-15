@@ -1,6 +1,6 @@
 # Manual screen reader matrix
 
-**State on 2026-12-15: not run.** No cell below has been checked with a screen reader. `../browser/accessibility*.spec.ts` checks the same pages' roles, names, states and focus in the browser, which is evidence about the markup and not about what a screen reader announces.
+**State on 2026-12-16: not run.** No cell below has been checked with a screen reader. `../browser/accessibility*.spec.ts` checks the same pages' roles, names, states and focus in the browser, which is evidence about the markup and not about what a screen reader announces.
 
 ## Versions
 
@@ -92,7 +92,7 @@ Page `/components/combobox`, first demo.
 4. Press Enter. The input holds the option; the popup closes.
 5. Press **Open popup** with the pointer (or a double tap). The input has the focus and, read again while the popup is open, is still a combobox named "Choose a fruit".
 6. Type `zzz`. The message "No fruits found." is announced without moving the focus.
-7. Press Escape, then move to **Clear selection** and press it. The input is empty and focused.
+7. Press Escape. Move to **Clear selection** with the reading cursor (it is not a Tab stop) and press it. The input is empty and focused.
 
 | VO-S | NV-F | NV-C | VO-i | TB |
 |---|---|---|---|---|
@@ -102,9 +102,10 @@ Page `/components/combobox`, first demo.
 
 Page `/components/combobox`, "Async search (single)" demo.
 
-1. In **Assign reviewer**, type `mi`. Must convey: "Searching…", then the result or the count, each once.
+1. In **Assign reviewer**, type `mi`. Must convey: "Searching…", once. When the results arrive the message goes, and nothing has to be said.
 2. Type more letters quickly. Announcements are not queued up behind one another.
-3. Arrow to a result and press Enter. The name is in the input.
+3. Arrow to a result. The option is announced. Press Enter. The name is in the input.
+4. Clear the input and type `zzz`. Must convey: "Searching…", then "No matches for "zzz"." and "Try a different search term."
 
 | VO-S | NV-F | NV-C | VO-i | TB |
 |---|---|---|---|---|
@@ -114,10 +115,12 @@ Page `/components/combobox`, "Async search (single)" demo.
 
 Page `/components/form`, "Validating with DataAnnotations" demo.
 
-1. Press **Submit** with both fields empty. Focus moves to **Name**. Must convey: edit, "Name", invalid, "Name is required".
-2. Move to **Age**. Must convey: invalid, "Age must be a number".
-3. Type `-1` and submit again. The age's new message is announced when its field gets the focus.
-4. Type a valid name and age. Neither field is announced as invalid any more.
+1. Press **Submit** with both fields empty. The focus stays on **Submit**, and nothing has to be said: the demo uses Blazor's `EditForm`, which does not move the focus.
+2. Move to **Name**. Must convey: edit, "Name", invalid, "Name is required".
+3. Move to **Age**. Must convey: invalid, "Age must be a number".
+4. Type `-1` and submit again, then move back to **Age**. Its new message is announced.
+5. Type a valid name and age. Neither field is announced as invalid any more.
+6. In the page's first demo, empty **Homepage** and press **Submit**. The library's `Form` moves the focus to **Homepage**. Must convey: edit, "Homepage", invalid, and the browser's message for a required field.
 
 A message is tied to its control (`aria-describedby`) and is announced with it; it is not a live region. A field that turns invalid without moving the focus is silent until the user reaches it: record how each screen reader behaves.
 
@@ -172,7 +175,7 @@ Page `/components/navigation-menu`, first demo.
 2. Press Enter. Must convey: expanded. Focus stays on the button.
 3. Press Tab. Focus moves into the panel's first link, "Quick start", with its description.
 4. Tab past the last link. Focus moves to **Components**.
-5. Press Escape with the panel open. It closes and focus is on its button.
+5. Press Enter on **Components**, press Tab to move into its panel, then press Escape. The panel closes and the focus returns to **Components**.
 
 | VO-S | NV-F | NV-C | VO-i | TB |
 |---|---|---|---|---|
@@ -186,6 +189,36 @@ Page `/components/drawer`, first demo.
 2. Read past the last control. Nothing from the page behind is read.
 3. Press **Close** (it is the alternative to swiping the drawer away). Focus returns to **Open drawer**.
 4. On a phone with the screen reader on, the swipe gesture belongs to the screen reader: the drawer must be closable with **Close** alone.
+
+| VO-S | NV-F | NV-C | VO-i | TB |
+|---|---|---|---|---|
+| [ ] not run | [ ] not run | [ ] not run | [ ] not run | [ ] not run |
+
+## 13. Combobox with chips
+
+Page `/components/combobox`, "Multiple select" demo.
+
+1. Move to **Programming languages**, type `type` and press Enter on **TypeScript**. Must convey: the option, selected. The popup closes, and the input is empty and has the focus.
+2. Add **Python** the same way. Read the input again. Must convey: edit, "Programming languages", and the description that 2 are selected and that Left Arrow reaches them.
+3. Press Arrow Left from the start of the input. Focus moves to the last chip. Must convey: "Python", group, "Press Backspace or Delete to remove".
+4. Press Arrow Left again. "TypeScript" is announced.
+5. Press Delete. "TypeScript" is gone, and the focus is on the remaining chip. Record what is announced: nothing but the focus says that the chip went.
+6. Press Arrow Right. Focus returns to the input.
+7. With the reading cursor (or a swipe), reach **Remove Python** and press it. The chip goes and the input has the focus.
+
+| VO-S | NV-F | NV-C | VO-i | TB |
+|---|---|---|---|---|
+| [ ] not run | [ ] not run | [ ] not run | [ ] not run | [ ] not run |
+
+## 14. Form controls
+
+Page `/handbook/forms`, first demo.
+
+1. Move to **Number of instances**. Must convey: "Number of instances" and that it is a number field (a text box whose role description is "Number field"). Press Arrow Up twice. Each new value is announced once.
+2. Move to **Storage type**. Must convey: radio group, "Storage type", radio button, "SSD", checked, 1 of 2. Press Arrow Down. "HDD", checked.
+3. Move to **Restart on failure**. Must convey: switch, "Restart on failure", on. Press Space. "Off" is announced once.
+4. Move to **Allowed network protocols**. Must convey: group, "Allowed network protocols", checkbox, "HTTP", not checked. Press Space. "Checked" is announced once.
+5. Press the label **HTTPS** with the pointer (or a double tap). Its checkbox turns on once.
 
 | VO-S | NV-F | NV-C | VO-i | TB |
 |---|---|---|---|---|

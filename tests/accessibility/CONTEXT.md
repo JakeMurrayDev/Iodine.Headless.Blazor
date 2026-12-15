@@ -9,7 +9,7 @@ What a person with a screen reader checks. The automated half is `../browser/acc
 
 ## Job
 
-- `manual-matrix.md`: twelve flows, each with its page, its steps, what must be announced and where the focus must be, and one box per screen reader and browser.
+- `manual-matrix.md`: fourteen flows, each with its page, its steps, what must be announced and where the focus must be, and one box per screen reader and browser.
 - Run it before a release that changes an announcement, a role or focus movement, and after a screen reader's major version. Record the versions in the run's own copy of the header table.
 - A cell is `pass`, `fail` (with an issue) or `not run`. An automated result never fills a cell: what a browser puts in its accessibility tree is not what a screen reader says.
 - A new flow replaces a weaker one; the matrix stays short enough to run in an afternoon.
