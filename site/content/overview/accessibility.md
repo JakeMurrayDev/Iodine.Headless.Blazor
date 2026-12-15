@@ -4,13 +4,13 @@ subtitle: Learn how to make the most of the components' accessibility features a
 description: The accessibility features Iodine Headless Blazor handles for you, and what your application still needs to provide.
 ---
 
-Accessibility is a top priority. The components handle many complex accessibility details, including ARIA attributes, roles, pointer interactions, keyboard navigation and focus management, as Base UI does. The goal is an accessible user experience out of the box, with parameters to configure it.
+Accessibility is a top priority. The components handle many complex accessibility details, including ARIA attributes, roles, pointer interactions, keyboard navigation and focus management, as Base UI does. Parameters let you change the defaults where you need to.
 
 This page highlights some of the key accessibility features, and the parts of accessibility your application still has to provide.
 
 ## Keyboard navigation
 
-The components follow the [WAI-ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/) to provide keyboard accessibility out of the box. This is critical for people who have difficulty using a pointer device, and it also matters to people who prefer the keyboard or another input mode.
+The components have Base UI's keyboard behavior, which is based on the [WAI-ARIA Authoring Practices](https://www.w3.org/WAI/ARIA/apg/) and differs from them in a few places. Keyboard access is critical for people who have difficulty using a pointer device, and it also matters to people who prefer the keyboard or another input mode.
 
 Many components support the arrow keys, typing to jump to an item, <kbd>Home</kbd>, <kbd>End</kbd>, <kbd>Enter</kbd> and <kbd>Esc</kbd>. The keyboard, pointer, focus and dismissal handling runs in JavaScript in the browser, under both the Server and WebAssembly render modes.
 
@@ -26,23 +26,59 @@ When styling elements, meet the minimum requirements for color contrast between 
 
 ## Accessible labels
 
-[Form](/components/form), [Field](/components/field), [Fieldset](/components/fieldset) and [Input](/components/input) associate labels, descriptions and error messages with their form controls automatically. You can also use the native HTML `<label>` element to give context to an input.
+[Form](/components/form), [Field](/components/field), [Fieldset](/components/fieldset) and [Input](/components/input) associate labels, descriptions and error messages with their form controls automatically. You can also use the native HTML `<label>` element to give context to an input, except for a [Combobox](/components/combobox) or an [Autocomplete](/components/autocomplete): see the table below.
 
 Most applications also present custom controls that need accessible names from markup such as `alt`, `aria-label` or `aria-labelledby`. Parts pass these attributes through to the element they render. WAI-ARIA provides guidelines on [providing accessible names](https://www.w3.org/TR/wai-aria-1.2/#namecalculation) to custom controls.
 
 ## What your app provides
 
-The components can't supply these. Check them for each component you use:
+The components render roles, states and relations, handle the keyboard and move the focus. The rest depends on your markup, your styles and your content:
 
-- **A name for every control and popup.** Use the label part where there is one (`SelectLabel`, `SliderLabel`, `MeterLabel`, `ProgressLabel`, `FieldsetLegend`, `DialogTitle`), and `aria-label` where there isn't: icon buttons, toolbars, toggle groups, and the popup of a [Context Menu](/components/context-menu).
-- **A name for a trigger with a tooltip.** A [Tooltip](/components/tooltip) is visual only and doesn't label its trigger.
-- **Translations of the built-in labels.** A few parts have an English `aria-label`: "Increase" and "Decrease" on the Number Field buttons, and "Notifications" on `ToastViewport`. Set your own `aria-label` on the part to replace it. The visually hidden "Dismiss" button that a Combobox popup adds for screen readers can't be translated, as in Base UI.
-- **Announcement of errors that appear later.** `FieldError` describes its control, so a screen reader reads it when the control has focus. It isn't a live region. If an error appears while the focus is elsewhere, announce it yourself, for example with `role="alert"` on the part.
-- **Instructions for uncommon keys**, such as those that reach and remove the chips of a [Combobox](/components/combobox).
-- **Visible states in your CSS**: focus, the highlighted item of a list, checked, disabled and invalid, with enough contrast and not by color alone.
+| Area | The library | Your app |
+|---|---|---|
+| Names | The label and title parts (`FieldLabel`, `FieldsetLegend`, `SelectLabel`, `SliderLabel`, `MeterLabel`, `ProgressLabel`, `DialogTitle` and so on) name what they belong to. | Use the label part where there is one. Give an `aria-label` to everything without visible text: icon buttons and triggers, `ToolbarRoot`, `Menubar`, `NavigationMenuRoot`, `ToggleGroup`, `ToastClose`, every `OtpFieldInput` after the first, and a popup without a title part, such as a [Context Menu](/components/context-menu)'s. |
+| Combobox and Autocomplete inputs | While the list is open, the rest of the page is hidden from screen readers, a separate `<label for>` included. | Use a `FieldLabel`, or point the input's `aria-labelledby` at your label. |
+| Tooltips and preview cards | They open on hover and on keyboard focus, and are not exposed to screen readers. | Give the trigger its own name, and never make the popup the only source of information. |
+| Focus | It moves into a popup, stays inside a modal one, and goes back to the trigger when the exit transition has ended. | A visible focus style, short exit transitions, and no sticky header or banner over the focused element. |
+| Modal popups | The rest of the page is hidden from screen readers until the popup closes. | Put what must stay reachable inside the popup. Don't set `aria-hidden` on an element that contains the popup's container. |
+| Errors | `FieldError` describes its control, and a failed submit moves the focus to the first invalid control. The messages are not live regions. | Write messages that say how to fix the problem. If one appears while the focus is elsewhere, announce it, for example with `role="alert"` on the part. |
+| Status messages | Toasts are announced politely, or as an alert with `High` priority. `ComboboxStatus` and `ComboboxEmpty` are polite status regions. | Keep `ComboboxStatus` and `ComboboxEmpty` rendered and change their content. Use `High` only for what can't wait, and offer a toast's action in a permanent place too. |
+| Dragging | Sliders, number fields, drawers, toasts and scroll areas can all be used without dragging. | Render the close button of a drawer and a toast, and the step buttons of a number field. |
+| Keyboard | Each component has its keys. | Instructions for uncommon ones, such as those that reach and remove the chips of a [Combobox](/components/combobox), and a keyboard way to use what you add yourself. |
+| Contrast and size | None: the components have no styles. | Enough [contrast](#color-contrast), targets of at least 24 by 24 CSS pixels, and focus, highlighted, checked, disabled and invalid states that don't rely on color alone. |
+| High contrast modes | The library writes no colors. | A border or an outline on parts you draw with a background, such as a switch, a slider or a checkbox, because these modes replace backgrounds. |
+| Reduced motion | No part waits for an animation that is turned off. | `@media (prefers-reduced-motion: reduce)` around your transitions. |
+| Zoom and small screens | Popups stay in the viewport and have `--available-width` and `--available-height`. | Use them: `max-height: var(--available-height); overflow: auto`. Don't give a fixed height to anything that holds text. |
+| Right to left | Arrow keys and alignment follow [Direction Provider](/utilities/direction-provider). | `dir` on the document, and logical CSS properties. |
+
+### English texts to translate
+
+A few parts have an English text for screen readers:
+
+| Part | Text | To replace it |
+|---|---|---|
+| `NumberFieldIncrement`, `NumberFieldDecrement` | "Increase", "Decrease" | `aria-label` |
+| `NumberFieldInput` | "Number field" | `aria-roledescription` |
+| `ToastViewport` | "Notifications" | `aria-label` |
+| `SliderThumb`, with two thumbs | "20 start range", "80 end range" | `GetAriaValueText` |
+| `ProgressRoot` without a value | "indeterminate progress" | `GetAriaValueText` |
+| The hidden button that closes a Combobox popup | "Dismiss" | Can't be replaced, as in Base UI |
 
 Using accessible components doesn't make a page accessible by itself. Test your pages with a keyboard and a screen reader.
 
 ## Testing
 
-The behaviour, including roles, ARIA attributes, keyboard navigation and focus, is specified per component from Base UI's implementation and its tests. The attributes the components render are checked by component tests, and everything that happens in the browser (keyboard, focus, dismissal, positioning) is checked by browser tests that run once under each interactive render mode, Server and WebAssembly.
+Roles, names, states, keyboard behavior and focus follow Base UI v1.9.0's implementation and its tests. This is how they are checked:
+
+| Check | How |
+|---|---|
+| The attributes that each part renders | Automated component tests |
+| Keyboard, focus, dismissal and positioning | Automated browser tests, under both the Server and the WebAssembly render mode |
+| The rules of [axe-core](https://github.com/dequelabs/axe-core) for WCAG 2.2 level A and AA, and its best practices | Automated browser tests, on every component, in 41 states |
+| The names, descriptions and states that the browser gives to assistive technology | Automated browser tests |
+| Screen readers | Not tested yet, with any of them |
+
+<!-- TODO (browsers): replace the next sentence with what the automated tests cover. A WebKit run is not a Safari or iPhone test. -->
+The automated browser tests run in Chromium.
+
+Automated checks find only some accessibility problems, so this is not a claim of WCAG conformance. If something doesn't work with your assistive technology, [report it](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues).

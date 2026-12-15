@@ -14,7 +14,7 @@ The components are unstyled, ship no CSS and don't prescribe a styling solution.
 
 ### Accessible
 
-Accessibility is the primary focus. The components follow the [WAI-ARIA design patterns](https://www.w3.org/WAI/ARIA/apg/patterns/) as Base UI implements them, and their behaviour is tested in a real browser under both interactive render modes. See [Accessibility](/overview/accessibility).
+Accessibility is the primary focus. The components follow the [WAI-ARIA design patterns](https://www.w3.org/WAI/ARIA/apg/patterns/) as Base UI implements them, and automated tests check them in a browser under both interactive render modes. [Accessibility](/overview/accessibility) says what your app provides and what has not been tested yet.
 
 ### Composable
 

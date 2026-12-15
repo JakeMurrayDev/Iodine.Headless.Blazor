@@ -19,8 +19,8 @@ Use `FieldLabel` or a native `<label>` to label these controls:
 - [Input](/components/input)
 - [Number Field](/components/number-field)
 - [OTP Field](/components/otp-field)
-- [Autocomplete](/components/autocomplete)
-- [Combobox](/components/combobox) (input outside the popup)
+- [Autocomplete](/components/autocomplete), with `FieldLabel`
+- [Combobox](/components/combobox) (input outside the popup), with `FieldLabel`
 - [Checkbox](/components/checkbox)
 - [Radio](/components/radio-group)
 - [Switch](/components/switch)

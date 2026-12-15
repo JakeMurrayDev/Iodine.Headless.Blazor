@@ -10,7 +10,7 @@ description: An unstyled, accessible Blazor autocomplete component that renders 
 
 - **Avoid when selection state is needed**: use [Combobox](/components/combobox) instead of Autocomplete if the selection should be remembered and the input value cannot be custom. Unlike Combobox, Autocomplete's input can contain free-form text, as its suggestions only _optionally_ autocomplete the text.
 - **Can be used for filterable command pickers**: the input can filter command items that perform an action when clicked, rendered inside the popup.
-- **Form controls must have an accessible name**: give it one with a `<label>` element or the [Field](/components/field) component.
+- **Form controls must have an accessible name**: label `AutocompleteInput` with a [`FieldLabel`](/components/field), or give a visible `<label>` an `id` and point the input's `aria-labelledby` at it. A separate `<label for>` alone is not enough: while the list is open, the rest of the page is hidden from screen readers, and Chromium then drops the label from the input's name.
 - **Closing animations**: the popup stays rendered until its closing animation finishes.
 
 ## Anatomy
