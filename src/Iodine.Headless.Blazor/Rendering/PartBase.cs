@@ -675,6 +675,17 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     /// <returns><see langword="true"/> when the fragment is <see langword="null"/>, or captures nothing while the static-content skip is on.</returns>
     private protected static bool CanSkipFragment(RenderFragment? fragment) => PartRenderFragments.CanSkip(fragment);
 
+    // ADR 16 rule 11, PartIdGenerator.Configuration.
+    /// <summary>Records that a setting the parts in this part's content read has changed, so that each renders at its next parameter set.</summary>
+    /// <param name="changed">Whether the part received another setting than before; its first setting changes nothing.</param>
+    private protected void ReportSetting(bool changed)
+    {
+        if (changed && hasRendered)
+        {
+            IdGenerator.ConfigurationChanged();
+        }
+    }
+
     /// <summary>Records an unmounted render pass for a part that returns before invoking <see cref="BuildRenderTree"/>.</summary>
     private protected void MarkUnmountedRender()
     {

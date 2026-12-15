@@ -81,6 +81,7 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
     private PopoverTriggerState state = new(false, false);
     private bool payloadSupplied;
     private ElementReference? preGuard;
+    private PopoverHandle<TPayload>? appliedHandle;
     private ElementReference? focusTarget;
 
     /// <summary>Initializes a new instance of the <see cref="PopoverTrigger{TPayload}"/> class.</summary>
@@ -215,6 +216,9 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
     /// <exception cref="InvalidOperationException">The trigger is neither inside a <see cref="PopoverRoot{TPayload}"/> nor given a <see cref="Handle"/>.</exception>
     protected override void OnParametersSet()
     {
+        // The popup it leaves holds its focus guard.
+        ReportSetting(!ReferenceEquals(appliedHandle, Handle));
+        appliedHandle = Handle;
         behavior.Apply(RootStore, Handle, Id, Element, payloadSupplied, Payload, MissingRootMessage);
         selections.SetArgs(Id, OpenOnHover);
         PopoverStore<TPayload> store = behavior.Store;

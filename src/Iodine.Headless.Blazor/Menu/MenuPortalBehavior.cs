@@ -44,6 +44,9 @@ internal sealed class MenuPortalBehavior : IAsyncDisposable
     /// <summary>Gets the context the portal cascades to its positioner.</summary>
     public MenuPortalContext PortalContext => portalContext;
 
+    /// <summary>Gets a value indicating whether the portal keeps the popup mounted while closed, as last applied.</summary>
+    public bool KeepMounted => portalContext.KeepMounted;
+
     /// <summary>Gets a value indicating whether the portal renders its node: mounted or kept mounted, and a container that renders one.</summary>
     public bool RendersNode => (portalContext.KeepMounted || (mounted?.Value ?? false)) && PopupPortalBehavior.RendersNode(container);
 

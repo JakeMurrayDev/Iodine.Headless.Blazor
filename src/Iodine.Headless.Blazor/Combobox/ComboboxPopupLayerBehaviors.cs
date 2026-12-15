@@ -40,6 +40,9 @@ internal sealed class ComboboxPortalBehavior : IAsyncDisposable
     /// <summary>Gets the portal context the parts inside read.</summary>
     public PopupPortalContext Context => portal.Context;
 
+    /// <summary>Gets a value indicating whether the portal keeps the popup mounted while closed, as last applied.</summary>
+    public bool KeepMounted => portalContext.KeepMounted;
+
     /// <summary>Gets the shared portal behavior, for the part's pipeline hooks.</summary>
     public PopupPortalBehavior Portal => portal;
 
