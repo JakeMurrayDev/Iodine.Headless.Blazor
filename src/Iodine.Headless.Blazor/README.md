@@ -6,7 +6,7 @@ Requires the .NET 11 SDK (`11.0.100` or later).
 
 **Documentation, live demos and API reference:** <https://jakemurraydev.github.io/Iodine.Headless.Blazor/>
 
-**Release candidate.** `1.0.0-rc.1` is the first version on NuGet. The API may still change before `1.0.0`; please report bugs, and any difference from Base UI v1.9.0's behaviour, in the [issue tracker](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues).
+**Release candidate.** The versions on NuGet are release candidates of `1.0.0`, and the API may still change before it. Please report bugs, and any difference from Base UI v1.9.0's behaviour, in the [issue tracker](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues).
 
 ## Get started
 
@@ -16,13 +16,17 @@ Requires the .NET 11 SDK (`11.0.100` or later).
    dotnet add package Iodine.Headless.Blazor --prerelease
    ```
 
-2. Register the services in `Program.cs` (the server host for Blazor Server, the client project for WebAssembly):
+2. Register the services in `Program.cs`, in every project whose process renders the components:
 
    ```csharp
    builder.Services.AddIodineHeadlessBlazor();
    ```
 
-3. Import the namespace in `_Imports.razor`:
+   - Blazor Web App with Server interactivity, or static pages that use the components: the app's `Program.cs`.
+   - Standalone Blazor WebAssembly: the app's `Program.cs`.
+   - Blazor Web App with WebAssembly or Auto interactivity: **both** the server project's and the client project's `Program.cs`. The server prerenders the components, which is on by default, and without the call those pages answer 500 with "There is no registered service of type 'Iodine.Headless.Blazor.Rendering.PartIdGenerator'".
+
+3. Import the namespace in the `_Imports.razor` of each project that uses the components:
 
    ```razor
    @using Iodine.Headless.Blazor
@@ -31,6 +35,8 @@ Requires the .NET 11 SDK (`11.0.100` or later).
 No `<script>` tag is needed: the JavaScript ships as static web assets under `_content/Iodine.Headless.Blazor/` and loads through Blazor's JavaScript initializer. Parts need an interactive render mode (Server, WebAssembly or Auto): under static server rendering they render their markup and nothing else.
 
 Parts ship with no styles: style them with any CSS, keyed on the `data-*` state attributes and CSS variables each part exposes. See [Styling](https://jakemurraydev.github.io/Iodine.Headless.Blazor/handbook/styling/).
+
+The [quick start](https://jakemurraydev.github.io/Iodine.Headless.Blazor/overview/quick-start/) has the full setup for each hosting model. Before you ship, read [Known limitations](https://jakemurraydev.github.io/Iodine.Headless.Blazor/overview/known-limitations/), which covers Blazor Server latency, prerendering, static rendering, browsers and hosting.
 
 ## Example
 
@@ -78,6 +84,8 @@ Accordion, Alert Dialog, Autocomplete, Avatar, Button, Checkbox, Checkbox Group,
 ## Links
 
 - [Documentation site](https://jakemurraydev.github.io/Iodine.Headless.Blazor/): every component with demos and its API reference
+- [Troubleshooting](https://jakemurraydev.github.io/Iodine.Headless.Blazor/overview/troubleshooting/): error messages and their causes
+- [Support policy](https://jakemurraydev.github.io/Iodine.Headless.Blazor/overview/support-policy/): what stays stable in 1.x, .NET versions, browsers, and how to report bugs and security problems
 - [Repository and sample application](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor)
 - [Component behaviour contracts](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/tree/main/docs/components)
 - Licence: MIT. Third-party notices are in `THIRD-PARTY-NOTICES.md` in this package.
