@@ -334,8 +334,9 @@ function attachWith(
       writeTextValue(slot, slotValue(index));
       return;
     }
-    // OTPFieldInput.tsx:212-215: the IME's text stays buffered in the slot until `compositionend`.
-    if (composing(slot)) {
+    // OTPFieldInput.tsx:212-215: the IME's text stays buffered in the slot until `compositionend`. Firefox sends the
+    // composition's last `input` after it, which `compositionend` has handled; React's `onChange` does not fire for it.
+    if (composing(slot) || (ended.has(slot) && (event as InputEvent).inputType === 'insertCompositionText')) {
       return;
     }
     commitText(slot, index, slot.value, 'input', event);
@@ -351,13 +352,13 @@ function attachWith(
     if (!composing(slot)) {
       return;
     }
+    ended.add(slot);
     // The slot's own `disabled` and `readOnly` are C#'s render, which reaches the page before the module's update does.
     if (options.disabled || options.readOnly || slot.disabled || slot.readOnly) {
       // OTPFieldInput.tsx:201-205: the buffer is dropped and the slot shows its committed character again.
       writeTextValue(slot, slotValue(index));
       return;
     }
-    ended.add(slot);
     commitText(slot, index, slot.value, 'input', event);
   };
 

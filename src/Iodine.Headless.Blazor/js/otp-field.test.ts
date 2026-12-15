@@ -469,6 +469,29 @@ describe('otp-field: paste and composition (OTP-KEY-18..23, OTP-EDGE-05)', () =>
     expect(edits(fake).map((e) => [e.kind, e.raw])).toEqual([['input', '3']]);
   });
 
+  it("port: Firefox's input event after compositionend commits nothing more", () => {
+    const { slots, fake } = mount({ value: '123', optimistic: false });
+    slots[0].focus();
+    slots[0].dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    slots[0].value = '';
+    slots[0].dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    slots[0].dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText' }));
+    expect(edits(fake).map((e) => [e.kind, e.raw])).toEqual([['input', '']]);
+    type(slots[0], '9');
+    expect(edits(fake).map((e) => [e.kind, e.raw])).toEqual([['input', ''], ['input', '9']]);
+  });
+
+  it("port: Firefox's input event after a composition that ended on a disabled slot commits nothing", () => {
+    const { slots, fake } = mount({ value: '', optimistic: false });
+    slots[0].focus();
+    slots[0].dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    slots[0].value = '4';
+    slots[0].disabled = true;
+    slots[0].dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    slots[0].dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText' }));
+    expect(edits(fake)).toEqual([]);
+  });
+
   it('port: on WebAssembly the update a committed composition gets inside the decision rewrites the composed slot', () => {
     const { slots } = mount(
       { value: '', optimistic: false, slotPattern: '[a-zA-Z0-9]{1}' },
