@@ -5216,6 +5216,25 @@ describe('port: a trigger request in flight (Server)', () => {
     expect(popup.open).toBe(false);
   });
 
+  // ComboboxTrigger.tsx:196-199 (CMB-PTR-02): the press makes the trigger the floating root's reference before useClick reads
+  // it, so it closes a popup whose reference is another element (the input), which an ordinary trigger's press keeps open.
+  it('port: with takesReference, a press closes an open popup whose reference is another element', () => {
+    const pressWith = (click: { event: 'mousedown'; takesReference?: boolean }) => {
+      const popup = harness({ open: true });
+      popup.attachSession();
+      const input = element('input');
+      const button = element('button');
+      popup.attachTrigger(input, { trigger: {} });
+      popup.attachTrigger(button, { trigger: { click } });
+      popup.setReference(input);
+      press(button);
+      return presses(popup);
+    };
+
+    expect(pressWith({ event: 'mousedown' })).toEqual([true]);
+    expect(pressWith({ event: 'mousedown', takesReference: true })).toEqual([false]);
+  });
+
   // Two answers that reach the session in one update: the earlier one, a canceled reopen's, must still remove its mark.
   it('port: answers that reach the session in one update end every request they answer, the collapsed reopen an earlier one marked included', () => {
     const popup = harness({ onOpenChange: (open, details) => (open ? details.cancel() : undefined) });

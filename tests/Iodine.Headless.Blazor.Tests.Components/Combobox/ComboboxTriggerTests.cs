@@ -315,21 +315,24 @@ public sealed class ComboboxTriggerTests : IDisposable
         Assert.Equal(EventReason.ListNavigation, reason);
     }
 
-    // ComboboxTrigger.tsx:196-199: with the input outside the popup, or none, a trigger press makes the trigger the floating
-    // root's DOM reference, so its next press toggles the popup closed and a popup without an input anchors to it.
-    [Theory(DisplayName = "port: a trigger press with the input outside the popup makes the trigger the session's active trigger")]
+    // AriaCombobox.tsx:1336-1338: the floating root's reference is the trigger while the input is inside the popup or there is
+    // none, else the input. ComboboxTrigger.tsx:196-199: a press takes the reference for its own toggle, which the module
+    // decides; the open puts the input back (useFloatingRootContext.ts:54-72), so the session never keeps the trigger.
+    [Theory(DisplayName = "port: a trigger press takes the session's reference for the press only while the input is outside the popup")]
     [InlineData(true)]
     [InlineData(false)]
     [Trait("Requirement", "CMB-PTR-02")]
     [Trait("Requirement", "CMB-POS-01")]
-    public async Task A_trigger_press_makes_the_trigger_the_active_trigger(bool withInput)
+    [Trait("Requirement", "CMB-ARIA-15")]
+    public async Task A_trigger_press_takes_the_reference_for_the_press_only(bool withInput)
     {
         IRenderedComponent<ComboboxHarness> cut = Render(new(), withInput ? Layout.InputOutside : Layout.NoInput);
         string id = Trigger(cut).Id!;
 
         await cut.InvokeAsync(() => Trigger(cut).MouseDownAsync(new MouseEventArgs { Button = 0, Type = "mousedown" }));
 
-        Assert.Contains("\"activeTriggerId\":\"" + id + "\"", LastSessionOptions(), StringComparison.Ordinal);
+        Assert.Contains("\"takesReference\":true", TriggerOptions(id), StringComparison.Ordinal);
+        Assert.Equal(!withInput, LastSessionOptions().Contains("\"activeTriggerId\":\"" + id + "\"", StringComparison.Ordinal));
     }
 
     // AriaCombobox.tsx:1614-1622: the hidden input hands its focus to the trigger while the input is inside the popup, else to

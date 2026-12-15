@@ -163,6 +163,11 @@ export interface ClickOptions {
    * NavigationMenu's `toggle: isActiveItem` (NAV-PTR-05); `toggle` is not read with it.
    */
   toggleActive?: boolean | null;
+  /**
+   * Whether a press makes its trigger the session's reference for the press, before its toggle is decided: Combobox's
+   * trigger with the input outside the popup (ComboboxTrigger.tsx:196-199). The open leaves the reference the input.
+   */
+  takesReference?: boolean | null;
   /** Whether strictly mouse-like presses are dropped. */
   ignoreMouse?: boolean | null;
   // FLT-PTR-06
@@ -3500,7 +3505,7 @@ function createClickController(context: HandleContext): Controller {
   ) => {
     const options = clickOptions();
     const openEvent = effectiveOpenEvent(record);
-    const hasClickedOnInactiveTrigger = effectiveReference(record) !== currentTarget;
+    const hasClickedOnInactiveTrigger = options?.takesReference !== true && effectiveReference(record) !== currentTarget;
     if (open && hasClickedOnInactiveTrigger) {
       return true;
     }

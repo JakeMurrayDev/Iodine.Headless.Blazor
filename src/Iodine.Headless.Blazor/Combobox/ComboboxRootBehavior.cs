@@ -547,8 +547,9 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
         session.FloatingId = lifecycle.FloatingId;
 
         // AriaCombobox.tsx:1336-1338: the floating root's reference is the trigger while the input is inside the popup (or there
-        // is none); a trigger press with the input outside makes the trigger the DOM reference (ComboboxTrigger.tsx:196-199).
-        session.ActiveTriggerId = store.DomReferenceTriggerId ?? (state.InputInsidePopup ? state.ElementIds.Trigger : null);
+        // is none), else the input, which the focus manager resolves by its id. A press on the trigger takes the reference for
+        // that press only (ComboboxTrigger.tsx:196-199, useFloatingRootContext.ts:54-72): its click role says so to the module.
+        session.ActiveTriggerId = state.InputInsidePopup ? state.ElementIds.Trigger : null;
         session.Ending = lifecycle.DerivedTransitionStatus == TransitionStatus.Ending;
         session.Mounted = lifecycle.Mounted;
         session.Relay = lifecycle.OpenChange;

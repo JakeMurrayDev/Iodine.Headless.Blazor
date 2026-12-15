@@ -18,7 +18,8 @@ namespace Iodine.Headless.Blazor;
 /// <summary>The behavior of a combobox-family trigger: its button, its press, its list handle and its ARIA.</summary>
 internal sealed class ComboboxTriggerBehavior : IAsyncDisposable
 {
-    private static readonly InteractionsClickOptions s_click = new() { Event = "mousedown" };
+    // ComboboxTrigger.tsx:196-199: a press takes the reference before useClick reads it, so it toggles the popup however it opened.
+    private static readonly InteractionsClickOptions s_click = new() { Event = "mousedown", TakesReference = true };
 
     private readonly ComboboxPartServices services;
 
@@ -26,7 +27,7 @@ internal sealed class ComboboxTriggerBehavior : IAsyncDisposable
 
     private readonly InteractionsTriggerBehavior interactions;
 
-    // CMB-STA-32, CMB-PTR-02 (ComboboxTrigger.tsx:182-199): the press's mount and reference, so on the element while enabled.
+    // CMB-STA-32 (ComboboxTrigger.tsx:182-199): the press's mount, so on the element while enabled.
     private readonly EventCallback onMouseDown;
 
     // CMB-KEY-12 (ComboboxTrigger.tsx:107-122; option (a), settled by the orchestrator 2026-11-11): the list's typeahead only.
@@ -255,11 +256,6 @@ internal sealed class ComboboxTriggerBehavior : IAsyncDisposable
         // CMB-STA-32 (ComboboxTrigger.tsx:182-188): a press mounts the items so the selected one can be highlighted.
         if (!Disabled)
         {
-            if (!Store.State.InputInsidePopup && id is not null)
-            {
-                Store.SetDomReference(id);
-            }
-
             Store.ForceMount();
         }
 

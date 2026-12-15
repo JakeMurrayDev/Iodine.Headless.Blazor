@@ -322,6 +322,28 @@ test.describe('<Combobox.Root />', () => {
     await expect(page.getByTestId('group')).not.toHaveAttribute('aria-hidden', 'true');
   });
 
+  // Not a Base UI title (the accessibility work of 2026-12-15). A press makes the trigger the floating root's DOM reference for
+  // that press only (ComboboxTrigger.tsx:196-199): the open puts the input back (useFloatingRootContext.ts:54-72), so the input,
+  // which the press focuses, stays exposed while everything else outside the popup is hidden (CMB-ARIA-15, CMB-PTR-02).
+  for (const layout of ['group', 'hide-trigger'] as const) {
+    test(`port: does not aria-hide the focused input when the trigger opens the popup (${layout})`, async ({ page, mode }) => {
+      const fixture = await gotoRoot(page, mode, { case: layout, items: 'apple|banana' });
+
+      await page.getByRole('button', { name: 'Open' }).click();
+      await expect(page.getByRole('listbox')).toBeVisible();
+      await settle(fixture);
+
+      // A role query skips what `aria-hidden` hides.
+      await expect(page.getByRole('combobox')).toBeFocused();
+      await expect(page.getByRole('button', { name: 'Open' })).toHaveCount(0);
+
+      // The trigger's next press still toggles the popup closed.
+      await clickThrough(page, page.getByText('Open', { exact: true }));
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      await expect(page.getByRole('combobox')).toBeFocused();
+    });
+  }
+
   test('dismisses the popup when clicking a plain wrapper around the input', async ({ page, mode }) => {
     await gotoRoot(page, mode, { case: 'wrapper', items: 'apple|banana' });
 
