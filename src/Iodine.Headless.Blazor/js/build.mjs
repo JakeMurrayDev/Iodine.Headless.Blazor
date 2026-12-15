@@ -68,7 +68,7 @@ const runtimeExports = {
   'js/dom.ts': ['attach', 'markRuntime', 'readDefaultLocale', 'getCssDimensions', 'getPseudoElementBounds'],
   'js/interactions.ts': ['attach', 'readPlatformFlags'],
   'js/transitions.ts': ['attach', 'retainExit'],
-  'js/focus-manager.ts': ['attach', 'isTabbable', 'tabbable'],
+  'js/focus-manager.ts': ['attach', 'updateByElement', 'isTabbable', 'tabbable'],
   'js/scroll-lock.ts': ['attach', 'scrollLockCount'],
   'js/button.ts': ['attach'],
   'js/collapsible.ts': ['attach'],
