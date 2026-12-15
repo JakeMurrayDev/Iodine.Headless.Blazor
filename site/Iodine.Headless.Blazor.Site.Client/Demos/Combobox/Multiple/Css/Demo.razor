@@ -1,6 +1,7 @@
 <ComboboxRoot TValue="Language" Items="@s_languages" Multiple="true" ItemToStringLabel="@(static language => language.Value)">
     <div class="Combobox-Container">
-        <label class="Combobox-Label" for="combobox-multiple-input">Programming languages</label>
+        @* An open list hides the rest of the page from screen readers, the label with it: aria-labelledby keeps the input's name. *@
+        <label class="Combobox-Label" id="combobox-multiple-label" for="combobox-multiple-input">Programming languages</label>
         <ComboboxInputGroup class="Combobox-ChipsGroup">
             @* The chips and the input are rendered from the selection, so the input's hints follow how many are chosen. *@
             <ComboboxValue TValue="Language">
@@ -15,7 +16,7 @@
                                 </ComboboxChipRemove>
                             </ComboboxChip>
                         }
-                        <ComboboxInput id="combobox-multiple-input"
+                        <ComboboxInput id="combobox-multiple-input" aria-labelledby="combobox-multiple-label"
                                        placeholder="@(value.Count > 0 ? "" : "e.g. TypeScript")"
                                        aria-description="@(value.Count > 0 ? $"{value.Count} selected. From the start of the input, press Left Arrow to focus the selected items" : null)"
                                        class="Combobox-ChipsInput" />

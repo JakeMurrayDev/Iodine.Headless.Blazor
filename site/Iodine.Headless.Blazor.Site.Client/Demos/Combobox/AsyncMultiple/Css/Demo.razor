@@ -9,7 +9,8 @@
               OnValuesChange="HandleValuesChange"
               OnInputValueChange="HandleInputValueChangeAsync">
     <div class="Combobox-Container">
-        <label class="Combobox-Label" for="combobox-async-multiple-input">Assign reviewers</label>
+        @* An open list hides the rest of the page from screen readers, the label with it: aria-labelledby keeps the input's name. *@
+        <label class="Combobox-Label" id="combobox-async-multiple-label" for="combobox-async-multiple-input">Assign reviewers</label>
         <ComboboxInputGroup class="Combobox-ChipsGroup">
             <ComboboxValue TValue="DirectoryUser">
                 <ValuesContent Context="value">
@@ -23,7 +24,7 @@
                                 </ComboboxChipRemove>
                             </ComboboxChip>
                         }
-                        <ComboboxInput id="combobox-async-multiple-input"
+                        <ComboboxInput id="combobox-async-multiple-input" aria-labelledby="combobox-async-multiple-label"
                                        placeholder="@(value.Count > 0 ? "" : "e.g. Michael")"
                                        aria-description="@(value.Count > 0 ? $"{value.Count} selected. From the start of the input, press Left Arrow to focus the selected items" : null)"
                                        class="Combobox-ChipsInput" />

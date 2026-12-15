@@ -82,10 +82,10 @@
 }
 
 .Select-Value[data-placeholder] {
-  color: #a39cae;
+  color: #6b6377;
 
   [data-theme='dark'] & {
-    color: #6b6377;
+    color: #a39cae;
   }
 }
 

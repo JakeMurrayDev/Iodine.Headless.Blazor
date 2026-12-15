@@ -9,7 +9,8 @@
               OnItemHighlighted="HandleItemHighlighted"
               ItemToStringLabel="@(static label => label.Value)">
     <div class="flex max-w-md flex-col gap-1.5">
-        <label class="text-sm leading-5 font-medium text-ink-900 dark:text-ink-100" for="combobox-creatable-input-tw">Labels</label>
+        @* An open list hides the rest of the page from screen readers, the label with it: aria-labelledby keeps the input's name. *@
+        <label class="text-sm leading-5 font-medium text-ink-900 dark:text-ink-100" id="combobox-creatable-label-tw" for="combobox-creatable-input-tw">Labels</label>
         <ComboboxInputGroup class="@ChipsGroupClass">
             <ComboboxValue TValue="LabelItem">
                 <ValuesContent Context="value">
@@ -23,7 +24,7 @@
                                 </ComboboxChipRemove>
                             </ComboboxChip>
                         }
-                        <ComboboxInput id="combobox-creatable-input-tw"
+                        <ComboboxInput id="combobox-creatable-input-tw" aria-labelledby="combobox-creatable-label-tw"
                                        placeholder="@(value.Count > 0 ? "" : "e.g. bug")"
                                        aria-description="@(value.Count > 0 ? $"{value.Count} selected. From the start of the input, press Left Arrow to focus the selected items" : null)"
                                        class="@ChipsInputClass"
@@ -95,7 +96,7 @@
     // An 18px round button centred in the 26px pill.
     private const string ChipRemoveClass = "flex size-4.5 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-inherit hover:bg-iodine-700/14 dark:hover:bg-iodine-100/14";
 
-    private const string ChipsInputClass = "h-6.5 min-w-12 flex-1 border-0 bg-transparent px-1.5 text-sm leading-5 font-normal text-ink-900 outline-none any-pointer-coarse:text-base placeholder:text-ink-400 dark:text-ink-100 dark:placeholder:text-ink-500";
+    private const string ChipsInputClass = "h-6.5 min-w-12 flex-1 border-0 bg-transparent px-1.5 text-sm leading-5 font-normal text-ink-900 outline-none any-pointer-coarse:text-base placeholder:text-ink-500 dark:text-ink-100 dark:placeholder:text-ink-400";
 
     private const string PopupClass = "w-(--anchor-width) max-w-(--available-width) origin-(--transform-origin) rounded-xl [corner-shape:squircle] border border-iodine-700/22 bg-white/92 bg-clip-padding text-ink-900 backdrop-blur-md backdrop-saturate-150 shadow-[0_16px_36px_-14px_rgb(24_20_29/0.35),inset_0_1px_0_rgb(255_255_255/0.7)] transition-[opacity,scale] duration-200 ease-spring data-starting-style:scale-96 data-starting-style:opacity-0 data-ending-style:scale-98 data-ending-style:opacity-0 data-ending-style:duration-120 data-ending-style:ease-in dark:border-iodine-400/22 dark:bg-ink-850/92 dark:text-ink-100 dark:shadow-[0_16px_40px_-12px_rgb(0_0_0/0.7),inset_0_1px_0_rgb(255_255_255/0.06)]";
 
@@ -106,7 +107,7 @@
     // Centred on the page, it grows in from 0.96.
     private const string DialogPopupClass = "fixed top-1/2 left-1/2 -mt-8 w-96 max-w-[calc(100vw-3rem)] -translate-x-1/2 -translate-y-1/2 rounded-2xl [corner-shape:squircle] border border-iodine-700/22 bg-white p-6 text-ink-900 shadow-[0_24px_48px_-16px_rgb(24_20_29/0.35)] transition-[opacity,scale] duration-200 ease-spring data-starting-style:scale-96 data-starting-style:opacity-0 data-ending-style:scale-96 data-ending-style:opacity-0 dark:border-iodine-400/22 dark:bg-ink-850 dark:text-ink-100 dark:shadow-[0_24px_48px_-12px_rgb(0_0_0/0.7)]";
 
-    private const string TextFieldClass = "h-9 w-full rounded-lg [corner-shape:squircle] border border-ink-300 bg-white px-3 text-sm leading-5 font-normal text-ink-900 any-pointer-coarse:text-base placeholder:text-ink-400 focus:outline-2 focus:-outline-offset-1 focus:outline-iodine-500 dark:border-ink-700 dark:bg-ink-900 dark:text-ink-100 dark:placeholder:text-ink-500";
+    private const string TextFieldClass = "h-9 w-full rounded-lg [corner-shape:squircle] border border-ink-300 bg-white px-3 text-sm leading-5 font-normal text-ink-900 any-pointer-coarse:text-base placeholder:text-ink-500 focus:outline-2 focus:-outline-offset-1 focus:outline-iodine-500 dark:border-ink-700 dark:bg-ink-900 dark:text-ink-100 dark:placeholder:text-ink-400";
 
     private const string ButtonClass = "flex h-9 cursor-pointer items-center justify-center rounded-xl [corner-shape:squircle] border border-ink-300 bg-white px-4 text-sm leading-none font-medium whitespace-nowrap text-ink-900 select-none transition-[scale,background-color] duration-150 ease-out hover:bg-ink-100 active:scale-98 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-iodine-500 dark:border-ink-700 dark:bg-ink-850 dark:text-ink-100 dark:hover:bg-ink-800";
 
