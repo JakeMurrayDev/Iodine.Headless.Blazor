@@ -3569,6 +3569,16 @@ function createClickController(context: HandleContext): Controller {
     return false;
   };
 
+  // MBR-PTR-02 (MenuTrigger.tsx:197-203): a bar trigger presses on `click` while it is the trigger of its open menu and on
+  // `mousedown` otherwise. C#'s option says which a round trip after the change, so the effective state decides.
+  const pressEvent = () => {
+    const options = clickOptions();
+    if (options?.event && options.mouseDownAction === 'open') {
+      return effectiveOpen(record) && effectiveReference(record) === element ? 'click' : 'mousedown';
+    }
+    return options?.event ?? 'click';
+  };
+
   const onPointerDown = (event: PointerEvent) => {
     pointerType = isMouseLikePointerType(event.pointerType, true) && isVirtualPointerEvent(event) ? 'virtual' : event.pointerType;
     if (!event.defaultPrevented) {
@@ -3579,7 +3589,7 @@ function createClickController(context: HandleContext): Controller {
   // FLT-PTR-02: the mousedown paths (no M4 consumer; built and proven at L3).
   const onMouseDown = (event: MouseEvent) => {
     const options = clickOptions();
-    const eventOption = options?.event ?? 'click';
+    const eventOption = pressEvent();
     const type = pointerType;
     if (event.button !== 0 || eventOption === 'click' || (isMouseLikePointerType(type, true) && options?.ignoreMouse)) {
       return;
@@ -3622,7 +3632,7 @@ function createClickController(context: HandleContext): Controller {
       return;
     }
     const options = clickOptions();
-    const eventOption = options?.event ?? 'click';
+    const eventOption = pressEvent();
     if (eventOption === 'mousedown-only') {
       return;
     }

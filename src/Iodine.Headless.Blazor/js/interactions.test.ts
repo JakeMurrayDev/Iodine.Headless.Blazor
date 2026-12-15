@@ -5224,6 +5224,56 @@ describe('port: a trigger request in flight (Server)', () => {
     expect(summary(popup)).toEqual([['OnRequest', true, 'trigger-hover']]);
   });
 
+  // MBR-PTR-02, MNU-STA-05 (MenuTrigger.tsx:197-213): a bar trigger presses on `click` while it is the trigger of its open
+  // menu and on `mousedown` otherwise, and C#'s option says which a round trip after the change. A tap sends its
+  // compatibility `mousemove`, which focuses the trigger of an open bar, its `mousedown` and its `click` in one task.
+  function barTrigger(options: { commit: boolean }, event: 'click' | 'mousedown', open = false) {
+    const popup = harness(options);
+    popup.attachSession();
+    const trigger = element('button');
+    popup.attachTrigger(trigger, { trigger: { focus: {}, click: { event, mouseDownAction: 'open', stickIfOpen: false } } });
+    if (open) {
+      popup.setReference(trigger);
+      popup.setOpen(true, 'trigger-press', trigger.id, 'mousedown');
+    }
+    const tap = async () => {
+      hoverPointer(trigger, 'pointerdown', 'touch');
+      hoverMouse(trigger, 'mousedown');
+      hoverMouse(trigger, 'click');
+      await vi.advanceTimersByTimeAsync(50);
+    };
+    return { popup, trigger, tap };
+  }
+
+  it("port: a tap on a bar trigger while its menu's focus open awaits the commit asks for the close with the click, not the mousedown", async () => {
+    const { popup, trigger, tap } = barTrigger({ commit: false }, 'mousedown');
+    trigger.focus();
+    expect(summary(popup)).toEqual([['OnRequest', true, 'trigger-focus']]);
+
+    await tap();
+
+    expect(summary(popup)).toEqual([
+      ['OnRequest', true, 'trigger-focus'],
+      ['OnPress', false, 'trigger-press'],
+    ]);
+    expect((popup.requests[1]?.payload.event as { type: string }).type).toBe('click');
+  });
+
+  it('port: a tap on a bar trigger while the close of its menu awaits the commit opens it again', async () => {
+    const held = { commit: true };
+    const { popup, trigger, tap } = barTrigger(held, 'click', true);
+    held.commit = false;
+    hoverMouse(trigger, 'click');
+    expect(summary(popup)).toEqual([['OnPress', false, 'trigger-press']]);
+
+    await tap();
+
+    expect(summary(popup)).toEqual([
+      ['OnPress', false, 'trigger-press'],
+      ['OnPress', true, 'trigger-press'],
+    ]);
+  });
+
   // TIP-PTR-18 (TooltipTrigger.tsx:177-184): the tooltip is open by hover, so a nested trigger closes it.
   it('port: a nested trigger entered while the hover open awaits the commit closes the tooltip with trigger-hover', async () => {
     const held = { commit: false };
