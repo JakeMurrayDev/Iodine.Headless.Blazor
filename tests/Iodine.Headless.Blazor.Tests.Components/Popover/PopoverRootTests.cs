@@ -71,6 +71,17 @@ public sealed class PopoverRootTests : IDisposable
         Assert.Empty(cut.FindAll("[data-testid=\"popup\"]"));
     }
 
+    // The scenario suite, 2026-12-15: the `interactions` module answers an Escape inside a press's open (ADR 04 Amendments
+    // 2026-11-11) from the options it has, so the closed popover's carry the dismissal, as the Menu's and the Dialog's do.
+    [Fact(DisplayName = "port: the session of a closed popover knows its dismissal, for an Escape that follows the opening press")]
+    [Trait("Requirement", "POP-ANI-11")]
+    public void The_session_of_a_closed_popover_knows_its_dismissal_for_an_Escape_that_follows_the_opening_press()
+    {
+        Render(Shape("contained triggers"));
+
+        Assert.Contains("\"dismiss\":", test.LastSessionOptions(), StringComparison.Ordinal);
+    }
+
     [Theory(DisplayName = "should call onChange when the open state changes")]
     [MemberData(nameof(Shapes))]
     [Trait("Requirement", "POP-API-01")]
