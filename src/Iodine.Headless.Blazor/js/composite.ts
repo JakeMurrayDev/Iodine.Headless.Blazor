@@ -2135,8 +2135,11 @@ function attachGroup(
     setHighlightedIndex(nextIndex, true);
 
     // CMP-FOC-02: wait for a focus manager's return focus, which runs synchronously, to complete.
+    // A key moved it, so the focus is a visible one. Firefox gives a script's focus the visibility of the last focus a user
+    // made, so after a mouse press it was not `:focus-visible`: no focus ring, and a menubar whose menu the mouse opened did
+    // not open the next menu on an arrow key (`useFocus` opens on a visible focus alone). Chromium and WebKit go by the key.
     queueMicrotask(() => {
-      registry.elements[nextIndex]?.focus();
+      registry.elements[nextIndex]?.focus({ focusVisible: true } as FocusOptions);
     });
 
     // Option (i) of ADR 04's note of 2026-10-22, chosen by the user 2026-10-23: a key stopped here never reaches Blazor's dispatcher,

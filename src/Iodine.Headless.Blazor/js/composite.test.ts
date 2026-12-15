@@ -1533,6 +1533,18 @@ describe('composite root (port)', () => {
     expect(document.activeElement).toBe(item2);
   });
 
+  // Firefox takes a script's focus for the pointer's after a mouse press, whatever key asked for it; see the module's note.
+  it('asks for a visible focus on the item a key moves to', async () => {
+    mountItems(['1', '2']);
+    byTestId('1').focus();
+    const focus = vi.spyOn(byTestId('2'), 'focus');
+
+    keyDown(byTestId('1'), 'ArrowDown');
+    await flushMicrotasks();
+
+    expect(focus.mock.calls).toEqual([[{ focusVisible: true }]]);
+  });
+
   // RAD-DOM-16: a consumer tabindex travels in the item's registration and is never written over.
   it('never writes the tabindex of an item whose registration carries a consumer tabindex', async () => {
     const group = mountItems(['1', '2', '3']);
