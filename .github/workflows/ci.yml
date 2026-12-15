@@ -373,7 +373,7 @@ jobs:
           retention-days: 7
 
   # The one required check: the jobs ADR 11 lists (docs-lint, build-and-test, browser-server, browser-wasm, red-check) and site
-  # report here, and a job skipped by its `if` counts as passed. Matrix jobs have one check per shard, which a branch
+  # report here, and a pull request's job skipped by its `if` counts as passed. Matrix jobs have one check per shard, which a branch
   # protection rule would have to name one by one; this job does not.
   gate:
     needs: [changes, docs-lint, build-and-test, site, browser-server, browser-wasm, browser-report, red-check, pack, consumers]
@@ -381,10 +381,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-      - name: Fail if a job failed or was cancelled
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      - uses: actions/checkout@v7
+      - name: Require that every job passed, and that none was skipped by mistake
+        # .github/scripts/gate.mjs: a failed or cancelled job; on a push, any skipped job but red-check; a selection
+        # `changes` did not make. `node` is the runner image's own.
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: |
-          echo "$NEEDS"
-          exit 1
+          EVENT: ${{ github.event_name }}
+        run: node .github/scripts/gate.mjs

@@ -8,7 +8,8 @@ run-name: release ${{ inputs.tag }}
 #            (scripts/assert-package.mjs) and works in clean consumer applications (tests/consumers). It records the
 #            package's SHA-256 and its symbols'. The owner approves `publish` after reading it.
 #   publish  the only job that can mint a key: downloads the same artifact, requires the recorded SHA-256, logs in, pushes.
-#   confirm  no credentials: waits until nuget.org serves the version, then runs the consumer applications against it.
+#   confirm  no credentials: waits until nuget.org serves the version, requires it to hold the verified files, then runs
+#            the consumer applications against it.
 # NuGet/login exchanges the job's GitHub OIDC token for a nuget.org key valid one hour; no key is stored anywhere.
 # nuget.org holds the matching policy: owner JakeMurrayDev, repository Iodine.Headless.Blazor, workflow release.yml,
 # environment nuget. The repository variable NUGET_USER is the nuget.org profile name (not the email).
@@ -97,12 +98,13 @@ jobs:
       actions: read # the ci run's packages artifact
       id-token: write # the OIDC token NuGet/login exchanges
     steps:
-      # For global.json alone: nothing of the repository runs in the job that holds the key.
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      # For global.json alone: nothing of the repository runs in the job that holds the key. Every action here is pinned by
+      # commit, the three of GitHub's own too: a major tag moves.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: packages
           path: artifacts/packages
@@ -127,9 +129,12 @@ jobs:
           NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
-          # The .snupkg beside the .nupkg is pushed with it. --skip-duplicate makes a re-run after a partial push safe.
-          dotnet nuget push "artifacts/packages/Iodine.Headless.Blazor.$VERSION.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
-          echo "Pushed Iodine.Headless.Blazor $VERSION: https://www.nuget.org/packages/Iodine.Headless.Blazor/$VERSION" >> "$GITHUB_STEP_SUMMARY"
+          # Two pushes: --skip-duplicate makes a re-run after a partial push safe, and a push of the .nupkg that also takes
+          # the .snupkg beside it stops at a duplicate .nupkg, with exit code 0 and without the symbols. A duplicate is not
+          # compared here; `confirm` compares what nuget.org serves with what was verified.
+          dotnet nuget push "artifacts/packages/Iodine.Headless.Blazor.$VERSION.nupkg" --no-symbols --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          dotnet nuget push "artifacts/packages/Iodine.Headless.Blazor.$VERSION.snupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+          echo "Sent Iodine.Headless.Blazor $VERSION and its symbols (a version that was already there is skipped; confirm compares it): https://www.nuget.org/packages/Iodine.Headless.Blazor/$VERSION" >> "$GITHUB_STEP_SUMMARY"
 
   # The package is out when this runs, so a failure here blocks nothing: it says that what nuget.org serves does not
   # install or work, which the release checklist answers with unlisting and a patch version.
@@ -137,6 +142,9 @@ jobs:
     needs: [verify, publish]
     runs-on: ubuntu-26.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read # the ci run's packages artifact
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
@@ -149,10 +157,23 @@ jobs:
           # The first version was listed about six minutes after the push (ADR 10 Amendments 2026-12-11).
           url="https://api.nuget.org/v3-flatcontainer/iodine.headless.blazor/$VERSION/iodine.headless.blazor.$VERSION.nupkg"
           for attempt in $(seq 1 60); do
-            if curl --silent --fail --head "$url" > /dev/null; then echo "available after $attempt checks"; exit 0; fi
+            if curl --silent --fail --output published.nupkg "$url"; then echo "available after $attempt checks"; exit 0; fi
             sleep 30
           done
           echo "nuget.org did not serve $VERSION within 30 minutes; re-run this job once it does"; exit 1
+      - uses: actions/download-artifact@v7
+        with:
+          name: packages
+          path: artifacts/packages
+          run-id: ${{ needs.verify.outputs.run-id }}
+          github-token: ${{ github.token }}
+      - name: Require the verified files in nuget.org's package
+        env:
+          SUMS: ${{ needs.verify.outputs.sha256 }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          (cd artifacts/packages && printf '%s\n' "$SUMS" | sha256sum --check --strict)
+          node .github/scripts/published-package.mjs --published published.nupkg --verified "artifacts/packages/Iodine.Headless.Blazor.$VERSION.nupkg"
       - name: Run the consumer applications against nuget.org
         env:
           VERSION: ${{ needs.verify.outputs.version }}

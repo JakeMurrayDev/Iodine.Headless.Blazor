@@ -69,3 +69,66 @@ describe('the build-and-test job', () => {
     expect(listed?.toSorted()).toEqual(projects.toSorted());
   });
 });
+
+// ADR 11 Amendments 2026-12-16 (the release-engineering review, which planted 35 violations in the workflows and found 22
+// that no test noticed): what each job must still do, so that a job cannot go green by doing less.
+describe('the jobs of ci.yml', () => {
+  const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+  const jobs = workflow.slice(workflow.indexOf('\njobs:\n')).match(/^ {2}[a-z0-9-]+(?=:$)/gm)?.map((name) => name.trim()) ?? [];
+  const text = (job) => jobSteps(workflow, job).join('\n');
+
+  it('all report to the gate, which always runs and reads every result', () => {
+    const gate = workflow.slice(workflow.indexOf('\n  gate:\n'));
+    const needs = /^ {4}needs: \[([^\]]+)\]$/m.exec(gate)?.[1].split(', ') ?? [];
+    expect(jobs.length).toBeGreaterThan(10);
+    expect(needs.toSorted()).toEqual(jobs.filter((job) => job !== 'gate').toSorted());
+    expect(gate).toMatch(/^ {4}if: always\(\)$/m);
+    expect(gate).toMatch(/NEEDS: \$\{\{ toJSON\(needs\) \}\}/);
+    expect(gate).toMatch(/^ {8}run: node \.github\/scripts\/gate\.mjs$/m);
+  });
+
+  it('read only outputs that `changes` declares, each from the classifier output of the same name', () => {
+    const declared = [...workflow.matchAll(/^ {6}([a-z0-9-]+): \$\{\{ steps\.classify\.outputs\.([a-z0-9-]+) \}\}$/gm)];
+    for (const [, name, source] of declared) expect(source).toBe(name);
+    const read = new Set([...workflow.matchAll(/needs\.changes\.outputs\.([a-z0-9-]+)/g)].map((match) => match[1]));
+    expect(read.size).toBeGreaterThan(4);
+    for (const name of read) expect(declared.map((match) => match[1])).toContain(name);
+  });
+
+  it.each([
+    ['build-and-test', ['dotnet test --project "$project" -c Release --no-build', 'allocation-budgets.mjs --configuration Release', 'Under_invariant_globalization', 'npm run typecheck', 'npm run test:js', 'src-lint.mjs']],
+    ['site', ['site/snippets/check.mjs Release', '--export', 'npm run test:site']],
+    ['red-check', ['red-check.mjs --base-sha']],
+    ['pack', ['dotnet pack', 'assert-package.mjs artifacts/packages/*.nupkg --inputs']],
+    ['consumers', ['tests/consumers/run.mjs --package artifacts/packages', 'tests/consumers/run.mjs --quick']],
+  ])('%s still runs its checks', (job, commands) => {
+    for (const command of commands) expect(text(job)).toContain(command);
+  });
+
+  it('let no check fail without failing the job', () => {
+    expect(workflow).not.toContain('continue-on-error');
+    // The one tolerated exit code: check_docs.py's, whose output the next line compares.
+    const tolerated = workflow.split('\n').filter((line) => !/^\s*#/.test(line) && /\|\| *(true|:)/.test(line));
+    expect(tolerated).toEqual([expect.stringContaining('check_docs.py > docs-lint.actual.txt || true')]);
+  });
+});
+
+describe('the other workflows', () => {
+  it('run every browser test three times a night and summarize the run', () => {
+    const nightly = readFileSync('.github/workflows/nightly.yml', 'utf8');
+    for (const job of ['browser-server', 'browser-wasm']) expect(jobSteps(nightly, job).join('\n')).toMatch(/^ {10}repeat-each: 3$/m);
+    expect(jobSteps(nightly, 'report').join('\n')).toContain('nightly-summary.mjs merged-report.json');
+    expect(jobSteps(nightly, 'consumers-aot').join('\n')).toContain('run.mjs --quick --aot');
+  });
+
+  it('deploy a site whose code blocks compile and whose smoke test passed, from a tag on main', () => {
+    const build = jobSteps(readFileSync('.github/workflows/pages.yml', 'utf8'), 'build').join('\n');
+    expect(build).toContain('site/snippets/check.mjs Release');
+    expect(build).toContain('npm run test:site');
+    expect(build).toContain('git merge-base --is-ancestor "$GITHUB_SHA" origin/main');
+  });
+
+  it('assert the package that was packed without Node', () => {
+    expect(readFileSync('.github/workflows/skip-js-build.yml', 'utf8')).toContain('assert-package.mjs');
+  });
+});
