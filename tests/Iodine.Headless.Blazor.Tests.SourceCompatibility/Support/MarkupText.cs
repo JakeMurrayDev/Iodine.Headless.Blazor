@@ -31,7 +31,7 @@ internal static partial class MarkupText
     {
         List<(IElement Element, string Text)> unnamed = [.. page.Nodes
             .SelectMany(node => node.DescendantsAndSelf<IElement>())
-            .Select(element => (element, TextOf(element)))];
+            .Select(element => (element, WithoutBunitAttributes(element.OuterHtml)))];
         Dictionary<INode, string> names = [];
         foreach (IRenderedComponent<IComponent> part in page.FindComponents<IComponent>())
         {
@@ -42,7 +42,7 @@ internal static partial class MarkupText
 
             IElement? element = part.Nodes.SelectMany(node => node.DescendantsAndSelf<IElement>())
                 .FirstOrDefault(candidate => candidate.GetAttribute(ReferenceAttribute) is { } reference && (reference == id || reference.Length == 0));
-            int index = element is null ? -1 : unnamed.FindIndex(candidate => candidate.Text == TextOf(element));
+            int index = element is null ? -1 : unnamed.FindIndex(candidate => candidate.Text == WithoutBunitAttributes(element.OuterHtml));
             if (index >= 0)
             {
                 names[unnamed[index].Element] = part.Instance.GetType().Name.Split('`')[0];
@@ -53,7 +53,10 @@ internal static partial class MarkupText
         return names;
     }
 
-    private static string TextOf(IElement element) => BunitAttribute().Replace(element.OuterHtml, string.Empty);
+    /// <summary>Removes the attributes bUnit adds, whose values differ from one run to the next.</summary>
+    /// <param name="markup">The markup bUnit wrote.</param>
+    /// <returns>The markup the library rendered.</returns>
+    public static string WithoutBunitAttributes(string markup) => BunitAttribute().Replace(markup, string.Empty);
 
     private static void Append(StringBuilder text, INode node, Dictionary<INode, string> partNames, Dictionary<string, string> ids, int depth)
     {

@@ -28,8 +28,19 @@ internal sealed class ConsumerContext : BunitContext
             builder.CloseComponent();
         });
 
-        // A part attaches its browser modules after the first render and may render again when they answer. That work is
-        // queued on the renderer's dispatcher, so it is done when a number of turns in a row have changed nothing.
+        await SettleAsync(rendered);
+        return rendered;
+    }
+
+    /// <summary>Waits until a rendered page is done.</summary>
+    /// <param name="rendered">The page.</param>
+    /// <returns>A task that completes when the page no longer changes.</returns>
+    /// <remarks>
+    /// A part attaches its browser modules after the first render and may render again when they answer. That work is queued
+    /// on the renderer's dispatcher, so it is done when a number of turns in a row have changed nothing.
+    /// </remarks>
+    public static async Task SettleAsync(IRenderedComponent<IComponent> rendered)
+    {
         string markup = rendered.Markup;
         for (int quietTurns = 0; quietTurns < QuietTurns; quietTurns++)
         {
@@ -40,7 +51,5 @@ internal sealed class ConsumerContext : BunitContext
                 quietTurns = 0;
             }
         }
-
-        return rendered;
     }
 }
