@@ -58,7 +58,11 @@ Assemble the parts:
                         <ComboboxGroupLabel />
                     </ComboboxGroup>
 
-                    <ComboboxCollection />
+                    <ComboboxCollection>
+                        <ItemContent Context="item">
+                            <ComboboxItem Value="item" />
+                        </ItemContent>
+                    </ComboboxCollection>
                 </ComboboxList>
             </ComboboxPopup>
         </ComboboxPositioner>

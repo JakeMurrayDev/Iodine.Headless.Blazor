@@ -47,7 +47,11 @@ Assemble the parts:
                         <AutocompleteGroupLabel />
                     </AutocompleteGroup>
 
-                    <AutocompleteCollection />
+                    <AutocompleteCollection>
+                        <ItemContent Context="item">
+                            <AutocompleteItem Value="item" />
+                        </ItemContent>
+                    </AutocompleteCollection>
                 </AutocompleteList>
             </AutocompletePopup>
         </AutocompletePositioner>
