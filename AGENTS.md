@@ -35,6 +35,8 @@ Blazor port of MUI Base UI v1.9.0, built documentation-first. This file routes; 
 | `src/Iodine.Headless.Blazor/js/` | TypeScript modules (one per decision-record-04 module) with their vitest tests beside them |
 | `src/Iodine.Headless.Blazor.Generators/`, `src/Iodine.Headless.Blazor.Analyzers/` | shipped generator; internal convention analyzers |
 | `tests/Iodine.Headless.Blazor.Tests*`, `tests/Iodine.Headless.Blazor.Fixtures*`, `tests/browser/` | L1, L2, generator tests; the fixture host; L4 specs |
+| `tests/Iodine.Headless.Blazor.Tests.SourceCompatibility/` | consumer Razor code of every family, with the recorded contract (defaults, required parameters, default markup, constants); a change of a baseline is a change of what 1.x promises; contract = its `CONTEXT.md` |
+| `tests/consumers/` | the consumer tests: applications built outside the repository from the packed `.nupkg`, per hosting configuration (`node tests/consumers/run.mjs`); contract = `tests/consumers/CONTEXT.md` |
 | `site/` | the documentation website (Blazor Web App exported to static HTML, WebAssembly demo islands, Markdown content), deployed to GitHub Pages on release tags; contract = `site/CONTEXT.md`, decision record 18 |
 | `samples/Iodine.Headless.Blazor.Demo*` | the sample application: one page per ported family, `/server/<family>` and `/wasm/<family>`, for trying a milestone by hand; never packed; contract = `samples/CONTEXT.md`, decision record 09 (amended 2026-10-22) |
 | `.github/` | CI: workflows, composite actions, the scripts they run (with their tests); contract = `.github/CONTEXT.md`, decision record 11 |

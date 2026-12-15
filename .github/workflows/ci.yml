@@ -38,6 +38,7 @@ jobs:
       docs: ${{ steps.classify.outputs.docs }}
       code: ${{ steps.classify.outputs.code }}
       site: ${{ steps.classify.outputs.site }}
+      consumers: ${{ steps.classify.outputs.consumers }}
       l4: ${{ steps.classify.outputs.l4 }}
       run-l4: ${{ steps.classify.outputs.run-l4 }}
       specs: ${{ steps.classify.outputs.specs }}
@@ -342,7 +343,7 @@ jobs:
   # artifact, so what is tested is what release.yml publishes; a pull request packs its own and runs the quick set.
   consumers:
     needs: [changes, pack]
-    if: ${{ !failure() && !cancelled() && (github.event_name == 'push' || needs.changes.outputs.code == 'true') }}
+    if: ${{ !failure() && !cancelled() && (github.event_name == 'push' || needs.changes.outputs.consumers == 'true') }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -363,6 +364,13 @@ jobs:
       - name: Pack, and run the quick set of consumer applications
         if: github.event_name != 'push'
         run: node tests/consumers/run.mjs --quick
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: consumers-results
+          path: artifacts/consumers/test-results
+          if-no-files-found: ignore
+          retention-days: 7
 
   # The one required check: the jobs ADR 11 lists (docs-lint, build-and-test, browser-server, browser-wasm, red-check) and site
   # report here, and a job skipped by its `if` counts as passed. Matrix jobs have one check per shard, which a branch
