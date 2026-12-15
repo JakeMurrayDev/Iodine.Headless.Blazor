@@ -35,6 +35,8 @@ public sealed class DialogRoot<TPayload> : ComponentBase, IAsyncDisposable
     private DialogRootBehavior<TPayload>? behavior;
     private bool hasRendered;
     private bool inSetParameters;
+    private bool configured;
+    private ushort configuration;
     private bool lastOpen;
     private DialogModality lastModality;
     private bool lastDisablePointerDismissal;
@@ -147,6 +149,7 @@ public sealed class DialogRoot<TPayload> : ComponentBase, IAsyncDisposable
         behavior ??= new DialogRootBehavior<TPayload>(DialogMode.Dialog, JSRuntime, StateHasChanged, DispatchExceptionAsync);
         behavior.SetParameters(parameters, IdGenerator, Logger);
         inSetParameters = true;
+        configured = IdGenerator.HasNewConfiguration(ref configuration);
         try
         {
             return base.SetParametersAsync(parameters);
@@ -171,7 +174,7 @@ public sealed class DialogRoot<TPayload> : ComponentBase, IAsyncDisposable
     /// <inheritdoc />
     protected override bool ShouldRender()
     {
-        if (!hasRendered || !inSetParameters)
+        if (!hasRendered || !inSetParameters || configured)
         {
             return true;
         }

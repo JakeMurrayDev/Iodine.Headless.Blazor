@@ -27,6 +27,9 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     private bool lastRenderedValidating;
     private bool lastRenderedUnmounted;
 
+    // Two bytes: they fill the flags' padding, so a part is not larger.
+    private ushort configuration;
+
     /// <summary>Initializes a new instance of the <see cref="PartBase{TState}"/> class.</summary>
     protected PartBase()
     {
@@ -235,11 +238,14 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     public override Task SetParametersAsync(ParameterView parameters)
     {
         inSetParameters = true;
+
+        // Compared here and not at the render: a part's own subscription can render it before its parent's pass arrives.
+        bool configured = IdGenerator.HasNewConfiguration(ref configuration);
         try
         {
             if (TryAssignParameters(in parameters, out bool changed))
             {
-                parametersChanged = changed;
+                parametersChanged = changed || configured;
                 return base.SetParametersAsync(ParameterView.Empty);
             }
 

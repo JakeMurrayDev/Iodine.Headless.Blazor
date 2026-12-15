@@ -80,6 +80,8 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
     private object? boxedValue;
     private bool hasRendered;
     private bool inSetParameters;
+    private bool configured;
+    private ushort configuration;
     private bool valueChangedThisPass;
     private bool lastOpen;
     private string? lastId;
@@ -391,6 +393,7 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
         }
 
         inSetParameters = true;
+        configured = Ids.HasNewConfiguration(ref configuration);
         valueChangedThisPass = false;
         try
         {
@@ -459,6 +462,11 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
             || state.HighlightItemOnHover != HighlightItemOnHover
             || state.LabelsVersion != nextLabelsVersion)
         {
+            if (!first && !labelsChanged)
+            {
+                Ids.ConfigurationChanged();
+            }
+
             store.Write(state with
             {
                 RootId = rootId,
@@ -504,7 +512,7 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
     /// <inheritdoc />
     protected override bool ShouldRender()
     {
-        if (!hasRendered || !inSetParameters || !valueChangedThisPass)
+        if (!hasRendered || !inSetParameters || configured || !valueChangedThisPass)
         {
             return true;
         }

@@ -45,6 +45,7 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
     private ComboboxRootInputs<TValue> inputs = new();
     private IFloatingNodeContext? floatingParent;
     private PartIdGenerator? ids;
+    private bool applied;
     private FormTwin? formTwin;
     private TwinHandle<FormOptions>? formHandle;
     private ElementReference hiddenInput;
@@ -206,7 +207,14 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
         store.OnOpenChangeComplete = next.OnOpenChangeComplete;
         bool wasSelected = store.State.HasSelectedValue;
         int selection = store.State.SelectionRevision;
+        ComboboxSettings before = ComboboxSettings.Of(store.State);
         store.ApplyInputs(next, field?.Disabled ?? false, field?.Labelable.ControlId);
+        if (applied && before != ComboboxSettings.Of(store.State))
+        {
+            ids!.ConfigurationChanged();
+        }
+
+        applied = true;
         store.ApplyOpenParameters(store.OpenState.IsControlled ? store.OpenState.Value : null, next.DefaultOpen);
         if ((store.ValueState.IsControlled || store.ValuesState.IsControlled) && store.State.SelectionRevision == selection && wasSelected != store.State.HasSelectedValue)
         {
@@ -578,6 +586,13 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
         {
             await dispatchException(exception);
         }
+    }
+
+    // The settings the parts read while their parameters are set (PartIdGenerator.Configuration).
+    private readonly record struct ComboboxSettings(ComboboxSelectionMode SelectionMode, bool Inline, bool Disabled, bool ReadOnly, bool Required, bool Grid, bool Virtualized, bool Modal)
+    {
+        public static ComboboxSettings Of(ComboboxStoreState state) =>
+            new(state.SelectionMode, state.Inline, state.Disabled, state.ReadOnly, state.Required, state.Grid, state.Virtualized, state.Modal);
     }
 
     private readonly record struct DismissKey(bool Enabled, bool Inline, bool BubbleEscape, string? Trigger, string? Clear, string? Chips, string? InputGroup);

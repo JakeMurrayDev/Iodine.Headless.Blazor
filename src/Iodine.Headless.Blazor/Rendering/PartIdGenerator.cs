@@ -37,6 +37,14 @@ public sealed class PartIdGenerator
     /// <summary>Gets the logger of consumer-callback failures a part of this scope can no longer dispatch.</summary>
     internal ILogger? ConsumerFailureLogger { get; init; }
 
+    // ADR 16 rule 11: the skip of static content must not stop a root's setting on its way down. A part below that derives
+    // something from the setting while its parameters are set (an item's disabled registration, a popup's side) hears of it
+    // only there, as Blazor would have it, so a root that received another setting counts it here and no part skips its next
+    // parameter pass. The controlled values (an open state, a value) are not counted: they reach the parts through the stores.
+    /// <summary>Gets the number of times a root of this runtime received another setting than its controlled value.</summary>
+    /// <value>It wraps; a part compares it with the number it saw at its last parameter set.</value>
+    internal ushort Configuration { get; private set; }
+
     /// <summary>Draws the next id.</summary>
     /// <returns>
     /// <see cref="Prefix"/> followed by the next number of this generator, starting at 1 (<c>base-ui-1</c>); under a
@@ -51,6 +59,24 @@ public sealed class PartIdGenerator
         }
 
         return string.Create(CultureInfo.InvariantCulture, $"{prefix}{next}");
+    }
+
+    /// <summary>Records that a root received another setting, so that every part renders at its next parameter set.</summary>
+    internal void ConfigurationChanged() => Configuration = unchecked((ushort)(Configuration + 1));
+
+    /// <summary>Determines whether a root received another setting since <paramref name="seen"/>, which takes the current number.</summary>
+    /// <param name="seen">The number the caller saw at its last parameter set.</param>
+    /// <returns><see langword="true"/> if the number differs.</returns>
+    internal bool HasNewConfiguration(ref ushort seen)
+    {
+        ushort current = Configuration;
+        if (seen == current)
+        {
+            return false;
+        }
+
+        seen = current;
+        return true;
     }
 
     /// <summary>Sets this runtime's scope, unless a different one is already set.</summary>

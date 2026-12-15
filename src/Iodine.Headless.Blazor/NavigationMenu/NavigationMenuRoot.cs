@@ -239,7 +239,12 @@ public sealed partial class NavigationMenuRoot<TValue> : PartBase<NavigationMenu
         NavigationMenuStore store = behavior.Store;
         context!.Parent = EnclosingRoot;
         context.Nested = FloatingParent?.SessionToken is not null;
-        context.Orientation = Orientation;
+        if (context.Orientation != Orientation)
+        {
+            context.Orientation = Orientation;
+            Ids.ConfigurationChanged();
+        }
+
         context.Direction = DirectionProviderContext.Read(DirectionContext);
         context.DelayMs = (int)(Delay?.ToMilliseconds() ?? NavigationMenuRootContext.DefaultDelay);
         context.CloseDelayMs = (int)(CloseDelay?.ToMilliseconds() ?? NavigationMenuRootContext.DefaultCloseDelay);

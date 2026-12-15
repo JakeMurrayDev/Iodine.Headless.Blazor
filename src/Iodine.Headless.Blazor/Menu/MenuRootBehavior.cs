@@ -80,6 +80,8 @@ internal sealed class MenuRootBehavior<TPayload> : IAsyncDisposable
     private string? rootId;
     private bool closeParentOnEsc;
     private bool rendered;
+    private MenuSettings settings;
+    private PartIdGenerator? ids;
     private bool applied;
     private bool flagsRequested;
     private bool filterApplied;
@@ -200,6 +202,7 @@ internal sealed class MenuRootBehavior<TPayload> : IAsyncDisposable
     /// <param name="logger">The root's logger.</param>
     public void SetParameters(ParameterView parameters, PartIdGenerator ids, ILogger? logger)
     {
+        this.ids = ids;
         root.SetParameters(parameters, ids, logger);
         if (session is not null)
         {
@@ -279,11 +282,18 @@ internal sealed class MenuRootBehavior<TPayload> : IAsyncDisposable
         rootContext.RootOrientation = parameters.Orientation;
         onItemHighlighted = parameters.OnItemHighlighted;
         closeParentOnEsc = parameters.CloseParentOnEsc;
+        MenuSettings received = new(parameters.Modal, parameters.Disabled, parameters.LoopFocus, parameters.HighlightItemOnHover, parameters.Orientation, parameters.CloseParentOnEsc);
         if (!applied)
         {
             applied = true;
             Attach(parent, store);
         }
+        else if (received != settings)
+        {
+            ids!.ConfigurationChanged();
+        }
+
+        settings = received;
 
         store.SetParent(parent);
         store.SetRootFields(parameters.Disabled, parameters.Modal, rootId, parameters.HighlightItemOnHover);
@@ -612,4 +622,7 @@ internal sealed class MenuRootBehavior<TPayload> : IAsyncDisposable
         builder.AddComponentParameter(3, nameof(CascadingValue<ListNavigationContext>.ChildContent), storeCascade);
         builder.CloseComponent();
     }
+
+    // The settings the parts read while their parameters are set (PartIdGenerator.Configuration).
+    private readonly record struct MenuSettings(bool? Modal, bool Disabled, bool LoopFocus, bool HighlightItemOnHover, Orientation Orientation, bool CloseParentOnEsc);
 }
