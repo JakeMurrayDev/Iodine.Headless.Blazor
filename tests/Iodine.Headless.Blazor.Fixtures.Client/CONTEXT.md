@@ -69,6 +69,7 @@ The fixture components and the harness services, in a Blazor WebAssembly project
   - `slider-prerender` (prerendered): a centre-mode single and a range root, each with a `SliderLabel`, a Value and an Indicator, for the "server-side rendering" titles and SLD-ARIA-12;
   - `slider-relaxations`: ADR 01's Slider rows (ADR 01 Amendments 2026-11-19): a single-thumb slider whose query adds a C# `PreventPartHandler()` on the Control's `onpointerdown` (`data-pointer-vetoes`) or the thumb's `onkeydown` (`data-key-vetoes`), a `Cancel()`, a controlled value, a `FieldRoot` or (`inner=1`, 2026-12-03) a consumer button inside the Root that the slider's disabled state does not disable; the buttons change one `update`-carried value each (Min, Max, Step, Disabled, Orientation, the direction, the controlled Value);
   - `slider-config`: one slider whose Root props all come from the query, for the titles that each render their own props, with `cancelAbove=`, a recorded and optionally preventing consumer `onkeydown` (`data-keys`), and a Control that drops its element (`dropref=1`).
+- `Soak/` (2026-12-16, release-readiness work; namespace `SoakFixtures`): the `soak` fixture, every popup family, the composites and the form controls in one tree that a button mounts and removes, and a second tree of the controls whose first attach waits for another one; `tests/browser/soak.spec.ts`.
 - `Prerender/`, `Allocation/`, `KeepAlive/`: the fixtures of the M0 verification items (ADR-02/1, ADR-06/1, ADR-05/3, ADR-06/2).
 
 ## Outputs

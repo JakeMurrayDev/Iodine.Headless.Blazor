@@ -1,0 +1,187 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.SoakFixtures
+@using Iodine.Headless.Blazor
+@inject ToastManager Toasts
+
+@*
+    The `soak` fixture (tests/browser/soak.spec.ts): the popup families, the composites and the form controls in one tree that
+    the `mount` button puts on the page and takes away again, so a spec can repeat the life of all of them and count what
+    stays behind. `data-ready` is the number of mounts whose triggers, roots and controls have their behaviors attached.
+    The `race` section holds the controls whose first attach waits for another one; the `race` button mounts it alone.
+*@
+<FixtureContainer Name="soak" data-ready="@ready" data-mounted="@(mounted ? "true" : "false")">
+    <button type="button" data-testid="mount" @onclick="Toggle">mount</button>
+    <button type="button" data-testid="race" @onclick="() => raced = !raced">race</button>
+    <button type="button" data-testid="ping" @onclick="() => pings++">ping</button>
+    <output data-testid="pings">@pings</output>
+    @if (raced)
+    {
+        <div data-testid="race-tree">
+            <SwitchRoot><SwitchThumb /></SwitchRoot>
+            <CheckboxRoot><CheckboxIndicator>x</CheckboxIndicator></CheckboxRoot>
+            <RadioGroup TValue="string"><RadioRoot TValue="string" Value="@("a")"><RadioIndicator>x</RadioIndicator></RadioRoot></RadioGroup>
+            <TabsRoot TValue="string"><TabsList><TabsTab TValue="string" Value="@("a")">A</TabsTab></TabsList><TabsPanel TValue="string" Value="@("a")">PA</TabsPanel></TabsRoot>
+            <SliderRoot><SliderControl><SliderTrack><SliderThumb /></SliderTrack></SliderControl></SliderRoot>
+            <OtpFieldRoot Length="2"><OtpFieldInput /><OtpFieldInput /></OtpFieldRoot>
+            <CollapsibleRoot><CollapsibleTrigger>T</CollapsibleTrigger><CollapsiblePanel>P</CollapsiblePanel></CollapsibleRoot>
+        </div>
+    }
+    @if (mounted)
+    {
+        <DialogRoot TPayload="NoPayload" @ref="dialog">
+            <DialogTrigger TPayload="NoPayload" @ref="dialogTrigger" data-testid="dialog">Dialog</DialogTrigger>
+            <DialogPortal>
+                <DialogBackdrop />
+                <DialogViewport>
+                    <DialogPopup data-testid="dialog-popup" style="position: fixed; top: 100px; left: 100px; background: white">
+                        <DialogTitle>T</DialogTitle><DialogDescription>D</DialogDescription>
+                        <DialogRoot TPayload="NoPayload">
+                            <DialogTrigger TPayload="NoPayload" data-testid="nested">Nested</DialogTrigger>
+                            <DialogPortal><DialogPopup data-testid="nested-popup" style="position: fixed; top: 200px; left: 100px; background: white"><DialogClose>x</DialogClose></DialogPopup></DialogPortal>
+                        </DialogRoot>
+                        <DialogClose>Close</DialogClose>
+                    </DialogPopup>
+                </DialogViewport>
+            </DialogPortal>
+        </DialogRoot>
+        <AlertDialogRoot TPayload="NoPayload">
+            <AlertDialogTrigger TPayload="NoPayload" @ref="alertTrigger" data-testid="alert">Alert</AlertDialogTrigger>
+            <AlertDialogPortal><AlertDialogBackdrop /><AlertDialogPopup data-testid="alert-popup"><AlertDialogClose>Close</AlertDialogClose></AlertDialogPopup></AlertDialogPortal>
+        </AlertDialogRoot>
+        <DrawerRoot TPayload="NoPayload" @ref="drawer">
+            <DrawerTrigger TPayload="NoPayload" @ref="drawerTrigger" data-testid="drawer">Drawer</DrawerTrigger>
+            <DrawerPortal><DrawerBackdrop /><DrawerViewport><DrawerPopup data-testid="drawer-popup"><DrawerContent><DrawerTitle>T</DrawerTitle><DrawerClose>Close</DrawerClose></DrawerContent></DrawerPopup></DrawerViewport></DrawerPortal>
+        </DrawerRoot>
+        <PopoverRoot TPayload="NoPayload" @ref="popover">
+            <PopoverTrigger TPayload="NoPayload" @ref="popoverTrigger" data-testid="popover">Popover</PopoverTrigger>
+            <PopoverPortal><PopoverPositioner><PopoverPopup data-testid="popover-popup"><PopoverArrow /><PopoverTitle>T</PopoverTitle><PopoverClose>x</PopoverClose></PopoverPopup></PopoverPositioner></PopoverPortal>
+        </PopoverRoot>
+        <MenuRoot TPayload="NoPayload" @ref="menu">
+            <MenuTrigger TPayload="NoPayload" @ref="menuTrigger" data-testid="menu">Menu</MenuTrigger>
+            <MenuPortal><MenuPositioner><MenuPopup data-testid="menu-popup"><MenuItem>a</MenuItem><MenuSubmenuRoot><MenuSubmenuTrigger>s</MenuSubmenuTrigger><MenuPortal><MenuPositioner><MenuPopup><MenuItem>b</MenuItem></MenuPopup></MenuPositioner></MenuPortal></MenuSubmenuRoot></MenuPopup></MenuPositioner></MenuPortal>
+        </MenuRoot>
+        <Menubar @ref="menubar">
+            <MenuRoot TPayload="NoPayload" @ref="barMenu">
+                <MenuTrigger TPayload="NoPayload" @ref="barTrigger" data-testid="menubar">Bar</MenuTrigger>
+                <MenuPortal><MenuPositioner><MenuPopup data-testid="menubar-popup"><MenuItem>a</MenuItem></MenuPopup></MenuPositioner></MenuPortal>
+            </MenuRoot>
+        </Menubar>
+        <NavigationMenuRoot TValue="string" @ref="navigation">
+            <NavigationMenuList><NavigationMenuItem TValue="string" Value="@("a")"><NavigationMenuTrigger @ref="navigationTrigger" data-testid="navigation">Navigation</NavigationMenuTrigger><NavigationMenuContent>content a</NavigationMenuContent></NavigationMenuItem></NavigationMenuList>
+            <NavigationMenuPortal><NavigationMenuPositioner><NavigationMenuPopup data-testid="navigation-popup"><NavigationMenuViewport /></NavigationMenuPopup></NavigationMenuPositioner></NavigationMenuPortal>
+        </NavigationMenuRoot>
+        <SelectRoot TValue="string" @ref="select">
+            <SelectTrigger TValue="string" @ref="selectTrigger" data-testid="select"><SelectValue TValue="string" />Select</SelectTrigger>
+            <SelectPortal><SelectPositioner><SelectPopup data-testid="select-popup"><SelectList><SelectItem TValue="string" Value="@("a")"><SelectItemText>a</SelectItemText></SelectItem><SelectItem TValue="string" Value="@("b")"><SelectItemText>b</SelectItemText></SelectItem></SelectList></SelectPopup></SelectPositioner></SelectPortal>
+        </SelectRoot>
+        <ComboboxRoot TValue="string" Items="s_items" @ref="combobox">
+            <ComboboxInput aria-label="Combobox" /><ComboboxTrigger @ref="comboboxTrigger" data-testid="combobox">Combobox</ComboboxTrigger>
+            <ComboboxPortal><ComboboxPositioner><ComboboxPopup data-testid="combobox-popup"><ComboboxList TValue="string"><ItemContent Context="item"><ComboboxItem TValue="string" Value="item.Value">@item.Value</ComboboxItem></ItemContent></ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal>
+        </ComboboxRoot>
+        <TooltipRoot TPayload="NoPayload" @ref="tooltip">
+            <TooltipTrigger TPayload="NoPayload" @ref="tooltipTrigger" data-testid="tooltip">Tooltip</TooltipTrigger>
+            <TooltipPortal><TooltipPositioner><TooltipPopup data-testid="tooltip-popup">tip</TooltipPopup></TooltipPositioner></TooltipPortal>
+        </TooltipRoot>
+        <ToastProvider TData="NoPayload">
+            <ToastViewport style="position: fixed; right: 0; bottom: 0"><ToastsContent Context="toasts">@foreach (ToastObject<NoPayload> toast in toasts)
+                {
+                    <ToastRoot @key="toast.Id" Toast="toast" data-testid="toast-popup"><ToastContent><ToastTitle /><ToastClose>x</ToastClose></ToastContent></ToastRoot>
+                }</ToastsContent></ToastViewport>
+        </ToastProvider>
+        <Form>
+            <FieldRoot Name="agree"><FieldLabel>Agree</FieldLabel><CheckboxRoot><CheckboxIndicator>x</CheckboxIndicator></CheckboxRoot></FieldRoot>
+            <FieldRoot Name="on"><SwitchRoot><SwitchThumb /></SwitchRoot></FieldRoot>
+            <FieldRoot Name="count"><NumberFieldRoot><NumberFieldScrubArea>count</NumberFieldScrubArea><NumberFieldGroup><NumberFieldDecrement>-</NumberFieldDecrement><NumberFieldInput /><NumberFieldIncrement>+</NumberFieldIncrement></NumberFieldGroup></NumberFieldRoot></FieldRoot>
+            <FieldRoot Name="code"><OtpFieldRoot Length="2"><OtpFieldInput /><OtpFieldInput /></OtpFieldRoot></FieldRoot>
+            <FieldRoot Name="level"><SliderRoot @ref="slider"><SliderControl><SliderTrack><SliderIndicator /><SliderThumb /></SliderTrack></SliderControl></SliderRoot></FieldRoot>
+            <FieldRoot Name="pick"><RadioGroup TValue="string"><RadioRoot TValue="string" Value="@("a")"><RadioIndicator>x</RadioIndicator></RadioRoot><RadioRoot TValue="string" Value="@("b")"><RadioIndicator>x</RadioIndicator></RadioRoot></RadioGroup></FieldRoot>
+        </Form>
+        <TabsRoot TValue="string"><TabsList @ref="tabs"><TabsTab TValue="string" Value="@("a")">A</TabsTab><TabsTab TValue="string" Value="@("b")">B</TabsTab><TabsIndicator /></TabsList><TabsPanel TValue="string" Value="@("a")">PA</TabsPanel><TabsPanel TValue="string" Value="@("b")">PB</TabsPanel></TabsRoot>
+        <AccordionRoot TValue="string"><AccordionItem TValue="string" Value="@("a")"><AccordionHeader TValue="string"><AccordionTrigger TValue="string">A</AccordionTrigger></AccordionHeader><AccordionPanel TValue="string">Panel A</AccordionPanel></AccordionItem></AccordionRoot>
+        <ToolbarRoot><ToolbarButton>A</ToolbarButton><ToggleGroup><Toggle Value="t">T</Toggle></ToggleGroup></ToolbarRoot>
+        <ScrollAreaRoot @ref="scrollArea" style="height: 40px; width: 100px"><ScrollAreaViewport style="height: 100%"><ScrollAreaContent><div style="height: 200px">c</div></ScrollAreaContent></ScrollAreaViewport><ScrollAreaScrollbar><ScrollAreaThumb /></ScrollAreaScrollbar></ScrollAreaRoot>
+    }
+</FixtureContainer>
+
+@code {
+    private static readonly string[] s_items = ["apple", "banana", "cherry"];
+
+    private DialogRoot<NoPayload>? dialog;
+    private DialogTrigger<NoPayload>? dialogTrigger;
+    private AlertDialogTrigger<NoPayload>? alertTrigger;
+    private DrawerRoot<NoPayload>? drawer;
+    private DrawerTrigger<NoPayload>? drawerTrigger;
+    private PopoverRoot<NoPayload>? popover;
+    private PopoverTrigger<NoPayload>? popoverTrigger;
+    private MenuRoot<NoPayload>? menu;
+    private MenuTrigger<NoPayload>? menuTrigger;
+    private Menubar? menubar;
+    private MenuRoot<NoPayload>? barMenu;
+    private MenuTrigger<NoPayload>? barTrigger;
+    private NavigationMenuRoot<string>? navigation;
+    private NavigationMenuTrigger? navigationTrigger;
+    private SelectRoot<string>? select;
+    private SelectTrigger<string>? selectTrigger;
+    private ComboboxRoot<string>? combobox;
+    private ComboboxTrigger? comboboxTrigger;
+    private TooltipRoot<NoPayload>? tooltip;
+    private TooltipTrigger<NoPayload>? tooltipTrigger;
+    private SliderRoot? slider;
+    private TabsList? tabs;
+    private ScrollAreaRoot? scrollArea;
+    private bool mounted;
+    private bool raced;
+    private bool watched;
+    private int ready;
+    private int pings;
+
+    private void Toggle()
+    {
+        mounted = !mounted;
+        watched = false;
+        if (mounted)
+        {
+            Toasts.Add(new ToastObject<NoPayload> { Title = "toast" });
+        }
+        else
+        {
+            Toasts.Close();
+        }
+    }
+
+    /// <inheritdoc />
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!mounted || watched)
+        {
+            return;
+        }
+
+        watched = true;
+        await Task.WhenAll(
+            dialog!.SessionAttached,
+            dialogTrigger!.TwinAttached,
+            alertTrigger!.TwinAttached,
+            drawer!.SessionAttached,
+            drawerTrigger!.TwinAttached,
+            popover!.SessionAttached,
+            popoverTrigger!.TwinsAttached,
+            menu!.SessionAttached,
+            menuTrigger!.TwinsAttached,
+            menubar!.TwinsAttached,
+            barMenu!.SessionAttached,
+            barTrigger!.TwinsAttached,
+            navigation!.TwinsAttached,
+            navigationTrigger!.TwinsAttached,
+            select!.SessionAttached,
+            selectTrigger!.TwinsAttached,
+            combobox!.SessionAttached,
+            comboboxTrigger!.TwinAttached,
+            tooltip!.SessionAttached,
+            tooltipTrigger!.TwinAttached,
+            slider!.TwinAttached,
+            tabs!.TwinAttached,
+            scrollArea!.TwinAttached);
+        ready++;
+        StateHasChanged();
+    }
+}

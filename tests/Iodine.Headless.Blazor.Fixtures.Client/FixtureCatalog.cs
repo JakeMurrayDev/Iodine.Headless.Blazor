@@ -69,6 +69,7 @@ public static class FixtureCatalog
         ["interactions-mousedown"] = new(typeof(InteractionsMouseDownFixture)),
         ["interactions-platform-flags"] = new(typeof(InteractionsPlatformFlagsFixture)),
         ["keep-alive"] = new(typeof(KeepAliveFixture)),
+        ["soak"] = new(typeof(SoakFixtures.SoakFixture)),
         ["button-behavior"] = new(typeof(ButtonBehaviorFixture)),
         ["button-native"] = new(typeof(ButtonNativeFixture)),
         ["button-focusable"] = new(typeof(ButtonFocusableFixture)),
