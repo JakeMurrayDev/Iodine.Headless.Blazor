@@ -1,0 +1,145 @@
+import { expect, type Locator, type Page } from '@playwright/test';
+import { delayCircuit } from './helpers/circuit';
+import { Fixture } from './helpers/navigation';
+import { isScrollLocked } from './helpers/scrollLock';
+import { readDiagnostics } from './helpers/session';
+import type { RenderMode } from './helpers/test';
+
+/** One opened scenario page: its container and what the page reported while it ran. */
+export interface Scenario {
+  container: Locator;
+  mode: RenderMode;
+  /** The page's console errors, console warnings and uncaught exceptions so far. */
+  problems: string[];
+}
+
+/** The Server circuit's one-way delays every scenario runs under, in milliseconds; WebAssembly runs the first alone. */
+export const scenarioDelays = [0, 100] as const;
+
+declare global {
+  interface Window {
+    scenarioListeners: { counts: Record<string, number> };
+  }
+}
+
+/**
+ * Counts the listeners on `window` and `document`, by target and type, from before the page's first script: what a closed
+ * popup leaves behind is a count that grows with every cycle.
+ */
+async function countGlobalListeners(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const counts: Record<string, number> = {};
+    window.scenarioListeners = { counts };
+    for (const [target, name] of [[window, 'window'], [document, 'document']] as const) {
+      const live = new Map<string, Set<unknown>>();
+      const add = target.addEventListener.bind(target);
+      const remove = target.removeEventListener.bind(target);
+      const key = (type: string, options: unknown): string =>
+        `${name}:${type}:${typeof options === 'object' && options !== null ? !!(options as AddEventListenerOptions).capture : !!options}`;
+      const drop = (id: string, listener: unknown): void => {
+        live.get(id)?.delete(listener);
+        counts[id] = live.get(id)?.size ?? 0;
+      };
+      target.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+        add(type, listener, options);
+        if (typeof options === 'object' && options?.once) {
+          return;
+        }
+        const id = key(type, options);
+        (live.get(id) ?? live.set(id, new Set()).get(id)!).add(listener);
+        counts[id] = live.get(id)!.size;
+        if (typeof options === 'object') {
+          options?.signal?.addEventListener('abort', () => drop(id, listener), { once: true });
+        }
+      }) as typeof target.addEventListener;
+      target.removeEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => {
+        remove(type, listener, options);
+        drop(key(type, options), listener);
+      }) as typeof target.removeEventListener;
+    }
+  });
+}
+
+/** The listeners on `window` and `document` now, by `target:type:capture`, without the types nothing listens to. */
+export function globalListeners(page: Page): Promise<Record<string, number>> {
+  return page.evaluate(() => Object.fromEntries(Object.entries(window.scenarioListeners.counts).filter(([, count]) => count > 0)));
+}
+
+/**
+ * Opens a scenario and records everything the page complains about from its first script on.
+ * @param options `query` is appended to the address; `delay` is the Server circuit's one-way delay in milliseconds;
+ * `impatient` uses the page the moment it shows, instead of waiting until its parts listen.
+ */
+export async function openScenario(
+  page: Page,
+  mode: RenderMode,
+  name: string,
+  options: { query?: string; delay?: number; path?: string; impatient?: boolean } = {},
+): Promise<Scenario> {
+  const problems: string[] = [];
+  page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
+  page.on('console', (message) => {
+    if (message.type() === 'error' || message.type() === 'warning') {
+      problems.push(`console.${message.type()}: ${message.text()}`);
+    }
+  });
+  await countGlobalListeners(page);
+  if (mode === 'server' && options.delay) {
+    await delayCircuit(page, options.delay);
+  }
+  await page.goto(`${options.path ?? `/${mode}/${name}`}${options.query ?? ''}`, { waitUntil: 'commit' });
+  await page.locator(Fixture.started).waitFor({ state: 'attached' });
+  await page.locator(Fixture.interactive(name)).first().waitFor({ state: 'attached' });
+  if (!options.impatient) {
+    await partsListen(page, options.delay ?? 0);
+  }
+  return { container: page.locator(Fixture.container(name)), mode, problems };
+}
+
+/**
+ * Waits until no more browser halves of the parts attach, which starts after the page shows them and takes two round trips
+ * on Server: a key or a right click before that reaches nothing, as on any page whose scripts still load (ADR 01). A test is
+ * faster than a person there; the titles about an impatient user pass `impatient` instead.
+ */
+export async function partsListen(page: Page, delay: number): Promise<void> {
+  const attached = () => page.evaluate(() => (globalThis as unknown as Record<symbol, Set<unknown> | undefined>)[Symbol.for('iodine.circuitHandles')]?.size);
+  let before: number | undefined;
+  let same = 0;
+  await expect
+    .poll(async () => {
+      const last = before;
+      before = await attached();
+      same = before === last ? same + 1 : 0;
+      // A build without the count, which the red check runs the suite against, gets a fixed while instead.
+      return before === undefined ? same > 5 : before > 0 && same > 0;
+    }, { intervals: [2 * delay + 100] })
+    .toBe(true);
+}
+
+/** Asserts that the page and C# reported nothing: no console error or warning, no exception, no logged warning or error. */
+export async function expectNoProblems(page: Page, scenario: Scenario): Promise<void> {
+  const logged = (await readDiagnostics(page, scenario.mode, scenario.container)).filter((entry) => /Warning|Error|Critical/.test(entry.level));
+  expect(logged, 'C# logged warnings or errors').toEqual([]);
+  expect(scenario.problems, 'the page reported problems').toEqual([]);
+  await expect(page.locator('#blazor-error-ui')).toBeHidden();
+}
+
+/**
+ * Asserts that nothing an open popup put on the page is left: no visible portal content (the toast viewport's own excepted;
+ * a closed Select keeps its hidden list mounted), no scroll lock, no element hidden from assistive technology or made inert
+ * for a modal.
+ */
+export async function expectNoLeftovers(page: Page): Promise<void> {
+  await expect
+    .poll(() =>
+      page.evaluate(() => ({
+        portals: [...document.querySelectorAll('[data-base-ui-portal]')]
+          .filter((portal) => !portal.querySelector('.sc-toasts') && [...portal.querySelectorAll('*')].some((element) => element.checkVisibility({ visibilityProperty: true })))
+          .map((portal) => portal.innerHTML.slice(0, 120)),
+        marked: [...document.querySelectorAll('[data-base-ui-inert]')].map((element) => element.outerHTML.slice(0, 120)),
+        hiddenRoots: [...document.body.children].filter((element) => element.getAttribute('aria-hidden') === 'true').map((element) => element.outerHTML.slice(0, 120)),
+      })),
+    )
+    .toEqual({ portals: [], marked: [], hiddenRoots: [] });
+  await expect.poll(() => isScrollLocked(page)).toBe(false);
+}
