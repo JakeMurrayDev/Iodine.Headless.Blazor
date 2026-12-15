@@ -73,6 +73,7 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
     private TValue appliedValue = default!;
     private bool appliedHasValue;
     private IReadOnlyList<TValue>? appliedValues;
+    private TValue[]? appliedContent;
     private Func<TValue, TValue, bool>? appliedComparer;
     private bool appliedMultiple;
     private object? boxedFor;
@@ -444,6 +445,7 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
             appliedValue = store.Value;
             appliedHasValue = store.HasValue;
             appliedValues = store.ValuesState.Value;
+            appliedContent = ContentOf(store);
             appliedComparer = IsItemEqualToValue;
             appliedMultiple = Multiple;
         }
@@ -486,12 +488,15 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
             store.Write(store.State with { HasSelectedValue = true });
         }
 
-        // SEL-EVT-06: a controlled value the root received renders the label, the selection and the field effects.
-        if (appliedHasValue != store.HasValue || !Equality.Is(appliedValue, store.Value) || !ReferenceEquals(appliedValues, store.ValuesState.Value))
+        // SEL-EVT-06: a controlled value the root received renders the label, the selection and the field effects; a list of
+        // values the consumer changed in place is a changed value too (ADR 16 rule 11).
+        if (appliedHasValue != store.HasValue || !Equality.Is(appliedValue, store.Value) || !ReferenceEquals(appliedValues, store.ValuesState.Value)
+            || (store.ValuesState.IsControlled && ItemEquality.IsDirty(store.ValuesState.Value, appliedContent, null)))
         {
             appliedValue = store.Value;
             appliedHasValue = store.HasValue;
             appliedValues = store.ValuesState.Value;
+            appliedContent = ContentOf(store);
             valueChangedThisPass = true;
             store.ValueApplied();
         }
@@ -507,6 +512,19 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
         SetListOptions();
         cascade ??= list!.Context.Cascade(listContent);
         behavior.ChildContent = cascade;
+        if (!first)
+        {
+            // Without labels or a converter of the app's, the label is the value's own text, which is not built again to compare.
+            if (labelsSource is not null || ItemToStringLabel is not null)
+            {
+                store.NotifyInputsApplied();
+            }
+
+            if (ParameterChange.InPlace<TValue>() && store.State.HasSelectedValue)
+            {
+                store.Data.Receive();
+            }
+        }
     }
 
     /// <inheritdoc />
@@ -586,6 +604,7 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
         CopySessionInputs();
         Task sync = session!.AfterRenderAsync();
         Task listSync = list!.FlushAsync();
+        behavior.Store.Data.AfterRender();
         await behavior.OnAfterRenderAsync();
         await sync;
         await listSync;
@@ -690,6 +709,9 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
         labelFunction = ItemToStringLabel;
         return changed;
     }
+
+    private static TValue[]? ContentOf(SelectStore<TValue> store) =>
+        store.ValuesState.IsControlled && store.ValuesState.Value is { } values ? [.. values] : null;
 
     private void SetListOptions()
     {

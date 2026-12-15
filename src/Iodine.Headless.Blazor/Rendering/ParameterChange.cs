@@ -11,6 +11,11 @@ namespace Iodine.Headless.Blazor.Rendering;
 /// <summary>Decides whether a parameter or an attribute that received an object again may show something else than before.</summary>
 internal static class ParameterChange
 {
+    /// <summary>Determines whether values of a type can change in place, so that the same value can show something else.</summary>
+    /// <typeparam name="T">The type of the values.</typeparam>
+    /// <returns><see langword="false"/> for a value type and for <see cref="string"/>; otherwise, <see langword="true"/>.</returns>
+    public static bool InPlace<T>() => !typeof(T).IsValueType && typeof(T) != typeof(string);
+
     /// <summary>Determines whether a delegate parameter may have changed.</summary>
     /// <param name="current">The delegate the part holds.</param>
     /// <param name="next">The delegate the part receives, which is not <see langword="null"/>.</param>
@@ -29,7 +34,7 @@ internal static class ParameterChange
     public static bool OfValue<T>(T current, T next)
     {
         // A JIT-time constant for a value type and for string, whose comparison is the whole test.
-        if (typeof(T).IsValueType || typeof(T) == typeof(string))
+        if (!InPlace<T>())
         {
             return !Equality.Is(current, next);
         }

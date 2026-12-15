@@ -49,6 +49,8 @@ public sealed partial class SelectValue<TValue> : PartBase<SelectValueState<TVal
     private SelectValueState<TValue>? state;
     private int stateVersion = -1;
     private RenderFragment? consumerContent;
+    private ReceivedDataReader? data;
+    private string? shown;
     private readonly RenderFragment resolvedContent;
 
     /// <summary>Initializes a new instance of the <see cref="SelectValue{TValue}"/> class.</summary>
@@ -113,6 +115,8 @@ public sealed partial class SelectValue<TValue> : PartBase<SelectValueState<TVal
     protected override void OnInitialized()
     {
         store = (SelectStore<TValue>)SelectStore.Require(RootStore);
+        store.InputsApplied += OnInputsApplied;
+        data = new ReceivedDataReader(store.Data, StateHasChanged);
         base.OnInitialized();
     }
 
@@ -151,6 +155,12 @@ public sealed partial class SelectValue<TValue> : PartBase<SelectValueState<TVal
             store.ValueElement = null;
         }
 
+        if (disposing && store is not null)
+        {
+            store.InputsApplied -= OnInputsApplied;
+            data!.Dispose();
+        }
+
         base.Dispose(disposing);
     }
 
@@ -168,6 +178,8 @@ public sealed partial class SelectValue<TValue> : PartBase<SelectValueState<TVal
     {
         SelectStore<TValue> current = store!;
         bool isMultiple = multiple!.Value;
+        shown = null;
+        data!.Rendered(reads: isMultiple ? ValuesContent is not null : ValueContent is not null);
         if (isMultiple && ValuesContent is { } valuesTemplate)
         {
             builder.AddContent(0, valuesTemplate(current.Values));
@@ -192,7 +204,18 @@ public sealed partial class SelectValue<TValue> : PartBase<SelectValueState<TVal
             return;
         }
 
-        builder.AddContent(4, Label(current, isMultiple));
+        shown = Label(current, isMultiple);
+        builder.AddContent(4, shown);
+    }
+
+    // The label follows what the root received with no render of the root's content: an item's label the app changed in place,
+    // or a converter that reads something else now.
+    private void OnInputsApplied()
+    {
+        if (shown is not null && !string.Equals(shown, Label(store!, multiple!.Value), StringComparison.Ordinal))
+        {
+            StateHasChanged();
+        }
     }
 
     // SEL-DOM-10 steps 4 and 5; a value type with no value shows nothing (Base UI's `null` without a labeled null item).

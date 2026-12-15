@@ -5,8 +5,8 @@ namespace Iodine.Headless.Blazor.Rendering;
 
 // ADR 16 Amendments 2026-12-12: a part skips the re-render its parent asks for when nothing else changed and its content
 // captures nothing, unless the app turns the skip off with the SwitchName switch. Such content can still read static data
-// (a resource string after a culture change, `DateTime.Now`, a static store), and it then keeps its last render where Blazor
-// would render it again.
+// (`DateTime.Now`, a static store), and it then keeps its last render where Blazor would render it again; a change of the
+// current culture renders it again (PartIdGenerator.HasNewConfiguration).
 /// <summary>
 /// Decides whether a part may skip re-rendering a fragment its parent passed again, and holds the runtime switch that turns
 /// that skip off.

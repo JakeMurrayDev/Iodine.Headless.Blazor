@@ -75,6 +75,7 @@ public sealed partial class ToastViewport<TData> : PartBase<ToastViewportState>
     private ToastHandOffOptions? handOffOptions;
     private RenderFragment? innerContent;
     private int appliedRevision;
+    private ReceivedDataReader? data;
     private bool disposed;
     private StoreSelection<ToastStoreState<TData>, IReadOnlyList<ToastObject<TData>>>? toasts;
     private StoreSelection<ToastStoreState<TData>, bool>? expanded;
@@ -141,6 +142,7 @@ public sealed partial class ToastViewport<TData> : PartBase<ToastViewportState>
         handle = new ToastPartHandle(JSRuntime, handsOverStyle: false);
         handle.Twin.Reported += onReport;
         provider.Store.HandOffRequested += onHandOff;
+        data = new ReceivedDataReader(provider.Store.Data, StateHasChanged);
         base.OnInitialized();
     }
 
@@ -173,6 +175,7 @@ public sealed partial class ToastViewport<TData> : PartBase<ToastViewportState>
 
         // TST-DOM-04, TST-DOM-23: the inner guards wrap the consumer's content last, so it cannot replace them.
         ChildContent = guardedContent;
+        data!.Rendered(reads: ToastsContent is not null);
         base.BuildRenderTree(builder);
     }
 
@@ -204,6 +207,7 @@ public sealed partial class ToastViewport<TData> : PartBase<ToastViewportState>
             if (provider is not null)
             {
                 provider.Store.HandOffRequested -= onHandOff;
+                data?.Dispose();
             }
         }
 

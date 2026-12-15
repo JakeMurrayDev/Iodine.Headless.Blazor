@@ -44,6 +44,10 @@ internal sealed class ComboboxListBehavior<TValue> : IAsyncDisposable
     // The membership revision of the list's last render (the store's ItemsRenderPending).
     private int renderedMembership = -1;
 
+    private ReceivedDataReader? data;
+
+    private bool readsData;
+
     private bool disposed;
 
     /// <summary>Initializes a new instance of the <see cref="ComboboxListBehavior{TValue}"/> class.</summary>
@@ -82,6 +86,7 @@ internal sealed class ComboboxListBehavior<TValue> : IAsyncDisposable
 
         disposed = true;
         openSubscription?.Dispose();
+        data?.Dispose();
         composite.ItemsChanged -= OnItemsChanged;
         store?.ClearRenderedList(composite);
         store?.UnregisterListPart(this);
@@ -122,6 +127,8 @@ internal sealed class ComboboxListBehavior<TValue> : IAsyncDisposable
         subscription.Select(static state => state.ReadOnly);
         subscription.Select(static state => state.Grid);
 
+        data = new ReceivedDataReader(store.Data, services.RequestRender);
+
         // The open state reaches the list's sync.Handle with no render of the list (decision 11: its items render only on a
         // membership change).
         openSubscription = new SelectorSubscription<ComboboxStoreState>(store, onOpenChanged);
@@ -161,6 +168,7 @@ internal sealed class ComboboxListBehavior<TValue> : IAsyncDisposable
         // CMB-STA-26's dated note: another popup's floating node between the root and the list (a Dialog's, a Popover's)
         // stands for Base UI's closest `[role="dialog"]`.
         root.ListInsideOtherPopup = floatingNode is not null && !ReferenceEquals(floatingNode, root);
+        readsData = hasTemplate;
         return Cascade(hasTemplate ? template : childContent);
     }
 
@@ -170,6 +178,7 @@ internal sealed class ComboboxListBehavior<TValue> : IAsyncDisposable
     {
         ComboboxStoreState state = Store.State;
         renderedMembership = state.MembershipRevision;
+        data!.Rendered(readsData);
 
         // CMB-DOM-08, ARIA-08 (ComboboxList.tsx:94-111): no aria-orientation, aria-readonly only as a listbox.
         attributes.Set("tabindex", "-1");
@@ -339,6 +348,8 @@ internal sealed class ComboboxCollectionBehavior<TValue> : IDisposable
 
     private SelectorSubscription<ComboboxStoreState>? subscription;
 
+    private ReceivedDataReader? data;
+
     /// <summary>Initializes a new instance of the <see cref="ComboboxCollectionBehavior{TValue}"/> class.</summary>
     /// <param name="family">The family whose parts the diagnostics name.</param>
     /// <param name="requestRender">Asks the part to render.</param>
@@ -360,6 +371,7 @@ internal sealed class ComboboxCollectionBehavior<TValue> : IDisposable
     {
         subscription?.Dispose();
         subscription = null;
+        data?.Dispose();
     }
 
     /// <summary>Reads the root and the enclosing group and subscribes to the membership.</summary>
@@ -371,6 +383,7 @@ internal sealed class ComboboxCollectionBehavior<TValue> : IDisposable
         group = groupContext;
         subscription = new SelectorSubscription<ComboboxStoreState>(store, requestRender);
         subscription.Select(ComboboxStoreState.Membership);
+        data = new ReceivedDataReader(store.Data, requestRender);
     }
 
     // ComboboxCollection.tsx: one template call per item, keyed by position. Here rather than in the part, so Autocomplete's
@@ -380,6 +393,7 @@ internal sealed class ComboboxCollectionBehavior<TValue> : IDisposable
     /// <param name="itemContent">The part's <c>ItemContent</c>.</param>
     public void BuildItems(RenderTreeBuilder builder, RenderFragment<ComboboxListItem<TValue>>? itemContent)
     {
+        data!.Rendered(itemContent is not null);
         if (itemContent is null || Items is not { } items)
         {
             return;
@@ -966,6 +980,8 @@ internal sealed class ComboboxValueBehavior<TValue> : IDisposable
 
     private string? shown;
 
+    private ReceivedDataReader? data;
+
     /// <summary>Initializes a new instance of the <see cref="ComboboxValueBehavior{TValue}"/> class.</summary>
     /// <param name="requestRender">Asks the part to render.</param>
     public ComboboxValueBehavior(Action requestRender)
@@ -1029,6 +1045,7 @@ internal sealed class ComboboxValueBehavior<TValue> : IDisposable
         if (store is not null)
         {
             store.InputsApplied -= OnInputsApplied;
+            data!.Dispose();
         }
     }
 
@@ -1038,13 +1055,19 @@ internal sealed class ComboboxValueBehavior<TValue> : IDisposable
     public string? ShowText(bool placeholderGiven)
     {
         showsText = true;
+        data!.Rendered(reads: false);
         this.placeholderGiven = placeholderGiven;
         shown = Text();
         return shown;
     }
 
-    /// <summary>Records that the part renders a template or content, which render again with the root.</summary>
-    public void ShowContent() => showsText = false;
+    /// <summary>Records that the part renders a template or content.</summary>
+    /// <param name="template">Whether it is a template, which receives the selection.</param>
+    public void ShowContent(bool template)
+    {
+        showsText = false;
+        data!.Rendered(template);
+    }
 
     /// <summary>Reads the root and subscribes to the selection.</summary>
     /// <param name="cascaded">The cascaded store, or <see langword="null"/> outside a root.</param>
@@ -1056,6 +1079,7 @@ internal sealed class ComboboxValueBehavior<TValue> : IDisposable
         subscription = new SelectorSubscription<ComboboxStoreState>(store, requestRender);
         subscription.Select(ComboboxStoreState.Selection);
         store.InputsApplied += OnInputsApplied;
+        data = new ReceivedDataReader(store.Data, requestRender);
     }
 
     /// <summary>Throws when the template given is the other selection mode's.</summary>

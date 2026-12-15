@@ -1,3 +1,4 @@
+using Iodine.Headless.Blazor.Rendering;
 using Iodine.Headless.Blazor.Store;
 
 namespace Iodine.Headless.Blazor;
@@ -93,6 +94,9 @@ internal sealed class ToastStore<TData> : ComponentStore<ToastStoreState<TData>>
 
     // DP3 (i): the focus hand-off of the latest close, which the Viewport sends to the `toast` module; non-notifying.
     public ToastHandOff? HandOff { get; private set; }
+
+    /// <summary>Gets the notification of the viewport, whose template reads the toasts' data.</summary>
+    public ReceivedData Data { get; } = new();
 
     // For the tests: whether the timers are paused.
     internal bool AreTimersPaused => areTimersPaused;

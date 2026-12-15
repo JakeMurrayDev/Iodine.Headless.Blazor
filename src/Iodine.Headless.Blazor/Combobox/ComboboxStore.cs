@@ -1,5 +1,6 @@
 using System.Globalization;
 using Iodine.Headless.Blazor.Interop;
+using Iodine.Headless.Blazor.Rendering;
 using Iodine.Headless.Blazor.Store;
 using Iodine.Headless.Blazor.Utilities;
 using Microsoft.AspNetCore.Components;
@@ -741,6 +742,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     /// <summary>Gets a value indicating whether a query was typed since the popup opened.</summary>
     public bool QueryChangedAfterOpen => queryChangedAfterOpen;
 
+    /// <summary>Gets the notification of the parts whose template reads the root's items or selection.</summary>
+    public ReceivedData Data { get; } = new();
+
     /// <summary>Gets a value indicating whether the last parameter set brought another selection than the one observed before it.</summary>
     public bool SelectionMoved { get; private set; }
 
@@ -1254,7 +1258,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
 
         Write(state);
-        RefreshDerivation(State);
+        RefreshDerivation(State, contentMoved: !firstSet && ContentMoved());
         if (textChanged)
         {
             NotifyInputValueCommitted();
@@ -1296,6 +1300,10 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         if (!firstSet)
         {
             InputsApplied?.Invoke();
+            if (ParameterChange.InPlace<TValue>() && (hasItems || next.FilteredItems is not null || next.FilteredItemGroups is not null || State.HasSelectedValue))
+            {
+                Data.Receive();
+            }
         }
     }
 
@@ -2665,7 +2673,70 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         return false;
     }
 
-    private void RefreshDerivation(ComboboxStoreState state)
+    // ADR 16 rule 11: the app may have changed a list it gives again in place, which the references below cannot show. Without
+    // a query the result is made of the source's items in their order, and filteredSlots is a copy of them, so one pass over
+    // the source tells, with no allocation. With a query the next derivation reads the changed list.
+    private bool ContentMoved()
+    {
+        if (derivedKey is not { } key)
+        {
+            return false;
+        }
+
+        bool external = !key.IgnoreExternal && (inputs.FilteredItems is not null || inputs.FilteredItemGroups is not null);
+        if (!external && key.FilterQuery.Length != 0)
+        {
+            return false;
+        }
+
+        int limit = external ? -1 : inputs.Limit;
+        int at = 0;
+        if ((external ? inputs.FilteredItemGroups : inputs.ItemGroups) is not { } groups)
+        {
+            return (external ? inputs.FilteredItems : inputs.Items) is { } items && (Moved(items, limit, ref at) || at != filteredSlots.Length);
+        }
+
+        int kept = 0;
+        for (int g = 0; g < groups.Count && (limit < 0 || at < limit); g++)
+        {
+            ComboboxItemGroup<TValue> group = groups[g];
+            int start = at;
+            if (Moved(group.Items, limit, ref at))
+            {
+                return true;
+            }
+
+            // A derived result keeps only the groups that gave an item; an external one is the app's own list.
+            if (!external && at != start)
+            {
+                if (filtered.Groups is not { } shown || kept >= shown.Count || shown[kept].Items.Count != at - start
+                    || !string.Equals(shown[kept].Value, group.Value, StringComparison.Ordinal) || !string.Equals(shown[kept].Label, group.Label, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+
+                kept++;
+            }
+        }
+
+        return at != filteredSlots.Length;
+    }
+
+    private bool Moved(IReadOnlyList<TValue> source, int limit, ref int at)
+    {
+        ReadOnlySpan<ItemSlot<TValue>> slots = filteredSlots;
+        for (int i = 0; i < source.Count && (limit < 0 || at < limit); i++, at++)
+        {
+            if (at >= slots.Length || !Equality.Is(slots[at].Value, source[i]))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void RefreshDerivation(ComboboxStoreState state, bool contentMoved = false)
     {
         // CMB-STA-21..23: the query, the bypass and the filtered items; the membership revision only when it changed.
         string query = !state.Lifecycle.EffectiveOpen && closeQuery is not null ? closeQuery : state.InputValue.Trim();
@@ -2694,14 +2765,14 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             inputs.Filter,
             inputs.ItemToStringLabel,
             collator);
-        if (derivedKey is { } previous && previous.Matches(key))
+        if (!contentMoved && derivedKey is { } previous && previous.Matches(key))
         {
             return;
         }
 
         // Issue 470 (AriaCombobox.tsx derives the labels on every render): a new label source drops the cached labels even
         // when the membership stays, and they are rebuilt on the typeahead's next ask (still lazy, DP 10-467a (a)).
-        if (derivedKey is not { } last || !last.SameLabelSources(key))
+        if (contentMoved || derivedKey is not { } last || !last.SameLabelSources(key))
         {
             filteredLabels = null;
         }
@@ -2719,7 +2790,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             filterQuery,
             inputs.Limit,
             predicate));
-        if (SameMembership(filtered, next))
+        if (!contentMoved && SameMembership(filtered, next))
         {
             return;
         }

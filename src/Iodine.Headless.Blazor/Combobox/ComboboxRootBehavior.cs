@@ -112,6 +112,7 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
         Task sync = session!.AfterRenderAsync();
         Task flush = list!.FlushAsync();
         Task form = SyncFormAsync();
+        root.Store.Data.AfterRender();
         await root.OnAfterRenderAsync();
         await sync;
         await flush;
