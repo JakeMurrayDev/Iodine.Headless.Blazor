@@ -1,3 +1,4 @@
+import { type Locator } from '@playwright/test';
 import { expect, test, type Page } from './helpers';
 import { expectNoFindings, gotoAccessibility, type AcceptedFinding } from './accessibility.helpers';
 
@@ -20,6 +21,17 @@ const COMBOBOX_OPEN = [
   'lists: combobox loading',
   'lists: combobox loaded',
   'lists: autocomplete open',
+];
+
+/** The states in which a modal popup hides the page and keeps the focus. */
+const MODAL_OPEN = [
+  'menus: context menu open',
+  'overlays: dialog open',
+  'overlays: nested dialog open',
+  'overlays: select in a dialog open',
+  'overlays: popover in a dialog open',
+  'overlays: alert dialog open',
+  'overlays: drawer open',
 ];
 
 /**
@@ -82,6 +94,73 @@ const ACCEPTED: readonly AcceptedFinding[] = [
       'A high-priority toast is read from a copy with the alert role, so the toast itself is hidden to be read once (toast/root/ToastRoot.tsx:469). ' +
       'The focus shows it in the same step: the copy goes and the toast is exposed (accessibility.behavior.spec.ts has the title).',
   },
+  // What axe leaves to a person.
+  {
+    rule: 'aria-hidden-focus',
+    outcome: 'incomplete',
+    selector: 'span[data-base-ui-focus-guard]',
+    states: [
+      'fields: select open',
+      'lists: grouped select open',
+      'lists: multiple select open',
+      'lists: combobox with its input in the popup open',
+      'lists: autocomplete grid open',
+      'menus: menubar menu open',
+      'menus: menu and submenu open',
+      'menus: filterable menu open',
+      'menus: filterable menu empty',
+      'overlays: non-modal dialog open',
+      'overlays: popover open',
+      'toasts: viewport focused',
+      ...MODAL_OPEN,
+    ],
+    reason: 'The focus guards of the entry above. With something of the role dialog, or a modal popup, on the page, axe asks whether the focus can reach them: it can, and they pass it on.',
+  },
+  {
+    rule: 'aria-hidden-focus',
+    outcome: 'incomplete',
+    selector: 'main[aria-hidden="true"], [role="dialog"][aria-hidden="true"]:not(:focus-within)',
+    states: MODAL_OPEN,
+    reason: 'The page, or the dialog, behind a modal popup. axe asks whether Tab can reach what is hidden: the popup keeps Tab inside (the Tab titles of dialog.spec.ts and of the other modal families).',
+  },
+  {
+    rule: 'aria-hidden-focus',
+    outcome: 'incomplete',
+    selector: '[data-a11y-toast] button[aria-hidden="true"]:not(:focus)',
+    states: ['toasts: low priority'],
+    reason: 'The buttons of a toast are hidden until the viewport is expanded or has the focus (toast/close/ToastClose.tsx:47), so the focus shows a button in the same step.',
+  },
+  {
+    rule: 'aria-required-children',
+    outcome: 'incomplete',
+    selector: '[role="listbox"]:empty, [role="menu"]:empty',
+    states: ['lists: combobox empty', 'lists: combobox loading', 'menus: filterable menu empty'],
+    reason:
+      'A list without a match or a result yet has no options, and the input still controls it, as in Base UI (combobox/list/ComboboxList.tsx). ' +
+      'The status region beside it says why it is empty.',
+  },
+  {
+    rule: 'bypass',
+    outcome: 'incomplete',
+    selector: 'html',
+    states: ['menus: context menu open'],
+    reason: 'The page has its landmark and its headings, hidden while the menu is open; the menu has the focus and nothing to skip.',
+  },
+  {
+    rule: 'color-contrast',
+    outcome: 'incomplete',
+    selector: 'body *',
+    states: 'any',
+    reason:
+      'axe cannot measure text that something covers, nor an input without a value. The library has no colours, and the fixtures\' are measured wherever nothing is in front of them.',
+  },
+  {
+    rule: 'target-size',
+    outcome: 'incomplete',
+    selector: 'input',
+    states: 'any',
+    reason: 'A popup covers a part of the input, so axe asks whether what is in front of it is a target. The input is measured in the states without a popup.',
+  },
 ];
 
 interface State {
@@ -92,6 +171,9 @@ interface State {
 }
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+
+/** Waits until a popup's initial focus has landed on it or inside it, so the scan sees the state a user is in. */
+const focusLanded = (popup: Locator) => expect.poll(() => popup.evaluate((element) => element.contains(document.activeElement)), { message: 'the focus is in the popup' }).toBe(true);
 
 const STATES: readonly State[] = [
   { page: 'accessibility-controls', state: 'at rest', reach: async () => {} },
@@ -123,6 +205,8 @@ const STATES: readonly State[] = [
     reach: async (page) => {
       await page.getByRole('combobox', { name: 'Size' }).click();
       await expect(page.getByRole('option', { name: 'Large' })).toBeVisible();
+      // Without a value the popup around the listbox has the focus, as in Base UI, until a key or the pointer highlights an item.
+      await focusLanded(page.locator('.a11y-popup[data-open]'));
     },
   },
   {
@@ -162,6 +246,7 @@ const STATES: readonly State[] = [
     reach: async (page) => {
       await page.getByRole('combobox', { name: 'Produce' }).click();
       await expect(page.getByRole('option', { name: 'Carrot' })).toBeVisible();
+      await focusLanded(page.getByRole('listbox'));
     },
   },
   {
@@ -170,6 +255,7 @@ const STATES: readonly State[] = [
     reach: async (page) => {
       await page.getByRole('combobox', { name: 'Languages' }).click();
       await expect(page.getByRole('option', { name: 'F#' })).toBeVisible();
+      await focusLanded(page.getByRole('listbox'));
     },
   },
   {
@@ -288,7 +374,7 @@ const STATES: readonly State[] = [
     reach: async (page) => {
       await openProfile(page);
       await button(page, 'Change photo').click();
-      await expect(page.getByRole('dialog', { name: 'Photo' })).toBeVisible();
+      await focusLanded(page.getByRole('dialog', { name: 'Photo' }));
     },
   },
   {
@@ -298,6 +384,7 @@ const STATES: readonly State[] = [
       await openProfile(page);
       await page.getByRole('combobox', { name: 'Role' }).click();
       await expect(page.getByRole('option', { name: 'Operator' })).toBeVisible();
+      await focusLanded(page.getByRole('listbox'));
     },
   },
   {
@@ -306,7 +393,7 @@ const STATES: readonly State[] = [
     reach: async (page) => {
       await openProfile(page);
       await button(page, 'Help').click();
-      await expect(page.getByRole('dialog', { name: 'About roles' })).toBeVisible();
+      await focusLanded(page.getByRole('dialog', { name: 'About roles' }));
     },
   },
   {
@@ -314,7 +401,7 @@ const STATES: readonly State[] = [
     state: 'non-modal dialog open',
     reach: async (page) => {
       await button(page, 'Find').click();
-      await expect(page.getByRole('dialog', { name: 'Find in page' })).toBeVisible();
+      await focusLanded(page.getByRole('dialog', { name: 'Find in page' }));
     },
   },
   {
@@ -322,7 +409,7 @@ const STATES: readonly State[] = [
     state: 'alert dialog open',
     reach: async (page) => {
       await button(page, 'Discard draft').click();
-      await expect(page.getByRole('alertdialog', { name: 'Discard draft?' })).toBeVisible();
+      await focusLanded(page.getByRole('alertdialog', { name: 'Discard draft?' }));
     },
   },
   {
@@ -330,7 +417,7 @@ const STATES: readonly State[] = [
     state: 'drawer open',
     reach: async (page) => {
       await button(page, 'Open cart').click();
-      await expect(page.getByRole('dialog', { name: 'Cart' })).toBeVisible();
+      await focusLanded(page.getByRole('dialog', { name: 'Cart' }));
     },
   },
   {
@@ -338,7 +425,7 @@ const STATES: readonly State[] = [
     state: 'popover open',
     reach: async (page) => {
       await button(page, 'Inbox').click();
-      await expect(page.getByRole('dialog', { name: 'Inbox' })).toBeVisible();
+      await focusLanded(page.getByRole('dialog', { name: 'Inbox' }));
     },
   },
   {
@@ -390,7 +477,7 @@ const STATES: readonly State[] = [
 
 async function openProfile(page: Page): Promise<void> {
   await button(page, 'Edit profile').click();
-  await expect(page.getByRole('dialog', { name: 'Profile' })).toBeVisible();
+  await focusLanded(page.getByRole('dialog', { name: 'Profile' }));
   // The parts inside the popup have attached as well, so the next press is not lost.
   await expect(page.locator('[data-fixture]')).toHaveAttribute('data-attached', 'true');
 }
@@ -409,6 +496,13 @@ test('a planted violation is reported', { tag: '@coverage' }, async ({ page, mod
   await gotoAccessibility(page, mode, 'accessibility-controls');
   await button(page, 'Close panel').evaluate((element) => element.removeAttribute('aria-label'));
   await expect(expectNoFindings(page, 'controls: planted', [])).rejects.toThrow(/button-name \(critical\)/);
+});
+
+test('a planted result axe leaves to a person is reported', { tag: '@coverage' }, async ({ page, mode }) => {
+  await gotoAccessibility(page, mode, 'accessibility-controls');
+  // A name on an element without a role: axe cannot tell whether a screen reader reads it.
+  await page.getByRole('heading', { level: 1 }).evaluate((element) => element.insertAdjacentHTML('afterend', '<div tabindex="-1" aria-label="Planted">Planted</div>'));
+  await expect(expectNoFindings(page, 'controls: planted', [])).rejects.toThrow(/aria-prohibited-attr \(needs review, serious\)/);
 });
 
 test('an accepted finding that no longer occurs is reported', { tag: '@coverage' }, async ({ page, mode }) => {

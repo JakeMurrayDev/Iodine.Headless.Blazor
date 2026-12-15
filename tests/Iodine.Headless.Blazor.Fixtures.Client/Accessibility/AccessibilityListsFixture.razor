@@ -17,7 +17,7 @@
         <div class="a11y-field">
             <SelectRoot TValue="string" ItemGroups="s_produce" DefaultValue="@("pear")">
                 <SelectLabel>Produce</SelectLabel>
-                <SelectTrigger @ref="produce"><SelectValue /><SelectIcon>▾</SelectIcon></SelectTrigger>
+                <SelectTrigger @ref="produce"><SelectValue /><SelectIcon><AccessibilityIcon Shape="down" /></SelectIcon></SelectTrigger>
                 <SelectPortal>
                     <SelectPositioner AlignItemWithTrigger="false" class="a11y-positioner">
                         <SelectPopup class="a11y-popup">
@@ -29,7 +29,7 @@
                                         @foreach (LabeledValue<string> item in group.Items)
                                         {
                                             <SelectItem @key="item.Value" Value="@item.Value" Disabled="@(item.Value == "leek")">
-                                                <SelectItemIndicator>✓</SelectItemIndicator>
+                                                <SelectItemIndicator><AccessibilityIcon Shape="check" /></SelectItemIndicator>
                                                 <SelectItemText>@item.Label</SelectItemText>
                                             </SelectItem>
                                         }
@@ -46,14 +46,14 @@
                 <SelectPortal>
                     <SelectPositioner class="a11y-positioner">
                         <SelectPopup class="a11y-popup">
-                            <SelectScrollUpArrow>▴</SelectScrollUpArrow>
+                            <SelectScrollUpArrow><AccessibilityIcon Shape="up" /></SelectScrollUpArrow>
                             <SelectList>
                                 @foreach (LabeledValue<string> item in s_languages)
                                 {
                                     <SelectItem @key="item.Value" Value="@item.Value"><SelectItemText>@item.Label</SelectItemText></SelectItem>
                                 }
                             </SelectList>
-                            <SelectScrollDownArrow>▾</SelectScrollDownArrow>
+                            <SelectScrollDownArrow><AccessibilityIcon Shape="down" /></SelectScrollDownArrow>
                         </SelectPopup>
                     </SelectPositioner>
                 </SelectPortal>
@@ -68,8 +68,8 @@
             <ComboboxRoot TValue="string" Items="s_fruit" DefaultValue="@("Apple")">
                 <ComboboxInputGroup>
                     <ComboboxInput @ref="fruit" id="a11y-fruit-input" aria-labelledby="a11y-fruit-label" />
-                    <ComboboxClear aria-label="Clear fruit"><span aria-hidden="true">×</span></ComboboxClear>
-                    <ComboboxTrigger @ref="fruitTrigger" aria-label="Show fruit"><span aria-hidden="true">▾</span></ComboboxTrigger>
+                    <ComboboxClear aria-label="Clear fruit"><AccessibilityIcon Shape="close" /></ComboboxClear>
+                    <ComboboxTrigger @ref="fruitTrigger" aria-label="Show fruit"><AccessibilityIcon Shape="down" /></ComboboxTrigger>
                 </ComboboxInputGroup>
                 <ComboboxPortal>
                     <ComboboxPositioner class="a11y-positioner">
@@ -79,7 +79,7 @@
                             <ComboboxList>
                                 <ItemContent Context="item">
                                     <ComboboxItem @key="item.Value" Value="@item.Value" Disabled="@(item.Value == "Cherry")">
-                                        <ComboboxItemIndicator>✓</ComboboxItemIndicator>@item.Value
+                                        <ComboboxItemIndicator><AccessibilityIcon Shape="check" /></ComboboxItemIndicator>@item.Value
                                     </ComboboxItem>
                                 </ItemContent>
                             </ComboboxList>
@@ -97,9 +97,9 @@
                             <ComboboxChips aria-label="@(chosen.Count > 0 ? "Chosen skills" : null)">
                                 @foreach (string skill in chosen)
                                 {
-                                    <ComboboxChip @key="skill" aria-label="@skill">
+                                    <ComboboxChip @key="skill" role="group" aria-label="@skill">
                                         @skill
-                                        <ComboboxChipRemove aria-label="@($"Remove {skill}")"><span aria-hidden="true">×</span></ComboboxChipRemove>
+                                        <ComboboxChipRemove aria-label="@($"Remove {skill}")"><AccessibilityIcon Shape="close" /></ComboboxChipRemove>
                                     </ComboboxChip>
                                 }
                                 <ComboboxInput />
@@ -173,7 +173,7 @@
         </div>
         <div class="a11y-field">
             <AutocompleteRoot TValue="string" Items="s_fruit" Grid="true">
-                <AutocompleteTrigger @ref="symbols" aria-label="Choose a symbol"><span aria-hidden="true">☺</span></AutocompleteTrigger>
+                <AutocompleteTrigger @ref="symbols" aria-label="Choose a symbol"><AccessibilityIcon Shape="star" /></AutocompleteTrigger>
                 <AutocompletePortal>
                     <AutocompletePositioner class="a11y-positioner">
                         <AutocompletePopup class="a11y-popup" aria-label="Choose a symbol">

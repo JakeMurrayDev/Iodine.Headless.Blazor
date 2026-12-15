@@ -54,7 +54,7 @@
                             </DialogPopup>
                         </DialogPortal>
                     </DialogRoot>
-                    <DialogClose aria-label="Close profile"><span aria-hidden="true">×</span></DialogClose>
+                    <DialogClose aria-label="Close profile"><AccessibilityIcon Shape="close" /></DialogClose>
                 </DialogPopup>
             </DialogPortal>
         </DialogRoot>
@@ -100,7 +100,7 @@
         </DrawerRoot>
 
         <PopoverRoot TPayload="NoPayload">
-            <PopoverTrigger TPayload="NoPayload" @ref="inbox" aria-label="Inbox"><span aria-hidden="true">✉</span></PopoverTrigger>
+            <PopoverTrigger TPayload="NoPayload" @ref="inbox" aria-label="Inbox"><AccessibilityIcon Shape="star" /></PopoverTrigger>
             <PopoverPortal>
                 <PopoverPositioner class="a11y-positioner">
                     <PopoverPopup class="a11y-popup">
@@ -114,7 +114,7 @@
 
         <TooltipProvider Delay="0">
             <TooltipRoot TPayload="NoPayload" @ref="boldRoot">
-                <TooltipTrigger TPayload="NoPayload" @ref="bold" aria-label="Bold"><span aria-hidden="true">B</span></TooltipTrigger>
+                <TooltipTrigger TPayload="NoPayload" @ref="bold" aria-label="Bold"><AccessibilityIcon Shape="dot" /></TooltipTrigger>
                 <TooltipPortal>
                     <TooltipPositioner class="a11y-positioner"><TooltipPopup class="a11y-popup">Bold</TooltipPopup></TooltipPositioner>
                 </TooltipPortal>

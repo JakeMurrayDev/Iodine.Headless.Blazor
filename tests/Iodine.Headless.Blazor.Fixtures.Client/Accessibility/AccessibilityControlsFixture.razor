@@ -12,11 +12,11 @@
         <h2 id="buttons">Buttons</h2>
         <div class="a11y-row">
             <Button @ref="save">Save</Button>
-            <Button aria-label="Close panel"><span aria-hidden="true">×</span></Button>
+            <Button aria-label="Close panel"><AccessibilityIcon Shape="close" /></Button>
             <Button Disabled="true">Publish</Button>
             <Button Disabled="true" FocusableWhenDisabled="true">Submitting</Button>
             <Button NativeButton="false" Render="s_div">Custom element</Button>
-            <Toggle @ref="favourite" aria-label="Favourite"><span aria-hidden="true">★</span></Toggle>
+            <Toggle @ref="favourite" aria-label="Favourite"><AccessibilityIcon Shape="star" /></Toggle>
             <Toggle DefaultPressed="true">Bold</Toggle>
             <Toggle Disabled="true">Italic</Toggle>
         </div>
@@ -30,8 +30,8 @@
             <ToolbarButton Disabled="true">Redo</ToolbarButton>
             <ToolbarSeparator />
             <ToolbarGroup aria-label="Number format">
-                <ToolbarButton aria-label="Format as currency"><span aria-hidden="true">$</span></ToolbarButton>
-                <ToolbarButton aria-label="Format as percent"><span aria-hidden="true">%</span></ToolbarButton>
+                <ToolbarButton aria-label="Format as currency"><AccessibilityIcon Shape="dot" /></ToolbarButton>
+                <ToolbarButton aria-label="Format as percent"><AccessibilityIcon Shape="dot" /></ToolbarButton>
             </ToolbarGroup>
             <ToolbarInput aria-label="Font size" DefaultValue="12" />
             <ToolbarLink href="#buttons">Help</ToolbarLink>
@@ -43,10 +43,10 @@
     <section aria-labelledby="checkboxes">
         <h2 id="checkboxes">Checkboxes and switches</h2>
         <div class="a11y-row">
-            <label><CheckboxRoot @ref="wrapped" class="a11y-check"><CheckboxIndicator aria-hidden="true">✓</CheckboxIndicator></CheckboxRoot> Wrapped label</label>
+            <label><CheckboxRoot @ref="wrapped" class="a11y-check"><CheckboxIndicator aria-hidden="true"><AccessibilityIcon Shape="check" /></CheckboxIndicator></CheckboxRoot> Wrapped label</label>
             <label for="a11y-for-checkbox">For label</label>
-            <CheckboxRoot id="a11y-for-checkbox" DefaultChecked="true" class="a11y-check"><CheckboxIndicator aria-hidden="true">✓</CheckboxIndicator></CheckboxRoot>
-            <CheckboxRoot aria-label="Mixed" Indeterminate="true" class="a11y-check"><CheckboxIndicator aria-hidden="true">–</CheckboxIndicator></CheckboxRoot>
+            <CheckboxRoot id="a11y-for-checkbox" DefaultChecked="true" class="a11y-check"><CheckboxIndicator aria-hidden="true"><AccessibilityIcon Shape="check" /></CheckboxIndicator></CheckboxRoot>
+            <CheckboxRoot aria-label="Mixed" Indeterminate="true" class="a11y-check"><CheckboxIndicator aria-hidden="true"><AccessibilityIcon Shape="minus" /></CheckboxIndicator></CheckboxRoot>
             <label><CheckboxRoot Disabled="true" class="a11y-check" /> Disabled checkbox</label>
             <label><CheckboxRoot ReadOnly="true" DefaultChecked="true" class="a11y-check" /> Read-only checkbox</label>
             <label><CheckboxRoot Required="true" Name="terms" class="a11y-check" /> Required checkbox</label>
@@ -70,8 +70,8 @@
         <h2 id="radios">Radio groups</h2>
         <RadioGroup @ref="size" TValue="string" aria-labelledby="a11y-size" DefaultValue="@("m")" Name="size" class="a11y-row">
             <span id="a11y-size">Size</span>
-            <label><RadioRoot TValue="string" Value="@("s")" class="a11y-check"><RadioIndicator aria-hidden="true">●</RadioIndicator></RadioRoot> Small</label>
-            <label><RadioRoot TValue="string" Value="@("m")" class="a11y-check"><RadioIndicator aria-hidden="true">●</RadioIndicator></RadioRoot> Medium</label>
+            <label><RadioRoot TValue="string" Value="@("s")" class="a11y-check"><RadioIndicator aria-hidden="true"><AccessibilityIcon Shape="dot" /></RadioIndicator></RadioRoot> Small</label>
+            <label><RadioRoot TValue="string" Value="@("m")" class="a11y-check"><RadioIndicator aria-hidden="true"><AccessibilityIcon Shape="dot" /></RadioIndicator></RadioRoot> Medium</label>
             <label><RadioRoot TValue="string" Value="@("l")" Disabled="true" class="a11y-check" /> Large</label>
         </RadioGroup>
         <RadioGroup TValue="string" aria-label="Plan" Required="true" class="a11y-row">

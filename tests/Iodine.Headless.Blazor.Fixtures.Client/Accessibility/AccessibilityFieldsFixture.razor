@@ -22,7 +22,7 @@
         </FieldRoot>
         <FieldRoot Name="terms" class="a11y-field">
             <FieldLabel>Accept terms</FieldLabel>
-            <CheckboxRoot @ref="terms" Required="true" class="a11y-check"><CheckboxIndicator aria-hidden="true">✓</CheckboxIndicator></CheckboxRoot>
+            <CheckboxRoot @ref="terms" Required="true" class="a11y-check"><CheckboxIndicator aria-hidden="true"><AccessibilityIcon Shape="check" /></CheckboxIndicator></CheckboxRoot>
             <FieldDescription>You can read them later</FieldDescription>
             <FieldError class="a11y-error">Accept the terms</FieldError>
         </FieldRoot>
@@ -84,7 +84,7 @@
                 <FieldLabel>Region</FieldLabel>
                 <ComboboxInputGroup>
                     <ComboboxInput @ref="regionInput" />
-                    <ComboboxTrigger aria-label="Show regions"><span aria-hidden="true">▾</span></ComboboxTrigger>
+                    <ComboboxTrigger aria-label="Show regions"><AccessibilityIcon Shape="down" /></ComboboxTrigger>
                 </ComboboxInputGroup>
                 <ComboboxPortal>
                     <ComboboxPositioner class="a11y-positioner">
@@ -104,9 +104,9 @@
             <NumberFieldRoot Min="1" Max="64" Required="true">
                 <FieldLabel>Instances</FieldLabel>
                 <NumberFieldGroup>
-                    <NumberFieldDecrement><span aria-hidden="true">−</span></NumberFieldDecrement>
+                    <NumberFieldDecrement><AccessibilityIcon Shape="minus" /></NumberFieldDecrement>
                     <NumberFieldInput @ref="instances" />
-                    <NumberFieldIncrement><span aria-hidden="true">+</span></NumberFieldIncrement>
+                    <NumberFieldIncrement><AccessibilityIcon Shape="plus" /></NumberFieldIncrement>
                 </NumberFieldGroup>
             </NumberFieldRoot>
             <FieldDescription>From 1 to 64</FieldDescription>
@@ -163,9 +163,9 @@
             <label for="a11y-amount">Amount</label>
             <NumberFieldRoot Id="a11y-amount" DefaultValue="100">
                 <NumberFieldGroup>
-                    <NumberFieldDecrement><span aria-hidden="true">−</span></NumberFieldDecrement>
+                    <NumberFieldDecrement><AccessibilityIcon Shape="minus" /></NumberFieldDecrement>
                     <NumberFieldInput />
-                    <NumberFieldIncrement><span aria-hidden="true">+</span></NumberFieldIncrement>
+                    <NumberFieldIncrement><AccessibilityIcon Shape="plus" /></NumberFieldIncrement>
                 </NumberFieldGroup>
             </NumberFieldRoot>
             <label for="a11y-amount-disabled">Disabled amount</label>

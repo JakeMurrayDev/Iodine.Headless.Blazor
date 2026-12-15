@@ -29,7 +29,7 @@
 
     <div class="a11y-row">
         <MenuRoot TPayload="NoPayload" @ref="actionsRoot" OnOpenChange="OnPopupChange">
-            <MenuTrigger TPayload="NoPayload" @ref="actions" aria-label="More actions"><span aria-hidden="true">⋯</span></MenuTrigger>
+            <MenuTrigger TPayload="NoPayload" @ref="actions" aria-label="More actions"><AccessibilityIcon Shape="dot" /></MenuTrigger>
             <MenuPortal>
                 <MenuPositioner class="a11y-positioner">
                     <MenuPopup class="a11y-popup">
@@ -39,16 +39,16 @@
                         <MenuSeparator />
                         <MenuGroup>
                             <MenuGroupLabel>Show</MenuGroupLabel>
-                            <MenuCheckboxItem DefaultChecked="true"><MenuCheckboxItemIndicator>✓</MenuCheckboxItemIndicator>Minimap</MenuCheckboxItem>
+                            <MenuCheckboxItem DefaultChecked="true"><MenuCheckboxItemIndicator><AccessibilityIcon Shape="check" /></MenuCheckboxItemIndicator>Minimap</MenuCheckboxItem>
                             <MenuCheckboxItem>Sidebar</MenuCheckboxItem>
                         </MenuGroup>
                         <MenuRadioGroup TValue="string" DefaultValue="@("name")">
                             <MenuGroupLabel>Sort by</MenuGroupLabel>
-                            <MenuRadioItem TValue="string" Value="@("name")"><MenuRadioItemIndicator>●</MenuRadioItemIndicator>Name</MenuRadioItem>
+                            <MenuRadioItem TValue="string" Value="@("name")"><MenuRadioItemIndicator><AccessibilityIcon Shape="dot" /></MenuRadioItemIndicator>Name</MenuRadioItem>
                             <MenuRadioItem TValue="string" Value="@("date")">Date</MenuRadioItem>
                         </MenuRadioGroup>
                         <MenuSubmenuRoot>
-                            <MenuSubmenuTrigger @ref="share">Share <span aria-hidden="true">▸</span></MenuSubmenuTrigger>
+                            <MenuSubmenuTrigger @ref="share">Share <AccessibilityIcon Shape="right" /></MenuSubmenuTrigger>
                             <MenuPortal>
                                 <MenuPositioner class="a11y-positioner">
                                     <MenuPopup class="a11y-popup"><MenuItem>Copy link</MenuItem><MenuItem>Email</MenuItem></MenuPopup>
@@ -66,7 +66,7 @@
                     <MenuPositioner class="a11y-positioner">
                         <MenuPopup class="a11y-popup">
                             <MenuInput aria-label="Filter commands" />
-                            <MenuClear aria-label="Clear the filter"><span aria-hidden="true">×</span></MenuClear>
+                            <MenuClear aria-label="Clear the filter"><AccessibilityIcon Shape="close" /></MenuClear>
                             <MenuEmpty>No commands</MenuEmpty>
                             <MenuList><MenuItem>Build</MenuItem><MenuItem>Test</MenuItem></MenuList>
                         </MenuPopup>

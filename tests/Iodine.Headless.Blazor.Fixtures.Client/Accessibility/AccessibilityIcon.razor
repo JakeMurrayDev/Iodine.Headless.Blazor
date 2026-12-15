@@ -1,0 +1,26 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.AccessibilityFixtures
+
+@*
+    An icon of the accessibility fixtures, drawn as a consumer draws one. A character such as a multiplication sign is text
+    to axe, which then cannot decide its contrast nor whether the button's name contains it.
+*@
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="@s_paths[Shape]" /></svg>
+
+@code {
+    private static readonly Dictionary<string, string> s_paths = new()
+    {
+        ["check"] = "m3 8 4 4 6-8",
+        ["close"] = "m4 4 8 8m-8 0 8-8",
+        ["dot"] = "M6 8h4",
+        ["down"] = "m4 6 4 4 4-4",
+        ["minus"] = "M3 8h10",
+        ["plus"] = "M3 8h10M8 3v10",
+        ["right"] = "m6 4 4 4-4 4",
+        ["star"] = "m8 2 4 12L2 6h12L4 14z",
+        ["up"] = "m4 10 4-4 4 4",
+    };
+
+    /// <summary>Gets or sets the icon's shape.</summary>
+    [Parameter, EditorRequired]
+    public required string Shape { get; set; }
+}

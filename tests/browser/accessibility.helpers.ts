@@ -13,10 +13,15 @@ const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-prac
 export interface AcceptedFinding {
   /** The axe rule. */
   readonly rule: string;
+  /** What axe said: a failure, the default, or that a person must decide (`incomplete`). An entry accepts one, never both. */
+  readonly outcome?: 'violation' | 'incomplete';
   /** Every element the finding is on matches this selector. */
   readonly selector: string;
-  /** The states (`page: state`) that show it. A state listed here that stops showing it fails, so no entry goes stale. */
-  readonly states: readonly string[];
+  /**
+   * The states (`page: state`) that show it. A state listed here that stops showing it fails, so no entry goes stale. `any` is
+   * for what depends on the layout, and so on the machine's fonts: what a popup happens to cover. It may occur nowhere.
+   */
+  readonly states: readonly string[] | 'any';
   /** Why it is not a defect of the library or the fixture. */
   readonly reason: string;
 }
@@ -38,30 +43,34 @@ export async function gotoAccessibility(page: Page, mode: RenderMode, fixture: s
 }
 
 /**
- * Runs axe over the whole page and fails on every finding that is not in the table, naming the rule and the elements.
+ * Runs axe over the whole page and fails on every finding that is not in the table, naming the rule and the elements. What
+ * axe cannot decide by itself (its `incomplete` results) is a finding as well: a person decides it, and the table has why.
  * @param page The page.
  * @param state The state the page is in, as the table and a failure name it.
  * @param accepted The table of accepted findings.
  */
 export async function expectNoFindings(page: Page, state: string, accepted: readonly AcceptedFinding[]): Promise<void> {
-  const { violations, passes } = await new AxeBuilder({ page }).withTags(TAGS).analyze();
+  const { violations, incomplete, passes } = await new AxeBuilder({ page }).withTags(TAGS).analyze();
   // A run that checked nothing would pass as well: axe always passes `document-title` and `html-has-lang` on a real page.
   expect(passes.map((rule) => rule.id), `${state}: axe ran`).toEqual(expect.arrayContaining(['document-title', 'html-has-lang']));
 
-  const entries = accepted.filter((entry) => entry.states.includes(state));
-  const unused = new Set(entries);
+  const entries = accepted.filter((entry) => entry.states === 'any' || entry.states.includes(state));
+  const unused = new Set(entries.filter((entry) => entry.states !== 'any'));
   const findings: string[] = [];
-  for (const violation of violations) {
-    for (const node of violation.nodes) {
-      // `target` is the path through shadow roots and frames; the fixtures have neither.
-      const element = page.locator(String(node.target[0]));
-      const entry = await firstMatch(entries, violation.id, element);
-      if (entry) {
-        unused.delete(entry);
-        continue;
+  for (const [outcome, rules] of [['violation', violations], ['incomplete', incomplete]] as const) {
+    for (const rule of rules) {
+      for (const node of rule.nodes) {
+        // `target` is the path through shadow roots and frames; the fixtures have neither.
+        const element = page.locator(String(node.target[0]));
+        const entry = await firstMatch(entries, outcome, rule.id, element);
+        if (entry) {
+          unused.delete(entry);
+          continue;
+        }
+        const messages = [...node.any, ...node.all, ...node.none].map((check) => check.message).join('; ');
+        const label = outcome === 'incomplete' ? `needs review, ${rule.impact}` : rule.impact;
+        findings.push(`${rule.id} (${label}) on ${node.target.join(' ')}: ${messages}\n  ${node.html.slice(0, 200)}`);
       }
-      const messages = [...node.any, ...node.all, ...node.none].map((check) => check.message).join('; ');
-      findings.push(`${violation.id} (${violation.impact}) on ${node.target.join(' ')}: ${messages}\n  ${node.html.slice(0, 200)}`);
     }
   }
 
@@ -69,9 +78,9 @@ export async function expectNoFindings(page: Page, state: string, accepted: read
   expect([...unused].map((entry) => `${entry.rule} on ${entry.selector}`), `${state}: accepted findings that no longer occur`).toEqual([]);
 }
 
-async function firstMatch(entries: readonly AcceptedFinding[], rule: string, element: Locator): Promise<AcceptedFinding | undefined> {
+async function firstMatch(entries: readonly AcceptedFinding[], outcome: 'violation' | 'incomplete', rule: string, element: Locator): Promise<AcceptedFinding | undefined> {
   for (const entry of entries) {
-    if (entry.rule === rule && (await element.evaluate((node, selector) => node.matches(selector), entry.selector))) {
+    if (entry.rule === rule && (entry.outcome ?? 'violation') === outcome && (await element.evaluate((node, selector) => node.matches(selector), entry.selector))) {
       return entry;
     }
   }
