@@ -256,6 +256,12 @@ public sealed partial class StaticContentEquivalenceTests
             }
             else
             {
+                if (string.Equals(property.Name, "Enabled", StringComparison.Ordinal))
+                {
+                    // A part that joins later than the parts around it.
+                    yield return new Visit(family, [new Change(path, part, property.Name, [false, true, false])], Controlled: true);
+                }
+
                 shared.Add(new Change(path, part, property.Name, [values.First(value => !Equals(value, original)), original]));
             }
         }
@@ -272,7 +278,7 @@ public sealed partial class StaticContentEquivalenceTests
         try
         {
             (string, string)[][] shown = new (string, string)[visits.Length][];
-            await Parallel.ForAsync(0, visits.Length, Xunit.TestContext.Current.CancellationToken, async (visit, _) => shown[visit] = await ObserveAsync(visits[visit]));
+            await Parallel.ForAsync(0, visits.Length, Xunit.TestContext.Current.CancellationToken, async (visit, _) => shown[visit] = await ObserveAsync(visits[visit], skip));
             return shown;
         }
         finally
@@ -283,8 +289,9 @@ public sealed partial class StaticContentEquivalenceTests
         }
     }
 
-    // The tree's markup and the options of its live behaviors after each change.
-    private static async Task<(string Change, string Shown)[]> ObserveAsync(Visit visit)
+    // The tree's markup and the options of its live behaviors after each change. Without the skip every part renders at every
+    // parameter set, as Blazor has it: the switch alone leaves the parts without content their skip.
+    private static async Task<(string Change, string Shown)[]> ObserveAsync(Visit visit, bool skip)
     {
         List<(string, string)> result = [];
         BunitContext? context = null;
@@ -309,7 +316,9 @@ public sealed partial class StaticContentEquivalenceTests
                     {
                         try
                         {
+                            RenderEveryPart();
                             cut!.Render(p => p.Add(x => x.Path, path).Add(x => x.Given, Given(name, value)));
+                            RenderEveryPart();
                             cut!.Render();
                             failure = string.Equals(cut!.Instance.Reached, path, StringComparison.Ordinal) ? null : "the tree does not hold the part";
                         }
@@ -330,6 +339,14 @@ public sealed partial class StaticContentEquivalenceTests
         finally
         {
             await (context?.DisposeAsync() ?? ValueTask.CompletedTask);
+        }
+
+        void RenderEveryPart()
+        {
+            if (!skip)
+            {
+                context!.Services.GetRequiredService<PartIdGenerator>().ConfigurationChanged();
+            }
         }
 
         async Task Remount(string? path, IReadOnlyDictionary<string, object?>? given)
