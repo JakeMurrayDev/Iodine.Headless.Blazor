@@ -1,0 +1,6 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@inject NavigationManager Navigation
+
+<ScenarioShell Name="scenario-data">
+    <DataScreen Latency="@ScenarioQuery.Number(Navigation, "latency", 60)" Rows="@ScenarioQuery.Number(Navigation, "rows", 30)" />
+</ScenarioShell>

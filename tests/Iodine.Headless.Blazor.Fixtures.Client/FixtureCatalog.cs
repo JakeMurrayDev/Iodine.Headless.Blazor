@@ -40,6 +40,7 @@ using Iodine.Headless.Blazor.Fixtures.Client.Probe;
 using Iodine.Headless.Blazor.Fixtures.Client.ProgressFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.RadioFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.RadioGroupFixtures;
+using Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.ScrollAreaFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.ToastFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.ScrollLockFixtures;
@@ -439,5 +440,12 @@ public static class FixtureCatalog
         ["accessibility-menus"] = new(typeof(AccessibilityMenusFixture)),
         ["accessibility-overlays"] = new(typeof(AccessibilityOverlaysFixture)),
         ["accessibility-toasts"] = new(typeof(AccessibilityToastsFixture)),
+        // Application scenarios (tests/browser/scenarios.*.spec.ts): whole screens written as a consumer would.
+        ["scenario-settings"] = new(typeof(SettingsFixture)),
+        ["scenario-settings-edit-form"] = new(typeof(SettingsEditFormFixture)),
+        ["scenario-data"] = new(typeof(DataFixture)),
+        ["scenario-overlays"] = new(typeof(OverlaysFixture)),
+        ["scenario-live"] = new(typeof(LiveFixture)),
+        ["scenario-churn"] = new(typeof(ChurnFixture)),
     };
 }

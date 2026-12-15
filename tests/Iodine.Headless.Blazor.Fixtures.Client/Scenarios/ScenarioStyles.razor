@@ -1,0 +1,49 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@* The scenarios' stylesheet: real CSS, transitions included, as an application would write it (run with ?animations=1). *@
+<style>
+    .sc { font: 14px/1.4 sans-serif; color: #222; }
+    .sc button { font: inherit; padding: 4px 10px; }
+    .sc input[type=text], .sc input:not([type]), .sc input[type=email] { font: inherit; padding: 4px 6px; border: 1px solid #999; }
+    .sc-row { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
+    .sc-field { display: flex; flex-direction: column; gap: 4px; position: relative; margin: 10px 0 26px; max-width: 320px; }
+    /* Out of the flow: a message that shows as its field loses the focus must not move the button the pointer is pressing. */
+    .sc-error { color: #b00020; position: absolute; top: 100%; }
+    .sc-tab[data-active] { font-weight: 700; text-decoration: underline; }
+    .sc-panel { transition: opacity 120ms; }
+    .sc-panel[data-starting-style], .sc-panel[data-ending-style] { opacity: 0; }
+    .sc-panel[hidden] { display: none; }
+    .sc-switch { display: inline-block; width: 34px; height: 18px; background: #bbb; border-radius: 9px; }
+    .sc-switch[data-checked] { background: #285; }
+    .sc-thumb { display: block; width: 18px; height: 18px; border-radius: 9px; background: #fff; border: 1px solid #888; box-sizing: border-box; transition: transform 120ms; }
+    .sc-thumb[data-checked] { transform: translateX(16px); }
+    .sc-check, .sc-radio { display: inline-block; width: 16px; height: 16px; border: 1px solid #666; }
+    .sc-radio { border-radius: 8px; }
+    .sc-check[data-checked], .sc-radio[data-checked] { background: #285; }
+    .sc-popup { background: #fff; border: 1px solid #888; padding: 6px; box-shadow: 0 4px 12px rgb(0 0 0 / 20%); transition: opacity 120ms, transform 120ms; box-sizing: border-box; }
+    .sc-popup[data-starting-style], .sc-popup[data-ending-style] { opacity: 0; transform: scale(0.97); }
+    .sc-list { max-height: 220px; overflow-y: auto; min-width: 180px; }
+    .sc-item { padding: 4px 8px; outline: none; cursor: default; }
+    .sc-item[data-highlighted] { background: #dde8ff; }
+    .sc-item[data-disabled] { opacity: 0.5; }
+    .sc-item[data-selected] { font-weight: 700; }
+    .sc-backdrop { position: fixed; inset: 0; background: rgb(0 0 0 / 30%); transition: opacity 120ms; }
+    .sc-backdrop[data-starting-style], .sc-backdrop[data-ending-style] { opacity: 0; }
+    .sc-dialog { position: fixed; top: 60px; left: 50%; width: 460px; margin-left: -230px; background: #fff; border: 1px solid #444; padding: 16px; box-sizing: border-box; transition: opacity 150ms, transform 150ms; }
+    .sc-dialog[data-starting-style], .sc-dialog[data-ending-style] { opacity: 0; transform: translateY(-8px); }
+    .sc-drawer { position: fixed; top: 0; right: 0; bottom: 0; width: 360px; background: #fff; border-left: 1px solid #444; padding: 16px; box-sizing: border-box; transition: transform 200ms; transform: translateX(var(--drawer-swipe-movement-x)); }
+    .sc-drawer[data-starting-style], .sc-drawer[data-ending-style] { transform: translateX(100%); }
+    .sc-toasts { position: fixed; right: 16px; bottom: 16px; width: 300px; display: flex; flex-direction: column; gap: 8px; z-index: 10; }
+    .sc-toast { background: #fff; border: 1px solid #444; padding: 10px; transition: opacity 150ms; }
+    .sc-toast[data-starting-style], .sc-toast[data-ending-style] { opacity: 0; }
+    .sc-toast[data-type=error] { border-color: #b00020; }
+    .sc-chip { display: inline-flex; gap: 4px; border: 1px solid #888; padding: 2px 6px; }
+    .sc-table { border-collapse: collapse; }
+    .sc-table td, .sc-table th { border: 1px solid #ccc; padding: 4px 8px; }
+    .sc-rows { max-height: 360px; overflow: auto; }
+    .sc-slider { width: 220px; height: 20px; display: flex; align-items: center; }
+    .sc-track { width: 100%; height: 4px; background: #ccc; position: relative; }
+    .sc-range { background: #285; height: 4px; }
+    .sc-handle { width: 16px; height: 16px; border-radius: 8px; background: #285; }
+    .sc-dark { background: #222; color: #eee; }
+    .sc-tall { height: 1600px; }
+</style>

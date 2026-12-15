@@ -1,0 +1,125 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@using Iodine.Headless.Blazor
+@implements IDisposable
+
+@* A searchable multi-select with chips whose options come from an API: debounced, canceled when the query changes. *@
+<ComboboxRoot TValue="Person"
+              Multiple="true"
+              Items="items"
+              Values="Selected"
+              ValuesChanged="SelectedChanged"
+              ItemToStringLabel="@(static person => person.Name)"
+              IsItemEqualToValue="@(static (item, value) => item.Id == value.Id)"
+              Filter="null"
+              OnInputValueChange="SearchAsync">
+    <label for="reviewers">Reviewers</label>
+    <ComboboxInputGroup class="sc-row">
+        <ComboboxValue TValue="Person">
+            <ValuesContent Context="people">
+                <ComboboxChips aria-label="@(people.Count > 0 ? "Selected reviewers" : null)" class="sc-row">
+                    @foreach (Person person in people)
+                    {
+                        <ComboboxChip @key="person.Id" class="sc-chip" aria-label="@person.Name">
+                            @person.Name
+                            <ComboboxChipRemove aria-label="@($"Remove {person.Name}")">x</ComboboxChipRemove>
+                        </ComboboxChip>
+                    }
+                    <ComboboxInput id="reviewers" placeholder="Search people" />
+                </ComboboxChips>
+            </ValuesContent>
+        </ComboboxValue>
+    </ComboboxInputGroup>
+    <ComboboxPortal>
+        <ComboboxPositioner SideOffset="4">
+            <ComboboxPopup class="sc sc-popup" aria-busy="@(searching ? "true" : null)">
+                <ComboboxStatus>
+                    @if (searching)
+                    {
+                        <span>Searching…</span>
+                    }
+                    else if (error is not null)
+                    {
+                        <span>@error</span>
+                    }
+                    else if (query.Length == 0)
+                    {
+                        <span>Type to search people</span>
+                    }
+                </ComboboxStatus>
+                <ComboboxEmpty>
+                    @if (!searching && error is null && query.Length > 0)
+                    {
+                        <span>No one matches “@query”.</span>
+                    }
+                </ComboboxEmpty>
+                <ComboboxList class="sc-list">
+                    <ItemContent Context="item">
+                        <ComboboxItem @key="item.Value.Id" Value="item.Value" class="sc-item">@item.Value.Name</ComboboxItem>
+                    </ItemContent>
+                </ComboboxList>
+            </ComboboxPopup>
+        </ComboboxPositioner>
+    </ComboboxPortal>
+</ComboboxRoot>
+
+@code {
+    private IReadOnlyList<Person> items = [];
+    private string query = string.Empty;
+    private string? error;
+    private bool searching;
+    private CancellationTokenSource? pending;
+
+    /// <summary>Gets or sets the API to search.</summary>
+    [Parameter, EditorRequired]
+    public required PeopleApi Api { get; set; }
+
+    /// <summary>Gets or sets the chosen people.</summary>
+    [Parameter]
+    public IReadOnlyList<Person> Selected { get; set; } = [];
+
+    /// <summary>Gets or sets the callback for a change of the chosen people.</summary>
+    [Parameter]
+    public EventCallback<IReadOnlyList<Person>> SelectedChanged { get; set; }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        pending?.Cancel();
+        pending?.Dispose();
+    }
+
+    private async Task SearchAsync(ValueChangeEventArgs<string> args)
+    {
+        pending?.Cancel();
+        pending?.Dispose();
+        pending = new CancellationTokenSource();
+        CancellationToken token = pending.Token;
+
+        query = args.Value.Trim();
+        error = null;
+        if (query.Length == 0)
+        {
+            searching = false;
+            items = [];
+            return;
+        }
+
+        searching = true;
+        try
+        {
+            await Task.Delay(50, token);
+            items = await Api.SearchAsync(query, token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (HttpRequestException exception)
+        {
+            items = [];
+            error = exception.Message;
+        }
+
+        searching = false;
+    }
+}

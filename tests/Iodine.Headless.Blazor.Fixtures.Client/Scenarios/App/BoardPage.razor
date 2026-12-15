@@ -1,0 +1,11 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@page "/scenario-app/{Mode}/board"
+
+<PageTitle>Board</PageTitle>
+<LiveScreen Interval="50" />
+
+@code {
+    /// <summary>Gets or sets the render mode's segment.</summary>
+    [Parameter]
+    public string Mode { get; set; } = string.Empty;
+}

@@ -1,0 +1,6 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@inject NavigationManager Navigation
+
+<ScenarioShell Name="scenario-churn">
+    <ChurnScreen Cycles="@ScenarioQuery.Number(Navigation, "cycles", 200)" />
+</ScenarioShell>
