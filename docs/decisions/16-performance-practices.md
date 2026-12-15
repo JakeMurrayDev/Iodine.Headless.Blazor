@@ -246,4 +246,7 @@ Every L1 and L2 test and every allocation budget passes under either setting, so
 - (f) a value that another part reads into its module's options reaches that part through the revision, a subscription or a flush by its owner; it does not wait for the reader's next parameter set.
 
 `StaticContentEquivalenceTests` changes every parameter of every part, once with the content static and once with the skip off, and requires the same page and the same module options. A parameter it cannot vary fails it, apart from a named list with a reason each.
+
+A part that shows something outside its `State` (an id from a scope, a registry's entry) records it where it renders it, or says so in `CanSkipParameterRender`, and never in `OnParametersSet`: the render after it may be skipped.
+
 What stays stale by design: content that captures nothing and reads static data, other than through the culture. The switch does not affect a part without content, which skips in both positions.
