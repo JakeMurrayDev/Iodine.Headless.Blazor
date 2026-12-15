@@ -36,7 +36,9 @@
 
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'Iodine.Headless.Blazor'">
     <PackageReference Include="MinVer" PrivateAssets="all" />
-    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" />
+    <!-- The condition is for the red check (.github/scripts/red-check.mjs), which builds an older src/ with this file: without
+         the API files the analyzer reports every public member, nothing builds, and every added test counts as red. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" PrivateAssets="all" Condition="Exists('$(MSBuildThisFileDirectory)src/Iodine.Headless.Blazor/PublicAPI.Shipped.txt')" />
     <ApiCompatExcludeAttributesFile Include="$(MSBuildThisFileDirectory)src/Iodine.Headless.Blazor/ApiCompatExcludedAttributes.txt" />
   </ItemGroup>
 
