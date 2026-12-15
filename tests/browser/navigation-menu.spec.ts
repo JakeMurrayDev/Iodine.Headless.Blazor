@@ -328,7 +328,10 @@ test.describe('<NavigationMenu.Root /> interactions', () => {
   test('opens on click with mouse input', async ({ page, mode }) => {
     const fixture = await gotoMenu(page, mode);
 
+    // Frozen between the move and the press: past the hover delay the menu would open by hover first.
+    await freezeClock(page);
     await trigger(page, 1).click();
+    await page.clock.resume();
 
     await expect(trigger(page, 1)).toHaveAttribute('aria-expanded', 'true');
     await expect(content(page, 1)).toBeVisible();

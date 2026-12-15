@@ -175,6 +175,9 @@ test.describe('Select.Popup', () => {
     const a = option(page, 'a');
     await expect(a).toBeVisible();
     await expect(a).toHaveAttribute('data-highlighted', '');
+    // The open's initial focus lands up to a round trip and a frame after the highlight, on the option or on the button before
+    // the list, and would take the focus back from the button the title focuses.
+    await expect.poll(() => a.evaluate((element) => element.closest('[data-open][data-side]')!.matches(':focus-within'))).toBe(true);
     await page.getByRole('button', { name: 'Select all' }).focus();
     await expect(a).toHaveAttribute('data-highlighted', '');
 

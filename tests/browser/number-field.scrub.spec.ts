@@ -121,13 +121,17 @@ test('calls onValueChange while scrubbing and onValueCommitted on pointerup', as
   expect(commit).toBe(changes[changes.length - 1]);
 });
 
-test('ignores pointer movement once the scrub has ended', async ({ page, mode }) => {
+test('ignores pointer movement once the scrub has ended', async ({ page, mode, browserName }) => {
   const { fixture, area, input } = await gotoScrub(page, mode);
 
   await dispatchDown(area);
   await dispatchMove(area, 10);
   await expect(input).toHaveValue('10');
   await dispatchUp(page);
+  if (browserName === 'firefox') {
+    // On Firefox the scrub ends 20 ms after the release (Base UI's rule for its pointer lock), and a move until then counts.
+    await expect(fixture).toHaveAttribute('data-commits', '10/scrub');
+  }
   await dispatchMove(area, 10);
 
   await expect(fixture).toHaveAttribute('data-commits', '10/scrub');

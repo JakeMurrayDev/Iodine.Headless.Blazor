@@ -403,6 +403,10 @@ export function viewportConformanceTests(config: ViewportConformanceConfig): voi
 
         await activateTrigger(page, getTrigger(page, 1));
         await expect(page.locator('[data-current]')).toHaveCount(1);
+        // The page's first popup loads the Viewport's module. A switch that C# answers before the module has loaded finds no
+        // previous content to morph from; the titles of an immediate switch are below.
+        await expect(getPopup(page)).toHaveAttribute('style', /--popup-width/);
+        await settle(fixture);
 
         await recordViewport(page);
         await activateTrigger(page, getTrigger(page, 2));
