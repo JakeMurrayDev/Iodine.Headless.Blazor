@@ -1145,6 +1145,10 @@ export function attach(
 
   const floatingElement = (): HTMLElement | null =>
     options.treatPopupAsFloatingElement ? popup : isHTMLElement(popup.parentElement) ? popup.parentElement : popup;
+  // Base UI stops the manager in the commit that hides the popup: `disabled={!mounted}` there, `hidden: !mounted` on the
+  // popup or its positioner. `options.disabled` says the same a round trip later on Server, where other popups that end
+  // meanwhile find the focus on the body and return it too.
+  const isHidden = (): boolean => popup.hasAttribute('hidden') || floatingElement()?.hasAttribute('hidden') === true;
   // The session's anchor (its active trigger), else the id C# sends.
   const domReferenceElement = (): HTMLElement | null => {
     const anchor = session?.domReferenceElement ?? null;
@@ -1847,7 +1851,7 @@ export function attach(
       // C# stops the manager before the `portal` module takes the moved popup out of the document, while Base UI's cleanup
       // runs once its portal node left it: an element focused inside the popup when the effect armed (a re-arm while open),
       // or recorded as the popup lost its focus to the body, is disconnected there, so it is no return target here either.
-      const isLeaving = (element: Element) => (disposed || removed) && contains(portalNode(floating) ?? floating, element);
+      const isLeaving = (element: Element) => (disposed || removed || isHidden()) && contains(portalNode(floating) ?? floating, element);
       const previousReturnElement =
         elementFocusedBeforeOpen?.isConnected &&
         getNodeName(elementFocusedBeforeOpen) !== 'body' &&
@@ -1977,7 +1981,7 @@ export function attach(
     if (!open) {
       closedOpenFocus = session?.dataRef.current[LIST_OPEN_FOCUS_KEY];
     }
-    const disabled = disposed || removed || options.disabled === true;
+    const disabled = disposed || removed || isHidden() || options.disabled === true;
     const modal = options.modal !== false;
     const closeOnFocusOut = options.closeOnFocusOut !== false;
     // FLT-DOM-15, FOC-11, KEY-04, ARIA-01/03 (FloatingFocusManager.tsx:295): a typeable combobox anchor with initialFocus off.
@@ -2139,6 +2143,12 @@ export function attach(
     }
     sync();
   });
+  const hiding = new (ownerWindow(popup).MutationObserver)(() => sync());
+  for (const element of [popup, floatingElement()]) {
+    if (element) {
+      hiding.observe(element, { attributes: true, attributeFilter: ['hidden'] });
+    }
+  }
 
   sync();
 
@@ -2175,6 +2185,7 @@ export function attach(
       heldInitialFocus = null;
       clearListWait();
       stopObserving();
+      hiding.disconnect();
       sync();
       joinSession();
       for (const { element, listener } of guardListeners) {

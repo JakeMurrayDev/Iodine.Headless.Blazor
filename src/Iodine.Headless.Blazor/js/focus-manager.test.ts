@@ -1532,6 +1532,76 @@ describe('FloatingFocusManager', () => {
       expect(document.activeElement).toBe(trigger);
     });
 
+    // Base UI stops the manager in the commit that hides the popup (`disabled={!mounted}`); C# says so a round trip later.
+    it.each([
+      ['the popup', true],
+      ['its positioner', false],
+    ])('port: the batch that hides %s returns the focus, before C# stops the manager', async (_, treatPopupAsFloatingElement) => {
+      const trigger = element('button', 'trigger', { id: 'trigger' });
+      const positioner = element('div');
+      const popup = element('div', undefined, { 'data-open': '' });
+      const field = element('button', 'field');
+      popup.append(field);
+      positioner.append(popup);
+      document.body.append(trigger, positioner);
+      trigger.focus();
+      const manager = attachManager(popup, { domReferenceId: 'trigger', treatPopupAsFloatingElement });
+      await settle();
+      expect(document.activeElement).toBe(field);
+
+      popup.removeAttribute('data-open');
+      await settle();
+      expect(document.activeElement).toBe(field);
+      (treatPopupAsFloatingElement ? popup : positioner).setAttribute('hidden', '');
+      await settle();
+      expect(document.activeElement).toBe(trigger);
+
+      // The popup stays mounted and opens again: the manager works as on the first open.
+      manager.update({ disabled: true });
+      await settle();
+      (treatPopupAsFloatingElement ? popup : positioner).removeAttribute('hidden');
+      popup.setAttribute('data-open', '');
+      manager.update({ disabled: false });
+      await settle();
+      expect(document.activeElement).toBe(field);
+    });
+
+    // The scenario suite, 2026-12-15: a confirmation dialog closed while the menu behind it still animated out, and C# stopped
+    // both managers in one task, so the menu's took the focus out of the dialog that was on top.
+    it('port: a popup that was left long before it goes takes no focus from the one that just returned it', async () => {
+      const trigger = element('button', 'trigger', { id: 'trigger' });
+      const menu = element('div', undefined, { 'data-open': '' });
+      menu.append(element('button', 'item'));
+      const opener = element('button', 'opener', { id: 'opener' });
+      const dialog = element('div', undefined, { 'data-open': '' });
+      const field = element('button', 'field');
+      dialog.append(field);
+      document.body.append(trigger, menu, opener);
+      trigger.focus();
+      const leavingMenu = attachManager(menu, { domReferenceId: 'trigger' });
+      await settle();
+      menu.removeAttribute('data-open');
+      await settle();
+      opener.focus();
+      document.body.append(dialog);
+      const leavingDialog = attachManager(dialog, { domReferenceId: 'opener' });
+      await settle();
+      expect(document.activeElement).toBe(field);
+
+      dialog.removeAttribute('data-open');
+      await settle();
+      // A browser takes the focus from an element it hides; jsdom does not.
+      field.blur();
+      dialog.setAttribute('hidden', '');
+      await settle();
+      menu.setAttribute('hidden', '');
+      await settle();
+      leavingDialog.handle.dispose();
+      leavingMenu.handle.dispose();
+      await settle();
+      expect(document.activeElement).toBe(opener);
+    });
+
     it('does not return focus while open when the reference changes', async () => {
       const first = element('button', 'first', { id: 'first' });
       const second = element('button', 'second', { id: 'second' });
