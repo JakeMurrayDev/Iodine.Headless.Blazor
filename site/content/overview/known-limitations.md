@@ -113,7 +113,7 @@ These are limits of how Blazor listens for events, not of the components:
 - The automated browser tests don't cover Safari itself, iPhones or iPads. The [support policy](/overview/support-policy#browsers) says what runs where.
 - In Firefox and Safari, focus can fall back to the page when your app removes the focused element inside an open popup. These browsers report no loss of focus for a removed element. <kbd>Escape</kbd> and <kbd>Tab</kbd> still work. Move the focus yourself before you remove the element.
 - In Safari, <kbd>Shift</kbd>+<kbd>Tab</kbd> doesn't leave a button that was clicked with the mouse. <kbd>Tab</kbd> does.
-- In Safari, opening a `Select` by clicking a native `<label>` of its trigger highlights the first option, as if the list had been opened from the keyboard.
+- In Safari, opening a `Select` by clicking its `FieldLabel` highlights the first option, as if the list had been opened from the keyboard.
 - In Firefox, pressing the mouse in a `ComboboxInput`, dragging to an option and releasing doesn't select it. A click does.
 - In Safari, an accessibility checker such as axe-core reports unnamed buttons inside an open popup. They are Base UI's focus guards, which VoiceOver needs as buttons there.
 - In iOS 26 and later, Safari needs [a global style](/overview/quick-start#ios-26-safari) for backdrops to cover the page.
