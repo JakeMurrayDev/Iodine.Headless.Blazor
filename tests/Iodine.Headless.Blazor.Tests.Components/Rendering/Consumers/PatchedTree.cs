@@ -23,6 +23,10 @@ public sealed class PatchedTree : StaticTree
     [Parameter]
     public IReadOnlyDictionary<string, object?>? Given { get; set; }
 
+    /// <summary>Gets or sets a value indicating whether the part is taken out of the tree instead.</summary>
+    [Parameter]
+    public bool Takes { get; set; }
+
     /// <summary>Gets the path of the last part that received <see cref="Given"/>.</summary>
     public string? Reached { get; private set; }
 
@@ -96,7 +100,13 @@ public sealed class PatchedTree : StaticTree
 
     private void WriteComponent(ReadOnlySpan<RenderTreeFrame> frames, RenderTreeBuilder builder, string path)
     {
-        IReadOnlyDictionary<string, object?>? given = string.Equals(path, Path, StringComparison.Ordinal) ? Given : null;
+        bool chosen = string.Equals(path, Path, StringComparison.Ordinal);
+        if (chosen && Takes)
+        {
+            return;
+        }
+
+        IReadOnlyDictionary<string, object?>? given = chosen ? Given : null;
         Dictionary<string, object?> own = new(StringComparer.Ordinal);
         builder.OpenComponent(frames[0].Sequence, frames[0].ComponentType);
         builder.SetKey(frames[0].ComponentKey);

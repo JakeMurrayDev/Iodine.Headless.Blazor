@@ -26,22 +26,27 @@ public sealed class DisabledAncestorTests : BunitContext
 
     [Theory(DisplayName = "port: an ancestor's disabled state reaches the items of an open popup inside a component Blazor does not render again")]
     [Trait("Requirement", "ADR16-11")]
-    [InlineData("Select", "[role=option]")]
-    [InlineData("Combobox", "[role=option]")]
-    [InlineData("Autocomplete", "[role=option]")]
-    public void An_ancestors_disabled_state_reaches_the_items(string family, string items)
+    [InlineData("Select", "[role=option]", 2)]
+    [InlineData("Combobox", "[role=option]", 3)]
+    [InlineData("Autocomplete", "[role=option]", 3)]
+    public void An_ancestors_disabled_state_reaches_the_items(string family, string items, int buttons)
     {
         IRenderedComponent<DisabledAncestorConsumer> cut = Render<DisabledAncestorConsumer>(p => p.Add(x => x.Family, family));
         Assert.All(cut.FindAll(items), item => Assert.Null(item.GetAttribute("aria-disabled")));
         Assert.Equal([false, false], Registered(cut.FindAll(items)));
 
+        // Combobox and Autocomplete have a third item, a cell in a row.
+        Assert.Equal(Enumerable.Repeat(false, buttons), DisabledButtons());
+
         cut.Render(p => p.Add(x => x.Disabled, true));
         Assert.All(cut.FindAll(items), item => Assert.Equal("true", item.GetAttribute("aria-disabled")));
         Assert.Equal([true, true], Registered(cut.FindAll(items)));
+        Assert.Equal(Enumerable.Repeat(true, buttons), DisabledButtons());
 
         cut.Render(p => p.Add(x => x.Disabled, false));
         Assert.All(cut.FindAll(items), item => Assert.Null(item.GetAttribute("aria-disabled")));
         Assert.Equal([false, false], Registered(cut.FindAll(items)));
+        Assert.Equal(Enumerable.Repeat(false, buttons), DisabledButtons());
     }
 
     [Fact(DisplayName = "port: a menubar's disabled state reaches a menu's trigger inside a component Blazor does not render again")]
@@ -83,6 +88,10 @@ public sealed class DisabledAncestorTests : BunitContext
 
     private static bool IsDisabled(IElement element) =>
         element.HasAttribute("disabled") || element.HasAttribute("data-disabled") || string.Equals(element.GetAttribute("aria-disabled"), "true", StringComparison.Ordinal);
+
+    // Whether the press behavior of each item is disabled.
+    private IEnumerable<bool> DisabledButtons() =>
+        runtime.Behaviors.Options("button.js").Select(static options => JsonNode.Parse(options)!).Where(static options => options["composite"]!.GetValue<bool>() && !options["native"]!.GetValue<bool>()).Select(static options => options["disabled"]!.GetValue<bool>());
 
     // Whether the keyboard module holds each element as a disabled item.
     private bool[] Registered(IReadOnlyList<IElement> elements)

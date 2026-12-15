@@ -133,6 +133,9 @@
             </MenuRoot>
         </MenuFilterProvider>
         break;
+    case "Menu+Filter+Empty":
+        <MenuFilterProvider @attributes="Root"><MenuRoot TPayload="string" DefaultOpen="true"><MenuTrigger TPayload="string">T</MenuTrigger><MenuPortal><MenuPositioner><MenuPopup><MenuInput /><MenuEmpty>none</MenuEmpty><MenuList /></MenuPopup></MenuPositioner></MenuPortal></MenuRoot></MenuFilterProvider>
+        break;
     case "Menubar":
         <Menubar @attributes="Root">
             <MenuRoot TPayload="string" DefaultOpen="true"><MenuTrigger TPayload="string">A</MenuTrigger><MenuPortal><MenuPositioner><MenuPopup><MenuItem>a</MenuItem><MenuSubmenuRoot><MenuSubmenuTrigger>s</MenuSubmenuTrigger></MenuSubmenuRoot></MenuPopup></MenuPositioner></MenuPortal></MenuRoot>

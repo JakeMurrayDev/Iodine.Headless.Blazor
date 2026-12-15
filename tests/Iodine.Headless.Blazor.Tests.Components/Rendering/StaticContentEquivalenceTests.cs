@@ -383,7 +383,7 @@ public sealed partial class StaticContentEquivalenceTests
     private static IRenderedComponent<PatchedTree> Mount(BunitContext context, string family, string? path = null, IReadOnlyDictionary<string, object?>? given = null) =>
         context.Render<PatchedTree>(p => p
             .Add(x => x.Family, family)
-            .Add(x => x.Root, s_trees[family].ToDictionary(pair => pair.Name, pair => pair.Value, StringComparer.Ordinal))
+            .Add(x => x.Root, s_trees.GetValueOrDefault(family, []).ToDictionary(pair => pair.Name, pair => pair.Value, StringComparer.Ordinal))
             .Add(x => x.Path, path)
             .Add(x => x.Given, given));
 

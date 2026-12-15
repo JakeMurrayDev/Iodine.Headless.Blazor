@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Bunit;
+using Iodine.Headless.Blazor.Interop;
 using Iodine.Headless.Blazor.Tests.Components.Rendering.Consumers;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
@@ -20,7 +21,7 @@ public sealed class RemovedTreeTests
     private const string WarningsSwitch = "Iodine.Headless.Blazor.DevelopmentWarnings";
 
     // Every tree as it mounts by default, and in the state in which parts that render nothing until then attach: a Clear with a
-    // value, an indicator with a mark, a field's error.
+    // value, an indicator with a mark, a field's error, a menu's empty message.
     private static readonly Dictionary<string, (string Family, (string Name, object Value)[] Parameters)> s_mounts =
         StaticContentEquivalenceTests.s_trees.Select(tree => (tree.Key, (tree.Key, tree.Value)))
             .Concat(
@@ -29,6 +30,7 @@ public sealed class RemovedTreeTests
                 ("CheckboxGroup in a field with a value", ("Field+CheckboxGroup", [("Invalid", true)])),
                 ("Combobox with a value", ("Combobox", [("DefaultValue", "a")])),
                 ("Field that is invalid", ("Field", [("Invalid", true)])),
+                ("Menu without items", ("Menu+Filter+Empty", [])),
                 ("Switch that is checked", ("Switch", [("DefaultChecked", true)])),
             ])
             .ToDictionary(StringComparer.Ordinal);
@@ -96,6 +98,26 @@ public sealed class RemovedTreeTests
 
         await ReleasedAsync(context, cut, runtime);
         Assert.Empty(log.Failures);
+    }
+
+    // An image the browser has cached reports its status from inside the attach, so the part renders its element, and is about to
+    // attach that element's transition, while the answer is still on its way.
+    [Fact(DisplayName = "port: an image removed between its status and the answer to its attach leaves nothing behind")]
+    [Trait("Requirement", "AVA-EDGE-04")]
+    public async Task An_image_removed_between_its_status_and_its_attach_leaves_nothing_behind()
+    {
+        RecordingRuntime runtime = new() { Held = "attach" };
+        await using BunitContext context = Context(runtime, new Instances(), new FailureLog());
+        IRenderedComponent<RemovableTree> cut = Mount(context, "Avatar");
+        DomTwin twin = Assert.Single(runtime.Behaviors.Targets<DomTwin>());
+        await cut.InvokeAsync(() => twin.OnImageStatus("""{"status":"loaded"}"""));
+        Assert.NotNull(cut.Find("img"));
+
+        cut.Render(p => p.Add(x => x.Show, false));
+        runtime.ElementsGone = true;
+        await cut.InvokeAsync(runtime.Gate.SetResult);
+
+        await ReleasedAsync(context, cut, runtime);
     }
 
     // The browser answers the calls of a Server circuit one after another, and the user can leave between any two of them. Each
@@ -233,6 +255,41 @@ public sealed class RemovedTreeTests
         Assert.True(problems.IsEmpty, $"{problems.Count} of {positions} positions failed:\n{string.Join('\n', problems.Order(StringComparer.Ordinal))}");
     }
 
+    // A part can also go alone, while the portal and the root it waits for live on.
+    [Theory(DisplayName = "port: a part removed alone before the browser answered leaves nothing behind once it answers")]
+    [Trait("Requirement", "ADR16-11")]
+    [InlineData("import")]
+    [InlineData("attach")]
+    public async Task A_part_removed_alone_before_the_browser_answered_leaves_nothing_behind(string held)
+    {
+        ConcurrentBag<string> problems = [];
+        await Parallel.ForEachAsync(await PartsAsync(), Xunit.TestContext.Current.CancellationToken, async (part, _) =>
+        {
+            RecordingRuntime runtime = new() { Held = held };
+            Instances instances = new();
+            FailureLog log = new();
+            await using BunitContext context = Context(runtime, instances, log);
+            IRenderedComponent<RemovableTree> cut = Mount(context, part.Mount);
+            cut.Render();
+            HashSet<string> gone = instances.Elements();
+            cut.Render(p => p.Add(x => x.Path, part.Path).Add(x => x.Takes, true));
+            gone.ExceptWith(instances.Elements());
+            runtime.Removed = gone;
+
+            // A field of two inputs that lost one says so.
+            log.Failures.Clear();
+            await cut.InvokeAsync(runtime.Gate.SetResult);
+            await SettleAsync(cut, runtime);
+            string? problem = await ProblemAfterRemovalAsync(context, cut, runtime, log);
+            if (problem is not null)
+            {
+                problems.Add($"{part.Mount}, {part.Part.Name}: {problem}");
+            }
+        });
+
+        Assert.True(problems.IsEmpty, string.Join('\n', problems.Order(StringComparer.Ordinal)));
+    }
+
     [Theory(DisplayName = "port: a tree whose circuit is gone is removed without an error")]
     [Trait("Requirement", "ADR16-11")]
     [MemberData(nameof(Families))]
@@ -261,6 +318,25 @@ public sealed class RemovedTreeTests
         }
     }
 
+    // Each part once, in the first tree that holds it inside another component: first the states made for a part that renders
+    // nothing until then, then the open and filled trees.
+    private static async Task<List<(string Mount, string Path, Type Part)>> PartsAsync()
+    {
+        Dictionary<Type, (string Mount, string Path, Type Part)> parts = [];
+        foreach ((string mount, (string family, _)) in s_mounts.OrderBy(static mount => StaticContentEquivalenceTests.s_trees.ContainsKey(mount.Key)).ThenBy(static mount => mount.Value.Parameters.Length is 0))
+        {
+            foreach ((string path, (Type part, _)) in await StaticContentEquivalenceTests.PartsAsync(family))
+            {
+                if (path.Contains('.', StringComparison.Ordinal))
+                {
+                    parts.TryAdd(part, (mount, path, part));
+                }
+            }
+        }
+
+        return [.. parts.Values];
+    }
+
     // Each part that has the parameter, once, with the tree that holds it, its place there and a value it does not have yet.
     private static async Task<List<(string Mount, string Path, Type Part, IReadOnlyDictionary<string, object?> Given)>> PartsWithAsync(string parameter)
     {
@@ -279,6 +355,39 @@ public sealed class RemovedTreeTests
         }
 
         return [.. parts.Values];
+    }
+
+    // The buffers a render uses are pooled for its thread. Nothing renders after the removal, so a frame left in one would keep
+    // the handler, and with it the component.
+    [Fact(DisplayName = "port: a removed part leaves nothing that keeps the component whose handler its `Render` content holds")]
+    [Trait("Requirement", "ADR16-11")]
+    public async Task A_removed_part_does_not_keep_the_component_of_its_render_content()
+    {
+        Instances instances = new() { Counts = static type => type == typeof(SubstitutedPart) };
+        await using BunitContext context = Context(new RecordingRuntime(), instances, new FailureLog());
+        IRenderedComponent<Removable> cut = context.Render<Removable>(p => p.AddChildContent<SubstitutedPart>());
+        cut.Render(p => p.Add(x => x.Show, false));
+
+        // A renderer keeps the last tree of a component until its next render.
+        cut.Render();
+
+        Assert.Empty(instances.Alive());
+    }
+
+    [Fact(DisplayName = "port: a list part and a value part removed from a root that stays leave nothing that keeps them")]
+    [Trait("Requirement", "ADR16-11")]
+    public async Task Parts_removed_from_a_root_that_stays_are_not_kept()
+    {
+        string[] readers = [nameof(ComboboxList<string>), nameof(ComboboxValue<string>), nameof(SelectValue<string>)];
+        Instances instances = new() { Counts = type => readers.Contains(type.Name.Split('`')[0], StringComparer.Ordinal) };
+        await using BunitContext context = Context(new RecordingRuntime(), instances, new FailureLog());
+        IRenderedComponent<RemovableReader> cut = context.Render<RemovableReader>();
+        cut.Render(p => p.Add(x => x.Show, false));
+
+        // A renderer keeps the last tree of a component until its next render.
+        cut.Render();
+
+        Assert.Empty(instances.Alive());
     }
 
     // The problem found, or null, and whether the tree had no more calls to answer before its removal.
@@ -304,6 +413,12 @@ public sealed class RemovedTreeTests
         }
 
         log.Failures.Clear();
+        return (await ProblemAfterRemovalAsync(context, cut, runtime, log), all);
+    }
+
+    // Takes the whole tree away, lets the browser answer everything, and says what is wrong then.
+    private static async Task<string?> ProblemAfterRemovalAsync(BunitContext context, IRenderedComponent<RemovableTree> cut, RecordingRuntime runtime, FailureLog log)
+    {
         cut.Render(p => p.Add(x => x.Show, false));
         runtime.ElementsGone = true;
         while (await AnswerNextAsync(cut, runtime))
@@ -311,11 +426,21 @@ public sealed class RemovedTreeTests
         }
 
         // An exception the renderer cannot route to a component ends a Server circuit.
-        string? problem = context.Renderer.UnhandledException.IsCompleted ? $"unhandled: {await context.Renderer.UnhandledException}"
+        return context.Renderer.UnhandledException.IsCompleted ? $"unhandled: {await context.Renderer.UnhandledException}"
             : runtime.Behaviors.Live.Any() ? $"live behaviors: {string.Join(", ", runtime.Behaviors.Live)}"
             : runtime.Behaviors.LiveReferences is { Count: > 0 } references ? $"live .NET references: {string.Join(", ", references)}"
             : log.Failures.FirstOrDefault();
-        return (problem, all);
+    }
+
+    // Waits until no call is in flight for a run of turns; a call that never ends shows in what is asserted next.
+    private static async Task SettleAsync(IRenderedComponent<RemovableTree> cut, RecordingRuntime runtime)
+    {
+        for (int turn = 0, quiet = 0; quiet < 12 && turn < 10_000; turn++)
+        {
+            quiet = runtime.InFlight == 0 ? quiet + 1 : 0;
+            await cut.InvokeAsync(static () => { });
+            await Task.Yield();
+        }
     }
 
     // A continuation the library resumes on another thread comes back to the dispatcher a few turns later, perhaps with a call.
@@ -387,15 +512,17 @@ public sealed class RemovedTreeTests
         return cut;
     }
 
-    // Every component of the library the renderer created, weakly.
+    // The components of the library, or the ones a test names, that the renderer created, weakly.
     private sealed class Instances : IComponentActivator
     {
         private readonly List<(string Name, WeakReference Instance)> created = [];
 
+        public Func<Type, bool> Counts { get; init; } = static type => type.Assembly == typeof(Button).Assembly;
+
         public IComponent CreateInstance(Type componentType)
         {
             IComponent instance = (IComponent)Activator.CreateInstance(componentType)!;
-            if (componentType.Assembly == typeof(Button).Assembly)
+            if (Counts(componentType))
             {
                 created.Add((componentType.Name, new WeakReference(instance)));
             }

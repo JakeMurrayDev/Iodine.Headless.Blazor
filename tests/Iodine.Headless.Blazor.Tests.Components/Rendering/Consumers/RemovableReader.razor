@@ -1,0 +1,23 @@
+@* A list part and the value parts of a root that stays when they go. *@
+<ComboboxRoot TValue="string" Items="s_names" Value="@("a")" DefaultOpen="true">
+    <ComboboxInput aria-label="list" />
+    @if (Show)
+    {
+        <ComboboxValue TValue="string"><ValueContent Context="name">@name</ValueContent></ComboboxValue>
+        <ComboboxPortal><ComboboxPositioner><ComboboxPopup><ComboboxList TValue="string"><ItemContent Context="item"><ComboboxItem TValue="string" Value="item.Value">@item.Value</ComboboxItem></ItemContent></ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal>
+    }
+</ComboboxRoot>
+<SelectRoot TValue="string" Value="@("a")">
+    @if (Show)
+    {
+        <SelectValue TValue="string"><ValueContent Context="name">@name</ValueContent></SelectValue>
+    }
+</SelectRoot>
+
+@code {
+    private static readonly string[] s_names = ["a", "b"];
+
+    /// <summary>Gets or sets whether the parts are there.</summary>
+    [Parameter]
+    public bool Show { get; set; } = true;
+}
