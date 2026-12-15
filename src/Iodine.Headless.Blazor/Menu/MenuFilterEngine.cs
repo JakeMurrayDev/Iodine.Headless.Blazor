@@ -265,6 +265,9 @@ internal sealed class MenuFilterRootContext
     private string? flushedQuery;
     private Func<string, string, bool>? flushedMatch;
     private bool dirty;
+
+    // Whether the menu showed no item when the visible-set subscribers last heard of it; null until the first flush.
+    private bool? announcedEmpty;
     private CultureInfo? defaultCulture;
     private Func<string, string, bool>? defaultMatch;
     private readonly MenuSubscription rootSubscription;
@@ -717,7 +720,6 @@ internal sealed class MenuFilterRootContext
         dirty = false;
         flushedQuery = query;
         flushedMatch = match;
-        bool wasEmpty = Engine.IsEmpty;
         Engine.PublishItems();
         // MNU-STA-19 (useListNavigation.ts:403-409): Base UI's list resets the highlight on every close, while the list
         // mirror can keep the last item's id when the popup unmounts before the module reports the close; until an opening's
@@ -731,7 +733,13 @@ internal sealed class MenuFilterRootContext
         }
 
         ApplyHighlight(PendingHighlight);
-        if (Engine.IsEmpty != wasEmpty)
+        // MNU-STA-23: the registry counts an item as it registers, so the state before this flush already has the new items; what
+        // the subscribers last heard does not. The first flush announces nothing: an Empty reads the state once it is ready.
+        if (announcedEmpty is null)
+        {
+            announcedEmpty = Engine.IsEmpty;
+        }
+        else if (Engine.IsEmpty != announcedEmpty)
         {
             Notify();
         }
@@ -837,6 +845,7 @@ internal sealed class MenuFilterRootContext
 
     private void Notify()
     {
+        announcedEmpty = Engine.IsEmpty;
         for (int i = 0; i < subscribers.Count; i++)
         {
             subscribers[i]();
