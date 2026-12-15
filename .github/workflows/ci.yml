@@ -111,11 +111,13 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     env:
-      # L1, L2 and the generator tests. The fixture host is not built here (ADR 09 section 3); the browser jobs build it.
+      # L1, L2, the generator tests and the consumer-source tests (the 1.x contract baselines). The fixture host is not built
+      # here (ADR 09 section 3); the browser jobs build it.
       TEST_PROJECTS: >-
         tests/Iodine.Headless.Blazor.Tests
         tests/Iodine.Headless.Blazor.Tests.Components
         tests/Iodine.Headless.Blazor.Tests.Generators
+        tests/Iodine.Headless.Blazor.Tests.SourceCompatibility
     steps:
       - uses: actions/checkout@v7
         with:
@@ -333,11 +335,38 @@ jobs:
           path: src/Iodine.Headless.Blazor/wwwroot
           retention-days: 30
 
+  # The package as a consumer installs it (ADR 10 and ADR 11 Amendments 2026-12-15): clean applications outside the solution
+  # restore the .nupkg, never the project, and run each hosting model the README documents. On main they take the pack job's
+  # artifact, so what is tested is what release.yml publishes; a pull request packs its own and runs the quick set.
+  consumers:
+    needs: [changes, pack]
+    if: ${{ !failure() && !cancelled() && (github.event_name == 'push' || needs.changes.outputs.code == 'true') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # MinVer, for a pull request's own pack
+      - uses: ./.github/actions/setup
+        with:
+          playwright: "true"
+      - uses: actions/download-artifact@v7
+        if: github.event_name == 'push'
+        with:
+          name: packages
+          path: artifacts/packages
+      - name: Run the consumer applications against the package of this run
+        if: github.event_name == 'push'
+        run: node tests/consumers/run.mjs --package artifacts/packages
+      - name: Pack, and run the quick set of consumer applications
+        if: github.event_name != 'push'
+        run: node tests/consumers/run.mjs --quick
+
   # The one required check: the jobs ADR 11 lists (docs-lint, build-and-test, browser-server, browser-wasm, red-check) and site
   # report here, and a job skipped by its `if` counts as passed. Matrix jobs have one check per shard, which a branch
   # protection rule would have to name one by one; this job does not.
   gate:
-    needs: [changes, docs-lint, build-and-test, site, browser-server, browser-wasm, browser-report, red-check, pack]
+    needs: [changes, docs-lint, build-and-test, site, browser-server, browser-wasm, browser-report, red-check, pack, consumers]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
