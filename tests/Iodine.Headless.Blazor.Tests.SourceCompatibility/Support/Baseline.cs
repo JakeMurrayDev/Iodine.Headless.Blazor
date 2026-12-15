@@ -47,7 +47,7 @@ internal static class Baseline
             message.AppendLine("+ " + line);
         }
 
-        message.AppendLine("A removed or changed line can break a consumer, which 1.x does not do (CONTEXT.md). For an intended addition, run the tests with UPDATE_BASELINES=1 and review the diff.");
+        message.AppendLine("A removed or changed line can break a consumer (CONTEXT.md says which lines 1.x promises). For an intended change, run the tests with UPDATE_BASELINES=1 and review the diff.");
         return message.ToString();
     }
 }
