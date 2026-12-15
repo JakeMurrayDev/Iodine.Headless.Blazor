@@ -18,7 +18,10 @@ for (const path of ['server', 'wasm', 'auto']) {
     const html = await (await request.get(appUrl('web', path))).text();
     const tag = (text: string) => new RegExp(`<(\\w+)([^<>]*)>\\s*${text}`).exec(html)?.[2] ?? '';
     expect(tag('Recovery keys')).toContain('aria-expanded="false"');
-    expect(tag('Edit profile')).toMatch(/(?=.*type="button")(?=.*aria-haspopup="dialog")(?=.*aria-expanded="false")/);
+    for (const trigger of ['Edit profile', 'Notifications']) {
+      expect(tag(trigger), trigger).toMatch(/(?=.*type="button")(?=.*aria-haspopup="dialog")(?=.*aria-expanded="false")/);
+    }
+    expect(/<button[^<>]*role="combobox"[^<>]*>/.exec(html)?.[0] ?? '').toMatch(/(?=.*aria-haspopup="listbox")(?=.*aria-expanded="false")/);
     // Every tab has tabindex="-1" until the module has put the tabs in order (CMP-STA-15).
     expect(tag('Overview')).toMatch(/(?=.*role="tab")(?=.*aria-selected="true")(?=.*tabindex="-1")/);
     expect(tag('Projects')).toMatch(/(?=.*role="tab")(?=.*aria-selected="false")(?=.*tabindex="-1")/);
