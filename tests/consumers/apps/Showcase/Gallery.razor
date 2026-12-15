@@ -1,0 +1,168 @@
+@using System.ComponentModel.DataAnnotations
+@implements IDisposable
+@inject ILogger<Gallery> Logger
+
+@* The representative families, written as the documentation writes them. Every hosting configuration renders this one component. *@
+<div data-testid="gallery" data-interactive="@(RendererInfo.IsInteractive ? "true" : "false")" data-renderer="@RendererInfo.Name">
+
+    <section data-testid="collapsible">
+        <CollapsibleRoot @bind-Open="open">
+            <CollapsibleTrigger>Recovery keys</CollapsibleTrigger>
+            <CollapsiblePanel>alien-bean-pasta</CollapsiblePanel>
+        </CollapsibleRoot>
+        <output data-testid="collapsible-open">@open</output>
+    </section>
+
+    <section data-testid="dialog">
+        <DialogRoot TPayload="NoPayload">
+            <DialogTrigger>Edit profile</DialogTrigger>
+            <DialogPortal>
+                <DialogBackdrop />
+                <DialogPopup>
+                    <DialogTitle>Profile</DialogTitle>
+                    <DialogDescription>Change your name.</DialogDescription>
+                    <input aria-label="Name" />
+                    <DialogClose>Done</DialogClose>
+                </DialogPopup>
+            </DialogPortal>
+        </DialogRoot>
+    </section>
+
+    <section data-testid="popover">
+        <PopoverRoot TPayload="NoPayload">
+            <PopoverTrigger>Notifications</PopoverTrigger>
+            <PopoverPortal>
+                <PopoverPositioner SideOffset="8">
+                    <PopoverPopup>
+                        <PopoverArrow />
+                        <PopoverTitle>Inbox</PopoverTitle>
+                        <PopoverDescription>You are all caught up.</PopoverDescription>
+                    </PopoverPopup>
+                </PopoverPositioner>
+            </PopoverPortal>
+        </PopoverRoot>
+    </section>
+
+    <section data-testid="select">
+        <form data-testid="select-form">
+            <SelectRoot TValue="string" Items="@s_apples" Name="apple" @bind-Value="apple">
+                <SelectLabel>Apple</SelectLabel>
+                <SelectTrigger>
+                    <SelectValue><Placeholder>Select apple</Placeholder></SelectValue>
+                </SelectTrigger>
+                <SelectPortal>
+                    <SelectPositioner>
+                        <SelectPopup>
+                            <SelectList>
+                                @foreach (LabeledValue<string> item in s_apples)
+                                {
+                                    <SelectItem @key="item.Value" Value="@item.Value">
+                                        <SelectItemText>@item.Label</SelectItemText>
+                                    </SelectItem>
+                                }
+                            </SelectList>
+                        </SelectPopup>
+                    </SelectPositioner>
+                </SelectPortal>
+            </SelectRoot>
+        </form>
+        <output data-testid="select-value">@apple</output>
+    </section>
+
+    <section data-testid="combobox">
+        <ComboboxRoot TValue="string" Items="@s_fruits" @bind-Value="fruit">
+            <ComboboxInput aria-label="Fruit" />
+            <ComboboxPortal>
+                <ComboboxPositioner>
+                    <ComboboxPopup>
+                        <ComboboxEmpty>No fruits found.</ComboboxEmpty>
+                        <ComboboxList>
+                            <ItemContent Context="item">
+                                <ComboboxItem @key="item.Value" Value="@item.Value">@item.Value</ComboboxItem>
+                            </ItemContent>
+                        </ComboboxList>
+                    </ComboboxPopup>
+                </ComboboxPositioner>
+            </ComboboxPortal>
+        </ComboboxRoot>
+        <output data-testid="combobox-value">@fruit</output>
+    </section>
+
+    <section data-testid="form">
+        <Form OnFormSubmit="Submit">
+            <FieldRoot Name="email">
+                <FieldLabel>Email</FieldLabel>
+                <FieldControl type="email" required />
+                <FieldError Match="ValidityFlag.ValueMissing">Enter your email.</FieldError>
+                <FieldError Match="ValidityFlag.TypeMismatch">This is not an email.</FieldError>
+            </FieldRoot>
+            <Button type="submit">Subscribe</Button>
+        </Form>
+        <output data-testid="form-value">@submitted</output>
+    </section>
+
+    <section data-testid="edit-form">
+        <EditForm Model="server" OnValidSubmit="Launch" FormName="@FormName">
+            <DataAnnotationsValidator />
+            <FieldRoot>
+                <FieldLabel>Server name</FieldLabel>
+                <FieldControl @bind-Value="server.Name" />
+                <FieldError />
+            </FieldRoot>
+            <Button type="submit">Launch</Button>
+        </EditForm>
+        <output data-testid="edit-form-value">@launched</output>
+    </section>
+
+    <section data-testid="tabs">
+        <TabsRoot DefaultValue="@("overview")">
+            <TabsList>
+                <TabsTab Value="@("overview")">Overview</TabsTab>
+                <TabsTab Value="@("projects")">Projects</TabsTab>
+                <TabsTab Value="@("account")">Account</TabsTab>
+            </TabsList>
+            <TabsPanel Value="@("overview")">Workspace stats.</TabsPanel>
+            <TabsPanel Value="@("projects")">Milestones.</TabsPanel>
+            <TabsPanel Value="@("account")">Preferences.</TabsPanel>
+        </TabsRoot>
+    </section>
+
+    <section data-testid="custom-part">
+        <Rating />
+    </section>
+</div>
+
+@code {
+    private static readonly LabeledValue<string>[] s_apples = [new("gala", "Gala"), new("fuji", "Fuji"), new("pink-lady", "Pink Lady")];
+    private static readonly string[] s_fruits = ["Apple", "Banana", "Blueberry", "Cherry"];
+
+    private readonly Server server = new();
+    private bool open;
+    private string? apple;
+    private string? fruit;
+    private string? submitted;
+    private string? launched;
+
+    /// <summary>The EditForm's name: static server rendering requires one, unique on the page.</summary>
+    [Parameter]
+    public string FormName { get; set; } = "launch";
+
+    public void Dispose()
+    {
+        if (RendererInfo.IsInteractive)
+        {
+            Logger.LogInformation("Gallery disposed");
+        }
+    }
+
+    private void Submit(FormSubmitEventArgs args) => submitted = args.Values.TryGetValue("email", out string? email) ? email : "(no value)";
+
+    private void Launch() => launched = server.Name;
+
+    private sealed class Server
+    {
+        [Required(ErrorMessage = "Name the server.")]
+        [MinLength(3, ErrorMessage = "At least 3 characters.")]
+        public string? Name { get; set; }
+    }
+}

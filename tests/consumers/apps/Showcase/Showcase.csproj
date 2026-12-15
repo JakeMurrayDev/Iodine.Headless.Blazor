@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <SupportedPlatform Include="browser" />
+  </ItemGroup>
+
+  <!-- The one reference to the package: the applications get it, and its static web assets, through this library. -->
+  <ItemGroup>
+    <PackageReference Include="Iodine.Headless.Blazor" Version="[$(IodineVersion)]" />
+  </ItemGroup>
+
+</Project>
