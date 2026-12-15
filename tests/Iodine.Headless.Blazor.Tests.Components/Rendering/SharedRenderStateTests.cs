@@ -41,20 +41,39 @@ public sealed class SharedRenderStateTests
     [Trait("Requirement", "ADR16-11")]
     public async Task Circuits_that_render_at_the_same_time_are_separate()
     {
-        string expected = await PrerenderAsync(AllFamilies);
+        // Many small parts, so the circuits are in the shared buffers most of the time; each part carries its circuit's name.
         ConcurrentBag<string> different = [];
+        const int Parts = 300;
 
-        await Parallel.ForAsync(0, 64, new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = Xunit.TestContext.Current.CancellationToken }, async (_, _) =>
+        await Parallel.ForAsync(0, 160, new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = Xunit.TestContext.Current.CancellationToken }, async (circuit, _) =>
         {
-            string actual = await PrerenderAsync(AllFamilies);
-            if (!string.Equals(actual, expected, StringComparison.Ordinal))
+            string name = $"circuit-{circuit}";
+            string actual = await PrerenderAsync(Buttons(name, Parts));
+            string[] owners = [.. System.Text.RegularExpressions.Regex.Matches(actual, "data-circuit=\"([^\"]*)\"").Select(match => match.Groups[1].Value)];
+            if (owners.Length != 2 * Parts || owners.Any(owner => !string.Equals(owner, name, StringComparison.Ordinal)))
             {
-                different.Add(actual);
+                different.Add($"{name}: {owners.Length} parts of {string.Join(',', owners.Distinct(StringComparer.Ordinal))}");
             }
         });
 
         Assert.Empty(different);
     }
+
+    private static RenderFragment Buttons(string circuit, int count) => builder =>
+    {
+        for (int i = 0; i < count; i++)
+        {
+            builder.OpenComponent<Button>(0);
+            builder.AddComponentParameter(1, "data-circuit", circuit);
+            builder.AddComponentParameter(2, nameof(Button.ChildContent), (RenderFragment)(inner =>
+            {
+                inner.OpenComponent<Button>(0);
+                inner.AddComponentParameter(1, "data-circuit", circuit);
+                inner.CloseComponent();
+            }));
+            builder.CloseComponent();
+        }
+    };
 
     private static void AllFamilies(RenderTreeBuilder builder)
     {
