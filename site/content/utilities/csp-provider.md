@@ -96,6 +96,8 @@ Set `DisableStyleElements` to remove the elements:
 
 In CSP, `style-src` applies to both `<style>` elements and `style` attributes. To control only the elements, use `style-src-elem` instead. If your policy must also govern style attributes, the `style-src-attr` directive does, and the parts' style attributes need `'unsafe-inline'` there. Style attributes are a less severe risk than style elements, but this may not be acceptable in high-security environments.
 
+Without `'unsafe-inline'`, the browser ignores the style attributes that Blazor writes. Popups are still placed, because JavaScript sets their coordinates through the DOM, which the policy doesn't restrict. But the hidden inputs of the form controls, such as a checkbox's, become visible next to the control, and styles you pass with `style` or `StyleValue` have no effect.
+
 ## API reference
 
 <api part="CspProvider"></api>
