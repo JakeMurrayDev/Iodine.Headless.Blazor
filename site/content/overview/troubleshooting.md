@@ -60,7 +60,7 @@ A popup is rendered at the end of the `<body>`. Give your app's root element [it
 error RZ10001: The type of component 'PopoverTrigger' cannot be inferred based on the values provided. Consider specifying the type arguments directly using the following attributes: 'TPayload'.
 ```
 
-The part is generic and nothing in your markup says which type to use. For popups without data, write `TPayload="NoPayload"`. For lists and groups, set `Value`, `DefaultValue` or `@bind-Value`, or write `TValue="string"`. See [Generic type parameters](/handbook/csharp#generic-type-parameters).
+The part is generic and nothing in your markup says which type to use. For popups without data, write `TPayload="NoPayload"`. For lists and groups, set `Value`, `DefaultValue` or `@bind-Value`, or write `TValue="string"`. An item with `Value="null"` needs its `TValue` too; without it the compiler reports CS0411. See [Generic type parameters](/handbook/csharp#generic-type-parameters).
 
 ## Runtime messages
 
