@@ -6554,7 +6554,8 @@ function createFocusController(context: HandleContext): Controller {
     const movedToFocusGuard =
       isElement(relatedTarget) && relatedTarget.hasAttribute(FOCUS_GUARD_ATTRIBUTE) && relatedTarget.getAttribute('data-type') === 'outside';
     timeout.start(0, () => {
-      const domReference = record.domReferenceElement;
+      // An open this focus requested may still await its commit (Server); Base UI's `setOpen` has set the reference by now.
+      const domReference = effectiveReference(record);
       const activeEl = activeElement(ownerDocument(domReference ?? element));
       if (!relatedTarget && activeEl === domReference) {
         return;

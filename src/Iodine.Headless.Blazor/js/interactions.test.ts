@@ -5077,6 +5077,30 @@ describe('port: a trigger request in flight (Server)', () => {
     expect(popup.open).toBe(false);
   });
 
+  // FLT-FOC-04 (useFocus.ts:185-233): Base UI's anchor is the trigger from the focus's `setOpen`, so a blur whose 0 ms end
+  // finds the focus back on the trigger keeps the popup open.
+  it('port: a focus that leaves the trigger and is back before the blur ends, while its open awaits the commit, requests no close', async () => {
+    const held = { commit: false };
+    const popup = harness(held);
+    popup.attachSession();
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { focus: {} } });
+    const other = element('button');
+
+    button.focus();
+    other.focus();
+    button.focus();
+    await vi.advanceTimersByTimeAsync(10);
+
+    expect(document.activeElement).toBe(button);
+    expect(summary(popup).filter(([, open]) => open === false)).toEqual([]);
+
+    // Control: a focus that stays away closes it.
+    other.focus();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(summary(popup).filter(([, open]) => open === false)).toEqual([['OnRequest', false, 'trigger-focus']]);
+  });
+
   // FLT-PTR-16 (useHoverReferenceInteraction.ts:454-456): after Base UI's open a move over the open trigger returns early.
   it('port: a move over the trigger while its hover open awaits the commit requests no second open', async () => {
     const held = { commit: false };
