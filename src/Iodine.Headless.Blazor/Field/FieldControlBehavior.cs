@@ -1044,8 +1044,8 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
 
             valueRevision = Math.Max(valueRevision, report.Revision);
 
-            // FLD-API-15: an edit the consumer did not apply is reverted by the rollback, which the module writes whatever
-            // keys were typed since (their own reports are answered in turn).
+            // FLD-API-15: an edit the consumer did not apply is reverted by the rollback, which the module writes unless keys
+            // were typed since (their own reports are answered in turn).
             if (!string.Equals(controlled.Value, value, StringComparison.Ordinal))
             {
                 rollback = true;

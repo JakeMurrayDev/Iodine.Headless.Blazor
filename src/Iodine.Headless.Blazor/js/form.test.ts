@@ -442,16 +442,40 @@ describe('control', () => {
     expect(element.value).toBe('second');
   });
 
-  // A guard of FLD-API-15's revert under the revision rule: the base module wrote every value, so this passes there.
-  it('writes a rollback even when it is older than the last input', { tags: ['coverage'] }, () => {
+  // The review of the scenario suite, 2026-12-16: a consumer that stores the text in upper case answers every key with a value
+  // other than the typed one, which took the keys typed within its round trip out of the input.
+  it('port: an answer to an edit the consumer changed or refused waits for the keys typed since', () => {
     const element = input('<input id="control" value="" />');
     const { handle } = attachControl(element, { controlled: true, value: '' });
 
     type(element, 'a');
     type(element, 'ab');
-    handle.update(controlJson({ controlled: true, value: '', valueRevision: 1, rollback: true }));
+    handle.update(controlJson({ controlled: true, value: 'A', valueRevision: 1, rollback: true }));
+    expect(element.value).toBe('ab');
+    type(element, 'abc');
+    handle.update(controlJson({ controlled: true, value: 'AB', valueRevision: 2, rollback: true }));
+    expect(element.value).toBe('abc');
 
-    expect(element.value).toBe('');
+    handle.update(controlJson({ controlled: true, value: 'ABC', valueRevision: 3, rollback: true }));
+    expect(element.value).toBe('ABC');
+  });
+
+  // The review of the scenario suite, 2026-12-16: the answer comes a round trip after the key, under the next ones.
+  it.each([
+    ['in upper case', 'the fox', 4, 'THE FOX', 4],
+    ['without the typed letter', '12a34', 3, '1234', 2],
+    ['with characters put in before the caret', '1234567', 6, '123 456 7', 8],
+    ['without the text before the caret', 'abc1', 1, '1', 0],
+  ])('port: a value the consumer changed %s leaves the caret where the user has it', (_, typed, caret, value, expected) => {
+    const element = input('<input id="control" value="" />');
+    const { handle } = attachControl(element, { controlled: true, value: '' });
+    element.focus();
+
+    type(element, typed);
+    element.setSelectionRange(caret, caret);
+    handle.update(controlJson({ controlled: true, value, valueRevision: 1, rollback: true }));
+
+    expect([element.value, element.selectionStart, element.selectionEnd]).toEqual([value, expected, expected]);
   });
 
   // The handover hands over the element's state: a value that differs at attach from the one C# rendered is the user's

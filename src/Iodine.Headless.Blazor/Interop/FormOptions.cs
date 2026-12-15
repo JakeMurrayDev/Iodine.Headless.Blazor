@@ -87,8 +87,8 @@ internal sealed record FormControlOptions
     // revision it applied, so the module does not write an echo of an earlier keystroke over the keys typed since.
     /// <summary>Gets the input revision of the last <c>input</c> report the consumer's value answers.</summary>
     /// <value>
-    /// The revision; the module writes <see cref="Value"/> only when it is not older than its last <c>input</c> report, or
-    /// when <see cref="Rollback"/> is set. The default, 0, is not sent.
+    /// The revision; the module writes <see cref="Value"/> only when it is not older than its last <c>input</c> report. The
+    /// default, 0, is not sent.
     /// </value>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int ValueRevision
@@ -100,8 +100,8 @@ internal sealed record FormControlOptions
     // FLD-API-15 under the revision rule: the answer to an edit the consumer did not apply.
     /// <summary>Gets a value indicating whether the update reverts an edit the consumer did not apply.</summary>
     /// <value>
-    /// <see langword="true"/> on the one update that answers the rejected edit: the module writes <see cref="Value"/>
-    /// whatever its revision. The default, <see langword="false"/>, is not sent.
+    /// <see langword="true"/> on the one update that answers the rejected edit, which is sent although <see cref="Value"/>
+    /// has not changed. The default, <see langword="false"/>, is not sent.
     /// </value>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Rollback

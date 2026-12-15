@@ -31,7 +31,7 @@ export interface FormControlOptions {
    * module 2026-12-01): a controlled value is written only when it is not older than the module's last `input` report.
    */
   valueRevision?: number;
-  /** Set on the update that answers an edit the consumer did not apply (FLD-API-15): its value is written whatever its revision. */
+  /** Set on the update that answers an edit the consumer did not apply (FLD-API-15), which C# sends though its value has not changed. */
   rollback?: boolean;
   /**
    * Set on the refresh of a commit C# holds for a consumer's value (ADR 04 Amendments 2026-12-03): the value the commit
@@ -709,16 +709,31 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
     tracked = value;
   }
 
+  // A browser puts the caret at the end on every write of another value, and on Server a write answers the key of a round trip
+  // ago: the next letter typed in the middle of the text went to its end. The caret keeps its distance from the end, which is
+  // right for a text changed in place (upper case) and for characters taken out or put in before it (digits only, a mask).
+  function setConsumerValue(value: string): void {
+    const input = element as HTMLInputElement;
+    const caret = activeElement(ownerDocument(element)) === element ? input.selectionEnd : null;
+    const fromEnd = typeof caret === 'number' ? input.value.length - caret : 0;
+    setValue(value);
+    if (fromEnd > 0) {
+      const index = Math.max(0, value.length - fromEnd);
+      input.setSelectionRange(index, index);
+    }
+  }
+
   function apply(next: FormControlOptions, previous: FormControlOptions | null, keepLiveValue = false): void {
     if (checkable) {
       // The review of the field and form audit, item 6: nothing writes a checkable input's value (its submitted value).
     } else if (next.controlled) {
       // FLD-API-15: the element shows the consumer's value; an edit it did not apply is reverted (the rollback). Decision 6:
-      // a value older than the module's last input report is C#'s echo of an earlier keystroke, so it is not written over
-      // the keys typed since; their own reports bring the value C# settles on.
-      const current = next.rollback === true || (next.valueRevision ?? 0) >= inputRevision;
+      // a value older than the module's last input report is C#'s answer to an earlier keystroke, so it is not written over
+      // the keys typed since; their own reports bring the value C# settles on. A rollback is such an answer too (amended
+      // 2026-12-16): a consumer that normalizes the text answers every key with one.
+      const current = (next.valueRevision ?? 0) >= inputRevision;
       if (!keepLiveValue && current && next.value != null && valueOf(element) !== next.value) {
-        setValue(next.value);
+        setConsumerValue(next.value);
       }
       // FFI-FRM-30 (audit F7): React keeps a controlled input's `value` attribute equal to its value, so a native form reset
       // leaves it alone; Blazor sets only the property, so the module keeps the default value with every value it applies.
