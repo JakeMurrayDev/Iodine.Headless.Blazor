@@ -49,22 +49,23 @@ The automated browser tests run in Chromium, under both Server and WebAssembly. 
 
 ## What stays stable
 
-Within 1.x, these don't change in a way that breaks working code:
+Your app, or a component library built on this package, can move from one 1.x version to a later one without changes and without a rebuild. Within 1.x, these don't change in a way that breaks you:
 
-- **The public C# API**: the components, their parameters, type parameters, methods and templates, and the public types and members of the package.
-- **Razor source**: markup that compiles without warnings against one 1.x version compiles against later ones. Two additions are not counted as breaking. A new parameter can have the same name as an attribute you already pass through, and a new value can appear in an enum, so give a `switch` over `EventReason` a default case.
-- **The styling hooks**: the `data-*` attributes, CSS variables and generated class name that the component pages document, and which part renders which element by default.
-- **The runtime switches** documented on this site.
+- **The public C# API.** Types, members, signatures, parameter names, default values, constants and enum values stay, in source and in the compiled assembly.
+- **Razor markup.** What compiles keeps compiling, type inference and `@bind-…` included. No parameter gets another default, and no existing parameter becomes required.
+- **The default markup.** Each part keeps rendering the same element in the same place.
+- **The styling hooks.** The `data-*` attributes and CSS variables that the component pages document keep their names and values.
+- **Behaviour.** This covers keyboard handling, focus, dismissal, portals, controlled and uncontrolled values, the order and cancelation of events, and the reasons they carry. Fixes are the exception: see [Behaviour](#behaviour).
 
-The promise is for source code. Rebuild your app, and any component library that uses this one, when you update.
+Two kinds of addition can still affect you. A new parameter can have the same name as an HTML attribute you already pass through. An enum can gain a value, so give a `switch` over `EventReason` a default case.
 
-These are details of the implementation and can change in any release:
+These can change in any release:
 
-- the JavaScript files under `_content/Iodine.Headless.Blazor/`, their names, exports and the calls between C# and JavaScript;
-- generated ids (`base-ui-…`) and `data-*` attributes that aren't documented;
-- elements that a part adds around or beside its own, such as hidden inputs, focus guards and portal wrappers, and the inline styles the parts write;
-- the number and timing of renders, and the texts of error messages and warnings;
-- anything reached by reflection.
+- ARIA attributes and roles, when a correction needs it: see [Accessibility](#accessibility);
+- the JavaScript files under `_content/Iodine.Headless.Blazor/`, their exports, and the calls between C# and JavaScript;
+- generated ids, and `data-*` attributes that aren't documented;
+- inline styles, and the elements a part adds around its own, such as hidden inputs, focus guards and wrappers;
+- the number and timing of renders, memory use, and the texts of errors and warnings.
 
 ## Behaviour
 
@@ -72,7 +73,7 @@ The reference for behaviour is the Base UI release that the package ports. Where
 
 ## Accessibility
 
-The library is responsible for the roles, states, relations, keyboard handling and focus management of its parts. Corrections to them ship as fixes, so an ARIA attribute can change in a patch release. Don't select on ARIA attributes in styles or tests where a `data-*` attribute exists.
+The library is responsible for the roles, states, relations, keyboard handling and focus management of its parts. Corrections to them ship as fixes, so a role or an ARIA attribute can change in a patch release; the release notes say so. Don't select on ARIA attributes in styles or tests where a `data-*` attribute exists.
 
 Your app is responsible for accessible names, visible focus, contrast and the content it puts in the parts. Using the library doesn't make an app conform to WCAG by itself. See [Accessibility](/overview/accessibility).
 
