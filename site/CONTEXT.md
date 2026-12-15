@@ -32,7 +32,7 @@ The documentation website: a Blazor Web App whose pages are static HTML and whos
   npm run test:site
   ```
 
-  It writes every page as `index.html`, `404.html`, every static asset, `.nojekyll`, `llms.txt` and `llms-full.txt`, and fails on a page that does not answer 200, an internal link to no page, an unknown demo or API part, or a page missing from the navigation. `npm run test:site` (`site/playwright.config.ts`, `site/tests/smoke.spec.ts`) serves `artifacts/site` under the base path and smoke-tests it.
+  It writes every page as `index.html`, `404.html`, every static asset, `.nojekyll`, `llms.txt` and `llms-full.txt`, and fails on a page that does not answer 200, an internal link to no page or to no heading of it, an unknown demo or API part, or a page missing from the navigation. `npm run test:site` (`site/playwright.config.ts`, `site/tests/smoke.spec.ts`) serves `artifacts/site` under the base path and smoke-tests it.
 - The code blocks: `node site/snippets/check.mjs [Release|Debug]` from the repository root builds them and reports each error at its line in the Markdown file.
 - In CI: the `site` job of `ci.yml` for a change to what the site is built from; `pages.yml` deploys on a `v*` tag and on a manual run (`.github/CONTEXT.md`). Neither project is packed.
 
