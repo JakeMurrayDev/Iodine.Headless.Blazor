@@ -14,6 +14,9 @@
     <WarningsAsErrors>$(WarningsAsErrors);RZ10012</WarningsAsErrors>
     <!-- A block is a fragment: its fields and methods may be unused, and it may redeclare a name Context.cs supplies. -->
     <NoWarn>$(NoWarn);CS0108;CS0114;CS0162;CS0169;CS0219;CS0414;CS0649;CS1998;CS4014;ASP0006;BL0005</NoWarn>
+    <!-- check.mjs reads the generated code, to find the attributes Razor has no parameter for. -->
+    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+    <CompilerGeneratedFilesOutputPath>obj/generated</CompilerGeneratedFilesOutputPath>
   </PropertyGroup>
 
   <ItemGroup>
