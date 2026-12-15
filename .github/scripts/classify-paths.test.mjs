@@ -333,6 +333,17 @@ describe('no L4', () => {
     expect(run(['tests/browser/tabs.spec.ts']).site).toBe(false);
   });
 
+  it('the consumers job runs for what the package is made from and for its own tests, and for nothing else', () => {
+    expect(run(['tests/consumers/run.mjs', 'tests/consumers/apps/Web/Program.cs'])).toMatchObject({ code: true, consumers: true, l4: 'none', runL4: false });
+    for (const path of ['src/Iodine.Headless.Blazor/Tabs/TabsRoot.cs', 'src/Iodine.Headless.Blazor.Generators/PartStateGenerator.cs', 'Directory.Build.props', 'global.json']) {
+      expect(run([path]).consumers, path).toBe(true);
+    }
+    for (const path of ['docs/components/tabs.md', 'samples/README.md', 'site/content/index.md', 'tests/browser/tabs.spec.ts']) {
+      expect(run([path]).consumers, path).toBe(false);
+    }
+    expect(run([], { event: 'push' }).consumers).toBe(true);
+  });
+
   it('documents and a family change together run docs-lint and the family\'s specs', () => {
     const result = run(['docs/components/tabs.md', 'src/Iodine.Headless.Blazor/Tabs/TabsRoot.cs']);
     expect(result).toMatchObject({ docs: true, code: true, l4: 'scoped', families: ['tabs'] });
@@ -534,6 +545,7 @@ describe('workflow outputs', () => {
         'docs=false',
         'code=true',
         'site=true',
+        'consumers=true',
         'l4=scoped',
         'run-l4=true',
         'families=tabs',

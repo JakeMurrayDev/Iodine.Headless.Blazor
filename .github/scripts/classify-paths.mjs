@@ -7,6 +7,7 @@
 //   docs      a path under docs/ changed                         -> docs-lint
 //   code      a path outside docs/ changed                       -> build-and-test
 //   site      a path the documentation site is built from changed -> site (ADR 18 decision 8)
+//   consumers a path the package or its consumer tests are made from changed -> consumers (tests/consumers/CONTEXT.md)
 //   l4        none | scoped | full
 //   run-l4    true when the browser jobs have specs to run
 //   families  the families a scoped run covers (space-separated)
@@ -16,7 +17,7 @@
 //   a push to main, or the label full-l4            -> full
 //   any shared path (the list below, or unknown)    -> full, so a new folder is never silently skipped
 //   only family paths and harness specs             -> scoped to those specs, widened by the source graph (below)
-//   only docs, Markdown, the L1/L2/generator tests, samples/ and site/ -> none (nothing a browser can observe)
+//   only docs, Markdown, the L1/L2/generator and consumer tests, samples/ and site/ -> none (nothing a browser can observe)
 //
 // The source graph (audit 2026-12-01, F1; ADR 11 Amendments 2026-12-01). A family folder holds behaviours other families
 // are built on (Button/ButtonBehavior.cs under Tabs, Radio and NavigationMenu; Field/CheckableFieldBehavior.cs under
@@ -38,14 +39,16 @@ import { pathToFileURL } from 'node:url';
 const libraryRoot = 'src/Iodine.Headless.Blazor/';
 const browserRoot = 'tests/browser/';
 const fixtureRoot = 'tests/Iodine.Headless.Blazor.Fixtures.Client/';
-// Paths that Playwright never builds or runs against: a change confined to them cannot change a browser result. The three
-// test projects have tests of their own; samples/ is the sample application (ADR 09, Amendments 2026-10-22), which
-// build-and-test builds and no spec visits; site/ is the documentation site (ADR 18), which the site job builds and tests.
+// Paths that L4 never builds or runs against: a change confined to them cannot change a browser result. The four test
+// projects have tests of their own; tests/consumers/ has applications and a Playwright configuration of its own, which the
+// consumers job runs; samples/ is the sample application (ADR 09, Amendments 2026-10-22), which build-and-test builds and no
+// spec visits; site/ is the documentation site (ADR 18), which the site job builds and tests.
 const inertPrefixes = [
   'tests/Iodine.Headless.Blazor.Tests/',
   'tests/Iodine.Headless.Blazor.Tests.Components/',
   'tests/Iodine.Headless.Blazor.Tests.SourceCompatibility/',
   'tests/Iodine.Headless.Blazor.Tests.Generators/',
+  'tests/consumers/',
   'samples/',
   'site/',
 ];
@@ -53,7 +56,11 @@ const inertPrefixes = [
 // demos), the translation guide it publishes, the files that pin the toolchain and the packages, and README.md, whose code
 // blocks the job compiles with the site's (ADR 18 Amendments 2026-12-16).
 const sitePrefixes = ['site/', 'src/Iodine.Headless.Blazor/', 'docs/guides/'];
-const siteFiles = ['README.md', 'Directory.Build.props', 'Directory.Packages.props', 'global.json', 'package.json', 'package-lock.json'];
+// What the package is made from, with the tests that consume it (tests/consumers/CONTEXT.md).
+const consumerPrefixes = ['src/', 'tests/consumers/'];
+// The files that pin the toolchain and the packages, for both.
+const toolchainFiles = ['Directory.Build.props', 'Directory.Packages.props', 'global.json', 'package.json', 'package-lock.json'];
+const siteFiles = ['README.md', ...toolchainFiles];
 
 // Families whose parts are shells over another family's behaviours (ADR 08 Amendments 2026-10-27): any change under the
 // behaviours' folder also runs the dependents' specs (design point 1 of M4 track 9, settled by the orchestrator
@@ -396,6 +403,7 @@ export function classify({ changed, labels, event, families, specFiles, graph = 
   let docs = false;
   let code = false;
   let site = false;
+  let consumers = false;
   const shared = [];
   const touchedFamilies = new Set();
   const changedFamilyFiles = [];
@@ -404,6 +412,7 @@ export function classify({ changed, labels, event, families, specFiles, graph = 
 
   for (const path of changed) {
     if (sitePrefixes.some((prefix) => path.startsWith(prefix)) || siteFiles.includes(path)) site = true;
+    if (consumerPrefixes.some((prefix) => path.startsWith(prefix)) || toolchainFiles.includes(path)) consumers = true;
     if (path.startsWith('docs/')) {
       docs = true;
       continue;
@@ -444,6 +453,7 @@ export function classify({ changed, labels, event, families, specFiles, graph = 
     docs = true;
     code = true;
     site = true;
+    consumers = true;
     l4 = 'full';
     reasons.push('push to main: full L4');
   } else if (labels.includes('full-l4')) {
@@ -500,6 +510,7 @@ export function classify({ changed, labels, event, families, specFiles, graph = 
     docs,
     code,
     site,
+    consumers,
     l4,
     runL4: l4 === 'full' || (l4 === 'scoped' && specs.length > 0),
     families: sortedFamilies,
@@ -515,6 +526,7 @@ export function formatOutputs(result) {
       `docs=${result.docs}`,
       `code=${result.code}`,
       `site=${result.site}`,
+      `consumers=${result.consumers}`,
       `l4=${result.l4}`,
       `run-l4=${result.runL4}`,
       `families=${result.families.join(' ')}`,
@@ -527,9 +539,9 @@ function summary(result) {
   const lines = [
     '### Scoped L4',
     '',
-    `| docs-lint | build-and-test | site | L4 | specs |`,
-    `|---|---|---|---|---|`,
-    `| ${result.docs ? 'run' : 'skip'} | ${result.code ? 'run' : 'skip'} | ${result.site ? 'run' : 'skip'} | ${result.l4} | ${
+    `| docs-lint | build-and-test | site | consumers | L4 | specs |`,
+    `|---|---|---|---|---|---|`,
+    `| ${result.docs ? 'run' : 'skip'} | ${result.code ? 'run' : 'skip'} | ${result.site ? 'run' : 'skip'} | ${result.consumers ? 'run' : 'skip'} | ${result.l4} | ${
       result.l4 === 'full' ? 'all' : result.specs.map((spec) => `\`${spec}\``).join(', ') || 'none'
     } |`,
     '',
