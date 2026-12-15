@@ -224,6 +224,9 @@
     case "Separator":
         <Separator @attributes="Root" />
         break;
+    case "Csp":
+        <CspProvider @attributes="Root"><ScrollAreaRoot><ScrollAreaViewport>c</ScrollAreaViewport></ScrollAreaRoot><SelectRoot TValue="string" DefaultOpen="true"><SelectTrigger TValue="string">v</SelectTrigger><SelectPortal><SelectPositioner><SelectPopup><SelectList><SelectItem TValue="string" Value="@("a")">a</SelectItem></SelectList></SelectPopup></SelectPositioner></SelectPortal></SelectRoot></CspProvider>
+        break;
     case "Scope":
         <PartIdScope @attributes="Root"><FieldRoot><FieldLabel>L</FieldLabel><FieldControl /></FieldRoot></PartIdScope>
         break;

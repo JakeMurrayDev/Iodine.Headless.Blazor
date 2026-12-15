@@ -31,11 +31,12 @@ internal sealed class CspProviderContext
     /// <summary>Applies the provider's values and notifies the readers when either changed.</summary>
     /// <param name="nonce">The nonce, or <see langword="null"/>.</param>
     /// <param name="disableStyleElements">Whether inline style elements are disabled.</param>
-    public void Set(string? nonce, bool disableStyleElements)
+    /// <returns><see langword="true"/> when either changed; otherwise, <see langword="false"/>.</returns>
+    public bool Set(string? nonce, bool disableStyleElements)
     {
         if (string.Equals(nonce, Nonce, StringComparison.Ordinal) && disableStyleElements == DisableStyleElements)
         {
-            return;
+            return false;
         }
 
         Nonce = nonce;
@@ -49,6 +50,8 @@ internal sealed class CspProviderContext
                 listeners[i]();
             }
         }
+
+        return true;
     }
 
     /// <summary>Adds a reader's action, run after the values changed.</summary>

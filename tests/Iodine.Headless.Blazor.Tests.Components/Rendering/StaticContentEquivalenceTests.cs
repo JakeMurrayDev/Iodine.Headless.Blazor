@@ -41,6 +41,7 @@ public sealed partial class StaticContentEquivalenceTests
         ["Combobox+Chips"] = (typeof(ComboboxRoot<string>), [("Multiple", true), ("DefaultValues", s_ab)]),
         ["Combobox+Items"] = (typeof(ComboboxRoot<string>), [("DefaultOpen", true), ("Items", s_ab)]),
         ["ContextMenu"] = (typeof(ContextMenuRoot), [("DefaultOpen", true)]),
+        ["Csp"] = (typeof(CspProvider), []),
         ["Dialog"] = (typeof(DialogRoot<NoPayload>), [("DefaultOpen", true)]),
         ["Direction"] = (typeof(DirectionProvider), []),
         ["Drawer"] = (typeof(DrawerRoot<NoPayload>), [("DefaultOpen", true)]),
