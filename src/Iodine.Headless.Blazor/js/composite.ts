@@ -36,6 +36,7 @@ import {
   noteCloseRequest,
   noteListFloating,
   releaseSession,
+  requestListOpen,
   type InteractionSession,
   type ListOpenFocus,
   type SessionOpenChangeDetails,
@@ -3572,7 +3573,12 @@ function requestOpen(handle: ListHandle, open: boolean, reason: 'list-navigation
     event: eventInfo(event),
     triggerId: trigger?.id || null,
   };
-  handle.channel.report(LIST_OPEN_REQUEST_REPORT, payload);
+  const send = (): void => handle.channel.report(LIST_OPEN_REQUEST_REPORT, payload);
+  if (open) {
+    requestListOpen(handle.session, handle.channel, send);
+  } else {
+    send();
+  }
 }
 
 // `commonOnKeyDown` (useListNavigation.ts:550-683).

@@ -23,6 +23,7 @@ import {
   noteCloseRequest,
   noteDroppedClose,
   noteInitialFocusArmed,
+  requestListOpen,
   resetInteractionsForTest,
   subscribeCloseSettled,
   type CollapsedReopen,
@@ -3434,6 +3435,46 @@ describe('useDismiss', () => {
       expect(child.requests.map((request) => request.payload.reason)).toEqual(['trigger-press']);
       child.dispose();
       parent.dispose();
+    });
+
+    // The scenario suite, 2026-12-15: a Select in a dialog on Server, opened with ArrowDown, then Escape. The list showed
+    // and its session had not heard of it, so the key closed the dialog with the form in it.
+    it('port: on Server an Escape while the open a list asked for on an arrow key awaits C# is that popup\'s, and once C# answers that nothing opened it is the parent\'s', () => {
+      for (const opens of [true, false]) {
+        const outer = harness({ open: true });
+        outer.attachSession({ session: { dismiss: {} } });
+        const outerFloating = element('div');
+        outer.attachFloating(outerFloating);
+        const inner = harness({ commit: false });
+        inner.attachSession({ session: { dismiss: {}, parentToken: outer.token } });
+        const channel = { synchronous: false };
+
+        requestListOpen(getSession(inner.token)!, channel, () => undefined);
+        if (!opens) {
+          inner.updateSession({ session: { answered: 1 } });
+        }
+        keyDown(outerFloating);
+
+        expect([opens, outer.open, inner.requests.map((request) => request.payload.reason)]).toEqual([opens, opens, opens ? ['escape-key'] : []]);
+        inner.dispose();
+        outer.dispose();
+      }
+    });
+
+    it('port: on WebAssembly C# answers a list\'s open inside the key, so a declined one leaves the next Escape to the parent', () => {
+      const outer = harness({ open: true, synchronous: true });
+      outer.attachSession({ session: { dismiss: {} } });
+      const outerFloating = element('div');
+      outer.attachFloating(outerFloating);
+      const inner = harness({ synchronous: true });
+      inner.attachSession({ session: { dismiss: {}, parentToken: outer.token } });
+
+      requestListOpen(getSession(inner.token)!, { synchronous: true }, () => undefined);
+      keyDown(outerFloating);
+
+      expect([outer.open, inner.requests]).toEqual([false, []]);
+      inner.dispose();
+      outer.dispose();
     });
 
     // ADR 04 Amendments 2026-11-11 (menu.others.spec.ts:205 on Server): the dialog's session was open at the Escape, but

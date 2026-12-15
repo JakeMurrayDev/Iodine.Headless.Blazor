@@ -363,7 +363,8 @@ internal sealed class ListNavigationBehavior : IDisposable
     // CMP-EVT-06, CMP-EVT-07, CMP-EVT-08 (Server, or a close the module asked for outside `leave`).
     /// <summary>Receives a handle's open or close request.</summary>
     /// <param name="request">The request.</param>
-    internal void OnOpenRequest(CompositeListOpenRequest request)
+    /// <param name="session">The popup's session, which answers a request that opened nothing.</param>
+    internal void OnOpenRequest(CompositeListOpenRequest request, InteractionsSessionBehavior? session)
     {
         if (disposed)
         {
@@ -371,7 +372,7 @@ internal sealed class ListNavigationBehavior : IDisposable
         }
 
         OpenChangeEventDetails details = new(ParseReason(request.Reason), request.Event, Trigger(request.TriggerId));
-        _ = ObserveAsync(requestOpenChange(new OpenChangeRequest(request.Open, details, false, null)));
+        _ = ObserveAsync(RequestAndAnswerAsync(new OpenChangeRequest(request.Open, details, false, null), session));
     }
 
     /// <summary>Receives a handle's typeahead match on the closed list.</summary>
@@ -548,6 +549,23 @@ internal sealed class ListNavigationBehavior : IDisposable
         ItemCount = itemCount,
         MountsWhileClosed = mountsWhileClosed,
     };
+
+    // FLT-KEY-02 (the scenario suite, 2026-12-15): the module counts the popup as open for Escape from an open request on. The
+    // commit's relay answers it; a request the consumer canceled, or that changed nothing, commits none and is answered here.
+    private async Task RequestAndAnswerAsync(OpenChangeRequest request, InteractionsSessionBehavior? session)
+    {
+        try
+        {
+            await requestOpenChange(request);
+        }
+        finally
+        {
+            if (request.Open && session is { Open: false })
+            {
+                await session.AnswerRunAsync(0, moveAnswered: true);
+            }
+        }
+    }
 
     private async Task ObserveAsync(Task task)
     {

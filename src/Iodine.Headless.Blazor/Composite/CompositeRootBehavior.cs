@@ -996,7 +996,13 @@ internal sealed class CompositeRootBehavior : IDisposable
         next?.SetHighlighted(true);
     }
 
-    private void OnListOpenRequest(CompositeListOpenRequest request) => list?.List.OnOpenRequest(request);
+    private void OnListOpenRequest(CompositeListOpenRequest request)
+    {
+        if (list?.List is { } navigation)
+        {
+            navigation.OnOpenRequest(request, InteractionsSessionBehavior.Find(jsRuntime, navigation.SessionToken));
+        }
+    }
 
     private void OnListMatch(CompositeListMatch match) => list?.List.OnMatch(match);
 
