@@ -29,6 +29,7 @@ public sealed class DisabledAncestorTests : BunitContext
     [InlineData("Select", "[role=option]", 2)]
     [InlineData("Combobox", "[role=option]", 3)]
     [InlineData("Autocomplete", "[role=option]", 3)]
+    [InlineData("Combobox with the app's own items", "[role=option]", 2)]
     public void An_ancestors_disabled_state_reaches_the_items(string family, string items, int buttons)
     {
         IRenderedComponent<DisabledAncestorConsumer> cut = Render<DisabledAncestorConsumer>(p => p.Add(x => x.Family, family));

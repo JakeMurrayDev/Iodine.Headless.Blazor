@@ -3,6 +3,15 @@
 {
     <Menubar Disabled="Disabled"><UnchangedTree Family="Menu" /></Menubar>
 }
+else if (Family is "Combobox with the app's own items")
+{
+    <FieldRoot Disabled="Disabled">
+        <ComboboxRoot TValue="string" DefaultOpen="true">
+            <ComboboxInput />
+            <ComboboxPortal><ComboboxPositioner><ComboboxPopup><ComboboxList TValue="string"><ChildContent><OwnItems /></ChildContent></ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal>
+        </ComboboxRoot>
+    </FieldRoot>
+}
 else
 {
     <FieldRoot Disabled="Disabled"><UnchangedTree Family="@Family" /></FieldRoot>
