@@ -147,6 +147,20 @@ describe('the Input handle', () => {
     expect(fake.reported<ValueChange>('OnValueChange').map(({ value, reason }) => [value, reason])).toEqual([['日本', 'input-change']]);
   });
 
+  // Firefox sends one more `input` with the same text after `compositionend`; React's onChange does not fire for it.
+  it('port: an input event that leaves the text as it was reported reports nothing more', () => {
+    const { input, fake } = renderInput();
+
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    type(input, '日本', { isComposing: true });
+    input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '日本' }));
+    type(input, '日本');
+    expect(fake.reported<ValueChange>('OnValueChange').map(({ value }) => value)).toEqual(['日本']);
+
+    type(input, '日本語');
+    expect(fake.reported<ValueChange>('OnValueChange').map(({ value }) => value)).toEqual(['日本', '日本語']);
+  });
+
   it('port: writes a committed value when its revision moves and the text differs, and re-asserts one the consumer did not apply', () => {
     const { input, update } = renderInput({ value: 'a', valueRevision: 1 });
     type(input, 'ab');

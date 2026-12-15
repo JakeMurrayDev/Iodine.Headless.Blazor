@@ -420,7 +420,8 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   };
 
   const onInput = (event: Event): void => {
-    if (composing) {
+    // React's value tracker: an event that leaves the text as it was is no change. Firefox sends one after compositionend.
+    if (composing || input.value === shownValue) {
       return;
     }
     commit(event);
