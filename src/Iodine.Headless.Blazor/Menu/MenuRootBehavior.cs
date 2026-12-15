@@ -368,8 +368,9 @@ internal sealed class MenuRootBehavior<TPayload> : IAsyncDisposable
         if (resolved is { Kind: MenuParentKind.Menu, Menu: { } menu })
         {
             childRegistration = menu.RegisterChild(context!);
-            parentMenuSubscription = menu.Subscribe(store.NotifyParentChanged);
+            parentMenuSubscription = menu.Subscribe(OnParentValuesChanged);
             parentMenuSubscription.Select(MenuSelectors.RootId);
+            parentMenuSubscription.Select(static state => RelayTargetOf(state.Parent)?.Id);
             parentFilter = menu.Filter;
             parentFilter?.InputElementChanged += OnParentInputChanged;
 
@@ -510,8 +511,9 @@ internal sealed class MenuRootBehavior<TPayload> : IAsyncDisposable
         }
     }
 
-    // The menubar's or the context menu's own values changed. The bar's element, the list's relay, is known only after the
-    // bar's first render: a menu that is already open sends it now, a closed one as it opens.
+    // The menubar's or the context menu's own values changed, or a parent menu passes them on to its submenus. The bar's
+    // element, the list's relay, is known only after the bar's first render: a menu that is already open sends it now, a closed
+    // one as it opens.
     private void OnParentValuesChanged()
     {
         root.Store.NotifyParentChanged();

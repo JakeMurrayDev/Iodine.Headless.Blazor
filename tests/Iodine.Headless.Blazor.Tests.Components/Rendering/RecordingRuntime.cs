@@ -153,6 +153,7 @@ internal sealed class RecordingRuntime : IJSRuntime
 
             // The options are the last text argument; a first one is the element's id.
             Handle handle = new(runtime, path[(path.LastIndexOf('/') + 1)..], args?.OfType<string>().LastOrDefault() ?? "{}");
+            handle.References = ReferencesOf(args);
             runtime.Behaviors.Add(handle);
             return (TValue)(object)handle;
         }
@@ -164,6 +165,9 @@ internal sealed class RecordingRuntime : IJSRuntime
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
+    // The attached element's capture id comes first, then one for each reference; an update attaches none.
+    private static string?[] ReferencesOf(object?[]? args) => args?.OfType<string?[]>().LastOrDefault() is { Length: > 0 } ids ? ids[1..] : [];
+
     internal sealed class Handle(RecordingRuntime runtime, string module, string options) : IJSObjectReference
     {
         public string Module { get; } = module;
@@ -172,12 +176,16 @@ internal sealed class RecordingRuntime : IJSRuntime
 
         public bool Disposed { get; private set; }
 
+        /// <summary>Gets or sets the ids of the elements the newest options name by index.</summary>
+        public string?[] References { get; set; } = [];
+
         private async ValueTask<TValue> Answer<TValue>(string identifier, object?[]? args)
         {
             await runtime.BeforeAsync(identifier);
             if (string.Equals(identifier, "update", StringComparison.Ordinal) && args is [string options, ..])
             {
                 Options = KeepItems(options);
+                References = ReferencesOf(args);
             }
             else if (string.Equals(identifier, "dispose", StringComparison.Ordinal))
             {
@@ -239,11 +247,31 @@ internal sealed class RecordedBehaviors
         }
     }
 
+    /// <summary>Gets the objects of one type the browser can call, through the references it was given and still holds.</summary>
+    /// <typeparam name="TTarget">The type.</typeparam>
+    /// <returns>The objects, oldest first.</returns>
+    public IReadOnlyList<TTarget> Targets<TTarget>()
+        where TTarget : class
+    {
+        lock (gate)
+        {
+            references.RemoveAll(IsDisposed);
+            return [.. references.OfType<DotNetObjectReference<TTarget>>().Select(static reference => reference.Value)];
+        }
+    }
+
     /// <summary>Gets the newest options of each live behavior of a module.</summary>
     /// <param name="module">The module's file name.</param>
     /// <returns>The options, as JSON.</returns>
     public IEnumerable<string> Options(string module) =>
         Handles().Where(handle => !handle.Disposed && string.Equals(handle.Module, module, StringComparison.Ordinal)).Select(handle => handle.Options);
+
+    /// <summary>Gets the ids of the elements the newest options of some live behaviors name by index.</summary>
+    /// <param name="module">The module's file name.</param>
+    /// <param name="option">A part of the options' JSON.</param>
+    /// <returns>The ids, for each behavior of the module whose options hold <paramref name="option"/>.</returns>
+    public IEnumerable<string?[]> References(string module, string option) =>
+        Handles().Where(handle => !handle.Disposed && string.Equals(handle.Module, module, StringComparison.Ordinal) && handle.Options.Contains(option, StringComparison.Ordinal)).Select(handle => handle.References);
 
     /// <summary>Describes every live behavior, one per line, in an order that does not depend on the order of the attaches.</summary>
     /// <returns>The module and the options of each.</returns>
