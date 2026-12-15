@@ -1,0 +1,88 @@
+name: cross-browser
+
+# The cross-browser suite (tests/browser/cross-browser.ts) on Playwright's Firefox and WebKit, in both render modes, once a
+# night after the nightly (ADR 11 Amendments 2026-12-16). It is a workflow of its own, so its blob reports never meet
+# Chromium's. Not part of the gate; a release needs a green run on its commit (RELEASING.md). Playwright's WebKit is not
+# Safari: nothing here tests Safari, an iPhone or an iPad.
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: cross-browser-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+
+jobs:
+  browser:
+    name: ${{ matrix.project }} (${{ matrix.shard }}/${{ matrix.shards }})
+    # WebKit runs on macOS: the build there shares the system's frameworks with Safari, and Linux's is another port. Firefox
+    # is the same engine on both, so it runs on the cheaper runner.
+    runs-on: ${{ startsWith(matrix.project, 'webkit-') && 'macos-26' || 'ubuntu-26.04' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { project: firefox-server, shard: 1, shards: 2 }
+          - { project: firefox-server, shard: 2, shards: 2 }
+          - { project: firefox-wasm, shard: 1, shards: 4 }
+          - { project: firefox-wasm, shard: 2, shards: 4 }
+          - { project: firefox-wasm, shard: 3, shards: 4 }
+          - { project: firefox-wasm, shard: 4, shards: 4 }
+          - { project: webkit-server, shard: 1, shards: 1 }
+          - { project: webkit-wasm, shard: 1, shards: 4 }
+          - { project: webkit-wasm, shard: 2, shards: 4 }
+          - { project: webkit-wasm, shard: 3, shards: 4 }
+          - { project: webkit-wasm, shard: 4, shards: 4 }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/browser-tests
+        with:
+          project: ${{ matrix.project }}
+          shard: ${{ matrix.shard }}
+          shards: ${{ matrix.shards }}
+
+  report:
+    needs: [browser]
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    env:
+      # The merged report names the cross-browser projects.
+      IODINE_CROSS_BROWSER: suite
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: blob-report-*
+          path: all-blob-reports
+          merge-multiple: true
+      - name: Merge the shard reports
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: merged-report.json
+        # The shards ran on two systems, so the merge needs one test directory (Playwright's merge-reports, blob reports
+        # from different operating systems).
+        run: |
+          echo "export default { testDir: 'tests/browser', reporter: [['html', { open: 'never' }], ['json']] };" > merge.config.mjs
+          npx playwright merge-reports --config merge.config.mjs ./all-blob-reports
+      - name: Summarize
+        run: node .github/scripts/nightly-summary.mjs merged-report.json "Firefox and WebKit, both render modes"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: cross-browser-report
+          path: |
+            playwright-report
+            merged-report.json
+          retention-days: 30

@@ -124,6 +124,22 @@ describe('the other workflows', () => {
     expect(release).not.toContain('specs:');
   });
 
+  it('run the cross-browser suite on every Firefox and WebKit project, whole, once a night', () => {
+    const workflow = readFileSync('.github/workflows/cross-browser.yml', 'utf8');
+    expect(workflow).toMatch(/^ {2}schedule:\n {4}- cron: /m);
+    const shards = [...workflow.matchAll(/^ {10}- \{ project: ([a-z-]+), shard: (\d+), shards: (\d+) \}$/gm)];
+    const projects = new Map();
+    for (const [, project, shard, of] of shards) projects.set(project, [...(projects.get(project) ?? []), `${shard}/${of}`]);
+    expect([...projects.keys()].sort()).toEqual(['firefox-server', 'firefox-wasm', 'webkit-server', 'webkit-wasm']);
+    for (const run of projects.values()) expect(run).toEqual(run.map((_, index) => `${index + 1}/${run.length}`));
+    const browser = jobSteps(workflow, 'browser').join('\n');
+    expect(browser).toContain('project: ${{ matrix.project }}');
+    expect(browser).not.toMatch(/specs:|continue-on-error/);
+    // The WebKit that shares Safari's system frameworks is the one for macOS.
+    expect(workflow).toContain("runs-on: ${{ startsWith(matrix.project, 'webkit-') && 'macos-26' || 'ubuntu-26.04' }}");
+    expect(jobSteps(workflow, 'report').join('\n')).toContain('nightly-summary.mjs merged-report.json');
+  });
+
   it('let a browser run without a test pass only when it was scoped to spec files', () => {
     const action = readFileSync('.github/actions/browser-tests/action.yml', 'utf8');
     expect(action.match(/--pass-with-no-tests/g)).toHaveLength(1);

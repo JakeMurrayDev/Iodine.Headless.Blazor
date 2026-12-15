@@ -40,6 +40,7 @@ export SHA=$(git fetch -q origin main && git rev-parse origin/main)
 |---|---|---|
 | 4 | CI is green on `$SHA`: the push run on `main`, `gate` included. | `gh run list --workflow ci.yml --branch main --event push --commit $SHA` shows one run, `success` |
 | 5 | The nightly suites are green **on `$SHA`**: `gh workflow run nightly.yml --ref main`, then read the summary. A failure is investigated, never re-run until green. | The run's conclusion is `success` and its `headSha` is `$SHA`; failed 0, flaky 0, quarantined 0. The three zeros alone prove nothing: a cancelled run reports them too, for the shards that finished |
+| 5a | Firefox and WebKit are green **on `$SHA`**: `gh workflow run cross-browser.yml --ref main`, then read the summary as for step 5. | As for step 5. The summary counts the titles `tests/browser/cross-browser.ts` excludes; it is not a test of Safari |
 | 6 | The library packs without Node from the prebuilt JavaScript: `gh workflow run skip-js-build.yml`. | The run is `success` and its summary names the `ci` run of `$SHA` |
 | 7 | The manual assistive-technology flows of `tests/accessibility/manual-matrix.md` are run and filled in, or the release notes say which are not. | The matrix carries versions, dates and results |
 

@@ -30,6 +30,7 @@ Everything below was settled by the release-readiness work of 2026-12-15 and 202
 3. **What is published is what was tested.** `release.yml` has three jobs. `verify` holds no credential and runs the checks and the consumer applications on the tag's CI artifact; `publish` can mint a key and pushes only files whose SHA-256 `verify` recorded; `confirm` compares the package nuget.org serves with the verified one, entry by entry, and installs it in the same applications. The `gate` job of `ci.yml` is the one check a branch protection rule has to name: it fails when any job it stands for failed, was cancelled, or was skipped although its paths changed.
 4. **The release is a checklist with evidence**, `.github/RELEASING.md`. The owner tags, approves and creates the GitHub Release.
 5. **Accessibility is stated by what was run.** axe-core scans every family in 41 states, the names, descriptions and states Chromium computes are pinned, and what crosses families is checked in both render modes (ADR 06 Amendments 2026-12-16). None of this is a screen reader test. `tests/accessibility/manual-matrix.md` holds twelve flows for a person to run, each with its platform, date and result, and every cell says "not run" until someone has run it. Until then no document, release note or package description may claim screen reader support or WCAG conformance.
+6. **Firefox and WebKit run a part of the browser suite every night, and each is named for what it is.** The specs whose behaviour the engine decides run in both render modes on Playwright's Firefox and WebKit (ADR 06 and ADR 11 Amendments 2026-12-16). A title an engine does not run is named with its reason, and a difference a user meets is in the site's `overview/known-limitations`. The run is evidence for a release, not a gate for a pull request. Playwright's WebKit is never called Safari or an iPhone: both stay untested until someone runs the flows there by hand.
 
 ## Open for the owner
 
@@ -41,6 +42,7 @@ Each item binds the project from 1.0.0 on, or needs a right only the owner has.
 | Whether `PartBase<TState>` stays open for consumers to derive from | Closing it after 1.0.0 breaks them; leaving it open makes its 24 protected members part of 1.x | Unchanged and recorded in `PublicAPI.Shipped.txt` |
 | Protection of `main` that requires `gate`, and a rule for `v*` tags | Repository settings | `gate` exists; `.github/RELEASING.md` names both |
 | Private vulnerability reporting | Repository setting; `SECURITY.md` sends reporters there | `SECURITY.md` names the fallback |
+| Whether 1.0.0 waits for a hand check in Safari on macOS and on an iPhone | Needs the devices; Playwright's WebKit covers neither | The support policy and the release notes say what was run |
 | Who runs the manual accessibility matrix, on which platforms, and whether 1.0.0 waits for it | Needs people and assistive technology | The matrix is written; the release notes say it has not been run |
 
 ## Considered options
