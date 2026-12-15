@@ -1,6 +1,6 @@
 # Iodine.Headless.Blazor
 
-Headless, accessible UI primitives for Blazor Server and Blazor WebAssembly. An unofficial port of [MUI Base UI](https://base-ui.com/) v1.9.0: the same components, behaviour, keyboard handling, ARIA, `data-*` attributes and CSS variables, written for Razor. Parts ship unstyled; you bring the CSS (plain CSS, CSS modules or Tailwind).
+Headless, accessible UI primitives for Blazor Server and Blazor WebAssembly. An unofficial port of [MUI Base UI](https://base-ui.com/) v1.9.0: the same components, behaviour, keyboard handling, ARIA, `data-*` attributes and CSS variables, written for Razor. Parts ship unstyled; you bring the CSS (a global stylesheet or Tailwind).
 
 Requires the .NET 11 SDK (`11.0.100` or later).
 
@@ -34,7 +34,7 @@ Requires the .NET 11 SDK (`11.0.100` or later).
 
 No `<script>` tag is needed: the JavaScript ships as static web assets under `_content/Iodine.Headless.Blazor/` and loads through Blazor's JavaScript initializer. Parts need an interactive render mode (Server, WebAssembly or Auto): under static server rendering they render their markup and nothing else.
 
-Parts ship with no styles: style them with any CSS, keyed on the `data-*` state attributes and CSS variables each part exposes. See [Styling](https://jakemurraydev.github.io/Iodine.Headless.Blazor/handbook/styling/).
+Parts ship with no styles: style them in a global stylesheet or with Tailwind, keyed on the `data-*` state attributes and CSS variables each part exposes. See [Styling](https://jakemurraydev.github.io/Iodine.Headless.Blazor/handbook/styling/).
 
 The [quick start](https://jakemurraydev.github.io/Iodine.Headless.Blazor/overview/quick-start/) has the full setup for each hosting model. Before you ship, read [Known limitations](https://jakemurraydev.github.io/Iodine.Headless.Blazor/overview/known-limitations/), which covers Blazor Server latency, prerendering, static rendering, browsers and hosting.
 

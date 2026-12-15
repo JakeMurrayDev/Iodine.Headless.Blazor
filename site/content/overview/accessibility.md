@@ -30,6 +30,19 @@ When styling elements, meet the minimum requirements for color contrast between 
 
 Most applications also present custom controls that need accessible names from markup such as `alt`, `aria-label` or `aria-labelledby`. Parts pass these attributes through to the element they render. WAI-ARIA provides guidelines on [providing accessible names](https://www.w3.org/TR/wai-aria-1.2/#namecalculation) to custom controls.
 
+## What your app provides
+
+The components can't supply these. Check them for each component you use:
+
+- **A name for every control and popup.** Use the label part where there is one (`SelectLabel`, `SliderLabel`, `MeterLabel`, `ProgressLabel`, `FieldsetLegend`, `DialogTitle`), and `aria-label` where there isn't: icon buttons, toolbars, toggle groups, and the popup of a [Context Menu](/components/context-menu).
+- **A name for a trigger with a tooltip.** A [Tooltip](/components/tooltip) is visual only and doesn't label its trigger.
+- **Translations of the built-in labels.** A few parts have an English `aria-label`: "Increase" and "Decrease" on the Number Field buttons, and "Notifications" on `ToastViewport`. Set your own `aria-label` on the part to replace it. The visually hidden "Dismiss" button that a Combobox popup adds for screen readers can't be translated, as in Base UI.
+- **Announcement of errors that appear later.** `FieldError` describes its control, so a screen reader reads it when the control has focus. It isn't a live region. If an error appears while the focus is elsewhere, announce it yourself, for example with `role="alert"` on the part.
+- **Instructions for uncommon keys**, such as those that reach and remove the chips of a [Combobox](/components/combobox).
+- **Visible states in your CSS**: focus, the highlighted item of a list, checked, disabled and invalid, with enough contrast and not by color alone.
+
+Using accessible components doesn't make a page accessible by itself. Test your pages with a keyboard and a screen reader.
+
 ## Testing
 
 The behaviour, including roles, ARIA attributes, keyboard navigation and focus, is specified per component from Base UI's implementation and its tests. The attributes the components render are checked by component tests, and everything that happens in the browser (keyboard, focus, dismissal, positioning) is checked by browser tests that run once under each interactive render mode, Server and WebAssembly.

@@ -93,7 +93,7 @@ Every value Base UI controls with a `value` / `onValueChange` / `defaultValue` t
 The rules:
 
 - A part is controlled when `X` (or `@bind-X`) is supplied at its first render, and stays so for its lifetime, as in Base UI. Do not switch between the two.
-- On a change the part calls `OnXChange` first. If the handler calls `args.Details.Cancel()`, nothing else happens. Otherwise `XChanged` runs (so `@bind` updates), then the part commits the value if it is uncontrolled.
+- On a change the part calls `OnXChange` first. If the handler calls `args.Details.Cancel()`, nothing else happens, except for typing in an uncontrolled text field, whose text the browser has already changed. Otherwise `XChanged` runs (so `@bind` updates), then the part commits the value if it is uncontrolled.
 - `XChanged` fires only for changes the part makes, never when you set `X` yourself.
 - Open state uses `Open` / `OpenChanged` / `DefaultOpen` / `OnOpenChange`; there `args.Details` is an `OpenChangeEventDetails` (cast it to call `PreventUnmountOnClose()`).
 - Base UI's `onOpenChangeComplete` is `OnOpenChangeComplete` (`EventCallback<bool>`).

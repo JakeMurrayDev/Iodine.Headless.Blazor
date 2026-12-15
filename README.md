@@ -75,7 +75,7 @@ Consumers need the .NET 11 SDK (`11.0.100` or later).
    }
    ```
 
-Parts ship with no styles. Style them with plain CSS, CSS isolation or Tailwind, keyed on the `data-*` state attributes (`data-open`, `data-checked`, `data-disabled`, …) and CSS variables each part exposes; see [Styling](https://jakemurraydev.github.io/Iodine.Headless.Blazor/handbook/styling/) in the documentation.
+Parts ship with no styles. Style them with a global stylesheet or Tailwind, keyed on the `data-*` state attributes (`data-open`, `data-checked`, `data-disabled`, …) and CSS variables each part exposes; see [Styling](https://jakemurraydev.github.io/Iodine.Headless.Blazor/handbook/styling/) in the documentation.
 
 Before you ship, read [Known limitations](https://jakemurraydev.github.io/Iodine.Headless.Blazor/overview/known-limitations/) (Blazor Server latency, prerendering, static rendering, browsers, hosting), [Troubleshooting](https://jakemurraydev.github.io/Iodine.Headless.Blazor/overview/troubleshooting/) and the [Support policy](https://jakemurraydev.github.io/Iodine.Headless.Blazor/overview/support-policy/) for 1.x.
 
