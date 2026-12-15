@@ -734,9 +734,16 @@ public sealed class NavigationMenuRootTests : IDisposable
         await test.PressAsync(cut, "trigger-item-1", open: true);
         NavigationMenuPositioner positioner = cut.FindComponent<NavigationMenuPositioner>().Instance;
 
-        await cut.InvokeAsync(() => positioner.ModuleTwin.OnResize("{}"));
+        // Read in the report's own turn of the dispatcher: the part takes the attribute away again 100 ms later, which a busy
+        // machine lets pass before the test's next line.
+        bool instant = false;
+        await cut.InvokeAsync(() =>
+        {
+            positioner.ModuleTwin.OnResize("{}");
+            instant = cut.Find("[data-testid=\"positioner\"]").HasAttribute("data-instant");
+        });
 
-        Assert.True(cut.Find("[data-testid=\"positioner\"]").HasAttribute("data-instant"));
+        Assert.True(instant);
         cut.WaitForAssertion(() => Assert.False(cut.Find("[data-testid=\"positioner\"]").HasAttribute("data-instant")), TimeSpan.FromSeconds(2));
     }
 
