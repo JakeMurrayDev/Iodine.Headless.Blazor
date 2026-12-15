@@ -8,7 +8,7 @@ Blazor port of MUI Base UI v1.9.0, built documentation-first. This file routes; 
 |---|---|
 | What the port must do (requirements, one document per component or mechanism) | `docs/README.md` (status table, reading order) → `docs/architecture/*.md`, `docs/components/*.md` |
 | How to read or write a requirement, IDs, citations, status values, amendment rule | `docs/conventions.md` (§3 IDs, §3.4 implementation marks, §3.5 amendments, §6 statuses) |
-| How Base UI maps onto Blazor (settled decisions) | `docs/decisions/01..16-*.md`; index in `docs/README.md` §Decisions |
+| How Base UI maps onto Blazor (settled decisions) | `docs/decisions/01..20-*.md`; index in `docs/README.md` §Decisions |
 | Vocabulary the port adds on top of Base UI | `CONTEXT.md` |
 | The pinned Base UI source and vendored packages (ignored by git) | `reference/base-ui/` (tag `v1.9.0`), `reference/vendor/`; re-create per `docs/conventions.md` §1 |
 | Lint of the documents | `python3 docs/_tools/check_docs.py` from the root; `python3 docs/_tools/test_rows.py` (every cited title resolves to a port test, a dated note or a listed gap in `test_rows.allow`); `docs/_tools/test_titles.py`, `apply_layers.py` |
