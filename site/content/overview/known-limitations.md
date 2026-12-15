@@ -79,7 +79,12 @@ With Auto, a first visit runs on the server, so all of this applies to it.
 
 ## Content that reads static data
 
-A part doesn't render again when only a static field or property that its content reads has changed. A change of the culture is followed, so resource strings are not affected. [Content that reads static data](/handbook/csharp#content-that-reads-static-data) explains the rule and the switch that turns it off.
+A part doesn't render again when only a static field or property that its content reads has changed. The same goes for your own component inside that content, when it shows data from a service without subscribing to it. A change of the culture is followed, so resource strings are not affected. [Content that reads static data](/handbook/csharp#content-that-reads-static-data) explains the rule and the switch that turns it off.
+
+## Changes while a part is shown
+
+- **A list changed in place while the user filters it.** `Combobox` and `Autocomplete` show a change you make to the list you passed as `Items` the next time your component renders. While typed text filters the list, the change shows with the next character instead. To show it at once, pass a new list: `items = [.. items, added];`.
+- **A part that gets another element can lose some behaviour.** This happens when `Render` starts to return a different element, or `Enabled` is turned off and on again, while the part is on the page. Pressing a button keeps working, but list navigation, animations, hover and typed input may stay attached to the old element. Give the part a `@key` that changes with the element, so Blazor creates a new part.
 
 ## Shadow DOM and iframes
 
