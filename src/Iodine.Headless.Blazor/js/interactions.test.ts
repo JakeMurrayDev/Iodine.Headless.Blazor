@@ -1154,6 +1154,31 @@ describe.each([false, true])('useClick (synchronous: %s)', (synchronous) => {
       expect(waited.popup.changes).toEqual([]);
     });
 
+    // The review of the scenario suite, 2026-12-16: the replay opened the popup and took the focus from where the page had put it.
+    it('port: is given up when the focus moves elsewhere before the trigger attaches, not when it moves to the trigger', () => {
+      const moved = Early();
+      click(moved.reference);
+      element('input').focus();
+      moved.attachTrigger();
+      expect(moved.popup.changes).toEqual([]);
+
+      const pressed = Early();
+      click(pressed.reference);
+      pressed.reference.focus();
+      pressed.attachTrigger();
+      expect(pressed.popup.changes).toHaveLength(1);
+    });
+
+    it('port: is kept for five seconds at most, taken or not', () => {
+      const kept = () => (globalThis as unknown as Record<symbol, unknown>)[Symbol.for('iodine.earlyPress')];
+      const { reference, attachTrigger } = Early();
+      click(reference);
+      expect(kept()).toBeDefined();
+      attachTrigger();
+      vi.advanceTimersByTime(5_000);
+      expect(kept()).toBeUndefined();
+    });
+
     // Blazor dispatched the press long ago, so C# takes the verdict of the consumer's onclick from that dispatch.
     it('port: the replayed press says that its event is over', { tags: ['coverage'] }, () => {
       const { popup, reference, attachTrigger } = Early();

@@ -3,8 +3,8 @@
 // the first import of a module takes one more; a page with hundreds of triggers attaches them one after the other. A press
 // in that time reached no listener and was lost. The JS initializer keeps the last press on a trigger that marks itself
 // (`data-base-ui-click-trigger`), and the trigger's `interactions` handle takes it as it attaches. Any later input of the
-// user's gives it up, as they have moved on; so does the trigger's own handling of the press, once it listens, and so does
-// time. Kept on `globalThis` (`Symbol.for`), as the initializer is a bundle of its own.
+// user's gives it up, as they have moved on; so does a focus that moves elsewhere before the trigger takes it, which the
+// popup would take back; so does the trigger's own handling of the press, once it listens, and so does time. Kept on `globalThis` (`Symbol.for`), as the initializer is a bundle of its own.
 
 /** The bound on a press's wait, as on the keys a list holds (composite.ts, HELD_KEYS_LIMIT_MS). */
 const EARLY_PRESS_LIMIT_MS = 5_000;
@@ -15,7 +15,6 @@ const recorderInstalled = Symbol.for('iodine.earlyPress.recorder');
 interface EarlyPress {
   readonly element: Element;
   readonly event: MouseEvent;
-  readonly at: number;
   /** Whether the trigger's `interactions` handle has it: it is replayed, or was handled as it happened. */
   taken?: boolean;
 }
@@ -31,16 +30,33 @@ export function recordEarlyPresses(doc: Document = document): void {
     return;
   }
   marked[recorderInstalled] = true;
+  let limit: ReturnType<typeof setTimeout> | undefined;
   const forget = (): void => {
+    clearTimeout(limit);
     host()[pressKey] = undefined;
   };
   doc.addEventListener('pointerdown', forget, { capture: true, passive: true });
   doc.addEventListener('keydown', forget, { capture: true, passive: true });
   doc.addEventListener(
+    'focusin',
+    (event) => {
+      const press = host()[pressKey];
+      // A taken press is still read by the list it opens (readEarlyPress), whose popup may have the focus by then.
+      if (press && !press.taken && !press.element.contains(event.target as Node | null)) {
+        forget();
+      }
+    },
+    { capture: true, passive: true },
+  );
+  doc.addEventListener(
     'click',
     (event) => {
+      forget();
       const trigger = (event.target as Element | null)?.closest?.('[data-base-ui-click-trigger]');
-      host()[pressKey] = trigger ? { element: trigger, event, at: performance.now() } : undefined;
+      if (trigger) {
+        host()[pressKey] = { element: trigger, event };
+        limit = setTimeout(forget, EARLY_PRESS_LIMIT_MS);
+      }
     },
     { capture: true, passive: true },
   );
@@ -57,7 +73,7 @@ export function takeEarlyPress(element: Element): MouseEvent | null {
     return null;
   }
   press.taken = true;
-  return isCurrent(press) ? press.event : null;
+  return press.event;
 }
 
 /**
@@ -68,9 +84,5 @@ export function takeEarlyPress(element: Element): MouseEvent | null {
  */
 export function readEarlyPress(element: Element): MouseEvent | null {
   const press = host()[pressKey];
-  return press?.element === element && isCurrent(press) ? press.event : null;
-}
-
-function isCurrent(press: EarlyPress): boolean {
-  return performance.now() - press.at <= EARLY_PRESS_LIMIT_MS;
+  return press?.element === element ? press.event : null;
 }
