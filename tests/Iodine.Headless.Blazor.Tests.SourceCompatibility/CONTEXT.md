@@ -30,6 +30,7 @@ What a consumer's Razor code and CSS rely on that no assembly check sees. `Publi
 - In 1.x `Baselines/RequiredMembers.txt` gains a line only for a type that is new in the same release.
 - In `Baselines/Markup/` the promise is a part's element and the `data-*` attributes and CSS variables that have a constant: such a line does not change in 1.x. The rest is recorded so that a change to it is seen and meant: an ARIA attribute (a fix may change it, and the release notes name it), an inline style, a generated id, a marker attribute, and an element without a part name (a hidden input, a focus guard, a wrapper).
 - An edit to a file in `Consumer/` that makes it compile again is the sign of a source break. Files grow; a line that consumers may have written is not rewritten.
+- `CS8917` ("The delegate type could not be inferred") on a lambda in `Consumer/` means that the part lost the callback parameter it is written for, such as `CheckedChanged`.
 - A new parameter is written in the family's consumer file in the same pull request, and a new part in `Markup/`.
 - `Baselines/Markup/` holds the first settled render and nothing later: no click, key, hover or closing part is in it, so an attribute that only an interaction brings is not either. The tests of the library and `tests/browser` hold those.
 - bUnit has no DOM, focus or JavaScript: what the browser modules add after the first render (a resolved side, a scroll lock, focus, `--anchor-width`) is recorded nowhere here and belongs to `tests/browser`.
