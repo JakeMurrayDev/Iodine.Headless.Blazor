@@ -22,19 +22,14 @@ public sealed class RemovedTreeTests
     // Every tree as it mounts by default, and in the state in which parts that render nothing until then attach: a Clear with a
     // value, an indicator with a mark, a field's error.
     private static readonly Dictionary<string, (string Family, (string Name, object Value)[] Parameters)> s_mounts =
-        StaticContentEquivalenceTests.s_trees.Select(tree => (tree.Key, (tree.Key, tree.Value.Base)))
+        StaticContentEquivalenceTests.s_trees.Select(tree => (tree.Key, (tree.Key, tree.Value)))
             .Concat(
             [
-                ("Autocomplete with a value", ("Autocomplete", [("DefaultValue", "a")])),
                 ("Checkbox that is checked", ("Checkbox", [("DefaultChecked", true)])),
                 ("CheckboxGroup in a field with a value", ("Field+CheckboxGroup", [("Invalid", true)])),
                 ("Combobox with a value", ("Combobox", [("DefaultValue", "a")])),
-                ("Combobox with a value, open", ("Combobox", [("DefaultValue", "a"), ("DefaultOpen", true)])),
                 ("Field that is invalid", ("Field", [("Invalid", true)])),
-                ("RadioGroup with a value", ("RadioGroup", [("DefaultValue", "a")])),
-                ("Select with a value, open", ("Select", [("DefaultValue", "a"), ("DefaultOpen", true)])),
                 ("Switch that is checked", ("Switch", [("DefaultChecked", true)])),
-                ("Tabs with a value", ("Tabs", [("DefaultValue", "a")])),
             ])
             .ToDictionary(StringComparer.Ordinal);
 

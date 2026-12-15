@@ -77,10 +77,11 @@ public sealed class SharedRenderStateTests
 
     private static void AllFamilies(RenderTreeBuilder builder)
     {
-        foreach (string family in StaticContentEquivalenceTests.s_trees.Keys)
+        foreach ((string family, (string Name, object Value)[] parameters) in StaticContentEquivalenceTests.s_trees)
         {
             builder.OpenComponent<StaticTree>(0);
             builder.AddComponentParameter(1, nameof(StaticTree.Family), family);
+            builder.AddComponentParameter(2, nameof(StaticTree.Root), parameters.ToDictionary(pair => pair.Name, pair => pair.Value, StringComparer.Ordinal));
             builder.CloseComponent();
         }
     }
