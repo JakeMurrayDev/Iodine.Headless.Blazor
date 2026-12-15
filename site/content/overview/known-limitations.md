@@ -1,0 +1,120 @@
+---
+title: Known limitations
+subtitle: What behaves differently from Base UI, or depends on how your app is hosted.
+description: The known limitations of Iodine Headless Blazor - static rendering, prerendering, Blazor Server latency, events, shadow DOM, globalization, browsers and hosting - each with its consequence and a workaround.
+---
+
+The components aim to behave as Base UI v1.9.0's do. This page lists where they can't, and what Blazor's hosting models add. Each entry says what you notice and what to do about it. If you meet a difference that isn't listed here or on the component's page, [report it](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues).
+
+## Static server rendering
+
+Without an interactive render mode, the components are HTML:
+
+- **Nothing responds.** Popups don't open, and checkboxes, switches, selects, tabs and sliders don't change. Give the component, or the page, an interactive render mode.
+- **Native form elements keep working.** An `Input`, a `FieldControl`, a `Button` and a `Form` with `method` and `action` attributes post as plain HTML does. A checkbox, radio group or select posts its initial value, because the user can't change it.
+- **What starts hidden stays hidden.** An open dialog or popover is rendered inside a hidden portal element until JavaScript moves it to the `<body>`, and an avatar keeps its fallback, because only JavaScript can tell that the image loaded.
+
+## Prerendering
+
+Prerendering is on by default in a Blazor Web App. The page arrives as HTML, and Blazor replaces that HTML when the component becomes interactive.
+
+- **Register the services in the server project too**, or prerendering fails. See [Register the services](/overview/quick-start#register-the-services).
+- **Early input is lost.** Text typed into a field and clicks made before the component is interactive are not kept. This is Blazor's behaviour for every interactive component, a plain `<input @bind>` included. It matters most on the first WebAssembly visit, while the runtime downloads. To avoid it, turn prerendering off for that form, or disable the controls until `RendererInfo.IsInteractive` is `true`.
+- **An early submit is stopped.** A `Form` in an interactive component does not post to the server before it is interactive; the submission is dropped, not queued. If the form must work before that, or without JavaScript, render it statically.
+- **Focus set by `autofocus` is restored by the library, other focus isn't.** Use the `AutoFocus` parameter of `Input` or `FieldControl`.
+- **The HTML differs slightly before interactivity.** A control inside a `FieldRoot` has a generated `id` instead of yours until it is interactive, as in Base UI, so don't rely on that `id` in a script or stylesheet that runs earlier. Elements that need measuring, such as the tabs indicator and the thumbs of a slider with `ThumbAlignment.Edge`, stay hidden until then.
+- **Toasts added while prerendering are dropped.** Add them from an event handler or from `OnAfterRenderAsync`.
+
+## Blazor Server and latency
+
+On Blazor Server your C# runs at the other end of a network connection. The library keeps what must follow the pointer or the keyboard in JavaScript: dragging, swiping, scrolling, positioning and moving the highlight through a list have no added delay. Anything that C# renders, opening and closing included, takes at least one round trip.
+
+| What you notice | What to do |
+|---|---|
+| A popup, panel or selection appears one round trip after the click. | Host the server near your users. Use WebAssembly or Auto where that isn't enough. |
+| When a modal dialog opens for the first time, focus moves into it after a few round trips. Measured locally, the median was 13 ms with no network delay, 0.18 s with a 50 ms round trip and 0.44 s with 150 ms. Hiding the rest of the page from assistive technology and locking the scroll lag in the same way. | Set `KeepMounted="true"` on the portal. The popup is then already in the page, and the median was 12 ms even with a 150 ms round trip. |
+| A closed popup leaves the DOM, and `OnOpenChangeComplete` runs, one to two round trips after its exit animation ends. The popup is already hidden by then. | Don't time other work by the popup's removal. |
+| `ClassValue` and `StyleValue` for a value that JavaScript measures, such as the popup's `Side` or the transition status, are applied one round trip late. The matching `data-*` attributes are applied at once. | Style these states with the data attributes, as the [Styling](/handbook/styling) page does. |
+| A typed character that a controlled `Input` rejects shows for a round trip, then disappears. | Accept the text and show a validation message instead, or use `type`, `maxlength` and `pattern`. |
+| When you cancel a checkbox, switch or radio change, or don't apply it, what the user sees never changes, but the hidden form input keeps the rejected value for about two round trips. A form submitted in that window sends it. | Check the value again when you handle the form, as with any input. |
+| `PreventPartHandler()` in a C# handler can't stop what JavaScript already did: opening a list with a key, starting a drag, stepping a number field. | Cancel the resulting change in `OnOpenChange` or `OnValueChange`, or call `preventDefault()` in a JavaScript listener on the element. |
+| `Cancel()` in a context menu's `OnOpenChange` keeps the menu closed, but the browser's own menu doesn't appear instead. | Disable the trigger where you want the browser's menu. |
+
+Some interactions send many small updates. Blazor Server stops sending render batches once 10 are waiting for the browser's acknowledgement, and one press on a slider makes ten. A render of your own caused by the same press then waits for another round trip. Raising the limit removes that wait, at the cost of some server memory for each slow connection:
+
+```csharp title="Program.cs"
+builder.Services.AddRazorComponents()
+    .AddInteractiveServerComponents(options => options.MaxBufferedUnacknowledgedRenderBatches = 32);
+```
+
+With Auto, a first visit runs on the server, so all of this applies to it.
+
+## Events and callbacks
+
+- **`@onclick:preventDefault` and the other event directives are not supported on parts**, and throw. Use `PreventPartHandler()` in C#, or a JavaScript listener. See [Customization](/handbook/customization#stopping-a-parts-own-handler).
+- **Decide before the first `await`.** `Cancel()`, `AllowPropagation()`, `PreventUnmountOnClose()` and the assignment of a controlled value are read when your handler first yields. A controlled `Input` whose `ValueChanged` handler awaits before it stores the value puts the old text back. Store the value first, then await.
+- **A text edit can't be canceled on an uncontrolled field.** The browser has already changed the text, so `Cancel()` on a typed change doesn't restore it. To limit what can be typed, control the value.
+- **Events in a popup don't reach the component that declares it.** React sends events through its component tree; in the browser's DOM a portaled popup is at the end of the `<body>`. A `@onclick` or `@onkeydown` on an element around a `DialogRoot` doesn't see what happens in the dialog. Put the handler on the popup.
+
+## Popups and animations
+
+- **An element stays where the portal was declared.** It has `display: contents`, so it takes no space, but it counts for selectors such as `:last-child` and `* + *`.
+- **JavaScript animation libraries aren't integrated.** CSS transitions and animations are detected. For anything else, keep the popup mounted yourself and tell the Root when you are done: see [Manual unmounting](/handbook/animation#manual-unmounting).
+- **`ThumbAlignment.Edge` on Slider behaves as `EdgeClientOnly`.** Base UI places the thumbs with an inline script in the server's HTML; the port has no inline scripts, so the thumbs appear once the component is interactive.
+
+## Content that reads static data
+
+A part doesn't render again when only a static value its content reads has changed, such as a `Resources.Title` after a culture change. [Content that reads static data](/handbook/csharp#content-that-reads-static-data) explains the rule and the switch that turns it off.
+
+## Shadow DOM and iframes
+
+These are limits of how Blazor listens for events, not of the components:
+
+- **In an open shadow root**, clicks, keys, pointer events and `input` reach your C# handlers. Events the browser doesn't let out of a shadow root don't: `change`, `submit`, `reset`, `scroll`, `toggle`, and an image's `load` and `error`. Use `@bind:event="oninput"`, and keep forms and avatars outside the shadow root. [dotnet/aspnetcore#60885](https://github.com/dotnet/aspnetcore/issues/60885) tracks this.
+- **In a closed shadow root** no C# handler runs at all.
+- **A popup whose portal `Container` is in an iframe's document** is placed and styled there, but its C# handlers don't run.
+
+## Several render modes on one page
+
+- **Server and WebAssembly components generate the same ids** when both are on one page, which breaks labels and popups. Wrap the components of one mode in a `PartIdScope`: see [Several render modes in one app](/overview/quick-start#several-render-modes-in-one-app).
+- **Nothing is shared between the two.** Each has its own services, so a toast added through `ToastManager` in a WebAssembly component doesn't show in a `ToastProvider` that runs on the server.
+
+## Cultures and text
+
+- **Numbers are formatted by .NET**, not by the browser's `Intl`. The output is equivalent, but not always the same character for character: a space or a currency symbol can differ.
+- **The default culture depends on the part.** Slider, Meter and Progress use `CultureInfo.CurrentCulture`, which on Blazor Server is the server's unless you set it for the request. Number Field and the filters of Combobox and Autocomplete use the browser's language once interactive. Set `Culture` when the two must agree.
+- **WebAssembly loads part of the culture data.** The runtime picks a set by the browser's language, and other languages fall back to general rules, so a Turkish or Japanese list can be matched differently than on the server. Set `<BlazorWebAssemblyLoadAllGlobalizationData>true</BlazorWebAssemblyLoadAllGlobalizationData>` in the client project to load all of it.
+- **.NET's WebAssembly data has no search rules at all**, whichever set is loaded. The default filters then compare as for sorting: typing `cesko` finds `Česko` on the server but not in WebAssembly. Pass your own `Filter` if your items need this.
+- **With invariant globalization the default filters ignore case only.** Accents and punctuation must match exactly. The official Alpine and chiseled .NET images use this mode unless you install ICU. Turn it off, or pass your own `Filter`.
+
+## Browsers
+
+- The library is written for the browsers Base UI v1.9.0 supports: Chrome and Edge 111, Firefox 113, Safari 16.4, and later versions. See [Support policy](/overview/support-policy#browsers) for what is tested.
+- In iOS 26 and later, Safari needs [a global style](/overview/quick-start#ios-26-safari) for backdrops to cover the page.
+- Dragging a `NumberFieldScrubArea` doesn't lock the pointer in Safari or on touch screens, so a long drag can reach the edge of the screen.
+- The system back gesture closes a drawer only in Chromium on Android.
+- The browser's find-in-page opens a closed panel (`HiddenUntilFound`) only in browsers that support `hidden="until-found"`.
+
+## Hosting and deployment
+
+- **Sub-paths** need a correct `<base href>`: see [An app at a sub-path](/overview/quick-start#an-app-at-a-sub-path).
+- **After an upgrade, the browser must not keep the old JavaScript.** `MapStaticAssets()` with `<ImportMap />` in `App.razor`, as the .NET 11 Blazor Web App template has them, gives each module an address that changes with its content. If you serve the files another way, from a CDN or with `UseStaticFiles()`, make sure files under `_content/Iodine.Headless.Blazor/` are revalidated after a deployment.
+- **Several Blazor Server instances need sticky sessions**, because a circuit lives in one process. This is [Blazor's requirement](https://learn.microsoft.com/aspnet/core/blazor/host-and-deploy/server/), not the library's.
+- **Trimming and ahead-of-time compilation** are supported: the assembly is marked trimmable and AOT-compatible, and its build treats the analyzers' warnings as errors.
+- **A Content Security Policy** needs a nonce for two inline `<style>` elements, or to have them turned off: see [CSP Provider](/utilities/csp-provider).
+
+## Not ported
+
+Every component of Base UI v1.9.0 is ported. These smaller pieces are not:
+
+| Base UI | Here |
+|---|---|
+| `useMediaQuery` (exported as unstable) | Not available. Use CSS media queries, or `matchMedia` through JavaScript interop. |
+| `useDirection` | Not available. Cascade your own value beside `DirectionProvider`. |
+| `useFilteredItems` | The list's `ItemContent` receives the filtered items. |
+| `inputRef` on Checkbox, Radio, Switch, Select, Combobox, Number Field and Slider | The hidden input isn't exposed. Use the part's `Element`, and `@bind-…` for the value. |
+| `Intl.NumberFormat` options | Number Field's `Format` takes the subset in `NumberFormatOptions`; Slider, Meter and Progress take a .NET format string. |
+
+## What your app provides
+
+The components ship no styles. Your CSS has to show focus, highlighted and selected items, disabled and invalid states, and keep enough contrast. Some accessible names only you can supply. [Accessibility](/overview/accessibility) lists both.

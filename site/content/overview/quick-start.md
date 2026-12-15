@@ -18,15 +18,17 @@ All components are in this one package. The JavaScript the components use ships 
 
 ### Register the services
 
-Register the library's services in `Program.cs`: in the server project for Blazor Server, and in the client project for Blazor WebAssembly.
+Call `AddIodineHeadlessBlazor()` in `Program.cs`, **in every project whose process renders the components**:
 
 ```csharp title="Program.cs"
 builder.Services.AddIodineHeadlessBlazor();
 ```
 
+An app with one project has one `Program.cs`. A Blazor Web App with WebAssembly or Auto interactivity has two, and needs the call in both: the server project prerenders the components before the browser takes over, and prerendering is on by default. Without it there, every prerendered page that uses a component answers with a [500 error](/overview/troubleshooting#there-is-no-registered-service-of-type).
+
 ### Import the namespace
 
-Every component is in one namespace. Add it to `_Imports.razor`:
+Every component is in one namespace. Add it to the `_Imports.razor` of each project whose `.razor` files use the components:
 
 ```razor title="_Imports.razor"
 @using Iodine.Headless.Blazor
@@ -34,7 +36,109 @@ Every component is in one namespace. Add it to `_Imports.razor`:
 
 ### Use an interactive render mode
 
-The components respond to input only when the page or component runs in an interactive render mode: Server, WebAssembly or Auto. Under static server rendering they render their markup and nothing else.
+The components respond to input only when the page or component runs in an interactive render mode: Server, WebAssembly or Auto. Under [static server rendering](#static-server-rendering) they render their markup and nothing else.
+
+### Set up your hosting model
+
+Where each step goes depends on how the app is hosted:
+
+| App | Package reference | `AddIodineHeadlessBlazor()` | `@using` in `_Imports.razor` |
+|---|---|---|---|
+| [Blazor Web App, Server](#blazor-server) | the app | the app | the app |
+| [Standalone WebAssembly](#standalone-blazor-webassembly) | the app | the app | the app |
+| [Blazor Web App, WebAssembly](#blazor-web-app-with-webassembly-interactivity) | the client project | both projects | the client project |
+| [Blazor Web App, Auto](#blazor-web-app-with-auto-interactivity) | the client project | both projects | the client project |
+
+The server project references the client project, so it receives the package through it. Add the `@using` to the server project too if its own pages or layouts use the components.
+
+#### Blazor Server
+
+A Blazor Web App whose components run on the server has one project. Register the library beside the render mode:
+
+```csharp title="Program.cs"
+builder.Services.AddIodineHeadlessBlazor();
+
+builder.Services.AddRazorComponents()
+    .AddInteractiveServerComponents();
+```
+
+Every event handled in C# crosses the network. [Known limitations](/overview/known-limitations#blazor-server-and-latency) says what that changes and which circuit option helps.
+
+#### Standalone Blazor WebAssembly
+
+The app runs in the browser and nothing is prerendered, so its one `Program.cs` is the only place:
+
+```csharp title="Program.cs"
+var builder = WebAssemblyHostBuilder.CreateDefault(args);
+
+builder.Services.AddIodineHeadlessBlazor();
+
+await builder.Build().RunAsync();
+```
+
+#### Blazor Web App with WebAssembly interactivity
+
+The components run in the browser from the client project, and the server project prerenders them. Register the library in both:
+
+```csharp title="MyApp.Client/Program.cs"
+var builder = WebAssemblyHostBuilder.CreateDefault(args);
+
+builder.Services.AddIodineHeadlessBlazor();
+
+await builder.Build().RunAsync();
+```
+
+```csharp title="MyApp/Program.cs"
+builder.Services.AddIodineHeadlessBlazor();
+
+builder.Services.AddRazorComponents()
+    .AddInteractiveWebAssemblyComponents();
+```
+
+The server project needs the call only because it prerenders. If you turn prerendering off everywhere the components are used, the client's registration is enough. Keep the call anyway: it costs nothing, and the first prerendered or static page that uses a component fails without it.
+
+```razor title="Without prerendering"
+<Routes @rendermode="@(new InteractiveWebAssemblyRenderMode(prerender: false))" />
+```
+
+#### Blazor Web App with Auto interactivity
+
+Auto runs a component on the server until the WebAssembly runtime is downloaded, and in the browser on later visits. The server project both prerenders the components and runs them, so it always needs the registration, as does the client project:
+
+```csharp title="MyApp/Program.cs"
+builder.Services.AddIodineHeadlessBlazor();
+
+builder.Services.AddRazorComponents()
+    .AddInteractiveServerComponents()
+    .AddInteractiveWebAssemblyComponents();
+```
+
+The client's `Program.cs` is the one shown for WebAssembly interactivity. Put every component that uses Auto in the client project, as Blazor requires. Such a component behaves as on Blazor Server during a first visit, network latency included.
+
+#### Several render modes in one app
+
+The registration is the same as for Auto: both projects. Two rules follow from how Blazor isolates components with different render modes:
+
+- Keep the parts of one component together. A root, its triggers and its popup must be in the same interactive component, because a cascading value or a handle does not cross into a component with another render mode.
+- If one page shows both Server and WebAssembly components, wrap every component of one of the two modes in a `PartIdScope`. Each runtime numbers the ids it generates from one, so without the scope two elements can get the same id:
+
+```razor title="A WebAssembly component on a page that also has Server components"
+<PartIdScope Prefix="wasm">
+    <CollapsibleRoot>…</CollapsibleRoot>
+</PartIdScope>
+```
+
+#### Static server rendering
+
+A page without a render mode needs the registration in the server project. The components render their HTML, attributes and styles there, but no component opens, closes, toggles, moves focus or answers the keyboard. The parts that are native elements keep working as the browser's: a `Button`, an `Input` or `FieldControl`, and a `Form` that posts to the server.
+
+#### An app at a sub-path
+
+An app served from `/app/` instead of the root needs no setting in the library. Its modules are loaded relative to the page's `<base href>`, which a Blazor app at a sub-path must set anyway: `<BasePath />` or `<base href="/app/" />`, together with `UsePathBase` or the reverse proxy's equivalent.
+
+### Content Security Policy
+
+The library's JavaScript loads as files from your own origin, so `script-src 'self'` allows it. Two components render an inline `<style>` element, which needs a nonce or can be turned off, and several parts write `style` attributes. [CSP Provider](/utilities/csp-provider) covers both. Blazor has requirements of its own, such as `'wasm-unsafe-eval'` for WebAssembly: see [Microsoft's guide](https://learn.microsoft.com/aspnet/core/blazor/security/content-security-policy).
 
 ### Portals
 
@@ -75,6 +179,10 @@ This demo assembles a [Popover](/components/popover) from its parts and styles i
 ## Working with coding agents
 
 Two files describe this documentation for AI assistants: [llms.txt](/llms.txt) lists every page, and [llms-full.txt](/llms-full.txt) contains all of them. The NuGet package also includes a README and the [Base UI translation guide](/overview/coming-from-base-ui), which agents that read installed packages pick up.
+
+## Before you ship
+
+[Known limitations](/overview/known-limitations) lists what differs from Base UI and what Blazor's hosting models impose, each with its workaround. [Troubleshooting](/overview/troubleshooting) explains the library's error messages, and [Support policy](/overview/support-policy) says what stays stable through 1.x.
 
 ## Next steps
 

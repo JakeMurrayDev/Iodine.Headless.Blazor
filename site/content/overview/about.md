@@ -28,11 +28,11 @@ Iodine Headless Blazor is an unofficial port. It is not affiliated with or endor
 
 ## .NET versions
 
-The package targets .NET 11 and needs the .NET 11 SDK, `11.0.100` or later.
+The package targets .NET 11 and needs the .NET 11 SDK, `11.0.100` or later. [Support policy](/overview/support-policy) covers later .NET versions and the supported browsers.
 
 ## Render modes
 
-The components work under the Server, WebAssembly and Auto interactive render modes. Under static server rendering they render their markup but don't respond to input.
+The components work under the Server, WebAssembly and Auto interactive render modes. Under static server rendering they render their markup but don't respond to input. [Quick start](/overview/quick-start#set-up-your-hosting-model) shows the setup for each, and [Known limitations](/overview/known-limitations) says how they differ.
 
 ## JavaScript
 

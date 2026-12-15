@@ -1,0 +1,163 @@
+---
+title: Troubleshooting
+subtitle: Error messages and common problems, with their causes.
+description: The error messages of Iodine Headless Blazor and the most common setup problems, with their causes and fixes - missing services, missing contexts, type parameters, handles, JavaScript that does not load, and development warnings.
+---
+
+The library's own messages start with `Iodine:`. Some mistakes throw in every build; others are only reported when [development warnings](#turn-on-development-warnings) are on, so turn those on first.
+
+## Setup
+
+### There is no registered service of type
+
+```text
+System.InvalidOperationException: Cannot provide a value for property 'IdGenerator' on type 'Iodine.Headless.Blazor.CollapsibleRoot'. There is no registered service of type 'Iodine.Headless.Blazor.Rendering.PartIdGenerator'.
+```
+
+The process that rendered the component didn't register the library. The component's name varies with the page, and the message can name another of the library's services.
+
+- **The page answers 500.** The server project is missing the registration. A Blazor Web App with WebAssembly or Auto interactivity has two `Program.cs` files, and the server's needs the call as well as the client's, because the server prerenders the components.
+- **The page appears, then shows Blazor's error bar.** The process that made the component interactive is missing it: the client project for WebAssembly, the server project for Blazor Server.
+
+Add the call to the `Program.cs` of every project that renders the components:
+
+```csharp title="Program.cs"
+builder.Services.AddIodineHeadlessBlazor();
+```
+
+[Set up your hosting model](/overview/quick-start#set-up-your-hosting-model) shows each configuration.
+
+### Found markup element with unexpected name
+
+```text
+warning RZ10012: Found markup element with unexpected name 'PopoverRoot'. If this is intended to be a component, add a @using directive for its namespace.
+```
+
+`_Imports.razor` has no `@using Iodine.Headless.Blazor`. In an app with two projects, each has its own `_Imports.razor`. This is only a warning: the app builds, and the page contains a `<PopoverRoot>` element that does nothing.
+
+### The components appear but nothing responds
+
+- The page or component has no interactive render mode. Check `RendererInfo.IsInteractive`, and see [Static server rendering](/overview/known-limitations#static-server-rendering).
+- The component is in a layout. A layout is rendered statically unless the whole app is interactive, with the render mode on `<Routes>` in `App.razor`.
+- The JavaScript didn't load. Look in the browser's network panel for files under `_content/Iodine.Headless.Blazor/`:
+  - **404 at a sub-path:** the `<base href>` doesn't match the address the app is served from.
+  - **404 everywhere:** the app doesn't serve static web assets. Call `app.MapStaticAssets()`. Outside the Development environment, run the output of `dotnet publish`: an app started from `bin/` doesn't find the assets of its packages.
+  - **Blocked:** the Content Security Policy doesn't allow scripts from your own origin.
+
+### A popup is behind the page, or unstyled
+
+A popup is rendered at the end of the `<body>`. Give your app's root element [its own stacking context](/overview/quick-start#portals). A CSS isolation file (`.razor.css`) doesn't reach a part, because the part renders the element, not your component: use a global stylesheet, or `::deep` below an element of your own. `::deep` doesn't reach a portaled popup, which is outside that element.
+
+## Compiler messages
+
+### The type of component cannot be inferred
+
+```text
+error RZ10001: The type of component 'PopoverTrigger' cannot be inferred based on the values provided. Consider specifying the type arguments directly using the following attributes: 'TPayload'.
+```
+
+The part is generic and nothing in your markup says which type to use. For popups without data, write `TPayload="NoPayload"`. For lists and groups, set `Value`, `DefaultValue` or `@bind-Value`, or write `TValue="string"`. See [Generic type parameters](/handbook/csharp#generic-type-parameters).
+
+## Runtime messages
+
+### The context is missing
+
+```text
+Iodine: The `TabsList` context is missing. `TabsTab` and `TabsIndicator` must be placed within `<TabsList>`.
+Iodine: `<DialogPortal>` is missing.
+Iodine: `<PopoverTrigger>` must be either used within a `<PopoverRoot>` component or provided with a handle.
+```
+
+The part is outside the part it belongs to. The message names the one to add. Check the page's **Anatomy** section for the order. If your markup looks right, there are two other causes:
+
+- **A render mode in between.** A cascading value doesn't cross into a component that has its own `@rendermode`, so a root and its parts must be in the same interactive component.
+- **A part with another type.** `<TabsTab Value="1">` in a `TabsRoot` of `int?` is a tab of `int`. The next message covers that case.
+
+### A part must have the type of its root
+
+```text
+Iodine: A `TabsTab` must have the `TValue` of its `TabsRoot`. Set `TValue` on the tab, or give `Value` the root's type, for example `Value="(int?)1"` in a `TabsRoot` of `int?`.
+```
+
+The types must be equal, not only convertible. Accordion, Radio Group, Select, Combobox, Autocomplete and Navigation Menu have the same rule.
+
+### Single and multiple values
+
+```text
+Iodine: `SelectRoot` received `Value` while `Multiple` is true. In multiple mode, use `Values`, `ValuesChanged` (or `@bind-Values`), `DefaultValues` and `OnValuesChange`.
+Iodine: `SelectValue` received `ValueContent` while the root's `Multiple` is true. Use `ValuesContent` in multiple mode.
+```
+
+One value and a list of values have separate parameters. Use the plural ones together with `Multiple="true"`, and the singular ones without it.
+
+### Render and RenderFunction
+
+```text
+Iodine: `Render` and `RenderFunction` are mutually exclusive. Supply the substitute element in `Render` or the substitute callback in `RenderFunction`, not both.
+Iodine: the `Render` fragment must have exactly one root that is an element or a component, because that root is re-emitted with the part's merged attributes in place of the default element.
+```
+
+`Render` takes one element or component, with no text beside it. Use `RenderFunction` when you need more than that. See [Composition](/handbook/composition).
+
+### An event directive is not supported
+
+```text
+Iodine: `@onclick:preventDefault` is not supported on the part. Blazor applies event directives after the library's JavaScript listeners have run, so they cannot take part in its dispatch. Call `e.PreventPartHandler()` from a C# handler to stop the part's handler, or call `preventDefault()` from a JavaScript listener on the element to cancel the browser default.
+```
+
+Remove the `:preventDefault` or `:stopPropagation` directive from the part. The message names both replacements.
+
+### A handle and its trigger
+
+```text
+Iodine: `PopoverHandle.OpenAsync()` was called with the trigger id "help", but no matching trigger is registered with this handle.
+Iodine: the `Handle` of `MenuTrigger` belongs to another popup family.
+```
+
+An anchored popup needs a trigger to be placed against. Pass the `id` of a trigger that is on the page and has the same handle in its `Handle` parameter. Each popup family has its own handle type.
+
+### OpenAsync does nothing
+
+A handle opens the root it is given to. While no root with that `Handle` is on the page, `OpenAsync()` and `CloseAsync()` are ignored. Place the root where it stays rendered, for example in the layout's interactive part, rather than inside the content that calls the handle.
+
+## Development warnings
+
+### Turn on development warnings
+
+Some mistakes don't stop the app: a label on the wrong element, a duplicate id, a parameter that has no effect. The library reports them only when a runtime switch is on, so that a production app doesn't pay for the checks. Add it to each project that renders the components:
+
+```xml title="MyApp.csproj"
+<ItemGroup Condition="'$(Configuration)' == 'Debug'">
+  <RuntimeHostConfigurationOption Include="Iodine.Headless.Blazor.DevelopmentWarnings" Value="true" />
+</ItemGroup>
+```
+
+The messages go to the app's logger at the `Error` level: the server's log for Blazor Server and prerendering, the browser's console for WebAssembly. A few come from JavaScript and are always in the browser's console.
+
+### Parts from two runtimes on one page
+
+```text
+Iodine: this page has parts from a Server and a WebAssembly runtime that both draw their ids as `base-ui-<n>`, so their ids and their popup sessions collide. Wrap every island of one runtime in `<PartIdScope Prefix="...">`.
+```
+
+See [Several render modes in one app](/overview/quick-start#several-render-modes-in-one-app).
+
+### The default filter cannot use the search collation
+
+```text
+Iodine: The default filter cannot use the search collation of the culture 'fr-FR', because the runtime has no ICU collation data for it (invariant globalization).
+```
+
+The app, or its container image, runs with invariant globalization. Filtering then ignores case only. Set `<InvariantGlobalization>false</InvariantGlobalization>` and install ICU in the image, or pass your own `Filter`.
+
+### The Render element is not what the part expects
+
+```text
+Iodine: A component that acts as a button expected a native `<button>` because the `NativeButton` parameter is `true`. Rendering a non-`<button>` removes native button semantics, which can impact forms and accessibility. Use a real `<button>` in the `Render` parameter, or set `NativeButton` to `false`.
+```
+
+When you replace a button part's element with a link or a `<div>`, set `NativeButton="false"`, and the part adds the role and the keyboard handling that the element lacks. `FieldLabel` has the same rule with `NativeLabel`.
+
+## Still stuck
+
+Search the [issue tracker](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues), or open an issue with the component, the render mode, the browser and the smallest markup that shows the problem.

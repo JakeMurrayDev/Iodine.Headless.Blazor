@@ -164,4 +164,4 @@ Call `PreventUnmountOnClose()` before the handler's first `await`; it applies to
 
 ## Blazor Server
 
-The attributes appear and the animations run in the browser on both render modes. On Blazor Server, removing a closed popup from the DOM, and `OnOpenChangeComplete(false)`, wait for the round trip to the server after the exit animation ends; the popup is hidden as soon as the animation ends, so nothing is visible in the meantime.
+The attributes appear and the animations run in the browser on both render modes. On Blazor Server, removing a closed popup from the DOM, and `OnOpenChangeComplete(false)`, wait for the round trip to the server after the exit animation ends; the popup is hidden as soon as the animation ends, so nothing is visible in the meantime. [Known limitations](/overview/known-limitations#blazor-server-and-latency) lists the other effects of latency.
