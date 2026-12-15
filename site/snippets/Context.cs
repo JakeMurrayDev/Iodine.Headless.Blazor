@@ -163,8 +163,8 @@ namespace Snippets.OverviewQuickStart
 
 namespace Snippets.HandbookCsharp
 {
-    public static class Resources
+    public static class Inbox
     {
-        public static string Overview => "";
+        public static string Title { get; set; } = "";
     }
 }
