@@ -167,7 +167,9 @@ public sealed partial class MenuRadioItem<TValue> : PartBase<MenuRadioItemState>
     /// <inheritdoc />
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
-        radio.Apply(Value, behavior!.Disabled || radio.GroupDisabled, behavior.Highlighted);
+        // The group tells its items of a new disabled state directly, with no parameter set.
+        behavior!.FollowDisabled(Disabled || radio.GroupDisabled);
+        radio.Apply(Value, behavior.Disabled, behavior.Highlighted);
         // MNU-STA-15 (M5 track 12): an item the menu's filter hides renders nothing.
         Enabled = !behavior.FilteredOut;
         base.BuildRenderTree(builder);

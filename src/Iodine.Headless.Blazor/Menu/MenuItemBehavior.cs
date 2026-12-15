@@ -240,6 +240,17 @@ internal sealed class MenuItemBehavior : IDisposable
         Register();
     }
 
+    /// <summary>Follows a disabled state that reached the item without a parameter set, such as its group's.</summary>
+    /// <param name="disabled">The item's own disabled state, or its group's.</param>
+    public void FollowDisabled(bool disabled)
+    {
+        if (parameters.Disabled != disabled)
+        {
+            parameters = parameters with { Disabled = disabled };
+            Register();
+        }
+    }
+
     /// <summary>Adds the item's attributes.</summary>
     /// <param name="attributes">The part's attributes.</param>
     /// <param name="id">The item's id.</param>

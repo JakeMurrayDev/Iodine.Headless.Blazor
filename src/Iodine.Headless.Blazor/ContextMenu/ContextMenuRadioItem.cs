@@ -166,7 +166,9 @@ public sealed partial class ContextMenuRadioItem<TValue> : PartBase<ContextMenuR
     /// <inheritdoc />
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
-        radio.Apply(Value, behavior!.Disabled || radio.GroupDisabled, behavior.Highlighted);
+        // The group tells its items of a new disabled state directly, with no parameter set.
+        behavior!.FollowDisabled(Disabled || radio.GroupDisabled);
+        radio.Apply(Value, behavior.Disabled, behavior.Highlighted);
         base.BuildRenderTree(builder);
     }
 
