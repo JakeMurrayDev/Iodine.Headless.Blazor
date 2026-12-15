@@ -355,15 +355,34 @@ test('clears the root scrubbing state when the scrub area unmounts mid-scrub', a
 
 // NumberFieldScrubArea.test.tsx:391's React.Activity block, ported (Deliverable 5): re-keying the scrub area tears its
 // handle down and attaches a new one mid-scrub, without a release.
-test('port: does not resume scrubbing when a re-mounted scrub area sees a bare move (NUM-PTR-12, NUM-EDGE-15)', async ({ page, mode }) => {
+test('port: does not resume scrubbing when a re-mounted scrub area sees a bare move (NUM-PTR-12, NUM-EDGE-15)', async ({ page, mode, browserName }) => {
   const { fixture, area, input } = await gotoScrub(page, mode, 'toggle');
+  if (browserName === 'firefox') {
+    await page.mouse.move(5, 5);
+  }
 
   await dispatchDown(area);
   await dispatchMove(area, 10);
   await expect(input).toHaveValue('10');
 
+  if (browserName === 'firefox') {
+    await page.evaluate(() => {
+      (window as unknown as { cursorReturned: Promise<void> }).cursorReturned = new Promise((resolve) => {
+        window.addEventListener('pointermove', (event) => {
+          if (event.isTrusted && document.pointerLockElement === null) {
+            resolve();
+          }
+        });
+      });
+    });
+  }
   await fixture.getByTestId('rekey').dispatchEvent('click');
   await expect(fixture.getByTestId('root')).not.toHaveAttribute('data-scrubbing');
+  // When a pointer lock ends, Firefox returns the cursor with a real move some 10 ms later. A person's next press comes after
+  // it; this title's could come before, and the move of hundreds of pixels would be the new scrub's.
+  if (browserName === 'firefox') {
+    await page.evaluate(() => (window as unknown as { cursorReturned: Promise<void> }).cursorReturned);
+  }
   // No pointer is down anymore, so a bare mouse move must not change the value.
   await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, movementX: 10 })));
   await dispatchDown(fixture.getByTestId('scrub-area'));
