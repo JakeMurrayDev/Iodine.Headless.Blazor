@@ -340,7 +340,8 @@ jobs:
 
   # The package as a consumer installs it (ADR 10 and ADR 11 Amendments 2026-12-15): clean applications outside the solution
   # restore the .nupkg, never the project, and run each hosting model the README documents. On main they take the pack job's
-  # artifact, so what is tested is what release.yml publishes; a pull request packs its own and runs the quick set.
+  # artifact, so what is tested is what release.yml publishes; a pull request packs its own, asserts it as `pack` does, and runs
+  # the quick set.
   consumers:
     needs: [changes, pack]
     if: ${{ !failure() && !cancelled() && (github.event_name == 'push' || needs.changes.outputs.consumers == 'true') }}
@@ -361,9 +362,14 @@ jobs:
       - name: Run the consumer applications against the package of this run
         if: github.event_name == 'push'
         run: node tests/consumers/run.mjs --package artifacts/packages
-      - name: Pack, and run the quick set of consumer applications
+      - name: Pack this tree, and assert the package content
         if: github.event_name != 'push'
-        run: node tests/consumers/run.mjs --quick
+        run: |
+          dotnet pack src/Iodine.Headless.Blazor -c Release -o artifacts/packages -p:IncludeSymbols=true -p:SymbolPackageFormat=snupkg
+          node .github/scripts/assert-package.mjs artifacts/packages/*.nupkg --inputs src/Iodine.Headless.Blazor/obj/Release/net11.0/iodine-js.inputs.json
+      - name: Run the quick set of consumer applications
+        if: github.event_name != 'push'
+        run: node tests/consumers/run.mjs --quick --package artifacts/packages
       - uses: actions/upload-artifact@v6
         if: failure()
         with:

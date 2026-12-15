@@ -57,9 +57,11 @@ const inertPrefixes = [
 // blocks the job compiles with the site's (ADR 18 Amendments 2026-12-16).
 const sitePrefixes = ['site/', 'src/Iodine.Headless.Blazor/', 'docs/guides/'];
 // What the package is made from, with the tests that consume it (tests/consumers/CONTEXT.md).
-const consumerPrefixes = ['src/', 'tests/consumers/'];
+const consumerPrefixes = ['src/', 'tests/consumers/', '.github/actions/setup/'];
 // The files that pin the toolchain and the packages, for both.
-const toolchainFiles = ['Directory.Build.props', 'Directory.Packages.props', 'global.json', 'package.json', 'package-lock.json'];
+const toolchainFiles = ['Directory.Build.props', 'Directory.Packages.props', 'global.json', 'package.json', 'package-lock.json', '.node-version'];
+// The files outside src/ that go into the package, the script that asserts its content, and the workflow that runs the job.
+const consumerFiles = ['LICENSE', 'THIRD-PARTY-NOTICES.md', 'docs/guides/base-ui-to-iodine.md', '.github/scripts/assert-package.mjs', '.github/workflows/ci.yml', ...toolchainFiles];
 const siteFiles = ['README.md', ...toolchainFiles];
 
 // Families whose parts are shells over another family's behaviours (ADR 08 Amendments 2026-10-27): any change under the
@@ -412,7 +414,7 @@ export function classify({ changed, labels, event, families, specFiles, graph = 
 
   for (const path of changed) {
     if (sitePrefixes.some((prefix) => path.startsWith(prefix)) || siteFiles.includes(path)) site = true;
-    if (consumerPrefixes.some((prefix) => path.startsWith(prefix)) || toolchainFiles.includes(path)) consumers = true;
+    if (consumerPrefixes.some((prefix) => path.startsWith(prefix)) || consumerFiles.includes(path)) consumers = true;
     if (path.startsWith('docs/')) {
       docs = true;
       continue;

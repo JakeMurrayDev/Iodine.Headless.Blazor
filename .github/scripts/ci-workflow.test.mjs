@@ -100,7 +100,7 @@ describe('the jobs of ci.yml', () => {
     ['site', ['site/snippets/check.mjs Release', '--export', 'npm run test:site']],
     ['red-check', ['red-check.mjs --base-sha']],
     ['pack', ['dotnet pack', 'assert-package.mjs artifacts/packages/*.nupkg --inputs']],
-    ['consumers', ['tests/consumers/run.mjs --package artifacts/packages', 'tests/consumers/run.mjs --quick']],
+    ['consumers', ['tests/consumers/run.mjs --package artifacts/packages', 'assert-package.mjs artifacts/packages/*.nupkg --inputs', 'tests/consumers/run.mjs --quick --package artifacts/packages']],
   ])('%s still runs its checks', (job, commands) => {
     for (const command of commands) expect(text(job)).toContain(command);
   });

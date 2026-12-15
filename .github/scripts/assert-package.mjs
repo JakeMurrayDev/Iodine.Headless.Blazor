@@ -5,7 +5,7 @@
 // The package holds the files listed below and nothing else (ADR 10 Amendments 2026-12-15): a file nobody listed fails,
 // whatever put it there. The JavaScript modules are the project file's `IodineJsEntry` items, and the shared chunks are the
 // files those modules import, each of which must be packed. The script also checks the JavaScript (minified, as a Release
-// build writes it), the nuspec, the assembly's metadata, the package's size and, when the `.snupkg` lies beside the
+// build writes it), the nuspec, the licence, notices, README and guide against the repository's, the assembly's metadata, the package's size and, when the `.snupkg` lies beside the
 // package, the symbols and their Source Link map. What it compares with (the project file, the pinned versions) is read at
 // the commit the nuspec names, unless that is the checked-out commit, whose working tree is read: release.yml runs main's
 // scripts on the package of an earlier tag.
@@ -189,6 +189,26 @@ export function checkNuspec(nuspec, dependencyVersion) {
   return problems;
 }
 
+/** The text files the package carries as the repository has them, by their packed name. */
+const texts = new Map([
+  ['LICENSE', 'LICENSE'],
+  ['THIRD-PARTY-NOTICES.md', 'THIRD-PARTY-NOTICES.md'],
+  ['README.md', `src/${packageId}/README.md`],
+  ['docs/base-ui-to-iodine.md', 'docs/guides/base-ui-to-iodine.md'],
+]);
+
+/**
+ * @param {(entry: string) => string} read the text of a packed entry @param {(path: string) => string} source the repository's file
+ * @returns {string[]} one message per problem: a text that is not the repository's, an XML documentation file without the parts
+ */
+export function checkTexts(read, source) {
+  const lines = (/** @type {string} */ text) => text.replace(/^\uFEFF/, '').replaceAll('\r\n', '\n');
+  const problems = [...texts].filter(([entry, path]) => lines(read(entry)) !== lines(source(path))).map(([entry, path]) => `${entry} is not the repository's ${path}`);
+  const documentation = `lib/${targetFramework}/${packageId}.xml`;
+  if (!read(documentation).includes(`<member name="T:${packageId}.`)) problems.push(`${documentation} documents no type`);
+  return problems;
+}
+
 /** @param {string} nuspec @returns {string | null} the commit of the repository the package was built from */
 function packageCommit(nuspec) {
   const repository = /<repository\b[^>]*>/.exec(nuspec)?.[0] ?? '';
@@ -325,6 +345,7 @@ function main() {
     ...checkSize(statSync(path).size),
     ...checkNuspec(nuspec, /<AspNetCoreVersion>([^<]*)</.exec(source('Directory.Packages.props'))?.[1] ?? ''),
   ];
+  if (problems.length === 0) problems.push(...checkTexts(read, source));
   const assembly = `lib/${targetFramework}/${packageId}.dll`;
   if (entries.includes(assembly)) {
     const baseUi = /<_Parameter1>BaseUIVersion<\/_Parameter1>\s*<_Parameter2>([^<]*)</.exec(project)?.[1] ?? '';

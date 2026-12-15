@@ -13,6 +13,18 @@ test('static server rendering renders the markup and nothing else', { tag: '@qui
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
 });
 
+for (const path of ['server', 'wasm', 'auto']) {
+  test(`the prerendered page holds the parts' roles and states before any script runs (${path})`, { tag: '@quick' }, async ({ request }) => {
+    const html = await (await request.get(appUrl('web', path))).text();
+    const tag = (text: string) => new RegExp(`<(\\w+)([^<>]*)>\\s*${text}`).exec(html)?.[2] ?? '';
+    expect(tag('Recovery keys')).toContain('aria-expanded="false"');
+    expect(tag('Edit profile')).toMatch(/(?=.*type="button")(?=.*aria-haspopup="dialog")(?=.*aria-expanded="false")/);
+    // Every tab has tabindex="-1" until the module has put the tabs in order (CMP-STA-15).
+    expect(tag('Overview')).toMatch(/(?=.*role="tab")(?=.*aria-selected="true")(?=.*tabindex="-1")/);
+    expect(tag('Projects')).toMatch(/(?=.*role="tab")(?=.*aria-selected="false")(?=.*tabindex="-1")/);
+  });
+}
+
 test('one page hosts a Server island and a WebAssembly island', { tag: '@quick' }, async ({ page }) => {
   await page.goto(appUrl('web', 'mixed'));
   const islands = [
@@ -77,7 +89,7 @@ for (const { name, app, path, link, home, renderer } of [
 }
 
 test('without the registration in the server project, prerendering fails and names the missing service', { tag: '@quick' }, async ({ page, problems }) => {
-  problems.allow(/500/);
+  problems.allow(/^500: |^console error: Failed to load resource: the server responded with a status of 500 /);
   // The client project registers the services in this application too; only the server project does not.
   for (const path of ['wasm', 'auto', 'server', 'static']) {
     const response = await page.goto(appUrl('web-unregistered', path));

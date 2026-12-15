@@ -28,7 +28,7 @@ const started = Date.now();
 
 /** @type {{ label: string, seconds: number }[]} */
 const timings = [];
-/** What stops the applications, in the order they started. @type {(() => void)[]} */
+/** What stops the processes this one started, in the order they started. @type {(() => void)[]} */
 const stops = [];
 
 function parseArguments() {
@@ -72,6 +72,7 @@ async function timed(label, action) {
 function run(command, args, options) {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(command, args, { cwd: options.cwd, env: options.env ?? process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+    stops.push(() => child.kill());
     let output = '';
     let standard = '';
     child.stdout.on('data', (data) => {
@@ -201,7 +202,7 @@ function checkPublished(folder, output, version) {
 function startServer(name, args, cwd, env, logs) {
   const log = join(logs, `${name}.log`);
   const file = createWriteStream(log);
-  const child = spawn('dotnet', args, { cwd, env: { ...env, ASPNETCORE_URLS: 'http://127.0.0.1:0', Logging__LogLevel__Microsoft__AspNetCore: 'Warning' }, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+  const child = spawn('dotnet', args, { cwd, env: { ...env, ASPNETCORE_URLS: 'http://127.0.0.1:0', 'Logging__LogLevel__Microsoft.AspNetCore': 'Warning' }, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
   // `dotnet run` starts the application as a child of its own, so the whole process group is stopped.
   stops.push(() => {
     try {
@@ -240,6 +241,29 @@ const templates = [
 ];
 
 /**
+ * What the package's README tells an application developer to do, read from its text, so that a wrong or missing step
+ * fails here instead of being followed from memory.
+ * @param {string} readme @returns {{ registration: string, using: string, example: string }}
+ */
+function readSetup(readme) {
+  const text = readme.replaceAll('\r\n', '\n');
+  const [, install, register, imports] = (/^## Get started\n([\s\S]*?)^## /m.exec(text)?.[1] ?? '').split(/^\d\. /m);
+  const code = (/** @type {string | undefined} */ step, /** @type {string} */ language) => new RegExp(`\`\`\`${language}\\n([\\s\\S]*?)\`\`\``).exec(step ?? '')?.[1].trim();
+  const setup = { registration: code(register, 'csharp'), using: code(imports, 'razor'), example: /^## Example\n+```razor\n([\s\S]*?)^```$/m.exec(text)?.[1] };
+  /** @type {[string, boolean][]} */
+  const steps = [
+    [`step 1 installs ${packageId}`, (code(install, 'bash') ?? '').startsWith(`dotnet add package ${packageId}`)],
+    ['step 2 has the registration', setup.registration !== undefined],
+    ['step 2 names both projects of a Web App with WebAssembly or Auto interactivity', /WebAssembly or Auto interactivity: \*\*both\*\* the server project's and the client project's `Program\.cs`/.test(register ?? '')],
+    ['step 3 has the `@using` line', setup.using !== undefined],
+    ['`## Example` has a razor example', setup.example !== undefined],
+  ];
+  const missing = steps.filter(([, found]) => !found).map(([step]) => step);
+  if (missing.length > 0) throw new Error(`the package's README no longer says what an application must do: ${missing.join('; ')}`);
+  return /** @type {{ registration: string, using: string, example: string }} */ (setup);
+}
+
+/**
  * Creates an application with `dotnet new` and adds the library as the README's "Get started" and "Example" say.
  * @param {(typeof templates)[number]} template @param {string} work @param {string} version @param {NodeJS.ProcessEnv} env
  * @returns {Promise<string>} the directory of the project to run
@@ -253,23 +277,21 @@ async function createFromTemplate(template, work, version, env) {
   const ui = template.client ? join(root, `${project}${template.client}`) : root;
   // Step 1. The client project carries the reference: its pages use the parts, and the server project references it.
   await run('dotnet', ['add', 'package', packageId, '--version', version], { cwd: ui, env });
+  const setup = readSetup(readFileSync(join(work, 'packages', packageId.toLowerCase(), version.toLowerCase(), 'README.md'), 'utf8'));
   // Step 2, in the server project and in the client project.
   for (const directory of new Set([host, ui])) {
     const program = join(directory, 'Program.cs');
     const source = readFileSync(program, 'utf8');
     const create = /^var builder = .*;$/m.exec(source)?.[0];
     if (!create) throw new Error(`${program}: the template no longer declares \`builder\``);
-    writeFileSync(program, source.replace(create, `${create}\n\nbuilder.Services.AddIodineHeadlessBlazor();`));
+    writeFileSync(program, source.replace(create, `${create}\n\n${setup.registration}`));
   }
   // Step 3.
   const imports = template.client ? join(ui, '_Imports.razor') : [join(ui, 'Components/_Imports.razor'), join(ui, '_Imports.razor')].find(existsSync);
-  appendFileSync(/** @type {string} */ (imports), `\n@using ${packageId}\n`);
+  appendFileSync(/** @type {string} */ (imports), `\n${setup.using}\n`);
   // The README's example, as a page that also says when it is interactive.
-  const readme = readFileSync(join(work, 'packages', packageId.toLowerCase(), version.toLowerCase(), 'README.md'), 'utf8');
-  const example = /^## Example\n+```razor\n([\s\S]*?)^```$/m.exec(readme.replaceAll('\r\n', '\n'))?.[1];
-  if (!example) throw new Error("the package's README has no razor example under `## Example`");
   mkdirSync(join(ui, template.pages), { recursive: true });
-  writeFileSync(join(ui, template.pages, 'Example.razor'), `@page "/example"\n${template.renderMode ? `@rendermode ${template.renderMode}\n` : ''}\n<output>@(RendererInfo.IsInteractive ? "interactive" : "prerendered")</output>\n\n${example}`);
+  writeFileSync(join(ui, template.pages, 'Example.razor'), `@page "/example"\n${template.renderMode ? `@rendermode ${template.renderMode}\n` : ''}\n<output>@(RendererInfo.IsInteractive ? "interactive" : "prerendered")</output>\n\n${setup.example}`);
   await run('dotnet', ['build', host], { cwd: work, env });
   return host;
 }
@@ -291,6 +313,7 @@ async function test(apps, folder, work, options) {
   const args = [join(repository, 'node_modules/@playwright/test/cli.js'), 'test', '-c', join(here, 'playwright.config.ts'), ...(options.quick ? ['--grep', '@quick'] : []), ...options.playwright];
   const code = await new Promise((resolvePromise, reject) => {
     const child = spawn(process.execPath, args, { cwd: repository, env, stdio: 'inherit' });
+    stops.push(() => child.kill());
     child.on('error', reject);
     child.on('close', resolvePromise);
   });
@@ -312,10 +335,11 @@ async function main() {
   console.log(`Work directory: ${work}`);
 
   // The servers run in process groups of their own, which a signal to this one does not reach.
-  for (const signal of /** @type {const} */ (['SIGINT', 'SIGTERM'])) {
+  for (const signal of /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP'])) {
     process.once(signal, () => {
       for (const stop of stops) stop();
-      if (!options.keep) rmSync(work, { recursive: true, force: true });
+      // A stopped build may still write for a moment.
+      if (!options.keep) rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
       process.exit(130);
     });
   }

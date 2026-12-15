@@ -1,6 +1,4 @@
 @using System.ComponentModel.DataAnnotations
-@implements IDisposable
-@inject ILogger<Gallery> Logger
 
 @* The representative families, written as the documentation writes them. Every hosting configuration renders this one component. *@
 <div data-testid="gallery" data-interactive="@(RendererInfo.IsInteractive ? "true" : "false")" data-renderer="@RendererInfo.Name">
@@ -146,14 +144,6 @@
     /// <summary>The EditForm's name: static server rendering requires one, unique on the page.</summary>
     [Parameter]
     public string FormName { get; set; } = "launch";
-
-    public void Dispose()
-    {
-        if (RendererInfo.IsInteractive)
-        {
-            Logger.LogInformation("Gallery disposed");
-        }
-    }
 
     private void Submit(FormSubmitEventArgs args) => submitted = args.Values.TryGetValue("email", out string? email) ? email : "(no value)";
 

@@ -21,6 +21,13 @@ const hosts = [
   { app: 'standalone-subfolder', path: 'gallery' },
 ];
 
+// The base path tests prove something only while the host refuses what lies outside the base path.
+test('the application under a base path answers nothing outside it', { tag: '@quick' }, async ({ request }) => {
+  for (const path of ['/server', `/${content}/${modules[0]}`, '/_framework/blazor.web.js']) {
+    expect((await request.get(new URL(path, appUrl('web-base-path', '')).href)).status(), path).toBe(404);
+  }
+});
+
 for (const { app, path } of hosts) {
   test(`${app}: every static web asset of the package is served as packed`, { tag: '@quick' }, async ({ request }) => {
     expect(modules.length).toBeGreaterThan(0);

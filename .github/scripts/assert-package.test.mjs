@@ -8,6 +8,7 @@ import {
   checkPackageEntries,
   checkSize,
   checkSymbols,
+  checkTexts,
   engineOutput,
   engineOutputByBanner,
   engineVersions,
@@ -123,6 +124,36 @@ describe('the packed JavaScript', () => {
       'staticwebassets/js/dom.js: JavaScript of a Debug build (pack with -c Release)',
     ]);
     expect(checkJavaScript({ 'staticwebassets/js/dom.js': '// js/dom.ts\nexport const a = 1;\n' })).toHaveLength(1);
+  });
+});
+
+describe('the packed texts', () => {
+  const packed = {
+    LICENSE: 'MIT',
+    'THIRD-PARTY-NOTICES.md': 'Base UI',
+    'README.md': '# Iodine',
+    'docs/base-ui-to-iodine.md': '# From Base UI',
+    'lib/net11.0/Iodine.Headless.Blazor.xml': '<member name="T:Iodine.Headless.Blazor.TabsRoot`1">',
+  };
+  const repository = {
+    LICENSE: 'MIT',
+    'THIRD-PARTY-NOTICES.md': 'Base UI',
+    'src/Iodine.Headless.Blazor/README.md': '# Iodine',
+    'docs/guides/base-ui-to-iodine.md': '# From Base UI',
+  };
+  const check = (changes = {}) => {
+    const entries = { ...packed, ...changes };
+    return checkTexts((entry) => entries[entry], (path) => repository[path]);
+  };
+
+  it("accepts the repository's own texts", () => {
+    expect(check()).toEqual([]);
+  });
+
+  it('reports a text that is not the repository\'s, and a documentation file without a type', () => {
+    expect(check({ LICENSE: '' })).toEqual(["LICENSE is not the repository's LICENSE"]);
+    expect(check({ 'README.md': '# Older' })).toEqual(["README.md is not the repository's src/Iodine.Headless.Blazor/README.md"]);
+    expect(check({ 'lib/net11.0/Iodine.Headless.Blazor.xml': '<doc />' })).toEqual(['lib/net11.0/Iodine.Headless.Blazor.xml documents no type']);
   });
 });
 

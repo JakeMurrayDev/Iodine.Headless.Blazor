@@ -15,9 +15,20 @@ builder.Services.AddRazorComponents()
 
 var app = builder.Build();
 
-// The application under a base path (PathBase=/app), as behind a reverse proxy that keeps the prefix.
+// The application under a base path (PathBase=/app), as behind a reverse proxy that keeps the prefix and forwards nothing
+// else. UsePathBase alone also answers without the prefix, which would hide an address that leaves the base path out.
 if (app.Configuration["PathBase"] is { Length: > 0 } pathBase)
 {
+    app.Use((context, next) =>
+    {
+        if (context.Request.Path.StartsWithSegments(pathBase))
+        {
+            return next(context);
+        }
+
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return Task.CompletedTask;
+    });
     app.UsePathBase(pathBase);
     app.UseRouting();
 }
