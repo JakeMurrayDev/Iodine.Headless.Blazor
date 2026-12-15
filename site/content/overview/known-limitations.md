@@ -79,7 +79,7 @@ With Auto, a first visit runs on the server, so all of this applies to it.
 
 ## Content that reads static data
 
-A part doesn't render again when only a static value its content reads has changed, such as a `Resources.Title` after a culture change. [Content that reads static data](/handbook/csharp#content-that-reads-static-data) explains the rule and the switch that turns it off.
+A part doesn't render again when only a static field or property that its content reads has changed. A change of the culture is followed, so resource strings are not affected. [Content that reads static data](/handbook/csharp#content-that-reads-static-data) explains the rule and the switch that turns it off.
 
 ## Shadow DOM and iframes
 
@@ -104,7 +104,8 @@ These are limits of how Blazor listens for events, not of the components:
 
 ## Browsers
 
-- The library is written for the browsers Base UI v1.9.0 supports: Chrome and Edge 111, Firefox 113, Safari 16.4, and later versions. See [Support policy](/overview/support-policy#browsers) for what is tested.
+- The current versions of Chrome, Edge, Firefox and Safari are supported, as for Blazor itself. The [support policy](/overview/support-policy#browsers) has the oldest versions that have the features the library needs; these are not tested.
+- <!-- TODO (browsers): replace this bullet with what the automated tests cover. A WebKit run is not a Safari or iPhone test. --> The automated browser tests run in Chromium.
 - In iOS 26 and later, Safari needs [a global style](/overview/quick-start#ios-26-safari) for backdrops to cover the page.
 - Dragging a `NumberFieldScrubArea` doesn't lock the pointer in Safari or on touch screens, so a long drag can reach the edge of the screen.
 - The system back gesture closes a drawer only in Chromium on Android.
@@ -113,9 +114,9 @@ These are limits of how Blazor listens for events, not of the components:
 ## Hosting and deployment
 
 - **Sub-paths** need a correct `<base href>`: see [An app at a sub-path](/overview/quick-start#an-app-at-a-sub-path).
-- **After an upgrade, the browser must not keep the old JavaScript.** `MapStaticAssets()` with `<ImportMap />` in `App.razor`, as the .NET 11 Blazor Web App template has them, gives each module an address that changes with its content. If you serve the files another way, from a CDN or with `UseStaticFiles()`, make sure files under `_content/Iodine.Headless.Blazor/` are revalidated after a deployment.
+- **After an update, a standalone WebAssembly app can run old JavaScript for a while**, unless its host tells browsers to check the files: see [Deploying an update](/overview/quick-start#deploying-an-update).
 - **Several Blazor Server instances need sticky sessions**, because a circuit lives in one process. This is [Blazor's requirement](https://learn.microsoft.com/aspnet/core/blazor/host-and-deploy/server/), not the library's.
-- **Trimming and ahead-of-time compilation** are supported: the assembly is marked trimmable and AOT-compatible, and its build treats the analyzers' warnings as errors.
+- **Trimming and ahead-of-time compilation** are supported: the assembly is marked trimmable and AOT-compatible, and its build treats the analyzers' warnings as errors. An automated test runs a selection of the components in Chromium, in a standalone WebAssembly app compiled with `RunAOTCompilation`.
 - **A Content Security Policy** needs a nonce for two inline `<style>` elements, or to have them turned off: see [CSP Provider](/utilities/csp-provider).
 
 ## Not ported

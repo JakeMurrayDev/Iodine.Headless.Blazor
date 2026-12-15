@@ -166,6 +166,12 @@ A page without a render mode needs the registration in the server project. The c
 
 An app served from `/app/` instead of the root needs no setting in the library. Its modules are loaded relative to the page's `<base href>`, which a Blazor app at a sub-path must set anyway: `<BasePath />` or `<base href="/app/" />`, together with `UsePathBase` or the reverse proxy's equivalent.
 
+#### Deploying an update
+
+In a Blazor Web App that uses `MapStaticAssets()`, as the template does, there is nothing to do: after an update, browsers load the new JavaScript.
+
+A standalone WebAssembly app is served by a static file host. There the library's modules keep the same addresses from one version to the next, so a browser that cached them can combine old and new modules for a while after you update the package. Serve `index.html` and everything under `_content/` with `Cache-Control: no-cache`. The browser then asks whether each file changed, and downloads only those that did. If your host sends a `max-age` that you can't change, the mix ends when that time is over; on GitHub Pages it is ten minutes.
+
 ### Content Security Policy
 
 The library's JavaScript loads as files from your own origin, so `script-src 'self'` allows it. Two components render an inline `<style>` element, which needs a nonce or can be turned off, and several parts write `style` attributes. [CSP Provider](/utilities/csp-provider) covers both. Blazor has requirements of its own, such as `'wasm-unsafe-eval'` for WebAssembly: see [Microsoft's guide](https://learn.microsoft.com/aspnet/core/blazor/security/content-security-policy).
@@ -208,7 +214,7 @@ This demo assembles a [Popover](/components/popover) from its parts and styles i
 
 ## Working with coding agents
 
-Two files describe this documentation for AI assistants: [llms.txt](/llms.txt) lists every page, and [llms-full.txt](/llms-full.txt) contains all of them. The NuGet package also includes a README and the [Base UI translation guide](/overview/coming-from-base-ui), which agents that read installed packages pick up.
+Two files describe this documentation for AI assistants: [llms.txt](/llms.txt) lists every page, and [llms-full.txt](/llms-full.txt) contains all of them in one file. That file is about 2 MB, more than most assistants can read at once, so start with the first. The NuGet package also includes a README and the [Base UI translation guide](/overview/coming-from-base-ui), which agents that read installed packages pick up.
 
 ## Before you ship
 

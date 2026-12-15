@@ -66,6 +66,6 @@ Popups are removed from the page when they close. `KeepMounted="true"` on the po
 
 ## WebAssembly
 
-- **Ahead-of-time compilation** (`<RunAOTCompilation>true</RunAOTCompilation>`) makes C# faster and the download larger. The library is compatible with it.
+- **Ahead-of-time compilation** (`<RunAOTCompilation>true</RunAOTCompilation>`) makes C# faster and the download larger. The library supports it: see [Hosting and deployment](/overview/known-limitations#hosting-and-deployment).
 - **Trimming** is on when you publish, and removes the components you don't use.
 - **Loading all culture data** makes the download larger. Do it only if you [need the cultures](/overview/known-limitations#cultures-and-text).

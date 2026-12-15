@@ -37,15 +37,20 @@ Differences between the hosting models that are listed under [Known limitations]
 
 ## Browsers
 
-The library is written for the browsers Base UI v1.9.0 supports: the features that were [widely available](https://web.dev/baseline) when Base UI 1.0 was released. In versions:
+The current versions of Chrome, Edge, Firefox and Safari are supported, on desktop and mobile, [as for Blazor itself](https://learn.microsoft.com/aspnet/core/blazor/supported-platforms). A bug in one of them is a bug in the library; report it with the browser's version.
 
-| Browser | From version |
+<!-- TODO (browsers): replace the next sentence with what the automated tests cover. A WebKit run is not a Safari or iPhone test. -->
+The automated browser tests run in Chromium, under both Server and WebAssembly.
+
+The CSS and JavaScript features the library uses need at least the versions below. They are Base UI v1.9.0's: it uses what was [widely available](https://web.dev/baseline) when Base UI 1.0 was released. These older versions are not tested.
+
+| Browser | Has the features from version |
 |---|---|
 | Chrome, Edge | 111 |
 | Firefox | 113 |
 | Safari, on macOS and iOS | 16.4 |
 
-The automated browser tests run in Chromium, under both Server and WebAssembly. A bug in any of the browsers above is a bug in the library; report it with the browser's version. A minor release can raise these versions when it moves to a Base UI release that does.
+A minor release can raise these versions when it moves to a Base UI release that does.
 
 ## What stays stable
 
@@ -54,7 +59,8 @@ Your app, or a component library built on this package, can move from one 1.x ve
 - **The public C# API.** Types, members, signatures, parameter names, default values, constants and enum values stay, in source and in the compiled assembly.
 - **Razor markup.** What compiles keeps compiling, type inference and `@bind-…` included. No parameter gets another default, and no existing parameter becomes required.
 - **The default markup.** Each part keeps rendering the same element in the same place.
-- **The styling hooks.** The `data-*` attributes and CSS variables that the component pages document keep their names and values.
+- **The styling hooks.** The `data-*` attributes and CSS variables that the component pages document keep their names and values, and so does the class `base-ui-disable-scrollbar`.
+- **The runtime switches** `Iodine.Headless.Blazor.DevelopmentWarnings` and `Iodine.Headless.Blazor.SkipStaticContentRenders` keep their names and their effect.
 - **Behaviour.** This covers keyboard handling, focus, dismissal, portals, controlled and uncontrolled values, the order and cancelation of events, and the reasons they carry. Fixes are the exception: see [Behaviour](#behaviour).
 
 Two kinds of addition can still affect you. A new parameter can have the same name as an HTML attribute you already pass through. An enum can gain a value, so give a `switch` over `EventReason` a default case.
@@ -75,7 +81,7 @@ The reference for behaviour is the Base UI release that the package ports. Where
 
 The library is responsible for the roles, states, relations, keyboard handling and focus management of its parts. Corrections to them ship as fixes, so a role or an ARIA attribute can change in a patch release; the release notes say so. Don't select on ARIA attributes in styles or tests where a `data-*` attribute exists.
 
-Your app is responsible for accessible names, visible focus, contrast and the content it puts in the parts. Using the library doesn't make an app conform to WCAG by itself. See [Accessibility](/overview/accessibility).
+Your app is responsible for accessible names, visible focus, contrast and the content it puts in the parts. Using the library doesn't make an app conform to WCAG by itself, and the library makes no such claim: its accessibility checks are automated, and no test with a screen reader has been run yet. See [Accessibility](/overview/accessibility#testing).
 
 ## Base UI updates
 
