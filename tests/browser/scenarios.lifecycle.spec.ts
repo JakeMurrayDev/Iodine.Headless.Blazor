@@ -3,7 +3,7 @@ import { watchCircuit } from './helpers/circuit';
 import { throttleCpu } from './helpers/cpu';
 import { isScrollLocked } from './helpers/scrollLock';
 import { expect, test } from './helpers/test';
-import { expectNoLeftovers, expectNoProblems, globalListeners, openScenario, scenarioDelays } from './scenarios.helpers';
+import { expectNoLeftovers, expectNoProblems, globalListeners, openScenario, partsListen, scenarioDelays } from './scenarios.helpers';
 
 // What a page goes through around the components: parts that come and go, renders that never stop, navigation, a slow start
 // and a lost circuit.
@@ -365,6 +365,9 @@ test.describe('the circuit', { tag: '@coverage' }, () => {
     const advanced = page.getByRole('dialog', { name: 'Advanced settings' });
     const key = advanced.getByRole('textbox', { name: 'Key' });
     await key.fill('AP');
+    // Blazor sends the renders a closed connection lost again, but not the calls to JavaScript: a part that attaches at that
+    // moment never hears of it. The dialog is open and attached here.
+    await partsListen(page, 0);
     sockets.at(-1)!.close();
     await expect.poll(() => sockets.length, { timeout: 15_000 }).toBeGreaterThan(1);
     await expect(page.locator('#components-reconnect-modal')).toBeHidden({ timeout: 15_000 });
