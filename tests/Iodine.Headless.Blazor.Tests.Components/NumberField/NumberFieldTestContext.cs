@@ -231,6 +231,39 @@ public sealed class NumberFieldTestContext : IDisposable
         return cut.InvokeAsync(() => twin.OnInputChange(json));
     }
 
+    /// <summary>Reports an edit made on a text C# may have changed since, with the next revision.</summary>
+    /// <param name="cut">The rendered component.</param>
+    /// <param name="before">The text the input showed.</param>
+    /// <param name="insert">The text the edit inserted.</param>
+    /// <param name="tail">The characters after the edit, or <see langword="null"/> for an insertion at the start.</param>
+    /// <param name="removed">The characters the edit removed, or <see langword="null"/> for everything before it.</param>
+    /// <param name="paste">Whether the edit is a paste.</param>
+    internal Task EditAsync<TComponent>(IRenderedComponent<TComponent> cut, string before, string insert, int? tail = 0, int? removed = 0, bool paste = false)
+        where TComponent : IComponent
+    {
+        NumberFieldTwin twin = NumberFieldTwin();
+        int end = before.Length - (tail ?? before.Length);
+        string text = before[..(removed is { } count ? end - count : 0)] + insert + before[end..];
+        string json = JsonSerializer.Serialize(new
+        {
+            text,
+            edit = new { before, insert, tail, removed },
+            revision = ++inputRevision,
+            @event = new { kind = paste ? "ClipboardEvent" : "InputEvent", type = paste ? "paste" : "input" },
+        });
+        return cut.InvokeAsync(() =>
+        {
+            if (paste)
+            {
+                twin.OnInputPaste(json);
+            }
+            else
+            {
+                twin.OnInputChange(json);
+            }
+        });
+    }
+
     /// <summary>Reports a step key the module prevented, with the text the input showed and the next revision.</summary>
     internal Task KeyAsync<TComponent>(IRenderedComponent<TComponent> cut, string key, bool altKey = false, bool shiftKey = false, string? text = null)
         where TComponent : IComponent

@@ -94,15 +94,15 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         blurred = report =>
         {
             bool vetoed = TakeVerdict(blurMarker, consumerBlur, null);
-            context!.Root.Report(report.Revision, () => vetoed ? Task.CompletedTask : context.Root.HandleInputBlurAsync(report.Text, report.Revision, report.Event));
+            context!.Root.Report(report.Revision, () => vetoed ? Task.CompletedTask : context.Root.HandleInputBlurAsync(report.Revision, report.Event));
         };
         keyStepped = report =>
         {
             bool vetoed = TakeVerdict(keyMarker, consumerKeyDown, report.Key);
-            context!.Root.Report(report.Revision, () => vetoed ? Task.CompletedTask : context.Root.HandleKeyStepAsync(report.Key, report.Text, report.Revision, report.Event));
+            context!.Root.Report(report.Revision, () => vetoed ? Task.CompletedTask : context.Root.HandleKeyStepAsync(report.Key, report.Revision, report.Event));
         };
-        changed = report => context!.Root.Report(report.Revision, () => context.Root.HandleInputChangeAsync(report.Text, report.Revision, report.Event, report.Rejected));
-        pasted = report => context!.Root.Report(report.Revision, () => context.Root.HandleInputPasteAsync(report.Text, report.Revision, report.Event));
+        changed = report => context!.Root.Report(report.Revision, () => context.Root.HandleInputChangeAsync(report.Text, report.Edit, report.Revision, report.Event, report.Rejected));
+        pasted = report => context!.Root.Report(report.Revision, () => context.Root.HandleInputPasteAsync(report.Text, report.Edit, report.Revision, report.Event));
         wheelStepped = report => context!.Root.Report(report.Revision, () => context.Root.HandleWheelStepAsync(report.Direction, report.Event, report.Revision));
         autofilled = report => context!.Root.Report(() => context.Root.HandleAutofillAsync(report.Value, report.Event));
     }
@@ -243,10 +243,13 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
             || gate.ReadOnly != readOnly;
         if (handle is null)
         {
+            // The attach carries the text the page was given, which the module compares with the text the input shows; a newer
+            // one follows with its own render, as an update.
+            string shown = twin is null ? renderedValue ?? text : text;
             twin ??= CreateTwin();
             sentInput = InputOptions(root, allowed, hasMin, hasMax, wheel, disabled, readOnly);
             sentHidden = hidden;
-            sentOptions = new NumberFieldOptions { Value = text, Revision = revision, Input = sentInput, Hidden = hidden };
+            sentOptions = new NumberFieldOptions { Value = shown, Revision = revision, Input = sentInput, Hidden = hidden };
             TwinReferences? references = null;
             if (root.HiddenInput is { } hiddenInput)
             {
@@ -338,8 +341,10 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         attributes.Set("disabled", rootState.Disabled);
         attributes.Set("readonly", rootState.ReadOnly);
         attributes.Set("inputmode", root.InputMode);
-        // The handover at attach: the first text is rendered, then the module writes it.
-        if (handle is null)
+        // The handover at attach: the first text is rendered, then the module writes it. The text is the module's from the
+        // moment the attach is sent: on Server a render while the attach is answered (the browser's culture arriving, or the
+        // value of a digit the module reported inside it) would put its text over what the user types meanwhile.
+        if (twin is null)
         {
             renderedValue = rootState.InputValue;
         }

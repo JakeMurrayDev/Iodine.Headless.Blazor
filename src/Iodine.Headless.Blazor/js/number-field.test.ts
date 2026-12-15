@@ -95,8 +95,8 @@ describe('number-field module: the visible input', () => {
 
     input.value = '7';
     input.dispatchEvent(new FocusEvent('blur'));
-    const [blur] = fake.reported<{ text: string; revision: number }>('OnInputBlur');
-    expect(blur).toMatchObject({ text: '7', revision: 1 });
+    const [blur] = fake.reported<{ revision: number }>('OnInputBlur');
+    expect(blur).toMatchObject({ revision: 1 });
 
     // A C# update that predates the blur (it echoes revision 0) does not overwrite the text the user left.
     handle.update(optionsJson({ value: '5', revision: 0 }));
@@ -235,7 +235,7 @@ describe('number-field module: the input role', () => {
       expect(key(input, { key: '.' }).defaultPrevented).toBe(false);
     });
 
-    it('port: ArrowUp and ArrowDown, with Alt or Shift too, are prevented and reported as steps with the text and the event (NUM-KEY-01)', () => {
+    it('port: ArrowUp and ArrowDown, with Alt or Shift too, are prevented and reported as steps with the event (NUM-KEY-01)', () => {
       const { input, fake } = mount(EN_US, {}, '1.5');
 
       const up = key(input, { key: 'ArrowUp' });
@@ -244,9 +244,9 @@ describe('number-field module: the input role', () => {
 
       expect(up.defaultPrevented).toBe(true);
       expect(down.defaultPrevented).toBe(true);
-      expect(fake.reported<{ key: string; text: string; revision: number }>('OnKeyStep')).toEqual([
-        expect.objectContaining({ key: 'ArrowUp', text: '1.5', revision: 1 }),
-        expect.objectContaining({ key: 'ArrowDown', text: '1.5', revision: 2 }),
+      expect(fake.reported<{ key: string; revision: number }>('OnKeyStep')).toEqual([
+        expect.objectContaining({ key: 'ArrowUp', revision: 1 }),
+        expect.objectContaining({ key: 'ArrowDown', revision: 2 }),
       ]);
     });
 

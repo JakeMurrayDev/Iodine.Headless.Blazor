@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Linq.Expressions;
+using Iodine.Headless.Blazor.Interop;
 using Iodine.Headless.Blazor.Rendering;
 using Iodine.Headless.Blazor.Store;
 using Iodine.Headless.Blazor.Utilities;
@@ -637,12 +638,13 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     }
 
     // NUM-EVT-06..09, NUM-FRM-07, NUM-FRM-09, NUM-EDGE-05 (NumberFieldInput.tsx:137-230, the onBlur handler).
-    /// <summary>Applies a blur of the visible input: touched and focused, then the commit of the text it showed.</summary>
-    /// <param name="text">The text the input showed.</param>
+    // The text is the field's own (Base UI's `inputValue` state), which the reports before this one brought up to date: the
+    // page may still show the text before a step that C# answered while the blur was on its way.
+    /// <summary>Applies a blur of the visible input: touched and focused, then the commit of the field's text.</summary>
     /// <param name="revision">The revision of the module's report, echoed in the next options.</param>
     /// <param name="snapshot">The blur.</param>
     /// <returns>A task that completes when the commit and its callbacks have run.</returns>
-    internal async Task HandleInputBlurAsync(string text, int revision, EventSnapshot snapshot)
+    internal async Task HandleInputBlurAsync(int revision, EventSnapshot snapshot)
     {
         echoedRevision = Math.Max(echoedRevision, revision);
         if (EffectiveDisabled)
@@ -664,6 +666,7 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
         AllowInputSync = true;
         double? value = CurrentValue;
         bool onBlurMode = fieldHalf.InField && fieldHalf.ValidationMode == ValidationMode.OnBlur;
+        string text = inputValue;
 
         if (NumberParser.IsBlank(text))
         {
@@ -759,11 +762,10 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     // NUM-KEY-01, NUM-KEY-02, NUM-KEY-12 (NumberFieldInput.tsx:351-404): the module prevented the key; C# steps.
     /// <summary>Applies a step key pressed in the visible input.</summary>
     /// <param name="key">The key: <c>ArrowUp</c>, <c>ArrowDown</c>, <c>Home</c> or <c>End</c>.</param>
-    /// <param name="text">The text the input showed.</param>
     /// <param name="revision">The revision of the module's report, echoed in the next options.</param>
     /// <param name="snapshot">The keydown.</param>
     /// <returns>A task that completes when the step and its commit have run.</returns>
-    internal async Task HandleKeyStepAsync(string key, string text, int revision, EventSnapshot snapshot)
+    internal async Task HandleKeyStepAsync(string key, int revision, EventSnapshot snapshot)
     {
         echoedRevision = Math.Max(echoedRevision, revision);
         if (EffectiveDisabled || ReadOnly)
@@ -786,7 +788,7 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
             return;
         }
 
-        double? currentValue = hadManualInput ? ParseText(text) : null;
+        double? currentValue = hadManualInput ? ParseText(inputValue) : null;
         AllowInputSync = true;
         bool changed;
         if (isStepKey)
@@ -814,11 +816,12 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     // NUM-EVT-13, NUM-EVT-15, NUM-EDGE-06 (NumberFieldInput.tsx:225-262): the text is shown as typed; a parse requests it.
     /// <summary>Applies an edit of the visible input.</summary>
     /// <param name="text">The text the input shows.</param>
+    /// <param name="edit">What the edit did to the text the input showed before it, or <see langword="null"/>.</param>
     /// <param name="revision">The revision of the module's report, echoed in the next options.</param>
     /// <param name="snapshot">The input event.</param>
     /// <param name="rejected"><see langword="true"/> when the module reverted an edit with a character the input does not accept.</param>
     /// <returns>A task that completes when the request has run.</returns>
-    internal async Task HandleInputChangeAsync(string text, int revision, EventSnapshot snapshot, bool rejected = false)
+    internal async Task HandleInputChangeAsync(string text, NumberFieldEdit? edit, int revision, EventSnapshot snapshot, bool rejected = false)
     {
         echoedRevision = Math.Max(echoedRevision, revision);
         if (EffectiveDisabled || ReadOnly)
@@ -836,6 +839,7 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
             return;
         }
 
+        text = Rebase(text, edit);
         if (NumberParser.IsBlank(text))
         {
             SetInputValue(text);
@@ -863,14 +867,16 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     // NUM-EVT-13, NUM-EVT-16 (NumberFieldInput.tsx:406-445): a spliced paste that parses is requested and shown.
     /// <summary>Applies a paste into the visible input.</summary>
     /// <param name="text">The display text with the pasted text spliced in.</param>
+    /// <param name="edit">What the paste does to the text the input showed, or <see langword="null"/>.</param>
     /// <param name="revision">The revision of the module's report, echoed in the next options.</param>
     /// <param name="snapshot">The paste event.</param>
     /// <returns>A task that completes when the request has run.</returns>
-    internal async Task HandleInputPasteAsync(string text, int revision, EventSnapshot snapshot)
+    internal async Task HandleInputPasteAsync(string text, NumberFieldEdit? edit, int revision, EventSnapshot snapshot)
     {
         // Audit finding F4: the paste's revision is echoed whatever happens to it, or the module, a revision ahead, drops
         // every later text C# sends; a paste that does not parse changes nothing and the text stays as it was.
         echoedRevision = Math.Max(echoedRevision, revision);
+        text = Rebase(text, edit);
         if (EffectiveDisabled || ReadOnly || ParseText(text) is not double parsed)
         {
             Refresh();
@@ -1130,6 +1136,18 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
         context.SetState(state);
         return true;
     }
+
+    // Settled by the release-readiness work 2026-12-16, the owner may overturn it (NUM-EVT-15, NUM-EVT-16). Base UI's field
+    // has one text, so a digit typed after ArrowUp lands in the stepped text. On Server the page shows that text a round trip
+    // later, and a person types inside it: the edit then starts from the text before the step, and taken as the whole text it
+    // undid the step (5, ArrowUp, 3 gave 53). The reports arrive in the order the person made them, so the edit made again on
+    // the field's own text is the one Base UI would have seen; the parser and the formatter stay here alone.
+    /// <summary>Gets the text an edit leaves in the field.</summary>
+    /// <param name="text">The text the edit left in the input.</param>
+    /// <param name="edit">What the edit did to the text the input showed, or <see langword="null"/>.</param>
+    /// <returns><paramref name="text"/> while the input showed the field's text; otherwise the field's text with the edit made on it.</returns>
+    private string Rebase(string text, NumberFieldEdit? edit) =>
+        edit is null || string.Equals(edit.Before, inputValue, StringComparison.Ordinal) ? text : edit.ApplyTo(inputValue);
 
     private static string Serialize(double? number) => number is double n ? NumberSerializer.Serialize(n) : string.Empty;
 

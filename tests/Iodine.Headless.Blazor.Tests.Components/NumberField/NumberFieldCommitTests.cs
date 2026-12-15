@@ -102,8 +102,9 @@ public sealed class NumberFieldCommitTests : IDisposable
         await test.BlurAsync(cut, string.Empty);
         Assert.Empty(commits);
 
-        // A pending programmatic change makes the same blur commit the cleared value.
+        // The same blur commits the cleared value once a step filled the field and the user cleared it.
         await test.ClickAsync(cut, cut.FindComponent<NumberFieldIncrement>().Instance);
+        await test.ChangeAsync(cut, string.Empty);
         commits.Clear();
         await test.BlurAsync(cut, string.Empty, revision: 2);
 

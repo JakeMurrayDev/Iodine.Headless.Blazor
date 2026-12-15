@@ -72,30 +72,47 @@ export interface NumberFieldInputOptions {
   developmentChecks?: boolean | null;
 }
 
-/** The payload of `OnKeyStep`: a step key, the text it steps from when dirty, and this report's revision. */
+/** The payload of `OnKeyStep`: a step key and this report's revision; a dirty field steps from C#'s own text. */
 export interface NumberFieldKeyStepReport {
   key: 'ArrowUp' | 'ArrowDown' | 'Home' | 'End';
-  text: string;
   revision: number;
   event: EventInfo;
 }
 
 /**
- * The payload of `OnInputChange`: the text the input shows after an allowed edit, and this report's revision; or, with
- * `rejected`, the text an edit with a character the input does not accept was reverted to (audit finding F13).
+ * What an edit did to the text the input showed (NUM-EVT-15, note of 2026-12-16): C# makes it again on its own text when a
+ * step, a press of a stepper or the app changed that text while the edit was on its way.
+ */
+export interface NumberFieldEdit {
+  /** The text the input showed before the edit. */
+  before: string;
+  /** The text the edit inserted. */
+  insert: string;
+  /** The characters after the edit, counted from the end of the text; `null` for an insertion at the start. */
+  tail: number | null;
+  /** The characters the edit removed before that point; `null` for everything to the start. */
+  removed: number | null;
+}
+
+/**
+ * The payload of `OnInputChange`: the text the input shows after an allowed edit, the edit itself, and this report's
+ * revision; or, with `rejected`, the text an edit with a character the input does not accept was reverted to (audit finding
+ * F13).
  */
 export interface NumberFieldChangeReport {
   text: string;
   revision: number;
   event: EventInfo;
+  edit?: NumberFieldEdit;
   rejected?: boolean;
 }
 
-/** The payload of `OnInputPaste`: the display text with the paste spliced in, and this report's revision. */
+/** The payload of `OnInputPaste`: the display text with the paste spliced in, the splice, and this report's revision. */
 export interface NumberFieldPasteReport {
   text: string;
   revision: number;
   event: EventInfo;
+  edit: NumberFieldEdit;
 }
 
 /** The payload of `OnWheelStep`: `1` for up, `-1` for down, and this report's revision (audit finding F7). */
@@ -116,9 +133,8 @@ export interface NumberFieldFocusReport {
   event: EventInfo;
 }
 
-/** The payload of `OnInputBlur`: the text the input showed and the revision of this report. */
+/** The payload of `OnInputBlur`: the revision of this report; C# commits its own text. */
 export interface NumberFieldBlurReport {
-  text: string;
   revision: number;
   event: EventInfo;
 }
@@ -196,6 +212,61 @@ const FORMAT_CONTROL_RE = /\p{Cf}/u;
 // NumberFieldInput.tsx:35-43 (NUM-KEY-03).
 const NAVIGATE_KEYS = new Set(['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'Tab', 'Enter', 'Escape']);
 
+// The deletions that can take more than one character from a collapsed caret.
+const LONG_DELETION_RE = /Word|Line/;
+
+/** A text input's selection, as indexes into its text. */
+interface Selection {
+  start: number;
+  end: number;
+}
+
+// The edit is found in the two texts and the caret after it: the inserted text ends at the caret. The selection before the
+// edit bounds what it replaced, where the texts alone are ambiguous (a selected 5 typed over with a 5).
+/**
+ * Describes an edit by what it removed and inserted, counted from the end of the text.
+ * @param before The text before the edit.
+ * @param next The text after it.
+ * @param end The index in `next` at which the edit ends: the caret it left.
+ * @param selection The selection the edit started from, when known.
+ * @param long Whether the edit deletes a word or a line.
+ * @returns The edit.
+ */
+function describeEdit(before: string, next: string, end: number, selection: Selection | null, long: boolean): NumberFieldEdit {
+  const tail = next.length - end;
+  const until = Math.max(0, before.length - tail);
+  const most = Math.min(end, until, selection?.start ?? until);
+  let start = 0;
+  while (start < most && before[start] === next[start]) {
+    start += 1;
+  }
+  const whole = start === 0 && until > 0 && (long || (selection !== null && selection.end > selection.start));
+  return {
+    before,
+    insert: next.slice(start, end),
+    tail: until === 0 && before !== '' ? null : tail,
+    removed: whole ? null : until - start,
+  };
+}
+
+/**
+ * Describes what was typed into a text while nothing listened, without the characters the input does not accept.
+ * @param before The text before.
+ * @param next The text now.
+ * @param accepts Whether the input accepts a character.
+ * @returns The text to keep and the edit that leaves it.
+ */
+function describeTyped(before: string, next: string, accepts: (ch: string) => boolean): { text: string; edit: NumberFieldEdit } {
+  let tail = 0;
+  while (tail < Math.min(before.length, next.length) && before[before.length - 1 - tail] === next[next.length - 1 - tail]) {
+    tail += 1;
+  }
+  const end = next.length - tail;
+  const edit = describeEdit(before, next, end, null, false);
+  const insert = Array.from(edit.insert).filter(accepts).join('');
+  return { text: next.slice(0, end - edit.insert.length) + insert + next.slice(end), edit: { ...edit, insert } };
+}
+
 // NUM-EDGE-03, UTL-EDGE-11/12: one warning per message for the page.
 const warned = new Set<string>();
 
@@ -250,10 +321,40 @@ export function attach(
   let gate: NumberFieldInputOptions = options.input ?? {};
   let revision = 0;
   let disposed = false;
-  let text = input.value;
-  let pendingCaret: { revision: number; text: string; caret: number } | null = null;
+  // The text the last write or accepted edit left: what the input showed before the next edit.
+  let text = options.value;
   const hidden = references?.[0] instanceof HTMLInputElement ? references[0] : null;
-  const nextRevision = () => ++revision;
+
+  // The caret under an unanswered report (settled by the release-readiness work 2026-12-16, the owner may overturn it). React
+  // writes a step's text inside the event, which puts the caret at its end, so a digit typed next is appended. On Server the
+  // text comes a round trip later: the module puts the caret there at once, and keeps the selection it took in case C#'s
+  // answer leaves the text as it is (a step at a bound, a canceled one), when React would have written nothing.
+  let placed: { caret: number; from: Selection } | null = null;
+  const focused = () => activeElement(ownerDocument(input)) === input;
+  const selectionOf = (): Selection => ({ start: input.selectionStart ?? input.value.length, end: input.selectionEnd ?? input.value.length });
+  const isPlaced = ({ start, end }: Selection) => placed !== null && start === end && end === placed.caret;
+  const placeCaret = (caret: number) => {
+    const selection = selectionOf();
+    placed = { caret, from: isPlaced(selection) ? placed!.from : selection };
+    setCaret(input, caret);
+  };
+  /** Takes the next revision for a step, whose answer puts the caret at the end of its text. */
+  const nextRevision = () => {
+    if (focused()) {
+      placeCaret(input.value.length);
+    }
+    return ++revision;
+  };
+  // The text an edit leaves if the step before it turns out to have changed nothing: made at the selection the step took,
+  // where the person would still have it.
+  const unsteppedText = (edit: NumberFieldEdit, selection: Selection, text: string): string => {
+    if (!isPlaced(selection)) {
+      return text;
+    }
+    const { start, end } = placed!.from;
+    const from = end > start ? start : edit.removed === null ? 0 : Math.max(0, start - edit.removed);
+    return edit.before.slice(0, from) + edit.insert + edit.before.slice(end);
+  };
   input[inputRevision] = nextRevision;
   const releaseMirror = hidden !== null ? mirrorValueAttribute(hidden) : null;
   // Audit finding F7: the latest revision C# answered, the hidden input's value C# holds, and a submit held until C# has
@@ -357,24 +458,30 @@ export function attach(
     if (typeof next.hidden === 'string') {
       expectedHidden = next.hidden;
     }
+    const answers = next.revision > answered;
     answered = Math.max(answered, next.revision);
     if (next.revision >= revision) {
-      writeTextValue(input, next.value);
+      const length = input.value.length;
+      const selection = selectionOf();
+      const untouched = isPlaced(selection);
+      const written = writeTextValue(input, next.value);
       text = next.value;
-      // NUM-EVT-16: the caret goes just after the pasted text once C# accepted it.
-      if (pendingCaret && next.revision >= pendingCaret.revision) {
-        if (next.value === pendingCaret.text) {
-          setCaret(input, pendingCaret.caret);
-        }
-        pendingCaret = null;
+      // The browser puts the caret at the end of a written text. An answer to a report keeps it where it was counted from
+      // the end instead: after the pasted text (NUM-EVT-16), and where the person moved it since a step.
+      if (written && answers && (placed !== null || focused())) {
+        const moved = (index: number) => (index === 0 && length > 0 && !untouched ? 0 : Math.max(0, next.value.length - (length - index)));
+        input.setSelectionRange(moved(selection.start), moved(selection.end));
+      } else if (!written && untouched) {
+        input.setSelectionRange(placed!.from.start, placed!.from.end);
       }
+      placed = null;
     }
     releaseWhenCurrent();
   };
-  write(options);
 
   const inactive = () => gate.disabled === true || gate.readOnly === true;
   const allowedSet = () => gate.allowed ?? '';
+  const accepts = (ch: string) => NUMERAL_RE.test(ch) || ANY_MINUS_RE.test(ch) || allowedSet().includes(ch) || FORMAT_CONTROL_RE.test(ch);
 
   // NumberFieldInput.tsx:131-136: a focus whose default a consumer prevented is not the field's.
   const onFocus = (event: FocusEvent) => {
@@ -384,13 +491,13 @@ export function attach(
     send('OnInputFocus', { event: eventInfo(event) } satisfies NumberFieldFocusReport);
   };
 
-  // NumberFieldInput.tsx:137-150: the blur carries the text the input shows, which C# parses and answers.
+  // NumberFieldInput.tsx:137-150: C# commits its text and answers it formatted.
   const onBlur = (event: FocusEvent) => {
     if (event.defaultPrevented || decide(twin, INPUT_BLUR_POINT, event, 'run') !== 'run') {
       return;
     }
     revision += 1;
-    send('OnInputBlur', { text: input.value, revision, event: eventInfo(event) } satisfies NumberFieldBlurReport);
+    send('OnInputBlur', { revision, event: eventInfo(event) } satisfies NumberFieldBlurReport);
   };
 
   // The step and bound keys the gate below prevents and reports (NUM-KEY-01/02), whatever the decision point answers.
@@ -470,11 +577,9 @@ export function attach(
     event.preventDefault();
     event.stopPropagation();
     if (isStepKey || isBound) {
-      revision += 1;
       const step: NumberFieldKeyStepReport = {
         key: event.key as NumberFieldKeyStepReport['key'],
-        text: current,
-        revision,
+        revision: nextRevision(),
         event: eventInfo(event),
       };
       flushStep();
@@ -486,8 +591,16 @@ export function attach(
     }
   };
 
+  // The selection the browser's next edit starts from, which `describeEdit` needs.
+  let editing: Selection | null = null;
+  const onBeforeInput = () => {
+    editing = selectionOf();
+  };
+
   // NumberFieldInput.tsx:225-262 (NUM-EVT-15, NUM-EDGE-06): an allowed edit is reported; any other is reverted.
   const onInput = (event: Event) => {
+    const selection = editing;
+    editing = null;
     // NumberFieldInput.tsx:233-236: a prevented change is ignored, and Base UI's controlled input keeps the text it rendered.
     if (event.defaultPrevented) {
       writeTextValue(input, text);
@@ -500,13 +613,7 @@ export function attach(
       return;
     }
     const next = input.value;
-    const allowed = allowedSet();
-    const valid =
-      next.trim() === '' ||
-      Array.from(next).every(
-        (ch) => NUMERAL_RE.test(ch) || ANY_MINUS_RE.test(ch) || allowed.includes(ch) || FORMAT_CONTROL_RE.test(ch),
-      );
-    if (!valid) {
+    if (next.trim() !== '' && !Array.from(next).every(accepts)) {
       writeTextValue(input, text);
       // NumberFieldInput.tsx:237 marks the text as typed before the character check (audit finding F13): C# learns of the
       // reverted edit, so the next step parses the text shown instead of stepping from the numeric value.
@@ -514,9 +621,13 @@ export function attach(
       send('OnInputChange', { text, revision, rejected: true, event: eventInfo(event) } satisfies NumberFieldChangeReport);
       return;
     }
+    // Without a `beforeinput` the text is a script's or the browser's autofill's: it is the whole new text, whatever C# holds.
+    const edit = selection && describeEdit(text, next, selectionOf().end, selection, LONG_DELETION_RE.test((event as InputEvent).inputType ?? ''));
+    const reported = edit ? unsteppedText(edit, selection, next) : next;
+    placed = null;
     text = next;
     revision += 1;
-    send('OnInputChange', { text: next, revision, event: eventInfo(event) } satisfies NumberFieldChangeReport);
+    send('OnInputChange', { text: reported, ...(edit && { edit }), revision, event: eventInfo(event) } satisfies NumberFieldChangeReport);
   };
 
   // NumberFieldInput.tsx:406-445 (NUM-EVT-16, NUM-EDGE-03): the paste is spliced at the selection; C# parses it.
@@ -538,12 +649,15 @@ export function attach(
     }
     event.preventDefault();
     const current = input.value;
-    const start = input.selectionStart ?? current.length;
-    const end = input.selectionEnd ?? current.length;
+    const selection = selectionOf();
+    const { start, end } = selection;
     const next = current.slice(0, start) + pasted + current.slice(end);
+    const edit = describeEdit(current, next, start + pasted.length, selection, false);
+    const spliced = unsteppedText(edit, selection, next);
+    // NUM-EVT-16: C#'s answer puts the caret just after the pasted text, which ends where the replaced text ends now.
+    placeCaret(end);
     revision += 1;
-    pendingCaret = { revision, text: next, caret: start + pasted.length };
-    send('OnInputPaste', { text: next, revision, event: eventInfo(event) } satisfies NumberFieldPasteReport);
+    send('OnInputPaste', { text: spliced, edit, revision, event: eventInfo(event) } satisfies NumberFieldPasteReport);
   };
 
   // NumberFieldRoot.tsx's wheel (NUM-PTR-07..09): a non-passive listener while the options allow it.
@@ -561,8 +675,7 @@ export function attach(
     }
     event.preventDefault();
     // A revision like the input's own reports, so a submit right after the wheel waits for C#'s answer (audit finding F7).
-    revision += 1;
-    send('OnWheelStep', { direction: delta > 0 ? -1 : 1, revision, event: eventInfo(event) } satisfies NumberFieldWheelReport);
+    send('OnWheelStep', { direction: delta > 0 ? -1 : 1, revision: nextRevision(), event: eventInfo(event) } satisfies NumberFieldWheelReport);
   };
   let wheelAttached = false;
   const syncWheel = () => {
@@ -614,6 +727,7 @@ export function attach(
   input.addEventListener('blur', onBlur);
   input.addEventListener('keydown', onKeyDownClaim);
   keyRoot.addEventListener('keydown', onKeyDown as EventListener);
+  input.addEventListener('beforeinput', onBeforeInput);
   input.addEventListener('input', onInput);
   input.addEventListener('paste', onPaste);
   submitRoot.addEventListener('submit', onSubmit, true);
@@ -621,6 +735,25 @@ export function attach(
   // visible input without the caret; that one then finds the focus already moved (NumberFieldRoot.tsx:347-359, 501-504).
   hidden?.addEventListener('focus', onHiddenFocus, true);
   hidden?.addEventListener('change', onHiddenChange);
+
+  // The handover at attach hands over what the person did meanwhile, as the `form` module's does (settled by the
+  // release-readiness work 2026-12-16, the owner may overturn it): a text other than the one C# rendered was typed before
+  // the module listened, so it is kept, without the characters the keydown gate would have stopped, and reported; a person
+  // who already left the input left it with that text, which the blur commits.
+  const typed = describeTyped(text, inactive() ? text : input.value, accepts);
+  if (typed.text !== text) {
+    writeTextValue(input, typed.text);
+    text = typed.text;
+    revision += 1;
+    send('OnInputChange', { ...typed, revision, event: eventInfo(undefined) } satisfies NumberFieldChangeReport);
+  }
+  write(options);
+  if (focused()) {
+    send('OnInputFocus', { event: eventInfo(undefined) } satisfies NumberFieldFocusReport);
+  } else if (revision > 0) {
+    revision += 1;
+    send('OnInputBlur', { revision, event: eventInfo(undefined) } satisfies NumberFieldBlurReport);
+  }
 
   return disposeOnLost(twin, {
     update(nextOptionsJson: string) {
@@ -645,6 +778,7 @@ export function attach(
       input.removeEventListener('blur', onBlur);
       input.removeEventListener('keydown', onKeyDownClaim);
       keyRoot.removeEventListener('keydown', onKeyDown as EventListener);
+      input.removeEventListener('beforeinput', onBeforeInput);
       input.removeEventListener('input', onInput);
       input.removeEventListener('paste', onPaste);
       input.removeEventListener('wheel', onWheel);

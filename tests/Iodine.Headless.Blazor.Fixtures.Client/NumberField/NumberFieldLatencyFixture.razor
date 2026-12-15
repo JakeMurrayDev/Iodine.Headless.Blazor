@@ -1,0 +1,98 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.NumberFieldFixtures
+@using System.Globalization
+@using Iodine.Headless.Blazor
+
+@*
+    The `number-field-latency` fixture (tests/browser/number-field.latency.spec.ts): a root with a scrub area, both steppers and
+    the input, allowWheelScrub on, that the spec types into at a person's pace while the circuit is slow. `?value=` the first
+    value (5; empty for none), `?min=`, `?max=`, `?step=`, `?culture=` (en-US). `?mode=`: `bound` (default, @bind-Value as an app
+    writes it), `own` (the value as DefaultValue, kept by the field), `refuse` (Value stays at the first value), `cap` (the app
+    stores at most 50) and `cancel` (every change is canceled). data-value is the app's value (the last change's in `own`),
+    data-changes and data-commits record `value/reason`; data-attached is rendered once the input's module is attached.
+*@
+<FixtureContainer Name="number-field-latency" data-attached="@(attached ? "true" : "false")" data-value="@Show(value)" data-changes="@string.Join(' ', changes)" data-commits="@string.Join(' ', commits)">
+    @if (Mode == "own")
+    {
+        <NumberFieldRoot DefaultValue="First" Min="Min" Max="Max" Step="Step" AllowWheelScrub="true" Culture="CultureValue" OnValueChange="Change" OnValueCommitted="Commit">@Parts</NumberFieldRoot>
+    }
+    else
+    {
+        <NumberFieldRoot Value="value" Min="Min" Max="Max" Step="Step" AllowWheelScrub="true" Culture="CultureValue" OnValueChange="Change" OnValueCommitted="Commit">@Parts</NumberFieldRoot>
+    }
+    <button type="button" data-testid="after">After</button>
+</FixtureContainer>
+
+@code {
+    private readonly List<string> changes = [];
+    private readonly List<string> commits = [];
+    private NumberFieldInput? input;
+    private double? value;
+    private bool attached;
+
+    [SupplyParameterFromQuery(Name = "value")]
+    public string? ValueText { get; set; }
+
+    [SupplyParameterFromQuery(Name = "mode")]
+    public string? Mode { get; set; }
+
+    [SupplyParameterFromQuery(Name = "min")]
+    public double? Min { get; set; }
+
+    [SupplyParameterFromQuery(Name = "max")]
+    public double? Max { get; set; }
+
+    [SupplyParameterFromQuery(Name = "step")]
+    public double? StepSize { get; set; }
+
+    [SupplyParameterFromQuery(Name = "culture")]
+    public string? CultureName { get; set; }
+
+    private StepValue Step => StepSize ?? 1;
+
+    private CultureInfo CultureValue => CultureInfo.GetCultureInfo(CultureName ?? "en-US");
+
+    private double? First => ValueText is null ? 5 : double.TryParse(ValueText, CultureInfo.InvariantCulture, out double number) ? number : null;
+
+    private RenderFragment Parts => @<text>
+        <NumberFieldScrubArea data-testid="scrub-area" style="display: inline-block; width: 100px; height: 20px">
+            Amount
+            <NumberFieldScrubAreaCursor data-testid="cursor" />
+        </NumberFieldScrubArea>
+        <NumberFieldDecrement data-testid="decrement">-</NumberFieldDecrement>
+        <NumberFieldInput @ref="input" data-testid="input" aria-label="Amount" />
+        <NumberFieldIncrement data-testid="increment">+</NumberFieldIncrement>
+    </text>;
+
+    /// <inheritdoc />
+    protected override void OnInitialized() => value = First;
+
+    /// <inheritdoc />
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || !RendererInfo.IsInteractive)
+        {
+            return;
+        }
+
+        await input!.TwinAttached;
+        attached = true;
+        StateHasChanged();
+    }
+
+    private void Change(ValueChangeEventArgs<double?> e)
+    {
+        changes.Add($"{Show(e.Value)}/{e.Details.Reason.ToLiteral()}");
+        if (Mode == "cancel")
+        {
+            e.Details.Cancel();
+        }
+        else if (Mode != "refuse")
+        {
+            value = Mode == "cap" && e.Value > 50 ? 50 : e.Value;
+        }
+    }
+
+    private void Commit(ValueCommittedEventArgs<double?> e) => commits.Add($"{Show(e.Value)}/{e.Details.Reason.ToLiteral()}");
+
+    private static string Show(double? number) => number is double given ? given.ToString(CultureInfo.InvariantCulture) : "null";
+}
