@@ -678,9 +678,15 @@ function addPreviouslyFocusedElement(element: Element | null | undefined): void 
   }
 }
 
-function getPreviouslyFocusedElement(): Element | undefined {
+function getPreviouslyFocusedElement(isGone?: (element: Element) => boolean): Element | undefined {
   clearDisconnectedPreviouslyFocusedElements();
-  return previouslyFocusedElements[previouslyFocusedElements.length - 1]?.deref();
+  for (let index = previouslyFocusedElements.length - 1; index >= 0; index--) {
+    const element = previouslyFocusedElements[index]?.deref();
+    if (element && !isGone?.(element)) {
+      return element;
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -1839,13 +1845,13 @@ export function attach(
 
       const referenceReturnElement = reference?.isConnected ? reference : null;
       // C# stops the manager before the `portal` module takes the moved popup out of the document, while Base UI's cleanup
-      // runs once its portal node left it: an element focused inside the popup when the effect armed (a re-arm while open)
-      // is disconnected there, so it is no return target here either.
-      const leaving = disposed || removed;
+      // runs once its portal node left it: an element focused inside the popup when the effect armed (a re-arm while open),
+      // or recorded as the popup lost its focus to the body, is disconnected there, so it is no return target here either.
+      const isLeaving = (element: Element) => (disposed || removed) && contains(portalNode(floating) ?? floating, element);
       const previousReturnElement =
         elementFocusedBeforeOpen?.isConnected &&
         getNodeName(elementFocusedBeforeOpen) !== 'body' &&
-        !(leaving && contains(portalNode(floating) ?? floating, elementFocusedBeforeOpen))
+        !isLeaving(elementFocusedBeforeOpen)
           ? elementFocusedBeforeOpen
           : null;
 
@@ -1854,7 +1860,7 @@ export function attach(
         : referenceReturnElement || previousReturnElement;
 
       if (!defaultReturnElement) {
-        defaultReturnElement = getPreviouslyFocusedElement() || null;
+        defaultReturnElement = getPreviouslyFocusedElement(isLeaving) || null;
       }
 
       if (!hasTarget(options.returnFocusElement, options.returnFocusId)) {

@@ -1499,6 +1499,39 @@ describe('FloatingFocusManager', () => {
       expect(document.activeElement).toBe(reference);
     });
 
+    it('port: focus lost inside the leaving popup is no return target when what opened it is gone', async () => {
+      // A menu item opened the dialog and went away with its menu; the `portal` module puts the popup back hidden before the
+      // manager stops, so the field inside loses focus to the body while it is still connected.
+      const trigger = element('button', 'trigger', { id: 'trigger' });
+      const menu = element('div', undefined, { id: 'menu', 'data-open': '' });
+      const item = element('button', 'item');
+      menu.append(item);
+      const floating = element('div', undefined, { 'data-open': '' });
+      const field = element('input');
+      floating.append(field);
+      document.body.append(trigger, menu);
+      trigger.focus();
+
+      const opener = attachManager(menu);
+      await settle();
+      expect(document.activeElement).toBe(item);
+
+      document.body.append(floating);
+      const manager = attachManager(floating, { openInteractionType: null });
+      await settle();
+      expect(document.activeElement).toBe(field);
+      opener.handle.dispose();
+      menu.remove();
+      await settle();
+
+      field.blur();
+      floating.removeAttribute('data-open');
+      manager.handle.dispose();
+      await settle();
+
+      expect(document.activeElement).toBe(trigger);
+    });
+
     it('does not return focus while open when the reference changes', async () => {
       const first = element('button', 'first', { id: 'first' });
       const second = element('button', 'second', { id: 'second' });
