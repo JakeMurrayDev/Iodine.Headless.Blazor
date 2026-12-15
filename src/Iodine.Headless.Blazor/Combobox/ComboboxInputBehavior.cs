@@ -577,7 +577,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         ComboboxStore root = Store;
         // AUT-KEY-07 (design point 1 (ii)): in None mode the stop reads the activated item's value.
         bool stops = (root.State.SelectionMode == ComboboxSelectionMode.None ? root.HasActivatedValue : root.State.HasSelectedValue) && !root.State.Inline;
-        Task<ChangeEventDetails> clearing = root.ClearAsync(EventReason.EscapeKey, snapshot);
+        Task<ChangeEventDetails> clearing = root.ClearByEscapeAsync(snapshot);
         if (!clearing.IsCompleted)
         {
             _ = Observe(clearing);
@@ -693,7 +693,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             return;
         }
 
-        await root.ClearAsync(EventReason.EscapeKey, request.Event);
+        await root.ClearByEscapeAsync(request.Event);
     }
 
     private void OnInputValueCommitted()

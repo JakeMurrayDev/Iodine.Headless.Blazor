@@ -165,15 +165,10 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     /// <param name="event">The keydown, or <see langword="null"/> once the synthetic click was dispatched.</param>
     public abstract void SetSelectionEvent(EventSnapshot? @event);
 
-    /// <summary>Clears the selection and the input text, as the clear button and the closed Escape do.</summary>
-    /// <param name="reason">The request's reason: <see cref="EventReason.ClearPress"/> or <see cref="EventReason.EscapeKey"/>.</param>
-    /// <param name="event">The native event, or <see langword="null"/>.</param>
-    /// <param name="shareDetails">
-    /// <see langword="true"/> for one details object for the text and the value (the closed Escape); <see langword="false"/>
-    /// for one each (the clear button), so canceling the text's change leaves the value's.
-    /// </param>
-    /// <returns>A task that completes with the value's details, whose <see cref="ChangeEventDetails.IsPropagationAllowed"/> the module reads.</returns>
-    public abstract Task<ChangeEventDetails> ClearAsync(EventReason reason, EventSnapshot? @event, bool shareDetails = true);
+    /// <summary>Clears the input text and the selection for an Escape on the closed popup's input.</summary>
+    /// <param name="event">The keydown.</param>
+    /// <returns>A task that completes with the details both changes share, whose <see cref="ChangeEventDetails.IsPropagationAllowed"/> the module reads.</returns>
+    public abstract Task<ChangeEventDetails> ClearByEscapeAsync(EventSnapshot @event);
 
     /// <summary>Takes the text a browser autofilled into the hidden input.</summary>
     /// <param name="text">The autofilled text.</param>
@@ -836,6 +831,8 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         {
             handlerQuery = null;
         }
+
+        await SettleLabelSyncAsync();
     }
 
     /// <inheritdoc />
@@ -867,6 +864,16 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         await ClearAsync(EventReason.ClearPress, @event, shareDetails: false);
         await ClearHighlightAsync(@event);
     });
+
+    // ComboboxInput.tsx:347-362: the text and the value, with one details object. The label's sync follows in the same commit
+    // (AriaCombobox.tsx:1291-1308); left for a later event, it would write the cleared label over the next typed text.
+    /// <inheritdoc />
+    public override async Task<ChangeEventDetails> ClearByEscapeAsync(EventSnapshot @event)
+    {
+        ChangeEventDetails? details = null;
+        await RunHandlerAsync(async () => details = await ClearAsync(EventReason.EscapeKey, @event, shareDetails: true));
+        return details!;
+    }
 
     // CMB-EVT-11 (AriaCombobox.tsx:1627-1689): multiple mode ignores the text; no-selection mode writes it; single mode
     // requests the first value whose serialized text or label matches it case-insensitively, with the reason none (a
@@ -931,33 +938,6 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         {
             renderedList = null;
         }
-    }
-
-    /// <inheritdoc />
-    public override async Task<ChangeEventDetails> ClearAsync(EventReason reason, EventSnapshot? @event, bool shareDetails = true)
-    {
-        // ComboboxInput.tsx:347-362 (the closed Escape, one details object) and ComboboxClear.tsx:108-117 (the clear button,
-        // one for the text and one for the value): the text, then the value.
-        ChangeEventDetails textDetails = CreateDetails(reason, @event);
-        await SetInputValueAsync(string.Empty, textDetails);
-        ChangeEventDetails details = shareDetails ? textDetails : CreateDetails(reason, @event);
-        if (Multiple)
-        {
-            await SetSelectedValuesAsync([], details);
-        }
-        else if (Single)
-        {
-            await SetSelectedValueAsync(default!, details, present: false);
-        }
-        else
-        {
-            // AUT-STA-08 (design point 1 (ii)): the internal value resets to null, which no callback reports.
-            singlePresent = false;
-            valueState.SetValueIfUncontrolled(default!);
-            Write(State with { SelectionRevision = State.SelectionRevision + 1 });
-        }
-
-        return details;
     }
 
     /// <inheritdoc />
@@ -1584,12 +1564,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             await MatchAutofillAsync(autofill.Text, autofill.Details, awaitRead: false);
         }
 
-        // A handler's own label sync runs after it (RunHandlerAsync): on Server a render inside the handler reaches this boundary
-        // before the handler's open request, which a typed reopen needs first.
-        if (!handlingEvent)
-        {
-            await RunLabelSyncAsync();
-        }
+        await SettleLabelSyncAsync();
 
         SyncSelectedIndex();
         await ResolvePendingHighlightAsync();
@@ -1801,6 +1776,33 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
     }
 
+    // `shareDetails`: one details object for the text and the value, so canceling the text's change cancels the value's too.
+    private async Task<ChangeEventDetails> ClearAsync(EventReason reason, EventSnapshot @event, bool shareDetails)
+    {
+        // ComboboxInput.tsx:347-362 (the closed Escape, one details object) and ComboboxClear.tsx:108-117 (the clear button,
+        // one for the text and one for the value): the text, then the value.
+        ChangeEventDetails textDetails = CreateDetails(reason, @event);
+        await SetInputValueAsync(string.Empty, textDetails);
+        ChangeEventDetails details = shareDetails ? textDetails : CreateDetails(reason, @event);
+        if (Multiple)
+        {
+            await SetSelectedValuesAsync([], details);
+        }
+        else if (Single)
+        {
+            await SetSelectedValueAsync(default!, details, present: false);
+        }
+        else
+        {
+            // AUT-STA-08 (design point 1 (ii)): the internal value resets to null, which no callback reports.
+            singlePresent = false;
+            valueState.SetValueIfUncontrolled(default!);
+            Write(State with { SelectionRevision = State.SelectionRevision + 1 });
+        }
+
+        return details;
+    }
+
     private async Task<bool> SetSelectedValueAsync(TValue value, ChangeEventDetails details, bool present = true)
     {
         // AriaCombobox.tsx:854-877 (setSelectedValue, single).
@@ -1894,6 +1896,10 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             }
         }
     }
+
+    // The sync of a selection that no RunHandlerAsync wraps. A handler's own sync runs after it: on Server a render inside the
+    // handler reaches the batch boundary before the handler's open request, which a typed reopen needs first.
+    private Task SettleLabelSyncAsync() => handlingEvent ? Task.CompletedTask : RunLabelSyncAsync();
 
     private async Task SyncInputToSelectedLabelAsync()
     {
@@ -2510,7 +2516,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         if (index >= 0)
         {
             ItemSlot<TValue> slot = State.HasItems ? filteredSlots[index] : renderedValues[index];
-            return slot.Present && !ValueNull.IsNull(slot.Value) ? SetSelectedValueAsync(slot.Value, details) : Task.CompletedTask;
+            return slot.Present && !ValueNull.IsNull(slot.Value) ? SelectAutofilledAsync(slot.Value, details) : Task.CompletedTask;
         }
 
         Task read = MatchRenderedLabelAsync(text, details);
@@ -2544,8 +2550,14 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
         if (TryMatchRenderedLabel(text, rendered, out TValue value))
         {
-            await SetSelectedValueAsync(value, details);
+            await SelectAutofilledAsync(value, details);
         }
+    }
+
+    private async Task SelectAutofilledAsync(TValue value, ChangeEventDetails details)
+    {
+        await SetSelectedValueAsync(value, details);
+        await SettleLabelSyncAsync();
     }
 
     // findSerializedMatchIndex (AriaCombobox.tsx:1637-1642) over valuesRef: the filtered values with items, else the mounted
