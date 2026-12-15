@@ -453,13 +453,30 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
     {
         WarnAboutLength();
         await slots!.AfterRenderAsync(Enabled, Element, Id ?? GeneratedId);
+
+        // The part can go while the browser answers: what follows would attach a behavior nothing disposes, to no element.
+        if (IsDisposed)
+        {
+            return;
+        }
+
         await fieldHalf!.AfterRenderAsync(ControlId, Length > 0 ? hiddenInput : null, normalized, valueVersion);
+        if (IsDisposed)
+        {
+            return;
+        }
+
         if (!hiddenValueHandedOver && fieldHalf.TwinAttached.IsCompleted)
         {
             hiddenValueHandedOver = true;
         }
 
         await ProcessCommittedValueAsync();
+        if (IsDisposed)
+        {
+            return;
+        }
+
         await SyncTwinAsync();
     }
 

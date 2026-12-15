@@ -425,8 +425,23 @@ public sealed partial class RadioRoot<TValue> : PartBase<RadioRootState>, IRegis
             await item.AfterRenderAsync(Element);
         }
 
+        // The part can go while the browser answers: what follows would attach a behavior nothing disposes, to no element.
+        if (disposed)
+        {
+            return;
+        }
+
         await AttachInputAsync();
+        if (disposed)
+        {
+            return;
+        }
+
         await fieldBehavior!.AfterRenderAsync(Element, RootId, GeneratedId!, input, InputId);
+        if (disposed)
+        {
+            return;
+        }
 
         // RAD-STA-05; radio/root/RadioRoot.tsx:98-102: a radio mounted checked fills its field, once; only the group
         // clears it (RDG-STA-05).

@@ -248,6 +248,13 @@ public sealed partial class AvatarImage : PartBase<AvatarImageState>
         }
 
         await SyncImageLoadAsync();
+
+        // The part can go while the browser answers: what follows would attach a behavior nothing disposes, to no element.
+        if (disposed)
+        {
+            return;
+        }
+
         await SyncTransitionAsync();
     }
 

@@ -159,6 +159,13 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
         await interactionsSync;
         await referenceSync;
         await itemSync;
+
+        // The part can go while the browser answers: what follows would attach a behavior nothing disposes, to no element.
+        if (disposed)
+        {
+            return;
+        }
+
         await SyncSubmenuModuleAsync(element);
     }
 

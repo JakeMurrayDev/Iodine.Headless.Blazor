@@ -11,7 +11,7 @@ namespace Iodine.Headless.Blazor.Tests.Components.Rendering;
 /// <summary>
 /// What a family leaves behind when its tree goes while the circuit lives on, which is every navigation of an interactive
 /// page: no browser-side behavior, no .NET reference the browser could call, and no component the garbage collector cannot
-/// take. A circuit that is gone raises nothing.
+/// take. The same holds when the tree goes while the browser has not answered yet, and a circuit that is gone raises nothing.
 /// </summary>
 [Collection(StaticContentSkipCollection.Name)]
 public sealed class RemovedTreeTests
@@ -19,6 +19,18 @@ public sealed class RemovedTreeTests
     private const string WarningsSwitch = "Iodine.Headless.Blazor.DevelopmentWarnings";
 
     public static TheoryData<string, bool> Families() => StaticContentEquivalenceTests.Families();
+
+    public static TheoryData<string, string> HeldCalls()
+    {
+        TheoryData<string, string> data = [];
+        foreach (string family in StaticContentEquivalenceTests.s_trees.Keys)
+        {
+            data.Add(family, "import");
+            data.Add(family, "attach");
+        }
+
+        return data;
+    }
 
     [Theory(DisplayName = "port: a removed tree leaves no browser behavior, no .NET reference and no component behind")]
     [Trait("Requirement", "ADR16-11")]
@@ -40,6 +52,25 @@ public sealed class RemovedTreeTests
         {
             AppContext.SetSwitch(WarningsSwitch, true);
         }
+    }
+
+    [Theory(DisplayName = "port: a tree removed before the browser answered leaves nothing behind once it answers")]
+    [Trait("Requirement", "ADR16-11")]
+    [MemberData(nameof(HeldCalls))]
+    public async Task A_tree_removed_before_the_browser_answered_leaves_nothing_behind(string family, string held)
+    {
+        RecordingRuntime runtime = new() { Held = held };
+        FailureLog log = new();
+        await using BunitContext context = Context(runtime, new Instances(), log);
+        IRenderedComponent<RemovableTree> cut = MountAndRemove(context, family);
+
+        log.Failures.Clear();
+        runtime.ElementsGone = true;
+
+        await cut.InvokeAsync(runtime.Gate.SetResult);
+
+        await ReleasedAsync(context, cut, runtime);
+        Assert.Empty(log.Failures);
     }
 
     [Theory(DisplayName = "port: a tree whose circuit is gone is removed without an error")]
