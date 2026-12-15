@@ -1,5 +1,5 @@
 import { devices, type Browser, type BrowserContextOptions, type Locator, type Page } from '@playwright/test';
-import { expect, isScrollLocked, test, waitForPositioned, type RenderMode } from './helpers';
+import { expect, Fixture, isScrollLocked, test, waitForPositioned, type RenderMode } from './helpers';
 import { gotoOtp } from './otp-field.helpers';
 import { gotoPopupFixture, openChanges, settle, type PopupFixtureOptions } from './suites/popupFixture';
 
@@ -260,8 +260,39 @@ test.describe('text composition', () => {
     await expect(field).toHaveAttribute('aria-expanded', 'false');
   });
 
-  // Playwright's Firefox fills a field as an input method does, with trusted events: the composition, then one more `input`
-  // after `compositionend`. The other engines get one `input`.
+  // Playwright's Firefox fills a field as an emoji panel or a dictation may, with trusted events: a composition with no `input`
+  // in it, then one `input` after `compositionend`. The other engines get one `input`.
+  for (const [name, fixtureName, options, text, shown] of [
+    ['a Combobox', 'combobox-root-a', { items: 'apple|banana|cherry' }, 'ban', 'banana'],
+    ['an Autocomplete', 'autocomplete-root', {}, 'ban', 'banana'],
+  ] as const) {
+    test(`port: a text an input method commits in one step opens the list of ${name}`, { tag: '@coverage' }, async ({ page, mode }) => {
+      const fixture = await gotoPopupFixture(page, mode, fixtureName, options);
+      const field = page.getByTestId('input');
+
+      await field.fill(text);
+
+      await expect(field).toHaveAttribute('aria-expanded', 'true');
+      await expect(page.getByRole('option', { name: shown, exact: true })).toBeVisible();
+      await expect(field).toHaveValue(text);
+      expect(await openChanges(fixture)).toEqual(['true:input-change']);
+    });
+  }
+
+  // The filter's reports all come from the composition's end, so the `input` after it adds nothing.
+  test('port: a text an input method commits in one step filters a Menu and highlights its first match', { tag: '@coverage' }, async ({ page, mode }) => {
+    await page.goto(`/${mode}/menu-filter-root?auto=true`, { waitUntil: 'commit' });
+    await page.locator(Fixture.started).waitFor({ state: 'attached' });
+    const fixture = page.locator(Fixture.interactive('menu-filter-root'));
+    await expect(fixture).toHaveAttribute('data-attached', 'true');
+
+    await page.getByRole('searchbox', { name: 'Filter actions' }).fill('d');
+
+    await expect(page.getByRole('menuitem', { name: 'Delete', exact: true })).toHaveAttribute('data-highlighted', '');
+    await expect(page.getByRole('menuitem', { name: 'Rename', exact: true })).toHaveCount(0);
+    await expect(fixture).toHaveAttribute('data-value-changes', 'd:input-change');
+  });
+
   test('port: a text an input method commits into a one-time code slot is handled once', { tag: '@coverage' }, async ({ page, mode }) => {
     const { fixture, slot } = await gotoOtp(page, mode);
 

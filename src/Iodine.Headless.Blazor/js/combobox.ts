@@ -260,6 +260,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   let options = initial;
   let composing = false;
   let compositionText: string | null = null;
+  // The text React's value tracker would hold during a composition: the one it began with, then each `input`'s.
+  let trackedText = '';
   let lastRevision = initial.valueRevision ?? 0;
   let lastSubmit = initial.submitRevision ?? 0;
   let seq = 0;
@@ -329,6 +331,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       return;
     }
     composing = true;
+    trackedText = element.value;
   };
 
   const onCompositionEnd = (event: Event): void => {
@@ -336,19 +339,22 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       return;
     }
     composing = false;
-    compositionText = element.value;
+    // React's onChange follows for an `input` whose text its tracker has not seen, and only onChange opens the popup. A text
+    // committed with no `input` during the composition (Firefox sends it after the end) is therefore still to come.
+    compositionText = element.value === trackedText ? trackedText : null;
     resetListScroll();
     // ComboboxInput.tsx:230-238: the composition's end only writes the text (the Combobox audit's F7, 2026-12-01).
     report(element.value, true, false, event, true);
   };
 
   const onInput = (event: Event): void => {
-    // Chromium can follow compositionend with an input of the same text; it was reported at the end of the composition.
+    // An `input` after compositionend (Firefox's, and at times Chromium's) that repeats the text of one before it is no change.
     if (!composing && compositionText !== null && element.value === compositionText) {
       compositionText = null;
       return;
     }
     compositionText = null;
+    trackedText = element.value;
     const typed = isTypedInput(event, composing);
     // AriaCombobox.tsx:676-707 resets inside the handler, before the highlight its commit scrolls to; on WebAssembly the report
     // runs C#, and a restored highlight's scroll, before it returns, so the reset goes first (CMB-PTR-13).

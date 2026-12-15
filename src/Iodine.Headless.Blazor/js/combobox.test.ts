@@ -134,6 +134,29 @@ describe('the input', () => {
     ]);
   });
 
+  // React's onChange fires for an `input` whose text differs from the last `input`'s, and only onChange opens the popup.
+  it('port: a text committed with no input during the composition reports the input that follows it as typed', () => {
+    const { input, fake } = setupInput();
+    input.dispatchEvent(new CompositionEvent('compositionstart'));
+    input.value = 'a';
+    input.dispatchEvent(new CompositionEvent('compositionend'));
+    typeInto(input, 'a', 'insertCompositionText');
+    const changes = fake.reported<ComboboxInputChange>('OnInputChange');
+    expect(changes.map((change) => [change.text, change.typed, change.composing, change.compositionEnd === true])).toEqual([
+      ['a', true, false, true],
+      ['a', true, false, false],
+    ]);
+  });
+
+  it('port: a composition that ends on the text it began with reports no typed change for the input that follows it', () => {
+    const { input, fake } = setupInput('a');
+    input.dispatchEvent(new CompositionEvent('compositionstart'));
+    input.dispatchEvent(new CompositionEvent('compositionend'));
+    typeInto(input, 'a', 'insertCompositionText');
+    const changes = fake.reported<ComboboxInputChange>('OnInputChange');
+    expect(changes.map((change) => [change.text, change.compositionEnd === true])).toEqual([['a', true]]);
+  });
+
   it('port: on Android a composition is not tracked, so each change is committed as typed input', () => {
     const { input, fake } = setupInput('', {}, false, android);
     input.dispatchEvent(new CompositionEvent('compositionstart'));
