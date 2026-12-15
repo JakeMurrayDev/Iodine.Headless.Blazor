@@ -47,6 +47,16 @@ builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents(options => options.MaxBufferedUnacknowledgedRenderBatches = 32);
 ```
 
+### Long text
+
+Blazor Server accepts messages of up to 32 KB from the browser and closes the connection when one is larger. A form control sends its whole text with each change, so about 30,000 plain characters is the most it can hold, and fewer with accents, emoji or line breaks. Beyond that, the text is lost, and the page can reconnect again and again until the user reloads it. Set a `maxlength` on the control, or raise the limit:
+
+```csharp title="Program.cs"
+builder.Services.AddRazorComponents()
+    .AddInteractiveServerComponents()
+    .AddHubOptions(options => options.MaximumReceiveMessageSize = 256 * 1024);
+```
+
 With Auto, a first visit runs on the server, so all of this applies to it.
 
 ## Events and callbacks
