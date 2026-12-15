@@ -19,9 +19,31 @@ Implements the parts as C# classes in the namespace `Iodine.Headless.Blazor` (fl
 - `wwwroot/` is esbuild output (the initializer and `js/<module>.js`): ignored by git, rebuilt by the `IodineBuildJs` target on every build (or `npm run build:js`), never edited; `js/CONTEXT.md` has the toolchain rules.
 - Consumed by every project under `tests/`.
 
+## Public API
+
+Every public and protected member is a promise for the whole of 1.x. The promise is written down twice, and the build compares the code with both records:
+
+- `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` in this folder (`Microsoft.CodeAnalysis.PublicApiAnalyzers`, build-time only): every public symbol, the members the generators emit included, with its type, nullability, parameter names, parameter defaults, constant values and enum values. A difference fails the build (RS0016 for a symbol the files do not list, RS0017 for a line no symbol matches).
+- The last stable package on nuget.org (the SDK's package validation, in `dotnet pack`), once `PackageValidationBaselineVersion` in `Directory.Build.props` names it. Empty means no comparison and no download, which is how 1.0.0 itself is built.
+
+What neither sees (a parameter's initializer, `[EditorRequired]`, `[CascadingTypeParameter]`, a Razor attribute that no longer binds, the rendered markup) is held by `tests/Iodine.Headless.Blazor.Tests.SourceCompatibility`.
+
+**Adding a member (a minor release).** Write it, build, and add the line RS0016 names to `PublicAPI.Unshipped.txt`: the IDE's fix does it, or `dotnet format analyzers src/Iodine.Headless.Blazor --diagnostics RS0016`. Review that diff as the decision it is. Then:
+
+- a new optional argument is a new overload, never a new parameter on a shipped method;
+- a new field of a shipped record (a `<Part>State`, an event argument, `RenderProps`) is a `{ get; init; }` property in the record's body, never a positional parameter, which would change the constructor and `Deconstruct`; the `[PartState]` generator projects body properties too;
+- a new member of a public interface has a default implementation;
+- a new enum member goes last, so no shipped value moves; a consumer's `switch` must already have a default arm;
+- a new parameter on a part must not be named like an HTML attribute consumers pass today, because Razor matches names without case and the attribute would stop reaching the element.
+
+**Forbidden in 1.x.** Changing or deleting a line of `PublicAPI.Shipped.txt`; adding `[EditorRequired]` to a shipped parameter; changing a parameter's default. Deprecate instead, and remove in 2.0.0, where a removed line is recorded in `PublicAPI.Unshipped.txt` with the prefix `*REMOVED*`.
+
+**Releasing a stable version.** In the commit the tag will name, move every line of `PublicAPI.Unshipped.txt` to `PublicAPI.Shipped.txt` (keep the order: `LC_ALL=C sort`) and leave `#nullable enable` in the first. Once the package is on nuget.org, set `PackageValidationBaselineVersion` to it in the next commit. Never add `CompatibilitySuppressions.xml` in 1.x: it is the record of a break.
+
 ## Human check
 
 - A new type sits in the right namespace and follows the member order of ADR 08 §5; private static fields are `s_camelCase`, other private fields carry no prefix.
 - Nothing in the library uses reflection; the build is warning-free.
 - A family folder changes together with its component document and its `tests/browser/<family>.spec.ts`.
 - `BaseUIVersion` and the package description still name the Base UI pin in `docs/conventions.md` §1.
+- A diff of `PublicAPI.Shipped.txt` only adds lines, and only in a release commit.
