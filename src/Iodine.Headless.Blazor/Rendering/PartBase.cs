@@ -302,8 +302,10 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     /// </exception>
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
-        // The components this render creates are not this part's: their state must not capture it as its owner.
+        // The components this render creates are not this part's: their state must not capture it as its owner. When the
+        // parameters were set outside a render batch they render inside the set, and a render they ask for is their own.
         ConsumerTasks.SuspendOwner(this);
+        inSetParameters = false;
         hasRendered = true;
         lastRenderedEnabled = Enabled;
         if (!Enabled && Render is null && RenderFunction is null)
@@ -630,6 +632,20 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
             handler(args);
             return Task.CompletedTask;
         });
+    }
+
+    // ADR 16 rule 11: hides the framework's method for the library's parts, so that the only request ShouldRender may skip is
+    // the one the framework makes itself at the end of a parameter set. A part that notifies itself while its parameters are
+    // set (its OnParametersSet writes the store it reads, or registers with a context it listens to) has changed.
+    /// <summary>Notifies the part that its state has changed, so that it renders again.</summary>
+    private protected new void StateHasChanged()
+    {
+        if (inSetParameters)
+        {
+            parametersChanged = true;
+        }
+
+        base.StateHasChanged();
     }
 
     /// <summary>Assigns known parameters directly from <paramref name="parameters"/> without reflection or dictionary allocation.</summary>
