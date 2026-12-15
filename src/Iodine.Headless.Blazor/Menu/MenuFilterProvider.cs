@@ -1,6 +1,8 @@
 using System.Globalization;
+using Iodine.Headless.Blazor.Rendering;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Iodine.Headless.Blazor;
@@ -24,6 +26,9 @@ public sealed class MenuFilterProvider : ComponentBase, IConsumerTaskOwner
 
     [Inject]
     private ILogger<MenuFilterProvider> Logger { get; set; } = null!;
+
+    [Inject]
+    private IServiceProvider Services { get; set; } = null!;
 
     // MNU-API-54
     /// <summary>Gets or sets the function that decides whether an item matches the query: the item's text and the trimmed query.</summary>
@@ -111,8 +116,15 @@ public sealed class MenuFilterProvider : ComponentBase, IConsumerTaskOwner
     /// <inheritdoc />
     protected override void OnParametersSet()
     {
+        AutoHighlightValue autoHighlight = AutoHighlight ?? false;
+        if (context is { AutoHighlight: var applied } && (applied.IsEnabled != autoHighlight.IsEnabled || applied.IsAlways != autoHighlight.IsAlways))
+        {
+            // The input and the list read it while they render, so each renders at its next parameter set.
+            Services.GetService<PartIdGenerator>()?.ConfigurationChanged();
+        }
+
         context ??= new MenuFilterProviderContext(Logger, this);
-        context.Apply(Filter, filterSupplied, AutoHighlight ?? false, Culture, valueSupplied, Value ?? "", DefaultValue, ValueChanged, OnValueChange);
+        context.Apply(Filter, filterSupplied, autoHighlight, Culture, valueSupplied, Value ?? "", DefaultValue, ValueChanged, OnValueChange);
     }
 
     /// <inheritdoc />

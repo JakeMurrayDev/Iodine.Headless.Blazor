@@ -611,10 +611,10 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
     }
 
     // The settings the parts read while their parameters are set (PartIdGenerator.Configuration).
-    private readonly record struct ComboboxSettings(ComboboxSelectionMode SelectionMode, bool Inline, bool Disabled, bool ReadOnly, bool Required, bool Grid, bool Virtualized, bool Modal)
+    private readonly record struct ComboboxSettings(ComboboxSelectionMode SelectionMode, bool Inline, bool Disabled, bool ReadOnly, bool Required, bool Grid, bool Virtualized, bool Modal, bool HasItems)
     {
         public static ComboboxSettings Of(ComboboxStoreState state) =>
-            new(state.SelectionMode, state.Inline, state.Disabled, state.ReadOnly, state.Required, state.Grid, state.Virtualized, state.Modal);
+            new(state.SelectionMode, state.Inline, state.Disabled, state.ReadOnly, state.Required, state.Grid, state.Virtualized, state.Modal, state.HasItems);
     }
 
     private readonly record struct DismissKey(bool Enabled, bool Inline, bool BubbleEscape, string? Trigger, string? Clear, string? Chips, string? InputGroup);
