@@ -154,6 +154,7 @@ internal sealed class RecordingRuntime : IJSRuntime
             // The options are the last text argument; a first one is the element's id.
             Handle handle = new(runtime, path[(path.LastIndexOf('/') + 1)..], args?.OfType<string>().LastOrDefault() ?? "{}");
             handle.References = ReferencesOf(args);
+            handle.Target = args is [ElementReference attached, ..] ? attached.Id : args is [string id, _, ..] ? id : null;
             runtime.Behaviors.Add(handle);
             return (TValue)(object)handle;
         }
@@ -178,6 +179,9 @@ internal sealed class RecordingRuntime : IJSRuntime
 
         /// <summary>Gets or sets the ids of the elements the newest options name by index.</summary>
         public string?[] References { get; set; } = [];
+
+        /// <summary>Gets or sets the id of the element the behavior was attached to, or <see langword="null"/> for none.</summary>
+        public string? Target { get; set; }
 
         private async ValueTask<TValue> Answer<TValue>(string identifier, object?[]? args)
         {
@@ -232,6 +236,12 @@ internal sealed class RecordedBehaviors
 
     /// <summary>Gets the module of each behavior that is still attached.</summary>
     public IEnumerable<string> Live => Handles().Where(handle => !handle.Disposed).Select(handle => handle.Module);
+
+    /// <summary>Gets the module of every live behavior on one element, in order.</summary>
+    /// <param name="element">The element's id.</param>
+    /// <returns>The module file names.</returns>
+    public string[] On(string element) =>
+        [.. Handles().Where(handle => !handle.Disposed && string.Equals(handle.Target, element, StringComparison.Ordinal)).Select(static handle => handle.Module).Order(StringComparer.Ordinal)];
 
     /// <summary>Gets the type each .NET reference the browser was given and still holds points to.</summary>
     public IReadOnlyList<string> LiveReferences

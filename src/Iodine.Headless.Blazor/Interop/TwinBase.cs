@@ -369,6 +369,24 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         return revision;
     }
 
+    // The release-readiness work of 2026-12-16: an attach joins the dictionary when it is sent, so this also releases one that
+    // still waits for its answer, which the part that sent it cannot do: it has no handle yet.
+    /// <summary>Disposes the handle of every element but one, for a part that has a single element at a time.</summary>
+    /// <param name="key">The element reference id or element id whose handle stays, or <see langword="null"/> to keep none.</param>
+    /// <returns>A task that completes once the browser let go of the other elements.</returns>
+    internal ValueTask KeepOnlyAsync(string? key)
+    {
+        foreach (string attached in handles.Keys)
+        {
+            if (!string.Equals(attached, key, StringComparison.Ordinal))
+            {
+                return DisposeOthersAsync(key);
+            }
+        }
+
+        return default;
+    }
+
     // Generic over the target so an ElementReference reaches the interop argument array unboxed until that call.
     private async ValueTask<TwinHandle<TOptions>> AttachAsync<TTarget>(string key, TTarget elementOrId, string? elementCaptureId, TOptions options, TwinReferences? references, bool throwsWhenGone = false)
     {
@@ -409,6 +427,17 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         }
 
         return handle;
+    }
+
+    private async ValueTask DisposeOthersAsync(string? key)
+    {
+        foreach (TwinHandle<TOptions> handle in handles.Values.ToArray())
+        {
+            if (!string.Equals(handle.Key, key, StringComparison.Ordinal))
+            {
+                await handle.DisposeAsync();
+            }
+        }
     }
 
     // Issue 132 (design point 10-132a (b), chosen by the user 2026-11-28; ADR 04 Amendments 2026-11-28): a render that

@@ -290,6 +290,86 @@ public sealed class RemovedTreeTests
         Assert.True(problems.IsEmpty, string.Join('\n', problems.Order(StringComparer.Ordinal)));
     }
 
+    // A button's behavior works on one element. `Render` can give the part another one, and `Enabled` takes it and gives a new one
+    // back: after the behavior was attached, or while its attach waits, which then finds no element.
+    [Theory(DisplayName = "port: the behavior of every button follows the part to a new element")]
+    [Trait("Requirement", "ADR04-REATTACH")]
+    [InlineData(nameof(Button.Render), false)]
+    [InlineData(nameof(Button.Render), true)]
+    [InlineData(nameof(Button.Enabled), false)]
+    [InlineData(nameof(Button.Enabled), true)]
+    public async Task The_behavior_of_every_button_follows_the_part_to_a_new_element(string parameter, bool attaching)
+    {
+        ConcurrentBag<string> problems = [];
+        int buttons = 0;
+        await Parallel.ForEachAsync(await PartsWithAsync(parameter), Xunit.TestContext.Current.CancellationToken, async (part, _) =>
+        {
+            if (!await ChangeAsync(false))
+            {
+                return;
+            }
+
+            Interlocked.Increment(ref buttons);
+            if (attaching)
+            {
+                await ChangeAsync(true);
+            }
+
+            // Whether the part has a button's behavior before the change.
+            async Task<bool> ChangeAsync(bool held)
+            {
+                RecordingRuntime runtime = new() { Held = held ? "attach" : null };
+                Instances instances = new();
+                await using BunitContext context = Context(runtime, instances, new FailureLog());
+                IRenderedComponent<RemovableTree> cut = Mount(context, part.Mount);
+                cut.Render();
+                await SettleAsync(cut, runtime, held);
+                HashSet<string> gone = instances.Elements();
+                string[] before = [.. ElementsOf(cut, part.Part).Where(HasBehavior)];
+                cut.Render(p => p.Add(x => x.Path, part.Path).Add(x => x.Given, part.Given));
+                gone.ExceptWith(instances.Elements());
+                if (!held && !before.Any(gone.Contains))
+                {
+                    return false;
+                }
+
+                runtime.Removed = gone;
+                if (held)
+                {
+                    await cut.InvokeAsync(runtime.Gate.SetResult);
+                }
+
+                await SettleAsync(cut, runtime);
+                if (parameter is nameof(Button.Enabled))
+                {
+                    cut.Render(p => p.Add(x => x.Given, new Dictionary<string, object?>(StringComparer.Ordinal) { [parameter] = true }));
+                    await SettleAsync(cut, runtime);
+                }
+
+                string[] elements = [.. ElementsOf(cut, part.Part)];
+                if (elements.Length == 0 || !elements.All(HasBehavior))
+                {
+                    problems.Add($"{part.Mount}, {part.Part.Name}.{parameter}{(held ? ", while it attaches" : string.Empty)}: no behavior on the new element");
+                }
+
+                if (gone.Any(HasBehavior))
+                {
+                    problems.Add($"{part.Mount}, {part.Part.Name}.{parameter}{(held ? ", while it attaches" : string.Empty)}: a behavior on the old element");
+                }
+
+                return true;
+
+                bool HasBehavior(string element) => runtime.Behaviors.On(element).Contains("button.js");
+            }
+        });
+
+        Assert.True(buttons > 0 && problems.IsEmpty, $"{buttons} buttons, {problems.Count} problems:\n{string.Join('\n', problems.Order(StringComparer.Ordinal))}");
+
+        static IEnumerable<string> ElementsOf(IRenderedComponent<RemovableTree> cut, Type part) =>
+            cut.FindComponents<IComponent>().Where(component => component.Instance.GetType() == part)
+                .Select(static component => component.Instance.GetType().GetProperty("Element")!.GetValue(component.Instance) is ElementReference element ? element.Id : string.Empty);
+    }
+
     [Theory(DisplayName = "port: a tree whose circuit is gone is removed without an error")]
     [Trait("Requirement", "ADR16-11")]
     [MemberData(nameof(Families))]
@@ -433,11 +513,11 @@ public sealed class RemovedTreeTests
     }
 
     // Waits until no call is in flight for a run of turns; a call that never ends shows in what is asserted next.
-    private static async Task SettleAsync(IRenderedComponent<RemovableTree> cut, RecordingRuntime runtime)
+    private static async Task SettleAsync(IRenderedComponent<RemovableTree> cut, RecordingRuntime runtime, bool held = false)
     {
         for (int turn = 0, quiet = 0; quiet < 12 && turn < 10_000; turn++)
         {
-            quiet = runtime.InFlight == 0 ? quiet + 1 : 0;
+            quiet = held || runtime.InFlight == 0 ? quiet + 1 : 0;
             await cut.InvokeAsync(static () => { });
             await Task.Yield();
         }
