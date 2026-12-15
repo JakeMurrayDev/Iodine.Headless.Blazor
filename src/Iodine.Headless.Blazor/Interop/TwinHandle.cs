@@ -65,7 +65,7 @@ internal sealed class TwinHandle<TOptions> : IAsyncDisposable
     /// <remarks>
     /// Calls the module's <c>dispose</c> and releases the JavaScript reference. Idempotent: a second call does nothing. A
     /// handle whose <c>attach</c> failed has nothing in JavaScript to dispose; its failure belongs to the attach's caller,
-    /// so the disposal completes quietly (audit F10).
+    /// so the disposal completes quietly (audit F10). So does a call that times out because the client is away.
     /// </remarks>
     public async ValueTask DisposeAsync()
     {
@@ -88,11 +88,12 @@ internal sealed class TwinHandle<TOptions> : IAsyncDisposable
             await handle.InvokeVoidAsync("dispose");
             await handle.DisposeAsync();
         }
-        catch (Exception exception) when (exception is JSDisconnectedException or TaskCanceledException)
+        catch (Exception exception) when (exception is JSDisconnectedException or OperationCanceledException)
         {
-            // The circuit is gone, or it went while the call waited for its answer, which cancels the call; the browser has
-            // already discarded the module and its handles. Blazor ignores a canceled render or event handler, but reports a
-            // canceled disposal as the circuit's unhandled exception.
+            // The circuit is gone, or it ended, or the call timed out because the client is away, while this call waited for
+            // its answer. Nobody can act on it, and the page has discarded or will discard the module and its handles. Blazor
+            // ignores a canceled render or event handler, but a component whose disposal throws ends the circuit, so a user
+            // who is only away could not come back to it.
         }
     }
 
