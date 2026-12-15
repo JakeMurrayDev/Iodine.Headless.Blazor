@@ -1,0 +1,11 @@
+@* A consumer's own component whose parameter never changes: Blazor does not render it again when its parent renders, so the
+   parts inside receive no parameters and hear of an ancestor's change only from its context. *@
+<StaticTree Family="@Family" Root="@(Family is "Select" or "Combobox" or "Autocomplete" or "Menu" ? s_open : null)" />
+
+@code {
+    private static readonly Dictionary<string, object> s_open = new() { ["DefaultOpen"] = true };
+
+    /// <summary>Gets or sets the family whose open tree renders.</summary>
+    [Parameter]
+    public string Family { get; set; } = "";
+}

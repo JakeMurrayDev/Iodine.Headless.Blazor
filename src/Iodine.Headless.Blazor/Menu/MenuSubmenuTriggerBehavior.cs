@@ -55,6 +55,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
     private IReadOnlyDictionary<string, object>? openAttributes;
     private IReadOnlyDictionary<string, object>? openAttributesSource;
     private bool registeredOpen;
+    private bool registeredDisabled;
     private bool registeredTabStop;
     private bool registeredFilteredOut;
     private MenuFilterItemSlot? filterSlot;
@@ -394,6 +395,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
         }
 
         registeredOpen = Open;
+        registeredDisabled = Disabled;
         registeredTabStop = TabStopWhileOpen;
         IReadOnlyDictionary<string, object>? registered = consumerAttributes;
         if (registeredTabStop)
@@ -435,7 +437,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
 
     private void OnTriggerChanged()
     {
-        if (item is not null && (Open != registeredOpen || FilteredOut != registeredFilteredOut))
+        if (item is not null && (Open != registeredOpen || Disabled != registeredDisabled || FilteredOut != registeredFilteredOut))
         {
             Register();
         }

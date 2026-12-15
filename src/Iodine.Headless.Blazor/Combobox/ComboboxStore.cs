@@ -1312,6 +1312,22 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         RefreshDerivation(State);
     }
 
+    // The field's disabled state is the combobox's too, and the field can change with no parameter set of the root.
+    /// <summary>Applies the enclosing field's disabled state after it changed.</summary>
+    /// <param name="disabled">Whether the enclosing field is disabled.</param>
+    /// <returns><see langword="true"/> if the combobox's own disabled state changed with it.</returns>
+    public bool SetFieldDisabled(bool disabled)
+    {
+        bool next = disabled || inputs.Disabled;
+        if (!initialized || State.Disabled == next)
+        {
+            return false;
+        }
+
+        Write(State with { Disabled = next });
+        return true;
+    }
+
     /// <summary>Records the value an item part renders, which the list joins to the reported order.</summary>
     /// <param name="item">The item's composite behavior.</param>
     /// <param name="value">The item's value.</param>

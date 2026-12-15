@@ -36,6 +36,8 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
     private readonly PopupLifecycleRootBehavior<ComboboxStore<TValue>, ComboboxStoreState> root;
     private readonly RenderFragment content;
     private readonly Action onCommitted;
+    private readonly Action onFieldChanged;
+    private readonly Action requestRender;
     private readonly RefreshRequests refreshes = new();
     private InteractionsSessionBehavior? session;
     private ListNavigationBehavior? list;
@@ -46,6 +48,7 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
     private IFloatingNodeContext? floatingParent;
     private PartIdGenerator? ids;
     private bool applied;
+    private FieldRootContext? listenedField;
     private FormTwin? formTwin;
     private TwinHandle<FormOptions>? formHandle;
     private ElementReference hiddenInput;
@@ -76,6 +79,8 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
         root = new((popupId, token, logger) => new ComboboxStore<TValue>(ComboboxStoreState.Initial(popupId, ids!.Next(), ComboboxSelectionMode.Single), family, token, logger), requestRender, dispatchException);
         content = BuildContent;
         onCommitted = OnCommitted;
+        onFieldChanged = OnFieldChanged;
+        this.requestRender = requestRender;
     }
 
     /// <summary>Gets the root's store; available from the first parameter set.</summary>
@@ -124,6 +129,7 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
         disposed = true;
         committed?.Dispose();
         refreshes.AnswerAll();
+        listenedField?.RemoveListener(onFieldChanged);
         fieldBehavior?.Dispose();
         root.Dispose();
         list?.Dispose();
@@ -199,6 +205,13 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(next);
         fieldBehavior!.Apply(field, form, editContext, next);
+        if (!ReferenceEquals(listenedField, field))
+        {
+            listenedField?.RemoveListener(onFieldChanged);
+            listenedField = field;
+            listenedField?.AddListener(onFieldChanged);
+        }
+
         inputs = next;
         floatingParent = parent;
         ComboboxStore<TValue> store = root.Store;
@@ -499,6 +512,18 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
 
             // The hidden input's focus target follows the parts' ids, which commit with no render of the root.
             _ = ObserveAsync(SyncFormAsync());
+        }
+    }
+
+    // The field's disabled state is the combobox's too, and the field can change with no parameter set of the root: a
+    // consumer's own component between them, which Blazor does not render again. The root renders, because the hidden input
+    // takes its disabled attribute from it.
+    private void OnFieldChanged()
+    {
+        if (!disposed && root.Store.SetFieldDisabled(listenedField!.Disabled))
+        {
+            list!.Enabled = !root.Store.State.Disabled;
+            requestRender();
         }
     }
 

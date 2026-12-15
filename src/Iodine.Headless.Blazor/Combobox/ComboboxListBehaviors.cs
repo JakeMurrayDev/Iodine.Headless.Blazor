@@ -712,8 +712,18 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
     public void AddPartAttributes(AttributeList attributes)
     {
         // A filter change renders a virtualized item without a parameter set: its index follows the filtered values.
+        // The root's and its field's disabled state can reach the item by its subscription alone as well (a consumer's own
+        // component between them, which Blazor does not render again).
         ComboboxStore<TValue> root = store!;
-        if (explicitIndex is null && root.State.Virtualized && resolvedMembership != root.State.MembershipRevision)
+        bool disabled = Disabled;
+        bool follows = button.Disabled != disabled;
+        if (follows)
+        {
+            button.Disabled = disabled;
+            item!.SetConsumerAttributes(disabled ? null : consumerAttributes);
+        }
+
+        if (follows || (explicitIndex is null && root.State.Virtualized && resolvedMembership != root.State.MembershipRevision))
         {
             Register(root);
         }

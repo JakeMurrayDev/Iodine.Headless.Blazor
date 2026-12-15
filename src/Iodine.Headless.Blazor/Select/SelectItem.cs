@@ -411,6 +411,7 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        FollowDisabled();
         if (button is not null)
         {
             button.AddAttributes(attributes, Id, composite: true);
@@ -475,6 +476,27 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
         selectedVersion = state.ValueVersion;
         selectedValue = store!.IsSelected(registration.Slot);
         return selectedValue;
+    }
+
+    // The root's and its field's disabled state can reach the item by its subscription alone, with no parameter set (a
+    // consumer's own component between them, which Blazor does not render again): the button and the registration the module
+    // reads follow it at that render, whose after-render sends them.
+    private void FollowDisabled()
+    {
+        bool disabled = EffectiveDisabled;
+        if (registration!.Disabled == disabled)
+        {
+            return;
+        }
+
+        registration.Disabled = disabled;
+        if (button is not null)
+        {
+            button.Disabled = disabled;
+        }
+
+        item?.SetRegistration(Id, AdditionalAttributes, disabled, focusableWhenDisabled: true, label: Label, textId: textId, delegateButton: button is null, buttonNative: NativeButton);
+        item?.SetConsumerAttributes(disabled ? null : AdditionalAttributes);
     }
 
     private void OnTextChanged(string? next)

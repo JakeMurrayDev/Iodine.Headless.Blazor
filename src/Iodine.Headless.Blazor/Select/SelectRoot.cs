@@ -373,7 +373,7 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
             // Validate among it, goes to the store's owner, this root, instead of a discarded task.
             list.Matched += match => ConsumerTasks.Observe(InvokeAsync, () => store.MatchItemAsync(match.Index, match.Event), store);
             store.List = list;
-            fieldHalf = new SelectField(Formless, JSRuntime, store.FieldChanged, InvokeAsync, DispatchExceptionAsync);
+            fieldHalf = new SelectField(Formless, JSRuntime, OnFieldChanged, InvokeAsync, DispatchExceptionAsync);
             fieldHalf.Autofilled += report => ConsumerTasks.Observe(AutofillAsync(report), store);
             store.Field = fieldHalf;
             store.BoxedValue = BoxedValue;
@@ -801,6 +801,20 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
 
         openDeferred = false;
         FlushSession();
+    }
+
+    // The field's disabled state is the select's too, and the field can change with no parameter set of this root: a
+    // consumer's own component between them, which Blazor does not render again. The parts read it from the store.
+    private void OnFieldChanged()
+    {
+        SelectStore<TValue> store = behavior.Store;
+        bool disabled = fieldHalf!.Disabled;
+        if (!firstSet && store.State.Disabled != disabled)
+        {
+            store.Write(store.State with { Disabled = disabled });
+        }
+
+        store.FieldChanged();
     }
 
     private void OnPositionerRendered()
