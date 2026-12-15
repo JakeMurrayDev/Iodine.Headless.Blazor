@@ -9,7 +9,7 @@
                     <ComboboxChips class="flex w-full flex-wrap items-center gap-1" aria-label="@(value.Count > 0 ? "Selected languages" : null)">
                         @foreach (Language language in value)
                         {
-                            <ComboboxChip @key="language.Id" class="@ChipClass" aria-label="@language.Value" aria-description="Press Backspace or Delete to remove">
+                            <ComboboxChip @key="language.Id" class="@ChipClass" role="group" aria-label="@language.Value" aria-description="Press Backspace or Delete to remove">
                                 @language.Value
                                 <ComboboxChipRemove class="@ChipRemoveClass" aria-label="@($"Remove {language.Value}")">
                                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="round" style="display: block"><path d="m4.5 4.5 7 7m-7 0 7-7" /></svg>

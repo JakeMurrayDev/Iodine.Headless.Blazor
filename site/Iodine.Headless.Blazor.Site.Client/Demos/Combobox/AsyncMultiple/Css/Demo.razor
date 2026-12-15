@@ -17,7 +17,7 @@
                     <ComboboxChips class="Combobox-Chips" aria-label="@(value.Count > 0 ? "Selected reviewers" : null)">
                         @foreach (DirectoryUser user in value)
                         {
-                            <ComboboxChip @key="user.Id" class="Combobox-Chip" aria-label="@user.Name" aria-description="Press Backspace or Delete to remove">
+                            <ComboboxChip @key="user.Id" class="Combobox-Chip" role="group" aria-label="@user.Name" aria-description="Press Backspace or Delete to remove">
                                 @user.Name
                                 <ComboboxChipRemove class="Combobox-ChipRemove" aria-label="@($"Remove {user.Name}")">
                                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="round" style="display: block"><path d="m4.5 4.5 7 7m-7 0 7-7" /></svg>

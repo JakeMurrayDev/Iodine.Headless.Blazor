@@ -163,7 +163,7 @@ The combobox allows multiple selections when `ComboboxRoot` has `Multiple="true"
 
 <demo name="combobox/multiple"></demo>
 
-For screen readers to announce how to reach and remove the chips, add `aria-description` to `ComboboxChip` and `ComboboxInput`, alongside the `aria-label` on `ComboboxChips` and `ComboboxChipRemove`. The library does not ship these strings; translate them together with the rest of your interface.
+A `ComboboxChip` takes the focus but has no role, so give it `role="group"` and an `aria-label`. For screen readers to announce how to reach and remove the chips, add `aria-description` to `ComboboxChip` and `ComboboxInput`, alongside the `aria-label` on `ComboboxChips` and `ComboboxChipRemove`. The library does not ship these strings; translate them together with the rest of your interface.
 
 The visible chips can be limited by taking the first few of the selected values rendered in `ComboboxValue`:
 
@@ -172,7 +172,7 @@ The visible chips can be limited by taking the first few of the selected values 
     <ValuesContent Context="values">
         @foreach (string value in values.Take(ChipLimit))
         {
-            <ComboboxChip @key="value" aria-description="Press Backspace or Delete to remove">
+            <ComboboxChip @key="value" role="group" aria-label="@value" aria-description="Press Backspace or Delete to remove">
                 @value
                 <ComboboxChipRemove aria-label="@($"Remove {value}")" />
             </ComboboxChip>

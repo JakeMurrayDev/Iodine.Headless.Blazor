@@ -17,7 +17,7 @@
                     <ComboboxChips class="Combobox-Chips" aria-label="@(value.Count > 0 ? "Selected labels" : null)">
                         @foreach (LabelItem label in value)
                         {
-                            <ComboboxChip @key="label.Id" class="Combobox-Chip" aria-label="@label.Value" aria-description="Press Backspace or Delete to remove">
+                            <ComboboxChip @key="label.Id" class="Combobox-Chip" role="group" aria-label="@label.Value" aria-description="Press Backspace or Delete to remove">
                                 @label.Value
                                 <ComboboxChipRemove class="Combobox-ChipRemove" aria-label="@($"Remove {label.Value}")">
                                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="round" style="display: block"><path d="m4.5 4.5 7 7m-7 0 7-7" /></svg>
