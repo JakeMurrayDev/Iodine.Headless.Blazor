@@ -97,4 +97,39 @@ describe('the release workflow', () => {
     expect(check).toBeLessThan(login);
     expect(workflow).toMatch(/dotnet nuget push "artifacts\/packages\/Iodine\.Headless\.Blazor\.\$VERSION\.nupkg"/);
   });
+
+  // 2026-12-15: the package is verified by a job that holds no credentials, and the job that mints the key runs nothing of
+  // the repository or of npm, only the checksum of what was verified, the login and the push.
+  const job = (name) => {
+    const start = workflow.indexOf(`\n  ${name}:\n`);
+    expect(start, `the job ${name}`).toBeGreaterThan(0);
+    const next = workflow.slice(start + 1).search(/\n(?: {2}# .*\n)* {2}[a-z-]+:\n/);
+    return next < 0 ? workflow.slice(start) : workflow.slice(start, start + 1 + next);
+  };
+
+  it('verifies the artifact in a job without credentials, in clean consumer applications too', () => {
+    const verify = job('verify');
+    expect(verify).not.toMatch(/id-token|environment:|secrets\./);
+    expect(verify).toContain('node .github/scripts/release-package.mjs');
+    expect(verify).toContain('node .github/scripts/assert-package.mjs');
+    expect(verify).toContain('node tests/consumers/run.mjs --package artifacts/packages');
+    expect(verify).toContain('sha256sum');
+  });
+
+  it('publishes only the files verify recorded, and runs no script of the repository beside the key', () => {
+    const publish = job('publish');
+    expect(publish).toMatch(/^ {4}needs: verify$/m);
+    expect(publish).toMatch(/^ {4}environment: nuget$/m);
+    expect(publish).toContain('run-id: ${{ needs.verify.outputs.run-id }}');
+    expect(publish.indexOf('sha256sum --check --strict')).toBeGreaterThan(0);
+    expect(publish.indexOf('sha256sum --check --strict')).toBeLessThan(publish.indexOf('uses: NuGet/login@'));
+    expect(publish).not.toMatch(/\bnode |\bnpm |\bnpx |actions\/setup\b(?!-dotnet)/);
+  });
+
+  it('checks what nuget.org serves after the push, without credentials', () => {
+    const confirm = job('confirm');
+    expect(confirm).toMatch(/needs: \[verify, publish\]/);
+    expect(confirm).not.toMatch(/id-token|environment:|secrets\./);
+    expect(confirm).toContain('node tests/consumers/run.mjs --published "$VERSION"');
+  });
 });
