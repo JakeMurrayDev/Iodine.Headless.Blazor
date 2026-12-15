@@ -33,7 +33,7 @@ internal sealed class ListNavigationBehavior : IDisposable
 {
     private const string Vertical = "vertical";
 
-    private readonly Func<OpenChangeRequest, Task> requestOpenChange;
+    private readonly Func<OpenChangeRequest, Task<bool>> requestOpenChange;
     private readonly Func<Exception, Task> dispatchException;
     private readonly List<CompositeRootBehavior> handles = [];
     private CompositeListOptions? options;
@@ -82,12 +82,12 @@ internal sealed class ListNavigationBehavior : IDisposable
     /// <summary>Initializes a new instance of the <see cref="ListNavigationBehavior"/> class.</summary>
     /// <param name="sessionToken">The token of the popup's interactions session, which every handle joins.</param>
     /// <param name="sessionReady">A task that completes when the session's handle is attached.</param>
-    /// <param name="requestOpenChange">Runs the family's open-change sequence for a request.</param>
+    /// <param name="requestOpenChange">Runs the family's open-change sequence for a request and returns whether the store applied it.</param>
     /// <param name="dispatchException">Routes an exception of a request that ran in a decision to the part.</param>
     public ListNavigationBehavior(
         string sessionToken,
         Task sessionReady,
-        Func<OpenChangeRequest, Task> requestOpenChange,
+        Func<OpenChangeRequest, Task<bool>> requestOpenChange,
         Func<Exception, Task> dispatchException)
     {
         SessionToken = sessionToken;
@@ -567,16 +567,18 @@ internal sealed class ListNavigationBehavior : IDisposable
     };
 
     // FLT-KEY-02 (the scenario suite, 2026-12-15): the module counts the popup as open for Escape from an open request on. The
-    // commit's relay answers it; a request the consumer canceled, or that changed nothing, commits none and is answered here.
+    // commit's relay answers it; a request the store did not apply commits none and is answered here. The session's own state
+    // does not say which: a popup kept mounted tells it of the open a render later.
     private async Task RequestAndAnswerAsync(OpenChangeRequest request, InteractionsSessionBehavior? session)
     {
+        bool applied = false;
         try
         {
-            await requestOpenChange(request);
+            applied = await requestOpenChange(request);
         }
         finally
         {
-            if (request.Open && session is { Open: false })
+            if (request.Open && !applied && session is not null)
             {
                 await session.AnswerRunAsync(0, moveAnswered: true);
             }

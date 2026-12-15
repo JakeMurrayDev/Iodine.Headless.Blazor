@@ -67,11 +67,36 @@
         await cut.InvokeAsync(() => list.OnListOpenRequest(request));
         Assert.NotEmpty(cut.FindAll("[role=\"option\"]"));
         Assert.Equal([1], Answers().Distinct());
+    }
 
-        int[] Answers() => OnRenderer<int[]>(() => [.. InteractionsHandle.Invocations["update"]
-            .Select(update => JsonDocument.Parse((string)update.Arguments[0]!).RootElement)
-            .Where(options => options.TryGetProperty("session", out _))
-            .Select(options => options.GetProperty("session").TryGetProperty("answered", out JsonElement answered) ? answered.GetInt32() : 0)]);
+    // The scenario suite, 2026-12-15: a popup that stayed mounted tells its session of the next open from the positioner's
+    // after-render, on Server a round trip after the list shows, and an answer before that ended the wait too early.
+    [Fact(DisplayName = "port: an open the list asked for on a key is left to its commit while the render travels")]
+    [Trait("Requirement", "FLT-KEY-02")]
+    [Trait("Requirement", "CMP-EVT-06")]
+    public async Task An_open_the_list_asked_for_is_left_to_its_commit_while_the_render_travels()
+    {
+        RenderFragment select = @<SelectRoot TValue="string">
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectPortal>
+                <SelectPositioner>
+                    <SelectPopup>
+                        <SelectItem Value="@("a")">a</SelectItem>
+                    </SelectPopup>
+                </SelectPositioner>
+            </SelectPortal>
+        </SelectRoot>;
+        IRenderedComponent<BusyScreen<string?>> cut = Render<BusyScreen<string?>>(parameters => parameters.Add(screen => screen.ChildContent, _ => select));
+        CompositeTwin list = CompositeTwinOf("\"reference\":")!;
+        string Request(bool open) => $$"""{"open":{{(open ? "true" : "false")}},"reason":"list-navigation","event":{{Key("ArrowDown")}},"triggerId":null}""";
+        await cut.InvokeAsync(() => list.OnListOpenRequest(Request(true)));
+        await cut.InvokeAsync(() => list.OnListOpenRequest(Request(false)));
+        int before = Answers().Length;
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() => list.OnListOpenRequest(Request(true)));
+
+        Assert.Equal("true", cut.Find("[role=\"combobox\"]").GetAttribute("aria-expanded"));
+        Assert.DoesNotContain(1, Answers().Skip(before));
     }
 
     // The scenario suite, 2026-12-15: the index C# works out from the order the list reports carries the last of the user's moves
@@ -546,4 +571,10 @@
         cut.FindAll("[role=\"option\"]").First(option => option.TextContent.Trim() == text);
 
     private static IElement HiddenInput(IRenderedComponent<SelectHost> cut) => cut.Find("input[aria-hidden=\"true\"]");
+
+    // The answered counter of every session update, in order.
+    private int[] Answers() => OnRenderer<int[]>(() => [.. InteractionsHandle.Invocations["update"]
+        .Select(update => JsonDocument.Parse((string)update.Arguments[0]!).RootElement)
+        .Where(options => options.TryGetProperty("session", out _))
+        .Select(options => options.GetProperty("session").TryGetProperty("answered", out JsonElement answered) ? answered.GetInt32() : 0)]);
 }

@@ -62,10 +62,11 @@ internal sealed class TestListRoot : ComponentBase, IDisposable
         list = new ListNavigationBehavior(
             "test-session",
             SessionReady ?? Task.CompletedTask,
-            request =>
+            async request =>
             {
                 Requests.Add(request);
-                return OnRequest?.Invoke(request) ?? Task.CompletedTask;
+                await (OnRequest?.Invoke(request) ?? Task.CompletedTask);
+                return true;
             },
             exception => throw exception);
     }
