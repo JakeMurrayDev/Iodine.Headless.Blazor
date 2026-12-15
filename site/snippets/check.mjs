@@ -7,6 +7,9 @@
 // page; a block titled "Name.razor" keeps that name when no other block of its page has it, so the page's other blocks can
 // use it. Names a block takes from the reader's own code come from Context.cs. A block that is not meant to compile is
 // listed in `notCompiled` below with the reason.
+//
+// A line that quotes one of the library's messages (it starts with "Iodine: ") is checked against the source, so a reader
+// who searches for the message finds it.
 import { spawnSync } from 'node:child_process';
 import { globSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -32,6 +35,12 @@ const context = readFileSync(join(here, 'Context.cs'), 'utf8');
 const output = join(here, 'obj', 'blocks');
 rmSync(output, { recursive: true, force: true });
 
+/** The library's source with its split string literals joined and its quotes unescaped, to find a quoted message in. */
+const library = globSync('src/Iodine.Headless.Blazor/**/*.{cs,ts}', { cwd: root, exclude: (path) => /(^|\/)(obj|bin)(\/|$)/.test(path) })
+  .map((path) => readFileSync(join(root, path), 'utf8').replace(/"\s*\+\s*\$?"/g, '').replace(/\\(["`])/g, '$1'))
+  .join('\n');
+const problems = new Set();
+
 /** Generated file name -> the documentation file and the line its first code line comes from. */
 const sources = new Map();
 const unusedExceptions = new Set(notCompiled);
@@ -41,6 +50,9 @@ for (const file of files) {
   const lines = readFileSync(join(root, file), 'utf8').split('\n');
   const found = [];
   for (let i = 0; i < lines.length; i++) {
+    // The longest run between the names and values, which the source fills in.
+    const fixed = lines[i].startsWith('Iodine: ') && lines[i].split(/`[^`]*`|"[^"]*"|'[^']*'|\. /).reduce((a, b) => (b.length > a.length ? b : a));
+    if (fixed && !library.includes(fixed)) problems.add(`${file}:${i + 1}: the library has no message with "${fixed.trim()}".`);
     const fence = /^(\s*)```(razor|csharp)\b(.*)$/.exec(lines[i]);
     if (!fence) continue;
     const start = i + 1;
@@ -94,7 +106,6 @@ const build = spawnSync('dotnet', ['build', join(here, 'Snippets.csproj'), '-c',
   cwd: root,
   encoding: 'utf8',
 });
-const problems = new Set();
 for (const line of `${build.stdout}\n${build.stderr}`.split('\n')) {
   const match = /^(?<path>.*?)\((?<line>\d+),\d+(?:,\d+,\d+)?\): (?<severity>error|warning) (?<message>.*?)(?: \[[^\]]*\])?$/.exec(line.trim());
   if (!match) {

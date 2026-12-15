@@ -7,6 +7,7 @@ global using Iodine.Headless.Blazor;
 global using Iodine.Headless.Blazor.Rendering;
 global using Microsoft.AspNetCore.Components;
 global using Microsoft.AspNetCore.Components.Web;
+global using Microsoft.AspNetCore.Components.WebAssembly.Hosting;
 
 public sealed class Program;
 
@@ -15,6 +16,7 @@ namespace Snippets
     public abstract class Context : ComponentBase
     {
         protected static readonly WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        protected static readonly string[] args = [];
         protected static readonly WebApplication app = builder.Build();
         protected static readonly List<Tag> tags = [];
         protected readonly ToastManager toastManager = new();
@@ -147,6 +149,11 @@ namespace Snippets
     {
         protected readonly AttributeList ours = new();
     }
+}
+
+namespace Snippets.OverviewQuickStart
+{
+    public sealed class Routes : ComponentBase;
 }
 
 namespace Snippets.HandbookCsharp

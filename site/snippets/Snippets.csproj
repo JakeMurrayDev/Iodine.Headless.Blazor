@@ -21,6 +21,12 @@
     <ProjectReference Include="..\..\src\Iodine.Headless.Blazor.Generators\Iodine.Headless.Blazor.Generators.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
+  <!-- Both projects' Program.cs of a Blazor Web App are documented. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" />
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" />
+  </ItemGroup>
+
   <ItemGroup>
     <Content Include="obj\blocks\**\*.razor" />
     <Compile Include="obj\blocks\**\*.cs" />
