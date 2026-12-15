@@ -486,6 +486,20 @@ test.describe('<Popover.Trigger /> hover', () => {
     await expect(trigger).not.toHaveAttribute('data-popup-open');
   });
 
+  // PopoverTrigger.tsx merges getButtonProps last, and useButton drops a disabled button's click. A native button gets none
+  // from the browser; a custom element does.
+  test('port: a disabled trigger that is no native button does not open on a press', async ({ page, mode }) => {
+    const fixture = await gotoPopupFixture(page, mode, 'popover-hover', { disabled: true, openOnHover: false, nativeButton: false });
+    const trigger = page.getByTestId('trigger-1');
+    await expect(trigger).toHaveAttribute('aria-disabled', 'true');
+    await trigger.click({ force: true });
+    await trigger.dispatchEvent('click');
+
+    await settle(fixture);
+    expect(await openChanges(fixture)).toEqual([]);
+    await expect(page.getByText('Content', { exact: true })).toHaveCount(0);
+  });
+
   test('closes the popover if the user clicks patiently', async ({ page, mode }) => {
     const fixture = await gotoPopupFixture(page, mode, 'popover-hover', { delay: 0 });
     await pausedClock(page);

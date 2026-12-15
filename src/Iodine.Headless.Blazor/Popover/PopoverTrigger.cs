@@ -73,7 +73,7 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
     private readonly Action<ElementReference> captureFocusTarget;
     private ButtonBehavior? button;
     private InteractionsTriggerBehavior? interactions;
-    private OptionInputs builtInputs;
+    private OptionInputs? builtInputs;
     private PopupModuleAttachment? guards;
     private int guardAnswered;
     private bool guardAnsweredClose;
@@ -342,7 +342,8 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
             subscription.Select(PopoverSelectors.HasTriggerFocusGuards, Id));
     }
 
-    // The interactions handle's options: press toggles with the module's patient-click window; hover per POP §11. ADR 16
+    // The interactions handle's options: press toggles with the module's patient-click window, unless the trigger is disabled
+    // (POP-API-12: a custom element still gets the browser's click); hover per POP §11. ADR 16
     // rule 7 (audit 2026-12-01, popover-tooltip F9): they are built only when one of their inputs changed, as
     // TooltipTrigger's are, so an unchanged render, which runs this twice, allocates none.
     private void SyncInteractions()
@@ -350,8 +351,8 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
         PopoverStore<TPayload> store = behavior.Store;
         interactions!.SessionToken = store.SessionToken;
         bool hover = !Disabled && OpenOnHover && !selections.TouchPressOpen;
-        OptionInputs inputs = new(Id, hover, hover ? (int)(Delay?.ToMilliseconds() ?? OpenDelay) : 0, hover ? CloseDelayMilliseconds : 0);
-        if (interactions.Options.Click is not null && inputs == builtInputs)
+        OptionInputs inputs = new(Id, Disabled, hover, hover ? (int)(Delay?.ToMilliseconds() ?? OpenDelay) : 0, hover ? CloseDelayMilliseconds : 0);
+        if (inputs == builtInputs)
         {
             return;
         }
@@ -367,10 +368,11 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
                 SafePolygon = true,
             }
             : null;
+        InteractionsClickOptions? click = Disabled ? null : s_click;
         InteractionsTriggerOptions current = interactions.Options;
-        if (!string.Equals(current.TriggerId, Id, StringComparison.Ordinal) || current.Click is null || !Equals(current.Hover, hoverOptions))
+        if (!string.Equals(current.TriggerId, Id, StringComparison.Ordinal) || current.Click != click || !Equals(current.Hover, hoverOptions))
         {
-            interactions.Options = new InteractionsTriggerOptions { TriggerId = Id, Click = s_click, Hover = hoverOptions };
+            interactions.Options = new InteractionsTriggerOptions { TriggerId = Id, Click = click, Hover = hoverOptions };
         }
     }
 
@@ -443,7 +445,7 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
     }
 
     // The inputs of the interactions handle's options (SyncInteractions).
-    private readonly record struct OptionInputs(string? Id, bool Hover, int RestMs, int CloseDelay);
+    private readonly record struct OptionInputs(string? Id, bool Disabled, bool Hover, int RestMs, int CloseDelay);
 
     // The family's selections, which follow the store the behavior subscribed to; their arguments follow the parameters.
     private struct StoreSelectionHolder(

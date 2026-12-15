@@ -118,6 +118,40 @@ public sealed class PopoverPartsTests : IDisposable
         Assert.Equal("-1", trigger.GetAttribute("tabindex"));
     }
 
+    // PopoverTrigger.tsx merges getButtonProps last, and useButton drops a disabled button's click. The browser drops it for a
+    // native button only, so the interactions module must know of no press while the trigger is disabled.
+    [Fact(DisplayName = "port: a disabled trigger sends no click options, and sends them again once it is enabled")]
+    [Trait("Requirement", "POP-API-12")]
+    public async Task A_disabled_trigger_sends_no_click_options()
+    {
+        IRenderedComponent<PopupTestHost> cut = test.Render(
+            (builder, host) =>
+            {
+                builder.OpenComponent<PopoverRoot<NoPayload>>(0);
+                builder.AddComponentParameter(1, nameof(PopoverRoot<NoPayload>.ChildContent), (RenderFragment)(b =>
+                {
+                    b.OpenComponent<PopoverTrigger<NoPayload>>(0);
+                    b.AddComponentParameter(1, nameof(PopoverTrigger<NoPayload>.Disabled), host.Get<bool>("disabled"));
+                    b.AddComponentParameter(2, nameof(PopoverTrigger<NoPayload>.NativeButton), false);
+                    b.AddComponentParameter(3, "id", "trigger");
+                    b.CloseComponent();
+                }));
+                builder.CloseComponent();
+            },
+            new Dictionary<string, object?> { ["disabled"] = true });
+        Assert.DoesNotContain("\"click\"", LastOptions(), StringComparison.Ordinal);
+
+        await cut.InvokeAsync(() => cut.Instance.SetAsync("disabled", false));
+        Assert.Contains("\"click\"", LastOptions(), StringComparison.Ordinal);
+
+        await cut.InvokeAsync(() => cut.Instance.SetAsync("disabled", true));
+        Assert.DoesNotContain("\"click\"", LastOptions(), StringComparison.Ordinal);
+
+        string LastOptions() => test.Interactions.Invocations["attach"].Concat(test.InteractionsHandle.Invocations["update"])
+            .SelectMany(call => call.Arguments.OfType<string>())
+            .Last(options => options.Contains("\"triggerId\":\"trigger\"", StringComparison.Ordinal));
+    }
+
     [Fact(DisplayName = "should have the data-popup-open and data-pressed attributes when open by clicking")]
     [Trait("Requirement", "POP-DOM-01")]
     [Trait("Requirement", "POP-DOM-02")]
