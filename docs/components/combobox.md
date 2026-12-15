@@ -8,7 +8,7 @@
 | Docs page | `docs/src/app/(docs)/react/components/combobox/page.mdx` |
 | Prefix | `CMB` |
 | Status | implemented |
-| Revised | 2026-12-08 |
+| Revised | 2026-12-15 |
 | Builds on | none (the shared engine `combobox/root/AriaCombobox.tsx` is internal; Combobox is its `selectionMode: 'single' \| 'multiple'` surface) |
 | Derived by | [autocomplete](autocomplete.md) (same engine with `selectionMode: 'none'`; cites CMB IDs for everything it shares) |
 | Depends on | [rendering-and-composition](../architecture/rendering-and-composition.md), [event-details-and-reasons](../architecture/event-details-and-reasons.md), [button-behavior](../architecture/button-behavior.md), [field-and-form-infrastructure](../architecture/field-and-form-infrastructure.md), [composite-and-list-navigation](../architecture/composite-and-list-navigation.md), [floating-and-positioning](../architecture/floating-and-positioning.md), [popup-store-and-handles](../architecture/popup-store-and-handles.md), [transitions-and-mounting](../architecture/transitions-and-mounting.md), [shared-utilities](../architecture/shared-utilities.md) |
