@@ -32,6 +32,12 @@ public static class IodineHeadlessBlazorServiceCollectionExtensions
     /// default locale, which the parts whose <c>Culture</c> is not set use once the browser reports it.
     /// </para>
     /// <para>
+    /// Call it in the <c>Program.cs</c> of every project that renders the parts. A Blazor Web App with WebAssembly or Auto
+    /// components calls it twice, in the client project and in the server project, because the server prerenders those
+    /// components. Without it a part fails with "There is no registered service of type
+    /// 'Iodine.Headless.Blazor.Rendering.PartIdGenerator'".
+    /// </para>
+    /// <para>
     /// On Blazor Server, an input can make more render batches than the circuit sends before the browser acknowledges them
     /// (<c>CircuitOptions.MaxBufferedUnacknowledgedRenderBatches</c>, 10 by default). A press on a slider makes ten, so a
     /// render of your own that the press causes, such as a <c>@onpointerdown</c> handler's, waits a further round trip. To
