@@ -57,3 +57,15 @@ describe('the docs-lint job', () => {
     expect(after.length).toBeGreaterThan(1);
   });
 });
+
+// The source-compatibility tests were written before any job ran them: nothing noticed, because a test project the
+// workflow does not name is simply not run.
+describe('the build-and-test job', () => {
+  it('runs every .NET test project of tests/', () => {
+    const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+    const listed = /TEST_PROJECTS: >-\n((?: {8}\S+\n)+)/.exec(workflow)?.[1].trim().split(/\s+/);
+    const projects = readdirSync('tests').filter((name) => /\.Tests(\.|$)/.test(name)).map((name) => `tests/${name}`);
+    expect(projects.length).toBeGreaterThan(3);
+    expect(listed?.toSorted()).toEqual(projects.toSorted());
+  });
+});
