@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Globalization;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using ConsumerApp.Support;
 using Iodine.Headless.Blazor;
@@ -28,6 +29,22 @@ public sealed class ComponentContractTests
         }
 
         Baseline.Verify("Components.txt", text.ToString());
+    }
+
+    /// <summary>
+    /// C# <c>required</c> on a member makes every <c>new</c> that does not set it an error, and neither the public API files
+    /// nor package validation reads it.
+    /// </summary>
+    [Fact]
+    public void No_member_becomes_required()
+    {
+        IEnumerable<string> required = typeof(Button).Assembly.GetExportedTypes()
+            .SelectMany(type => type.GetMembers(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                .Where(member => member.GetCustomAttribute<RequiredMemberAttribute>() is not null)
+                .Select(member => $"{Name(type)}.{member.Name}\n"))
+            .Order(StringComparer.Ordinal);
+
+        Baseline.Verify("RequiredMembers.txt", string.Concat(required));
     }
 
     private static void Append(StringBuilder text, Type component)

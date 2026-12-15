@@ -7,7 +7,7 @@ What a consumer's Razor code and CSS rely on that no assembly check sees. `Publi
 - `../../src/Iodine.Headless.Blazor` through its public surface only: the library must not name this project in `InternalsVisibleTo`, and `RootNamespace` is `ConsumerApp`, so the code here compiles as a consumer's does. The generators come as an analyzer, as they do in the package.
 - `Consumer/<Family>Consumer.razor`: code a consumer would write, one file per family. Together the files write every public parameter at least once, infer type arguments and spell them out, and use `@bind-*` with `:get`, `:set` and `:after`, slots with `Context=`, `<Render>` and `<RenderFunction>`, splatting, handles, forms and toasts.
 - `Markup/<Family>Markup.razor`: each family's anatomy in its representative states, without consumer attributes.
-- `Baselines/`: `Components.txt` (per component: parameters with their defaults, required ones, cascaded type parameters, whether unknown attributes throw) and `Markup/<Family>.txt` (the rendered markup, one element per line with the part that rendered it).
+- `Baselines/`: `Components.txt` (per component: parameters with their defaults, required ones, cascaded type parameters, whether unknown attributes throw), `RequiredMembers.txt` (the members of public types that C# `required` makes every `new` set) and `Markup/<Family>.txt` (the rendered markup, one element per line with the part that rendered it).
 
 ## Job
 
@@ -24,6 +24,7 @@ What a consumer's Razor code and CSS rely on that no assembly check sees. `Publi
 ## Human check
 
 - In 1.x the diff of `Baselines/Components.txt` has added lines only: a changed default, a parameter that became required and a removed type-parameter cascade break consumers.
+- In 1.x `Baselines/RequiredMembers.txt` gains a line only for a type that is new in the same release.
 - In `Baselines/Markup/` the promise is a part's element and the `data-*` attributes and CSS variables that have a constant: such a line does not change in 1.x. The rest is recorded so that a change to it is seen and meant: an ARIA attribute (a fix may change it, and the release notes name it), an inline style, a generated id, a marker attribute, and an element without a part name (a hidden input, a focus guard, a wrapper).
 - An edit to a file in `Consumer/` that makes it compile again is the sign of a source break. Files grow; a line that consumers may have written is not rewritten.
 - A new parameter is written in the family's consumer file in the same pull request, and a new part in `Markup/`.
