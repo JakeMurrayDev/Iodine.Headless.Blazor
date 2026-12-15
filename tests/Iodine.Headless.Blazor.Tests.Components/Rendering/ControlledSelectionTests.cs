@@ -46,6 +46,23 @@ public sealed class ControlledSelectionTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal(["d"], cut.Instance.Validated));
     }
 
+    // The press asks for the value, and its consumer gives the root the new one a moment later, or keeps the old one.
+    [Theory(DisplayName = "port: a combobox's field validates a pressed item once, when the consumer took its value")]
+    [Trait("Requirement", "CMB-FRM-03")]
+    [InlineData("Combobox", true, "d")]
+    [InlineData("Combobox multiple", true, "a,d")]
+    [InlineData("Combobox", false, "")]
+    [InlineData("Combobox multiple", false, "")]
+    public async Task Field_validates_a_pressed_item_once(string family, bool takes, string expected)
+    {
+        IRenderedComponent<ControlledSelectionConsumer> cut = test.Context.Render<ControlledSelectionConsumer>(p => p.Add(x => x.Family, family).Add(x => x.Takes, takes));
+
+        await cut.InvokeAsync(() => cut.FindAll("[data-testid='row']")[1].Click());
+        await cut.InvokeAsync(static () => { });
+
+        Assert.Equal(expected, string.Join(" | ", cut.Instance.Validated));
+    }
+
     private static string Read(IRenderedComponent<ControlledSelectionConsumer> cut)
     {
         string selected = string.Join(",", cut.FindAll("[data-testid='row'][aria-selected='true']").Select(static row => row.TextContent));

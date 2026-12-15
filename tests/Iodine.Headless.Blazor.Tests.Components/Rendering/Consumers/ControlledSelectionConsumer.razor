@@ -16,13 +16,13 @@
             </SelectRoot>
             break;
         case "Combobox":
-            <ComboboxRoot TValue="string" Value="@Current" DefaultOpen="true">
+            <ComboboxRoot TValue="string" Value="@Current" ValueChanged="@((string? value) => Current = Takes ? value! : Current)" DefaultOpen="true">
                 <ComboboxTrigger><span data-testid="label"><ComboboxValue TValue="string" /></span><span data-testid="template"><ComboboxValue TValue="string"><ValueContent Context="name">@name</ValueContent></ComboboxValue></span></ComboboxTrigger>
                 <ComboboxPortal><ComboboxPositioner><ComboboxPopup><ComboboxInput aria-label="list" /><ComboboxList TValue="string"><ComboboxItem TValue="string" Value="@("a")" data-testid="row">a</ComboboxItem><ComboboxItem TValue="string" Value="@("d")" data-testid="row">d</ComboboxItem></ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal>
             </ComboboxRoot>
             break;
         case "Combobox multiple":
-            <ComboboxRoot TValue="string" Multiple="true" Values="Chosen" DefaultOpen="true">
+            <ComboboxRoot TValue="string" Multiple="true" Values="Chosen" ValuesChanged="@((IReadOnlyList<string> values) => Chosen = Takes ? values : Chosen)" DefaultOpen="true">
                 <ComboboxTrigger><span data-testid="label"><ComboboxValue TValue="string" /></span><span data-testid="template"><ComboboxValue TValue="string"><ValuesContent Context="all">@string.Join(",", all)</ValuesContent></ComboboxValue></span></ComboboxTrigger>
                 <ComboboxPortal><ComboboxPositioner><ComboboxPopup><ComboboxInput aria-label="list" /><ComboboxList TValue="string"><ComboboxItem TValue="string" Value="@("a")" data-testid="row">a</ComboboxItem><ComboboxItem TValue="string" Value="@("d")" data-testid="row">d</ComboboxItem></ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal>
             </ComboboxRoot>
@@ -42,6 +42,10 @@
     /// <summary>Gets or sets the selection of a multiple root.</summary>
     [Parameter]
     public IReadOnlyList<string> Chosen { get; set; } = ["a"];
+
+    /// <summary>Gets or sets whether a pressed item becomes the selection.</summary>
+    [Parameter]
+    public bool Takes { get; set; } = true;
 
     /// <summary>Gets the values the field's validator received, each list joined with a comma.</summary>
     public List<string?> Validated { get; } = [];

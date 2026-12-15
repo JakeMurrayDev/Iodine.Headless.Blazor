@@ -1811,21 +1811,18 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             return false;
         }
 
-        int selection = State.SelectionRevision;
         await valueState.CommitAsync(value, inputs.ValueChanged);
         if (!valueState.IsControlled)
         {
             singlePresent = present && (!ValueNull.IsNull(value) || !s_nullable);
         }
 
-        // A controlled value the consumer has not taken yet leaves the selection as it was: its label sync waits for the
-        // consumer's change (useValueChanged(selectedValue) runs on a change only).
-        bool moved = ObserveSelection();
-
-        // A consumer that took the value in its callback rendered the root, whose parameter set ran the follow-ups.
-        if (State.SelectionRevision == selection)
+        // useValueChanged(selectedValue) (AriaCombobox.tsx:1328): what follows a selection runs once, when the value changed. A
+        // controlled value the consumer has not taken yet, or refuses, changes nothing here: the root's next parameter set
+        // brings the new one and runs it, or has already.
+        if (ObserveSelection())
         {
-            OnSelectionCommitted(moved);
+            OnSelectionCommitted();
         }
 
         // AUT-PTR-02, §16 Q7 (AriaCombobox.tsx:866-868; design point 1 (iii) of M5 track 11, settled by the orchestrator
@@ -1846,12 +1843,10 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             return false;
         }
 
-        int selection = State.SelectionRevision;
         await valuesState.CommitAsync(values, inputs.ValuesChanged);
-        ObserveSelection();
 
-        // A consumer that took the values in its callback rendered the root, whose parameter set ran the follow-ups.
-        if (State.SelectionRevision == selection)
+        // As in single mode; uncontrolled values are a new list at each commit.
+        if (!valuesState.IsControlled || ObserveSelection())
         {
             OnSelectionCommitted();
         }
@@ -1859,14 +1854,14 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         return true;
     }
 
-    private void OnSelectionCommitted(bool valueChanged = true)
+    private void OnSelectionCommitted()
     {
         Write(State with { HasSelectedValue = ComputeHasSelectedValue(State.SelectionMode), SelectionRevision = State.SelectionRevision + 1 });
         SelectionCommitted?.Invoke();
 
         // CMB-STA-20: in single mode with the input outside the popup and no input value given, the input follows the label,
         // after the commit (Base UI's useValueChanged, a layout effect: after the selection's own fill).
-        if (valueChanged && Single && !HasInputValueParameter && !State.InputInsidePopup)
+        if (Single && !HasInputValueParameter && !State.InputInsidePopup)
         {
             labelSynced = false;
             labelSyncPending = true;
