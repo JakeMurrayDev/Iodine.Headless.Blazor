@@ -2,6 +2,7 @@
 import { defineConfig } from '@playwright/test';
 import { DEVELOPMENT_HOST, PRODUCTION_HOST as productionHost, RELEASE_RUN } from './tests/browser/helpers/hosts';
 import type { RenderMode } from './tests/browser/helpers/test';
+import { crossBrowserProjects } from './tests/browser/cross-browser';
 
 type Options = { mode: RenderMode };
 
@@ -32,24 +33,21 @@ export default defineConfig<Options>({
     // The host sets BASE_UI_ANIMATIONS_DISABLED by default (ADR 06 §2); the switch itself is the transitions module (M1).
   },
   webServer: [
-    ...(RELEASE_RUN
-      ? []
-      : [
-          {
-            command: 'dotnet run --project tests/Iodine.Headless.Blazor.Fixtures --no-launch-profile',
-            url: `${host}/_fixture/ready`,
-            reuseExistingServer: !inCi,
-            timeout: Number(process.env.IODINE_WEBSERVER_TIMEOUT ?? 240_000),
-            stdout: 'ignore' as const,
-            stderr: 'pipe' as const,
-            env: {
-              ASPNETCORE_URLS: host,
-              ASPNETCORE_ENVIRONMENT: 'Development',
-              DOTNET_NOLOGO: '1',
-            },
-          },
-        ]),
-    {
+    ...(RELEASE_RUN ? [] : [{
+      command: 'dotnet run --project tests/Iodine.Headless.Blazor.Fixtures --no-launch-profile',
+      url: `${host}/_fixture/ready`,
+      reuseExistingServer: !inCi,
+      timeout: Number(process.env.IODINE_WEBSERVER_TIMEOUT ?? 240_000),
+      stdout: 'ignore' as const,
+      stderr: 'pipe' as const,
+      env: {
+        ASPNETCORE_URLS: host,
+        ASPNETCORE_ENVIRONMENT: 'Development',
+        DOTNET_NOLOGO: '1',
+      },
+    }]),
+    // The cross-browser suite has no title of `productionTest`, so its jobs do not pay for the publish.
+    ...(process.env.IODINE_CROSS_BROWSER === 'suite' && !RELEASE_RUN ? [] : [{
       // The production host (ADR 06 Amendments 2026-12-12): the same project published in Release, so its development
       // warnings are off and the WebAssembly client is trimmed. Playwright starts the webServers one after the other, so
       // this publish follows the Debug build. A Release build rewrites the generated JavaScript in the library's and the
@@ -68,14 +66,14 @@ export default defineConfig<Options>({
       reuseExistingServer: !inCi,
       // A cold Release publish (the library, the client's trim and compression) takes longer than the Debug build.
       timeout: Number(process.env.IODINE_PRODUCTION_WEBSERVER_TIMEOUT ?? 480_000),
-      stdout: 'ignore',
-      stderr: 'pipe',
+      stdout: 'ignore' as const,
+      stderr: 'pipe' as const,
       env: {
         ASPNETCORE_URLS: productionHost,
         ASPNETCORE_ENVIRONMENT: 'Production',
         DOTNET_NOLOGO: '1',
       },
-    },
+    }]),
   ],
   projects: [
     {
@@ -102,5 +100,6 @@ export default defineConfig<Options>({
       expect: { timeout: 15_000 },
       timeout: 60_000,
     },
+    ...crossBrowserProjects(),
   ],
 });

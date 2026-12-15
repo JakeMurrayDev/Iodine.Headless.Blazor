@@ -12,7 +12,9 @@ import { delayCircuit, holdCircuit } from './helpers/circuit';
 // Moves: a real mouse where Base UI's title needs only some movement; where it needs exact `movementX`/`movementY` values
 // (NumberFieldScrubArea.test.tsx:14-36), the move is dispatched in the page as Base UI dispatches it, reaching the module's
 // window capture listener the same way (the tests/browser/CONTEXT.md note on in-page PointerEvent dispatches).
-test.use({ channel: 'chromium' });
+// Firefox and WebKit (the cross-browser projects) have no such channel: Firefox grants the lock in its headless build, and the
+// library asks for none on WebKit.
+test.use({ channel: ({ browserName }, use) => use(browserName === 'chromium' ? 'chromium' : undefined) });
 
 async function gotoScrub(page: Page, mode: RenderMode, scrubCase = 'basic') {
   await page.goto(`/${mode}/number-field-scrub?case=${scrubCase}`, { waitUntil: 'commit' });
@@ -397,7 +399,8 @@ test('renders when using mouse input', async ({ page, mode }) => {
   await expect(cursor).toHaveCount(1);
   await expect(cursor).toHaveAttribute('role', 'presentation');
   // NUM-DOM-14: in a portal node appended to the body, outside the component's subtree.
-  expect(await cursor.evaluate((element) => [element.parentElement!.hasAttribute('data-base-ui-portal'), element.parentElement!.parentElement === document.body])).toEqual([true, true]);
+  // The portal module moves the node there once it has rendered.
+  await expect.poll(() => cursor.evaluate((element) => [element.parentElement!.hasAttribute('data-base-ui-portal'), element.parentElement!.parentElement === document.body])).toEqual([true, true]);
   await expect(cursor).toHaveCSS('position', 'fixed');
   await expect(cursor).toHaveCSS('pointer-events', 'none');
   await page.mouse.up();
