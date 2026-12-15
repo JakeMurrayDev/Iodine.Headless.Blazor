@@ -37,6 +37,22 @@ public sealed class TwinTeardownTests
         Assert.Throws<ObjectDisposedException>(() => reference.Value);
     }
 
+    // The circuit's end cancels every call still waiting for the browser's answer. Blazor ignores a canceled render or event
+    // handler, but not a canceled disposal: it ended the circuit with an error for each page closed at that moment.
+    [Fact(DisplayName = "port: a twin whose dispose calls are canceled by the circuit's end disposes quietly")]
+    [Trait("Requirement", "ADR04-reattach-in-flight")]
+    public async Task A_twin_whose_dispose_calls_are_canceled_by_the_circuits_end_disposes_quietly()
+    {
+        TwoAttachRuntime runtime = new() { DisposeFailure = new TaskCanceledException() };
+        TestTwin twin = new(runtime);
+        await twin.AttachAsync("base-ui-2", new TestTwinOptions { Threshold = 1 });
+        await twin.AttachAsync("base-ui-3", new TestTwinOptions { Threshold = 2 });
+
+        await twin.DisposeAsync();
+
+        Assert.Equal(["base-ui-2", "base-ui-3"], runtime.Disposed.Order(StringComparer.Ordinal));
+    }
+
     // `attach` of base-ui-1 waits until FailFirstAttach; every other attach answers at once with a handle that records its
     // `dispose`.
     private sealed class TwoAttachRuntime : IJSRuntime, IJSObjectReference
@@ -44,6 +60,8 @@ public sealed class TwinTeardownTests
         private readonly TaskCompletionSource<IJSObjectReference> first = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public List<string> Disposed { get; } = [];
+
+        public Exception? DisposeFailure { get; init; }
 
         public DotNetObjectReference<TestTwin>? SelfReference { get; private set; }
 
@@ -79,6 +97,10 @@ public sealed class TwinTeardownTests
                 if (identifier == "dispose")
                 {
                     runtime.Disposed.Add(key);
+                    if (runtime.DisposeFailure is { } failure)
+                    {
+                        return ValueTask.FromException<TValue>(failure);
+                    }
                 }
 
                 return ValueTask.FromResult(default(TValue)!);

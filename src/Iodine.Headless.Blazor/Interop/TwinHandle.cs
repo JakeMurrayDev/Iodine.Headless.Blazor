@@ -88,9 +88,11 @@ internal sealed class TwinHandle<TOptions> : IAsyncDisposable
             await handle.InvokeVoidAsync("dispose");
             await handle.DisposeAsync();
         }
-        catch (JSDisconnectedException)
+        catch (Exception exception) when (exception is JSDisconnectedException or TaskCanceledException)
         {
-            // The circuit is gone; the browser has already discarded the module and its handles.
+            // The circuit is gone, or it went while the call waited for its answer, which cancels the call; the browser has
+            // already discarded the module and its handles. Blazor ignores a canceled render or event handler, but reports a
+            // canceled disposal as the circuit's unhandled exception.
         }
     }
 
