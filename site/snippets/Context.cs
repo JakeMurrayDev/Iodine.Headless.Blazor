@@ -167,4 +167,17 @@ namespace Snippets.HandbookCsharp
     {
         public static string Title { get; set; } = "";
     }
+
+    public sealed class UserSession
+    {
+        public event Action? Changed;
+
+        public string Name { get; private set; } = "";
+
+        public void SignIn(string name)
+        {
+            Name = name;
+            Changed?.Invoke();
+        }
+    }
 }
