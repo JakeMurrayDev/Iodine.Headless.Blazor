@@ -208,7 +208,7 @@ public sealed partial class CheckboxGroup : PartBase<CheckboxGroupState>
     {
         participation!.Update(CascadedEditContext, ValueExpression);
         UpdateState();
-        context!.SetState(CurrentValue, AllValues, EffectiveDisabled);
+        context!.SetState(CurrentValue, AllValues, EffectiveDisabled, received: valueState!.IsControlled || AllValues is not null);
 
         // The cascade wraps the consumer's content inside the group's element; it is rebuilt only when the consumer
         // supplied other content (the Meter precedent).

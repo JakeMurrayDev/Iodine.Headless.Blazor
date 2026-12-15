@@ -72,9 +72,13 @@ internal sealed class ToggleGroupContext
     /// <param name="value">The value.</param>
     /// <param name="disabled">The group's effective disabled state.</param>
     /// <param name="isValueInitialized">Whether the consumer supplied the value or its default.</param>
-    public void SetState(IReadOnlyList<string> value, bool disabled, bool isValueInitialized)
+    /// <param name="received">
+    /// <see langword="true"/> when the group received its value from its consumer again, who may have changed the list in
+    /// place: the toggles are notified even for the same list, and each renders only when its own state changed.
+    /// </param>
+    public void SetState(IReadOnlyList<string> value, bool disabled, bool isValueInitialized, bool received = false)
     {
-        if (ReferenceEquals(value, Value) && disabled == Disabled && isValueInitialized == IsValueInitialized)
+        if (!received && ReferenceEquals(value, Value) && disabled == Disabled && isValueInitialized == IsValueInitialized)
         {
             return;
         }

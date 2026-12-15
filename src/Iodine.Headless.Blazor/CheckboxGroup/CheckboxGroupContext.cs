@@ -152,9 +152,13 @@ internal sealed class CheckboxGroupContext
     /// <param name="value">The value.</param>
     /// <param name="allValues">The identities of all members, or <see langword="null"/>.</param>
     /// <param name="disabled">The group's effective disabled state.</param>
-    public void SetState(IReadOnlyList<string> value, IReadOnlyList<string>? allValues, bool disabled)
+    /// <param name="received">
+    /// <see langword="true"/> when the group received a list from its consumer again, who may have changed it in place: the
+    /// boxes are notified even for the same lists, and each renders only when its own state changed.
+    /// </param>
+    public void SetState(IReadOnlyList<string> value, IReadOnlyList<string>? allValues, bool disabled, bool received = false)
     {
-        if (ReferenceEquals(value, Value) && ReferenceEquals(allValues, AllValues) && disabled == Disabled)
+        if (!received && ReferenceEquals(value, Value) && ReferenceEquals(allValues, AllValues) && disabled == Disabled)
         {
             return;
         }

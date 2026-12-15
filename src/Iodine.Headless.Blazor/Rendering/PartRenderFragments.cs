@@ -48,7 +48,7 @@ internal static class PartRenderFragments
     /// <see langword="true"/> when the fragment is <see langword="null"/>, or when the skip is on (<see cref="SkipEnabled"/>) and
     /// the fragment is a static method or a compiler-cached non-capturing lambda; otherwise, <see langword="false"/>.
     /// </returns>
-    public static bool CanSkip(RenderFragment? fragment)
+    public static bool CanSkip(Delegate? fragment)
     {
         if (fragment is null)
         {

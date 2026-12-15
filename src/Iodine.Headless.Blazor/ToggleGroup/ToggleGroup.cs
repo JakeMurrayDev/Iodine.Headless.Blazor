@@ -242,7 +242,7 @@ public sealed partial class ToggleGroup : PartBase<ToggleGroupState>
         }
 
         UpdateState();
-        context!.SetState(CurrentValue, EffectiveDisabled, valueInitialized);
+        context!.SetState(CurrentValue, EffectiveDisabled, valueInitialized, received: valueState!.IsControlled);
 
         // The cascade wraps the consumer's content inside the group's element: the group's context, then the composite
         // registry when the group is a root; it is rebuilt only when the consumer supplied other content (the Meter precedent).

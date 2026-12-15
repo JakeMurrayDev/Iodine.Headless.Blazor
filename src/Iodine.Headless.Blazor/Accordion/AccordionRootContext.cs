@@ -187,7 +187,8 @@ internal sealed class AccordionRootContext<TValue> : AccordionRootContext
     {
         Multiple = multiple;
         IReadOnlyList<TValue> value = valueState.Value ?? AccordionValues.Empty<TValue>();
-        if (ReferenceEquals(value, Value) && disabled == Disabled && orientation == Orientation && keepMounted == KeepMounted && hiddenUntilFound == HiddenUntilFound)
+        // A controlled list may have been changed in place, so every set compares the items' own state again.
+        if (!valueState.IsControlled && ReferenceEquals(value, Value) && disabled == Disabled && orientation == Orientation && keepMounted == KeepMounted && hiddenUntilFound == HiddenUntilFound)
         {
             return;
         }
