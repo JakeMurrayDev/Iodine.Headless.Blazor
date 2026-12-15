@@ -43,7 +43,21 @@ internal abstract class SelectStore : PopupLifecycleStore<SelectStoreState>, IFl
     public Func<object?>? BoxedValue { get; set; }
 
     /// <summary>Gets or sets the positioner's element, which the trigger's release check reads.</summary>
-    public ElementReference? PositionerElement { get; set; }
+    public ElementReference? PositionerElement
+    {
+        get;
+        set
+        {
+            if (!string.Equals(field?.Id, value?.Id, StringComparison.Ordinal))
+            {
+                field = value;
+                PositionerChanged?.Invoke();
+            }
+        }
+    }
+
+    /// <summary>Gets or sets the action the trigger runs when <see cref="PositionerElement"/> is another element, or none.</summary>
+    public Action? PositionerChanged { get; set; }
 
     /// <summary>Gets or sets the trigger's element, which aligned placement measures.</summary>
     public ElementReference? TriggerElement { get; set; }

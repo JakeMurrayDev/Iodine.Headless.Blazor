@@ -192,6 +192,7 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
     private string? textId;
     private string? registeredId;
     private int selectedVersion = -1;
+    private int selectedEquality;
     private bool selectedValue;
     private EventCallback<MouseEventArgs> consumerClick;
 
@@ -465,15 +466,16 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
     private static EventCallback<MouseEventArgs> ConsumerHandler(IReadOnlyDictionary<string, object>? attributes) =>
         attributes is not null && attributes.TryGetValue("onclick", out object? handler) && handler is EventCallback<MouseEventArgs> callback ? callback : default;
 
-    // SEL-STA-03 through the value counter: computed once per value change.
+    // SEL-STA-03 through the counters of the value and of the comparer: computed once per change.
     private bool IsSelected(SelectStoreState state)
     {
-        if (state.ValueVersion == selectedVersion || registration is null)
+        if ((state.ValueVersion == selectedVersion && state.EqualityVersion == selectedEquality) || registration is null)
         {
             return selectedValue;
         }
 
         selectedVersion = state.ValueVersion;
+        selectedEquality = state.EqualityVersion;
         selectedValue = store!.IsSelected(registration.Slot);
         return selectedValue;
     }

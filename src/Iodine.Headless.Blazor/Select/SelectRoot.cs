@@ -502,7 +502,10 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
         }
         else if (!ReferenceEquals(appliedComparer, IsItemEqualToValue) || appliedMultiple != Multiple || labelsChanged)
         {
-            store.Write(store.State with { HasSelectedValue = store.ComputeHasSelectedValue() });
+            // The items hold whether they are selected and read it again under another version.
+            bool sameEquality = ReferenceEquals(appliedComparer, IsItemEqualToValue) && appliedMultiple == Multiple;
+            int equality = store.State.EqualityVersion;
+            store.Write(store.State with { HasSelectedValue = store.ComputeHasSelectedValue(), EqualityVersion = sameEquality ? equality : equality + 1 });
             store.SyncSelectedIndex();
         }
 
