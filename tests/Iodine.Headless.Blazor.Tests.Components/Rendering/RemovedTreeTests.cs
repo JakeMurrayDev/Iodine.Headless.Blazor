@@ -19,12 +19,41 @@ public sealed class RemovedTreeTests
 {
     private const string WarningsSwitch = "Iodine.Headless.Blazor.DevelopmentWarnings";
 
-    public static TheoryData<string, bool> Families() => StaticContentEquivalenceTests.Families();
+    // Every tree as it mounts by default, and in the state in which parts that render nothing until then attach: a Clear with a
+    // value, an indicator with a mark, a field's error.
+    private static readonly Dictionary<string, (string Family, (string Name, object Value)[] Parameters)> s_mounts =
+        StaticContentEquivalenceTests.s_trees.Select(tree => (tree.Key, (tree.Key, tree.Value.Base)))
+            .Concat(
+            [
+                ("Autocomplete with a value", ("Autocomplete", [("DefaultValue", "a")])),
+                ("Checkbox that is checked", ("Checkbox", [("DefaultChecked", true)])),
+                ("CheckboxGroup in a field with a value", ("Field+CheckboxGroup", [("Invalid", true)])),
+                ("Combobox with a value", ("Combobox", [("DefaultValue", "a")])),
+                ("Combobox with a value, open", ("Combobox", [("DefaultValue", "a"), ("DefaultOpen", true)])),
+                ("Field that is invalid", ("Field", [("Invalid", true)])),
+                ("RadioGroup with a value", ("RadioGroup", [("DefaultValue", "a")])),
+                ("Select with a value, open", ("Select", [("DefaultValue", "a"), ("DefaultOpen", true)])),
+                ("Switch that is checked", ("Switch", [("DefaultChecked", true)])),
+                ("Tabs with a value", ("Tabs", [("DefaultValue", "a")])),
+            ])
+            .ToDictionary(StringComparer.Ordinal);
+
+    public static TheoryData<string, bool> Families()
+    {
+        TheoryData<string, bool> data = [];
+        foreach (string mount in s_mounts.Keys)
+        {
+            data.Add(mount, true);
+            data.Add(mount, false);
+        }
+
+        return data;
+    }
 
     public static TheoryData<string, string> HeldCalls()
     {
         TheoryData<string, string> data = [];
-        foreach (string family in StaticContentEquivalenceTests.s_trees.Keys)
+        foreach (string family in s_mounts.Keys)
         {
             data.Add(family, "import");
             data.Add(family, "attach");
@@ -75,7 +104,9 @@ public sealed class RemovedTreeTests
     }
 
     // The browser answers the calls of a Server circuit one after another, and the user can leave between any two of them. Each
-    // position is a tree of its own: mounted, answered that many times, removed, and then answered until nothing waits.
+    // position is a tree of its own: mounted, answered that many times, removed, and then answered until nothing waits. A
+    // module is a request of its own, so each one also loads last, for a tree removed at once and for one whose other calls
+    // were all answered: a part that disposes one behavior and waits before the next fails there.
     [Theory(DisplayName = "port: a tree removed after any one answer of the browser leaves nothing behind")]
     [Trait("Requirement", "ADR16-11")]
     [InlineData(true)]
@@ -87,21 +118,32 @@ public sealed class RemovedTreeTests
         AppContext.SetSwitch(WarningsSwitch, developmentWarnings);
         try
         {
-            await Parallel.ForEachAsync(StaticContentEquivalenceTests.s_trees.Keys, Xunit.TestContext.Current.CancellationToken, async (family, _) =>
+            await Parallel.ForEachAsync(s_mounts.Keys, Xunit.TestContext.Current.CancellationToken, async (mount, _) =>
             {
-                for (int answers = 0; ; answers++)
+                bool all = false;
+                RecordingRuntime runtime = new();
+                for (int answers = 0; !all; answers++)
                 {
-                    (string? problem, bool all) = await RemoveAfterAsync(family, answers);
+                    runtime = new RecordingRuntime { Stepwise = true };
+                    all = await RemoveAfterAsync(runtime, $"after {answers} answers", answers);
+                }
+
+                foreach (string module in runtime.Imported)
+                {
+                    await RemoveAfterAsync(new RecordingRuntime { Stepwise = true, Slow = module }, $"at once, with {module} loading last", 0);
+                    await RemoveAfterAsync(new RecordingRuntime { Stepwise = true, Slow = module }, $"while only {module} loads", int.MaxValue);
+                }
+
+                async Task<bool> RemoveAfterAsync(RecordingRuntime browser, string position, int answers)
+                {
+                    (string? problem, bool answeredAll) = await RemoveAsync(mount, browser, answers);
                     Interlocked.Increment(ref positions);
                     if (problem is not null)
                     {
-                        problems.Add($"{family}, removed after {answers} answers: {problem}");
+                        problems.Add($"{mount}, removed {position}: {problem}");
                     }
 
-                    if (all)
-                    {
-                        break;
-                    }
+                    return answeredAll;
                 }
             });
         }
@@ -142,12 +184,11 @@ public sealed class RemovedTreeTests
     }
 
     // The problem found, or null, and whether the tree had no more calls to answer before its removal.
-    private static async Task<(string? Problem, bool All)> RemoveAfterAsync(string family, int answers)
+    private static async Task<(string? Problem, bool All)> RemoveAsync(string mount, RecordingRuntime runtime, int answers)
     {
-        RecordingRuntime runtime = new() { Stepwise = true };
         FailureLog log = new();
         await using BunitContext context = Context(runtime, new Instances(), log);
-        IRenderedComponent<RemovableTree> cut = Mount(context, family);
+        IRenderedComponent<RemovableTree> cut = Mount(context, mount);
         bool all = false;
         for (int answered = 0; answered < answers && !all; answered++)
         {
@@ -223,8 +264,11 @@ public sealed class RemovedTreeTests
 
     // Not inlined: the mounted tree's components must be out of the caller's frame.
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static IRenderedComponent<RemovableTree> Mount(BunitContext context, string family) =>
-        context.Render<RemovableTree>(p => p.Add(x => x.Family, family).Add(x => x.Root, StaticContentEquivalenceTests.s_trees[family].Base.ToDictionary(pair => pair.Name, pair => pair.Value, StringComparer.Ordinal)));
+    private static IRenderedComponent<RemovableTree> Mount(BunitContext context, string mount)
+    {
+        (string family, (string Name, object Value)[] parameters) = s_mounts[mount];
+        return context.Render<RemovableTree>(p => p.Add(x => x.Family, family).Add(x => x.Root, parameters.ToDictionary(pair => pair.Name, pair => pair.Value, StringComparer.Ordinal)));
+    }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static IRenderedComponent<RemovableTree> MountAndRemove(BunitContext context, string family)

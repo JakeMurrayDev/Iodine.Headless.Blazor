@@ -123,13 +123,13 @@ internal sealed class ComboboxClearBehavior : IAsyncDisposable
         {
             transitions.StatusChanged -= onStatus;
             transitions.TransitionCompleted -= onCompleted;
-            await transitions.DisposeAsync();
         }
 
-        if (twin is not null)
-        {
-            await twin.DisposeAsync();
-        }
+        // Both at once: a twin that waited its turn would attach to an element that is gone once its module answers.
+        ValueTask transitionsDisposed = transitions?.DisposeAsync() ?? ValueTask.CompletedTask;
+        ValueTask twinDisposed = twin?.DisposeAsync() ?? ValueTask.CompletedTask;
+        await transitionsDisposed;
+        await twinDisposed;
     }
 
     /// <summary>Reads the root and the field and subscribes the part.</summary>

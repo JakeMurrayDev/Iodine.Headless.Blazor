@@ -134,15 +134,11 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
         fieldBehavior?.Dispose();
         root.Dispose();
         list?.Dispose();
-        if (formTwin is not null)
-        {
-            await formTwin.DisposeAsync();
-        }
-
-        if (session is not null)
-        {
-            await session.DisposeAsync();
-        }
+        // Both at once: a twin that waited its turn would attach to an element that is gone once its module answers.
+        ValueTask formDisposed = formTwin?.DisposeAsync() ?? ValueTask.CompletedTask;
+        ValueTask sessionDisposed = session?.DisposeAsync() ?? ValueTask.CompletedTask;
+        await formDisposed;
+        await sessionDisposed;
     }
 
     /// <summary>Creates the store at the first parameter set and reads the three controlled values.</summary>

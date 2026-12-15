@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Reflection;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Components;
@@ -12,7 +11,8 @@ namespace Iodine.Headless.Blazor.Tests.Components.Rendering;
 /// <summary>A browser that attaches every behavior at once and keeps the newest options each one was sent.</summary>
 internal sealed class RecordingRuntime : IJSRuntime
 {
-    private readonly ConcurrentQueue<TaskCompletionSource> unanswered = new();
+    private readonly List<(string? Module, TaskCompletionSource Answer)> unanswered = [];
+    private readonly HashSet<string> imported = new(StringComparer.Ordinal);
     private int inFlight;
 
     /// <summary>Gets the behaviors the browser holds.</summary>
@@ -30,8 +30,14 @@ internal sealed class RecordingRuntime : IJSRuntime
     /// <summary>Gets or sets a value indicating whether the page removed the tree: an attach sent from then on finds no element.</summary>
     public bool ElementsGone { get; set; }
 
-    /// <summary>Gets or sets a value indicating whether every call waits for its own <see cref="AnswerNext"/>, in the order sent.</summary>
+    /// <summary>Gets or sets a value indicating whether every call waits for an <see cref="AnswerNext"/> of its own.</summary>
     public bool Stepwise { get; set; }
+
+    /// <summary>Gets or sets the module that loads slowly: its import is answered once the tree is gone and no other call waits.</summary>
+    public string? Slow { get; set; }
+
+    /// <summary>Gets the modules imported so far.</summary>
+    public IReadOnlyCollection<string> Imported => imported;
 
     /// <summary>Gets the number of calls that have not returned yet.</summary>
     public int InFlight => Volatile.Read(ref inFlight);
@@ -52,11 +58,12 @@ internal sealed class RecordingRuntime : IJSRuntime
 
     private async ValueTask<TValue> Answer<TValue>(string identifier, object?[]? args)
     {
-        await BeforeAsync(identifier);
-        return string.Equals(identifier, "import", StringComparison.Ordinal) ? (TValue)(object)new Module(this, (string)args![0]!) : default!;
+        string? path = string.Equals(identifier, "import", StringComparison.Ordinal) ? (string)args![0]! : null;
+        await BeforeAsync(identifier, path?[(path.LastIndexOf('/') + 1)..]);
+        return path is null ? default! : (TValue)(object)new Module(this, path);
     }
 
-    private Task BeforeAsync(string identifier)
+    private Task BeforeAsync(string identifier, string? module = null)
     {
         if (Disconnected)
         {
@@ -66,7 +73,15 @@ internal sealed class RecordingRuntime : IJSRuntime
         if (Stepwise)
         {
             TaskCompletionSource answer = new();
-            unanswered.Enqueue(answer);
+            lock (unanswered)
+            {
+                unanswered.Add((module, answer));
+                if (module is not null)
+                {
+                    imported.Add(module);
+                }
+            }
+
             return answer.Task;
         }
 
@@ -77,9 +92,22 @@ internal sealed class RecordingRuntime : IJSRuntime
     /// <returns><see langword="true"/> when a call waited; otherwise, <see langword="false"/>.</returns>
     public bool AnswerNext()
     {
-        if (!unanswered.TryDequeue(out TaskCompletionSource? answer))
+        TaskCompletionSource answer;
+        lock (unanswered)
         {
-            return false;
+            int next = unanswered.FindIndex(call => call.Module is null || !string.Equals(call.Module, Slow, StringComparison.Ordinal));
+            if (next < 0)
+            {
+                if (!ElementsGone || unanswered.Count == 0)
+                {
+                    return false;
+                }
+
+                next = 0;
+            }
+
+            answer = unanswered[next].Answer;
+            unanswered.RemoveAt(next);
         }
 
         answer.SetResult();
@@ -95,12 +123,14 @@ internal sealed class RecordingRuntime : IJSRuntime
         private async ValueTask<TValue> Answer<TValue>(string identifier, object?[]? args)
         {
             runtime.Behaviors.AddReferences(args);
-            if (runtime.ElementsGone && args is [ElementReference or string, ..] && typeof(TValue) == typeof(IJSObjectReference))
+            bool gone = runtime.ElementsGone && args is [ElementReference or string, ..] && typeof(TValue) == typeof(IJSObjectReference);
+            await runtime.BeforeAsync(typeof(TValue) == typeof(IJSObjectReference) ? "attach" : identifier);
+            if (gone)
             {
+                // The page answers it in its turn, like every other call.
                 throw new JSException("Iodine: no element for the reference");
             }
 
-            await runtime.BeforeAsync(typeof(TValue) == typeof(IJSObjectReference) ? "attach" : identifier);
             if (typeof(TValue) != typeof(IJSObjectReference))
             {
                 return default!;

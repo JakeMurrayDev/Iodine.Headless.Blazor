@@ -185,11 +185,11 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
         button.Dispose();
         reference.Dispose();
         item?.Dispose();
-        await interactions.DisposeAsync();
-        if (submenuModule is not null)
-        {
-            await submenuModule.DisposeAsync();
-        }
+        // Both at once: a twin that waited its turn would attach to an element that is gone once its module answers.
+        ValueTask interactionsDisposed = interactions.DisposeAsync();
+        ValueTask submenuDisposed = submenuModule?.DisposeAsync() ?? ValueTask.CompletedTask;
+        await interactionsDisposed;
+        await submenuDisposed;
     }
 
     /// <summary>Checks the part's placement and subscribes to both menus, once.</summary>

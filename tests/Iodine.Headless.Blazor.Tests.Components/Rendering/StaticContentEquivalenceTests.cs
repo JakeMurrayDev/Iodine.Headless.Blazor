@@ -38,10 +38,13 @@ public sealed partial class StaticContentEquivalenceTests
         ["CheckboxGroup"] = (typeof(CheckboxGroup), [("DefaultValue", s_a), ("AllValues", s_ab)]),
         ["Collapsible"] = (typeof(CollapsibleRoot), [("DefaultOpen", true)]),
         ["Combobox"] = (typeof(ComboboxRoot<string>), [("DefaultOpen", true)]),
+        ["Combobox+Chips"] = (typeof(ComboboxRoot<string>), [("Multiple", true), ("DefaultValues", s_ab)]),
+        ["Combobox+Items"] = (typeof(ComboboxRoot<string>), [("DefaultOpen", true), ("Items", s_ab)]),
         ["ContextMenu"] = (typeof(ContextMenuRoot), [("DefaultOpen", true)]),
         ["Dialog"] = (typeof(DialogRoot<NoPayload>), [("DefaultOpen", true)]),
         ["Direction"] = (typeof(DirectionProvider), []),
         ["Drawer"] = (typeof(DrawerRoot<NoPayload>), [("DefaultOpen", true)]),
+        ["Drawer+Provider"] = (typeof(DrawerProvider), []),
         ["Field"] = (typeof(FieldRoot), []),
         ["Field+Checkbox"] = (typeof(FieldRoot), []),
         ["Field+CheckboxGroup"] = (typeof(FieldRoot), []),
@@ -54,6 +57,7 @@ public sealed partial class StaticContentEquivalenceTests
         ["Field+Switch"] = (typeof(FieldRoot), []),
         ["Fieldset"] = (typeof(FieldsetRoot), []),
         ["Form"] = (typeof(Form), []),
+        ["Input"] = (typeof(Input), []),
         ["Menu"] = (typeof(MenuRoot<NoPayload>), [("DefaultOpen", true)]),
         ["Menu+Filter"] = (typeof(MenuFilterProvider), [("DefaultValue", "zz")]),
         ["Menubar"] = (typeof(Menubar), []),
@@ -65,15 +69,20 @@ public sealed partial class StaticContentEquivalenceTests
         ["PreviewCard"] = (typeof(PreviewCardRoot<NoPayload>), [("DefaultOpen", true)]),
         ["Progress"] = (typeof(ProgressRoot), [("Value", 20d)]),
         ["RadioGroup"] = (typeof(RadioGroup<string>), []),
+        ["Scope"] = (typeof(PartIdScope), [("Prefix", "p")]),
         ["ScrollArea"] = (typeof(ScrollAreaRoot), []),
         ["Select"] = (typeof(SelectRoot<string>), [("DefaultOpen", true)]),
+        ["Separator"] = (typeof(Separator), []),
         ["Slider"] = (typeof(SliderRoot), []),
         ["Switch"] = (typeof(SwitchRoot), []),
         ["Tabs"] = (typeof(TabsRoot<string>), []),
+        ["Toast"] = (typeof(ToastProvider<NoPayload>), [("Timeout", (Duration)0)]),
         ["Toggle"] = (typeof(Toggle), []),
         ["ToggleGroup"] = (typeof(ToggleGroup), []),
         ["Toolbar"] = (typeof(ToolbarRoot), []),
         ["Tooltip"] = (typeof(TooltipRoot<NoPayload>), [("DefaultOpen", true)]),
+        ["Tooltip+Provider"] = (typeof(TooltipProvider), []),
+        ["Viewports"] = (typeof(DirectionProvider), []),
     };
 
     public static TheoryData<string, bool> Families()
@@ -97,7 +106,9 @@ public sealed partial class StaticContentEquivalenceTests
         bool multiple = root.GetProperty("Multiple") is not null;
         StringBuilder differences = new();
         int compared = 0;
-        foreach (PropertyInfo property in root.GetProperties().Where(property => property.GetCustomAttribute<ParameterAttribute>() is { CaptureUnmatchedValues: false }))
+        // The chips need the multiple mode, which takes no single value.
+        bool many = Array.Exists(@base, pair => string.Equals(pair.Name, "Multiple", StringComparison.Ordinal));
+        foreach (PropertyInfo property in root.GetProperties().Where(property => property.GetCustomAttribute<ParameterAttribute>() is { CaptureUnmatchedValues: false } && !(many && (property.Name is "Value" or "Multiple"))))
         {
             // A list of values is the multiple mode's.
             (string Name, object Value)[] given = multiple && string.Equals(property.Name, "Values", StringComparison.Ordinal) ? [.. @base, ("Multiple", true)] : @base;
