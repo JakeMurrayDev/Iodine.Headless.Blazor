@@ -789,7 +789,7 @@ test.describe('<Toolbar.Button />', () => {
 
       // TLB-STR-05, TLB-DOM-08, TLB-EDGE-02. Base UI's `toErrorDev` is the session's diagnostics: the trigger declares
       // `NativeButton="false"` over its default `<button>`, so the declared-mode check writes the non-native message once.
-      test('disabled state', async ({ page, mode }) => {
+      test('disabled state', { tag: '@development' }, async ({ page, mode }) => {
         const fixture = await gotoPopupFixture(page, mode, 'select-toolbar', { disabled: true });
         await expect(page.getByRole('listbox')).toHaveCount(0);
 
@@ -1283,7 +1283,7 @@ test.describe('<Toolbar.Button />', () => {
       // button registers the item and attaches its handle. The declared-mode check reports once, as Base UI's
       // console.error does: the toolbar button is native by default and renders a span. The cases are the
       // `toolbar-switch-span` fixture's.
-      test('port: renders a switch, over a non-native switch (issue 115)', async ({ page, mode }) => {
+      test('port: renders a switch, over a non-native switch (issue 115)', { tag: '@development' }, async ({ page, mode }) => {
         const fixture = await gotoToolbar(page, mode, 'toolbar-switch-span');
         const { item } = toolbarCase(fixture, 'renders');
 

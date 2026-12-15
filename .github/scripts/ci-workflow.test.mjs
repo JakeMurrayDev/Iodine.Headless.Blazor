@@ -119,6 +119,16 @@ describe('the other workflows', () => {
     for (const job of ['browser-server', 'browser-wasm']) expect(jobSteps(nightly, job).join('\n')).toMatch(/^ {10}repeat-each: 3$/m);
     expect(jobSteps(nightly, 'report').join('\n')).toContain('nightly-summary.mjs merged-report.json');
     expect(jobSteps(nightly, 'consumers-aot').join('\n')).toContain('run.mjs --quick --aot');
+    const release = jobSteps(nightly, 'browser-release').join('\n');
+    expect(release).toContain('release: "true"');
+    expect(release).not.toContain('specs:');
+  });
+
+  it('let a browser run without a test pass only when it was scoped to spec files', () => {
+    const action = readFileSync('.github/actions/browser-tests/action.yml', 'utf8');
+    expect(action.match(/--pass-with-no-tests/g)).toHaveLength(1);
+    expect(action).toContain('if [ "${#spec_files[@]}" -gt 0 ]; then args+=(--pass-with-no-tests); fi');
+    expect(action).toContain("IODINE_FIXTURE_RELEASE: ${{ inputs.release == 'true' && '1' || '' }}");
   });
 
   it('deploy a site whose code blocks compile and whose smoke test passed, from a tag on main', () => {

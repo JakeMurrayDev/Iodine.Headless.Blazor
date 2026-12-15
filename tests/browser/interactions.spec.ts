@@ -208,7 +208,7 @@ test.describe('attach order', () => {
     await expect(fixture).toHaveAttribute('data-consumer-clicks', '1');
   });
 
-  test('port: with js/button.js stalled the interactions handles attach first, and the trigger with two handles toggles once', async ({ page, mode }) => {
+  test('port: with js/button.js stalled the interactions handles attach first, and the trigger with two handles toggles once', { tag: '@development' }, async ({ page, mode }) => {
     const release = await stall(page, 'button');
     const fixture = await gotoFixture(page, mode, 'interactions-press');
     await expect(fixture).toHaveAttribute('data-attached', 'false');

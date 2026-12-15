@@ -421,7 +421,7 @@ test.describe('<Menu.Trigger />', () => {
     }
 
     for (const module of ['interactions', 'button', 'composite']) {
-      test(`port: with js/${module}.js stalled the trigger's handles wait, and a press toggles once when the module arrives`, async ({ page, mode }) => {
+      test(`port: with js/${module}.js stalled the trigger's handles wait, and a press toggles once when the module arrives`, module === 'button' ? { tag: '@development' } : {}, async ({ page, mode }) => {
         const release = await stall(page, module);
         await parkPointer(page);
         const fixture = await gotoFixture(page, mode, 'menu-root');

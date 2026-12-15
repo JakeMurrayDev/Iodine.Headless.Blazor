@@ -81,7 +81,7 @@ test.describe('<Popover.Popup /> initial focus on an element the popup renders',
     expect((await fixture.getAttribute('data-initial-focus-calls'))?.split(' ')).toEqual(['mouse', 'mouse']);
   });
 
-  test('port: an InitialFocus value naming an element the popup renders is not captured yet: the default target takes focus and a development warning names InitialFocusResolver', async ({ page, mode }) => {
+  test('port: an InitialFocus value naming an element the popup renders is not captured yet: the default target takes focus and a development warning names InitialFocusResolver', { tag: '@development' }, async ({ page, mode }) => {
     const fixture = await gotoPopupFixture(page, mode, 'popover-focus', { popupInputs: true, initialFocus: 'value-ref' });
 
     await page.getByRole('button', { name: 'Open', exact: true }).click();
@@ -225,7 +225,7 @@ test.describe('attach order', () => {
   const inside = (page: Page) => () => page.getByRole('dialog').evaluate((element) => element.contains(document.activeElement));
 
   for (const module of ['button', 'interactions']) {
-    test(`port: with js/${module}.js stalled the trigger attaches its other handles first, and opens the popover once when the module arrives`, async ({ page, mode }) => {
+    test(`port: with js/${module}.js stalled the trigger attaches its other handles first, and opens the popover once when the module arrives`, module === 'button' ? { tag: '@development' } : {}, async ({ page, mode }) => {
       const stalled = await stall(page, module);
       const fixture = await gotoUnready(page, mode, {});
       await expect.poll(stalled.hits).toBeGreaterThan(0);

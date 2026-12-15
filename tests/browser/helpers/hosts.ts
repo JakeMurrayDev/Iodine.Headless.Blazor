@@ -11,3 +11,9 @@ export const DEVELOPMENT_HOST = `http://127.0.0.1:${developmentPort}`;
 
 /** The fixture host published in Release, development warnings off (`productionTest`, helpers/production.ts). */
 export const PRODUCTION_HOST = `http://127.0.0.1:${productionPort}`;
+
+/**
+ * Whether this run drives the published host alone (`IODINE_FIXTURE_RELEASE=1`; ADR 06 Amendments 2026-12-16): every title
+ * without the `@development` tag then runs on the Release build of the library, which the package holds.
+ */
+export const RELEASE_RUN = !!process.env.IODINE_FIXTURE_RELEASE;
