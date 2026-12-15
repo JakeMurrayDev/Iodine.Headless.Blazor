@@ -239,15 +239,17 @@ public sealed partial class NavigationMenuRoot<TValue> : PartBase<NavigationMenu
         NavigationMenuStore store = behavior.Store;
         context!.Parent = EnclosingRoot;
         context.Nested = FloatingParent?.SessionToken is not null;
-        if (context.Orientation != Orientation)
+        context.Direction = DirectionProviderContext.Read(DirectionContext);
+        int delay = (int)(Delay?.ToMilliseconds() ?? NavigationMenuRootContext.DefaultDelay);
+        int closeDelay = (int)(CloseDelay?.ToMilliseconds() ?? NavigationMenuRootContext.DefaultCloseDelay);
+        if (context.Orientation != Orientation || context.DelayMs != delay || context.CloseDelayMs != closeDelay)
         {
             context.Orientation = Orientation;
+            context.DelayMs = delay;
+            context.CloseDelayMs = closeDelay;
             Ids.ConfigurationChanged();
         }
 
-        context.Direction = DirectionProviderContext.Read(DirectionContext);
-        context.DelayMs = (int)(Delay?.ToMilliseconds() ?? NavigationMenuRootContext.DefaultDelay);
-        context.CloseDelayMs = (int)(CloseDelay?.ToMilliseconds() ?? NavigationMenuRootContext.DefaultCloseDelay);
         store.OnOpenChangeComplete = OnOpenChangeComplete;
 
         // NAV-STA-01, NAV-EVT-11: a controlled value is applied as it arrives, with no callback, no close reason, no opt-out;
