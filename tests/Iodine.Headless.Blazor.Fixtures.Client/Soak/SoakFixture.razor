@@ -6,23 +6,36 @@
     The `soak` fixture (tests/browser/soak.spec.ts): the popup families, the composites and the form controls in one tree that
     the `mount` button puts on the page and takes away again, so a spec can repeat the life of all of them and count what
     stays behind. `data-ready` is the number of mounts whose triggers, roots and controls have their behaviors attached.
-    The `race` section holds the controls whose first attach waits for another one; the `race` button mounts it alone.
+    The `race` section holds the controls whose first attach waits for another one: the `race` button mounts it alone, and
+    `take` takes the element of one of its switches away and gives it back. The `clear` button mounts the Clear part of a
+    Combobox and of an Autocomplete, whose two behaviors load two modules.
 *@
 <FixtureContainer Name="soak" data-ready="@ready" data-mounted="@(mounted ? "true" : "false")">
     <button type="button" data-testid="mount" @onclick="Toggle">mount</button>
     <button type="button" data-testid="race" @onclick="() => raced = !raced">race</button>
+    <button type="button" data-testid="take" @onclick="() => taken = !taken">take</button>
+    <button type="button" data-testid="clear" @onclick="() => cleared = !cleared">clear</button>
     <button type="button" data-testid="ping" @onclick="() => pings++">ping</button>
     <output data-testid="pings">@pings</output>
     @if (raced)
     {
         <div data-testid="race-tree">
             <SwitchRoot><SwitchThumb /></SwitchRoot>
+            <SwitchRoot Enabled="!taken" data-testid="taken"><SwitchThumb /></SwitchRoot>
+            <FieldRoot><FieldLabel>L</FieldLabel><SwitchRoot><SwitchThumb /></SwitchRoot></FieldRoot>
             <CheckboxRoot><CheckboxIndicator>x</CheckboxIndicator></CheckboxRoot>
             <RadioGroup TValue="string"><RadioRoot TValue="string" Value="@("a")"><RadioIndicator>x</RadioIndicator></RadioRoot></RadioGroup>
             <TabsRoot TValue="string"><TabsList><TabsTab TValue="string" Value="@("a")">A</TabsTab></TabsList><TabsPanel TValue="string" Value="@("a")">PA</TabsPanel></TabsRoot>
             <SliderRoot><SliderControl><SliderTrack><SliderThumb /></SliderTrack></SliderControl></SliderRoot>
             <OtpFieldRoot Length="2"><OtpFieldInput /><OtpFieldInput /></OtpFieldRoot>
             <CollapsibleRoot><CollapsibleTrigger>T</CollapsibleTrigger><CollapsiblePanel>P</CollapsiblePanel></CollapsibleRoot>
+        </div>
+    }
+    @if (cleared)
+    {
+        <div data-testid="clear-tree">
+            <AutocompleteRoot TValue="string" DefaultValue="@("a")"><AutocompleteInput aria-label="A" /><AutocompleteClear>x</AutocompleteClear></AutocompleteRoot>
+            <ComboboxRoot TValue="string" DefaultValue="@("a")"><ComboboxInput aria-label="C" /><ComboboxClear>x</ComboboxClear></ComboboxRoot>
         </div>
     }
     @if (mounted)
@@ -130,6 +143,8 @@
     private ScrollAreaRoot? scrollArea;
     private bool mounted;
     private bool raced;
+    private bool taken;
+    private bool cleared;
     private bool watched;
     private int ready;
     private int pings;
