@@ -2959,6 +2959,31 @@ describe('list navigation rows without a Base UI title (port)', () => {
     expect(harness.highlights.at(-1)).toMatchObject({ index: 2, revision: 2 });
   });
 
+  // The scenario suite, 2026-12-15: a submenu trigger's blur has C# clear the parent menu's highlight, so on Server the clear
+  // reached the module after the user was back on the trigger, and the next ArrowUp started from the end of the menu.
+  it('port: a cleared highlight C# sent before the focus came back to the item loses to it', async () => {
+    const harness = app();
+    keyDown(harness.reference, 'ArrowDown');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(harness.item(0));
+    });
+    keyDown(menu(harness), 'ArrowDown');
+    const seen = (harness.highlights.at(-1) as { act?: number }).act ?? 0;
+    const submenuItem = document.createElement('button');
+    document.body.append(submenuItem);
+    submenuItem.focus();
+    harness.item(1).focus();
+
+    harness.update({ highlight: { index: null, revision: 1, act: seen } } as never);
+
+    expect(highlighted(harness.item(1))).toBe(true);
+    // C# hears of the return, so a clear it sends from then on is the newer one.
+    const latest = (harness.highlights.at(-1) as { act?: number }).act ?? 0;
+    harness.update({ highlight: { index: null, revision: 2, act: latest } } as never);
+    expect(highlighted(harness.item(1))).toBe(false);
+    submenuItem.remove();
+  });
+
   // The scenario suite, 2026-12-15: C# learns the items' order, and with it the selected item's index, from the list that just
   // showed, so on Server the index reaches the module a round trip later, behind the first keys typed into the list.
   it('port: a selected index C# sent before a newer user highlight moves nothing, and one sent after it moves the highlight', async () => {

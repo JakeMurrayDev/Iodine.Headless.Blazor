@@ -2604,6 +2604,8 @@ interface ListState {
    * (MNU-STA-19, CMP-STA-32; issue 271).
    */
   acts: number;
+  /** Whether the focus went outside the list since its last highlight, into a submenu for one. */
+  focusLeft: boolean;
   /** The keys a reference held while the list's floating handle had not attached, in the order they were pressed. */
   heldKeys: HeldKey[];
   /** The open state the held keys were pressed under: a change of it drops them. */
@@ -3041,6 +3043,7 @@ function commitHighlight(state: ListState, handle: ListHandle, next: number | nu
     return;
   }
   state.activeIndex = next;
+  state.focusLeft = false;
   // Decision 6's revision rule (ADR 04 Amendments 2026-11-18; MNU-STA-19, issue 271): a highlight an event commits is an act,
   // counted here, where it takes effect, since its report can wait for the registry (below); every report carries the
   // count, and C# stamps the highest it received on its next highlight request.
@@ -3299,6 +3302,7 @@ function createListState(session: InteractionSession, list: CompositeListOptions
     handles: new Set(),
     appliedRevision: 0,
     acts: 0,
+    focusLeft: false,
     heldKeys: [],
     heldOpen: session.open,
     heldTimer: null,
@@ -4137,6 +4141,16 @@ function itemFocus(state: ListState, handle: ListHandle, event: FocusEvent): voi
     return;
   }
   state.forceSyncFocus = true;
+  if (state.focusLeft && state.floating?.registry.indexOf(item) === state.activeIndex && isOpen(state, handle.session)) {
+    // MenuSubmenuTrigger.tsx:254-258 clears the parent's highlight as the focus enters the submenu, and the focus coming
+    // back sets it again. C# does the first, so on Server the clear can still be on its way: the return is an act it loses to.
+    state.focusLeft = false;
+    actSequence += 1;
+    state.acts = actSequence;
+    state.reportedIndex = undefined;
+    reportHighlight(state, handle, event);
+    return;
+  }
   syncCurrentTarget(state, handle, item, event);
 }
 
@@ -4527,7 +4541,12 @@ function attachList(
     }
   };
 
-  const onFocusOut = (event: FocusEvent): void => typeaheadFocusOut(state, handle, event);
+  const onFocusOut = (event: FocusEvent): void => {
+    if (isFloating && !contains(element, isElement(event.relatedTarget) ? event.relatedTarget : null)) {
+      state.focusLeft = true;
+    }
+    typeaheadFocusOut(state, handle, event);
+  };
 
   const onListDelegatedKeyUp = (event: KeyboardEvent): void => {
     const delegated = findDelegatedItem(event, element, itemsByElement);
