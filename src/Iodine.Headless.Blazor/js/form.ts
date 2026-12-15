@@ -44,6 +44,8 @@ export interface FormControlOptions {
   reportKeys?: boolean;
   disabled?: boolean;
   reportEvents?: boolean;
+  /** Reports each `focus` of the element, without its value, while `reportEvents` is on. */
+  reportFocus?: boolean;
   /** Reports each `change` as `OnAutofill` and restores the committed value inside the dispatch (a list root's input). */
   reportAutofill?: boolean;
   focusTarget?: string | null;
@@ -788,8 +790,14 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
     }
   }
 
+  // FLD-FOC-01 (ADR 04 Amendments 2026-12-16): the report has no value. A Blazor event handler on the element would send it
+  // with every focus (`eventFieldInfo`), and a text over the hub's 32 KB message limit then closes the connection; the
+  // reconnect dialog gives the focus back to the control as it closes, which closed the connection again, without end.
   // FFI-FOC-05: a form-participation input hands focus to its visible control.
-  function onFocus(): void {
+  function onFocus(event: Event): void {
+    if (reports && options.reportFocus) {
+      report('focus', event, { value: null, validity: null });
+    }
     if (!options.focusTarget) {
       return;
     }
@@ -804,7 +812,7 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
     const root = element.getRootNode() as Document | ShadowRoot;
     const active = 'activeElement' in root ? root.activeElement : activeElement(ownerDocument(element));
     if (active === element) {
-      report('focus', undefined);
+      report('focus', undefined, { value: null });
     }
   }
 
@@ -918,7 +926,6 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
     }
   }
   element.addEventListener('change', onAutofill);
-  element.addEventListener('focus', onFocus);
   element.addEventListener('compositionstart', onCompositionStart);
   element.addEventListener('compositionend', onCompositionEnd);
   const removeEnterSubmission = createEnterSubmission(element, () => options.enterSubmit === true && !options.disabled);
@@ -931,6 +938,8 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
       element.focus();
     }
   }
+  // After the autofocus, whose focus `reportFocusIfActive` reports below.
+  element.addEventListener('focus', onFocus);
   if (editedBeforeAttach) {
     report('input', undefined, { revision: ++inputRevision });
   }

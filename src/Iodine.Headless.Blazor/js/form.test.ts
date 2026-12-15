@@ -673,6 +673,38 @@ describe('control', () => {
     expect(fake.reported<FormControlReport>('OnControlReport')).toEqual([expect.objectContaining({ type: 'focus' })]);
   });
 
+  // FLD-FOC-01, ADR 04 Amendments 2026-12-16: the value of a long text would close a Server circuit's connection.
+  it('reports each focus without the value of the element, only when asked to', () => {
+    document.body.innerHTML = '<input id="control" value="a long text" /><button id="other"></button>';
+    const element = document.querySelector<HTMLInputElement>('#control')!;
+    const other = document.querySelector<HTMLButtonElement>('#other')!;
+    const { handle, fake } = attachControl(element, { defaultValue: 'a long text', reportFocus: true });
+    const focusReports = () => fake.reported<FormControlReport>('OnControlReport').filter((report) => report.type === 'focus');
+
+    element.focus();
+    other.focus();
+    element.focus();
+    expect(focusReports()).toHaveLength(2);
+    expect(focusReports()[0]).toMatchObject({ value: null, validity: null, event: { type: 'focus' } });
+
+    handle.update(controlJson({ defaultValue: 'a long text', reportFocus: false }));
+    other.focus();
+    element.focus();
+    expect(focusReports()).toHaveLength(2);
+  });
+
+  it('reports the focus of an autofocus control, or one focused before attach, once and without its value', () => {
+    for (const focusFirst of [false, true]) {
+      const element = input();
+      element.value = 'a long text';
+      if (focusFirst) element.focus();
+      const { fake } = attachControl(element, { defaultValue: 'a long text', autoFocus: true, reportFocus: true });
+
+      expect(document.activeElement).toBe(element);
+      expect(fake.reported<FormControlReport>('OnControlReport')).toEqual([expect.objectContaining({ type: 'focus', value: null })]);
+    }
+  });
+
   it('does not take focus from another element for an autofocus control', () => {
     document.body.innerHTML = '<button id="other">Other</button><input id="control" />';
     const other = document.querySelector<HTMLButtonElement>('#other')!;

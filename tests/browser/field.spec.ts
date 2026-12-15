@@ -19,7 +19,8 @@ type FixtureName =
   | 'field-error'
   | 'field-custom-validity'
   | 'field-form'
-  | 'field-null-dirty';
+  | 'field-null-dirty'
+  | 'field-long-text';
 
 /** Opens a Field fixture and waits until every control and label has the form module attached. */
 async function gotoField(page: Page, mode: RenderMode, name: FixtureName, query = ''): Promise<Locator> {
@@ -1330,5 +1331,47 @@ test.describe('<Field.Root />', () => {
 
     await expect(scope.getByTestId('label')).toHaveCount(0);
     await expect(scope.getByTestId('trigger')).not.toHaveAttribute('aria-labelledby');
+  });
+});
+
+// FLD-FOC-01 on Server (2026-12-16). Blazor sends the value of a form element with every event it dispatches from it
+// (`eventFieldInfo.fieldValue`), whatever the event, and the hub closes the connection at a message over 32 KB. A focus
+// handler of the part's own therefore made the focus of a long text close it; the reconnect dialog then gave the focus
+// back to the control, which closed it again, about 70 times a second until the page was reloaded.
+test.describe('<Field.Control /> with a text longer than a hub message', () => {
+  /** Counts the connections the page opens from now on. */
+  function countConnections(page: Page): () => number {
+    let connections = 0;
+    page.on('websocket', (socket) => {
+      if (socket.url().includes('/_blazor')) connections += 1;
+    });
+    return () => connections;
+  }
+
+  test('keeps the connection when the control receives focus', async ({ page, mode }) => {
+    test.skip(mode !== 'server', 'the message limit exists on Server only');
+    const connections = countConnections(page);
+    const fixture = await gotoField(page, mode, 'field-long-text');
+
+    await fixture.getByTestId('filled').focus();
+
+    await expect(fixture.getByTestId('filled-root')).toHaveAttribute('data-focused', '');
+    await settle(fixture);
+    expect(connections()).toBe(1);
+  });
+
+  test('reconnects once, not in a loop, when the pasted text exceeds the limit', async ({ page, mode }) => {
+    test.skip(mode !== 'server', 'the message limit exists on Server only');
+    const connections = countConnections(page);
+    const fixture = await gotoField(page, mode, 'field-long-text');
+
+    await fixture.getByTestId('empty').fill('x'.repeat(40_000));
+
+    // The edit itself is over the limit, as it is for a plain `<input @bind>`: the connection closes and comes back.
+    await expect.poll(connections).toBe(2);
+    await settle(fixture);
+    await expect(fixture.getByTestId('empty-root')).toHaveAttribute('data-focused', '');
+    await settle(fixture);
+    expect(connections()).toBe(2);
   });
 });

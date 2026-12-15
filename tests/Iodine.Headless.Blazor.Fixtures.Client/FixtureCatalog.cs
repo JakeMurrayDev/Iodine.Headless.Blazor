@@ -166,6 +166,7 @@ public static class FixtureCatalog
         ["form-reset"] = new(typeof(FormResetFixture)),
         ["form-switch"] = new(typeof(FormSwitchFixture)),
         ["field-null-dirty"] = new(typeof(FieldNullDirtyFixture)),
+        ["field-long-text"] = new(typeof(FieldLongTextFixture)),
         ["field-label-prerender"] = new(typeof(FieldLabelPrerenderFixture), Prerender: true),
         ["switch-basic"] = new(typeof(SwitchBasicFixture)),
         ["switch-labels"] = new(typeof(SwitchLabelsFixture)),

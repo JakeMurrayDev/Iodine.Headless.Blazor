@@ -49,7 +49,7 @@ builder.Services.AddRazorComponents()
 
 ### Long text
 
-Blazor Server accepts messages of up to 32 KB from the browser and closes the connection when one is larger. A form control sends its whole text with each change, so about 30,000 plain characters is the most it can hold, and fewer with accents, emoji or line breaks. Beyond that, the text is lost, and the page can reconnect again and again until the user reloads it. Set a `maxlength` on the control, or raise the limit:
+Blazor Server accepts messages of up to 32 KB from the browser and closes the connection when one is larger. A form control sends its whole text with each change, so about 30,000 plain characters is the most it can hold, and fewer with accents, emoji or line breaks. Beyond that, the connection closes and comes back, and your app doesn't receive the text. A plain `<input @bind>` behaves the same way. Set a `maxlength` on the control, or raise the limit:
 
 ```csharp title="Program.cs"
 builder.Services.AddRazorComponents()

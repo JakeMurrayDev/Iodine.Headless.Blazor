@@ -44,7 +44,7 @@ warning RZ10012: Found markup element with unexpected name 'PopoverRoot'. If thi
   - **404 everywhere:** the app doesn't serve static web assets. Call `app.MapStaticAssets()`. Outside the Development environment, run the output of `dotnet publish`: an app started from `bin/` doesn't find the assets of its packages.
   - **Blocked:** the Content Security Policy doesn't allow scripts from your own origin.
 
-### The page reconnects again and again
+### The page reconnects when a user pastes a long text
 
 On Blazor Server, a very long text in a form control exceeds the size of a message the server accepts. Raise the limit or set a `maxlength`: see [Long text](/overview/known-limitations#long-text).
 

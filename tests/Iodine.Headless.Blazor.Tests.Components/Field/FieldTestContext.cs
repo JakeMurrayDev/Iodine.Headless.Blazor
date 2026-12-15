@@ -353,6 +353,16 @@ internal sealed class FormModuleStandIn(FieldTestContext host)
             Settle(cut);
         }
 
+        /// <summary>The module's report of a focus, which carries no value and is sent only when the options ask for it.</summary>
+        public void Focus<TComponent>(IRenderedComponent<TComponent> cut)
+            where TComponent : IComponent
+        {
+            Assert.True(Options!.ReportFocus);
+            FormControlReport report = new() { Type = "focus", Event = new EventSnapshot { Kind = EventKind.FocusEvent, Type = "focus", Target = new EventTargetInfo { TagName = "INPUT" } } };
+            string json = JsonSerializer.Serialize(report, IodineJsonContext.Default.FormControlReport);
+            cut.InvokeAsync(() => Twin!.OnControlReport(json));
+        }
+
         /// <summary>The module's blur report.</summary>
         public void Blur<TComponent>(IRenderedComponent<TComponent> cut, NativeValidity? native = null)
             where TComponent : IComponent
