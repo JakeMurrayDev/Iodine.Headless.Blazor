@@ -1,5 +1,5 @@
 import { type Locator } from '@playwright/test';
-import { expect, Fixture, holdCircuit, test, type Page, type RenderMode } from './helpers';
+import { expect, Fixture, holdCircuit, letFilteredListLand, test, type Page, type RenderMode } from './helpers';
 
 // useMenuFilterItem.test.tsx and MenuFilterRoot.test.tsx's item-text and item-press titles (MNU-STA-17, PTR-20; M5 track
 // 12, issue 197; docs/components/menu.md) on `menu-filter-items` (its cases are in the fixture's header), titles verbatim
@@ -164,6 +164,7 @@ test.describe('filtered Menu items', () => {
 
     hold.arm();
     await page.keyboard.type('ban');
+    await letFilteredListLand(mode, hold, item(page, 'Apple'));
     await expect(item(page, 'Apple')).toHaveCount(0);
     await expect(page.getByText('Banana')).toBeVisible();
     // The query's highlight reset is C#'s and lands after the filtered list on Server. The arrow goes first; the reset,
@@ -200,6 +201,7 @@ test.describe('filtered Menu items', () => {
 
     hold.arm();
     await page.keyboard.type('ban');
+    await letFilteredListLand(mode, hold, item(page, 'Apple'));
     await expect(item(page, 'Apple')).toHaveCount(0);
     await page.keyboard.press('ArrowDown');
     // The module's own highlight, before C# has answered anything since the query (the server's messages are held).

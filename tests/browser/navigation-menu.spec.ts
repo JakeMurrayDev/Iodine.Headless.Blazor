@@ -2169,7 +2169,10 @@ test.describe('port rows', () => {
     const positioner = page.getByTestId('positioner');
     expect(await inlinePointerEvents(positioner)).toBe('none');
 
-    await trigger(page, 1).click();
+    // A key, not a click: a mouse that rests on the trigger past the hover delay before its press opens the menu by hover,
+    // and the pointer's safe polygon then gives the Positioner its own `pointer-events: auto`.
+    await trigger(page, 1).focus();
+    await page.keyboard.press('Enter');
     await expect(content(page, 1)).toBeVisible();
     await expect.poll(() => inlinePointerEvents(positioner)).toBe('');
 

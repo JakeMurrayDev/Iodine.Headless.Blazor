@@ -1,5 +1,5 @@
 import { type Locator, type Route } from '@playwright/test';
-import { delayCircuit, expect, Fixture, fixtureUrl, focusWhenExpanded, holdCircuit, isScrollLocked, pointOf, pressWhenOpened, pressWhenShown, readDiagnostics, stallModule, test, testWithTouch, throttleCpu, touchDrag, type Page, type RenderMode } from './helpers';
+import { delayCircuit, expect, Fixture, fixtureUrl, focusWhenExpanded, holdCircuit, isScrollLocked, pointOf, pressWhenOpened, pressWhenShown, readDiagnostics, stallModule, test, testWithTouch, throttleCpu, touchDrag, waitForPositioned, type Page, type RenderMode } from './helpers';
 import { finishSwitchTransitions, recordSwitchTransitions, switchTransitions } from './helpers/switchTransitions';
 import { detachedTriggersConformanceTests } from './suites/detachedTriggersConformanceTests';
 import { popupConformanceTests } from './suites/popupConformanceTests';
@@ -1753,6 +1753,8 @@ test.describe('<Popover.Root /> multiple detached triggers', () => {
 
     await trigger1.hover();
     await expect(page.getByTestId('content')).toHaveText('1');
+    // Before its first placement the positioner has nowhere to move from, and the switch would run no transition.
+    await waitForPositioned(page.getByTestId('positioner'));
     await beforeSwitch?.();
     await trigger2.hover();
     await expect(page.getByTestId('content')).toHaveText('2');

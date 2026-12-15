@@ -802,7 +802,8 @@ test.describe('<Select.Arrow />', () => {
     await page.getByTestId('trigger').click();
     await expect(arrow).toHaveAttribute('data-uncentered', '');
     await expect(arrow).toHaveAttribute('data-side', 'bottom');
-    expect(await arrow.evaluate((element) => (element as HTMLElement).style.left)).toMatch(/px$/);
+    // `data-uncentered` is there from the first render (no position yet counts as uncentered), so the offset is waited for.
+    await expect.poll(() => arrow.evaluate((element) => (element as HTMLElement).style.left)).toMatch(/px$/);
     expect(await centerOffset()).not.toBe(0);
 
     // Aligned (the default): the popup is placed over the trigger and the Arrow renders nothing.

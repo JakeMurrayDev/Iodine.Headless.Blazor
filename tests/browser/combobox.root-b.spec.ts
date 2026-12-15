@@ -1,5 +1,5 @@
 import { type Locator } from '@playwright/test';
-import { delayCircuitMessages, expect, holdCircuit, isScrollLocked, test, type Page, type RenderMode } from './helpers';
+import { delayCircuitMessages, expect, holdCircuit, isScrollLocked, test, writeClipboard, type Page, type RenderMode } from './helpers';
 import { center, gotoCombobox, moveTo, recorded, touchTest, type FixtureOptions } from './combobox.helpers';
 import { settle } from './suites/popupFixture';
 
@@ -174,8 +174,7 @@ test.describe('<Combobox.Root />', () => {
   test('opens on paste input events', async ({ page, mode }) => {
     await gotoRoot(page, mode, { items: 'Darlinghurst|Sydney' });
 
-    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-    await page.evaluate(() => navigator.clipboard.writeText('Darlinghurst'));
+    await writeClipboard(page, 'Darlinghurst');
     await input(page).focus();
     await page.keyboard.press('ControlOrMeta+v');
 

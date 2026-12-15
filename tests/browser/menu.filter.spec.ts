@@ -1,5 +1,5 @@
 import { type Locator } from '@playwright/test';
-import { delayCircuit, delayCircuitMessages, expect, Fixture, holdCircuit, test, type Page, type RenderMode } from './helpers';
+import { delayCircuit, delayCircuitMessages, expect, Fixture, holdCircuit, letFilteredListLand, test, type Page, type RenderMode } from './helpers';
 
 // The titles of MenuFilterRoot.test.tsx and MenuFilterRoot.scoping.test.tsx that need the items' rendered text, which
 // only a browser renders (design point 2 (b′): the menu-filter List handle reports it), and do not depend on virtual
@@ -491,6 +491,7 @@ test.describe('filterable menu initial highlight', () => {
     await expect(input(page)).toBeFocused();
     hold.arm();
     await page.keyboard.type('ren');
+    await letFilteredListLand(mode, hold, item(page, 'Delete'));
     await expect(item(page, 'Delete')).toHaveCount(0);
     // The query's highlight reset is C#'s and lands after the filtered list on Server. The arrow goes first; the reset,
     // released after it, loses to the newer highlight (decision 6's revision rule, issue 271).

@@ -258,6 +258,8 @@ test.describe('<Drawer.Viewport /> swipe', () => {
   // DRW-PTR-08 (DrawerViewport.test.tsx:154-202).
   test('preserves text selection outside the popup when a swipe starts', async ({ page, mode }) => {
     await downCase(page, mode);
+    // WebKit drops the page's selection when the focus moves, so the popup takes its initial focus first.
+    await expect(page.getByTestId('popup')).toBeFocused();
     await page.getByTestId('outside-text').evaluate((text) => {
       const range = document.createRange();
       range.setStart(text.firstChild!, 0);
@@ -1129,12 +1131,15 @@ test.describe('<Drawer.Viewport /> touch swipe without a usual target', () => {
 
 // Slice 2's selections, pens and compatibility pointers on the touch path (DRW-PTR-05, PTR-08, PTR-19 (1), PTR-21 (b);
 // added 2026-11-20), on the fixture's down drawer.
-const selectPopupText = (page: Page, anchor: 'text' | 'outside-text') =>
-  page.evaluate((anchor) => {
+const selectPopupText = async (page: Page, anchor: 'text' | 'outside-text') => {
+  // WebKit drops the page's selection when the focus moves, so the popup takes its initial focus first.
+  await expect(page.getByTestId('popup')).toBeFocused();
+  await page.evaluate((anchor) => {
     const anchorNode = document.querySelector(`[data-testid="${anchor}"]`)!.firstChild!;
     const focusNode = document.querySelector('[data-testid="text"]')!.firstChild!;
     window.getSelection()!.setBaseAndExtent(anchorNode, 0, focusNode, 5);
   }, anchor);
+};
 const selectionState = (page: Page) =>
   page.evaluate(() => {
     const selection = window.getSelection()!;

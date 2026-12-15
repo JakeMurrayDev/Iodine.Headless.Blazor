@@ -1100,7 +1100,8 @@ test.describe('<Menu.Positioner />', () => {
         const { left, bottom } = element.getBoundingClientRect();
         return { left, bottom };
       });
-      return `translate(${rect.left}px, ${rect.bottom}px)`;
+      // The position is rounded to a device pixel; WebKit's text gives the anchor a fractional bottom.
+      return `translate(${Math.round(rect.left)}px, ${Math.round(rect.bottom)}px)`;
     };
 
     for (const [title, name] of [
@@ -1138,7 +1139,7 @@ test.describe('<Menu.Positioner />', () => {
         const { left, bottom } = element.getBoundingClientRect();
         return { left, bottom };
       });
-      await expect.poll(transform).toBe(`translate(${Math.floor(triggerRect.left)}px, ${triggerRect.bottom}px)`);
+      await expect.poll(transform).toBe(`translate(${Math.floor(triggerRect.left)}px, ${Math.round(triggerRect.bottom)}px)`);
 
       await pressInPage(fixture.locator('[data-anchor-ref]'));
       await expect.poll(transform).toBe(await anchorTranslate(page));

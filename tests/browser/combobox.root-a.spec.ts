@@ -375,7 +375,13 @@ test.describe('<Combobox.Root />', () => {
     const fixture = await gotoRoot(page, mode, { case: 'portalled', defaultOpen: true, portalled: 'content' });
     await expect(page.getByRole('listbox')).toBeVisible();
 
-    await clickThrough(page, page.getByText('Portalled content'));
+    // The open popup lies over the content in the fixture's layout, so a press at its place lands on the popup (or, in WebKit,
+    // on an option). Beside the popup the press reaches the content itself.
+    const portalled = page.getByText('Portalled content');
+    await portalled.evaluate((element) => {
+      element.style.cssText = 'position: fixed; bottom: 0; left: 0';
+    });
+    await portalled.click();
     await settle(fixture);
 
     await expect(page.getByRole('listbox')).toBeVisible();

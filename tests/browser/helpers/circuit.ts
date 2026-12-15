@@ -1,4 +1,5 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
+import type { RenderMode } from './test';
 
 const textOf = (message: string | Buffer): string => (typeof message === 'string' ? message : message.toString('latin1'));
 
@@ -466,4 +467,17 @@ export async function gateCircuit(page: Page, maxMs = 5_000): Promise<CircuitGat
       await page.evaluate(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
     },
   };
+}
+
+/**
+ * For a hold on the highlight a menu filter's query asks for: lets the render batches through until `hidden`, an item the
+ * query filters out, has left the page. The server may send that highlight before the batch that removes the item, and the
+ * hold would then keep the removal too. Does nothing on WebAssembly, which has no circuit.
+ */
+export async function letFilteredListLand(mode: RenderMode, hold: CircuitHold, hidden: Locator): Promise<void> {
+  if (mode !== 'server') {
+    return;
+  }
+  await hold.opened();
+  await hold.releaseUntil(async () => (await hidden.count()) === 0, (text) => text.includes('JS.RenderBatch'));
 }
