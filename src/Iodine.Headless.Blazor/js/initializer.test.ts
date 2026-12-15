@@ -1,8 +1,13 @@
 // L3 (ADR 06 §1): the library's JS initializer in jsdom. The form guard of the field and form audit's F6 (FRM-EVT-01,
 // FRM-DOM-01): a Form's native submission is prevented until the form module attaches to it. The circuit handler
 // (2026-12-15): a closed Server circuit's handles leave the page before a new circuit starts on it.
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { attach } from './form';
+import * as initializer from './initializer';
 import { beforeServerStart, guardFormSubmissions } from './initializer';
 import { attach as attachInteractions, getSession } from './interactions';
 import { attach as attachPortal } from './portal';
@@ -130,5 +135,23 @@ describe('a closed circuit', () => {
     expect(order).toEqual(['the app', 'second handle', 'the app']);
     expect(reported).toHaveBeenCalledTimes(1);
     vi.unstubAllGlobals();
+  });
+});
+
+describe('the Release bundle', () => {
+  // The scenario suite, 2026-12-15: build.mjs trims an entry to a list of exports, and a hook the list misses is in every
+  // Debug page and in no package, where Blazor then never calls it.
+  it('port: keeps every hook Blazor looks for', () => {
+    const outdir = mkdtempSync(join(tmpdir(), 'iodine-initializer-'));
+    try {
+      const root = join(import.meta.dirname, '..');
+      execFileSync(process.execPath, [join(root, 'js/build.mjs'), '--root', root, '--outdir', outdir, '--configuration', 'Release', '--entry', 'js/initializer.ts=initializer']);
+      const bundle = readFileSync(join(outdir, 'initializer.js'), 'utf8');
+      const exported = /export\s*\{([^}]*)\}/.exec(bundle)![1]!.split(',').map((name) => name.trim().split(' as ').at(-1));
+      const hooks = Object.keys(initializer).filter((name) => /^(before|after)[A-Z]/.test(name));
+      expect(exported.sort()).toEqual(hooks.sort());
+    } finally {
+      rmSync(outdir, { recursive: true, force: true });
+    }
   });
 });

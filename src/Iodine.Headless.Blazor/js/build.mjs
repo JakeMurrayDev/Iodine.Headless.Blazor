@@ -64,7 +64,7 @@ const debug = options.configuration !== 'Release';
 // In Release builds, trim each library entry point to the exports C# interop and browser tests call, letting esbuild
 // tree-shake unit-test-only helpers and shrink entry re-export shims. Fixture entries are not in this map and pass through.
 const runtimeExports = {
-  'js/initializer.ts': ['beforeWebStart', 'beforeStart', 'afterWebStarted', 'afterStarted'],
+  'js/initializer.ts': ['beforeWebStart', 'beforeServerStart', 'beforeStart', 'afterWebStarted', 'afterStarted'],
   'js/dom.ts': ['attach', 'markRuntime', 'readDefaultLocale', 'getCssDimensions', 'getPseudoElementBounds'],
   'js/interactions.ts': ['attach', 'readPlatformFlags'],
   'js/transitions.ts': ['attach', 'retainExit'],
