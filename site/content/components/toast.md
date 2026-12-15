@@ -79,6 +79,8 @@ private readonly ToastManager toastManager = new();
 
 ```razor title="Using the instance"
 <ToastProvider TData="NoPayload" Manager="@toastManager">
+    ...
+</ToastProvider>
 ```
 
 The examples on this page each give their provider a manager this way, since the site has no provider around its pages. The methods can be called from any thread; a call made while no provider is rendered interactively, including during prerendering, has no effect.
@@ -375,7 +377,8 @@ toastManager.Update(toastId, toast => toast with
 The properties the expression assigns replace the corresponding values of the toast, including custom `Data`, which is replaced as a whole. To derive the update from the current state of the toast, read the toast the function receives. Its `Data` is the type's default when the toast has none yet:
 
 ```csharp title="Deriving the update from the current toast"
-toastManager.Update(toastId, toast => toast with
+// exports is a ToastManager<ExportStatus>, and ExportStatus a record with a Progress property.
+exports.Update(toastId, toast => toast with
 {
     Data = toast.Data is { } data ? data with { Progress = 100 } : null,
 });

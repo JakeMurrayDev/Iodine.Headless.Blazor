@@ -53,7 +53,11 @@ Then read the nonce while the page renders on the server and hand it to the inte
 
 ```razor title="Routes.razor"
 <CspProvider Nonce="@Nonce">
-    <Router AppAssembly="typeof(Program).Assembly">…</Router>
+    <Router AppAssembly="typeof(Program).Assembly">
+        <Found Context="routeData">
+            <RouteView RouteData="routeData" />
+        </Found>
+    </Router>
 </CspProvider>
 
 @code {

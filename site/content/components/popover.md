@@ -38,7 +38,7 @@ Assemble the parts:
 Set `OpenOnHover` on the trigger to open the popover on hover. `Delay` sets how long to wait, in milliseconds, before it opens.
 
 ```razor title="Open on hover"
-<PopoverTrigger OpenOnHover="true" Delay="200">Notifications</PopoverTrigger>
+<PopoverTrigger TPayload="NoPayload" OpenOnHover="true" Delay="200">Notifications</PopoverTrigger>
 ```
 
 ### Detached triggers

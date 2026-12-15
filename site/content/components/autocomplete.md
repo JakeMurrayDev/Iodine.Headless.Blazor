@@ -238,6 +238,7 @@ Matches items against a query with the culture's search collation, ignoring case
 </AutocompleteRoot>
 
 @code {
+    private static readonly string[] tags = ["feature", "fix", "docs"];
     private static readonly AutocompleteFilter<string> s_filter = AutocompleteFilter.Create<string>();
 }
 ```

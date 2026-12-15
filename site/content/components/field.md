@@ -17,7 +17,7 @@ Assemble the parts:
     <FieldDescription />
     <FieldItem />
     <FieldError />
-    <FieldValidity />
+    <FieldValidity Context="validity">...</FieldValidity>
 </FieldRoot>
 ```
 

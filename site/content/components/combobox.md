@@ -73,13 +73,16 @@ Assemble the parts:
 Each `ComboboxItem` takes a `Value` parameter identifying it. Pass the item being rendered:
 
 ```razor title="Using item records as values"
-<ComboboxList>
-    <ItemContent Context="item">
-        <ComboboxItem @key="item.Value.Id" Value="@item.Value">
-            @item.Value.Label
-        </ComboboxItem>
-    </ItemContent>
-</ComboboxList>
+<ComboboxRoot Items="@tags">
+    ...
+    <ComboboxList>
+        <ItemContent Context="item">
+            <ComboboxItem @key="item.Value.Id" Value="@item.Value">
+                @item.Value.Label
+            </ComboboxItem>
+        </ItemContent>
+    </ComboboxList>
+</ComboboxRoot>
 ```
 
 That item is what `Value`, `DefaultValue` and `OnValueChange` receive. Records compare by reference unless you pass `IsItemEqualToValue`. To store IDs instead, see [Value selection with IDs](#value-selection-with-ids).

@@ -15,8 +15,8 @@ description: An unstyled, accessible Blazor radio group component that provides 
 Assemble the parts:
 
 ```razor title="Anatomy"
-<RadioGroup>
-    <RadioRoot>
+<RadioGroup TValue="string">
+    <RadioRoot Value="@("ssd")">
         <RadioIndicator />
     </RadioRoot>
 </RadioGroup>

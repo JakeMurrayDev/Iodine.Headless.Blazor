@@ -41,6 +41,8 @@ The components respond to input only when the page or component runs in an inter
 Components that render popups, such as Dialog and Popover, move them to the end of the `<body>` with a portal. To make portaled popups always appear above the page, give your application's root element its own stacking context:
 
 ```razor title="MainLayout.razor"
+@inherits LayoutComponentBase
+
 <div class="root">
     @Body
 </div>

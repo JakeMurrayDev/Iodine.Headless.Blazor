@@ -320,7 +320,7 @@ On Blazor Server, `OnFormSubmit` already runs on the server, so it can validate 
 
 A validation library plugs into `Form` through a component placed inside it. The component receives the form as an `IFormValidationHost` cascading parameter and registers an `IFormValidator`. The form then calls it at the same points where a field runs its own `Validate`: on change or blur, as each field's `ValidationMode` says, when `ValidateAsync` is called, and on every submission. Unlike a field's own asynchronous check, a submission waits for every validator, and an error it reports blocks the submission.
 
-```razor title="A validator component for a model"
+```razor title="SignUpValidator.razor"
 @implements IFormValidator
 @implements IDisposable
 
