@@ -93,15 +93,14 @@ for (const delay of scenarioDelays) {
       await rendersOften(page);
       await page.mouse.move(track.x + track.width * 0.8, box.y + 5, { steps: 12 });
       await page.mouse.up();
-      await expect.poll(async () => Number(await output('Volume value').textContent())).toBeGreaterThan(76);
       const slider = page.getByRole('slider', { name: 'Volume' });
-      await expect.poll(async () => Number(await slider.inputValue())).toBe(Number(await output('Volume value').textContent()));
-      const value = Number(await output('Volume value').textContent());
+      await expect(output('Volume value')).toHaveText('80');
+      await expect(slider).toHaveValue('80');
       await slider.press('ArrowRight');
       await slider.press('ArrowRight');
       await slider.press('ArrowRight');
-      await expect(output('Volume value')).toHaveText(String(value + 3));
-      await expect(slider).toHaveValue(String(value + 3));
+      await expect(output('Volume value')).toHaveText('83');
+      await expect(slider).toHaveValue('83');
 
       await page.getByRole('button', { name: 'View' }).focus();
       await page.keyboard.press('Enter');
@@ -276,17 +275,25 @@ for (const delay of scenarioDelays) {
       const scenario = await openScenario(page, mode, 'scenario-live', { query: '?animations=1&interval=0', delay });
       for (const [name, role] of [['View', 'menu'], ['Details', 'dialog'], ['Legend', 'dialog']] as const) {
         const trigger = page.getByRole('button', { name });
+        const popup = page.getByRole(role, { name });
         // The first open shows that the trigger listens; the second is the impatient one.
         await trigger.click();
-        await expect(page.getByRole(role)).toBeVisible();
+        await expect(popup).toBeVisible();
         await page.keyboard.press('Escape');
-        await expect(page.getByRole(role)).toHaveCount(0);
+        await expect(popup).toHaveCount(0);
+        // Before Server answers the press nothing is open yet, so the page has to show the open before the close counts.
+        const opens = await trigger.evaluateHandle((element) => {
+          const seen = { count: 0 };
+          new MutationObserver(() => { seen.count += element.getAttribute('aria-expanded') === 'true' ? 1 : 0; }).observe(element, { attributeFilter: ['aria-expanded'] });
+          return seen;
+        });
         await trigger.click();
         // A menu opens in the frame after its press, as Base UI's does; no person is faster than that.
         await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
         await page.keyboard.press('Escape');
+        await expect.poll(() => opens.evaluate((seen) => seen.count)).toBe(1);
         await expect(trigger).toHaveAttribute('aria-expanded', 'false');
-        await expect(page.getByRole(role)).toHaveCount(0);
+        await expect(popup).toHaveCount(0);
         await expect(trigger).toBeFocused();
       }
       await expectNoLeftovers(page);
