@@ -431,6 +431,12 @@ export function attach(
   let disposed = false;
   let lastPointerType: InteractionType = '';
   let checkedNative: boolean | undefined;
+  // On Server the batch that enables the element reaches the page a round trip before its option. An element that showed
+  // disabled when the option came and no longer does is enabled, and a press on it counts, as in Base UI's one commit.
+  let shownDisabled = options.disabled && isElementDisabled(element);
+  const current = (): ButtonOptions =>
+    shownDisabled && !isElementDisabled(element) ? { ...options, disabled: false } : options;
+
   let hold: ReturnType<typeof createPressAndHold> | null = null;
   let holdListeners: [string, EventListener][] | null = null;
 
@@ -438,7 +444,7 @@ export function attach(
     if (hold !== null) {
       return hold;
     }
-    const created = createPressAndHold(element, twin, () => options);
+    const created = createPressAndHold(element, twin, current);
     hold = created;
     const whenHolding =
       <E extends Event>(handler: (event: E) => void) =>
@@ -550,7 +556,7 @@ export function attach(
 
   const onKeyDown = (event: KeyboardEvent) => {
     // The options of this dispatch: a synchronous decision may deliver an update before the handler returns.
-    const { disabled, native, composite, focusableWhenDisabled, suppressEnter } = options;
+    const { disabled, native, composite, focusableWhenDisabled, suppressEnter } = current();
 
     // Checkbox and Radio never activate on Enter, whatever the target and the mode (CHK-KEY-03, RAD-KEY-02).
     if (suppressEnter && event.key === 'Enter') {
@@ -616,7 +622,7 @@ export function attach(
   };
 
   const onKeyUp = (event: KeyboardEvent) => {
-    const { disabled, native, composite, inputItem } = options;
+    const { disabled, native, composite, inputItem } = current();
     if (disabled || inputItem) {
       return;
     }
@@ -641,41 +647,41 @@ export function attach(
   };
 
   const onClick = (event: MouseEvent) => {
-    const current = options;
-    if (current.disabled) {
+    const now = current();
+    if (now.disabled) {
       event.preventDefault();
       return;
     }
-    if (current.reportInteractionType) {
+    if (now.reportInteractionType) {
       reportInteraction(classifyClick(event, lastPointerType), event);
       if (event.detail !== 0) {
         lastPointerType = '';
       }
     }
-    if (current.pressAndHold && !ensureHold().shouldSkipClick(event)) {
+    if (now.pressAndHold && !ensureHold().shouldSkipClick(event)) {
       twin.report('OnHoldClick', { event: eventInfo(event) });
     }
-    if (current.hiddenInput) {
+    if (now.hiddenInput) {
       forwardToInput(event);
     }
   };
 
   const onPointerDown = (event: PointerEvent) => {
-    const current = options;
-    if (current.disabled) {
+    const now = current();
+    if (now.disabled) {
       event.preventDefault();
       return;
     }
-    if (current.reportInteractionType && !event.defaultPrevented) {
+    if (now.reportInteractionType && !event.defaultPrevented) {
       lastPointerType = event.pointerType as InteractionType;
       reportInteraction(lastPointerType, event);
     }
-    if (current.pressAndHold) {
+    if (now.pressAndHold) {
       // A C# consumer's veto of the press (its onpointerdown's PreventPartHandler()), asked only for a press that would act.
       if (!event.defaultPrevented && event.button === 0 && decide(twin, HOLD_START_POINT, event, 'run') !== 'run') {
         return;
       }
-      focusHoldTarget(event, current);
+      focusHoldTarget(event, now);
       ensureHold().onPointerDown(event);
     }
   };
@@ -724,6 +730,7 @@ export function attach(
       }
       const previous = options;
       options = parseOptions<ButtonOptions>(nextOptionsJson);
+      shownDisabled = options.disabled && isElementDisabled(element);
       if (options.pressAndHold) {
         ensureHold();
       }
