@@ -32,7 +32,10 @@ test('200 mounts and removals leave nothing behind', { tag: '@coverage' }, async
   await page.getByRole('button', { name: 'Add widget' }).click();
   await page.getByRole('button', { name: 'Reverse widgets' }).click();
   await page.getByRole('button', { name: 'Remove widget' }).click();
-  await expect(page.getByRole('region', { name: /^Widget/ })).toHaveCount(2);
+  // Two widgets were there before these clicks too; their order says that the server has handled the last one.
+  const widgets = page.getByRole('region', { name: /^Widget/ });
+  await expect(widgets.first()).toHaveAccessibleName('Widget 1');
+  await expect(widgets).toHaveCount(2);
   await page.getByRole('button', { name: 'Settings 0' }).click();
   await expect(page.getByRole('dialog', { name: 'Settings of 0' })).toBeVisible();
   await page.keyboard.press('Escape');

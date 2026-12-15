@@ -1,5 +1,5 @@
 import { expect, test } from './helpers/test';
-import { expectNoLeftovers, expectNoProblems, openScenario, scenarioDelays } from './scenarios.helpers';
+import { expectNoLeftovers, expectNoProblems, openScenario, partsListen, scenarioDelays } from './scenarios.helpers';
 
 // A people directory: an asynchronous multi-select, two filters over 640 people, and row menus whose rows come and go.
 for (const delay of scenarioDelays) {
@@ -77,6 +77,8 @@ for (const delay of scenarioDelays) {
       await page.keyboard.press('ArrowDown');
       await page.keyboard.press('ArrowRight');
       await expect(page.getByRole('menuitem', { name: 'Compilers' })).toBeFocused();
+      // The teams' own submenu triggers have just rendered: a key reaches them once they listen (ADR 01).
+      await partsListen(page, delay);
       await page.keyboard.press('ArrowDown');
       await page.keyboard.press('ArrowRight');
       await expect(page.getByRole('menuitem', { name: 'As member' })).toBeFocused();
