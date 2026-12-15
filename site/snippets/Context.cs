@@ -11,6 +11,11 @@ global using Microsoft.AspNetCore.Components.WebAssembly.Hosting;
 
 public sealed class Program;
 
+namespace MyApp
+{
+    public sealed class App : ComponentBase;
+}
+
 namespace Snippets
 {
     public abstract class Context : ComponentBase

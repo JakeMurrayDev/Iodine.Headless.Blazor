@@ -38,6 +38,27 @@ Every component is in one namespace. Add it to the `_Imports.razor` of each proj
 
 The components respond to input only when the page or component runs in an interactive render mode: Server, WebAssembly or Auto. Under [static server rendering](#static-server-rendering) they render their markup and nothing else.
 
+In a Blazor Web App created with `dotnet new blazor`, pages are static unless they name a render mode, so add one to each page that uses the components. This is a whole page for the default template:
+
+```razor title="Components/Pages/Notifications.razor"
+@page "/notifications"
+@rendermode InteractiveServer
+
+<PopoverRoot TPayload="NoPayload">
+    <PopoverTrigger>Notifications</PopoverTrigger>
+    <PopoverPortal>
+        <PopoverPositioner SideOffset="8">
+            <PopoverPopup>
+                <PopoverTitle>Notifications</PopoverTitle>
+                <PopoverDescription>You are all caught up. Good job!</PopoverDescription>
+            </PopoverPopup>
+        </PopoverPositioner>
+    </PopoverPortal>
+</PopoverRoot>
+```
+
+With `--interactivity WebAssembly` or `--interactivity Auto`, put the page in the client project's `Pages` folder and write `InteractiveWebAssembly` or `InteractiveAuto`. An app created with `--all-interactive` has the render mode on `<Routes>` in `App.razor`, and a standalone WebAssembly app is always interactive: leave the `@rendermode` line out in both.
+
 ### Set up your hosting model
 
 Where each step goes depends on how the app is hosted:
@@ -66,11 +87,18 @@ Every event handled in C# crosses the network. [Known limitations](/overview/kno
 
 #### Standalone Blazor WebAssembly
 
-The app runs in the browser and nothing is prerendered, so its one `Program.cs` is the only place:
+The app runs in the browser and nothing is prerendered, so its one `Program.cs` is the only place. This is the template's file with one line added; replace `MyApp` with your project's namespace:
 
 ```csharp title="Program.cs"
-var builder = WebAssemblyHostBuilder.CreateDefault(args);
+using Microsoft.AspNetCore.Components.Web;
+using Microsoft.AspNetCore.Components.WebAssembly.Hosting;
+using MyApp;
 
+var builder = WebAssemblyHostBuilder.CreateDefault(args);
+builder.RootComponents.Add<App>("#app");
+builder.RootComponents.Add<HeadOutlet>("head::after");
+
+builder.Services.AddScoped(sp => new HttpClient { BaseAddress = new Uri(builder.HostEnvironment.BaseAddress) });
 builder.Services.AddIodineHeadlessBlazor();
 
 await builder.Build().RunAsync();
@@ -81,6 +109,8 @@ await builder.Build().RunAsync();
 The components run in the browser from the client project, and the server project prerenders them. Register the library in both:
 
 ```csharp title="MyApp.Client/Program.cs"
+using Microsoft.AspNetCore.Components.WebAssembly.Hosting;
+
 var builder = WebAssemblyHostBuilder.CreateDefault(args);
 
 builder.Services.AddIodineHeadlessBlazor();

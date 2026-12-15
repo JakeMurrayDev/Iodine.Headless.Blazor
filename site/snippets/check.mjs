@@ -98,10 +98,10 @@ for (const file of files) {
     const named = /^([A-Z][A-Za-z0-9]*)\.razor$/.exec(block.title ?? '')?.[1];
     const name = named && found.filter((other) => other.title === block.title).length === 1 ? named : `Line${block.line}`;
     const path = join(page, `${name}.${block.language === 'razor' ? 'razor' : 'cs'}`);
-    const [before, after] = wrap(block, page, name, base);
+    const { text, offset } = wrap(block, page, name, base);
     mkdirSync(join(output, page), { recursive: true });
-    writeFileSync(join(output, path), `${before}${block.code.join('\n')}${after}\n`);
-    sources.set(path.replaceAll('\\', '/'), { file, line: block.line, offset: before.split('\n').length - 1 });
+    writeFileSync(join(output, path), `${text}\n`);
+    sources.set(path.replaceAll('\\', '/'), { file, line: block.line, offset });
   }
 }
 
@@ -109,22 +109,28 @@ for (const file of files) {
 mkdirSync(join(output, 'Planted'), { recursive: true });
 writeFileSync(join(output, 'Planted', 'Planted.razor'), '<Button Planted="true" />\n');
 
-/** Returns the code around a block: one header, whose line count the report subtracts, and a footer. */
+/** Returns a block as a file that compiles, and the number of lines before the block's first one. */
 function wrap({ language, code }, page, name, base) {
   const text = code.join('\n');
   if (language === 'razor') {
-    const inherits = /^@inherits /m.test(text) ? '' : `@inherits Snippets.${base}\n`;
-    return [`@namespace Snippets.${page}\n${inherits}`, ''];
+    return /^@inherits /m.test(text)
+      ? { text: `@namespace Snippets.${page}\n${text}`, offset: 1 }
+      : { text: `@namespace Snippets.${page}\n@inherits Snippets.${base}\n${text}`, offset: 2 };
   }
 
+  const namespace = `namespace Snippets.${page};\n`;
   if (/^(public |internal )?(sealed |static |abstract |partial )*(class|record|enum|interface) /m.test(text)) {
-    return [`namespace Snippets.${page};\n`, ''];
+    return { text: namespace + text, offset: 1 };
   }
 
-  const header = `namespace Snippets.${page}; internal abstract class ${name} : Snippets.${base} {`;
-  return /^(public|private|protected|internal) /m.test(text)
-    ? [`${header}\n`, '\n}']
-    : [`${header} private async Task Run() {\n`, '\n} }'];
+  // A whole Program.cs starts with its `using` lines, which stay outside the class.
+  const usings = /^(?:using [\w.]+;\n|\n)*/.exec(text)[0];
+  const body = text.slice(usings.length);
+  const type = `internal abstract class ${name} : Snippets.${base} {`;
+  return {
+    text: namespace + usings + (/^(public|private|protected|internal) /m.test(body) ? `${type} ${body}\n}` : `${type} private async Task Run() { ${body}\n} }`),
+    offset: 1,
+  };
 }
 
 const build = spawnSync('dotnet', ['build', join(here, 'Snippets.csproj'), '-c', configuration, '-nologo', '-v', 'q', '-clp:NoSummary'], {
@@ -139,12 +145,11 @@ for (const line of `${build.stdout}\n${build.stderr}`.split('\n')) {
     continue;
   }
 
-  const source = sources.get(match.groups.path.replaceAll('\\', '/').split('/obj/blocks/')[1] ?? '');
-  problems.add(
-    source
-      ? `${source.file}:${source.line + Number(match.groups.line) - 1 - source.offset}: ${match.groups.message}`
-      : `${match.groups.path}:${match.groups.line}: ${match.groups.message}`,
-  );
+  const block = match.groups.path.replaceAll('\\', '/').split('/obj/blocks/')[1] ?? '';
+  const source = sources.get(block.replace(/_razor\.g\.cs$/, '.razor'));
+  // An error in generated code that Razor ties to no line of the block is reported at the block's first line.
+  const below = sources.has(block) ? Number(match.groups.line) - 1 - source.offset : 0;
+  problems.add(source ? `${source.file}:${source.line + below}: ${match.groups.message}` : `${match.groups.path}:${match.groups.line}: ${match.groups.message}`);
 }
 
 if (build.status === 0) checkAttributes();
