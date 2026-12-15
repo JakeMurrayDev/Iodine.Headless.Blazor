@@ -55,7 +55,9 @@ public sealed partial class ContentStore
             }
         }
 
-        AddPage("overview/coming-from-base-ui", Read(assembly, "guides/base-ui-to-iodine.md"), "docs/guides/base-ui-to-iodine.md");
+        // The guide also ships in the NuGet package, so its description is here and not in front matter of its own.
+        const string guide = "---\ndescription: How Base UI's React API maps to Razor - setup, part names, props and parameters, events, render, and styling hooks, with the same example in both.\n---\n\n";
+        AddPage("overview/coming-from-base-ui", guide + Read(assembly, "guides/base-ui-to-iodine.md"), "docs/guides/base-ui-to-iodine.md");
 
         var navigation = JsonSerializer.Deserialize<NavigationFile>(Read(assembly, "content/navigation.json"), JsonSerializerOptions.Web)
             ?? throw new InvalidOperationException("site/content/navigation.json is empty.");
