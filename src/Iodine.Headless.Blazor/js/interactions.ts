@@ -166,8 +166,9 @@ export interface ClickOptions {
    */
   toggleActive?: boolean | null;
   /**
-   * Whether a press makes its trigger the session's reference for the press, before its toggle is decided: Combobox's
-   * trigger with the input outside the popup (ComboboxTrigger.tsx:196-199). The open leaves the reference the input.
+   * Whether a mousedown makes its trigger the session's reference for the press, before its toggle is decided: Combobox's
+   * trigger with the input outside the popup (ComboboxTrigger.tsx:196-199). The open leaves the reference the input, so a
+   * click without a mousedown (a script's, a key's) keeps an open popup open.
    */
   takesReference?: boolean | null;
   /** Whether strictly mouse-like presses are dropped. */
@@ -3547,7 +3548,8 @@ function createClickController(context: HandleContext): Controller {
   ) => {
     const options = clickOptions();
     const openEvent = effectiveOpenEvent(record);
-    const hasClickedOnInactiveTrigger = options?.takesReference !== true && effectiveReference(record) !== currentTarget;
+    const tookReference = options?.takesReference === true && event.type === 'mousedown';
+    const hasClickedOnInactiveTrigger = !tookReference && effectiveReference(record) !== currentTarget;
     if (open && hasClickedOnInactiveTrigger) {
       return true;
     }

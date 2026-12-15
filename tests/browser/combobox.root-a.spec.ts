@@ -344,6 +344,22 @@ test.describe('<Combobox.Root />', () => {
     });
   }
 
+  // Not a Base UI title (the accessibility review of 2026-12-16). Only a mousedown makes the trigger the reference
+  // (ComboboxTrigger.tsx:196-199), so a click without one meets the input as the reference and keeps the popup open
+  // (useClick.ts:100-105).
+  test('port: keeps the popup open when a script clicks the trigger', async ({ page, mode }) => {
+    const fixture = await gotoRoot(page, mode, { case: 'group', items: 'apple|banana' });
+    await page.getByRole('button', { name: 'Open' }).click();
+    await expect(page.getByRole('listbox')).toBeVisible();
+    await settle(fixture);
+
+    await page.getByText('Open', { exact: true }).evaluate((element) => (element.closest('button') as HTMLButtonElement).click());
+    await settle(fixture);
+
+    await expect(page.getByRole('listbox')).toBeVisible();
+    await expect(page.getByRole('combobox')).toBeFocused();
+  });
+
   test('dismisses the popup when clicking a plain wrapper around the input', async ({ page, mode }) => {
     await gotoRoot(page, mode, { case: 'wrapper', items: 'apple|banana' });
 

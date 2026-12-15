@@ -5360,12 +5360,32 @@ describe('port: a trigger request in flight (Server)', () => {
       popup.attachTrigger(input, { trigger: {} });
       popup.attachTrigger(button, { trigger: { click } });
       popup.setReference(input);
-      press(button);
+      hoverPointer(button, 'pointerdown', 'mouse');
+      hoverMouse(button, 'mousedown');
+      hoverMouse(button, 'click');
+      vi.advanceTimersToNextFrame();
       return presses(popup);
     };
 
     expect(pressWith({ event: 'mousedown' })).toEqual([true]);
     expect(pressWith({ event: 'mousedown', takesReference: true })).toEqual([false]);
+  });
+
+  // The press takes the reference on its mousedown, so a click without one (a script's `click()`, a key on the trigger) meets
+  // the input as the reference and leaves the popup open, as a click on any inactive trigger does (useClick.ts:100-105).
+  it('port: with takesReference, a click without a mousedown keeps an open popup whose reference is another element', () => {
+    const popup = harness({ open: true });
+    popup.attachSession();
+    const input = element('input');
+    const button = element('button');
+    popup.attachTrigger(input, { trigger: {} });
+    popup.attachTrigger(button, { trigger: { click: { event: 'mousedown', takesReference: true } } });
+    popup.setReference(input);
+
+    button.click();
+
+    expect(presses(popup)).toEqual([true]);
+    expect(popup.open).toBe(true);
   });
 
   // Two answers that reach the session in one update: the earlier one, a canceled reopen's, must still remove its mark.
