@@ -1,0 +1,209 @@
+@* One tree per family whose content captures nothing, so every ChildContent is a compiler-cached lambda and only the root's
+   parameters, splatted from Root, change between two renders (ADR 16 rule 11). *@
+@switch (Family)
+{
+    case "Accordion":
+        <AccordionRoot TValue="string" @attributes="Root">
+            <AccordionItem TValue="string" Value="@("a")"><AccordionHeader TValue="string"><AccordionTrigger TValue="string">A</AccordionTrigger></AccordionHeader><AccordionPanel TValue="string">Panel A</AccordionPanel></AccordionItem>
+            <AccordionItem TValue="string" Value="@("b")"><AccordionHeader TValue="string"><AccordionTrigger TValue="string">B</AccordionTrigger></AccordionHeader><AccordionPanel TValue="string">Panel B</AccordionPanel></AccordionItem>
+        </AccordionRoot>
+        break;
+    case "AlertDialog":
+        <AlertDialogRoot TPayload="NoPayload" @attributes="Root">
+            <AlertDialogTrigger TPayload="NoPayload">Open</AlertDialogTrigger>
+            <AlertDialogPortal><AlertDialogBackdrop /><AlertDialogViewport><AlertDialogPopup><AlertDialogTitle>T</AlertDialogTitle><AlertDialogDescription>D</AlertDialogDescription><AlertDialogClose>Close</AlertDialogClose></AlertDialogPopup></AlertDialogViewport></AlertDialogPortal>
+        </AlertDialogRoot>
+        break;
+    case "Autocomplete":
+        <AutocompleteRoot TValue="string" @attributes="Root">
+            <AutocompleteInputGroup><AutocompleteInput /><AutocompleteClear>x</AutocompleteClear><AutocompleteTrigger>v</AutocompleteTrigger></AutocompleteInputGroup>
+            <AutocompletePortal><AutocompletePositioner><AutocompletePopup><AutocompleteArrow /><AutocompleteStatus>S</AutocompleteStatus><AutocompleteList TValue="string"><ChildContent><AutocompleteItem TValue="string" Value="@("a")">a</AutocompleteItem><AutocompleteItem TValue="string" Value="@("b")">b</AutocompleteItem></ChildContent></AutocompleteList></AutocompletePopup></AutocompletePositioner></AutocompletePortal>
+        </AutocompleteRoot>
+        break;
+    case "Avatar":
+        <AvatarRoot @attributes="Root"><AvatarImage src="a.png" /><AvatarFallback>AB</AvatarFallback></AvatarRoot>
+        break;
+    case "Button":
+        <Button @attributes="Root">Save</Button>
+        break;
+    case "Checkbox":
+        <CheckboxRoot @attributes="Root"><CheckboxIndicator>x</CheckboxIndicator></CheckboxRoot>
+        break;
+    case "CheckboxGroup":
+        <CheckboxGroup @attributes="Root"><CheckboxRoot Parent="true" /><div><CheckboxRoot Name="a"><CheckboxIndicator>x</CheckboxIndicator></CheckboxRoot><CheckboxRoot Name="b"><CheckboxIndicator>x</CheckboxIndicator></CheckboxRoot></div></CheckboxGroup>
+        break;
+    case "Collapsible":
+        <CollapsibleRoot @attributes="Root"><CollapsibleTrigger>T</CollapsibleTrigger><CollapsiblePanel>P</CollapsiblePanel></CollapsibleRoot>
+        break;
+    case "Combobox":
+        <ComboboxRoot TValue="string" @attributes="Root">
+            <ComboboxLabel>L</ComboboxLabel>
+            <ComboboxInputGroup><ComboboxInput /><ComboboxClear>x</ComboboxClear><ComboboxTrigger><ComboboxIcon /></ComboboxTrigger></ComboboxInputGroup>
+            <ComboboxPortal><ComboboxBackdrop /><ComboboxPositioner><ComboboxPopup><ComboboxArrow /><ComboboxStatus>S</ComboboxStatus><ComboboxList TValue="string"><ChildContent><ComboboxItem TValue="string" Value="@("a")">a<ComboboxItemIndicator>x</ComboboxItemIndicator></ComboboxItem><ComboboxItem TValue="string" Value="@("b")">b<ComboboxItemIndicator>x</ComboboxItemIndicator></ComboboxItem></ChildContent></ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal>
+        </ComboboxRoot>
+        break;
+    case "ContextMenu":
+        <ContextMenuRoot @attributes="Root">
+            <ContextMenuTrigger>T</ContextMenuTrigger>
+            <ContextMenuPortal><ContextMenuPositioner><ContextMenuPopup><ContextMenuItem>a</ContextMenuItem><ContextMenuCheckboxItem>c<ContextMenuCheckboxItemIndicator>x</ContextMenuCheckboxItemIndicator></ContextMenuCheckboxItem><ContextMenuSubmenuRoot><ContextMenuSubmenuTrigger>s</ContextMenuSubmenuTrigger></ContextMenuSubmenuRoot></ContextMenuPopup></ContextMenuPositioner></ContextMenuPortal>
+        </ContextMenuRoot>
+        break;
+    case "Dialog":
+        <DialogRoot TPayload="NoPayload" @attributes="Root">
+            <DialogTrigger TPayload="NoPayload">Open</DialogTrigger>
+            <DialogPortal><DialogBackdrop /><DialogViewport><DialogPopup><DialogTitle>T</DialogTitle><DialogDescription>D</DialogDescription><DialogClose>Close</DialogClose></DialogPopup></DialogViewport></DialogPortal>
+        </DialogRoot>
+        break;
+    case "Drawer":
+        <DrawerRoot TPayload="NoPayload" @attributes="Root">
+            <DrawerTrigger TPayload="NoPayload">Open</DrawerTrigger><DrawerSwipeArea />
+            <DrawerPortal><DrawerBackdrop /><DrawerViewport><DrawerPopup><DrawerContent><DrawerTitle>T</DrawerTitle><DrawerDescription>D</DrawerDescription><DrawerClose>Close</DrawerClose></DrawerContent></DrawerPopup></DrawerViewport></DrawerPortal>
+        </DrawerRoot>
+        break;
+    case "Field":
+        <FieldRoot @attributes="Root"><FieldLabel>L</FieldLabel><FieldControl /><FieldDescription>D</FieldDescription><FieldError>E</FieldError></FieldRoot>
+        break;
+    case "Field+Checkbox":
+        <FieldRoot @attributes="Root"><FieldItem><FieldLabel>L</FieldLabel><CheckboxRoot><CheckboxIndicator>x</CheckboxIndicator></CheckboxRoot></FieldItem><FieldDescription>D</FieldDescription></FieldRoot>
+        break;
+    case "Field+CheckboxGroup":
+        <FieldRoot @attributes="Root"><CheckboxGroup><FieldItem><CheckboxRoot Name="a" /><FieldLabel>L</FieldLabel></FieldItem></CheckboxGroup></FieldRoot>
+        break;
+    case "Field+Combobox":
+        <FieldRoot @attributes="Root"><FieldLabel>L</FieldLabel><ComboboxRoot TValue="string" DefaultOpen="true"><ComboboxInputGroup><ComboboxInput /><ComboboxClear>x</ComboboxClear><ComboboxTrigger>v</ComboboxTrigger></ComboboxInputGroup><ComboboxPortal><ComboboxPositioner><ComboboxPopup><ComboboxList TValue="string"><ChildContent><ComboboxItem TValue="string" Value="@("a")">a</ComboboxItem></ChildContent></ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal></ComboboxRoot></FieldRoot>
+        break;
+    case "Field+NumberField":
+        <FieldRoot @attributes="Root"><FieldLabel>L</FieldLabel><NumberFieldRoot><NumberFieldGroup><NumberFieldDecrement>-</NumberFieldDecrement><NumberFieldInput /><NumberFieldIncrement>+</NumberFieldIncrement></NumberFieldGroup></NumberFieldRoot></FieldRoot>
+        break;
+    case "Field+OtpField":
+        <FieldRoot @attributes="Root"><FieldLabel>L</FieldLabel><OtpFieldRoot Length="2"><OtpFieldInput /><OtpFieldSeparator /><OtpFieldInput /></OtpFieldRoot></FieldRoot>
+        break;
+    case "Field+RadioGroup":
+        <FieldRoot @attributes="Root"><RadioGroup TValue="string"><FieldItem><FieldLabel>L</FieldLabel><RadioRoot TValue="string" Value="@("a")"><RadioIndicator /></RadioRoot></FieldItem></RadioGroup></FieldRoot>
+        break;
+    case "Field+Select":
+        <FieldRoot @attributes="Root"><FieldLabel>L</FieldLabel><SelectRoot TValue="string" DefaultOpen="true"><SelectTrigger TValue="string"><SelectValue TValue="string" /></SelectTrigger><SelectPortal><SelectPositioner><SelectPopup><SelectItem TValue="string" Value="@("a")"><SelectItemText>a</SelectItemText></SelectItem></SelectPopup></SelectPositioner></SelectPortal></SelectRoot></FieldRoot>
+        break;
+    case "Field+Slider":
+        <FieldRoot @attributes="Root"><SliderRoot><SliderLabel>L</SliderLabel><SliderValue /><SliderControl><SliderTrack><SliderIndicator /><SliderThumb /></SliderTrack></SliderControl></SliderRoot></FieldRoot>
+        break;
+    case "Field+Switch":
+        <FieldRoot @attributes="Root"><FieldLabel>L</FieldLabel><SwitchRoot><SwitchThumb /></SwitchRoot></FieldRoot>
+        break;
+    case "Fieldset":
+        <FieldsetRoot @attributes="Root"><FieldsetLegend>L</FieldsetLegend><FieldRoot><FieldLabel>A</FieldLabel><FieldControl /></FieldRoot><CheckboxRoot /><SwitchRoot /><Button>B</Button><SelectRoot TValue="string"><SelectTrigger TValue="string">v</SelectTrigger></SelectRoot></FieldsetRoot>
+        break;
+    case "Form":
+        <Form @attributes="Root"><FieldRoot Name="a"><FieldLabel>A</FieldLabel><FieldControl /><FieldError>E</FieldError></FieldRoot></Form>
+        break;
+    case "Menu":
+        <MenuRoot TPayload="NoPayload" @attributes="Root">
+            <MenuTrigger TPayload="NoPayload">T</MenuTrigger>
+            <MenuPortal><MenuBackdrop /><MenuPositioner><MenuPopup><MenuArrow /><MenuGroup><MenuGroupLabel>G</MenuGroupLabel><MenuItem>a</MenuItem></MenuGroup><MenuSeparator /><MenuCheckboxItem>c<MenuCheckboxItemIndicator>x</MenuCheckboxItemIndicator></MenuCheckboxItem><MenuRadioGroup TValue="string" DefaultValue="@("r")"><MenuRadioItem TValue="string" Value="@("r")">r<MenuRadioItemIndicator>x</MenuRadioItemIndicator></MenuRadioItem></MenuRadioGroup><MenuLinkItem href="a">l</MenuLinkItem><MenuSubmenuRoot DefaultOpen="true"><MenuSubmenuTrigger>s</MenuSubmenuTrigger><MenuPortal><MenuPositioner><MenuPopup><MenuItem>b</MenuItem></MenuPopup></MenuPositioner></MenuPortal></MenuSubmenuRoot></MenuPopup></MenuPositioner></MenuPortal>
+        </MenuRoot>
+        break;
+    case "Menu+Filter":
+        <MenuFilterProvider @attributes="Root">
+            <MenuRoot TPayload="NoPayload" DefaultOpen="true">
+                <MenuTrigger TPayload="NoPayload">T</MenuTrigger>
+                <MenuPortal><MenuPositioner><MenuPopup><MenuInput /><MenuClear>x</MenuClear><MenuEmpty>none</MenuEmpty><MenuList><MenuItem>a</MenuItem><MenuFilterProvider><MenuSubmenuRoot DefaultOpen="true"><MenuSubmenuTrigger>s</MenuSubmenuTrigger><MenuPortal><MenuPositioner><MenuPopup><MenuInput /><MenuList><MenuItem>b</MenuItem></MenuList></MenuPopup></MenuPositioner></MenuPortal></MenuSubmenuRoot></MenuFilterProvider></MenuList></MenuPopup></MenuPositioner></MenuPortal>
+            </MenuRoot>
+        </MenuFilterProvider>
+        break;
+    case "Menubar":
+        <Menubar @attributes="Root">
+            <MenuRoot TPayload="NoPayload" DefaultOpen="true"><MenuTrigger TPayload="NoPayload">A</MenuTrigger><MenuPortal><MenuPositioner><MenuPopup><MenuItem>a</MenuItem><MenuSubmenuRoot><MenuSubmenuTrigger>s</MenuSubmenuTrigger></MenuSubmenuRoot></MenuPopup></MenuPositioner></MenuPortal></MenuRoot>
+            <MenuRoot TPayload="NoPayload"><MenuTrigger TPayload="NoPayload">B</MenuTrigger></MenuRoot>
+        </Menubar>
+        break;
+    case "Meter":
+        <MeterRoot @attributes="Root"><MeterLabel>L</MeterLabel><MeterValue /><MeterTrack><MeterIndicator /></MeterTrack></MeterRoot>
+        break;
+    case "NavigationMenu":
+        <NavigationMenuRoot TValue="string" @attributes="Root">
+            <NavigationMenuList><NavigationMenuItem TValue="string" Value="@("a")"><NavigationMenuTrigger>A<NavigationMenuIcon /></NavigationMenuTrigger><NavigationMenuContent>content a</NavigationMenuContent></NavigationMenuItem><NavigationMenuItem TValue="string" Value="@("b")"><NavigationMenuTrigger>B</NavigationMenuTrigger><NavigationMenuContent><NavigationMenuLink href="b">b</NavigationMenuLink></NavigationMenuContent></NavigationMenuItem></NavigationMenuList>
+            <NavigationMenuPortal><NavigationMenuPositioner><NavigationMenuPopup><NavigationMenuViewport /></NavigationMenuPopup></NavigationMenuPositioner></NavigationMenuPortal>
+        </NavigationMenuRoot>
+        break;
+    case "NumberField":
+        <NumberFieldRoot @attributes="Root"><NumberFieldScrubArea><NumberFieldScrubAreaCursor /></NumberFieldScrubArea><NumberFieldGroup><NumberFieldDecrement>-</NumberFieldDecrement><NumberFieldInput /><NumberFieldIncrement>+</NumberFieldIncrement></NumberFieldGroup></NumberFieldRoot>
+        break;
+    case "OtpField":
+        <OtpFieldRoot @attributes="Root"><OtpFieldInput /><OtpFieldSeparator /><OtpFieldInput /></OtpFieldRoot>
+        break;
+    case "Popover":
+        <PopoverRoot TPayload="NoPayload" @attributes="Root">
+            <PopoverTrigger TPayload="NoPayload">T</PopoverTrigger>
+            <PopoverPortal><PopoverBackdrop /><PopoverPositioner><PopoverPopup><PopoverArrow /><PopoverTitle>T</PopoverTitle><PopoverDescription>D</PopoverDescription><PopoverClose>x</PopoverClose></PopoverPopup></PopoverPositioner></PopoverPortal>
+        </PopoverRoot>
+        break;
+    case "PreviewCard":
+        <PreviewCardRoot TPayload="NoPayload" @attributes="Root">
+            <PreviewCardTrigger TPayload="NoPayload" href="a">T</PreviewCardTrigger>
+            <PreviewCardPortal><PreviewCardBackdrop /><PreviewCardPositioner><PreviewCardPopup><PreviewCardArrow />c</PreviewCardPopup></PreviewCardPositioner></PreviewCardPortal>
+        </PreviewCardRoot>
+        break;
+    case "Progress":
+        <ProgressRoot @attributes="Root"><ProgressLabel>L</ProgressLabel><ProgressValue /><ProgressTrack><ProgressIndicator /></ProgressTrack></ProgressRoot>
+        break;
+    case "RadioGroup":
+        <RadioGroup TValue="string" @attributes="Root"><RadioRoot TValue="string" Value="@("a")"><RadioIndicator>x</RadioIndicator></RadioRoot><div><RadioRoot TValue="string" Value="@("b")"><RadioIndicator>x</RadioIndicator></RadioRoot></div></RadioGroup>
+        break;
+    case "ScrollArea":
+        <ScrollAreaRoot @attributes="Root"><ScrollAreaViewport><ScrollAreaContent>c</ScrollAreaContent></ScrollAreaViewport><ScrollAreaScrollbar><ScrollAreaThumb /></ScrollAreaScrollbar><ScrollAreaCorner /></ScrollAreaRoot>
+        break;
+    case "Select":
+        <SelectRoot TValue="string" @attributes="Root">
+            <SelectLabel>L</SelectLabel><SelectTrigger TValue="string"><SelectValue TValue="string" /><SelectIcon>v</SelectIcon></SelectTrigger>
+            <SelectPortal><SelectBackdrop /><SelectPositioner><SelectScrollUpArrow /><SelectPopup><SelectArrow /><SelectList><SelectGroup><SelectGroupLabel>G</SelectGroupLabel><SelectItem TValue="string" Value="@("a")"><SelectItemText>a</SelectItemText><SelectItemIndicator>x</SelectItemIndicator></SelectItem></SelectGroup><SelectItem TValue="string" Value="@("b")"><SelectItemText>b</SelectItemText></SelectItem></SelectList></SelectPopup><SelectScrollDownArrow /></SelectPositioner></SelectPortal>
+        </SelectRoot>
+        break;
+    case "Slider":
+        <SliderRoot @attributes="Root"><SliderLabel>L</SliderLabel><SliderValue /><SliderControl><SliderTrack><SliderIndicator /><SliderThumb /></SliderTrack></SliderControl></SliderRoot>
+        break;
+    case "Switch":
+        <SwitchRoot @attributes="Root"><SwitchThumb /></SwitchRoot>
+        break;
+    case "Tabs":
+        <TabsRoot TValue="string" @attributes="Root"><TabsList><TabsTab TValue="string" Value="@("a")">A</TabsTab><TabsTab TValue="string" Value="@("b")">B</TabsTab><TabsIndicator /></TabsList><TabsPanel TValue="string" Value="@("a")">PA</TabsPanel><TabsPanel TValue="string" Value="@("b")">PB</TabsPanel></TabsRoot>
+        break;
+    case "Toggle":
+        <Toggle @attributes="Root">T</Toggle>
+        break;
+    case "ToggleGroup":
+        <ToggleGroup @attributes="Root"><Toggle Value="a">A</Toggle><div><Toggle Value="b">B</Toggle></div></ToggleGroup>
+        break;
+    case "Toolbar":
+        <ToolbarRoot @attributes="Root"><ToolbarButton>A</ToolbarButton><ToolbarGroup><ToolbarButton>B</ToolbarButton><ToolbarLink href="a">l</ToolbarLink></ToolbarGroup><ToolbarSeparator /><ToolbarInput /><ToggleGroup><Toggle Value="t">T</Toggle></ToggleGroup><MenuRoot TPayload="NoPayload"><MenuTrigger TPayload="NoPayload">M</MenuTrigger></MenuRoot><SelectRoot TValue="string"><SelectTrigger TValue="string">S</SelectTrigger></SelectRoot></ToolbarRoot>
+        break;
+    case "Tooltip":
+        <TooltipRoot TPayload="NoPayload" @attributes="Root">
+            <TooltipTrigger TPayload="NoPayload">T</TooltipTrigger>
+            <TooltipPortal><TooltipPositioner><TooltipPopup><TooltipArrow />c</TooltipPopup></TooltipPositioner></TooltipPortal>
+        </TooltipRoot>
+        break;
+    case "Direction":
+        <DirectionProvider @attributes="Root">
+            <SelectRoot TValue="string" DefaultOpen="true"><SelectTrigger TValue="string">S</SelectTrigger><SelectPortal><SelectPositioner Side="Side.InlineEnd"><SelectPopup><SelectItem TValue="string" Value="@("a")">a</SelectItem></SelectPopup></SelectPositioner></SelectPortal></SelectRoot>
+            <MenuRoot TPayload="NoPayload" DefaultOpen="true"><MenuTrigger TPayload="NoPayload">T</MenuTrigger><MenuPortal><MenuPositioner Side="Side.InlineStart"><MenuPopup><MenuItem>a</MenuItem></MenuPopup></MenuPositioner></MenuPortal></MenuRoot>
+            <ComboboxRoot TValue="string" DefaultOpen="true"><ComboboxInput /><ComboboxPortal><ComboboxPositioner Side="Side.InlineEnd"><ComboboxPopup><ComboboxList TValue="string"><ChildContent><ComboboxItem TValue="string" Value="@("a")">a</ComboboxItem></ChildContent></ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal></ComboboxRoot>
+            <PopoverRoot TPayload="NoPayload" DefaultOpen="true"><PopoverPortal><PopoverPositioner Side="Side.InlineEnd"><PopoverPopup><PopoverArrow /></PopoverPopup></PopoverPositioner></PopoverPortal></PopoverRoot>
+            <TabsRoot TValue="string"><TabsList><TabsTab TValue="string" Value="@("a")">A</TabsTab></TabsList></TabsRoot>
+            <SliderRoot DefaultValue="30"><SliderControl><SliderTrack><SliderIndicator /><SliderThumb /></SliderTrack></SliderControl></SliderRoot>
+            <ScrollAreaRoot><ScrollAreaViewport>c</ScrollAreaViewport><ScrollAreaScrollbar><ScrollAreaThumb /></ScrollAreaScrollbar></ScrollAreaRoot>
+            <ToolbarRoot><ToolbarButton>A</ToolbarButton></ToolbarRoot>
+        </DirectionProvider>
+        break;
+    default:
+        throw new InvalidOperationException($"No tree for '{Family}'.");
+}
+
+@code {
+    /// <summary>Gets or sets the family whose tree renders.</summary>
+    [Parameter]
+    public string Family { get; set; } = "";
+
+    /// <summary>Gets or sets the root's parameters.</summary>
+    [Parameter]
+    public IReadOnlyDictionary<string, object>? Root { get; set; }
+}

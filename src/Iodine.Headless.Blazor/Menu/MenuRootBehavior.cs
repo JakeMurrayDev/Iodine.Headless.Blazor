@@ -71,6 +71,7 @@ internal sealed class MenuRootBehavior<TPayload> : IAsyncDisposable
     private IDisposable? childRegistration;
     private MenuSubscription? parentMenuSubscription;
     private IDisposable? parentContextSubscription;
+    private MenuFilterRootContext? parentFilter;
     private IMenuParentContext? subscribedContext;
     private IDisposable? parentObservation;
     private string? positionParentToken;
@@ -178,6 +179,7 @@ internal sealed class MenuRootBehavior<TPayload> : IAsyncDisposable
         childRegistration?.Dispose();
         parentMenuSubscription?.Dispose();
         parentContextSubscription?.Dispose();
+        parentFilter?.InputElementChanged -= OnParentInputChanged;
         parentObservation?.Dispose();
         context?.Release();
         if (list is not null)
@@ -358,6 +360,8 @@ internal sealed class MenuRootBehavior<TPayload> : IAsyncDisposable
             childRegistration = menu.RegisterChild(context!);
             parentMenuSubscription = menu.Subscribe(store.NotifyParentChanged);
             parentMenuSubscription.Select(MenuSelectors.RootId);
+            parentFilter = menu.Filter;
+            parentFilter?.InputElementChanged += OnParentInputChanged;
 
             // MNU-ANI-03, MNU-ANI-04 (MenuRoot.tsx:139-160): an initially open submenu that mounts during its parent's enter
             // plays its own and mirrors the parent's instant type.
@@ -369,7 +373,7 @@ internal sealed class MenuRootBehavior<TPayload> : IAsyncDisposable
         }
         else if (resolved.Context is { } parentContext)
         {
-            parentContextSubscription = parentContext.Subscribe(store.NotifyParentChanged);
+            parentContextSubscription = parentContext.Subscribe(OnParentValuesChanged);
             subscribedContext = parentContext;
         }
     }
@@ -492,7 +496,38 @@ internal sealed class MenuRootBehavior<TPayload> : IAsyncDisposable
         {
             parentContextSubscription?.Dispose();
             subscribedContext = effective.Context;
-            parentContextSubscription = subscribedContext?.Subscribe(root.Store.NotifyParentChanged);
+            parentContextSubscription = subscribedContext?.Subscribe(OnParentValuesChanged);
+        }
+    }
+
+    // The menubar's or the context menu's own values changed. The bar's element, the list's relay, is known only after the
+    // bar's first render: a menu that is already open sends it now, a closed one as it opens.
+    private void OnParentValuesChanged()
+    {
+        root.Store.NotifyParentChanged();
+        if (list is { } navigation)
+        {
+            ApplyParentToList(navigation, root.Store.State.Parent);
+            FlushOpenList(navigation);
+        }
+    }
+
+    // The filterable parent's input rendered or went: an open submenu sends its new return target now, a closed one as it
+    // opens.
+    private void OnParentInputChanged()
+    {
+        if (list is { } navigation)
+        {
+            navigation.NestedReturnFocusTarget = parentFilter!.InputElement;
+            FlushOpenList(navigation);
+        }
+    }
+
+    private void FlushOpenList(ListNavigationBehavior navigation)
+    {
+        if (rendered && root.Store.State.Popup.EffectiveOpen)
+        {
+            ConsumerTasks.Observe(navigation.FlushAsync(), dispatchException);
         }
     }
 

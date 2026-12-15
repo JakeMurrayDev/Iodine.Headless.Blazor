@@ -280,6 +280,10 @@ internal sealed class MenuFilterRootContext
     private Dictionary<string, MenuFilterItem>? itemsById;
     private long lookupSlots;
 
+    // The element is known after the render that mounts the input, which is after the nested menus took their parameters.
+    /// <summary>Occurs when <see cref="InputElement"/> changed.</summary>
+    public event Action? InputElementChanged;
+
     /// <summary>Initializes a new instance of the <see cref="MenuFilterRootContext"/> class.</summary>
     /// <param name="provider">The provider the root consumed.</param>
     /// <param name="root">The filterable root.</param>
@@ -442,7 +446,14 @@ internal sealed class MenuFilterRootContext
     // MenuRoot.tsx:543 (M5 track 12): a submenu's nested close returns focus to this menu's input.
     /// <summary>Records the input's element.</summary>
     /// <param name="element">The element, or <see langword="null"/> when no input is rendered.</param>
-    public void SetInputElement(ElementReference? element) => InputElement = element;
+    public void SetInputElement(ElementReference? element)
+    {
+        if (!string.Equals(InputElement?.Id, element?.Id, StringComparison.Ordinal))
+        {
+            InputElement = element;
+            InputElementChanged?.Invoke();
+        }
+    }
 
     // MNU-API-59, EVT-14 (option (a), the orchestrator's 2026-11-12 grant): Base UI's router stops the Input's editing keys,
     // so a popup's consumer onkeydown never hears them (useMenuFilterKeyDown.ts:138-140). The Input reports each such key

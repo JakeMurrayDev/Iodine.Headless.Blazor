@@ -382,6 +382,9 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
             committed.Select(SelectStoreState.Mounted);
             committed.Select(SelectStoreState.Rendered);
             committed.Select(SelectStoreState.OpenChange);
+
+            // A select mounted open learns its trigger's id after the first render; a closed one sends it as it opens.
+            committed.Select(static state => state.Lifecycle.EffectiveOpen ? state.TriggerId : null);
             committed.Select(SelectStoreState.TransitionStatus);
             committed.Select(SelectStoreState.SelectedIndexSelector);
             committed.Select(SelectStoreState.DisabledSelector);

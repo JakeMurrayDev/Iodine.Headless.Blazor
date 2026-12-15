@@ -1,0 +1,180 @@
+using System.Reflection;
+using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Components;
+using Microsoft.JSInterop;
+
+// The recording runtime below is a test double, not interop: the analyzer reads its members as JS interop calls.
+#pragma warning disable BL0016
+
+namespace Iodine.Headless.Blazor.Tests.Components.Rendering;
+
+/// <summary>A browser that attaches every behavior at once and keeps the newest options each one was sent.</summary>
+internal sealed class RecordingRuntime : IJSRuntime
+{
+    /// <summary>Gets the behaviors the browser holds.</summary>
+    public RecordedBehaviors Behaviors { get; } = new();
+
+    /// <summary>Gets or sets the identifier whose calls wait for <see cref="Gate"/>: <c>import</c>, or a module's <c>attach</c>.</summary>
+    public string? Held { get; set; }
+
+    /// <summary>Gets the gate the held calls wait for.</summary>
+    public TaskCompletionSource Gate { get; } = new();
+
+    /// <summary>Gets or sets a value indicating whether the circuit is gone: every call fails as the framework fails it.</summary>
+    public bool Disconnected { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the page removed the tree: an attach sent from then on finds no element.</summary>
+    public bool ElementsGone { get; set; }
+
+    private async ValueTask<TValue> Answer<TValue>(string identifier, object?[]? args)
+    {
+        await BeforeAsync(identifier);
+        return string.Equals(identifier, "import", StringComparison.Ordinal) ? (TValue)(object)new Module(this, (string)args![0]!) : default!;
+    }
+
+    private Task BeforeAsync(string identifier)
+    {
+        if (Disconnected)
+        {
+            throw new JSDisconnectedException("JavaScript interop calls cannot be issued at this time. This is because the circuit has disconnected and is being disposed.");
+        }
+
+        return string.Equals(identifier, Held, StringComparison.Ordinal) ? Gate.Task : Task.CompletedTask;
+    }
+
+    public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => Answer<TValue>(identifier, args);
+
+    public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => Answer<TValue>(identifier, args);
+
+    private sealed class Module(RecordingRuntime runtime, string path) : IJSObjectReference
+    {
+        private async ValueTask<TValue> Answer<TValue>(string identifier, object?[]? args)
+        {
+            runtime.Behaviors.AddReferences(args);
+            if (runtime.ElementsGone && args is [ElementReference or string, ..] && typeof(TValue) == typeof(IJSObjectReference))
+            {
+                throw new JSException("Iodine: no element for the reference");
+            }
+
+            await runtime.BeforeAsync(typeof(TValue) == typeof(IJSObjectReference) ? "attach" : identifier);
+            if (typeof(TValue) != typeof(IJSObjectReference))
+            {
+                return default!;
+            }
+
+            // The options are the last text argument; a first one is the element's id.
+            Handle handle = new(runtime, path[(path.LastIndexOf('/') + 1)..], args?.OfType<string>().LastOrDefault() ?? "{}");
+            runtime.Behaviors.Add(handle);
+            return (TValue)(object)handle;
+        }
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => Answer<TValue>(identifier, args);
+
+    public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => Answer<TValue>(identifier, args);
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    internal sealed class Handle(RecordingRuntime runtime, string module, string options) : IJSObjectReference
+    {
+        public string Module { get; } = module;
+
+        public string Options { get; private set; } = string.Equals(module, "composite.js", StringComparison.Ordinal) ? WithItemsLast(options, null) : options;
+
+        public bool Disposed { get; private set; }
+
+        private async ValueTask<TValue> Answer<TValue>(string identifier, object?[]? args)
+        {
+            await runtime.BeforeAsync(identifier);
+            if (string.Equals(identifier, "update", StringComparison.Ordinal) && args is [string options, ..])
+            {
+                Options = KeepItems(options);
+            }
+            else if (string.Equals(identifier, "dispose", StringComparison.Ordinal))
+            {
+                Disposed = true;
+            }
+
+            return default!;
+        }
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => Answer<TValue>(identifier, args);
+
+    public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => Answer<TValue>(identifier, args);
+
+        public ValueTask DisposeAsync()
+        {
+            Disposed = true;
+            return ValueTask.CompletedTask;
+        }
+
+        // The composite module keeps the registrations it has when an update carries none.
+        private string KeepItems(string next) =>
+            string.Equals(Module, "composite.js", StringComparison.Ordinal) ? WithItemsLast(next, JsonNode.Parse(Options)!["items"]) : next;
+
+        private static string WithItemsLast(string json, JsonNode? current)
+        {
+            JsonObject options = JsonNode.Parse(json)!.AsObject();
+            JsonNode? items = (options["items"] ?? current)?.DeepClone();
+            options.Remove("items");
+            options.Add("items", items);
+            return options.ToJsonString();
+        }
+    }
+}
+
+/// <summary>The behaviors a <see cref="RecordingRuntime"/> attached, with the newest options each one was sent.</summary>
+internal sealed class RecordedBehaviors
+{
+    private readonly List<RecordingRuntime.Handle> handles = [];
+    private readonly List<object> references = [];
+
+    /// <summary>Gets the number of behaviors attached so far.</summary>
+    public int Attached => handles.Count;
+
+    /// <summary>Gets the module of each behavior that is still attached.</summary>
+    public IEnumerable<string> Live => handles.Where(handle => !handle.Disposed).Select(handle => handle.Module);
+
+    /// <summary>Gets the type each .NET reference the browser was given and still holds points to.</summary>
+    public IReadOnlyList<string> LiveReferences
+    {
+        get
+        {
+            // A disposed reference still points to its object, so keeping it here would keep the object.
+            references.RemoveAll(IsDisposed);
+            return [.. references.Select(reference => reference.GetType().GenericTypeArguments[0].Name)];
+        }
+    }
+
+    /// <summary>Gets the newest options of each live behavior of a module.</summary>
+    /// <param name="module">The module's file name.</param>
+    /// <returns>The options, as JSON.</returns>
+    public IEnumerable<string> Options(string module) =>
+        handles.Where(handle => !handle.Disposed && string.Equals(handle.Module, module, StringComparison.Ordinal)).Select(handle => handle.Options);
+
+    /// <summary>Describes every live behavior, one per line, in an order that does not depend on the order of the attaches.</summary>
+    /// <returns>The module and the options of each.</returns>
+    public string Describe() => string.Join('\n', handles.Where(handle => !handle.Disposed).Select(handle => $"{handle.Module} {handle.Options}").Order(StringComparer.Ordinal));
+
+    /// <summary>Adds a behavior the runtime attached.</summary>
+    /// <param name="handle">Its handle.</param>
+    public void Add(RecordingRuntime.Handle handle) => handles.Add(handle);
+
+    /// <summary>Records the .NET references among the arguments of a call.</summary>
+    /// <param name="args">The arguments.</param>
+    public void AddReferences(object?[]? args) =>
+        references.AddRange((args ?? []).OfType<object>().Where(arg => arg.GetType() is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(DotNetObjectReference<>)));
+
+    // A disposed reference refuses its value.
+    private static bool IsDisposed(object reference)
+    {
+        try
+        {
+            return reference.GetType().GetProperty("Value")!.GetValue(reference) is null;
+        }
+        catch (TargetInvocationException exception) when (exception.InnerException is ObjectDisposedException)
+        {
+            return true;
+        }
+    }
+}
