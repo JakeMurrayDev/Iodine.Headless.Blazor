@@ -23,7 +23,7 @@ import {
 } from './composite';
 import { stopCompositeKeyAt } from './dom';
 import { recordEarlyPresses } from './early-press';
-import { enqueueFocus, resetFocusManagerState } from './focus-manager';
+import { attach as attachFocusManager, enqueueFocus, resetFocusManagerState } from './focus-manager';
 import { attach as attachInteractions, COLLAPSED_REOPEN_KEY, type CollapsedReopen, getSession, resetInteractionsForTest } from './interactions';
 import { resetFrameScheduler } from './transitions';
 import type { DotNetTwin, TwinHandle } from './twin';
@@ -2982,6 +2982,33 @@ describe('list navigation rows without a Base UI title (port)', () => {
     harness.update({ highlight: { index: null, revision: 2, act: latest } } as never);
     expect(highlighted(harness.item(1))).toBe(false);
     submenuItem.remove();
+  });
+
+  // The scenario suite, 2026-12-16: the page's first menu closes on its item while `focus-manager.js` is still on its way, so
+  // only the list has seen where the focus came from. Base UI's manager records it in the commit that opens the menu.
+  it('port: a dialog opened by an item of a menu whose focus manager never attached returns focus to the trigger', async () => {
+    const harness = app();
+    harness.reference.focus();
+    keyDown(harness.reference, 'ArrowDown');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(harness.item(0));
+    });
+    harness.setOpen(false);
+    await settle();
+    expect(document.activeElement).toBe(document.body);
+
+    const dialog = document.createElement('div');
+    dialog.setAttribute('data-open', '');
+    dialog.append(document.createElement('button'));
+    document.body.append(dialog);
+    const manager = attachFocusManager(dialog, JSON.stringify({ treatPopupAsFloatingElement: true, openInteractionType: null }), createFakeTwin().twin);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(dialog.firstElementChild);
+    });
+    manager.dispose();
+    await settle();
+
+    expect(document.activeElement).toBe(harness.reference);
   });
 
   // The scenario suite, 2026-12-15: C# learns the items' order, and with it the selected item's index, from the list that just

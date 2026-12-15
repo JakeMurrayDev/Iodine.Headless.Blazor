@@ -668,7 +668,11 @@ function clearDisconnectedPreviouslyFocusedElements(): void {
   previouslyFocusedElements = previouslyFocusedElements.filter((entry) => entry.deref()?.isConnected);
 }
 
-function addPreviouslyFocusedElement(element: Element | null | undefined): void {
+/**
+ * Records an element that had the focus, the most recent return target of a manager that finds no other.
+ * @param element The element; the body, `null` and `undefined` are not recorded.
+ */
+export function addPreviouslyFocusedElement(element: Element | null | undefined): void {
   clearDisconnectedPreviouslyFocusedElements();
   if (element && getNodeName(element) !== 'body') {
     previouslyFocusedElements.push(new WeakRef(element));

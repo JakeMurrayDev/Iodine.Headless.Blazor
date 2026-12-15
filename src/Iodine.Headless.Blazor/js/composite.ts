@@ -25,7 +25,7 @@ import { decide } from './decide';
 import { activeElement, closest, compositeKeyBoundaryOf, contains, getTarget, isElement, isElementVisible, isHiddenByStyles, isHTMLElement, isKeyClaimed, ownerDocument, platform } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
 import { readEarlyPress } from './early-press';
-import { enqueueFocus } from './focus-manager';
+import { addPreviouslyFocusedElement, enqueueFocus } from './focus-manager';
 import {
   acquireSession,
   getSession,
@@ -2983,6 +2983,11 @@ function focusAndMark(state: ListState, handle: ListHandle, item: HTMLElement): 
   if (isOpen(state, handle.session) && activeElement(doc) === item) {
     const mark: ListOpenFocus = { element: item, origin };
     data[LIST_OPEN_FOCUS_KEY] = mark;
+    // The popup's focus manager records the origin as it attaches, but the page's first popup can close before its module
+    // has loaded. A dialog its item opened then still finds the trigger to return the focus to.
+    if (previous === undefined) {
+      addPreviouslyFocusedElement(origin);
+    }
   }
 }
 
