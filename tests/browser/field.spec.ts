@@ -359,6 +359,40 @@ test.describe('Field', () => {
     await expect(scope.locator('[data-testid="pattern"]')).toHaveCount(0);
   });
 
+  // The title above failed once in a full run (the 1.0.0 readiness work, 2026-12-16): the server had ten render batches the
+  // page had not acknowledged, where Blazor holds back the next, so the consumer's render of the cleared value came late. The
+  // field took the clear for an edit the consumer refused, judged it by the state of "ABC" and ended valid. Three more renders
+  // while the page is held bring that about every time. Server-only: WebAssembly acknowledges no batch.
+  test('port: the same clear ends required when the circuit holds back the consumer\'s render', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const gate = await gateCircuit(page);
+    const fixture = await gotoField(page, mode, 'field-validation');
+    const scope = fixture.locator('[data-case="controlled-blur-upper"]');
+    const control = scope.locator('[data-testid="control"]');
+    await control.focus();
+    await control.pressSequentially('abc');
+    await settle(fixture);
+
+    if (mode === 'server') {
+      gate.hold();
+      for (let render = 0; render < 3; render++) {
+        await fixture.locator('[data-sync-button]').dispatchEvent('click');
+      }
+    }
+    await scope.locator('[data-after]').focus();
+    await control.focus();
+    await control.press('ControlOrMeta+a');
+    await control.press('Backspace');
+    if (mode === 'server') {
+      await gate.held((text) => text.includes('JS.RenderBatch'), 10);
+      await gate.release();
+    }
+
+    await expect(control).toHaveValue('');
+    await expect(control).toHaveAttribute('aria-invalid', 'true');
+    await expect(scope.locator('[data-testid="missing"]')).toHaveText('required');
+    await expect(scope.locator('[data-testid="pattern"]')).toHaveCount(0);
+  });
+
   test.describe('custom validity ownership', () => {
     // FFI-FRM-09: the field withdraws its own message from an input that became disabled (barred from validation).
     test('clears its own message on an input that became disabled', async ({ page, mode }) => {
