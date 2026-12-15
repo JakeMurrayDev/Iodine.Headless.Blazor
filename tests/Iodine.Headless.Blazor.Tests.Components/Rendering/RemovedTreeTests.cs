@@ -150,6 +150,34 @@ public sealed class RemovedTreeTests
         Assert.True(problems.IsEmpty, $"{problems.Count} of {positions} positions failed:\n{string.Join('\n', problems.Order(StringComparer.Ordinal))}");
     }
 
+    // A part whose element was replaced lets go of what it held on the old one and takes hold of the new one, with a call of
+    // the browser between the two. One tree for each part: the first that holds it, an open or
+    // filled one ahead of one in its first state, since more behaviors are attached there.
+    [Theory(DisplayName = "port: a tree removed while a part changes its element leaves nothing behind")]
+    [Trait("Requirement", "ADR16-11")]
+    [InlineData(nameof(Button.Render))]
+    [InlineData("KeepMounted")]
+    public async Task A_tree_removed_while_a_part_changes_its_element_leaves_nothing_behind(string parameter)
+    {
+        ConcurrentBag<string> problems = [];
+        int positions = 0;
+        await Parallel.ForEachAsync(await PartsWithAsync(parameter), Xunit.TestContext.Current.CancellationToken, async (part, _) =>
+        {
+            bool all = false;
+            for (int answers = 0; !all; answers++)
+            {
+                (string? problem, all) = await RemoveAsync(part.Mount, new RecordingRuntime { Stepwise = true }, answers, part.Path, part.Given);
+                Interlocked.Increment(ref positions);
+                if (problem is not null)
+                {
+                    problems.Add($"{part.Mount}, {part.Part.Name}.{parameter}, removed after {answers} answers: {problem}");
+                }
+            }
+        });
+
+        Assert.True(problems.IsEmpty, $"{problems.Count} of {positions} positions failed:\n{string.Join('\n', problems.Order(StringComparer.Ordinal))}");
+    }
+
     [Theory(DisplayName = "port: a tree whose circuit is gone is removed without an error")]
     [Trait("Requirement", "ADR16-11")]
     [MemberData(nameof(Families))]
@@ -178,12 +206,40 @@ public sealed class RemovedTreeTests
         }
     }
 
+    // Each part that has the parameter, once, with the tree that holds it, its place there and a value it does not have yet.
+    private static async Task<List<(string Mount, string Path, Type Part, IReadOnlyDictionary<string, object?> Given)>> PartsWithAsync(string parameter)
+    {
+        Dictionary<string, (string Mount, string Path, Type Part, IReadOnlyDictionary<string, object?> Given)> parts = new(StringComparer.Ordinal);
+        foreach ((string mount, (string family, _)) in s_mounts.OrderBy(static mount => mount.Value.Parameters.Length is 0))
+        {
+            foreach ((string path, (Type part, IReadOnlyDictionary<string, object?> given)) in await StaticContentEquivalenceTests.PartsAsync(family))
+            {
+                if (part.GetProperty(parameter) is { } property && !given.ContainsKey(parameter))
+                {
+                    parts.TryAdd(part.Name, (mount, path, part, new Dictionary<string, object?>(StringComparer.Ordinal) { [parameter] = ParameterPool.ValuesOf(property, null)![^1] }));
+                }
+            }
+        }
+
+        return [.. parts.Values];
+    }
+
     // The problem found, or null, and whether the tree had no more calls to answer before its removal.
-    private static async Task<(string? Problem, bool All)> RemoveAsync(string mount, RecordingRuntime runtime, int answers)
+    private static async Task<(string? Problem, bool All)> RemoveAsync(string mount, RecordingRuntime runtime, int answers, string? path = null, IReadOnlyDictionary<string, object?>? given = null)
     {
         FailureLog log = new();
         await using BunitContext context = Context(runtime, new Instances(), log);
         IRenderedComponent<RemovableTree> cut = Mount(context, mount);
+        if (given is not null)
+        {
+            while (await AnswerNextAsync(cut, runtime))
+            {
+            }
+
+            log.Failures.Clear();
+            cut.Render(p => p.Add(x => x.Path, path).Add(x => x.Given, given));
+        }
+
         bool all = false;
         for (int answered = 0; answered < answers && !all; answered++)
         {

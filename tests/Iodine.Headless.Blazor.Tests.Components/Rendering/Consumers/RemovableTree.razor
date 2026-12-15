@@ -1,7 +1,7 @@
 @* A family's tree the test can take away while the rest of the page, and its circuit, live on. *@
 @if (Show)
 {
-    <StaticTree Family="@Family" Root="@Root" />
+    <PatchedTree Family="@Family" Root="@Root" Path="@Path" Given="@Given" />
 }
 
 @code {
@@ -10,6 +10,12 @@
 
     [Parameter]
     public IReadOnlyDictionary<string, object>? Root { get; set; }
+
+    [Parameter]
+    public string? Path { get; set; }
+
+    [Parameter]
+    public IReadOnlyDictionary<string, object?>? Given { get; set; }
 
     [Parameter]
     public bool Show { get; set; } = true;

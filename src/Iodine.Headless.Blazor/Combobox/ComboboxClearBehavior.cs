@@ -257,6 +257,12 @@ internal sealed class ComboboxClearBehavior : IAsyncDisposable
         if (transitionsHandle is not null && !string.Equals(transitionsHandle.Key, target.Id, StringComparison.Ordinal))
         {
             await ReleaseAsync();
+
+            // The part can leave while the browser releases the replaced element.
+            if (disposed)
+            {
+                return;
+            }
         }
 
         button.Disabled = Disabled;

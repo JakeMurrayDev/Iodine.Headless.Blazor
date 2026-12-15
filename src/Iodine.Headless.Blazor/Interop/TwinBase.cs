@@ -192,8 +192,7 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     /// The elements and script-held objects the options name by index, sent after the twin's reference; or
     /// <see langword="null"/>, or an empty instance, to send none.
     /// </param>
-    /// <returns>The handle for the element.</returns>
-    /// <exception cref="ObjectDisposedException">The twin has been disposed.</exception>
+    /// <returns>The handle for the element; on a disposed twin, a handle that does nothing.</returns>
     public ValueTask<TwinHandle<TOptions>> AttachAsync(ElementReference element, TOptions options, TwinReferences? references = null)
     {
         return AttachAsync(element.Id, element, element.Id, options, references);
@@ -209,8 +208,7 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     /// The elements and script-held objects the options name by index, sent after the twin's reference; or
     /// <see langword="null"/>, or an empty instance, to send none.
     /// </param>
-    /// <returns>The handle for the element.</returns>
-    /// <exception cref="ObjectDisposedException">The twin has been disposed.</exception>
+    /// <returns>The handle for the element; on a disposed twin, a handle that does nothing.</returns>
     public ValueTask<TwinHandle<TOptions>> AttachAsync(string elementId, TOptions options, TwinReferences? references = null)
     {
         return AttachAsync(elementId, elementId, elementCaptureId: null, options, references);
@@ -229,8 +227,7 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     /// The elements and script-held objects the options name by index, sent after the twin's reference; or
     /// <see langword="null"/>, or an empty instance, to send none.
     /// </param>
-    /// <returns>The handle for the token.</returns>
-    /// <exception cref="ObjectDisposedException">The twin has been disposed.</exception>
+    /// <returns>The handle for the token; on a disposed twin, a handle that does nothing.</returns>
     public ValueTask<TwinHandle<TOptions>> AttachTokenAsync(string token, TOptions options, TwinReferences? references = null)
     {
         return AttachAsync<string?>(token, null, elementCaptureId: null, options, references);
@@ -359,7 +356,13 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     // Generic over the target so an ElementReference reaches the interop argument array unboxed until that call.
     private async ValueTask<TwinHandle<TOptions>> AttachAsync<TTarget>(string key, TTarget elementOrId, string? elementCaptureId, TOptions options, TwinReferences? references)
     {
-        ObjectDisposedException.ThrowIf(disposed, this);
+        // The release-readiness review of 2026-12-16: a part that replaced its element awaits the old handle's disposal before it
+        // attaches the new one, and the part can leave meanwhile. It gets what an attach overtaken by the disposal gets
+        // (AttachCoreAsync), since an exception here has nobody to catch it and ends a Server circuit.
+        if (disposed)
+        {
+            return new TwinHandle<TOptions>(key, Task.FromResult<IJSObjectReference?>(null), optionsTypeInfo, handles);
+        }
 
         if (handles.TryGetValue(key, out TwinHandle<TOptions>? existing))
         {

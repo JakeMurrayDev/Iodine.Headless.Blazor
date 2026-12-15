@@ -199,7 +199,7 @@ public sealed partial class StaticContentEquivalenceTests
     }
 
     // The components of a family's tree by their path, with the parameters the tree gives them.
-    private static async Task<Dictionary<string, (Type Type, IReadOnlyDictionary<string, object?> Given)>> PartsAsync(string family)
+    internal static async Task<Dictionary<string, (Type Type, IReadOnlyDictionary<string, object?> Given)>> PartsAsync(string family)
     {
         Dictionary<string, (Type Type, IReadOnlyDictionary<string, object?> Given)> found = new(StringComparer.Ordinal);
         await using BunitContext context = Context(new RecordingRuntime());

@@ -45,6 +45,7 @@ internal sealed class CollapsiblePanelBehavior : IDisposable
     private CollapsibleOptions? sentOptions;
     private string? registeredId;
     private bool registered;
+    private bool disposed;
     private bool preventMountAnimation;
     private bool preventActivityResumeAnimation;
     private string? animationType;
@@ -132,6 +133,7 @@ internal sealed class CollapsiblePanelBehavior : IDisposable
     /// <inheritdoc />
     public void Dispose()
     {
+        disposed = true;
         if (registered)
         {
             registered = false;
@@ -381,6 +383,12 @@ internal sealed class CollapsiblePanelBehavior : IDisposable
         if (handle is not null)
         {
             await DetachAsync();
+
+            // The panel can leave while the browser releases the replaced element.
+            if (disposed)
+            {
+                return;
+            }
         }
 
         twin ??= CreateTwin();
