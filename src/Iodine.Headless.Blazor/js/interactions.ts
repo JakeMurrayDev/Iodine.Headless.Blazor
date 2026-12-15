@@ -2282,6 +2282,15 @@ function setPressOpen(record: SessionRecord, request: PendingRequest | null): vo
   (record.slots.get('dismiss') as DismissState | undefined)?.resync?.();
 }
 
+/**
+ * Whether a session is a dialog's (Dialog, AlertDialog, Drawer), by the press rule C# sends for dialogs alone.
+ * @param session The session.
+ * @returns `true` for a dialog's session.
+ */
+export function isDialogSession(session: InteractionSession): boolean {
+  return ((session as SessionRecord).slots.get('dismiss') as DismissState | undefined)?.options?.singleTouch === true;
+}
+
 function dismissState(record: SessionRecord): DismissState {
   return sessionSlot(record, 'dismiss', () => ({
     options: null,

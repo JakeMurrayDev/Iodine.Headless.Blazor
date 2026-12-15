@@ -1903,6 +1903,34 @@ function horizontalMenu(): MenuSpec {
 }
 
 describe('useListNavigation (nested)', () => {
+  // CMP-FOC-08. The scenario suite, 2026-12-15: a menu in a dialog opened a second dialog; while the menu still animated out,
+  // that dialog closed, and the menu's unmount put the focus on the outer dialog instead of leaving it to its trigger.
+  it('port: a list that unmounts under the pointer focuses the popup around it, and no dialog, which Base UI keeps out of the popup tree', async () => {
+    for (const dialog of [false, true]) {
+      const outer = createPopupHarness({ open: true });
+      outer.attachSession({ session: { dismiss: dialog ? { singleTouch: true } : {} } });
+      const around = document.createElement('div');
+      around.tabIndex = -1;
+      document.body.append(around);
+      outer.attachFloating(around);
+      const harness = app({ container: around });
+      harness.popup.updateSession({ session: { parentToken: outer.token } });
+      click(harness.reference);
+      await flushMicrotasks();
+      mouseMove(harness.item(1));
+      (document.activeElement as HTMLElement).blur();
+
+      harness.setOpen(false);
+      await flushMicrotasks();
+
+      expect(harness.floating).toBeNull();
+      expect([dialog, document.activeElement === around, document.activeElement === document.body]).toEqual([dialog, !dialog, dialog]);
+      harness.dispose();
+      outer.dispose();
+      around.remove();
+    }
+  });
+
   // Issue 457 (MBR §16 Q4; fixed red first, chosen by the user 2026-11-30): useListNavigation.ts:570-582 closes on the close
   // key and focuses the return element in the same keydown, as the Shift+Tab path does (:771-792). A bar trigger's focus
   // open then reopens the menu in that task, which React batches into no change (issue 372), so the reopen is marked.

@@ -29,6 +29,7 @@ import { enqueueFocus } from './focus-manager';
 import {
   acquireSession,
   getSession,
+  isDialogSession,
   isTypeableElement,
   isVirtualClick,
   isVirtualPointerEvent,
@@ -3256,7 +3257,9 @@ function syncOpenAndMount(state: ListState, handle: ListHandle): void {
   // after the pointer leaves the child.
   if (enabledOf(list) && !mounted && list.virtual !== true && state.previousMounted) {
     const parentId = handle.session.node.parentId;
-    const parent = parentId ? getSession(parentId)?.floatingElement : null;
+    const around = parentId ? getSession(parentId) : undefined;
+    // Base UI's Dialog joins no popup tree, so a list in a dialog has no parent there (the scenario suite, 2026-12-15).
+    const parent = around && !isDialogSession(around) ? around.floatingElement : null;
     const nodes = handle.session.tree.nodesRef.current;
     const focused = activeElement(ownerDocument(handle.session.domReferenceElement ?? parent ?? null));
     const treeContainsFocus = nodes.some((node) => node.context?.elements?.floating != null && contains(node.context.elements.floating, focused));
