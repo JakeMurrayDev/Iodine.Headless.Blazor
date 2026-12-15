@@ -90,7 +90,7 @@ Page `/components/combobox`, first demo.
 2. Type `ap`. Must convey: expanded. The text typed is echoed as usual.
 3. Press Arrow Down. The highlighted option is announced while the caret stays in the input.
 4. Press Enter. The input holds the option; the popup closes.
-5. Press **Open popup** with the pointer (or a double tap). The input has the focus and is still announced and readable while the popup is open.
+5. Press **Open popup** with the pointer (or a double tap). The input has the focus and, read again while the popup is open, is still a combobox named "Choose a fruit".
 6. Type `zzz`. The message "No fruits found." is announced without moving the focus.
 7. Press Escape, then move to **Clear selection** and press it. The input is empty and focused.
 
