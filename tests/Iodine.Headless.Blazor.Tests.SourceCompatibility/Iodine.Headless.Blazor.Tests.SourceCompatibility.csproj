@@ -10,6 +10,8 @@
     <IsPackable>false</IsPackable>
     <!-- Outside the library's namespace, so the Razor code needs the same `@using` lines a consumer writes. -->
     <RootNamespace>ConsumerApp</RootNamespace>
+    <!-- 1.x deprecates instead of removing, and a deprecated member's line in Consumer/ stays: it must go on working. -->
+    <WarningsNotAsErrors>$(WarningsNotAsErrors);CS0612;CS0618</WarningsNotAsErrors>
     <!-- The tests read the C# the Razor compiler wrote for Consumer/ (ParameterBindingTests). -->
     <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
     <CompilerGeneratedFilesOutputPath>$(BaseIntermediateOutputPath)$(Configuration)/razor-generated</CompilerGeneratedFilesOutputPath>

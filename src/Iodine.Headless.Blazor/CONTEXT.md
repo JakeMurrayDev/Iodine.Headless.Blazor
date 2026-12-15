@@ -38,6 +38,8 @@ What neither sees (a parameter's initializer, `[EditorRequired]`, `[CascadingTyp
 
 **Forbidden in 1.x.** Changing or deleting a line of `PublicAPI.Shipped.txt`; adding `[EditorRequired]` to a shipped parameter; changing a parameter's default. Deprecate instead, and remove in 2.0.0, where a removed line is recorded in `PublicAPI.Unshipped.txt` with the prefix `*REMOVED*`.
 
+**Deprecating a member.** Mark it `[Obsolete("Use <the replacement>.")]` and keep it working. The library and its tests build with warnings as errors, so the uses that stay need `#pragma warning disable CS0618` (CS0612 without a message); the generated parameter code and the source-compatibility project already allow them. In that project the old line in `Consumer/` stays, and the replacement gets a line of its own.
+
 **Releasing a stable version.** In the commit the tag will name, move every line of `PublicAPI.Unshipped.txt` to `PublicAPI.Shipped.txt` (keep the order: `LC_ALL=C sort`) and leave `#nullable enable` in the first. Once the package is on nuget.org, set `PackageValidationBaselineVersion` to it in the next commit. Never add `CompatibilitySuppressions.xml` in 1.x: it is the record of a break.
 
 ## Human check
