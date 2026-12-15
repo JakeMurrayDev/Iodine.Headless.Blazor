@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Bunit;
 using Iodine.Headless.Blazor.Tests.Components.Rendering.Consumers;
@@ -73,6 +74,45 @@ public sealed class RemovedTreeTests
         Assert.Empty(log.Failures);
     }
 
+    // The browser answers the calls of a Server circuit one after another, and the user can leave between any two of them. Each
+    // position is a tree of its own: mounted, answered that many times, removed, and then answered until nothing waits.
+    [Theory(DisplayName = "port: a tree removed after any one answer of the browser leaves nothing behind")]
+    [Trait("Requirement", "ADR16-11")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_tree_removed_after_any_one_answer_leaves_nothing_behind(bool developmentWarnings)
+    {
+        ConcurrentBag<string> problems = [];
+        int positions = 0;
+        AppContext.SetSwitch(WarningsSwitch, developmentWarnings);
+        try
+        {
+            await Parallel.ForEachAsync(StaticContentEquivalenceTests.s_trees.Keys, Xunit.TestContext.Current.CancellationToken, async (family, _) =>
+            {
+                for (int answers = 0; ; answers++)
+                {
+                    (string? problem, bool all) = await RemoveAfterAsync(family, answers);
+                    Interlocked.Increment(ref positions);
+                    if (problem is not null)
+                    {
+                        problems.Add($"{family}, removed after {answers} answers: {problem}");
+                    }
+
+                    if (all)
+                    {
+                        break;
+                    }
+                }
+            });
+        }
+        finally
+        {
+            AppContext.SetSwitch(WarningsSwitch, true);
+        }
+
+        Assert.True(problems.IsEmpty, $"{problems.Count} of {positions} positions failed:\n{string.Join('\n', problems.Order(StringComparer.Ordinal))}");
+    }
+
     [Theory(DisplayName = "port: a tree whose circuit is gone is removed without an error")]
     [Trait("Requirement", "ADR16-11")]
     [MemberData(nameof(Families))]
@@ -99,6 +139,50 @@ public sealed class RemovedTreeTests
         {
             AppContext.SetSwitch(WarningsSwitch, true);
         }
+    }
+
+    // The problem found, or null, and whether the tree had no more calls to answer before its removal.
+    private static async Task<(string? Problem, bool All)> RemoveAfterAsync(string family, int answers)
+    {
+        RecordingRuntime runtime = new() { Stepwise = true };
+        FailureLog log = new();
+        await using BunitContext context = Context(runtime, new Instances(), log);
+        IRenderedComponent<RemovableTree> cut = Mount(context, family);
+        bool all = false;
+        for (int answered = 0; answered < answers && !all; answered++)
+        {
+            all = !await AnswerNextAsync(cut, runtime);
+        }
+
+        log.Failures.Clear();
+        cut.Render(p => p.Add(x => x.Show, false));
+        runtime.ElementsGone = true;
+        while (await AnswerNextAsync(cut, runtime))
+        {
+        }
+
+        // An exception the renderer cannot route to a component ends a Server circuit.
+        string? problem = context.Renderer.UnhandledException.IsCompleted ? $"unhandled: {await context.Renderer.UnhandledException}"
+            : runtime.Behaviors.Live.Any() ? $"live behaviors: {string.Join(", ", runtime.Behaviors.Live)}"
+            : runtime.Behaviors.LiveReferences is { Count: > 0 } references ? $"live .NET references: {string.Join(", ", references)}"
+            : log.Failures.FirstOrDefault();
+        return (problem, all);
+    }
+
+    // A continuation the library resumes on another thread comes back to the dispatcher a few turns later, perhaps with a call.
+    private static async Task<bool> AnswerNextAsync(IRenderedComponent<RemovableTree> cut, RecordingRuntime runtime)
+    {
+        for (int turn = 0; turn < 12; turn++)
+        {
+            if (await cut.InvokeAsync(runtime.AnswerNext))
+            {
+                return true;
+            }
+
+            await Task.Yield();
+        }
+
+        return false;
     }
 
     // A removed tree renders no more, so nothing but the dispatcher's own work says when its cleanup is through. An attach that
@@ -182,7 +266,7 @@ public sealed class RemovedTreeTests
 
     private sealed class FailureLog : ILoggerProvider, ILogger
     {
-        public System.Collections.Concurrent.ConcurrentQueue<string> Failures { get; } = new();
+        public ConcurrentQueue<string> Failures { get; } = new();
 
         public ILogger CreateLogger(string categoryName) => this;
 

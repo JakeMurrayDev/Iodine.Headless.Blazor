@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Reflection;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Components;
@@ -11,6 +12,7 @@ namespace Iodine.Headless.Blazor.Tests.Components.Rendering;
 /// <summary>A browser that attaches every behavior at once and keeps the newest options each one was sent.</summary>
 internal sealed class RecordingRuntime : IJSRuntime
 {
+    private readonly ConcurrentQueue<TaskCompletionSource> unanswered = new();
     private int inFlight;
 
     /// <summary>Gets the behaviors the browser holds.</summary>
@@ -27,6 +29,9 @@ internal sealed class RecordingRuntime : IJSRuntime
 
     /// <summary>Gets or sets a value indicating whether the page removed the tree: an attach sent from then on finds no element.</summary>
     public bool ElementsGone { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether every call waits for its own <see cref="AnswerNext"/>, in the order sent.</summary>
+    public bool Stepwise { get; set; }
 
     /// <summary>Gets the number of calls that have not returned yet.</summary>
     public int InFlight => Volatile.Read(ref inFlight);
@@ -58,7 +63,27 @@ internal sealed class RecordingRuntime : IJSRuntime
             throw new JSDisconnectedException("JavaScript interop calls cannot be issued at this time. This is because the circuit has disconnected and is being disposed.");
         }
 
+        if (Stepwise)
+        {
+            TaskCompletionSource answer = new();
+            unanswered.Enqueue(answer);
+            return answer.Task;
+        }
+
         return string.Equals(identifier, Held, StringComparison.Ordinal) ? Gate.Task : Task.CompletedTask;
+    }
+
+    /// <summary>Answers the oldest call that waits, as the browser answers the calls of a Server circuit one after another.</summary>
+    /// <returns><see langword="true"/> when a call waited; otherwise, <see langword="false"/>.</returns>
+    public bool AnswerNext()
+    {
+        if (!unanswered.TryDequeue(out TaskCompletionSource? answer))
+        {
+            return false;
+        }
+
+        answer.SetResult();
+        return true;
     }
 
     public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => CountAsync(Answer<TValue>(identifier, args));
