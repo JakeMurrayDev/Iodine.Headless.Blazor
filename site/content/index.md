@@ -15,6 +15,7 @@ It is a port of [Base UI](https://base-ui.com) v1.9.0. The components, their par
 - [Quick start](/overview/quick-start): install the package and assemble your first component.
 - [Coming from Base UI](/overview/coming-from-base-ui): how Base UI's React API translates to Razor.
 - [Styling](/handbook/styling): style the parts with CSS classes, data attributes and CSS variables.
+- [Known limitations](/overview/known-limitations): what differs from Base UI and between Blazor's hosting models.
 
 ## Both render modes
 

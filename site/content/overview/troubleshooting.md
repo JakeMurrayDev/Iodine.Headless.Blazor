@@ -16,8 +16,8 @@ System.InvalidOperationException: Cannot provide a value for property 'IdGenerat
 
 The process that rendered the component didn't register the library. The component's name varies with the page, and the message can name another of the library's services.
 
-- **The page answers 500.** The server project is missing the registration. A Blazor Web App with WebAssembly or Auto interactivity has two `Program.cs` files, and the server's needs the call as well as the client's, because the server prerenders the components.
-- **The page appears, then shows Blazor's error bar.** The process that made the component interactive is missing it: the client project for WebAssembly, the server project for Blazor Server.
+- **The page answers 500**, and the message is in the server's log. The server project is missing the registration. A Blazor Web App with WebAssembly or Auto interactivity has two `Program.cs` files, and the server's needs the call as well as the client's, because the server prerenders the components.
+- **The page appears, then shows Blazor's error bar.** The process that makes the component interactive is missing it. For WebAssembly that is the client project, and the message is in the browser's console. For Blazor Server without prerendering it is the server project, and the message is only in the server's log.
 
 Add the call to the `Program.cs` of every project that renders the components:
 
