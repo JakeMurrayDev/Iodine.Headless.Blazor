@@ -1912,6 +1912,27 @@ test.describe('Server relaxations (tooltip.md §9)', () => {
       expect(popup - trigger).toBeLessThan(2 * LATENCY - 20);
     }
   });
+
+  // TIP-DIS-05 (PSH-STA-23), the accessibility review of 2026-12-16: the trigger's removal reaches C# after the open but
+  // before the open's first batch boundary, which on Server waits for the browser. On WebAssembly the boundary runs first.
+  for (const latency of [0, 150]) {
+    test(`port: closes when its trigger is removed in the task that focused it${latency ? ', under circuit latency on Server' : ''}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      test.skip(latency > 0 && mode !== 'server', 'WebAssembly has no circuit');
+      if (latency > 0) {
+        await delayCircuit(page, latency);
+      }
+      const fixture = await gotoPopupFixture(page, mode, 'tooltip-root', { case: 'detached' });
+
+      await page.evaluate(() => {
+        const trigger = document.querySelector<HTMLElement>('[data-testid="trigger"]')!;
+        trigger.focus({ focusVisible: true } as FocusOptions);
+        document.querySelector<HTMLElement>('[data-toggle-trigger]')!.click();
+      });
+
+      await expect(fixture).toHaveAttribute('data-open-changes', 'true:trigger-focus false:none');
+      await expect(byTestId(page, 'popup')).toHaveCount(0);
+    });
+  }
 });
 
 // ---------------------------------------------------------------------------------------------------------------------

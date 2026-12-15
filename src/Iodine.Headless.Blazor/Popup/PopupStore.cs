@@ -169,6 +169,14 @@ internal class PopupStore<TState, TPayload> : PopupLifecycleStore<TState>, IPopu
         ArgumentNullException.ThrowIfNull(id);
         if (triggers.TryGetById(id, out PopupTriggerElement registered) && registered == element)
         {
+            // PSH-STA-23: Base UI reconciles in the commit of the open, so the active trigger was seen registered before it can
+            // leave. On Server the open's boundary waits for the browser, and the trigger can leave before it.
+            PopupStoreState<TPayload> state = State.Popup;
+            if (state.EffectiveOpen && string.Equals(state.EffectiveActiveTriggerId, id, StringComparison.Ordinal))
+            {
+                resolvedActiveTriggerId = id;
+            }
+
             triggers.Delete(id);
             SyncTriggerCount();
             if (disposing && reconciliationPending)
