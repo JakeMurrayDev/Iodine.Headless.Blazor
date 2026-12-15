@@ -27,6 +27,11 @@ namespace Iodine.Headless.Blazor;
 /// rendered, they are ignored; a root rendered again later starts closed, and a call made meanwhile is not replayed. Call
 /// them from an event handler or after a render, not while rendering.
 /// </para>
+/// <para>
+/// A handle belongs to the renderer of the root that uses it and is not thread-safe. From a timer or a background task, call
+/// it through the component's <c>InvokeAsync</c>. On Blazor Server, keep it in a component or a scoped service, not in a
+/// static field or a singleton, which every circuit would share.
+/// </para>
 /// </remarks>
 public abstract class PopupHandle<TPayload>
 {
