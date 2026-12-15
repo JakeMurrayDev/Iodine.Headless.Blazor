@@ -1,7 +1,7 @@
 import { type Locator } from '@playwright/test';
 import { type Route } from '@playwright/test';
 import { delayCircuit, expect, gotoFixture, test, throttleCpu, type Page, type RenderMode } from './helpers';
-import { center, clickThrough, fire, holdClock, moveTo, parkPointer, recordSelectors, recorded, runClockUntil, selectorSeen, touchTest, waitFrames, waitMs, withClock } from './menu.helpers';
+import { center, clickThrough, crossTo, fire, holdClock, moveTo, parkPointer, recordSelectors, recorded, runClockUntil, selectorSeen, touchTest, waitFrames, waitMs, withClock } from './menu.helpers';
 import { gotoPopupFixture, openChanges, pressInPage, settle, type PopupFixtureOptions } from './suites/popupFixture';
 
 // The L4 titles of MenuTrigger.test.tsx, MenuBackdrop.test.tsx, MenuSubmenuTrigger.test.tsx,
@@ -1266,7 +1266,7 @@ test.describe('<Menu.Root /> detached triggers', () => {
 
             await moveTo(page, page.getByTestId('submenu-trigger'));
             await expect(submenu(page)).toBeVisible();
-            await moveTo(page, page.getByTestId('submenu-item'));
+            await crossTo(page, page.getByTestId('submenu-item'));
             await page.mouse.up();
 
             await expect(popup(page)).toHaveCount(0);
