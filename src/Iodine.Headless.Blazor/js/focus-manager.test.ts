@@ -4202,6 +4202,50 @@ describe('FloatingFocusManager', () => {
       expect(document.activeElement).toBe(one);
     });
 
+    // The scenario suite, 2026-12-16: a button in the innermost of three dialogs closes them all, pressed before the innermost's
+    // manager attached. The outer two end their exits in one task; the innermost has no exit of its own and goes with them.
+    it('port: two levels hidden in one task return the focus past the level above them, which goes with them', async () => {
+      const opener = element('button', 'opener', { id: 'opener' });
+      document.body.append(opener);
+      const level = (name: string, parentToken?: string) => {
+        const popup = sessionPopup();
+        popup.attachSession({ session: { open: true, ...(parentToken === undefined ? {} : { parentToken }) } });
+        const floating = element('div', name, { tabindex: '-1', 'data-open': '' });
+        const button = element('button', `${name}-button`);
+        floating.append(button);
+        document.body.append(floating);
+        popup.attachFloating(floating);
+        return { popup, floating, button };
+      };
+      opener.focus();
+      const outer = level('outer');
+      attachManager(outer.floating, { sessionToken: outer.popup.token, domReferenceId: 'opener' });
+      await settle();
+      const middle = level('middle', outer.popup.token);
+      attachManager(middle.floating, { sessionToken: middle.popup.token, domReferenceId: undefined, openInteractionType: null });
+      await settle();
+      const inner = level('inner', middle.popup.token);
+      inner.button.focus();
+      const innerManager = attachManager(inner.floating, { sessionToken: inner.popup.token, domReferenceId: undefined });
+      await settle();
+      expect(document.activeElement).toBe(inner.button);
+
+      outer.floating.removeAttribute('data-open');
+      middle.floating.removeAttribute('data-open');
+      await settle();
+      outer.floating.setAttribute('hidden', '');
+      middle.floating.setAttribute('hidden', '');
+      await settle();
+      expect(document.activeElement).toBe(opener);
+
+      innerManager.handle.dispose();
+      for (const { floating } of [outer, middle, inner]) {
+        floating.remove();
+      }
+      await settle();
+      expect(document.activeElement).toBe(opener);
+    });
+
     it('always returns to the reference for nested elements', async () => {
       const outer = sessionPopup();
       const inner = sessionPopup();

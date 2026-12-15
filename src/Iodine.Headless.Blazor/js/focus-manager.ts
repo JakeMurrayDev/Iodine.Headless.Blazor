@@ -1845,6 +1845,10 @@ export function attach(
     const joined = session;
     joined?.events.on('openchange', onOpenChangeLocal);
 
+    const isInNestedPopup = (element: Element | null): boolean =>
+      joined !== null &&
+      getNodeChildren(joined.tree.nodesRef.current, joined.token, false).some((node) => contains(node.context?.elements?.floating, element));
+
     const getReturnElement = (): Element | null => {
       if (options.returnFocus === false) {
         return null;
@@ -1855,9 +1859,13 @@ export function attach(
       // runs once its portal node left it: an element focused inside the popup when the effect armed (a re-arm while open),
       // or recorded as the popup lost its focus to the body, is disconnected there, so it is no return target here either.
       // The same goes for an element of any popup that is hidden, such as the menu whose item opened this dialog when one
-      // batch ends both: Base UI has removed it, and here it cannot take the focus.
+      // batch ends both: Base UI has removed it, and here it cannot take the focus. And to an element of a popup nested in
+      // this one, such as a confirm whose button closed every level: Base UI unmounts it with this popup, and here it can
+      // stay in the page for another round trip.
       const isGone = (element: Element) =>
-        element.closest('[hidden]') !== null || ((disposed || removed) && contains(portalNode(floating) ?? floating, element));
+        element.closest('[hidden]') !== null ||
+        ((disposed || removed) && contains(portalNode(floating) ?? floating, element)) ||
+        isInNestedPopup(element);
       const previousReturnElement =
         elementFocusedBeforeOpen?.isConnected &&
         getNodeName(elementFocusedBeforeOpen) !== 'body' &&
@@ -1891,10 +1899,7 @@ export function attach(
       const isFocusInsideFloatingTree =
         contains(floating, activeEl) ||
         insideElements(reference).some((element) => element === activeEl || contains(element, activeEl)) ||
-        (joined !== null &&
-          getNodeChildren(joined.tree.nodesRef.current, joined.token, false).some((node) =>
-            contains(node.context?.elements?.floating, activeEl),
-          ));
+        isInNestedPopup(activeEl);
 
       const returnFocusEnabled = options.returnFocus !== false;
       const closeType = options.closeInteractionType ?? '';
