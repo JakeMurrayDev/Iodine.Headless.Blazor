@@ -38,7 +38,7 @@ The components render roles, states and relations, handle the keyboard and move 
 |---|---|---|
 | Names | The label and title parts (`FieldLabel`, `FieldsetLegend`, `SelectLabel`, `SliderLabel`, `MeterLabel`, `ProgressLabel`, `DialogTitle` and so on) name what they belong to. | Use the label part where there is one. Give an `aria-label` to everything without visible text: icon buttons and triggers, `ToolbarRoot`, `Menubar`, `NavigationMenuRoot`, `ToggleGroup`, `ToastClose`, every `OtpFieldInput` after the first, and a popup without a title part, such as a [Context Menu](/components/context-menu)'s. |
 | Combobox and Autocomplete inputs | While the list is open, the rest of the page is hidden from screen readers, a separate `<label for>` included. | Use a `FieldLabel`, or point the input's `aria-labelledby` at your label. |
-| Tooltips and preview cards | They open on hover and on keyboard focus, and are not exposed to screen readers. | Give the trigger its own name, and never make the popup the only source of information. |
+| Tooltips and preview cards | They open on hover and on keyboard focus, and are not announced from the trigger. | Give the trigger its own name, and never make the popup the only source of information. |
 | Focus | It moves into a popup, stays inside a modal one, and goes back to the trigger when the exit transition has ended. | A visible focus style, short exit transitions, and no sticky header or banner over the focused element. |
 | Modal popups | The rest of the page is hidden from screen readers until the popup closes. | Put what must stay reachable inside the popup. Don't set `aria-hidden` on an element that contains the popup's container. |
 | Errors | `FieldError` describes its control, and a failed submission of a `Form` moves the focus to the first invalid control. The messages are not live regions. | Write messages that say how to fix the problem. In an `EditForm`, [move the focus yourself](/handbook/forms#moving-the-focus-to-the-first-invalid-control). If a message appears while the focus is elsewhere, announce it, for example with `role="alert"` on the part. |
@@ -74,7 +74,7 @@ Roles, names, states, keyboard behavior and focus follow Base UI v1.9.0's implem
 |---|---|
 | The attributes that each part renders | Automated component tests |
 | Keyboard, focus, dismissal and positioning | Automated browser tests, under both the Server and the WebAssembly render mode |
-| The rules of [axe-core](https://github.com/dequelabs/axe-core) for WCAG 2.2 level A and AA, and its best practices | Automated browser tests, on every component, in 41 states |
+| The rules of [axe-core](https://github.com/dequelabs/axe-core) for WCAG 2.2 level A and AA, and its best practices | Automated browser tests, on every component, in 41 states, under the Server render mode |
 | The names, descriptions and states that the browser gives to assistive technology | Automated browser tests |
 | Screen readers | Not tested yet, with any of them |
 
