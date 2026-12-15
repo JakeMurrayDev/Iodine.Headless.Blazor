@@ -141,7 +141,7 @@ describe('a closed circuit', () => {
 describe('the Release bundle', () => {
   // The scenario suite, 2026-12-15: build.mjs trims an entry to a list of exports, and a hook the list misses is in every
   // Debug page and in no package, where Blazor then never calls it.
-  it('port: keeps every hook Blazor looks for', () => {
+  it('port: keeps every hook Blazor looks for', { tags: ['coverage'] }, () => {
     const outdir = mkdtempSync(join(tmpdir(), 'iodine-initializer-'));
     try {
       const root = join(import.meta.dirname, '..');
