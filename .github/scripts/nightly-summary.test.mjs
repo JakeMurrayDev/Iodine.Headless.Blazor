@@ -64,4 +64,29 @@ describe('nightly summary', () => {
     };
     expect(summarizeNightly(nested).failures).toEqual([{ file: 'tabs.spec.ts', title: 'indicator › moves', project: 'wasm', failedRepeats: 1 }]);
   });
+
+  it('heads the summary with the run it is given, the Chromium nightly by default', () => {
+    const passed = report([spec('moves', [test('server', 'expected')])], { expected: 1 });
+    expect(summarizeNightly(passed).markdown).toMatch(/^### Nightly L4 \(full, both render modes/);
+    expect(summarizeNightly(passed, { heading: 'Cross-browser L4' }).markdown).toMatch(/^### Cross-browser L4\n/);
+  });
+
+  it('counts the titles the cross-browser list excludes, once per project, apart from the other skips', () => {
+    const excluded = (projectName) => ({ ...test(projectName, 'skipped'), annotations: [{ type: 'skip', description: 'cross-browser: the DevTools protocol' }] });
+    const { ok, markdown } = summarizeNightly(
+      report(
+        [
+          spec('pinches', [excluded('firefox-server'), excluded('firefox-server'), excluded('webkit-server')]),
+          spec('server only', [{ ...test('firefox-wasm', 'skipped'), annotations: [{ type: 'skip', description: 'Server only' }] }]),
+        ],
+        { skipped: 4 },
+      ),
+    );
+    expect(ok).toBe(true);
+    expect(markdown).toContain('Excluded by tests/browser/cross-browser.ts: firefox-server 1, webkit-server 1');
+  });
+
+  it('says nothing of exclusions on a run that has none', () => {
+    expect(summarizeNightly(report([spec('moves', [test('server', 'expected')])])).markdown).not.toContain('Excluded by');
+  });
 });
