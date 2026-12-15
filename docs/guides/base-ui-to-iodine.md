@@ -243,7 +243,7 @@ The Roots are generic over the item type: `SelectRoot<TValue>`, `ComboboxRoot<TV
 
 ## Blazor Server
 
-Both render modes are supported. On Server, C# runs across a network connection, so a few Base UI timings that depend on running before the browser paints are met slightly later; the JavaScript side covers every frame-rate interaction (dragging, scrolling, positioning) so these are not visible as lag. What you can notice, and what to do about it, is under [Known limitations](https://jakemurraydev.github.io/Iodine.Headless.Blazor/overview/known-limitations/#blazor-server-and-latency); the timing of each requirement is in the relaxation table of [decision record 01](../decisions/01-hosting-model-and-timing.md).
+Both render modes are supported. On Server, C# runs across a network connection, so a few Base UI timings that depend on running before the browser paints are met slightly later; the JavaScript side covers every frame-rate interaction (dragging, scrolling, positioning) so these are not visible as lag. What you can notice, and what to do about it, is under [Known limitations](https://jakemurraydev.github.io/Iodine.Headless.Blazor/overview/known-limitations/#blazor-server-and-latency); the timing of each requirement is in the relaxation table of [decision record 01](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/blob/main/docs/decisions/01-hosting-model-and-timing.md).
 
 ## Not ported
 
