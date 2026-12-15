@@ -11,6 +11,8 @@ namespace Iodine.Headless.Blazor.Tests.Components.Rendering;
 /// <summary>A browser that attaches every behavior at once and keeps the newest options each one was sent.</summary>
 internal sealed class RecordingRuntime : IJSRuntime
 {
+    private int inFlight;
+
     /// <summary>Gets the behaviors the browser holds.</summary>
     public RecordedBehaviors Behaviors { get; } = new();
 
@@ -25,6 +27,23 @@ internal sealed class RecordingRuntime : IJSRuntime
 
     /// <summary>Gets or sets a value indicating whether the page removed the tree: an attach sent from then on finds no element.</summary>
     public bool ElementsGone { get; set; }
+
+    /// <summary>Gets the number of calls that have not returned yet.</summary>
+    public int InFlight => Volatile.Read(ref inFlight);
+
+    // A library call continues on any thread, so calls can be counted, and behaviors added, from several at once.
+    private async ValueTask<TValue> CountAsync<TValue>(ValueTask<TValue> call)
+    {
+        Interlocked.Increment(ref inFlight);
+        try
+        {
+            return await call;
+        }
+        finally
+        {
+            Interlocked.Decrement(ref inFlight);
+        }
+    }
 
     private async ValueTask<TValue> Answer<TValue>(string identifier, object?[]? args)
     {
@@ -42,9 +61,9 @@ internal sealed class RecordingRuntime : IJSRuntime
         return string.Equals(identifier, Held, StringComparison.Ordinal) ? Gate.Task : Task.CompletedTask;
     }
 
-    public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => Answer<TValue>(identifier, args);
+    public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => CountAsync(Answer<TValue>(identifier, args));
 
-    public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => Answer<TValue>(identifier, args);
+    public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => CountAsync(Answer<TValue>(identifier, args));
 
     private sealed class Module(RecordingRuntime runtime, string path) : IJSObjectReference
     {
@@ -68,9 +87,9 @@ internal sealed class RecordingRuntime : IJSRuntime
             return (TValue)(object)handle;
         }
 
-        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => Answer<TValue>(identifier, args);
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => runtime.CountAsync(Answer<TValue>(identifier, args));
 
-    public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => Answer<TValue>(identifier, args);
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => runtime.CountAsync(Answer<TValue>(identifier, args));
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
@@ -98,9 +117,9 @@ internal sealed class RecordingRuntime : IJSRuntime
             return default!;
         }
 
-        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => Answer<TValue>(identifier, args);
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => runtime.CountAsync(Answer<TValue>(identifier, args));
 
-    public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => Answer<TValue>(identifier, args);
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => runtime.CountAsync(Answer<TValue>(identifier, args));
 
         public ValueTask DisposeAsync()
         {
@@ -126,14 +145,15 @@ internal sealed class RecordingRuntime : IJSRuntime
 /// <summary>The behaviors a <see cref="RecordingRuntime"/> attached, with the newest options each one was sent.</summary>
 internal sealed class RecordedBehaviors
 {
-    private readonly List<RecordingRuntime.Handle> handles = [];
+    private readonly Lock gate = new();
+    private readonly List<RecordingRuntime.Handle> attached = [];
     private readonly List<object> references = [];
 
     /// <summary>Gets the number of behaviors attached so far.</summary>
-    public int Attached => handles.Count;
+    public int Attached => Handles().Length;
 
     /// <summary>Gets the module of each behavior that is still attached.</summary>
-    public IEnumerable<string> Live => handles.Where(handle => !handle.Disposed).Select(handle => handle.Module);
+    public IEnumerable<string> Live => Handles().Where(handle => !handle.Disposed).Select(handle => handle.Module);
 
     /// <summary>Gets the type each .NET reference the browser was given and still holds points to.</summary>
     public IReadOnlyList<string> LiveReferences
@@ -141,8 +161,11 @@ internal sealed class RecordedBehaviors
         get
         {
             // A disposed reference still points to its object, so keeping it here would keep the object.
-            references.RemoveAll(IsDisposed);
-            return [.. references.Select(reference => reference.GetType().GenericTypeArguments[0].Name)];
+            lock (gate)
+            {
+                references.RemoveAll(IsDisposed);
+                return [.. references.Select(reference => reference.GetType().GenericTypeArguments[0].Name)];
+            }
         }
     }
 
@@ -150,20 +173,39 @@ internal sealed class RecordedBehaviors
     /// <param name="module">The module's file name.</param>
     /// <returns>The options, as JSON.</returns>
     public IEnumerable<string> Options(string module) =>
-        handles.Where(handle => !handle.Disposed && string.Equals(handle.Module, module, StringComparison.Ordinal)).Select(handle => handle.Options);
+        Handles().Where(handle => !handle.Disposed && string.Equals(handle.Module, module, StringComparison.Ordinal)).Select(handle => handle.Options);
 
     /// <summary>Describes every live behavior, one per line, in an order that does not depend on the order of the attaches.</summary>
     /// <returns>The module and the options of each.</returns>
-    public string Describe() => string.Join('\n', handles.Where(handle => !handle.Disposed).Select(handle => $"{handle.Module} {handle.Options}").Order(StringComparer.Ordinal));
+    public string Describe() => string.Join('\n', Handles().Where(handle => !handle.Disposed).Select(handle => $"{handle.Module} {handle.Options}").Order(StringComparer.Ordinal));
 
     /// <summary>Adds a behavior the runtime attached.</summary>
     /// <param name="handle">Its handle.</param>
-    public void Add(RecordingRuntime.Handle handle) => handles.Add(handle);
+    public void Add(RecordingRuntime.Handle handle)
+    {
+        lock (gate)
+        {
+            attached.Add(handle);
+        }
+    }
 
     /// <summary>Records the .NET references among the arguments of a call.</summary>
     /// <param name="args">The arguments.</param>
-    public void AddReferences(object?[]? args) =>
-        references.AddRange((args ?? []).OfType<object>().Where(arg => arg.GetType() is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(DotNetObjectReference<>)));
+    public void AddReferences(object?[]? args)
+    {
+        lock (gate)
+        {
+            references.AddRange((args ?? []).OfType<object>().Where(arg => arg.GetType() is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(DotNetObjectReference<>)));
+        }
+    }
+
+    private RecordingRuntime.Handle[] Handles()
+    {
+        lock (gate)
+        {
+            return [.. attached];
+        }
+    }
 
     // A disposed reference refuses its value.
     private static bool IsDisposed(object reference)

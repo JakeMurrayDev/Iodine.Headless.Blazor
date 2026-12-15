@@ -101,21 +101,29 @@ public sealed class RemovedTreeTests
         }
     }
 
-    // A removed tree renders no more, so nothing but the dispatcher's own work says when its cleanup is through: the checks
-    // run between two items of that work, up to a ceiling.
+    // A removed tree renders no more, so nothing but the dispatcher's own work says when its cleanup is through. An attach that
+    // was resumed releases what it made a few turns later, so the tree is released once no call is in flight and nothing is
+    // live for a run of turns; what is asserted is what the last turn saw, so a leak fails at the ceiling.
     private static async Task ReleasedAsync(BunitContext context, IRenderedComponent<RemovableTree> cut, RecordingRuntime runtime)
     {
         long started = Environment.TickCount64;
-        while ((runtime.Behaviors.Live.Any() || runtime.Behaviors.LiveReferences.Count > 0) && Environment.TickCount64 - started < 5_000)
+        string[] live = [];
+        IReadOnlyList<string> references = [];
+        for (int quiet = 0; quiet < 20 && Environment.TickCount64 - started < 5_000;)
         {
-            await cut.InvokeAsync(static () => { });
+            await cut.InvokeAsync(() =>
+            {
+                live = [.. runtime.Behaviors.Live];
+                references = runtime.Behaviors.LiveReferences;
+                quiet = runtime.InFlight == 0 && live.Length == 0 && references.Count == 0 ? quiet + 1 : 0;
+            });
             await Task.Yield();
         }
 
         // An exception the renderer cannot route to a component ends a Server circuit.
         Assert.Null(context.Renderer.UnhandledException.IsCompleted ? await context.Renderer.UnhandledException : null);
-        Assert.Empty(runtime.Behaviors.Live);
-        Assert.Empty(runtime.Behaviors.LiveReferences);
+        Assert.Empty(live);
+        Assert.Empty(references);
     }
 
     private static BunitContext Context(RecordingRuntime runtime, Instances instances, FailureLog log)

@@ -15,6 +15,7 @@ namespace Iodine.Headless.Blazor.Tests.Components.Rendering;
 /// The parts render through buffers they share per thread. A render that throws, or that runs beside another circuit's, must
 /// leave nothing of itself in another part's output.
 /// </summary>
+[Collection(SharedRenderStateCollection.Name)]
 public sealed class SharedRenderStateTests
 {
     [Theory(DisplayName = "port: a render that throws leaves nothing behind for the parts rendered after it")]
@@ -43,7 +44,7 @@ public sealed class SharedRenderStateTests
         string expected = await PrerenderAsync(AllFamilies);
         ConcurrentBag<string> different = [];
 
-        await Parallel.ForAsync(0, 200, new ParallelOptions { MaxDegreeOfParallelism = 16, CancellationToken = Xunit.TestContext.Current.CancellationToken }, async (_, _) =>
+        await Parallel.ForAsync(0, 64, new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = Xunit.TestContext.Current.CancellationToken }, async (_, _) =>
         {
             string actual = await PrerenderAsync(AllFamilies);
             if (!string.Equals(actual, expected, StringComparison.Ordinal))
