@@ -1,0 +1,233 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.AccessibilityFixtures
+@using Iodine.Headless.Blazor
+@inherits AccessibilityFixtureBase
+
+@*
+    The `accessibility-lists` fixture: Select (grouped with a disabled item, multiple), Combobox (single with a clear
+    button and an icon-only trigger, multiple with chips, the input inside the popup, an asynchronous one whose status
+    moves from loading to a count) and Autocomplete (a popup, a grid with its input inside the popup).
+
+    An open list whose input is outside the popup hides the rest of the page, so a `<label for>` beside the input stops
+    naming it while the list is open. The three ways that keep the name are here: a FieldLabel (Skills), a label around the
+    input (Reviewer) and `aria-labelledby` (Fruit, Tags).
+*@
+<AccessibilityPage Name="accessibility-lists" Title="Lists" Attached="@Attached">
+    <section aria-labelledby="selects">
+        <h2 id="selects">Select</h2>
+        <div class="a11y-field">
+            <SelectRoot TValue="string" ItemGroups="s_produce" DefaultValue="@("pear")">
+                <SelectLabel>Produce</SelectLabel>
+                <SelectTrigger @ref="produce"><SelectValue /><SelectIcon>▾</SelectIcon></SelectTrigger>
+                <SelectPortal>
+                    <SelectPositioner AlignItemWithTrigger="false" class="a11y-positioner">
+                        <SelectPopup class="a11y-popup">
+                            <SelectList>
+                                @foreach (LabeledValueGroup<string> group in s_produce)
+                                {
+                                    <SelectGroup @key="group.Label">
+                                        <SelectGroupLabel>@group.Label</SelectGroupLabel>
+                                        @foreach (LabeledValue<string> item in group.Items)
+                                        {
+                                            <SelectItem @key="item.Value" Value="@item.Value" Disabled="@(item.Value == "leek")">
+                                                <SelectItemIndicator>✓</SelectItemIndicator>
+                                                <SelectItemText>@item.Label</SelectItemText>
+                                            </SelectItem>
+                                        }
+                                    </SelectGroup>
+                                }
+                            </SelectList>
+                        </SelectPopup>
+                    </SelectPositioner>
+                </SelectPortal>
+            </SelectRoot>
+            <SelectRoot TValue="string" Items="s_languages" Multiple="true" DefaultValues="s_chosen">
+                <SelectLabel>Languages</SelectLabel>
+                <SelectTrigger @ref="languages"><SelectValue /></SelectTrigger>
+                <SelectPortal>
+                    <SelectPositioner class="a11y-positioner">
+                        <SelectPopup class="a11y-popup">
+                            <SelectScrollUpArrow>▴</SelectScrollUpArrow>
+                            <SelectList>
+                                @foreach (LabeledValue<string> item in s_languages)
+                                {
+                                    <SelectItem @key="item.Value" Value="@item.Value"><SelectItemText>@item.Label</SelectItemText></SelectItem>
+                                }
+                            </SelectList>
+                            <SelectScrollDownArrow>▾</SelectScrollDownArrow>
+                        </SelectPopup>
+                    </SelectPositioner>
+                </SelectPortal>
+            </SelectRoot>
+        </div>
+    </section>
+
+    <section aria-labelledby="comboboxes">
+        <h2 id="comboboxes">Combobox</h2>
+        <div class="a11y-field">
+            <label id="a11y-fruit-label" for="a11y-fruit-input">Fruit</label>
+            <ComboboxRoot TValue="string" Items="s_fruit" DefaultValue="@("Apple")">
+                <ComboboxInputGroup>
+                    <ComboboxInput @ref="fruit" id="a11y-fruit-input" aria-labelledby="a11y-fruit-label" />
+                    <ComboboxClear aria-label="Clear fruit"><span aria-hidden="true">×</span></ComboboxClear>
+                    <ComboboxTrigger @ref="fruitTrigger" aria-label="Show fruit"><span aria-hidden="true">▾</span></ComboboxTrigger>
+                </ComboboxInputGroup>
+                <ComboboxPortal>
+                    <ComboboxPositioner class="a11y-positioner">
+                        <ComboboxPopup class="a11y-popup">
+                            <ComboboxStatus>@s_fruit.Length fruits available</ComboboxStatus>
+                            <ComboboxEmpty>No fruit found</ComboboxEmpty>
+                            <ComboboxList>
+                                <ItemContent Context="item">
+                                    <ComboboxItem @key="item.Value" Value="@item.Value" Disabled="@(item.Value == "Cherry")">
+                                        <ComboboxItemIndicator>✓</ComboboxItemIndicator>@item.Value
+                                    </ComboboxItem>
+                                </ItemContent>
+                            </ComboboxList>
+                        </ComboboxPopup>
+                    </ComboboxPositioner>
+                </ComboboxPortal>
+            </ComboboxRoot>
+        </div>
+        <div class="a11y-field">
+            <FieldRoot>
+                <FieldLabel>Skills</FieldLabel>
+                <ComboboxRoot TValue="string" Items="s_fruit" Multiple="true" DefaultValues="s_two">
+                    <ComboboxValue TValue="string">
+                        <ValuesContent Context="chosen">
+                            <ComboboxChips aria-label="@(chosen.Count > 0 ? "Chosen skills" : null)">
+                                @foreach (string skill in chosen)
+                                {
+                                    <ComboboxChip @key="skill" aria-label="@skill">
+                                        @skill
+                                        <ComboboxChipRemove aria-label="@($"Remove {skill}")"><span aria-hidden="true">×</span></ComboboxChipRemove>
+                                    </ComboboxChip>
+                                }
+                                <ComboboxInput />
+                            </ComboboxChips>
+                        </ValuesContent>
+                    </ComboboxValue>
+                    <ComboboxPortal>
+                        <ComboboxPositioner class="a11y-positioner">
+                            <ComboboxPopup class="a11y-popup">
+                                <ComboboxList>
+                                    <ItemContent Context="item"><ComboboxItem @key="item.Value" Value="@item.Value">@item.Value</ComboboxItem></ItemContent>
+                                </ComboboxList>
+                            </ComboboxPopup>
+                        </ComboboxPositioner>
+                    </ComboboxPortal>
+                </ComboboxRoot>
+            </FieldRoot>
+        </div>
+        <div class="a11y-field">
+            <ComboboxRoot TValue="string" Items="s_fruit">
+                <ComboboxLabel>Country</ComboboxLabel>
+                <ComboboxTrigger @ref="country"><ComboboxValue TValue="string"><Placeholder>Pick a country</Placeholder></ComboboxValue></ComboboxTrigger>
+                <ComboboxPortal>
+                    <ComboboxPositioner class="a11y-positioner">
+                        <ComboboxPopup class="a11y-popup" aria-label="Pick a country">
+                            <ComboboxInput aria-label="Search countries" />
+                            <ComboboxEmpty>No countries found</ComboboxEmpty>
+                            <ComboboxList>
+                                <ItemContent Context="item"><ComboboxItem @key="item.Value" Value="@item.Value">@item.Value</ComboboxItem></ItemContent>
+                            </ComboboxList>
+                        </ComboboxPopup>
+                    </ComboboxPositioner>
+                </ComboboxPortal>
+            </ComboboxRoot>
+        </div>
+        <div class="a11y-field">
+            <ComboboxRoot TValue="string" Items="@reviewers" Filter="null">
+                <label>Reviewer <ComboboxInput @ref="reviewer" /></label>
+                <ComboboxPortal>
+                    <ComboboxPositioner class="a11y-positioner">
+                        <ComboboxPopup class="a11y-popup" aria-busy="@(loading ? "true" : null)">
+                            <ComboboxStatus>@(loading ? "Searching…" : $"{reviewers.Count} people found")</ComboboxStatus>
+                            <ComboboxList>
+                                <ItemContent Context="item"><ComboboxItem @key="item.Value" Value="@item.Value">@item.Value</ComboboxItem></ItemContent>
+                            </ComboboxList>
+                            <button type="button" data-testid="answer" @onclick="Answer" @onmousedown:preventDefault>Answer the search</button>
+                        </ComboboxPopup>
+                    </ComboboxPositioner>
+                </ComboboxPortal>
+            </ComboboxRoot>
+        </div>
+    </section>
+
+    <section aria-labelledby="autocompletes">
+        <h2 id="autocompletes">Autocomplete</h2>
+        <div class="a11y-field">
+            <label id="a11y-tags-label" for="a11y-tags-input">Tags</label>
+            <AutocompleteRoot TValue="string" Items="s_fruit">
+                <AutocompleteInput @ref="tags" id="a11y-tags-input" aria-labelledby="a11y-tags-label" />
+                <AutocompletePortal>
+                    <AutocompletePositioner class="a11y-positioner">
+                        <AutocompletePopup class="a11y-popup">
+                            <AutocompleteEmpty>No tags found</AutocompleteEmpty>
+                            <AutocompleteList TValue="string">
+                                <ItemContent Context="item"><AutocompleteItem TValue="string" @key="item.Value" Value="@item.Value">@item.Value</AutocompleteItem></ItemContent>
+                            </AutocompleteList>
+                        </AutocompletePopup>
+                    </AutocompletePositioner>
+                </AutocompletePortal>
+            </AutocompleteRoot>
+        </div>
+        <div class="a11y-field">
+            <AutocompleteRoot TValue="string" Items="s_fruit" Grid="true">
+                <AutocompleteTrigger @ref="symbols" aria-label="Choose a symbol"><span aria-hidden="true">☺</span></AutocompleteTrigger>
+                <AutocompletePortal>
+                    <AutocompletePositioner class="a11y-positioner">
+                        <AutocompletePopup class="a11y-popup" aria-label="Choose a symbol">
+                            <AutocompleteInput aria-label="Search symbols" />
+                            <AutocompleteList TValue="string" aria-label="Symbols">
+                                @foreach (string[] row in s_fruit.Chunk(2))
+                                {
+                                    <AutocompleteRow @key="row[0]">
+                                        @foreach (string item in row)
+                                        {
+                                            <AutocompleteItem TValue="string" @key="item" Value="@item">@item</AutocompleteItem>
+                                        }
+                                    </AutocompleteRow>
+                                }
+                            </AutocompleteList>
+                        </AutocompletePopup>
+                    </AutocompletePositioner>
+                </AutocompletePortal>
+            </AutocompleteRoot>
+        </div>
+    </section>
+</AccessibilityPage>
+
+@code {
+    private static readonly string[] s_fruit = ["Apple", "Banana", "Cherry", "Pear"];
+    private static readonly string[] s_two = ["Apple", "Pear"];
+    private static readonly string[] s_chosen = ["cs"];
+    private static readonly LabeledValue<string>[] s_languages = [new("cs", "C#"), new("fs", "F#"), new("vb", "Visual Basic")];
+    private static readonly LabeledValueGroup<string>[] s_produce =
+    [
+        new("Fruit", [new("apple", "Apple"), new("pear", "Pear")]),
+        new("Vegetables", [new("carrot", "Carrot"), new("leek", "Leek")]),
+    ];
+
+    private SelectTrigger<string>? produce;
+    private SelectTrigger<string>? languages;
+    private ComboboxInput? fruit;
+    private ComboboxTrigger? fruitTrigger;
+    private ComboboxTrigger? country;
+    private ComboboxInput? reviewer;
+    private AutocompleteInput? tags;
+    private AutocompleteTrigger? symbols;
+    private IReadOnlyList<string> reviewers = [];
+    private bool loading = true;
+
+    protected override IEnumerable<Task?> Attachments =>
+    [
+        produce?.TwinsAttached, languages?.TwinsAttached, fruit?.TwinAttached, fruitTrigger?.TwinAttached, country?.TwinAttached,
+        reviewer?.TwinAttached, tags?.TwinAttached, symbols?.TwinAttached,
+    ];
+
+    private void Answer()
+    {
+        reviewers = ["Ada", "Grace"];
+        loading = false;
+    }
+}

@@ -1,0 +1,48 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.AccessibilityFixtures
+@using Iodine.Headless.Blazor
+@inherits AccessibilityFixtureBase
+
+@*
+    The `accessibility-toasts` fixture: one provider whose buttons add a low-priority toast, a high-priority one and one with
+    an action, with no automatic dismissal, so the live regions and the viewport landmark are inspected at rest.
+*@
+<AccessibilityPage Name="accessibility-toasts" Title="Toasts" Attached="@Attached">
+    <ToastProvider TData="NoPayload" Manager="@manager" Timeout="0">
+        <div class="a11y-row">
+            <button type="button" @onclick="@(() => Add("Saved", "Your changes are stored", ToastPriority.Low))">Save</button>
+            <button type="button" @onclick="@(() => Add("Payment failed", "Check your card", ToastPriority.High))">Pay</button>
+            <button type="button" @onclick="AddWithAction">Archive</button>
+        </div>
+        <ToastPortal>
+            <ToastViewport class="a11y a11y-toasts" @ref="viewport">
+                <ToastsContent Context="toasts">
+                    @foreach (ToastObject<NoPayload> toast in toasts)
+                    {
+                        <ToastRoot @key="toast.Id" Toast="toast" data-a11y-toast="">
+                            <ToastContent>
+                                <ToastTitle />
+                                <ToastDescription />
+                                <ToastAction />
+                                <ToastClose aria-label="Dismiss"><span aria-hidden="true">×</span></ToastClose>
+                            </ToastContent>
+                        </ToastRoot>
+                    }
+                </ToastsContent>
+            </ToastViewport>
+        </ToastPortal>
+    </ToastProvider>
+</AccessibilityPage>
+
+@code {
+    private static readonly RenderFragment s_undo = @<text>Undo</text>;
+
+    private readonly ToastManager manager = new();
+    private ToastViewport<NoPayload>? viewport;
+
+    protected override IEnumerable<Task?> Attachments => [viewport?.TwinAttached];
+
+    private void Add(string title, string description, ToastPriority priority) =>
+        manager.Add(new ToastObject { Title = title, Description = description, Priority = priority });
+
+    private void AddWithAction() => manager.Add(new ToastObject { Title = "Conversation archived", ActionContent = s_undo });
+}

@@ -1,0 +1,155 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.AccessibilityFixtures
+@using Iodine.Headless.Blazor
+@inherits AccessibilityFixtureBase
+
+@*
+    The `accessibility-overlays` fixture: a modal Dialog holding a nested Dialog, a Select and a Popover, a non-modal
+    Dialog, an AlertDialog, a Drawer, a Popover, an icon-only Tooltip trigger and a PreviewCard. The page around them (its
+    heading and the other triggers) is what a modal popup must hide from assistive technology.
+*@
+<AccessibilityPage Name="accessibility-overlays" Title="Overlays" Attached="@Attached">
+    <div class="a11y-row" data-testid="page-content">
+        <DialogRoot TPayload="NoPayload" OnOpenChange="OnPopupChange">
+            <DialogTrigger TPayload="NoPayload" @ref="profile">Edit profile</DialogTrigger>
+            <DialogPortal>
+                <DialogBackdrop class="a11y-backdrop" />
+                <DialogPopup class="a11y-popup a11y-dialog">
+                    <DialogTitle>Profile</DialogTitle>
+                    <DialogDescription>Shown to your team</DialogDescription>
+                    <label>Name <input type="text" /></label>
+                    <SelectRoot TValue="string" Items="s_roles" DefaultValue="@("dev")">
+                        <SelectLabel>Role</SelectLabel>
+                        <SelectTrigger @ref="role"><SelectValue /></SelectTrigger>
+                        <SelectPortal>
+                            <SelectPositioner AlignItemWithTrigger="false" class="a11y-positioner">
+                                <SelectPopup class="a11y-popup">
+                                    <SelectList>
+                                        @foreach (LabeledValue<string> item in s_roles)
+                                        {
+                                            <SelectItem @key="item.Value" Value="@item.Value"><SelectItemText>@item.Label</SelectItemText></SelectItem>
+                                        }
+                                    </SelectList>
+                                </SelectPopup>
+                            </SelectPositioner>
+                        </SelectPortal>
+                    </SelectRoot>
+                    <PopoverRoot TPayload="NoPayload">
+                        <PopoverTrigger TPayload="NoPayload" @ref="help">Help</PopoverTrigger>
+                        <PopoverPortal>
+                            <PopoverPositioner class="a11y-positioner">
+                                <PopoverPopup class="a11y-popup">
+                                    <PopoverTitle>About roles</PopoverTitle>
+                                    <PopoverDescription>A role sets what you can do</PopoverDescription>
+                                    <PopoverClose>Got it</PopoverClose>
+                                </PopoverPopup>
+                            </PopoverPositioner>
+                        </PopoverPortal>
+                    </PopoverRoot>
+                    <DialogRoot TPayload="NoPayload">
+                        <DialogTrigger TPayload="NoPayload" @ref="photo">Change photo</DialogTrigger>
+                        <DialogPortal>
+                            <DialogPopup class="a11y-popup a11y-dialog">
+                                <DialogTitle>Photo</DialogTitle>
+                                <DialogClose>Done</DialogClose>
+                            </DialogPopup>
+                        </DialogPortal>
+                    </DialogRoot>
+                    <DialogClose aria-label="Close profile"><span aria-hidden="true">×</span></DialogClose>
+                </DialogPopup>
+            </DialogPortal>
+        </DialogRoot>
+
+        <DialogRoot TPayload="NoPayload" Modal="false">
+            <DialogTrigger TPayload="NoPayload" @ref="find">Find</DialogTrigger>
+            <DialogPortal>
+                <DialogPopup class="a11y-popup a11y-dialog">
+                    <DialogTitle>Find in page</DialogTitle>
+                    <label>Text <input type="text" /></label>
+                    <DialogClose>Close find</DialogClose>
+                </DialogPopup>
+            </DialogPortal>
+        </DialogRoot>
+
+        <AlertDialogRoot TPayload="NoPayload">
+            <AlertDialogTrigger TPayload="NoPayload" @ref="discard">Discard draft</AlertDialogTrigger>
+            <AlertDialogPortal>
+                <AlertDialogBackdrop class="a11y-backdrop" data-testid="alert-backdrop" />
+                <AlertDialogPopup class="a11y-popup a11y-dialog">
+                    <AlertDialogTitle>Discard draft?</AlertDialogTitle>
+                    <AlertDialogDescription>You cannot undo this</AlertDialogDescription>
+                    <AlertDialogClose>Cancel</AlertDialogClose>
+                    <AlertDialogClose>Discard</AlertDialogClose>
+                </AlertDialogPopup>
+            </AlertDialogPortal>
+        </AlertDialogRoot>
+
+        <DrawerRoot TPayload="NoPayload" SwipeDirection="SwipeDirection.Right">
+            <DrawerTrigger TPayload="NoPayload" @ref="cart">Open cart</DrawerTrigger>
+            <DrawerPortal>
+                <DrawerBackdrop class="a11y-backdrop" />
+                <DrawerViewport>
+                    <DrawerPopup class="a11y-popup a11y-drawer">
+                        <DrawerContent>
+                            <DrawerTitle>Cart</DrawerTitle>
+                            <DrawerDescription>Two items</DrawerDescription>
+                            <DrawerClose>Close cart</DrawerClose>
+                        </DrawerContent>
+                    </DrawerPopup>
+                </DrawerViewport>
+            </DrawerPortal>
+        </DrawerRoot>
+
+        <PopoverRoot TPayload="NoPayload">
+            <PopoverTrigger TPayload="NoPayload" @ref="inbox" aria-label="Inbox"><span aria-hidden="true">✉</span></PopoverTrigger>
+            <PopoverPortal>
+                <PopoverPositioner class="a11y-positioner">
+                    <PopoverPopup class="a11y-popup">
+                        <PopoverTitle>Inbox</PopoverTitle>
+                        <PopoverDescription>No new messages</PopoverDescription>
+                        <PopoverClose>Close inbox</PopoverClose>
+                    </PopoverPopup>
+                </PopoverPositioner>
+            </PopoverPortal>
+        </PopoverRoot>
+
+        <TooltipProvider Delay="0">
+            <TooltipRoot TPayload="NoPayload" @ref="boldRoot">
+                <TooltipTrigger TPayload="NoPayload" @ref="bold" aria-label="Bold"><span aria-hidden="true">B</span></TooltipTrigger>
+                <TooltipPortal>
+                    <TooltipPositioner class="a11y-positioner"><TooltipPopup class="a11y-popup">Bold</TooltipPopup></TooltipPositioner>
+                </TooltipPortal>
+            </TooltipRoot>
+        </TooltipProvider>
+
+        <PreviewCardRoot TPayload="NoPayload" @ref="typeRoot">
+            <p>Read about <PreviewCardTrigger TPayload="NoPayload" @ref="type" Delay="0" href="#typography">typography</PreviewCardTrigger>.</p>
+            <PreviewCardPortal>
+                <PreviewCardPositioner class="a11y-positioner"><PreviewCardPopup class="a11y-popup">The art of arranging type.</PreviewCardPopup></PreviewCardPositioner>
+            </PreviewCardPortal>
+        </PreviewCardRoot>
+    </div>
+</AccessibilityPage>
+
+@code {
+    private static readonly LabeledValue<string>[] s_roles = [new("dev", "Developer"), new("ops", "Operator")];
+
+    private DialogTrigger<NoPayload>? profile;
+    private SelectTrigger<string>? role;
+    private PopoverTrigger<NoPayload>? help;
+    private DialogTrigger<NoPayload>? photo;
+    private DialogTrigger<NoPayload>? find;
+    private AlertDialogTrigger<NoPayload>? discard;
+    private DrawerTrigger<NoPayload>? cart;
+    private PopoverTrigger<NoPayload>? inbox;
+    private TooltipRoot<NoPayload>? boldRoot;
+    private TooltipTrigger<NoPayload>? bold;
+    private PreviewCardRoot<NoPayload>? typeRoot;
+    private PreviewCardTrigger<NoPayload>? type;
+
+    protected override IEnumerable<Task?> Attachments =>
+    [
+        profile?.TwinAttached, role?.TwinsAttached, help?.TwinsAttached, photo?.TwinAttached, find?.TwinAttached,
+        discard?.TwinAttached, cart?.TwinAttached, inbox?.TwinsAttached, boldRoot?.SessionAttached, bold?.TwinAttached,
+        typeRoot?.SessionAttached, type?.TwinAttached,
+    ];
+}

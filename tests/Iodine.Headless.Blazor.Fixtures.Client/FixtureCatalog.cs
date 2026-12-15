@@ -1,3 +1,4 @@
+using Iodine.Headless.Blazor.Fixtures.Client.AccessibilityFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.AccordionFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.AlertDialogFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.Allocation;
@@ -430,5 +431,13 @@ public static class FixtureCatalog
         ["toast-anchored"] = new(typeof(ToastAnchoredFixture)),
         ["toast-dialog"] = new(typeof(ToastDialogFixture)),
         ["toast-portal"] = new(typeof(ToastPortalFixture)),
+        // Release readiness 1.0.0: pages composed as a consumer composes them (tests/browser/accessibility*.spec.ts).
+        ["accessibility-controls"] = new(typeof(AccessibilityControlsFixture)),
+        ["accessibility-fields"] = new(typeof(AccessibilityFieldsFixture)),
+        ["accessibility-disclosure"] = new(typeof(AccessibilityDisclosureFixture)),
+        ["accessibility-lists"] = new(typeof(AccessibilityListsFixture)),
+        ["accessibility-menus"] = new(typeof(AccessibilityMenusFixture)),
+        ["accessibility-overlays"] = new(typeof(AccessibilityOverlaysFixture)),
+        ["accessibility-toasts"] = new(typeof(AccessibilityToastsFixture)),
     };
 }
