@@ -327,6 +327,7 @@ describe('no L4', () => {
     expect(run(['docs/guides/base-ui-to-iodine.md'])).toMatchObject({ docs: true, code: false, site: true });
     expect(run(['Directory.Packages.props']).site).toBe(true);
     expect(run(['src/Iodine.Headless.Blazor/Tabs/TabsRoot.cs']).site).toBe(true);
+    expect(run(['README.md']).site).toBe(true);
     expect(run(['docs/components/tabs.md']).site).toBe(false);
     expect(run(['samples/README.md']).site).toBe(false);
     expect(run(['tests/browser/tabs.spec.ts']).site).toBe(false);

@@ -50,9 +50,10 @@ const inertPrefixes = [
   'site/',
 ];
 // What the documentation site is built from (ADR 18 decision 8): its own folder, the library (its API tables and the
-// demos), the translation guide it publishes, and the files that pin the toolchain and the packages.
+// demos), the translation guide it publishes, the files that pin the toolchain and the packages, and README.md, whose code
+// blocks the job compiles with the site's (ADR 18 Amendments 2026-12-16).
 const sitePrefixes = ['site/', 'src/Iodine.Headless.Blazor/', 'docs/guides/'];
-const siteFiles = ['Directory.Build.props', 'Directory.Packages.props', 'global.json', 'package.json', 'package-lock.json'];
+const siteFiles = ['README.md', 'Directory.Build.props', 'Directory.Packages.props', 'global.json', 'package.json', 'package-lock.json'];
 
 // Families whose parts are shells over another family's behaviours (ADR 08 Amendments 2026-10-27): any change under the
 // behaviours' folder also runs the dependents' specs (design point 1 of M4 track 9, settled by the orchestrator

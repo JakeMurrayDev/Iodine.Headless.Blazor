@@ -16,6 +16,9 @@ Blazor port of MUI Base UI v1.9.0, built documentation-first. This file routes; 
 | Milestones and what is next | `docs/decisions/12-implementation-order-and-milestones.md` |
 | Verification items and their schedule | `docs/decisions/14-verification-plan.md` (one GitHub issue each, label `verification`) |
 | Consumer documentation (shipped in the package): the NuGet README and the Base UI → Razor translation guide | `src/Iodine.Headless.Blazor/README.md`, `docs/guides/base-ui-to-iodine.md`; a public API change that alters a mapping updates the guide |
+| Compile the code blocks of the consumer documentation | `node site/snippets/check.mjs` from the root (CI: the `site` job) |
+| Release a version: the steps, each with its evidence | `.github/RELEASING.md`; the notes of a version are `RELEASE_NOTES/<version>.md` |
+| How a vulnerability is reported | `SECURITY.md` |
 | Try the ported families by hand | `samples/README.md` (`dotnet run --project samples/Iodine.Headless.Blazor.Demo`) |
 | Upstream Base UI releases | `docs/upstream/` (triage notes, policy in decision record 15) |
 

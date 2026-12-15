@@ -33,6 +33,8 @@ jobs:
           playwright: "true"
       - name: Publish the site host
         run: dotnet publish site/Iodine.Headless.Blazor.Site -c Release -o artifacts/site-host
+      - name: Compile the documentation's code blocks
+        run: node site/snippets/check.mjs Release
       - name: Export the site
         working-directory: artifacts/site-host
         run: dotnet Iodine.Headless.Blazor.Site.dll --export "$GITHUB_WORKSPACE/artifacts/site" --base-path /Iodine.Headless.Blazor/
