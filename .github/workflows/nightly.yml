@@ -78,6 +78,31 @@ jobs:
           stage: report
           job: ${{ github.job }} (${{ matrix.shard }})
 
+  # ADR 05's trim and AOT rule at run time (ADR 11 Amendments 2026-12-16): the standalone application of tests/consumers,
+  # compiled ahead of time from this commit's package. The gate runs it interpreted and trimmed; the compiler needs a
+  # workload the SDK does not bring, and minutes.
+  consumers-aot:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # MinVer
+      - uses: ./.github/actions/setup
+        with:
+          playwright: "true"
+      - name: Install the WebAssembly build tools
+        run: dotnet workload install wasm-tools
+      - name: Pack, compile the standalone application ahead of time, and run the quick consumer tests
+        run: node tests/consumers/run.mjs --quick --aot
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: consumers-aot-results
+          path: artifacts/consumers/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
   report:
     needs: [browser-server, browser-wasm]
     if: always()
