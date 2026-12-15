@@ -1532,6 +1532,38 @@ describe('FloatingFocusManager', () => {
       expect(document.activeElement).toBe(trigger);
     });
 
+    // The scenario suite, 2026-12-15: a confirmation dialog closed while the menu behind it still animated out.
+    it('port: a popup that ends while another one\'s focus waits on the body leaves the return to that one', async () => {
+      const trigger = element('button', 'trigger', { id: 'trigger' });
+      const menu = element('div', undefined, { 'data-open': '' });
+      menu.append(element('button', 'item'));
+      const opener = element('button', 'opener', { id: 'opener' });
+      const dialog = element('div', undefined, { 'data-open': '' });
+      const field = element('button', 'field');
+      dialog.append(field);
+      document.body.append(trigger, menu, opener);
+      trigger.focus();
+      const leavingMenu = attachManager(menu, { domReferenceId: 'trigger' });
+      await settle();
+      opener.focus();
+      document.body.append(dialog);
+      const leavingDialog = attachManager(dialog, { domReferenceId: 'opener' });
+      await settle();
+      expect(document.activeElement).toBe(field);
+
+      menu.removeAttribute('data-open');
+      dialog.removeAttribute('data-open');
+      await settle();
+      field.blur();
+      leavingMenu.handle.dispose();
+      await settle();
+      expect(document.activeElement).toBe(document.body);
+
+      leavingDialog.handle.dispose();
+      await settle();
+      expect(document.activeElement).toBe(opener);
+    });
+
     it('does not return focus while open when the reference changes', async () => {
       const first = element('button', 'first', { id: 'first' });
       const second = element('button', 'second', { id: 'second' });

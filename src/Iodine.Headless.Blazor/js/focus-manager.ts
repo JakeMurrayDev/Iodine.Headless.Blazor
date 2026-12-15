@@ -664,6 +664,15 @@ export function enqueueFocus(el: FocusableElement | null | undefined, options: E
 const LIST_LIMIT = 20;
 let previouslyFocusedElements: WeakRef<Element>[] = [];
 
+// A closing popup whose focus fell to the body, until its own manager returns it. React does both in one commit; on Server
+// C# stops the manager a round trip after the popup went, and another popup that ends meanwhile finds the body focused too.
+interface ReturnOwner {
+  /** Whether the popup is still closing, so its return is yet to come. */
+  leaving(): boolean;
+}
+
+let returnOwner: ReturnOwner | null = null;
+
 function clearDisconnectedPreviouslyFocusedElements(): void {
   previouslyFocusedElements = previouslyFocusedElements.filter((entry) => entry.deref()?.isConnected);
 }
@@ -698,6 +707,7 @@ export function resetFocusManagerState(): void {
   resetOutsideMarking();
   liveMarkings = [];
   previouslyFocusedElements = [];
+  returnOwner = null;
   cancelFrame(queuedFocusFrame);
   queuedFocusFrame = 0;
 }
@@ -1029,6 +1039,7 @@ export function attach(
 
   const openSelectorOf = (current: FocusManagerOptions) => current.openSelector || PART_OPEN_SELECTOR;
   let open = popup.matches(openSelectorOf(options));
+  const ownReturn: ReturnOwner = { leaving: () => !open && !disposed && options.returnFocus !== false };
 
   // The per-handle refs of FloatingFocusManager.tsx:308-313.
   let preventReturnFocus = false;
@@ -1372,6 +1383,9 @@ export function attach(
       // is focused can return focus to it. Modal only, so non-modal popups do not pollute the shared stack.
       if (modal && relatedTarget == null && target != null && contains(floating, target)) {
         addPreviouslyFocusedElement(target);
+      }
+      if (!open && relatedTarget == null && target != null && contains(floating, target)) {
+        returnOwner = ownReturn;
       }
 
       queueMicrotask(() => {
@@ -1886,7 +1900,12 @@ export function attach(
             contains(node.context?.elements?.floating, activeEl),
           ));
 
-      const returnFocusEnabled = options.returnFocus !== false;
+      // The focus another closing popup left on the body is that popup's to return.
+      const returnIsAnothers = activeEl === doc.body && returnOwner !== null && returnOwner !== ownReturn && returnOwner.leaving();
+      if (returnOwner === ownReturn) {
+        returnOwner = null;
+      }
+      const returnFocusEnabled = options.returnFocus !== false && !returnIsAnothers;
       const closeType = options.closeInteractionType ?? '';
       const returnElement = getReturnElement();
 
