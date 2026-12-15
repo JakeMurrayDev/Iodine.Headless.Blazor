@@ -3449,7 +3449,7 @@ describe('useDismiss', () => {
         inner.attachSession({ session: { dismiss: {}, parentToken: outer.token } });
         const channel = { synchronous: false };
 
-        requestListOpen(getSession(inner.token)!, channel, () => undefined);
+        requestListOpen(getSession(inner.token)!, element('button'), channel, () => undefined);
         if (!opens) {
           inner.updateSession({ session: { answered: 1 } });
         }
@@ -3469,7 +3469,7 @@ describe('useDismiss', () => {
       const inner = harness({ synchronous: true });
       inner.attachSession({ session: { dismiss: {}, parentToken: outer.token } });
 
-      requestListOpen(getSession(inner.token)!, { synchronous: true }, () => undefined);
+      requestListOpen(getSession(inner.token)!, element('button'), { synchronous: true }, () => undefined);
       keyDown(outerFloating);
 
       expect([outer.open, inner.requests]).toEqual([false, []]);

@@ -475,6 +475,17 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       heldEnters.push(held);
       return;
     }
+    if (event.key === 'Enter' && !options.open && !options.inline) {
+      // The review of the scenario suite, 2026-12-16: the open an arrow key or a press asked for awaits C#, and Base UI's Enter
+      // meets the open list. A popup that then shows no list leaves it without effect.
+      const submits = !event.defaultPrevented;
+      holdListKey(element, event, () => {
+        if (isListShown()) {
+          replayEnter(event, submits);
+        }
+      });
+      return;
+    }
     if (event.key === 'Enter' && options.open) {
       // The audit of 2026-12-01 (Combobox F3; ADR 01's row of a popup element the opening render creates): Base UI's list
       // mounts in the open's commit, so its Enter meets the highlight the keys before it made. While the popup list's handle

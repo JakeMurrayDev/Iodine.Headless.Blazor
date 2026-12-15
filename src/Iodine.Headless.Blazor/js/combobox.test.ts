@@ -24,7 +24,7 @@ import type { TwinHandle } from './twin';
 import { resetFrameScheduler } from './transitions';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
 import { createPopupHarness } from './test-support/interactions-harness';
-import { createListHarness, type ListHarness } from './test-support/list-harness';
+import { createListHarness, type ListHarness, type ListHarnessOptions } from './test-support/list-harness';
 
 const handles: TwinHandle[] = [];
 
@@ -1184,7 +1184,7 @@ describe('an Enter before the popup list attaches (port)', () => {
     resetFrameScheduler();
   });
 
-  function setupList(): { harness: ListHarness; form: HTMLFormElement; fake: FakeTwin; clicks: string[]; submits: () => number } {
+  function setupList(closed: { session: NonNullable<ListHarnessOptions['session']> } | null = null): { harness: ListHarness; input: TwinHandle; form: HTMLFormElement; fake: FakeTwin; clicks: string[]; submits: () => number } {
     const form = document.createElement('form');
     const submit = document.createElement('button');
     submit.type = 'submit';
@@ -1195,10 +1195,11 @@ describe('an Enter before the popup list attaches (port)', () => {
       event.preventDefault();
       submitted += 1;
     });
-    const harness = createListHarness({ reference: 'input', floatingRole: 'listbox', items: ['one', 'two'], list: { virtual: true, focusItemOnOpen: false }, container: form });
+    const harness = createListHarness({ reference: 'input', floatingRole: 'listbox', items: ['one', 'two'], list: { virtual: true, focusItemOnOpen: false }, container: form, ...closed });
     const fake = createFakeTwin();
     // The input names its list, as C# renders the List part's id; the open's render shows it before its handle attaches.
-    handles.push(createAttach(desktop)(harness.reference, options({ open: true, listId: `${harness.popup.token}-floating` }), fake.twin));
+    const input = createAttach(desktop)(harness.reference, options(closed ? { open: false } : { open: true, listId: `${harness.popup.token}-floating` }), fake.twin);
+    handles.push(input);
     cleanups.push(() => harness.dispose());
     const clicks: string[] = [];
     const recordClick = (event: MouseEvent): void => {
@@ -1206,7 +1207,7 @@ describe('an Enter before the popup list attaches (port)', () => {
     };
     document.addEventListener('click', recordClick);
     cleanups.push(() => document.removeEventListener('click', recordClick));
-    return { harness, form, fake, clicks, submits: () => submitted };
+    return { harness, input, form, fake, clicks, submits: () => submitted };
   }
 
   function keyDown(target: Element, key: string): KeyboardEvent {
@@ -1228,6 +1229,29 @@ describe('an Enter before the popup list attaches (port)', () => {
     harness.setOpen(true);
 
     expect([clicks, fake.reported('OnSelectionEvent').length, fake.reported('OnEnterClose').length, submits()]).toEqual([[harness.item(0).id], 2, 0, 0]);
+  });
+
+  // The review of the scenario suite, 2026-12-16: the keys after the ArrowDown that opens the list come inside the request's
+  // round trip, while C# and the session still say it is closed; the Enter was lost, or submitted the form.
+  it.each([true, false])('port: an ArrowDown and an Enter pressed while the open awaits C# wait for its list (shown: %s)', async (shown) => {
+    let hold = true;
+    const { harness, input, fake, clicks, submits } = setupList({ session: { onOpenChange: (open, details) => (hold && open ? details.cancel() : undefined) } });
+    // The request's commit has not arrived yet, so C# has not answered it either.
+    harness.popup.answering = false;
+    harness.reference.focus();
+    keyDown(harness.reference, 'ArrowDown');
+    const asked = harness.popup.changes.length;
+    const held = [keyDown(harness.reference, 'ArrowDown'), keyDown(harness.reference, 'Enter')];
+    expect([held.map((event) => event.defaultPrevented), harness.popup.changes.length, submits(), clicks]).toEqual([[true, true], asked, 0, []]);
+
+    hold = false;
+    input.update(options({ open: true, listId: shown ? `${harness.popup.token}-floating` : null }));
+    harness.setOpen(true, 'list-navigation');
+    if (shown) {
+      await vi.waitFor(() => expect(clicks).toEqual([harness.item(0).id]));
+    }
+    // A popup that shows no list is left open: it did not exist when the Enter was pressed.
+    expect([fake.reported('OnEnterClose').length, submits(), clicks.length]).toEqual([0, 0, shown ? 1 : 0]);
   });
 
   it('port: an Enter on the open input before the list attaches, with nothing highlighted once it attaches, closes and submits the form then', () => {

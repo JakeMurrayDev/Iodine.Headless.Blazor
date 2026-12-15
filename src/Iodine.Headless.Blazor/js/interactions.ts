@@ -783,8 +783,8 @@ interface SessionRecord extends InteractionSession {
    * the pending request, the popup counts as open for Escape dismissal (`isOpenForDismissal`).
    */
   pressOpen: PendingRequest | null;
-  /** Whether an open the list asked for on a key awaits C# (`requestListOpen`): the popup counts as open for Escape too. */
-  listOpen: boolean;
+  /** The trigger whose key made the list ask for an open that awaits C# (`requestListOpen`), or `null`: the popup counts as open for Escape too. */
+  listOpen: Element | null;
   /** The trigger request in flight, the session's effective open state (`effectiveOpen`), or `null`. */
   inFlight: InFlightRequest | null;
   /** The `ran` number last applied. */
@@ -916,7 +916,7 @@ function createSessionRecord(token: string): SessionRecord {
     requestedCloseSequence: 0,
     optimisticOpenEvent: null,
     pressOpen: null,
-    listOpen: false,
+    listOpen: null,
     inFlight: null,
     ran: 0,
     collapsedReopenRequest: 0,
@@ -1168,7 +1168,7 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
       record.pending = null;
       record.optimisticOpenEvent = null;
       record.pressOpen = null;
-      record.listOpen = false;
+      record.listOpen = null;
       syncOpenEvent(record, open, event);
       if (open && !record.open) {
         reconcileCollapsedReopen(record, relay.reason, event);
@@ -1214,9 +1214,13 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
     // A canceled close moves no revision: the name it was given does not wait for a later close.
     record.namedTrigger = null;
     // ADR 04 Amendments 2026-11-11: C# answers a press it declined (canceled or vetoed), which stops counting as open.
+    const declined = record.pressOpen !== null || record.listOpen !== null;
     record.pressOpen = null;
-    record.listOpen = false;
+    record.listOpen = null;
     rollBackOptimisticOpenEvent(record);
+    if (declined) {
+      record.events.emit(OPEN_DECLINED_EVENT);
+    }
     rearmDismiss(record);
   }
   // ADR 04 Amendments 2026-12-01: C# ran the trigger requests up to `ran`, after the relay of any commit they made.
@@ -2242,7 +2246,25 @@ function rearmDismiss(record: SessionRecord): void {
  * @returns `true` while open, while the press-requested open is the pending request, or while a list's open awaits C#.
  */
 function isOpenForDismissal(record: SessionRecord): boolean {
-  return record.open || record.listOpen || (record.pressOpen !== null && record.pending === record.pressOpen);
+  return record.open || record.listOpen !== null || (record.pressOpen !== null && record.pending === record.pressOpen);
+}
+
+/** The session event of an open a press or a list's key asked for that C# answered without opening. */
+export const OPEN_DECLINED_EVENT = 'opendeclined';
+
+// The review of the scenario suite, 2026-12-16: in Base UI the next key after the opening press or arrow key meets the open
+// popup. On Server it comes inside the request's round trip, while the session is closed.
+/**
+ * The trigger whose press or list key asked for the open that awaits C#.
+ * @param session The session.
+ * @returns The trigger, or `null` while the popup is open or no such open is pending.
+ */
+export function openingTriggerOf(session: InteractionSession): Element | null {
+  const record = session as SessionRecord;
+  if (record.open || !isOpenForDismissal(record)) {
+    return null;
+  }
+  return record.listOpen ?? record.inFlight?.trigger ?? null;
 }
 
 // The scenario suite, 2026-12-15: the same round trip after a key. Base UI's popup is open from its arrow key's commit, so an
@@ -2251,21 +2273,22 @@ function isOpenForDismissal(record: SessionRecord): boolean {
  * Sends a list's request to open its popup on a key, and counts the popup as open for Escape dismissal until C# answers:
  * with the commit, or through the answered counter when nothing opened.
  * @param session The session.
+ * @param trigger The trigger the key was pressed on.
  * @param channel The handle's channel; WebAssembly's answers inside `send`.
  * @param send Sends the request.
  */
-export function requestListOpen(session: InteractionSession, channel: Pick<HandleChannel, 'synchronous'>, send: () => void): void {
+export function requestListOpen(session: InteractionSession, trigger: Element, channel: Pick<HandleChannel, 'synchronous'>, send: () => void): void {
   const record = session as SessionRecord;
-  setListOpen(record, !record.open);
+  setListOpen(record, record.open ? null : trigger);
   send();
   if (channel.synchronous) {
-    setListOpen(record, false);
+    setListOpen(record, null);
   }
 }
 
-function setListOpen(record: SessionRecord, value: boolean): void {
-  if (record.listOpen !== value) {
-    record.listOpen = value;
+function setListOpen(record: SessionRecord, trigger: Element | null): void {
+  if (record.listOpen !== trigger) {
+    record.listOpen = trigger;
     (record.slots.get('dismiss') as DismissState | undefined)?.resync?.();
   }
 }
