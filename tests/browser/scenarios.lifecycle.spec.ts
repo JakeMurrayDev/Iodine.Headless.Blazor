@@ -284,7 +284,8 @@ for (const delay of scenarioDelays) {
         // Before Server answers the press nothing is open yet, so the page has to show the open before the close counts.
         const opens = await trigger.evaluateHandle((element) => {
           const seen = { count: 0 };
-          new MutationObserver(() => { seen.count += element.getAttribute('aria-expanded') === 'true' ? 1 : 0; }).observe(element, { attributeFilter: ['aria-expanded'] });
+          // A busy server sends the open's batch and the close's as one message, so the open is read from the value it left.
+          new MutationObserver((records) => { seen.count += records.filter((record) => record.oldValue === 'true').length; }).observe(element, { attributeFilter: ['aria-expanded'], attributeOldValue: true });
           return seen;
         });
         await trigger.click();
