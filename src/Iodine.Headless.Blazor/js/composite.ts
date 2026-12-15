@@ -24,6 +24,7 @@ import { dispatchClickWithModifiers, findHiddenInput, isButtonElement, isElement
 import { decide } from './decide';
 import { activeElement, closest, compositeKeyBoundaryOf, contains, getTarget, isElement, isElementVisible, isHiddenByStyles, isHTMLElement, isKeyClaimed, ownerDocument, platform } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
+import { readEarlyPress } from './early-press';
 import { enqueueFocus } from './focus-manager';
 import {
   acquireSession,
@@ -4584,6 +4585,12 @@ function attachList(
   } else {
     session.dataRef.current.orientation = orientationOf(handle.list());
     writeHighlight(state, handle);
+    // A press made before this handle listened, which the trigger replays (early-press.ts): its event says whether the
+    // open focuses the first item, as the listeners above read it from a press they hear.
+    const earlyPress = readEarlyPress(element);
+    if (earlyPress !== null && enabledOf(handle.list())) {
+      checkVirtualMouse(state, handle, earlyPress);
+    }
   }
 
   const twinHandle: CompositeListTwinHandle = {

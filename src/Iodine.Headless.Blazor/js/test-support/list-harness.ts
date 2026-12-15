@@ -77,6 +77,8 @@ export interface ListHarnessOptions {
   session?: HarnessOptions;
   /** Where the elements go; the document's body by default. */
   container?: HTMLElement;
+  /** Runs while the reference is on the page and no handle has attached yet, as on Server before the first answer. */
+  beforeAttach?: (reference: HTMLElement) => void;
 }
 
 export interface ListHarness {
@@ -151,6 +153,7 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
     reference.setAttribute('role', 'combobox');
   }
   container.appendChild(reference);
+  options.beforeAttach?.(reference);
 
   const commonOptions = (): CompositeOptions =>
     ({

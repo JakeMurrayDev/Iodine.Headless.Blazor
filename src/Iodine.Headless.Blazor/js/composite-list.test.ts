@@ -22,6 +22,7 @@ import {
   type CompositeOptions,
 } from './composite';
 import { stopCompositeKeyAt } from './dom';
+import { recordEarlyPresses } from './early-press';
 import { enqueueFocus, resetFocusManagerState } from './focus-manager';
 import { attach as attachInteractions, COLLAPSED_REOPEN_KEY, type CollapsedReopen, getSession, resetInteractionsForTest } from './interactions';
 import { resetFrameScheduler } from './transitions';
@@ -3090,6 +3091,24 @@ describe('list navigation rows without a Base UI title (port)', () => {
     await nextTask();
     expect([0, 1, 2].some((index) => highlighted(pointer.item(index)))).toBe(false);
     expect(pointer.highlights).toEqual([]);
+  });
+
+  // The scenario suite, 2026-12-15: the trigger's `interactions` handle replays a press made before it listened (early-press.ts).
+  it.each([
+    ['the keyboard', 0, 0],
+    ['a pointer', 1, null],
+  ])('port: a press %s made before the trigger attached opens with the highlight that press gives', async (_, detail, index) => {
+    recordEarlyPresses();
+    const harness = app({
+      beforeAttach(reference) {
+        reference.setAttribute('data-base-ui-click-trigger', '');
+        reference.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, detail }));
+      },
+    });
+    await opened(harness);
+    await nextTask();
+
+    expect([0, 1, 2].filter((item) => highlighted(harness.item(item)))).toEqual(index === null ? [] : [index]);
   });
 
   // The focus manager's `data-tabindex` stash (CMP-DOM-01's M4 note, FLT-DOM-18): while an item carries it, the

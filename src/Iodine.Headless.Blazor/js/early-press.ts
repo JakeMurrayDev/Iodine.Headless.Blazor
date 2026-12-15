@@ -16,6 +16,8 @@ interface EarlyPress {
   readonly element: Element;
   readonly event: MouseEvent;
   readonly at: number;
+  /** Whether the trigger's `interactions` handle has it: it is replayed, or was handled as it happened. */
+  taken?: boolean;
 }
 
 type PressHost = Record<symbol, EarlyPress | undefined>;
@@ -51,9 +53,24 @@ export function recordEarlyPresses(doc: Document = document): void {
  */
 export function takeEarlyPress(element: Element): MouseEvent | null {
   const press = host()[pressKey];
-  if (press?.element !== element) {
+  if (press?.element !== element || press.taken) {
     return null;
   }
-  host()[pressKey] = undefined;
-  return performance.now() - press.at > EARLY_PRESS_LIMIT_MS ? null : press.event;
+  press.taken = true;
+  return isCurrent(press) ? press.event : null;
+}
+
+/**
+ * Reads the user's last press on a trigger, taken or not: a list that opens from it learns from its event, once its own
+ * handle attaches, whether the keyboard made it.
+ * @param element The trigger.
+ * @returns The press's click event; `null` when there is none.
+ */
+export function readEarlyPress(element: Element): MouseEvent | null {
+  const press = host()[pressKey];
+  return press?.element === element && isCurrent(press) ? press.event : null;
+}
+
+function isCurrent(press: EarlyPress): boolean {
+  return performance.now() - press.at <= EARLY_PRESS_LIMIT_MS;
 }
