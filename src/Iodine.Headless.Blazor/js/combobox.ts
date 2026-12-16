@@ -755,7 +755,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // C#'s acknowledgement reached the reports the kept arrows followed: their highlight stands if they moved over the items
   // the list shows now and it is still there; otherwise (the query changed the items, or C#'s clear of the typed change
   // removed the highlight) it is cleared, or put on the first item where the typed change does that by itself
-  // (`autoHighlight`), and the arrows run again, in order. A close drops them.
+  // (`autoHighlight`), and the arrows run again, in order. A close drops them. An Enter held for that text needs its first item
+  // too: C#'s highlight comes a render later (2026-12-17).
   const reconcileKeys = (): void => {
     const ack = options.inputAck ?? 0;
     const shown = isListShown();
@@ -769,9 +770,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     if (navigationKeys.length === 0) {
       navigatedItems = null;
     }
-    if (shown && keys.length > 0) {
+    const first = options.autoHighlight === 'always' || (options.autoHighlight != null && element.value.trim() !== '');
+    const chooses = first && heldEnters.some((held) => held.seq === ack);
+    if (shown && (keys.length > 0 || chooses)) {
       const activeId = element.getAttribute('aria-activedescendant');
-      const first = options.autoHighlight === 'always' || (options.autoHighlight != null && element.value.trim() !== '');
       if (first || !activeId || doc.getElementById(activeId) === null || itemsBefore !== listItems()) {
         highlightListEdge(element, first ? 'first' : null, undefined);
         for (const { key } of keys) {

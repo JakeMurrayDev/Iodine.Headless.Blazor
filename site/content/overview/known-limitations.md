@@ -64,6 +64,7 @@ Keys pressed while a list is still opening wait for it, for up to five seconds. 
 | Click elsewhere, or go back to the button of a `Select`, right after the <kbd>Enter</kbd> that chooses an item. | The click only closes the list, and the choice can be lost. Letters typed next go to the `Select`, where they can choose another item. |
 | Choose two items of a `Combobox` with chips and press <kbd>Tab</kbd>, all without a pause. | Only the first item is added. |
 | Open, close and open a submenu without a pause. | The next keys act on the parent menu, and can choose one of its items. |
+| Press <kbd>Enter</kbd> right after a letter typed in the filter of a `Menu`. | It runs the item that is highlighted on the page, which can still be the one from before that letter. With nothing highlighted, nothing runs. |
 | Type a letter right after the <kbd>Enter</kbd> that closes a `Combobox` without a choice. | The letter joins the old text, so the next choice can find no item. |
 | Type a letter right after the <kbd>Enter</kbd> that chooses an item of an `Autocomplete`, then press <kbd>Tab</kbd> or click elsewhere. | The letter joins the text you typed, and the chosen text is lost. |
 | Move the focus from your own code while a list opens. | The list still opens and takes the focus. |

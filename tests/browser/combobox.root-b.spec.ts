@@ -1,5 +1,5 @@
 import { type Locator } from '@playwright/test';
-import { delayCircuitMessages, expect, holdCircuit, isScrollLocked, test, writeClipboard, type Page, type RenderMode } from './helpers';
+import { delayCircuit, delayCircuitMessages, expect, holdCircuit, isScrollLocked, test, writeClipboard, type Page, type RenderMode } from './helpers';
 import { center, gotoCombobox, moveTo, recorded, touchTest, type FixtureOptions } from './combobox.helpers';
 import { settle } from './suites/popupFixture';
 
@@ -835,6 +835,43 @@ test.describe('<Combobox.Root />', () => {
       await expect(page.getByRole('option')).toHaveCount(1);
       await expect(field).toHaveAttribute('aria-activedescendant', (await cherry.getAttribute('id'))!);
     });
+
+    // The release-readiness work, 2026-12-17: on Server the Enter ran before C# had highlighted the first item of the query, so it
+    // chose nothing and the close emptied the input; after a Backspace it ran before the page knew the items that came back, so it
+    // chose the first item of the query before.
+    for (const { keys, chosen, opened, delay } of [
+      { keys: ['l', 'i', 's'], chosen: 'Lisbon', opened: true, delay: 50 },
+      { keys: ['l', 'i', 'Backspace'], chosen: 'Oslo', opened: true, delay: 50 },
+      { keys: ['l', 'i', 's', 'Backspace'], chosen: 'Lima', opened: false, delay: 25 },
+    ]) {
+      const title = `port: Enter right after ${keys.join(', ')} ${opened ? 'in an open popup ' : ''}chooses the first match, ${delay} ms each way`;
+      test(title, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        if (mode === 'server') {
+          await delayCircuit(page, delay);
+        }
+        await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, animations: '1' });
+        const field = page.getByRole('combobox');
+        if (opened) {
+          await field.click();
+          await expect(page.getByRole('option')).toHaveCount(7);
+          // Past the attach of the list's handles, which holds the keys itself. The pauses are the network's time, not the page's.
+          await page.waitForTimeout(150);
+        } else {
+          await field.focus();
+        }
+
+        for (const [index, key] of keys.entries()) {
+          await page.keyboard.press(key);
+          if (index < keys.length - 1) {
+            await page.waitForTimeout(60);
+          }
+        }
+        await page.keyboard.press('Enter');
+
+        await expect(page.getByRole('listbox')).toHaveCount(0);
+        await expect(field).toHaveValue(chosen);
+      });
+    }
 
     test('highlights the first matching item after IME composition', async ({ page, mode }) => {
       await gotoRoot(page, mode, { items: 'apple|banana|cherry', autoHighlight: true, openOnInputClick: false });

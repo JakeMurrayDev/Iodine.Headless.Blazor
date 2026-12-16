@@ -2111,6 +2111,36 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect(clicks).toEqual(['pineapple']);
     });
 
+    // The release-readiness work, 2026-12-17: C# highlights the first item a render after its answer, so the Enter that waited for
+    // the answer found no highlight, closed the list and left the field empty, or it took the item highlighted for the query before.
+    for (const [does, autoHighlight, text, before, chosen] of [
+      ['takes the first item of its query under autoHighlight "input-change"', 'input-change', 'pi', null, ['pineapple']],
+      ['takes the first item, and not the one highlighted before, under autoHighlight "input-change"', 'input-change', 'pi', 1, ['pineapple']],
+      ['takes the first item under autoHighlight "always" when it cleared the query', 'always', '', null, ['pineapple']],
+      ['closes the list under autoHighlight "input-change" when it cleared the query', 'input-change', '', null, []],
+      ['closes the list without autoHighlight', null, 'pi', null, []],
+    ] as const) {
+      it(`port: an Enter typed right after a query of the open list ${does}`, { tags: chosen.length === 0 ? ['coverage'] : [] }, () => {
+        const { harness, input, clicks, fake, show } = typed({ autoHighlight });
+        typeInto(input, 'p');
+        harness.setItems(['apple', 'pineapple']);
+        harness.showList();
+        show(1);
+        harness.setOpen(true);
+        if (before !== null) {
+          harness.update({ highlight: { index: before, revision: 1 } });
+          expect(input.getAttribute('aria-activedescendant')).toBe(harness.item(before).id);
+        }
+
+        typeInto(input, text);
+        keyDown(input, 'Enter');
+        expect([clicks, fake.reported('OnEnterClose').length]).toEqual([[], 0]);
+        harness.setItems(['pineapple', 'apple']);
+        show(2);
+        expect([clicks, fake.reported('OnEnterClose').length]).toEqual([chosen, chosen.length === 0 ? 1 : 0]);
+      });
+    }
+
     for (const [does, enters, chosen] of [
       ['runs the arrow and the Enter that chose an item before it', true, ['pineapple']],
       ['drops an arrow with no Enter after it', false, []],

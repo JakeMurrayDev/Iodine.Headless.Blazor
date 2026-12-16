@@ -44,6 +44,9 @@ internal sealed class ComboboxListBehavior<TValue> : IAsyncDisposable
     // The membership revision of the list's last render (the store's ItemsRenderPending).
     private int renderedMembership = -1;
 
+    // Whether a render of the list has reached the page.
+    private bool rendered;
+
     private ReceivedDataReader? data;
 
     private bool readsData;
@@ -264,13 +267,22 @@ internal sealed class ComboboxListBehavior<TValue> : IAsyncDisposable
             return;
         }
 
-        // The render that carried these items is on the page (the store's ItemsRenderPending).
-        Store.NoteListRendered(this, renderedMembership);
-
-        // A portaled part's sync.Handle attaches once the portal has moved its node (M4 track 1's design point 3): in place the
-        // node is `display: none`, where every item is invisible.
+        // The render that carried these items is on the page (the store's ItemsRenderPending). The input's acknowledgement, which
+        // runs the keys typed behind the text, waited for it, so the list sends its items first: those keys met the items of the
+        // text before, and Enter took the first of them (the review of the release-readiness work, 2026-12-17). The first render's
+        // items go with the attach, and the module holds the keys until then.
+        int membership = renderedMembership;
+        bool firstRender = !rendered;
+        rendered = true;
         if (!composite.TwinAttached.IsCompleted)
         {
+            if (firstRender)
+            {
+                Store.NoteListRendered(this, membership);
+            }
+
+            // A portaled part's sync.Handle attaches once the portal has moved its node (M4 track 1's design point 3): in place
+            // the node is `display: none`, where every item is invisible.
             await PopupPortalContext.WhenMoved(portal);
 
             // Issue 149's class (design point 10-353a (a), chosen by the user 2026-11-25): on Server a close inside the move's
@@ -282,9 +294,40 @@ internal sealed class ComboboxListBehavior<TValue> : IAsyncDisposable
         }
 
         Task compositeSync = composite.AfterRenderAsync(true, element, id);
+        if (composite.TwinAttached.IsCompleted)
+        {
+            Store.NoteListRendered(this, membership);
+        }
+        else if (!firstRender)
+        {
+            _ = NoteOnceAttachedAsync(membership);
+        }
+
         lastElement = element;
         Task twinSync = SyncTwinAsync(element);
         await Task.WhenAll(compositeSync, twinSync);
+    }
+
+    // A render whose items came while the attach was under way: they go to the list right behind it. An attach that fails reports
+    // itself, and the input waits no longer than its bound.
+    private async Task NoteOnceAttachedAsync(int membership)
+    {
+        await composite.TwinAttached;
+        if (disposed)
+        {
+            return;
+        }
+
+        Task flush = composite.FlushAsync();
+        Store.NoteListRendered(this, membership);
+        try
+        {
+            await flush;
+        }
+        catch (Exception exception) when (!flush.IsCanceled)
+        {
+            await services.DispatchException(exception);
+        }
     }
 
     private async Task SyncTwinAsync(ElementReference? element)
