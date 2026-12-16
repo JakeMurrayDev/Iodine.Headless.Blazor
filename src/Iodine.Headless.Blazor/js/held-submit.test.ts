@@ -416,7 +416,7 @@ describe('held-submit: the fields of one form', () => {
       expect(reported).not.toHaveBeenCalled();
     });
 
-    it('port: is refused with the browser\'s message for a person who waits', { tags: ['coverage'] }, async () => {
+    it('port: is refused with the browser\'s message for a person who waits', async () => {
       const posts = recordPosts();
       const { field, reported } = refusable();
       press();
@@ -439,7 +439,7 @@ describe('held-submit: the fields of one form', () => {
       expect(reported).toHaveBeenCalledExactlyOnceWith(button);
     });
 
-    it('port: goes all the same when it is valid and the person typed on', { tags: ['coverage'] }, async () => {
+    it('port: goes all the same when it is valid and the person typed on', async () => {
       const field = add('number', 'a', { required: true });
       const posts = recordPosts();
       field.type('7');
@@ -453,24 +453,27 @@ describe('held-submit: the fields of one form', () => {
   });
 
   // The review's third P3 group: by the time the submit goes, the button can be another than it was at the press.
-  it.each([
-    ['is disabled', (button: HTMLButtonElement) => (button.disabled = true), 'form a=7 action=save'],
-    ['submits no more', (button: HTMLButtonElement) => (button.type = 'button'), 'form a=7'],
-    ['left the form', (button: HTMLButtonElement) => button.remove(), 'form a=7'],
-  ])('port: a held submit whose button %s goes', async (_, change, expected) => {
-    const field = add('number', 'a');
-    const posts = recordPosts();
-    const button = document.getElementById('go') as HTMLButtonElement;
-    field.type('7');
-    press();
-    change(button);
-    const disabled = button.disabled;
-    field.answer();
-    await settled();
+  for (const { how, change, expected, held } of [
+    { how: 'is disabled', change: (button: HTMLButtonElement) => (button.disabled = true), expected: 'form a=7 action=save', held: false },
+    { how: 'submits no more', change: (button: HTMLButtonElement) => (button.type = 'button'), expected: 'form a=7', held: true },
+    { how: 'left the form', change: (button: HTMLButtonElement) => button.remove(), expected: 'form a=7', held: true },
+  ]) {
+    // `held` names what already held before the fix.
+    it(`port: a held submit whose button ${how} goes`, { tags: held ? ['coverage'] : [] }, async () => {
+      const field = add('number', 'a');
+      const posts = recordPosts();
+      const button = document.getElementById('go') as HTMLButtonElement;
+      field.type('7');
+      press();
+      change(button);
+      const disabled = button.disabled;
+      field.answer();
+      await settled();
 
-    expect(posts).toEqual([expected]);
-    expect(button.disabled).toBe(disabled);
-  });
+      expect(posts).toEqual([expected]);
+      expect(button.disabled).toBe(disabled);
+    });
+  }
 
   it('port: a submit the page prevented is not held, and goes nowhere', { tags: ['coverage'] }, async () => {
     // A listener added before the field's own on the same target has its say first.
