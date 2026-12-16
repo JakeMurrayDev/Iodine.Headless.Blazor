@@ -206,6 +206,29 @@ for (const delay of scenarioDelays) {
       await expectNoProblems(page, scenario);
     });
 
+    // The app focuses the new page's heading (FocusOnNavigate), on Server a round trip after the page shows and after this press.
+    test('a trigger pressed as soon as a navigation shows it opens its popup', async ({ page, mode }) => {
+      const scenario = await openScenario(page, mode, 'scenario-app', { path: `/scenario-app/${mode}/projects`, query: '?animations=1', delay });
+      // The page presses, so that no time of the test's own passes between the render and the press.
+      await page.evaluate(() => {
+        new MutationObserver((_, observer) => {
+          const trigger = document.querySelector<HTMLElement>('[role="combobox"][aria-haspopup="listbox"]');
+          if (trigger) {
+            observer.disconnect();
+            setTimeout(() => {
+              trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+              trigger.click();
+            }, 20);
+          }
+        }).observe(document.body, { childList: true, subtree: true });
+      });
+      await page.getByRole('link', { name: 'Settings' }).click();
+      await expect(page.getByRole('option', { name: 'Lisbon' })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      await expectNoProblems(page, scenario);
+    });
+
     test('a menu that navigates, and a toast that outlives its page', async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-app', { path: `/scenario-app/${mode}/projects`, query: '?animations=1', delay });
       const project = page.getByRole('dialog', { name: 'New project' });

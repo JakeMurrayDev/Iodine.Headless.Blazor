@@ -3,8 +3,8 @@
 // the first import of a module takes one more; a page with hundreds of triggers attaches them one after the other. A press
 // in that time reached no listener and was lost. The JS initializer keeps the last press on a trigger that marks itself
 // (`data-base-ui-click-trigger`), and the trigger's `interactions` handle takes it as it attaches. Any later input of the
-// user's gives it up, as they have moved on; so does a focus that moves elsewhere before the trigger takes it, which the
-// popup would take back; so does the trigger's own handling of the press, once it listens, and so does time. Kept on `globalThis` (`Symbol.for`), as the initializer is a bundle of its own.
+// user's gives it up, as they have moved on; so does a focus that moves to another control before the trigger takes it,
+// which the popup would take back; so does the trigger's own handling of the press, once it listens, and so does time. Kept on `globalThis` (`Symbol.for`), as the initializer is a bundle of its own.
 
 /** The bound on a press's wait, as on the keys a list holds (composite.ts, HELD_KEYS_LIMIT_MS). */
 const EARLY_PRESS_LIMIT_MS = 5_000;
@@ -41,8 +41,11 @@ export function recordEarlyPresses(doc: Document = document): void {
     'focusin',
     (event) => {
       const press = host()[pressKey];
-      // A taken press is still read by the list it opens (readEarlyPress), whose popup may have the focus by then.
-      if (press && !press.taken && !press.element.contains(event.target as Node | null)) {
+      const target = event.target as HTMLElement;
+      // A taken press is still read by the list it opens (readEarlyPress), whose popup may have the focus by then. An element
+      // outside the tab order is no control: Blazor's FocusOnNavigate focuses the new page's heading this way, on Server a
+      // round trip after the page shows, so a press made right after a navigation comes before it.
+      if (press && !press.taken && target.tabIndex >= 0 && !press.element.contains(target)) {
         forget();
       }
     },

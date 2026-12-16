@@ -1200,6 +1200,17 @@ describe.each([false, true])('useClick (synchronous: %s)', (synchronous) => {
       expect(pressed.popup.changes).toHaveLength(1);
     });
 
+    // Blazor's FocusOnNavigate focuses the new page's heading a round trip after the render on Server, after the user's press.
+    it("port: is kept when the focus moves to an element outside the tab order, as a navigation moves it to the page's heading", () => {
+      const { popup, reference, attachTrigger } = Early();
+      const heading = element('h1');
+      heading.tabIndex = -1;
+      click(reference);
+      heading.focus();
+      attachTrigger();
+      expect([document.activeElement, popup.changes.length]).toEqual([heading, 1]);
+    });
+
     it('port: is kept for five seconds at most, taken or not', () => {
       const kept = () => (globalThis as unknown as Record<symbol, unknown>)[Symbol.for('iodine.earlyPress')];
       const { reference, attachTrigger } = Early();
