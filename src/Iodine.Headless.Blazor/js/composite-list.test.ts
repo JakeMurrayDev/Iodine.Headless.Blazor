@@ -168,6 +168,20 @@ describe('useListNavigation', () => {
     expect(highlighted(cleared.item(0))).toBe(false);
   });
 
+  // The scenario suite's review, 2026-12-16: a Select's open can reach the module before its selected index and the batch that
+  // shows the list. Base UI's effect reads the index the open was committed with.
+  it('port: a selected index that arrives while a kept-mounted list waits to show keeps the highlight when it shows', async () => {
+    const harness = app({ keepMounted: true });
+    let visible = false;
+    menu(harness).checkVisibility = () => visible;
+    keyDown(harness.reference, 'ArrowDown');
+    harness.update({ selectedIndex: 2 });
+    visible = true;
+    menu(harness).setAttribute('data-open', '');
+    await settle();
+    expect([harness.activeIndex, document.activeElement]).toEqual([2, harness.item(2)]);
+  });
+
   // CMP-ALG-24's dated note: the wait ends with the batch that shows the list, read from the attributes of the list and its
   // ancestors (a closed Positioner's `hidden`), however many frames later, and not after a count of frames.
   it('port: a kept-mounted list hidden by an ancestor focuses its first item when it shows, however many frames later, and a close ends that wait', async () => {

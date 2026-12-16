@@ -3184,8 +3184,9 @@ function syncActiveIndex(state: ListState, handle: ListHandle, activeIndex: numb
           runs += 1;
           return;
         }
-        // The search below skips invisible items, so a hidden list waits for the batch that shows it (waitForShow).
-        if (!isOpen(state, handle.session)) {
+        // The search below skips invisible items, so a hidden list waits for the batch that shows it (waitForShow). A selected
+        // index that arrived during a wait has the highlight, as it has when it is there from the start.
+        if (!isOpen(state, handle.session) || selectedIndexOf(handle.list()) != null) {
           done();
           return;
         }
