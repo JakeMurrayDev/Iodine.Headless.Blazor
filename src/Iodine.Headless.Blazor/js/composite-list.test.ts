@@ -2247,6 +2247,29 @@ describe.each([false, true])('list keyboard relay (port, synchronous: %s)', (syn
     expect(document.activeElement).toBe(bar.items[0]);
   });
 
+  // The review of the fixes, 2026-12-16: the keys after it ran on the menu the focus had left.
+  it('port: the keys held after an arrow the menu relays to its bar go to the next menu\'s trigger', async () => {
+    const bar = menubar();
+    const list = { focusItemOnOpen: true, nested: true, parentOrientation: 'horizontal' as const };
+    const edit = createListHarness({ synchronous, reference: bar.items[1]!, items: ['Undo', 'Redo'], list, floatingList: { relayElement: 0 }, references: [bar.root] });
+    const view = createListHarness({ synchronous, reference: bar.items[2]!, items: ['Zoom'], list, session: { onOpenChange: (_, details) => details.cancel() } });
+    cleanups.push(() => edit.dispose(), () => view.dispose());
+    bar.items[1]!.focus();
+    edit.popup.setOpen(true, 'none');
+    const heard: string[] = [];
+    const listener = (event: KeyboardEvent) => heard.push(`${event.key} ${(event.target as HTMLElement).textContent}`);
+    edit.showList().addEventListener('keydown', listener);
+    for (const key of ['ArrowRight', 'ArrowDown', 'Enter']) {
+      keyDown(bar.items[1]!, key);
+    }
+    bar.items[2]!.addEventListener('keydown', listener, true);
+
+    edit.setOpen(true);
+    await vi.waitFor(() => {
+      expect(heard).toEqual(['ArrowRight Undo', 'ArrowDown View', 'Enter View']);
+    });
+  });
+
   // MNU-KEY-20 with MNU-KEY-21 (the Dialog audit's F1 follow-up, 2026-12-01): MenuRoot.tsx:692-699 relays a keydown only
   // when `!event.isPropagationStopped()`, and inside a toolbar the popup's own stop (MenuPopup.tsx:169-173) runs first. The
   // port's popup marks the key instead (`dom`'s stopCompositeKeyAt), here from a capture listener on the document, before

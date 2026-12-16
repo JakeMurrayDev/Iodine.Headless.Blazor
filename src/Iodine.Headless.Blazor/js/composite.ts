@@ -2578,6 +2578,8 @@ interface ListFloating {
   keyDown(event: KeyboardEvent): void;
   /** Whether the list mounts while closed and its family has not applied the handle's first order report yet. */
   awaitsOrder(): boolean;
+  /** Whether the list hands the key to the composite around it, a bar's arrow along the bar. */
+  relays(event: KeyboardEvent): boolean;
 }
 
 /** A reference or trigger handle's half of a list. */
@@ -3973,8 +3975,8 @@ function heldKindOf(state: ListState, handle: ListHandle, event: KeyboardEvent, 
     return null;
   }
   if (open) {
-    // A list that takes the focus hears every arrow on its highlighted item, which may open a submenu; an
-    // input keeps the arrows that move its caret.
+    // A list that takes the focus hears every arrow on its highlighted item, which may open a submenu or leave for the next
+    // menu of a bar; an input keeps the arrows that move its caret.
     const kept = isKeptNavigationKey(event, list, handle.element) || (list.virtual !== true && event.key.startsWith('Arrow'));
     return kept ? { typeahead: false, prevent: true } : null;
   }
@@ -4400,11 +4402,20 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
     if ((!expired && state.floating === null) || state.heldOpen !== isOpen(state, session)) {
       return;
     }
+    if (state.floating?.relays(key.event)) {
+      // The bar moves its focus a microtask later, to the trigger of the next menu, which opens as it takes it.
+      queueMicrotask(() => {
+        if (!runKeysWhereFocusWent(state, rest, before)) {
+          runKeys(state, session, rest, expired);
+        }
+      });
+      return;
+    }
   }
 }
 
-// The keys after one that took the focus out of the list, into a submenu or back to the parent menu, are
-// that list's. Where the focus finds no list they are dropped: they were not meant for this one.
+// The keys after one that took the focus out of the list, into a submenu, back to the parent menu or to the next menu of a
+// bar, are that list's. Where the focus finds no list they are dropped: they were not meant for this one.
 function runKeysWhereFocusWent(state: ListState, keys: readonly HeldKey[], before: Element | null): boolean {
   const floating = state.floating?.element;
   const now = floating ? activeElement(ownerDocument(floating)) : null;
@@ -4778,6 +4789,8 @@ function attachList(
       // The review of 2026-12-01: a list with no items has no order to wait for.
       awaitsOrder: () =>
         options.reportItems === true && handle.list().mountsWhileClosed === true && options.orderApplied !== true && registry.elements.length > 0,
+      relays: (event) =>
+        handle.list().relayElement != null && event.key.startsWith('Arrow') && !isMainOrientationKey(event.key, orientationOf(handle.list())),
     };
     // CMP-EVT-03 (E2): the ids in index order on each publication that changed them, when asked.
     registry.subscribe(() => {

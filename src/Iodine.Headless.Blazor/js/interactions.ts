@@ -2263,7 +2263,7 @@ export const OPEN_DECLINED_EVENT = 'opendeclined';
 // The review of the scenario suite, 2026-12-16: in Base UI the next key after the opening press or arrow key meets the open
 // popup. On Server it comes inside the request's round trip, while the session is closed.
 /**
- * The trigger whose press or list key asked for the open that awaits C#, or the input whose typed text did.
+ * The trigger whose press, list key or focus asked for the open that awaits C#, or the input whose typed text did.
  * @param session The session.
  * @returns The trigger, or `null` while the popup is open or no such open is pending.
  */
@@ -2279,7 +2279,9 @@ export function openingTriggerOf(session: InteractionSession): Element | null {
     // Not the request in flight: C# says it ran that one before a popup kept mounted tells the session of its open.
     return record.listOpen ?? record.pressOpen?.trigger ?? null;
   }
-  return null;
+  // The next menu of a bar opens as its trigger takes the focus.
+  const asked = record.inFlight;
+  return asked !== null && asked.open && asked.reason === 'trigger-focus' ? asked.trigger : null;
 }
 
 // The scenario suite, 2026-12-15: the same round trip after a key. Base UI's popup is open from its arrow key's commit, so an
