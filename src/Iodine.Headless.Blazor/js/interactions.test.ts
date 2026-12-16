@@ -5322,6 +5322,37 @@ describe('port: a trigger request in flight (Server)', () => {
     ]);
   });
 
+  // MNU-PTR-08 (MenuTrigger.tsx:209-213): the mousedown that moves a shared menu to a second bar trigger is an opening one for
+  // that trigger, so the click after it is ignored.
+  for (const commit of [true, false]) {
+    it(`port: a press on a second bar trigger of the open menu moves the menu there and its click keeps it open, commit ${commit ? 'at once' : 'awaited'}`, async () => {
+      const held = { commit: true };
+      const { popup } = barTrigger(held, 'click', true);
+      const second = element('button');
+      popup.attachTrigger(second, { trigger: { focus: {}, click: { event: 'mousedown', mouseDownAction: 'open', stickIfOpen: false } } });
+      held.commit = commit;
+
+      hoverPointer(second, 'pointerdown', 'mouse');
+      hoverMouse(second, 'mousedown');
+      await vi.advanceTimersByTimeAsync(50);
+      hoverMouse(second, 'click');
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(summary(popup)).toEqual([['OnPress', true, 'trigger-press']]);
+      expect(popup.requests[0]?.payload.triggerId).toBe(second.id);
+
+      // The suppression is one click's: the next press on the trigger closes its menu.
+      held.commit = true;
+      popup.setReference(second);
+      popup.setOpen(true, 'trigger-press', second.id, 'mousedown');
+      hoverPointer(second, 'pointerdown', 'mouse');
+      hoverMouse(second, 'mousedown');
+      hoverMouse(second, 'click');
+      await vi.advanceTimersByTimeAsync(50);
+      expect(summary(popup).at(-1)).toEqual(['OnPress', false, 'trigger-press']);
+    });
+  }
+
   // TIP-PTR-18 (TooltipTrigger.tsx:177-184): the tooltip is open by hover, so a nested trigger closes it.
   it('port: a nested trigger entered while the hover open awaits the commit closes the tooltip with trigger-hover', async () => {
     const held = { commit: false };

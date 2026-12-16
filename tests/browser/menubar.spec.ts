@@ -763,6 +763,24 @@ test.describe('<Menubar />', () => {
         await fileTrigger.click({ delay: 30 });
         await expect(page.getByTestId('file-menu')).toHaveCount(0);
       });
+
+      // MBR-PTR-01 (MenuTrigger.tsx:209-213): in the last two setups the triggers share one menu, which the press moves.
+      test('port: a press on another trigger of a bar that does not open on hover leaves its menu open', { tag: '@coverage' }, async ({ page, mode }) => {
+        const fixture = await render(page, mode, { hover: false });
+        await page.getByTestId('file-trigger').click({ delay: 30 });
+        await expect(page.getByTestId('file-menu')).toBeVisible();
+        await settle(fixture);
+
+        const editTrigger = page.getByTestId('edit-trigger');
+        await editTrigger.click({ delay: 30 });
+        await expect(page.getByTestId('edit-menu')).toBeVisible();
+        await settle(fixture);
+        await expect(editTrigger).toHaveAttribute('aria-expanded', 'true');
+        await expect(page.getByTestId('file-menu')).toHaveCount(0);
+
+        await editTrigger.click({ delay: 30 });
+        await expect(page.getByTestId('edit-menu')).toHaveCount(0);
+      });
     });
 
     test.describe('hover behavior', () => {

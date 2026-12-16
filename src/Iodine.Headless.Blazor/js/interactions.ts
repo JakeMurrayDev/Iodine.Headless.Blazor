@@ -3592,12 +3592,15 @@ function createClickController(context: HandleContext): Controller {
     return false;
   };
 
+  // Base UI's `isOpenedByThisTrigger`, from the effective state: C#'s options say it a round trip after the change.
+  const openedHere = () => effectiveOpen(record) && effectiveReference(record) === element;
+
   // MBR-PTR-02 (MenuTrigger.tsx:197-203): a bar trigger presses on `click` while it is the trigger of its open menu and on
-  // `mousedown` otherwise. C#'s option says which a round trip after the change, so the effective state decides.
+  // `mousedown` otherwise.
   const pressEvent = () => {
     const options = clickOptions();
     if (options?.event && options.mouseDownAction === 'open') {
-      return effectiveOpen(record) && effectiveReference(record) === element ? 'click' : 'mousedown';
+      return openedHere() ? 'click' : 'mousedown';
     }
     return options?.event ?? 'click';
   };
@@ -3628,13 +3631,13 @@ function createClickController(context: HandleContext): Controller {
     frame.request(() => setOpenWithTouchDelay(nextOpen, event, element, type, true));
   };
 
-  // PSH-ALG-20 (useMixedToggleClickHandler.ts:12-43; MenuTrigger.tsx:209-213): a mousedown whose action matches the popup's
-  // state arms a one-shot suppression of the trigger's next click; the next document click, which follows the trigger's
-  // own listener, disarms it.
+  // PSH-ALG-20 (useMixedToggleClickHandler.ts:12-43; MenuTrigger.tsx:209-213): a mousedown whose action matches this trigger's
+  // state (its menu can be open from another trigger) arms a one-shot suppression of the trigger's next click; the next
+  // document click, which follows the trigger's own listener, disarms it.
   let ignoreClick = false;
   const armMixedToggle = (event: MouseEvent) => {
     const action = clickOptions()?.mouseDownAction;
-    const open = effectiveOpen(record);
+    const open = openedHere();
     if ((action === 'open' && !open) || (action === 'close' && open)) {
       ignoreClick = true;
       ownerDocument(event.currentTarget as Element).addEventListener(
