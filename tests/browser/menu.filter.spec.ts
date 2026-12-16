@@ -1815,8 +1815,8 @@ test.describe('keys and presses while the popup animates out', () => {
     });
   }
 
-  // MNU-ANI-09's note of 2026-12-17: on Server the input's own handle learns of the close a round trip after the closing
-  // popup is drawn, and a vertical arrow pressed in that gap opened the menu again. On WebAssembly there is no gap.
+  // MNU-ANI-09's note of 2026-12-17: on Server the input's own handle learned of the close a round trip after the closing
+  // popup was drawn, and a vertical arrow pressed in that gap opened the menu again. On WebAssembly there is no gap.
   for (const key of ['ArrowDown', 'ArrowUp']) {
     test(`port: ignores ${key} in the input as soon as the popup animates out, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
       await delayCircuit(page, 50);
@@ -1887,6 +1887,74 @@ test.describe('keys and presses while the popup animates out', () => {
     await expect(input(page)).not.toHaveAttribute('aria-activedescendant');
     await expect(rename).not.toHaveAttribute('data-highlighted');
   });
+});
+
+// MNU-FOC-14's note of 2026-12-17: an input that stays mounted while its menu is closed had the focus of the next opening a
+// round trip before it learned of the opening on Server, and dropped what was typed until then. On WebAssembly there is no gap.
+test.describe('keys typed as soon as a mounted input has the focus', () => {
+  const trigger = (page: Page): Locator => page.getByRole('button', { name: 'Actions' });
+
+  async function open(page: Page, mode: RenderMode, search: string): Promise<Locator> {
+    await delayCircuit(page, 100);
+    const fixture = page.locator(Fixture.interactive('menu-filter-initial'));
+    await page.goto(`/${mode}/menu-filter-initial?plain=true&${search}`, { waitUntil: 'commit' });
+    await page.locator(Fixture.started).waitFor({ state: 'attached' });
+    await expect(fixture).toHaveAttribute('data-attached', 'true');
+    return fixture;
+  }
+
+  async function inputFocused(page: Page): Promise<void> {
+    await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'searchbox', undefined, { polling: 'raf' });
+  }
+
+  test('port: keeps the letters typed into a kept-mounted menu, 100 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const fixture = await open(page, mode, 'keepMounted=true');
+    await expect(fixture).toHaveAttribute('data-input-attached', 'true');
+    await trigger(page).click();
+    await inputFocused(page);
+    await page.keyboard.type('del', { delay: 60 });
+
+    await expect(page.getByRole('menuitem')).toHaveText(['Delete']);
+    await expect(input(page)).toHaveValue('del');
+    await expect(fixture).toHaveAttribute('data-value-changes', /(^|\|)del:input-change$/);
+  });
+
+  test('port: moves the highlight with an arrow pressed into a kept-mounted menu, 100 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const fixture = await open(page, mode, 'keepMounted=true');
+    await expect(fixture).toHaveAttribute('data-input-attached', 'true');
+    await trigger(page).click();
+    await inputFocused(page);
+    await page.keyboard.press('ArrowDown');
+
+    await expect(item(page, 'Rename')).toHaveAttribute('data-highlighted', '');
+  });
+
+  // The closing popup keeps showing the query it closed with; the next opening starts without one (MNU-STA-21).
+  for (const { name, query } of [
+    { name: 'without a query', query: '' },
+    { name: 'with a query', query: 're' },
+  ]) {
+    test(`port: keeps the letters typed when a menu ${name} opens again while it animates out, 100 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      const fixture = await open(page, mode, `exitAnimation=true&animations=1&query=${query}`);
+      await trigger(page).focus();
+      await page.keyboard.press('ArrowDown');
+      await inputFocused(page);
+      await expect(fixture).toHaveAttribute('data-input-attached', 'true');
+      await page.keyboard.press('Escape');
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toHaveAttribute('data-ending-style', '');
+      // The input has long heard of the close.
+      await page.waitForTimeout(500);
+      await expect(input(page)).toHaveValue(query);
+      await trigger(page).click();
+      await expect(dialog).not.toHaveAttribute('data-ending-style');
+      await inputFocused(page);
+      await page.keyboard.type('del', { delay: 60 });
+
+      await expect(page.getByRole('menuitem')).toHaveText(['Delete']);
+      await expect(input(page)).toHaveValue('del');
+    });
+  }
 });
 
 // menu.md §13's table cites these MenuFilterRoot.test.tsx and useMenuFilterItem.test.tsx titles, which track 12 did not

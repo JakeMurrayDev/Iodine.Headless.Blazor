@@ -416,53 +416,39 @@ describe('the key router', () => {
     expect(fake.reported('OnFocusOut')).toHaveLength(1);
   });
 
-  // MNU-ANI-09, its note of 2026-12-17: the popup's session learns of a close with the batch that draws it; on Server the
-  // Input's own `open` follows a round trip later. The Input reads the session, so nothing pressed in between reaches the
-  // list, whose closed reference opens the menu on a vertical arrow.
-  async function closeBeforeTheInputHears(): Promise<{ harness: ListHarness; input: HTMLInputElement; fake: FakeTwin }> {
+  // MNU-ANI-09, its note of 2026-12-17. The Trigger relays its arrows to the Input only while the menu is open. Its session
+  // hears of a close before the Trigger's own options do on Server; an arrow pressed there in between is the trigger's own
+  // and opens the menu, where the Input would ignore it.
+  it('port: keeps ArrowDown on the trigger once the menu has closed, before the Trigger\'s own update says so', async () => {
+    const harness = createListHarness({ reference: 'input', list: { virtual: true } });
+    harnesses.push(harness);
+    const input = harness.reference as HTMLInputElement;
+    handles.push(attach(input, JSON.stringify({ part: 'input', menuKey: harness.popup.token, open: true, orientation: 'vertical' }), createFakeTwin().twin));
+    const trigger = document.createElement('button');
+    document.body.append(trigger);
+    handles.push(attach(trigger, JSON.stringify({ part: 'trigger', menuKey: harness.popup.token, open: true }), createFakeTwin().twin));
+    harness.setOpen(true);
+    harness.setOpen(false);
+    trigger.focus();
+
+    expect(keyDown(trigger, 'ArrowDown').defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  // The session can be the late one: an app that opens the menu before the modules have loaded sends the Input an open
+  // state that the session hears of a round trip later. The Input follows its own.
+  it('port: reports an edit made before the session has heard of the open', { tags: ['coverage'] }, () => {
     const harness = createListHarness({ reference: 'input', list: { virtual: true } });
     harnesses.push(harness);
     const input = harness.reference as HTMLInputElement;
     const fake = createFakeTwin();
     handles.push(attach(input, JSON.stringify({ part: 'input', menuKey: harness.popup.token, open: true, orientation: 'vertical' }), fake.twin));
-    input.focus();
-    harness.setOpen(true);
-    harness.setOpen(false);
-    return { harness, input, fake };
-  }
-
-  it.each(['ArrowDown', 'ArrowUp'])('port: ignores %s once the menu has closed, before the Input\'s own update says so', async (key) => {
-    const { harness, input } = await closeBeforeTheInputHears();
-    const before = harness.openRequests.length;
-
-    keyDown(input, key);
-
-    expect(harness.openRequests.slice(before)).toEqual([]);
     expect(harness.popup.open).toBe(false);
-  });
-
-  // The Trigger relays its arrows to the Input only while the menu is open, so one pressed there in the same gap is the
-  // trigger's own and opens the menu, where the Input would ignore it.
-  it('port: keeps ArrowDown on the trigger once the menu has closed, before the Trigger\'s own update says so', async () => {
-    const { harness, input } = await closeBeforeTheInputHears();
-    const trigger = document.createElement('button');
-    document.body.append(trigger);
-    handles.push(attach(trigger, JSON.stringify({ part: 'trigger', menuKey: harness.popup.token, open: true }), createFakeTwin().twin));
-    trigger.focus();
-
-    expect(keyDown(trigger, 'ArrowDown').defaultPrevented).toBe(false);
-    expect(document.activeElement).toBe(trigger);
-    expect(input.value).toBe('');
-  });
-
-  it('port: drops an edit made once the menu has closed, before the Input\'s own update says so', async () => {
-    const { input, fake } = await closeBeforeTheInputHears();
 
     input.value = 'n';
     input.dispatchEvent(new InputEvent('input', { bubbles: true }));
 
-    expect(fake.reported('OnValueChange')).toEqual([]);
-    expect(input.value).toBe('');
+    expect(fake.reported<ValueChange>('OnValueChange').map(({ value }) => value)).toEqual(['n']);
   });
 
   // MNU-STA-18 (FilterDropdownRoot.tsx:98-184): Base UI filters in the input's change event, so a navigation key moves
