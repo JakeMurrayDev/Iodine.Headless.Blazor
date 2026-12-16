@@ -18,8 +18,10 @@ for (const delay of scenarioDelays) {
       await expect(chosen).toHaveText('Grace Hopper');
       await expect(input).toHaveValue('');
       await expect(input).toBeFocused();
-      // Enter before the answer arrives chooses no one: it closes the list, as Base UI's does.
+      // Enter before the answer arrives chooses no one: it closes the list, as Base UI's does. The list has to be open first:
+      // the popup that is still closing shows "Searching…" as well, and the check after Enter would find it closed already.
       await input.pressSequentially('ada');
+      await expect(input).toHaveAttribute('aria-expanded', 'true');
       await expect(page.getByText('Searching…')).toBeVisible();
       await page.keyboard.press('Enter');
       await expect(input).toHaveAttribute('aria-expanded', 'false');
