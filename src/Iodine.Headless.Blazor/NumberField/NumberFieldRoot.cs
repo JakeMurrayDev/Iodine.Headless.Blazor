@@ -384,6 +384,12 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     /// <summary>Gets the revision of the last input report the root applied.</summary>
     internal int EchoedRevision => echoedRevision;
 
+    // The second round of the typing review (2026-12-16): the after-render of an earlier batch comes when the page acknowledges
+    // it, which can be in between. An answer sent from there said the hidden input was current, and a held submit went with the
+    // number before.
+    /// <summary>Gets a value indicating whether a requested value still waits for the render that brings it.</summary>
+    internal bool AwaitsRender { get; private set; }
+
     /// <summary>Gets how many reports the module sent again, each of which the input answers with all it ever sent.</summary>
     internal int RepeatedReports { get; private set; }
 
@@ -601,7 +607,23 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
             {
                 // A busy circuit runs the consumer's render after this point (RenderTurn), so the next report, a step from the
                 // value that render brings, waits for it.
-                await (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
+                Task reached = (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
+                if (!reached.IsCompleted)
+                {
+                    AwaitsRender = true;
+                    try
+                    {
+                        await reached;
+                    }
+                    finally
+                    {
+                        AwaitsRender = false;
+                    }
+
+                    // The input left its answer to this render.
+                    context.Notify();
+                }
+
                 return true;
             }
 

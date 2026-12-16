@@ -228,6 +228,11 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
 
         NumberFieldRoot root = context!.Root;
         context.PublishInput(element);
+        if (handle is not null && root.AwaitsRender)
+        {
+            return;
+        }
+
         string text = root.InputValue;
         int revision = root.EchoedRevision;
         int version = root.TextVersion;

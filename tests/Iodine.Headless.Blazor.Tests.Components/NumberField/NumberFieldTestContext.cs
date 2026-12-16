@@ -304,12 +304,12 @@ public sealed class NumberFieldTestContext : IDisposable
         return cut.InvokeAsync(() => twin.OnInputPaste(json));
     }
 
-    /// <summary>Reports a wheel step of the focused input.</summary>
+    /// <summary>Reports a wheel step of the focused input with the next revision, as the module does.</summary>
     internal Task WheelAsync<TComponent>(IRenderedComponent<TComponent> cut, int direction, bool shiftKey = false, bool altKey = false)
         where TComponent : IComponent
     {
         NumberFieldTwin twin = NumberFieldTwin();
-        string json = JsonSerializer.Serialize(new { direction, @event = new { kind = "WheelEvent", type = "wheel", shiftKey, altKey } });
+        string json = JsonSerializer.Serialize(new { direction, revision = ++inputRevision, @event = new { kind = "WheelEvent", type = "wheel", shiftKey, altKey } });
         return cut.InvokeAsync(() => twin.OnWheelStep(json));
     }
 

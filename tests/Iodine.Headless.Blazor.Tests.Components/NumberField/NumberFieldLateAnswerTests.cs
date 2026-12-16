@@ -431,6 +431,43 @@ public sealed class NumberFieldLateAnswerTests : IDisposable
         await test.ScrubStepAsync(cut, 1);
     }
 
+    // A circuit runs the after-render of a batch once the page acknowledges it. That can come after a later report was handled,
+    // while the render that brings its value still waits. The answer said the field was current, and a form posted the number
+    // before, or stopped at the browser's check of an empty one.
+    [Theory(DisplayName = "port: answers a report once its value rendered, not from the after-render of an earlier batch")]
+    [InlineData("7", "57")]
+    [InlineData("ArrowUp", "6")]
+    [InlineData("wheel", "6")]
+    [Trait("Requirement", "NUM-FRM-01")]
+    public async Task Answers_a_report_once_its_value_rendered_not_from_the_after_render_of_an_earlier_batch(string act, string expected)
+    {
+        IRenderedComponent<BusyScreen<double?>> cut = test.Context.Render<BusyScreen<double?>>(p => p
+            .Add(x => x.Value, 5)
+            .Add(x => x.ChildContent, screen => SliderTestContext.Part<NumberFieldRoot>(root => root
+                .Add(x => x.Value, screen.Value)
+                .Add(x => x.ValueChanged, screen.ValueChanged)
+                .Add(x => x.AllowWheelScrub, true)
+                .Add(x => x.ChildContent, SliderTestContext.Part<NumberFieldInput>()))));
+        IHandleAfterRender input = cut.FindComponent<NumberFieldInput>().Instance;
+        int before = test.NumberFieldOptions.Count;
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            _ = act switch
+            {
+                "wheel" => test.WheelAsync(cut, 1),
+                "ArrowUp" => test.KeyAsync(cut, act),
+                _ => test.EditAsync(cut, new { insert = act, start = 1, end = 1 }, text: expected),
+            };
+            _ = input.OnAfterRenderAsync();
+        });
+
+        using JsonDocument answer = JsonDocument.Parse(test.NumberFieldOptions[before]);
+        Assert.Equal(1, answer.RootElement.GetProperty("revision").GetInt32());
+        Assert.Equal(expected, answer.RootElement.TryGetProperty("hidden", out JsonElement hidden) ? hidden.GetString() : "none");
+        Assert.Equal(expected, test.Text);
+    }
+
     private static Task SetAsync(IRenderedComponent<NumberFieldRoot> cut, double? value) =>
         cut.InvokeAsync(() => cut.Instance.SetParametersAsync(ParameterView.FromDictionary(new Dictionary<string, object?> { ["Value"] = value })));
 
