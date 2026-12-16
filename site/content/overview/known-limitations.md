@@ -65,6 +65,8 @@ Keys pressed while a list is still opening wait for it, for up to five seconds. 
 | Choose two items of a `Combobox` with chips and press <kbd>Tab</kbd>, all without a pause. | Only the first item is added. |
 | Open, close and open a submenu without a pause. | The next keys act on the parent menu, and can choose one of its items. |
 | Press <kbd>Enter</kbd> right after a letter typed in the filter of a `Menu`. | It runs the item that is highlighted on the page, which can still be the one from before that letter. With nothing highlighted, nothing runs. |
+| Correct the text of a `Combobox` or an `Autocomplete` whose items you render and filter yourself, without `Items` or `FilteredItems`, and press <kbd>Enter</kbd> at once. | With `AutoHighlight`, <kbd>Enter</kbd> can choose the first match of the text before the correction. |
+| Press <kbd>Enter</kbd> right after the <kbd>Escape</kbd> that closes a `Combobox` or an `Autocomplete`. | It can still choose the highlighted item, and the form isn't submitted. |
 | Type a letter right after the <kbd>Enter</kbd> that closes a `Combobox` without a choice. | The letter joins the old text, so the next choice can find no item. |
 | Type a letter right after the <kbd>Enter</kbd> that chooses an item of an `Autocomplete`, then press <kbd>Tab</kbd> or click elsewhere. | The letter joins the text you typed, and the chosen text is lost. |
 | Move the focus from your own code while a list opens. | The list still opens and takes the focus. |

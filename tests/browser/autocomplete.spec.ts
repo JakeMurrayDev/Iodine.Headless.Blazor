@@ -140,6 +140,30 @@ test.describe('<Autocomplete.Root />', () => {
 
   // The Autocomplete audit's F4 (2026-12-01; AUT-STA-05, AUT-STA-12): a typed query that keeps banana first emits no
   // highlight (AriaCombobox.tsx:1213-1227), so the completion the Backspace cleared stays cleared.
+  // The review of the release-readiness work, 2026-12-17: on Server the close that the Backspace asked for took the keys typed for
+  // the next letter's popup with it, and a kept-mounted list got its highlight a round trip after it opened. Each Enter chose nothing.
+  for (const { what, keys, gap, query } of [
+    { what: 'a, after a wrong letter and a Backspace', keys: ['b', 'Backspace', 'a'], gap: 60, query: {} },
+    { what: 'a that opened a kept-mounted popup', keys: ['a'], gap: 130, query: { keepMounted: true } },
+  ]) {
+    test(`port: Enter ${gap} ms after ${what} chooses the first match, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      await goto(page, mode, { autoHighlight: 'true', items: 'al', animations: '1', ...query });
+      await input(page).focus();
+      for (const key of keys) {
+        await page.keyboard.press(key);
+        // The network's time, not the page's.
+        await page.waitForTimeout(gap);
+      }
+      await page.keyboard.press('Enter');
+
+      await expect(page.getByRole('listbox')).toBeHidden();
+      await expect(input(page)).toHaveValue('alpha');
+    });
+  }
+
   test('port: mode="both" with autoHighlight lets a Backspace shorten a completed match', async ({ page, mode }) => {
     const fixture = await goto(page, mode, { mode: 'both', autoHighlight: 'true' });
     await typeText(page, 'b');

@@ -113,6 +113,9 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
         }
     }
 
+    /// <summary>Gets a value indicating whether a list part is mounted, shown or not.</summary>
+    public bool HasListPart => renderedLists.Count > 0;
+
     /// <summary>Gets a task that completes once the latest input change's handler has run.</summary>
     public abstract Task InputChangeSettled { get; }
 
@@ -502,6 +505,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
     private string? closeQuery;
 
+    // The close's query when the query and the open state were last observed.
+    private string? observedCloseQuery;
+
     private bool queryChangedAfterOpen;
 
     private string initialDefaultInputValue = string.Empty;
@@ -630,6 +636,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
     // AriaCombobox.tsx:285 (hasFilteredItemsProp): filtered items in either shape.
     private bool HasFilteredItemsInput => inputs.FilteredItems is not null || inputs.FilteredItemGroups is not null;
+
+    // Whether the store knows the candidates itself; otherwise the rendered items register them.
+    private bool HasStoreCandidates => State.HasItems || HasFilteredItemsInput;
 
     // AriaCombobox.tsx:231-239: with an item collection the filter reads the items' collection labels; otherwise the converter.
     private Func<TValue, string>? FilterItemToString =>
@@ -2019,8 +2028,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         // for the boundary, after the items it mounts have rendered.
         if (pendingHighlight is not null)
         {
-            bool storeCandidates = State.HasItems || inputs.FilteredItems is not null || inputs.FilteredItemGroups is not null;
-            if (storeCandidates && State.MembershipRevision == membership && (IsOpen || State.Inline))
+            if (HasStoreCandidates && State.MembershipRevision == membership && (IsOpen || State.Inline))
             {
                 await ResolvePendingHighlightAsync();
             }
@@ -2110,6 +2118,16 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         if (!string.Equals(Query, derivedQuery, StringComparison.Ordinal) || queryChangedAfterOpen != derivedQueryChanged)
         {
             RefreshDerivation(State);
+        }
+
+        // AriaCombobox.tsx:1028-1035 (closeQueryReleased): an open that interrupts the close, or the close's end, releases its
+        // query, and the selected item has another index in the whole list than in the filtered one the close kept. Indexed here
+        // rather than at the boundary, which on Server comes after an open the user asked for meanwhile (2026-12-17).
+        bool released = observedCloseQuery is not null && closeQuery is null;
+        observedCloseQuery = closeQuery;
+        if (released && State.HasItems)
+        {
+            SyncSelectedIndex(released: true);
         }
     }
 
@@ -2242,6 +2260,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     private async Task HandleTypedChangeAsync(string text, bool typed, bool autoHighlight, EventSnapshot @event, int report)
     {
         ChangeEventDetails changeDetails = CreateDetails(EventReason.InputChange, @event);
+        int membership = State.MembershipRevision;
         await SetInputValueCoreAsync(text, changeDetails, typed, report);
 
         // A change superseded during its consumer's callback runs none of its follow-ups (the independent review, 2026-12-01).
@@ -2269,6 +2288,14 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         if (IsOpen && State.ActiveIndex is not null && !autoHighlight)
         {
             await ClearHighlightAsync(@event);
+        }
+
+        // As SetInputValueCoreAsync does for an open list: a kept-mounted one this change opened shows its candidates already,
+        // so the highlight goes with the open. At the boundary it came a round trip after the popup, and an Enter pressed
+        // between them chose nothing (the review of the release-readiness work, 2026-12-17).
+        if (pendingHighlight is not null && IsOpen && HasListPart && HasStoreCandidates && State.MembershipRevision == membership)
+        {
+            await ResolvePendingHighlightAsync();
         }
     }
 
@@ -2456,10 +2483,11 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         return slots;
     }
 
-    private void SyncSelectedIndex()
+    private void SyncSelectedIndex(bool released = false)
     {
-        // AriaCombobox.tsx:994-1040 (syncSelectedIndex): while closed, the selection's index in the rendered list.
-        if (IsOpen || State.SelectionMode == ComboboxSelectionMode.None)
+        // AriaCombobox.tsx:994-1040 (syncSelectedIndex): while closed, and once the close's query is released, the
+        // selection's index in the rendered list.
+        if ((IsOpen && !released) || State.SelectionMode == ComboboxSelectionMode.None)
         {
             return;
         }

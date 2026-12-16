@@ -85,6 +85,44 @@ public sealed class AutocompleteItemsRenderTests : IDisposable
         Assert.Equal(["2 items", "ack 1", "3 items", "ack 2"], Sent(test));
     }
 
+    // The review of the fix above: a kept-mounted list has its items before the typed text opens it, so the highlight came a round
+    // trip after the popup, and an Enter pressed between them chose nothing.
+    [Fact(DisplayName = "port: a typed text that opens a kept-mounted list without changing its items highlights the first one with the open")]
+    [Trait("Requirement", "CMB-KEY-03")]
+    public async Task A_typed_text_that_opens_a_kept_mounted_list_highlights_the_first_item_with_the_open()
+    {
+        IRenderedComponent<ComboboxHarness> cut = Render(test, open: false, keepMounted: true, "alpha", "alpine", "beta");
+        ComboboxStore<string> store = cut.Instance.Root!.Store;
+        (bool Open, int? Active) atOnce = default;
+
+        await ActAsync(cut, async () =>
+        {
+            await store.HandleInputChangeAsync("a", typed: true, composing: false, EventSnapshot.CreatePlaceholder(), seq: 1);
+            atOnce = (store.State.Lifecycle.Open, store.State.ActiveIndex);
+        });
+
+        Assert.Equal((true, (int?)0), atOnce);
+    }
+
+    // AriaCombobox.tsx:1028-1035 (closeQueryReleased), found by the same review: Enter chose Lisbon, and an arrow opened the list again
+    // before the close had ended. The list started from the item at Lisbon's place in the filtered list.
+    [Fact(DisplayName = "port: an open that interrupts the close of a filtered list starts from the selected item's place in the whole list")]
+    [Trait("Requirement", "CMB-STA-25")]
+    public async Task An_open_that_interrupts_the_close_starts_from_the_selected_items_place_in_the_whole_list()
+    {
+        IRenderedComponent<ComboboxHarness> cut = Render(test, open: true);
+        ComboboxStore<string> store = cut.Instance.Root!.Store;
+        await TypeAsync(cut, "lis", seq: 1);
+        cut.Find("[data-testid=item-Lisbon]").Click();
+        int? whileClosing = store.State.SelectedIndex;
+        bool stillMounted = cut.FindAll("[data-testid=popup]").Count == 1;
+
+        await ActAsync(cut, () => store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.ListNavigation, EventSnapshot.CreatePlaceholder())));
+
+        Assert.Equal(("Lisbon", true, 0, 2), (store.State.InputValue, stillMounted, whileClosing, store.State.SelectedIndex));
+        Assert.Contains("\"selectedIndex\":2", test.LastListNavigationOptions(), StringComparison.Ordinal);
+    }
+
     // The held runtime is a test double, not interop: the analyzer reads its members as JS interop calls.
 #pragma warning disable BL0016
     [Fact(DisplayName = "port: on Server a typed change's items that come while the list attaches reach it before the input's acknowledgement")]
@@ -113,22 +151,36 @@ public sealed class AutocompleteItemsRenderTests : IDisposable
     }
 #pragma warning restore BL0016
 
-    private static IRenderedComponent<ComboboxHarness> RenderOpen(ComboboxTestContext context)
+    private static IRenderedComponent<ComboboxHarness> RenderOpen(ComboboxTestContext context) => Render(context, open: true);
+
+    private static IRenderedComponent<ComboboxHarness> Render(ComboboxTestContext context, bool open, bool keepMounted = false, params string[] items)
     {
-        void TypeButton(RenderTreeBuilder builder)
+        Task Act(ChangeEventArgs e)
+        {
+            if (e.Value is Func<Task> act)
+            {
+                return act();
+            }
+
+            context.TwinOf(ComboboxTwin.InputPart).OnInputChange((string)e.Value!);
+            return Task.CompletedTask;
+        }
+
+        void Button(RenderTreeBuilder builder)
         {
             builder.OpenElement(0, "button");
-            builder.AddAttribute(1, "data-testid", "type");
-            builder.AddAttribute(2, "onclick", EventCallback.Factory.Create<ChangeEventArgs>(context, e => context.TwinOf(ComboboxTwin.InputPart).OnInputChange((string)e.Value!)));
+            builder.AddAttribute(1, "data-testid", "act");
+            builder.AddAttribute(2, "onclick", EventCallback.Factory.Create<ChangeEventArgs>(context, Act));
             builder.CloseElement();
         }
 
         return context.Context.Render<ComboboxHarness>(p => p
-            .Add(x => x.Extra, (RenderFragment)TypeButton)
+            .Add(x => x.Extra, (RenderFragment)Button)
+            .Add(x => x.KeepMounted, keepMounted)
             .Add(x => x.RootParameters, new Dictionary<string, object?>
             {
-                ["Items"] = new[] { "Bern", "Lima", "Lisbon", "Elis" },
-                ["DefaultOpen"] = true,
+                ["Items"] = items.Length != 0 ? items : ["Bern", "Lima", "Lisbon", "Elis"],
+                ["DefaultOpen"] = open,
                 ["AutoHighlight"] = true,
             }));
     }
@@ -138,8 +190,11 @@ public sealed class AutocompleteItemsRenderTests : IDisposable
     private static Task TypeAsync(IRenderedComponent<ComboboxHarness> cut, string text, int seq)
     {
         string json = $$"""{"text":"{{text}}","typed":true,"composing":false,"seq":{{seq}},"event":{{ComboboxTestContext.InputEvent}}}""";
-        return cut.Find("[data-testid=type]").TriggerEventAsync("onclick", new ChangeEventArgs { Value = json });
+        return cut.Find("[data-testid=act]").TriggerEventAsync("onclick", new ChangeEventArgs { Value = json });
     }
+
+    private static Task ActAsync(IRenderedComponent<ComboboxHarness> cut, Func<Task> act) =>
+        cut.Find("[data-testid=act]").TriggerEventAsync("onclick", new ChangeEventArgs { Value = act });
 
     // The updates that carried the list's items or a new acknowledgement, in the order the page gets them.
     private static string[] Sent(ComboboxTestContext context)

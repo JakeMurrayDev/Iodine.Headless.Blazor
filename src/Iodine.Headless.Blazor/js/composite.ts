@@ -1447,6 +1447,7 @@ const keyboardRelay = Symbol('iodine.composite.relay');
 // MNU-KEY-24 (M5 track 12, issue 197; granted by the orchestrator 2026-11-12): a list handle publishes its edge highlight on
 // its element, as a root publishes its relay, for the menu-filter Input's `enter-list` (useMenuFilterKeyDown.ts:155-167).
 const listEdgeHighlight = Symbol('iodine.composite.list-edge');
+const listActCount = Symbol('iodine.composite.list-acts');
 
 // The orchestrator's 2026-11-12 grant, for MenuFilterSubmenuRoot's navigation: a list handle publishes, on its element,
 // a highlight of a given item and a move on from a given item through its own navigation.
@@ -1470,6 +1471,7 @@ interface AttachedElement extends HTMLElement {
   [attachedHandle]?: TwinHandle;
   [keyboardRelay]?: (event: KeyboardEvent) => boolean;
   [listEdgeHighlight]?: (edge: 'first' | 'last' | null, event: Event | undefined) => boolean;
+  [listActCount]?: () => number;
   [listItemHighlight]?: (item: Element, event: Event | undefined) => boolean;
   [listMoveFrom]?: (item: Element, event: KeyboardEvent) => boolean;
   [listKeyHold]?: (event: KeyboardEvent, replay: (open: boolean) => void) => boolean;
@@ -2407,6 +2409,15 @@ export function skipListNavigation(event: KeyboardEvent): void {
 export function highlightListEdge(element: Element | null | undefined, edge: 'first' | 'last' | null, event: Event | undefined): boolean {
   const highlight = (element as AttachedElement | null | undefined)?.[listEdgeHighlight];
   return highlight ? highlight(edge, event) : false;
+}
+
+/**
+ * Counts the highlights the user made, by a key or the pointer, in the list whose handle is attached to the element.
+ * @param element An element with an attached list handle, such as the list's reference.
+ * @returns The count, which only grows while the list lasts; 0 without a handle.
+ */
+export function listHighlightActs(element: Element | null | undefined): number {
+  return (element as AttachedElement | null | undefined)?.[listActCount]?.() ?? 0;
 }
 
 /**
@@ -3433,12 +3444,10 @@ function createListState(session: InteractionSession, list: CompositeListOptions
     typeahead: { text: '', prevIndex: selectedIndexOf(list) ?? -1, matchIndex: null, timer: null, typing: false },
     // FLT-STA-02: the session emits before it applies the state, so the effects read the emitted value.
     onOpenChange: (details) => {
-      // The held keys belong to the open state they were pressed under.
-      if (details.open !== state.heldOpen) {
+      // The held keys belong to the open state they were pressed under. A close that comes while C# has a typed text still to
+      // answer is an earlier text's, and the keys are for the open that text asks for (the review of 2026-12-17).
+      if (details.open !== state.heldOpen && !(state.heldForText && !details.open)) {
         dropHeldKeys(state);
-      }
-      if (!details.open) {
-        state.heldForText = false;
       }
       const handle = currentHandle(state);
       if (!handle) {
@@ -5243,6 +5252,7 @@ function attachList(
       disposed = true;
       delete element[attachedHandle];
       delete element[listEdgeHighlight];
+      delete element[listActCount];
       delete element[listItemHighlight];
       delete element[listMoveFrom];
       delete element[listKeyHold];
@@ -5292,6 +5302,7 @@ function attachList(
     navigateTo(state, handle, event);
     return true;
   };
+  element[listActCount] = () => state.acts;
   element[listItemHighlight] = (item, event) => {
     const index = elementsOf(state).indexOf(item as HTMLElement);
     if (index === -1) {

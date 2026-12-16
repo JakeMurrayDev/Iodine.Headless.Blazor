@@ -2141,6 +2141,116 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       });
     }
 
+    // The review of the fix above, 2026-12-17: it took the first item over the one the user had pointed at meanwhile, and after a
+    // text no key typed, which highlights nothing under "input-change" (CMB-KEY-03).
+    for (const [does, items, chosen] of [
+      ['takes that item when the query keeps it', ['apple', 'banana', 'pineapple'], ['banana']],
+      ['takes the first item when the query removes it', ['pineapple'], ['pineapple']],
+    ] as const) {
+      it(`port: an Enter typed after a query whose item the pointer highlighted since ${does}`, { tags: items.length === 3 ? ['coverage'] : [] }, () => {
+        const { harness, input, clicks, show } = typed({ autoHighlight: 'input-change' });
+        typeInto(input, 'a');
+        harness.showList();
+        show(1);
+        harness.setOpen(true);
+
+        typeInto(input, 'ap');
+        harness.item(1).dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, composed: true, movementX: 10, movementY: 10 }));
+        expect(input.getAttribute('aria-activedescendant')).toBe(harness.item(1).id);
+        keyDown(input, 'Enter');
+        if (items.length < 3) {
+          harness.setItems([...items]);
+        }
+        show(2);
+        expect(clicks).toEqual(chosen);
+      });
+    }
+
+    for (const [does, autoHighlight, chosen] of [
+      ['closes the list under autoHighlight "input-change"', 'input-change', []],
+      ['takes the first item under autoHighlight "always"', 'always', ['pineapple']],
+    ] as const) {
+      it(`port: an Enter right after a text no key typed in the open list ${does}`, { tags: chosen.length === 0 ? ['coverage'] : [] }, () => {
+        const { harness, input, clicks, show } = typed({ autoHighlight });
+        typeInto(input, 'p');
+        harness.setItems(['apple', 'pineapple']);
+        harness.showList();
+        show(1);
+        harness.setOpen(true);
+
+        typeInto(input, 'pi', 'insertReplacementText');
+        keyDown(input, 'Enter');
+        harness.setItems(['pineapple', 'apple']);
+        show(2);
+        expect(clicks).toEqual(chosen);
+      });
+    }
+
+    it('port: an arrow and an Enter typed after the query take the item after the first under autoHighlight', () => {
+      const { harness, input, clicks, show } = typed({ autoHighlight: 'input-change' });
+      typeInto(input, 'p');
+      keyDown(input, 'ArrowDown');
+      show(0);
+      harness.setOpen(true);
+      keyDown(input, 'Enter');
+      harness.setItems(['apple', 'pineapple']);
+      show(1);
+      expect(clicks).toEqual(['pineapple']);
+    });
+
+    // The same review: a wrong letter, Backspace and the right letter. The close that the emptied input asked for arrived with the
+    // right letter's open still to come, and the keys after the letter were lost with it.
+    it.each([
+      ['Enter', 'before', ['apple']],
+      ['Enter', 'after', ['apple']],
+      ['ArrowDown and Enter', 'before', ['pineapple']],
+      ['ArrowDown and Enter', 'after', ['pineapple']],
+    ])('port: %s typed %s the close of an emptied input meet the list of the letter typed since', (keys, when, chosen) => {
+      const { harness, handle, input, clicks, show } = typed({ autoHighlight: 'input-change' });
+      typeInto(input, 'b');
+      harness.setItems(['banana']);
+      harness.showList();
+      show(1);
+      harness.setOpen(true);
+      typeInto(input, '');
+      typeInto(input, 'p');
+      const press = (): void => keys.split(' and ').forEach((key) => keyDown(input, key));
+      if (when === 'before') {
+        press();
+      }
+      harness.popup.answering = false;
+      harness.setOpen(false);
+      handle.update(options({ open: false, inputAck: 2, autoHighlight: 'input-change' }));
+      if (when === 'after') {
+        press();
+      }
+      expect(clicks).toEqual([]);
+
+      harness.setItems(['apple', 'pineapple']);
+      harness.showList();
+      show(3);
+      harness.setOpen(true);
+      expect(clicks).toEqual(chosen);
+    });
+
+    // The page can show the popup closed ahead of the input's update, which the wait for the list's items delays (the same day).
+    for (const [does, expandedAtUpdate, held] of [
+      ['passes an Enter to the form once the page shows the popup closed', 'true', false],
+      ['holds an Enter when the update came ahead of the page that shows the popup open', 'false', true],
+    ] as const) {
+      it(`port: an input whose update is on its way ${does}`, { tags: held ? ['coverage'] : [] }, () => {
+        const { harness, input, clicks, show } = typed({ autoHighlight: 'input-change' });
+        typeInto(input, 'p');
+        harness.showList();
+        input.setAttribute('aria-expanded', expandedAtUpdate);
+        show(1);
+        harness.setOpen(true);
+        typeInto(input, 'pi');
+        input.setAttribute('aria-expanded', 'false');
+        expect([keyDown(input, 'Enter').defaultPrevented, clicks]).toEqual([held, []]);
+      });
+    }
+
     for (const [does, enters, chosen] of [
       ['runs the arrow and the Enter that chose an item before it', true, ['pineapple']],
       ['drops an arrow with no Enter after it', false, []],

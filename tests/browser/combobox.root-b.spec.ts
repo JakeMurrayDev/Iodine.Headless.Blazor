@@ -873,6 +873,59 @@ test.describe('<Combobox.Root />', () => {
       });
     }
 
+    // Where the page renders the items itself, C# learns them from the page, so its highlight comes after the answer to the text.
+    test('port: Enter right after B, e in an open popup whose page renders the items chooses the first one, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      await gotoRoot(page, mode, { case: 'manual', items: 'Bern|Berlin|Beirut', autoHighlight: true, animations: '1' });
+      const field = page.getByRole('combobox');
+      await field.click();
+      await expect(page.getByRole('option')).toHaveCount(3);
+      for (const key of ['B', 'e', 'Enter']) {
+        await page.waitForTimeout(key === 'B' ? 150 : 60);
+        await page.keyboard.press(key);
+      }
+
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      await expect(field).toHaveValue('Bern');
+    });
+
+    // The review of the fix above, 2026-12-17. On Server the arrow reached C# before the close had ended, and the whole list started
+    // from the place the chosen item had in the filtered one (CMB-STA-25).
+    test('port: Enter, ArrowDown and Enter keep the item the first Enter chose, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, animations: '1' });
+      const field = page.getByRole('combobox');
+      await field.focus();
+      for (const key of ['l', 'Enter', 'ArrowDown', 'Enter']) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(60);
+      }
+
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      await expect(field).toHaveValue('Oslo');
+    });
+
+    // The fix above held an Enter for the items of the query while the page showed the popup closed already.
+    test('port: Enter after an Escape that closed the popup submits the form, 50 ms each way', { tag: '@coverage' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      const box = await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, form: true, animations: '1' });
+      const field = page.getByRole('combobox');
+      await field.focus();
+      for (const key of ['l', 'i', 'Escape', 'Enter']) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(140);
+      }
+
+      await expect(box).toHaveAttribute('data-submits', /./);
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+    });
+
     test('highlights the first matching item after IME composition', async ({ page, mode }) => {
       await gotoRoot(page, mode, { items: 'apple|banana|cherry', autoHighlight: true, openOnInputClick: false });
 

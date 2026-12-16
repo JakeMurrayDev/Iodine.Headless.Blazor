@@ -4119,6 +4119,36 @@ describe('FloatingFocusManager', () => {
       });
     }
 
+    // The review of the fix above: the list queued its focus a second time, for another item, and the arm took the first one's
+    // frame for a place lost to another focus, so nothing inside the popup took the focus when the item did not.
+    for (const [lands, tags] of [[true, ['coverage']], [false, []]] as [boolean, string[]][]) {
+      it(`port: an arm while the list module queues its open focus again leaves the focus to the list, unless that focus does not land (lands: ${lands})`, { tags }, async () => {
+        const listed = markedList();
+        const queue = (item: HTMLElement): void => {
+          listed.data['iodine.composite.queuedFocus'] = true;
+          enqueueFocus(item, {
+            shouldFocus: () => {
+              delete listed.data['iodine.composite.queuedFocus'];
+              if (lands) {
+                item.focus();
+                listed.data['iodine.composite.openFocus'] = { element: item, origin: listed.reference };
+              }
+              return false;
+            },
+          });
+        };
+        listed.reference.focus();
+        queue(listed.one);
+        listed.attachLate();
+        await Promise.resolve();
+        queue(listed.two);
+        await settle();
+        await settle();
+        await settle();
+        expect(document.activeElement).toBe(lands ? listed.two : listed.one);
+      });
+    }
+
     // The same review, round five: a focus of another popup that took the list's place in the queue, a focus the user moved inside
     // the popup meanwhile, and a mark whose focus is gone, which says nothing.
     it.each([

@@ -1630,12 +1630,16 @@ export function attach(
       const waiting = session?.dataRef.current;
       if (!target && waiting?.[LIST_QUEUED_FOCUS_KEY] === true && isFocusQueued()) {
         requestFrame(() => {
-          // The list's frame clears the mark. One that is still there lost its place to another focus, which keeps it.
-          const replaced = waiting[LIST_QUEUED_FOCUS_KEY] === true;
-          delete waiting[LIST_QUEUED_FOCUS_KEY];
-          if (!ended && !replaced) {
-            takeInitialFocus(hadFocusInside);
+          if (ended) {
+            return;
           }
+          // The list's frame clears the mark. One that is still there with nothing queued lost its place to another focus, which
+          // keeps it. With a focus still queued, the list moved its own, or another came since: wait for that one too.
+          if (waiting[LIST_QUEUED_FOCUS_KEY] === true && !isFocusQueued()) {
+            delete waiting[LIST_QUEUED_FOCUS_KEY];
+            return;
+          }
+          takeInitialFocus(hadFocusInside);
         });
         return;
       }
