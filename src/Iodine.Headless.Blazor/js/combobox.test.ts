@@ -157,6 +157,22 @@ describe('the input', () => {
     expect(changes.map((change) => [change.text, change.compositionEnd === true])).toEqual([['a', true]]);
   });
 
+  // React's tracker follows every write to the input, so the text the composition ended on is forgotten with one.
+  it('port: a text typed again after the consumer replaced the composed one is reported', () => {
+    const { input, fake, handle } = setupInput();
+    input.dispatchEvent(new CompositionEvent('compositionstart'));
+    typeInto(input, 'ab', 'insertCompositionText');
+    input.dispatchEvent(new CompositionEvent('compositionend'));
+    handle.update(options({ value: '', valueRevision: 1, inputAck: 2 }));
+    expect(input.value).toBe('');
+    typeInto(input, 'ab', 'insertFromPaste');
+    expect(fake.reported<ComboboxInputChange>('OnInputChange').map((change) => [change.text, change.composing, change.compositionEnd === true])).toEqual([
+      ['ab', true, false],
+      ['ab', false, true],
+      ['ab', false, false],
+    ]);
+  });
+
   it('port: on Android a composition is not tracked, so each change is committed as typed input', () => {
     const { input, fake } = setupInput('', {}, false, android);
     input.dispatchEvent(new CompositionEvent('compositionstart'));

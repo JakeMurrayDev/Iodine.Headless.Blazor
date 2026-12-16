@@ -707,6 +707,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         const next = composing ? null : resolveCommittedValue(seq, options.inputAck ?? 0, options.value, element.value);
         if (next !== null) {
           element.value = next;
+          // React's tracker follows the write, so the text the composition ended on can be typed or pasted anew.
+          compositionText = null;
         }
       }
       if (navigationKeys.length > 0 || heldEnters.length > 0) {
