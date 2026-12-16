@@ -117,6 +117,7 @@ public static class FixtureCatalog
         ["number-field-form"] = new(typeof(NumberFieldFormFixture)),
         ["number-field-input"] = new(typeof(NumberFieldInputFixture)),
         ["number-field-latency"] = new(typeof(NumberFieldLatencyFixture)),
+        ["number-field-submit"] = new(typeof(NumberFieldSubmitFixture)),
         ["number-field-scrub"] = new(typeof(NumberFieldScrubFixture)),
         ["number-field-toolbar"] = new(typeof(NumberFieldToolbarFixture)),
         ["otp-field-basic"] = new(typeof(OtpFieldBasicFixture)),

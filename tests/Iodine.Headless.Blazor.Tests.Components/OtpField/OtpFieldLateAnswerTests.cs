@@ -133,6 +133,36 @@ public sealed class OtpFieldLateAnswerTests : IDisposable
         Assert.Equal(["hidden 12345", "hidden 123456", "complete 123456"], log);
     }
 
+    // Base UI submits inside the last digit's own event, with the code in the hidden input. By the time the page hears of it
+    // here, the value can be another: the module submits the code C# names.
+    [Theory(DisplayName = "port: AutoSubmit names the code that completed, whatever became of it")]
+    [InlineData("<9", false, "12349")]
+    [InlineData("9", false, "123459")]
+    [InlineData("98", true, "98")]
+    [Trait("Requirement", "OTP-EVT-13")]
+    public async Task AutoSubmit_names_the_code_that_completed_whatever_became_of_it(string keys, bool clears, string expected)
+    {
+        string value = "12345";
+        IRenderedComponent<OtpFieldRoot> cut = null!;
+        cut = test.RenderSix(p => p
+            .Add(x => x.Value, value)
+            .Add(x => x.ValueChanged, (string next) => Show(next))
+            .Add(x => x.AutoSubmit, true)
+            .Add(x => x.OnValueComplete, (OtpFieldCompleteEventArgs _) => Show(clears ? string.Empty : value)));
+
+        await test.EditAsync(cut, 5, "input", "6", 1);
+        await TypeAsync(cut, keys, 1);
+
+        OtpFieldOptions last = test.OtpOptions[^1];
+        Assert.Equal((expected, 1, "123456"), (last.Value, last.SubmitRevision, last.SubmitValue));
+
+        void Show(string next)
+        {
+            value = next;
+            cut.Render(p => p.Add(x => x.Value, next));
+        }
+    }
+
     // Base UI raises onValueComplete inside the last digit's own event, so no later key can come before it.
     [Theory(DisplayName = "port: a key right behind the last digit leaves the code its completion")]
     [InlineData("<9", "12349")]

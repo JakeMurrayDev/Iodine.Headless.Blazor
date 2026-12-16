@@ -442,44 +442,30 @@ export function attach(
   };
   input[inputRevision] = nextRevision;
   const releaseMirror = hidden !== null ? mirrorValueAttribute(hidden) : null;
-  // Audit finding F7: the latest revision C# answered, the hidden input's value C# holds, and a submit held until C# has
-  // answered the reports made before it and the `form` module has written that value. The `form` module reports the hidden
-  // input's validity to C# in the same update that writes the value, so the submit request reaches C# after it, as each
-  // report did; the form, the browser's validation and every listener see the value Base UI's hidden input would hold.
+  // Audit finding F7: the latest revision C# answered, and the hidden input's value C# holds. A submit of the form waits until
+  // C# has answered every report and the `form` module has written that value. The `form` module reports the hidden input's
+  // validity to C# in the same update that writes the value, so the submit request reaches C# after it, as each report did;
+  // the form, the browser's validation and every listener see the value Base UI's hidden input would hold.
   let answered = 0;
   let expectedHidden: string | null = null;
-  let releaseQueued = false;
-  const submits = holdSubmits(input, () => hidden?.form ?? input.form, () => (answered >= revision ? 0 : revision));
   // The review of the audit fixes (2026-12-01): the `form` module's write of C#'s value arrives with C#'s answer, in the same
-  // round trip; a hidden input that never takes it (the browser sanitising the value, no `form` module write) releases the
-  // submit `HELD_SUBMIT_BOUND_MS` after the answer, with the value it holds, so a submit is never held for ever.
-  let boundTimer: ReturnType<typeof setTimeout> | undefined;
-  const clearBound = () => {
-    clearTimeout(boundTimer);
-    boundTimer = undefined;
+  // round trip. A hidden input that never takes it (the browser sanitising the value, no `form` module write) is given up
+  // `HELD_SUBMIT_BOUND_MS` after the answer, and the value it holds goes, so a submit is never held for ever. The timer runs
+  // while the value is awaited.
+  let unwritten: ReturnType<typeof setTimeout> | undefined;
+  const stopAwaiting = () => {
+    clearTimeout(unwritten);
+    unwritten = undefined;
   };
-  // In a microtask, so the `form` module's update that wrote the value has finished (its report sent) when the submit runs.
-  const releaseWhenCurrent = () => {
-    if (releaseQueued || !submits.due(answered)) {
-      return;
+  const submits = holdSubmits(input, {
+    form: () => hidden?.form ?? input.form,
+    behind: () => answered < revision || (unwritten !== undefined && hidden!.value !== expectedHidden),
+  });
+  const onHiddenWritten = () => {
+    if (unwritten !== undefined && hidden!.value === expectedHidden) {
+      stopAwaiting();
+      submits.settle();
     }
-    if (hidden !== null && expectedHidden !== null && hidden.value !== expectedHidden) {
-      boundTimer ??= setTimeout(() => {
-        boundTimer = undefined;
-        if (!disposed) {
-          submits.release();
-        }
-      }, HELD_SUBMIT_BOUND_MS);
-      return;
-    }
-    clearBound();
-    releaseQueued = true;
-    queueMicrotask(() => {
-      releaseQueued = false;
-      if (!disposed) {
-        submits.release();
-      }
-    });
   };
 
   // The review of the audit fixes (2026-12-01; finding F9): on Server C# reads a C# consumer's keydown verdict from Blazor's
@@ -516,7 +502,7 @@ export function attach(
     twin.report(method, payload);
   };
   // The `form` module writes the hidden input's value through the mirror below, which keeps the attribute equal to it.
-  const hiddenWrites = hidden !== null && typeof MutationObserver === 'function' ? new MutationObserver(releaseWhenCurrent) : null;
+  const hiddenWrites = hidden !== null && typeof MutationObserver === 'function' ? new MutationObserver(onHiddenWritten) : null;
   hiddenWrites?.observe(hidden!, { attributes: true, attributeFilter: ['value'] });
 
   // The handover at attach (ADR 04 Amendments 2026-10-18): C# rendered the first text; from now on the module writes it.
@@ -524,6 +510,13 @@ export function attach(
   const write = (next: NumberFieldOptions) => {
     if (typeof next.hidden === 'string') {
       expectedHidden = next.hidden;
+      stopAwaiting();
+      if (hidden !== null && hidden.value !== expectedHidden) {
+        unwritten = setTimeout(() => {
+          unwritten = undefined;
+          submits.settle();
+        }, HELD_SUBMIT_BOUND_MS);
+      }
     }
     answered = Math.max(answered, next.revision);
     if (typeof next.version === 'number') {
@@ -550,7 +543,8 @@ export function attach(
       known = selectionOf();
       moved = null;
     }
-    releaseWhenCurrent();
+    // In a microtask, once the update that brought the answer has run to its end.
+    queueMicrotask(submits.settle);
   };
 
   const inactive = () => gate.disabled === true || gate.readOnly === true;
@@ -884,7 +878,7 @@ export function attach(
       hidden?.removeEventListener('focus', onHiddenFocus, true);
       hidden?.removeEventListener('change', onHiddenChange);
       hiddenWrites?.disconnect();
-      clearBound();
+      stopAwaiting();
       deferredStep = null;
       stepChannel?.port1.close();
       stepChannel?.port2.close();

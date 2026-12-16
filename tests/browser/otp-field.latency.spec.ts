@@ -248,3 +248,25 @@ for (const pace of [80, 120]) {
     await expect(field.fixture).toHaveAttribute('data-completes', '123456:input-change');
   });
 }
+
+// The second round of the review (2026-12-16, R2-2): Base UI submits inside the last digit's own event. Here the page hears of
+// it later, and posted what the hidden input held by then: the code a later key had cut or changed, or the app had cleared,
+// which the browser's check refused. The completion names the code, and that is the one posted.
+for (const [delay, pace] of [[0, 30], [0, 120], [100, 30], [100, 120], [400, 120]] as const) {
+  for (const { name, query, acts, ...expected } of [
+    { name: 'a code corrected right behind its last digit', query: '?case=named', acts: ['=123456', 'Backspace', '=7'], slots: '12347_', hidden: '12347' },
+    { name: 'a code the app keeps, corrected right behind its last digit', query: '?case=kept', acts: ['=123456', 'Backspace', '=7'], slots: '12347_', hidden: '12347' },
+    { name: 'a code with a digit too many', query: '?case=named', acts: ['=1234567'], slots: '123457', hidden: '123457' },
+    { name: 'a code the app clears, with the next one behind it', query: '?case=kept&clears', acts: ['=12345698'], slots: '98____', hidden: '98' },
+  ]) {
+    test(`port: AutoSubmit posts ${name}, ${delay} ms each way, ${pace} ms a key`, async ({ page, mode }) => {
+      const { field, expectSubmits } = await openForm(page, mode, delay, query);
+
+      await act(page, field, acts, pace);
+
+      await expectSubmits(['123456']);
+      await expectOutcome(page, field, delay, expected);
+      await expect(field.fixture).toHaveAttribute('data-completes', '123456:input-change');
+    });
+  }
+}

@@ -7,7 +7,8 @@
     OTP-FRM-07, OTP-FRM-13). Six slots `slot-{i}` in every case. A native form records each submit's `otp` value in
     `window.otpSubmits` and prevents it. `?case=`:
     `default` (a native form, no AutoSubmit), `plain` (a native form, with `?novalidate` unchecked by the browser, around a field
-    whose value the app keeps, Name otp, Required, no AutoSubmit), `named` (a native form, Name otp, Required, AutoSubmit), `iodine` (a Form whose
+    whose value the app keeps, Name otp, Required, no AutoSubmit), `named` (a native form, Name otp, Required, AutoSubmit), `kept` (as `named`,
+    around a field whose value the app keeps, and empties once it is complete with `?clears`), `iodine` (a Form whose
     OnSubmit counts into data-submits and prevents the native submit, a FieldRoot named otp, AutoSubmit), `iodine-invalid` (as `iodine` with a Validate
     that answers "Invalid OTP" and a FieldError `error`), `first-invalid` (a Form with an `email` FieldRoot whose Validate
     answers "Required", its FieldLabel, FieldControl and FieldError, then a FieldRoot otp with AutoSubmit), `external`
@@ -33,6 +34,12 @@
         case "named":
             <form data-testid="form" aria-label="verification" onsubmit="@RecordNative">
                 <OtpFieldRoot @ref="Root" Length="6" Name="otp" Required="true" AutoSubmit="true" OnValueComplete="RecordComplete" data-testid="root">@Slots</OtpFieldRoot>
+                <button type="submit">Submit</button>
+            </form>
+            break;
+        case "kept":
+            <form data-testid="form" onsubmit="@RecordNative">
+                <OtpFieldRoot @ref="Root" Length="6" @bind-Value="code" Name="otp" Required="true" AutoSubmit="true" OnValueComplete="CompleteKept" data-testid="root">@Slots</OtpFieldRoot>
                 <button type="submit">Submit</button>
             </form>
             break;
@@ -96,6 +103,15 @@
     {
         submits++;
         args.PreventNativeSubmit();
+    }
+
+    private void CompleteKept(OtpFieldCompleteEventArgs args)
+    {
+        RecordComplete(args);
+        if (Flag("clears"))
+        {
+            code = string.Empty;
+        }
     }
 
     private static ValueTask<FieldValidationResult?> Invalid(FieldValidationArguments arguments) =>

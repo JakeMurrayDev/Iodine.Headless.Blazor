@@ -246,3 +246,145 @@ for (const delay of DELAYS) {
     });
   }
 }
+
+// The second round of the typing review (2026-12-16, R2-1; NUM-FRM-01, OTP-FRM-01): the hidden inputs of a form's fields take
+// their values with C#'s answers, so a submit right behind the last key waits for all of them. Each field held submits for
+// itself alone: the first one's answer sent the form without the second one's value, or into the browser's check of it.
+interface Submits {
+  fixture: Locator;
+  /** Checks what the browser posted, once every answer arrived and again a little later, and what a Form's OnSubmit got. */
+  expectPosts(posts: string[], submits?: string): Promise<void>;
+}
+
+async function openForm(page: Page, mode: RenderMode, delay: number, query: string): Promise<Submits> {
+  test.skip(mode === 'wasm' && delay > 0, 'WebAssembly has no circuit to delay.');
+  if (delay > 0) {
+    await delayCircuit(page, delay);
+  }
+  // The last listener of the page: what nobody prevented is posted.
+  await page.addInitScript(() => {
+    const posts: string[] = [];
+    (window as unknown as { posts: string[] }).posts = posts;
+    window.addEventListener('submit', (event) => {
+      if (!event.defaultPrevented) {
+        event.preventDefault();
+        const data = [...new FormData(event.target as HTMLFormElement, event.submitter)];
+        posts.push(data.map(([name, value]) => `${name}=${String(value)}`).join('&'));
+      }
+    });
+  });
+  await page.goto(`/${mode}/number-field-submit${query}`, { waitUntil: 'commit' });
+  const fixture = page.locator('[data-fixture="number-field-submit"][data-interactive="true"]');
+  await fixture.waitFor();
+  await expect(fixture).toHaveAttribute('data-attached', 'true');
+  return {
+    fixture,
+    async expectPosts(posts, submits) {
+      const state = async () => ({
+        posts: await page.evaluate(() => (window as unknown as { posts: string[] }).posts),
+        submits: await fixture.getAttribute('data-submits'),
+      });
+      const expected = { posts, submits: submits ?? '' };
+      await expect.poll(state).toEqual(expected);
+      await page.waitForTimeout(200 + 6 * delay);
+      expect(await state()).toEqual(expected);
+    },
+  };
+}
+
+/** Types into the two fields of a form one after the other: `n` a NumberField, `o` an OtpField. */
+async function fill(page: Page, { fixture }: Submits, kinds: string, pace: number): Promise<string> {
+  const [first, second] = kinds === 'nn' ? (['7', '8'] as const) : kinds === 'on' ? (['123456', '8'] as const) : (['7', '123456'] as const);
+  await fixture.getByTestId(kinds.startsWith('o') ? 'first-0' : 'first').focus();
+  await page.keyboard.type(first, { delay: pace });
+  await page.keyboard.press('Tab');
+  await page.waitForTimeout(pace);
+  await page.keyboard.type(second, { delay: pace });
+  return `first=${first}&second=${second}`;
+}
+
+for (const [delay, pace] of [[0, 120], [100, 30], [100, 120], [400, 30], [400, 120]] as const) {
+  for (const [kinds, names] of [['nn', 'two number fields'], ['on', 'a code and a number'], ['no', 'a number and a code']] as const) {
+    for (const required of [true, false]) {
+      test(`port: Enter behind ${names}${required ? ', both required,' : ''} posts both: ${delay} ms each way, ${pace} ms a key`, { tag: delay === 0 ? ['@coverage'] : [] }, async ({ page, mode }) => {
+        const form = await openForm(page, mode, delay, `?fields=${kinds}${required ? '&required' : ''}`);
+
+        const values = await fill(page, form, kinds, pace);
+        await page.keyboard.press('Enter');
+
+        await form.expectPosts([`${values}&action=save`]);
+      });
+    }
+  }
+}
+
+for (const delay of [0, 100, 400]) {
+  const tag = delay === 0 ? ['@coverage'] : [];
+
+  test(`port: a press of Submit behind two number fields posts both, ${delay} ms each way`, { tag }, async ({ page, mode }) => {
+    const form = await openForm(page, mode, delay, '?fields=nn&required');
+
+    const values = await fill(page, form, 'nn', 30);
+    await form.fixture.getByRole('button', { name: 'Save', exact: true }).click();
+
+    await form.expectPosts([`${values}&action=save`]);
+  });
+
+  test(`port: a button with formnovalidate posts a code the browser would stop and the number behind it, ${delay} ms each way`, { tag }, async ({ page, mode }) => {
+    const form = await openForm(page, mode, delay, '?fields=on&required');
+
+    await form.fixture.getByTestId('first-0').focus();
+    await page.keyboard.type('123', { delay: 30 });
+    await form.fixture.getByTestId('second').click();
+    await page.keyboard.type('8');
+    await form.fixture.getByRole('button', { name: 'Save as draft' }).click();
+
+    await form.expectPosts(['first=123&second=8&action=draft']);
+  });
+
+  test(`port: two forms on a page each post their own field, ${delay} ms each way`, { tag: ['@coverage'] }, async ({ page, mode }) => {
+    const form = await openForm(page, mode, delay, '?fields=nn&form=split&required');
+
+    await form.fixture.getByTestId('first').focus();
+    await page.keyboard.type('7');
+    await form.fixture.getByTestId('second').click();
+    await page.keyboard.type('8');
+    await form.fixture.getByRole('button', { name: 'Save first' }).click();
+    await form.fixture.getByRole('button', { name: 'Save second' }).click();
+
+    await form.expectPosts(['first=7&action=save', 'second=8&action=save']);
+  });
+
+  for (const [kinds, names] of [['nn', 'two number fields'], ['on', 'a code and a number']] as const) {
+    test(`port: Enter behind ${names} in a Form runs OnSubmit once with both values, ${delay} ms each way`, { tag }, async ({ page, mode }) => {
+      const form = await openForm(page, mode, delay, `?fields=${kinds}&form=iodine&required`);
+
+      const values = await fill(page, form, kinds, 30);
+      await page.keyboard.press('Enter');
+
+      await form.expectPosts([`${values}&action=save`], values);
+    });
+  }
+
+  // The save ends right behind the digit, so the Form posts before C# answered it.
+  test(`port: a digit typed while a Form submits belongs to the next submission, ${delay} ms each way`, { tag }, async ({ page, mode }) => {
+    const form = await openForm(page, mode, delay, '?fields=nn&form=iodine&required&saves');
+
+    const values = await fill(page, form, 'nn', PACE);
+    await page.keyboard.press('Enter');
+    await expect(form.fixture).toHaveAttribute('data-saving', 'true');
+    await page.keyboard.type('9');
+    await form.fixture.getByRole('button', { name: 'Saved' }).click();
+
+    await form.expectPosts([`${values}&action=save`], values);
+    await expect(form.fixture.getByTestId('second')).toHaveValue('89');
+  });
+
+  test(`port: AutoSubmit posts the number typed before the code, ${delay} ms each way`, { tag: ['@coverage'] }, async ({ page, mode }) => {
+    const form = await openForm(page, mode, delay, '?fields=no&auto&required');
+
+    const values = await fill(page, form, 'no', 30);
+
+    await form.expectPosts([values]);
+  });
+}

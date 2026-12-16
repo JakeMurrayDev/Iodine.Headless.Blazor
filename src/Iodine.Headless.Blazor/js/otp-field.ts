@@ -55,6 +55,8 @@ export interface OtpFieldOptions extends TwinOptions {
   slotPattern?: string;
   /** Each increase submits the owning form once. */
   submitRevision: number;
+  /** The completed code that submit posts; the value can be another by then. */
+  submitValue?: string | null;
   /** The id of the form that owns the field. */
   form?: string;
   /** The decision points C# answers besides `edit`. */
@@ -173,8 +175,6 @@ function attachWith(
   let answered = options.revision;
   let heldFocus: Element | null = null;
   let openMoves: OtpFieldMove[] = [];
-  // Whether the submit under way is AutoSubmit's, which C# asked for with the code in place.
-  let submitting = false;
   let slotPattern = compilePattern(options.slotPattern);
 
   // OTP-KEY-21..23 (OTPFieldInput.tsx:73-76,189-199): one tracker per slot from `dom`; a slot composes only off Android.
@@ -283,17 +283,28 @@ function attachWith(
     }
     return form;
   };
-  const requestSubmit = () => {
-    const form = owningForm();
-    if (form && typeof form.requestSubmit === 'function') {
-      submitting = true;
-      form.requestSubmit();
-      submitting = false;
+
+  // Base UI submits inside the last digit's event, with the code in the hidden input. C#'s word comes later, when a key or the
+  // app can have changed the value: the hidden input holds the code while the form builds what it posts, inside
+  // `requestSubmit`, then its value again, unless that submit wrote another.
+  const withCode = (code: string | null, submit: () => void) => {
+    const hidden = hiddenInput();
+    const kept = hidden?.value;
+    if (hidden === null || code === null || kept === undefined || kept === code) {
+      submit();
+      return;
+    }
+    hidden.value = code;
+    try {
+      submit();
+    } finally {
+      if (hidden.value === code) {
+        hidden.value = kept;
+      }
     }
   };
-
   // C# writes the hidden input before it answers the edit, so a submit goes ahead with the answer.
-  const submits = holdSubmits(root, owningForm, () => (submitting || answered >= lastEdit ? 0 : lastEdit));
+  const submits = holdSubmits(root, { form: owningForm, behind: () => answered < lastEdit });
 
   const apply = (next: OtpFieldOptions, initial: boolean) => {
     options = next;
@@ -332,11 +343,10 @@ function attachWith(
     }
     if (!initial && next.submitRevision > appliedSubmit) {
       appliedSubmit = next.submitRevision;
-      requestSubmit();
+      const code = next.submitValue ?? null;
+      submits.submit((submit) => withCode(code, submit));
     }
-    if (submits.due(answered)) {
-      submits.release();
-    }
+    submits.settle();
   };
 
   // OTPFieldInput.tsx:134-141: after the commit Base UI focuses and selects the next slot, so a further key replaces its text.

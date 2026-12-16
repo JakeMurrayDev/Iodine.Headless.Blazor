@@ -177,6 +177,10 @@ const liveHandle = Symbol('iodine.form.handle');
 // FRM-EVT-01 (audit F6): set on a form element while its form handle is attached. The library's JS initializer (a bundle of
 // its own, so the key is the global registry's) prevents a native submission of a `form[data-iodine-form]` without it.
 const formAttached = Symbol.for('iodine.form.attached');
+
+// The second round of the typing review (R2-1): `held-submit` holds a submit while a number field or a code field of the
+// form waits for C#. The submission C# confirmed carries the values it validated, so it is marked, and goes ahead.
+const submitConfirmedMark = Symbol.for('iodine.form.confirmed');
 // FRM-DOM-02/03, design point F6 (settled by the orchestrator 2026-10-23; ADR 04 §3's one-way contract): the forms of the
 // page by the token C# draws and never renders, each with the controls enrolled on it. The one module-level registry of
 // the module (js/CONTEXT.md): a control and its form attach in either order, so a control enrols by token, and resolves its
@@ -1212,10 +1216,13 @@ function attachForm(element: HTMLElement, initial: FormSubmitOptions, twinRefere
       }
     }
     pass = true;
+    const marked = form as HTMLFormElement & { [submitConfirmedMark]?: boolean };
+    marked[submitConfirmedMark] = true;
     try {
       form.requestSubmit(button);
     } finally {
       pass = false;
+      delete marked[submitConfirmedMark];
       for (const [control, current, selection] of changed) {
         writeState(control, current);
         if (selection) {

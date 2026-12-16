@@ -904,6 +904,33 @@ describe('otp-field: form (OTP-FRM-14, OTP-EVT-13)', () => {
       expect(submits).toEqual(['123456 alone']);
     });
 
+    // The second round of the review (R2-2): by then the hidden input can hold what a later key, or the app at the completion,
+    // made of the code. Base UI submits inside the last digit's event.
+    it.each([
+      ['a later key has cut it', '12345', 2],
+      ['a later key has changed it', '123457', 2],
+      ['the app has cleared the field', '', 1],
+    ])('port: AutoSubmit posts the code that completed when %s', (_, value, revision) => {
+      const { slots, hidden, submits, answer } = submittable({ value: '12345' });
+      slots[5].focus();
+      type(slots[5], '6');
+
+      answer(value, revision, { submitRevision: 1, submitValue: '123456' });
+
+      expect(submits).toEqual(['123456 alone']);
+      expect(hidden.value).toBe(value);
+    });
+
+    it('port: a value written while AutoSubmit submits stays', () => {
+      const { form, hidden, submits, answer } = submittable({ value: '12345' });
+      form.addEventListener('submit', () => (hidden.value = ''));
+
+      answer('123457', 1, { submitRevision: 1, submitValue: '123456' });
+
+      expect(submits).toEqual(['123456 alone']);
+      expect(hidden.value).toBe('');
+    });
+
     it('port: a press that submits nothing leaves the browser its check', { tags: ['coverage'] }, async () => {
       const { slots, form } = submittable({ value: '12345' });
       slots[5].focus();

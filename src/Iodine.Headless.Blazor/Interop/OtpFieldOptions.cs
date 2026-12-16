@@ -60,6 +60,10 @@ internal sealed record OtpFieldOptions : TwinOptions
     /// <summary>Gets the submit revision; each increase asks the module to submit the owning form.</summary>
     public int SubmitRevision { get; init; }
 
+    // The release-readiness work of 2026-12-16: a later edit, or the app, can have changed the value by the time the module submits.
+    /// <summary>Gets the completed code the submit posts, or <see langword="null"/> before the first submit.</summary>
+    public string? SubmitValue { get; init; }
+
     // OTP-API-13, OTP-EVT-13: the form id the submit resolves first.
     /// <summary>Gets the id of the form that owns the field, or <see langword="null"/>.</summary>
     public string? Form { get; init; }

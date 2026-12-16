@@ -108,6 +108,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
     private GenericEventDetails? pendingCompleteDetails;
     private int pendingCompleteVersion;
     private int submitRevision;
+    private string? submitValue;
     private int processedVersion;
     private OtpFieldRootState? state;
     private RenderFragment? cascade;
@@ -1023,6 +1024,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
         if (AutoSubmit)
         {
             submitRevision++;
+            submitValue = completed;
             StateHasChanged();
         }
     }
@@ -1214,6 +1216,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
             Optimistic = Optimistic ? true : null,
             SlotPattern = SlotPattern,
             SubmitRevision = submitRevision,
+            SubmitValue = submitValue,
             Form = Form,
             Points = Points(mask),
             DevelopmentChecks = DevelopmentWarnings.IsEnabled ? true : null,
