@@ -949,35 +949,37 @@ describe('the viewport', () => {
   });
 
   // PSH-ARIA-05 (utils/FocusGuard.tsx:16-24): the guards Base UI renders at F6 are the buttons VoiceOver can land on.
-  it.each([true, false])('port: the guards F6 makes tabbable are buttons for VoiceOver on WebKit alone (webkit=%s)', async (webkit) => {
-    vi.resetModules();
-    vi.doMock('./platform', async (importOriginal) => {
-      const { platform } = await importOriginal<typeof import('./platform')>();
-      return { platform: { ...platform, engine: { ...platform.engine, webkit }, screenReader: { voiceOver: true } } };
+  for (const webkit of [true, false]) {
+    it(`port: the guards F6 makes tabbable are buttons for VoiceOver on WebKit alone (webkit=${webkit})`, { tags: webkit ? [] : ['coverage'] }, async () => {
+      vi.resetModules();
+      vi.doMock('./platform', async (importOriginal) => {
+        const { platform } = await importOriginal<typeof import('./platform')>();
+        return { platform: { ...platform, engine: { ...platform.engine, webkit }, screenReader: { voiceOver: true } } };
+      });
+      const module = await import('./toast');
+      vi.doUnmock('./platform');
+      const element = document.createElement('div');
+      element.tabIndex = -1;
+      document.body.append(element);
+      const guards = renderGuards(element, -1);
+      guards.forEach((guard) => guard.setAttribute('aria-hidden', 'true'));
+      const read = () => guards.map((guard) => [guard.getAttribute('role'), guard.getAttribute('aria-hidden')]);
+      const current = options({ part: 'viewport', empty: false, hovering: false, focused: false, hasEnding: false });
+      const handle = module.attach(element, current, createFakeTwin().twin);
+      handles.push(handle);
+      expect(read()).toEqual(Array(3).fill([null, 'true']));
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F6', cancelable: true }));
+      expect(read()).toEqual(Array(3).fill(webkit ? ['button', null] : [null, 'true']));
+
+      // The guards C# renders again once the list was empty are in the tab order from their first render.
+      guards.forEach((guard) => guard.remove());
+      const next = renderGuards(element, 0);
+      next.forEach((guard) => guard.setAttribute('aria-hidden', 'true'));
+      handle.update(current);
+      expect(next.map((guard) => guard.getAttribute('role'))).toEqual(Array(3).fill(webkit ? 'button' : null));
     });
-    const module = await import('./toast');
-    vi.doUnmock('./platform');
-    const element = document.createElement('div');
-    element.tabIndex = -1;
-    document.body.append(element);
-    const guards = renderGuards(element, -1);
-    guards.forEach((guard) => guard.setAttribute('aria-hidden', 'true'));
-    const read = () => guards.map((guard) => [guard.getAttribute('role'), guard.getAttribute('aria-hidden')]);
-    const current = options({ part: 'viewport', empty: false, hovering: false, focused: false, hasEnding: false });
-    const handle = module.attach(element, current, createFakeTwin().twin);
-    handles.push(handle);
-    expect(read()).toEqual(Array(3).fill([null, 'true']));
-
-    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F6', cancelable: true }));
-    expect(read()).toEqual(Array(3).fill(webkit ? ['button', null] : [null, 'true']));
-
-    // The guards C# renders again once the list was empty are in the tab order from their first render.
-    guards.forEach((guard) => guard.remove());
-    const next = renderGuards(element, 0);
-    next.forEach((guard) => guard.setAttribute('aria-hidden', 'true'));
-    handle.update(current);
-    expect(next.map((guard) => guard.getAttribute('role'))).toEqual(Array(3).fill(webkit ? 'button' : null));
-  });
+  }
 
   // PR 385's verifier nit (issue 316's follow-up): a viewport moved into a same-origin iframe has its guards in the frame's
   // realm, where `instanceof HTMLElement` of the host window is false.

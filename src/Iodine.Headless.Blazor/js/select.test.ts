@@ -589,7 +589,7 @@ describe('select module: aligned placement (port titles)', () => {
     { webkit: true, scale: 2, fallbacks: 1 },
     { webkit: true, scale: 1, fallbacks: 0 },
     { webkit: false, scale: 2, fallbacks: 0 },
-  ])('port: a pinch-zoomed page falls back on WebKit alone (webkit=$webkit, scale=$scale)', async ({ webkit, scale, fallbacks }) => {
+  ])('port: a pinch-zoomed page falls back on WebKit alone (webkit=$webkit, scale=$scale)', { tags: ['coverage'] }, async ({ webkit, scale, fallbacks }) => {
     vi.resetModules();
     vi.doMock('./platform', async (importOriginal) => {
       const actual = await importOriginal<typeof import('./platform')>();

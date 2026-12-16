@@ -1631,7 +1631,7 @@ describe('FloatingFocusManager', () => {
     });
 
     // Closed before the attach arrived: what C# sends next, such as the element its resolver answered, names the target.
-    it('port: a popup hidden before the manager attached returns the focus when C# stops the manager', async () => {
+    it('port: a popup hidden before the manager attached returns the focus when C# stops the manager', { tags: ['coverage'] }, async () => {
       const trigger = element('button', 'trigger', { id: 'trigger' });
       const target = element('input', 'target', { id: 'target' });
       const popup = element('div', undefined, { hidden: '' });
@@ -1647,7 +1647,7 @@ describe('FloatingFocusManager', () => {
       expect(document.activeElement).toBe(target);
     });
 
-    it('port: a popup closed before the manager attached and hidden after it waits for the target C# sends', async () => {
+    it('port: a popup closed before the manager attached and hidden after it waits for the target C# sends', { tags: ['coverage'] }, async () => {
       const trigger = element('button', 'trigger', { id: 'trigger' });
       const target = element('input', 'target', { id: 'target' });
       const popup = element('div');

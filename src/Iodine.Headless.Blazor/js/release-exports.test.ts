@@ -58,7 +58,7 @@ describe('the exports of a Release build', () => {
 
   afterAll(() => rmSync(temporary, { recursive: true, force: true }));
 
-  it('port: every module keeps its attach, and the initializer its callbacks', () => {
+  it('port: every module keeps its attach, and the initializer its callbacks', { tags: ['coverage'] }, () => {
     expect(entries.length).toBeGreaterThan(20);
     for (const [source, names] of release) {
       expect(names, source).toContain(source === 'js/initializer.ts' ? 'beforeWebStart' : 'attach');

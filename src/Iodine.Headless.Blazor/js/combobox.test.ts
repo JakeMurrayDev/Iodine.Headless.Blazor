@@ -158,7 +158,7 @@ describe('the input', () => {
     ]);
   });
 
-  it('port: a composition that ends on the text it began with reports no typed change for the input that follows it', () => {
+  it('port: a composition that ends on the text it began with reports no typed change for the input that follows it', { tags: ['coverage'] }, () => {
     const { input, fake } = setupInput('a');
     input.dispatchEvent(new CompositionEvent('compositionstart'));
     input.dispatchEvent(new CompositionEvent('compositionend'));
@@ -1984,29 +1984,31 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect(clicks).toEqual(['pineapple']);
     });
 
-    it.each([
+    for (const [when, attachFirst] of [
       ['before the query\'s answer', true],
       ['after the query\'s answer', false],
-    ])('port: arrows typed on the shown list run once over the items of the query they followed, when the list attaches %s', (_, attachFirst) => {
-      const { harness, input, clicks, show } = typed();
-      typeInto(input, 'a');
-      show(1);
-      harness.popup.setOpen(true, 'none');
-      harness.showList();
-      typeInto(input, 'ap');
-      keyDown(input, 'ArrowDown');
-      if (attachFirst) {
-        harness.setOpen(true);
-        keyDown(input, 'Enter');
-        harness.setItems(['apple', 'pineapple']);
-        show(2);
-      } else {
-        show(2);
-        keyDown(input, 'Enter');
-        harness.setOpen(true);
-      }
-      expect(clicks).toEqual(['apple']);
-    });
+    ] as const) {
+      it(`port: arrows typed on the shown list run once over the items of the query they followed, when the list attaches ${when}`, { tags: attachFirst ? ['coverage'] : [] }, () => {
+        const { harness, input, clicks, show } = typed();
+        typeInto(input, 'a');
+        show(1);
+        harness.popup.setOpen(true, 'none');
+        harness.showList();
+        typeInto(input, 'ap');
+        keyDown(input, 'ArrowDown');
+        if (attachFirst) {
+          harness.setOpen(true);
+          keyDown(input, 'Enter');
+          harness.setItems(['apple', 'pineapple']);
+          show(2);
+        } else {
+          show(2);
+          keyDown(input, 'Enter');
+          harness.setOpen(true);
+        }
+        expect(clicks).toEqual(['apple']);
+      });
+    }
 
     it('port: an Enter typed before the open of a query that C# answers without opening submits the form, and the arrows before it run on no later open', () => {
       const { harness, input, clicks, show } = typed();
@@ -2057,28 +2059,30 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect(clicks).toEqual(['pineapple']);
     });
 
-    it.each([
+    for (const [does, enters, chosen] of [
       ['runs the arrow and the Enter that chose an item before it', true, ['pineapple']],
       ['drops an arrow with no Enter after it', false, []],
-    ])('port: leaving the input before its typed open arrives %s', (_, enters, chosen) => {
-      const { harness, input, clicks, show } = typed({ autoHighlight: 'input-change' });
-      const next = document.createElement('button');
-      document.body.append(next);
-      typeInto(input, 'p');
-      keyDown(input, 'ArrowDown');
-      if (enters) {
-        keyDown(input, 'Enter');
-      }
-      next.focus();
-      harness.setItems(['apple', 'pineapple']);
-      harness.showList();
-      show(1);
-      harness.setOpen(true);
-      expect([clicks, document.activeElement]).toEqual([chosen, next]);
-      expect(harness.activeIndex).toBe(enters ? 1 : null);
-    });
+    ] as const) {
+      it(`port: leaving the input before its typed open arrives ${does}`, { tags: enters ? [] : ['coverage'] }, () => {
+        const { harness, input, clicks, show } = typed({ autoHighlight: 'input-change' });
+        const next = document.createElement('button');
+        document.body.append(next);
+        typeInto(input, 'p');
+        keyDown(input, 'ArrowDown');
+        if (enters) {
+          keyDown(input, 'Enter');
+        }
+        next.focus();
+        harness.setItems(['apple', 'pineapple']);
+        harness.showList();
+        show(1);
+        harness.setOpen(true);
+        expect([clicks, document.activeElement]).toEqual([chosen, next]);
+        expect(harness.activeIndex).toBe(enters ? 1 : null);
+      });
+    }
 
-    it('port: an Escape typed before the query\'s open closes it, so the keys after it choose nothing', () => {
+    it('port: an Escape typed before the query\'s open closes it, so the keys after it choose nothing', { tags: ['coverage'] }, () => {
       const { harness, input, clicks, show } = typed({ autoHighlight: 'input-change' });
       typeInto(input, 'p');
       keyDown(input, 'ArrowDown');
