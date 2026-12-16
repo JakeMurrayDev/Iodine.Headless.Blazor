@@ -1385,8 +1385,13 @@ export function attach(
         addPreviouslyFocusedElement(target);
       }
 
+      // Base UI judges the target in the microtask, before React commits. A close that WebAssembly commits inside an earlier
+      // report of the same Tab has removed the popup's guards by then (Firefox runs no microtask between the `focusout` and the
+      // `focusin` of one move), so a target that was the popup's own when the focus moved stays so.
+      const movedToOwnNode = !isUnrelatedTarget(relatedTarget, reference, floating, portal);
+
       queueMicrotask(() => {
-        const movedToUnrelatedNode = isUnrelatedTarget(relatedTarget, reference, floating, portal);
+        const movedToUnrelatedNode = !movedToOwnNode && isUnrelatedTarget(relatedTarget, reference, floating, portal);
 
         if (currentTarget === reference && floatingFocusElement) {
           handleTabIndex(floatingFocusElement);

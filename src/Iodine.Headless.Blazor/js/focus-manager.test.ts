@@ -3411,6 +3411,35 @@ describe('FloatingFocusManager', () => {
         expect(document.activeElement).toBe(app.last);
       });
 
+      // Firefox runs no microtask between the `focusout` and the `focusin` of one Tab, so the judgment of both `focusout`s of
+      // the chain (popup to inside guard, inside guard to outside guard; the Positioner holds both) runs after the guard's
+      // close, which WebAssembly commits inside the report: the guards are gone by then.
+      it('port: tabbing out asks for one close where C# removes the popup and its guards inside the report', async () => {
+        const app = renderTabbingApp();
+        app.reference.click();
+        const positioner = element('div', 'positioner');
+        app.floating.setAttribute('data-open', '');
+        positioner.append(insideGuard(), app.floating, insideGuard());
+        app.portal.node.append(positioner);
+        const manager = attachManager(app.floating, { modal: false, treatPopupAsFloatingElement: false });
+        app.portal.syncOutsideGuards();
+        await settle();
+        expect(document.activeElement).toBe(byTestId('inside'));
+        answerInside(manager, FOCUS_OUT_CLOSE_REPORT, () => {
+          manager.update({ answered: (manager.options.answered ?? 0) + 1, answeredClose: true });
+          app.floating.removeAttribute('data-open');
+          positioner.remove();
+          for (const guard of document.querySelectorAll('[data-type="outside"]')) {
+            guard.remove();
+          }
+        });
+
+        await tab();
+
+        expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(1);
+        expect(document.activeElement).toBe(app.last);
+      });
+
       it('shift+tab', async () => {
         const app = renderTabbingApp();
 
