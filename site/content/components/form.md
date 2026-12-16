@@ -28,6 +28,8 @@ A submission that passed validation runs `OnFormSubmit`, which can send the valu
 
 <demo name="form/server-errors"></demo>
 
+Give a field whose errors can come from the server a `<FieldError />` without `Match`. One with a `Match` shows only while that check fails.
+
 ### Submit form values as an object
 
 `OnFormSubmit` receives the values of the form's named fields as `args.Values`, a read-only dictionary by field name. Read them with `TryGetValue<T>`: a `FieldControl` gives a `string`, a number field a `double`, a switch or a checkbox a `bool`. This is useful when you need to transform the values before submission, or send them to another API.

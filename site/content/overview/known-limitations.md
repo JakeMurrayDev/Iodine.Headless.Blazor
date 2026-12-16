@@ -43,6 +43,7 @@ On Blazor Server your C# runs at the other end of a network connection. The libr
 | `AutoSubmit` submits the library's `Form`, or an `EditForm`, with the code C# has by then. A key typed right behind the last digit can change it. A plain form always sends the completed code. | Read the code in `OnValueComplete`. |
 | A form submitted within a round trip of a press on a `NumberField`'s increment or decrement button sends the number from before the press. | Nothing for most apps: it takes a submit within a fraction of a second. |
 | When you cancel a checkbox, switch or radio change, or don't apply it, what the user sees never changes, but the hidden form input keeps the rejected value for about two round trips. A form submitted in that window sends it. | Check the value again when you handle the form, as with any input. |
+| While the server is too busy to answer, two items pressed in a `ToggleGroup`, a `CheckboxGroup` or an `Accordion` with `Multiple` can keep only the last press. | Raise `MaxBufferedUnacknowledgedRenderBatches`, as shown below. |
 | `PreventPartHandler()` in a C# handler can't stop what JavaScript already did: opening a list with a key, starting a drag, stepping a number field. | Cancel the resulting change in `OnOpenChange` or `OnValueChange`, or call `preventDefault()` in a JavaScript listener on the element. |
 | `Cancel()` in a context menu's `OnOpenChange` keeps the menu closed, but the browser's own menu doesn't appear instead. | Disable the trigger where you want the browser's menu. |
 
