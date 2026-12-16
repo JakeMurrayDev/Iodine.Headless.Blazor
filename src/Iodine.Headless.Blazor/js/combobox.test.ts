@@ -1325,6 +1325,19 @@ describe('an Enter before the popup list attaches (port)', () => {
     expect([fake.reported('OnEnterClose').length, submits(), clicks.filter((id) => id.includes('item'))]).toEqual([1, 1, []]);
   });
 
+  // The second review of the fixes, 2026-12-16: an application hides a list without items, as Base UI's form handbook does with
+  // `data-empty:hidden`. No batch shows that one, so its keys were held for the whole bound, on WebAssembly too.
+  it('port: an Enter on an open input whose list the application hides closes at once', () => {
+    const { harness, fake } = setupList();
+    harness.reference.focus();
+    harness.setOpen(true);
+    harness.floating!.style.display = 'none';
+
+    const enter = keyDown(harness.reference, 'Enter');
+
+    expect([enter.defaultPrevented, fake.reported('OnEnterClose').length]).toEqual([false, 1]);
+  });
+
   // The review of 2026-12-01: only a list the open rendered is waited for. A popup that renders no List part, or a list not
   // in the document, has no attach coming, so the Enter closes at once and the keydown stays the form's. A coverage title:
   // f4c9e647 held nothing, so it passes there; it is red against this branch's first hold, which waited for any list.

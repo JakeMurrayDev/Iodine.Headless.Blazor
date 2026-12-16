@@ -65,7 +65,7 @@
     <ComboboxRoot TValue="string" Items="s_names" AutoHighlight="highlight" OnValueChange="@(change => Ran(change.Value))" OnOpenChange="@(change => Opened("combobox", change.Value))">
         <ComboboxInput id="@("combobox" + kind)" aria-label="@("Combobox" + kind)" />
         <ComboboxPortal>
-            <ComboboxPositioner>
+            <ComboboxPositioner class="sc-hides-empty">
                 <ComboboxPopup class="sc sc-popup">
                     <ComboboxList>
                         <ItemContent Context="item">
@@ -80,7 +80,7 @@
     <AutocompleteRoot TValue="string" Items="s_names" AutoHighlight="highlight" OnOpenChange="@(change => Opened("autocomplete", change.Value))">
         <AutocompleteInput id="@("autocomplete" + kind)" aria-label="@("Autocomplete" + kind)" />
         <AutocompletePortal>
-            <AutocompletePositioner>
+            <AutocompletePositioner class="sc-hides-empty">
                 <AutocompletePopup class="sc sc-popup">
                     <AutocompleteList>
                         <ItemContent Context="item">

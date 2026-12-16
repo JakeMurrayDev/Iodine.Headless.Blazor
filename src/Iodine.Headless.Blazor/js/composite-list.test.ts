@@ -3436,10 +3436,11 @@ describe('list navigation rows without a Base UI title (port)', () => {
 
     it('port: the keys pressed while an open list is not shown yet wait for it, in order', async () => {
       const harness = app({ items: ['one', 'two', 'three', 'four'], keepMounted: true, list: { focusItemOnOpen: true, selectedIndex: 1 } });
-      let visible = false;
-      menu(harness).checkVisibility = () => visible;
-      harness.item(3).checkVisibility = () => visible;
-      harness.item(2).checkVisibility = () => visible;
+      // As C# renders a closed Positioner; jsdom has no `checkVisibility` that reads the ancestors.
+      menu(harness).hidden = true;
+      menu(harness).setAttribute('data-closed', '');
+      harness.item(3).checkVisibility = () => !menu(harness).hidden;
+      harness.item(2).checkVisibility = () => !menu(harness).hidden;
       const ran: (string | null)[] = [];
       document.body.addEventListener('keydown', (event) => {
         if (event.key === 'Enter') {
@@ -3453,8 +3454,8 @@ describe('list navigation rows without a Base UI title (port)', () => {
       keyDown(harness.reference, 'ArrowDown');
       keyDown(harness.reference, 'Enter');
       expect(ran).toEqual([]);
-      visible = true;
-      menu(harness).setAttribute('data-open', '');
+      menu(harness).hidden = false;
+      menu(harness).removeAttribute('data-closed');
       await settle();
       expect(ran).toEqual(['four']);
     });

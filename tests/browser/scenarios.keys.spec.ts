@@ -38,6 +38,9 @@ const rows: [List, string, Ending][] = [
   ['combobox', 'l i ArrowDown ArrowDown Enter', { ran: 'Lima', text: 'Lima' }],
   ['combobox', 'b ArrowDown e ArrowDown ArrowDown Enter', { ran: 'Bergen', text: 'Bergen' }],
   ['combobox', 'b e Tab', { focus: 'autocomplete' }],
+  // The page hides a list without items, so no batch shows it.
+  ['combobox', 'z z Enter', { text: '' }],
+  ['autocomplete', 'z z Enter', { text: 'zz' }],
   ['combobox-auto', 'l ArrowDown Enter', { ran: 'Lima', text: 'Lima' }],
   ['autocomplete', 'b e r ArrowDown Enter', { text: 'Berlin' }],
   ['file', 'Enter ArrowDown Enter', { ran: 'open' }],

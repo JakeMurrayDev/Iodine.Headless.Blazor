@@ -3158,12 +3158,12 @@ function navigateTo(state: ListState, handle: ListHandle, event?: Event): void {
 // commit. While the session stays open, the wait ends with the batch that shows the list: C# renders the attributes that
 // hide it on the list or an ancestor (a closed Positioner's `hidden`), so an attribute change there is where visibility
 // can change. The observer runs in the microtask after the batch, before paint; a close or a later wait stops it.
-function waitForShow(state: ListState, handle: ListHandle, element: Element, then: () => void): void {
+function waitForShow(state: ListState, handle: ListHandle, element: Element, shown: () => boolean, then: () => void): void {
   state.stopWaitForShow?.();
   const observer = new MutationObserver(() => {
     if (!isOpen(state, handle.session) || state.floating?.element !== element) {
       stop();
-    } else if (isShown(element)) {
+    } else if (shown()) {
       stop();
       then();
     }
@@ -3244,8 +3244,9 @@ function syncActiveIndex(state: ListState, handle: ListHandle, activeIndex: numb
           done();
           return;
         }
-        if (state.floating && !isElementVisible(state.floating.element)) {
-          waitForShow(state, handle, state.floating.element, waitForListPopulated);
+        const list = state.floating?.element;
+        if (list && !isElementVisible(list)) {
+          waitForShow(state, handle, list, () => isElementVisible(list), waitForListPopulated);
           return;
         }
         const current = handle.list();
@@ -3954,7 +3955,7 @@ function holdingOpenOf(state: ListState, handle: ListHandle): boolean | null {
   }
   const waits = state.floating === null || state.floating.awaitsOrder();
   if (isOpen(state, handle.session)) {
-    return waits || !isShown(state.floating!.element) ? true : null;
+    return waits || isLeftClosed(state.floating!.element) ? true : null;
   }
   const list = handle.list();
   if (list.mountsWhileClosed !== true || list.typeahead == null || list.typeahead.labels != null) {
@@ -4058,20 +4059,21 @@ function pushHeldKey(state: ListState, key: HeldKey): void {
   }
 }
 
-// Whether the batch that shows the element has been applied; one with `display: contents` shows with its parent.
-function isShown(element: Element): boolean {
-  return isElementVisible(element) || (element.parentElement !== null && getComputedStyle(element).display === 'contents' && isShown(element.parentElement));
+// Whether the page still has the list as its last close left it: the batch of the open takes a Positioner's `hidden` and
+// `data-closed` away together. A list the application's CSS hides, one without items for example, waits for nothing.
+function isLeftClosed(element: Element): boolean {
+  return closest(element, '[hidden][data-closed]') !== null;
 }
 
 // An open reaches the module before the batch that shows a list kept mounted, and no key reaches its items before that: the
 // held keys run once it shows. The initial sync's own wait for the same batch ends with their replay too.
 function awaitsShow(state: ListState, session: InteractionSession): boolean {
   const { floating } = state;
-  if (floating === null || !state.heldOpen || !isOpen(state, session) || isShown(floating.element)) {
+  if (floating === null || !state.heldOpen || !isOpen(state, session) || !isLeftClosed(floating.element)) {
     return false;
   }
   if (state.stopWaitForShow === null) {
-    waitForShow(state, state.heldKeys[0]!.handle, floating.element, () => replayHeldKeys(state, session));
+    waitForShow(state, state.heldKeys[0]!.handle, floating.element, () => !isLeftClosed(floating.element), () => replayHeldKeys(state, session));
   }
   return true;
 }
