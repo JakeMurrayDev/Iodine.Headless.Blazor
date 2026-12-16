@@ -14,7 +14,9 @@ for (const { family, fixture: name } of [
     { closes: ['Escape', 'Escape'], calls: 'keyboard keyboard' },
     { closes: ['the page', 'Escape', 'the page'], calls: 'unknown keyboard unknown' },
   ]) {
-    test(`port: a ${family} whose open state the page binds asks FinalFocusResolver once for each close, by ${closes.join(', then ')}`, async ({ page, mode }) => {
+    // 1.0.0-rc.2 passes this one on Server, in 8 of 8 runs, so there it guards what already worked.
+    const tag = family === 'Select' && closes[0] === 'Escape' ? ['@coverage-server'] : [];
+    test(`port: a ${family} whose open state the page binds asks FinalFocusResolver once for each close, by ${closes.join(', then ')}`, { tag }, async ({ page, mode }) => {
       const fixture = await gotoPopupFixture(page, mode, name, { bound: true, finalFocus: 'fn-element' });
 
       for (const close of closes) {
