@@ -175,7 +175,7 @@ for (const delay of scenarioDelays) {
     });
 
     test('virtual rows: the menu of a row far down works, and outlives a row that scrolls away under it', sameOnRc2(delay === 0), async ({ page, mode }) => {
-      const scenario = await openScenario(page, mode, 'scenario-data', { query: '?animations=1&virtual=1', delay });
+      const scenario = await openScenario(page, mode, 'scenario-data', { query: '?animations=1&virtual=1', delay, popupFollowsScroll: true });
       const scroller = page.locator('.sc-rows');
       // Person 320 of 640, or the first ones.
       const scrollTo = (share: number) => scroller.evaluate((element, value) => element.scrollTo({ top: element.scrollHeight * value - 100 }), share);

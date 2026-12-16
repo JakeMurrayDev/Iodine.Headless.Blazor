@@ -77,18 +77,20 @@ export function globalListeners(page: Page): Promise<Record<string, number>> {
 /**
  * Opens a scenario and records everything the page complains about from its first script on.
  * @param options `query` is appended to the address; `delay` is the Server circuit's one-way delay in milliseconds;
- * `impatient` uses the page the moment it shows, instead of waiting until its parts listen.
+ * `impatient` uses the page the moment it shows, instead of waiting until its parts listen; `popupFollowsScroll` expects
+ * Firefox's advice about that (`SCROLL_LINKED_ADVICE`).
  */
 export async function openScenario(
   page: Page,
   mode: RenderMode,
   name: string,
-  options: { query?: string; delay?: number; path?: string; impatient?: boolean } = {},
+  options: { query?: string; delay?: number; path?: string; impatient?: boolean; popupFollowsScroll?: boolean } = {},
 ): Promise<Scenario> {
   const problems: string[] = [];
   page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
   page.on('console', (message) => {
-    if ((message.type() === 'error' || message.type() === 'warning') && !PLAYWRIGHT_LAYOUT_WARNING.test(message.text())) {
+    const expected = PLAYWRIGHT_LAYOUT_WARNING.test(message.text()) || (options.popupFollowsScroll && SCROLL_LINKED_ADVICE.test(message.text()));
+    if ((message.type() === 'error' || message.type() === 'warning') && !expected) {
       problems.push(`console.${message.type()}: ${message.text()}`);
     }
   });
@@ -108,6 +110,13 @@ export async function openScenario(
 
 /** Firefox's warning about a layout before the page has loaded, when the script that forced it is Playwright's own, not the page's. */
 const PLAYWRIGHT_LAYOUT_WARNING = /^\[JavaScript Warning: "Layout was forced before the page was fully loaded\..*\{file: "debugger eval code"/s;
+
+/**
+ * Firefox's advice about an element moved from a scroll listener. Floating UI's `autoUpdate` keeps an open popup at its
+ * anchor that way (`ancestorScroll`), in Base UI too, so a title that scrolls a list under an open popup expects it:
+ * `popupFollowsScroll`. Any other message still counts as a problem there.
+ */
+const SCROLL_LINKED_ADVICE = /^\[JavaScript Warning: "This site appears to use a scroll-linked positioning effect\./;
 
 // The library's scripts each page is still loading.
 const loadingScripts = new WeakMap<Page, Set<Request>>();
