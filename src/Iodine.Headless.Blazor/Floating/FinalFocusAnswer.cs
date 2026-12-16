@@ -1,7 +1,8 @@
 namespace Iodine.Headless.Blazor;
 
-// FLT-FOC-10's note of 2026-12-17. Base UI's return focus calls `finalFocus` from the effect an open arms, so once for each
-// close, whoever closed the popup (FloatingFocusManager.tsx:872-902). The popups keep one of these in a field, not readonly.
+// FLT-FOC-10's note of 2026-12-17. Base UI's return focus calls `finalFocus` from the effect an open arms, once the popup has
+// gone, whoever closed it (FloatingFocusManager.tsx:872-902). The port asks at each close, also where the popup opens again
+// before it has gone; nothing uses that answer. The popups keep one of these in a field, not readonly.
 /// <summary>Asks a popup's <c>FinalFocusResolver</c> once for each close, and keeps its answer until the next one.</summary>
 internal struct FinalFocusAnswer
 {

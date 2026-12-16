@@ -1,6 +1,6 @@
 import { type Locator } from '@playwright/test';
 import { delayCircuit, expect, test, waitForPositioned, type Page } from './helpers';
-import { center, fire, gotoCombobox, moveTo, positionerOf, recorded } from './combobox.helpers';
+import { center, fire, gotoCombobox, moveTo, positionerOf, recorded, waitMs } from './combobox.helpers';
 import { settle, pressInPage, pressControl } from './suites/popupFixture';
 
 // ComboboxTrigger.test.tsx's titles (and createItems.test.tsx's closed trigger typeahead title) at L4 (M5 track 10, issue 174),
@@ -519,6 +519,23 @@ test.describe('keys typed right after a Trigger press (port)', () => {
     await expect(field(page)).toBeFocused();
     await expect(field(page)).toHaveValue('app');
     await expect(page.getByRole('option')).toHaveText(['Apple', 'Pineapple']);
+  });
+
+  // The focus returns to the trigger a frame after the close, so the click the browser makes of the Enter goes to the input. With
+  // the fixtures' `BASE_UI_ANIMATIONS_DISABLED` the exit ends inside the keydown on WebAssembly, and the click opens the popup again.
+  test('port: Enter in the input inside the popup with no match closes the popup, and it stays closed', { tag: '@coverage' }, async ({ page, mode }) => {
+    await gotoCombobox(page, mode, ROOT, { case: 'popup-input', items: 'Apple|Banana|Pineapple|Cherry', label: 'Fruits', animations: '1' });
+    await trigger(page).click();
+    await expect(field(page)).toBeFocused();
+    await page.keyboard.type('zzz');
+    await expect(page.getByRole('option')).toHaveCount(0);
+
+    await page.keyboard.press('Enter');
+
+    await expect(trigger(page)).toBeFocused();
+    await expect(field(page)).toHaveCount(0);
+    await waitMs(page, 100);
+    await expect(field(page)).toHaveCount(0);
   });
 
   // The query, the list's navigation keys and Enter typed in the window are the input's: `app` leaves Apple and Pineapple,

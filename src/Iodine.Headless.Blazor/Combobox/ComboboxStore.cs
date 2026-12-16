@@ -62,8 +62,9 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     /// <summary>Gets the family whose parts the diagnostics name: <c>Combobox</c> or <c>Autocomplete</c>.</summary>
     public string Family { get; }
 
-    // CMB-API-52, FLT-FOC-10: an item press closes through the root's own setOpen in Base UI, which skips the event that
-    // records the close type (Select's known gap, SEL-EVT-17), so it has none here either.
+    // CMB-API-52, FLT-FOC-10: Base UI records the close type of what closes through the floating root: the trigger's press, the
+    // dismissals and focus leaving. An item press, Enter without a highlight and the popup's own dismiss buttons call the root's
+    // setOpen, which skips the event that records it (Select's known gap, SEL-EVT-17), so they have none here either.
     /// <summary>Gets the event that closed the popup, or <see langword="null"/> while open and after a close without one.</summary>
     public EventSnapshot? CloseEvent { get; private set; }
 
@@ -389,7 +390,7 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     /// <inheritdoc />
     protected override ComboboxStoreState ApplyOpenChange(ComboboxStoreState state, bool open, OpenChangeEventDetails details)
     {
-        CloseEvent = open || details.Reason == EventReason.ItemPress ? null : details.Event;
+        CloseEvent = !open && details.Reason is EventReason.TriggerPress or EventReason.EscapeKey or EventReason.OutsidePress or EventReason.FocusOut ? details.Event : null;
         return state;
     }
 
