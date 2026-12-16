@@ -2167,21 +2167,35 @@ test.describe('size', () => {
 // Port titles for rows Base UI tests nowhere (`Test: none`; the review of PR 168, fix 7), where the browser is the layer
 // that can fail.
 test.describe('port rows', () => {
-  test('port: the Positioner has pointer-events none while the menu is not open, and none of its own while open', async ({ page, mode }) => {
+  async function expectPointerEventsOfOpenMenuOnly(page: Page, mode: RenderMode, open: () => Promise<void>): Promise<void> {
     const fixture = await gotoMenu(page, mode, { keepMounted: true });
     const positioner = page.getByTestId('positioner');
     expect(await inlinePointerEvents(positioner)).toBe('none');
 
-    // A key, not a click: a mouse that rests on the trigger past the hover delay before its press opens the menu by hover,
-    // and the pointer's safe polygon then gives the Positioner its own `pointer-events: auto`.
-    await trigger(page, 1).focus();
-    await page.keyboard.press('Enter');
+    await open();
     await expect(content(page, 1)).toBeVisible();
     await expect.poll(() => inlinePointerEvents(positioner)).toBe('');
 
     await pressControl(fixture.locator('[data-close]'));
     await expect(trigger(page, 1)).toHaveAttribute('aria-expanded', 'false');
     await expect.poll(() => inlinePointerEvents(positioner)).toBe('none');
+  }
+
+  test('port: the Positioner has pointer-events none while the menu is not open, and none of its own while open', async ({ page, mode }) => {
+    await expectPointerEventsOfOpenMenuOnly(page, mode, async () => {
+      // Frozen between the move and the press: a mouse that rests on the trigger past the hover delay opens the menu by
+      // hover, and the safe polygon then gives the Positioner its own `pointer-events: auto`.
+      await freezeClock(page);
+      await trigger(page, 1).click();
+      await page.clock.resume();
+    });
+  });
+
+  test('port: the Positioner of a menu a key opens has pointer-events none of its own while open', { tag: '@coverage' }, async ({ page, mode }) => {
+    await expectPointerEventsOfOpenMenuOnly(page, mode, async () => {
+      await trigger(page, 1).focus();
+      await page.keyboard.press('Enter');
+    });
   });
 
   test('port: the Positioner carries the anchor and available sizes and the transform origin from the positioning pass', async ({ page, mode }) => {

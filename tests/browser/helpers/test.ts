@@ -93,12 +93,15 @@ export const test = base.extend<TestOptions & TestFixtures, WorkerFixtures>({
   engineGaps: [
     async ({ browser, browserName }, use) => {
       if (browserName !== 'chromium') {
-        browser.on('context', (context) => {
-          void fillEngineGaps(context);
+        const newContext = browser.newContext.bind(browser);
+        browser.newContext = async (options) => {
+          const context = await newContext(options);
+          await fillEngineGaps(context);
           if (browserName === 'webkit' && process.platform === 'darwin') {
             context.on('page', tabThroughControls);
           }
-        });
+          return context;
+        };
       }
       await use();
     },
