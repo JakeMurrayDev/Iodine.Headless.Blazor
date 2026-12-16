@@ -9,6 +9,7 @@ import { contains, ownerWindow, platform as runtimePlatform, selectAll, trackCom
 import type { CompositionTracker, Platform } from './dom';
 import { eventInfo } from './event-info';
 import type { EventInfo } from './event-info';
+import { holdSubmits } from './held-submit';
 import { createTwinChannel, disposeOnLost, parseOptions, resolveElement } from './twin';
 import type { DotNetTwin, TwinCaptures, TwinHandle, TwinOptions, TwinReferences } from './twin';
 
@@ -74,6 +75,8 @@ export interface OtpFieldEditReport {
   kind: OtpFieldEditKind;
   raw: string;
   advanced: boolean;
+  /** Whether an edit before this one was unanswered, so the key was not judged by the slot's character. */
+  open?: boolean;
   /** Whether the edit belongs to the slot C# moves focus to for the edit before it, not to `index`. */
   follows?: boolean;
   /** The navigation keys pressed between that edit and this one, which start from that slot. */
@@ -170,6 +173,8 @@ function attachWith(
   let answered = options.revision;
   let heldFocus: Element | null = null;
   let openMoves: OtpFieldMove[] = [];
+  // Whether the submit under way is AutoSubmit's, which C# asked for with the code in place.
+  let submitting = false;
   let slotPattern = compilePattern(options.slotPattern);
 
   // OTP-KEY-21..23 (OTPFieldInput.tsx:73-76,189-199): one tracker per slot from `dom`; a slot composes only off Android.
@@ -281,9 +286,14 @@ function attachWith(
   const requestSubmit = () => {
     const form = owningForm();
     if (form && typeof form.requestSubmit === 'function') {
+      submitting = true;
       form.requestSubmit();
+      submitting = false;
     }
   };
+
+  // C# writes the hidden input before it answers the edit, so a submit goes ahead with the answer.
+  const submits = holdSubmits(root, owningForm, () => (submitting || answered >= lastEdit ? 0 : lastEdit));
 
   const apply = (next: OtpFieldOptions, initial: boolean) => {
     options = next;
@@ -324,6 +334,9 @@ function attachWith(
       appliedSubmit = next.submitRevision;
       requestSubmit();
     }
+    if (submits.due(answered)) {
+      submits.release();
+    }
   };
 
   // OTPFieldInput.tsx:134-141: after the commit Base UI focuses and selects the next slot, so a further key replaces its text.
@@ -342,7 +355,8 @@ function attachWith(
     const previousAct = lastAct;
     const previousEdit = lastEdit;
     const previousOpen = openEdit;
-    const follows = event !== undefined && openEdit !== 0 && focusHeld();
+    const open = event !== undefined && openEdit !== 0;
+    const follows = open && focusHeld();
     const moves = openMoves;
     revision += 1;
     lastEdit = revision;
@@ -352,6 +366,9 @@ function attachWith(
     }
     heldFocus = listenRoot.activeElement;
     const report: OtpFieldEditReport = { index, kind, raw, advanced, revision, event: eventInfo(event) };
+    if (open) {
+      report.open = true;
+    }
     if (follows) {
       report.follows = true;
       if (moves.length > 0) {
@@ -707,6 +724,7 @@ function attachWith(
       }
       trackers.clear();
       ended.clear();
+      submits.dispose();
     },
   });
 }

@@ -431,6 +431,14 @@ describe('otp-field: typing and the revision rule (variant (ii), decision 6 (a);
     expect(slots[0].value).toBe('7');
   });
 
+  it('port: on WebAssembly a vetoed edit leaves nothing open, so the next navigation key moves focus at once', { tags: ['coverage'] }, () => {
+    const { slots } = mount({ value: '12' }, { synchronous: true, verdict: 'stop' });
+    slots[1].focus();
+    type(slots[1], '9');
+    key(slots[1], 'ArrowLeft');
+    expect(document.activeElement).toBe(slots[0]);
+  });
+
   it('port: on WebAssembly a vetoed Backspace is not prevented', () => {
     const { slots } = mount({ value: '5' }, { synchronous: true, verdict: 'stop' });
     slots[0].focus();
@@ -468,6 +476,15 @@ describe('otp-field: the keys inside the round trip of an edit left to C# (OTP-F
     attached.update({ value: '1', revision: 1, focus: { index: 1, revision: 1 } });
     type(slots[1], '2');
     expect(edits(fake).map((e) => [e.index, e.follows])).toEqual([[0, undefined], [1, undefined]]);
+  });
+
+  it('port: an edit on a slot chosen before the answer says that one was open', () => {
+    const { slots, fake } = mount({ value: '1234', optimistic: false });
+    slots[0].focus();
+    type(slots[0], '5');
+    slots[1].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    type(slots[1], '2');
+    expect(edits(fake).map((e) => [e.index, e.open, e.follows])).toEqual([[0, undefined, undefined], [1, true, undefined]]);
   });
 
   it("port: the slot's own character is reported as text while an edit is open, since the slot it goes to is not known", () => {
@@ -520,6 +537,38 @@ describe('otp-field: the keys inside the round trip of an edit left to C# (OTP-F
     type(slots[1], '9');
     expect(edits(fake).at(-1)).toMatchObject({ index: 1, raw: '9' });
     expect(edits(fake).at(-1)!.follows).toBeUndefined();
+  });
+
+  it('port: the answer sends focus back from a slot chosen past the value it brings', () => {
+    const attached = mount({ value: '', optimistic: false });
+    const { slots } = attached;
+    slots[0].focus();
+    type(slots[0], '1');
+    slots[3].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(slots[3]);
+    attached.update({ value: '1', revision: 1, focus: { index: 1, revision: 1 } });
+    expect(document.activeElement).toBe(slots[1]);
+  });
+
+  it('port: the navigation keys before the answer stop at the slot after its value', () => {
+    const attached = mount({ value: '', optimistic: false });
+    const { slots } = attached;
+    slots[0].focus();
+    type(slots[0], '1');
+    key(slots[0], 'ArrowRight');
+    key(slots[0], 'ArrowRight');
+    key(slots[0], 'ArrowLeft');
+    attached.update({ value: '1', revision: 1, focus: { index: 1, revision: 1 } });
+    expect(document.activeElement).toBe(slots[0]);
+  });
+
+  it('port: a Backspace before the answer is left to C#, which has the value, on a field with the optimistic advance too', () => {
+    const { slots, fake } = mount({ value: '12' });
+    slots[0].focus();
+    paste(slots[0], () => '789');
+    key(slots[0], 'Backspace');
+    expect(edits(fake).map((e) => [e.kind, e.advanced, e.follows])).toEqual([['paste', false, undefined], ['backspace', false, true]]);
+    expect(document.activeElement).toBe(slots[0]);
   });
 
   it("port: the answer does not take focus back from a person who left the field", () => {
@@ -791,5 +840,87 @@ describe('otp-field: form (OTP-FRM-14, OTP-EVT-13)', () => {
     const named = vi.spyOn(other, 'requestSubmit').mockImplementation(() => {});
     attached.update({ submitRevision: 1 });
     expect([own.mock.calls.length, named.mock.calls.length]).toEqual([0, 1]);
+  });
+
+  // The release-readiness work of 2026-12-16 (the review of its typing fixes, T8): the hidden input, which posts the code,
+  // takes it with C#'s answer.
+  describe('a submit before C# answered', () => {
+    function submittable(overrides: Partial<OtpFieldOptions> = {}) {
+      const attached = mount(overrides);
+      const button = document.createElement('button');
+      button.type = 'submit';
+      button.id = 'go';
+      attached.form.append(button);
+      attached.hidden.pattern = '\\d{6}';
+      attached.hidden.required = true;
+      const submits: (string | undefined)[] = [];
+      attached.form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        submits.push(`${attached.hidden.value} ${(event as SubmitEvent).submitter?.id ?? 'alone'}`);
+      });
+      /** C#'s answer: the hidden input first, then the edit's. */
+      const answer = (value: string, revision: number, next: Partial<OtpFieldOptions> = {}) => {
+        attached.hidden.value = value;
+        attached.update({ value, revision, ...next });
+      };
+      return { ...attached, button, submits, answer };
+    }
+
+    it('port: waits for the answer to the last digit, then submits again with the submitter', async () => {
+      const { slots, form, button, submits, answer } = submittable({ value: '1234' });
+      slots[4].focus();
+      type(slots[4], '5');
+      type(slots[5], '6');
+      button.click();
+      expect(submits).toEqual([]);
+      answer('12345', 1);
+      expect(submits).toEqual([]);
+      answer('123456', 2);
+      expect(submits).toEqual(['123456 go']);
+
+      // The browser's own check of the form is back.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(form.noValidate).toBe(false);
+      answer('123', 2);
+      button.click();
+      expect(submits).toHaveLength(1);
+    });
+
+    it('port: the submit issued again is checked by the browser, so an incomplete code is not sent', { tags: ['coverage'] }, () => {
+      const { slots, button, submits, answer } = submittable({ value: '1234' });
+      slots[4].focus();
+      type(slots[4], '5');
+      button.click();
+      answer('12345', 1);
+      expect(submits).toEqual([]);
+    });
+
+    it('port: AutoSubmit submits the code it was asked for, whatever was typed since', { tags: ['coverage'] }, () => {
+      const { slots, submits, answer } = submittable({ value: '12345' });
+      slots[5].focus();
+      type(slots[5], '6');
+      type(slots[5], '7');
+      answer('123456', 1, { submitRevision: 1 });
+      expect(submits).toEqual(['123456 alone']);
+    });
+
+    it('port: a press that submits nothing leaves the browser its check', { tags: ['coverage'] }, async () => {
+      const { slots, form } = submittable({ value: '12345' });
+      slots[5].focus();
+      type(slots[5], '6');
+      document.body.click();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(form.noValidate).toBe(false);
+    });
+
+    it('port: a held submit goes ahead when the field is disposed', () => {
+      const { slots, hidden, button, submits, handle } = submittable({ value: '12345' });
+      slots[5].focus();
+      type(slots[5], '6');
+      button.click();
+      hidden.value = '123456';
+      handle.dispose();
+      expect(submits).toEqual(['123456 go']);
+    });
   });
 });

@@ -35,10 +35,10 @@ async function open(page: Page, mode: RenderMode, delay: number, name: string, q
   return { fixture, slot };
 }
 
-async function act(page: Page, field: Field, acts: readonly Act[]): Promise<void> {
+async function act(page: Page, field: Field, acts: readonly Act[], pace = PACE): Promise<void> {
   for (const step of acts) {
     if (typeof step === 'string' && step.startsWith('=')) {
-      await page.keyboard.type(step.slice(1), { delay: PACE });
+      await page.keyboard.type(step.slice(1), { delay: pace });
       continue;
     }
     if (typeof step !== 'string') {
@@ -46,8 +46,25 @@ async function act(page: Page, field: Field, acts: readonly Act[]): Promise<void
     } else {
       await page.keyboard.press(step);
     }
-    await page.waitForTimeout(PACE);
+    await page.waitForTimeout(pace);
   }
+}
+
+/** Opens a native form around a field and gives what it submitted, at once and after a further round trip. */
+async function openForm(page: Page, mode: RenderMode, delay: number, query: string): Promise<{ field: Field; expectSubmits: (codes: string[]) => Promise<void> }> {
+  const field = await open(page, mode, delay, 'otp-field-autosubmit', query);
+  await expect(field.fixture).toHaveAttribute('data-attached', 'true');
+  await field.slot(0).focus();
+  await page.waitForTimeout(200 + 4 * delay);
+  const submits = () => page.evaluate(() => (window as unknown as { otpSubmits?: string[] }).otpSubmits ?? []);
+  return {
+    field,
+    async expectSubmits(codes) {
+      await expect.poll(submits).toEqual(codes);
+      await page.waitForTimeout(200 + 4 * delay);
+      expect(await submits()).toEqual(codes);
+    },
+  };
 }
 
 /** Checks the field once every answer arrived, and again after a further round trip: nothing late undoes it. */
@@ -58,6 +75,7 @@ async function expectOutcome(page: Page, { fixture }: Field, delay: number, expe
       hidden: await fixture.locator('input[aria-hidden="true"]').inputValue(),
       focus: await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? null),
       changes: await fixture.getAttribute('data-changes'),
+      completes: await fixture.getAttribute('data-completes'),
     };
     return Object.fromEntries(Object.keys(expected).map((name) => [name, all[name]]));
   };
@@ -95,6 +113,42 @@ const sequences: Sequence[] = [
   { name: 'a digit after Backspace in a field that owns its value', field: own, acts: ['=12', 'Backspace', '=9'], slots: '19____', hidden: '19', focus: 'slot-2', changes: '1:input-change 12:input-change 1:keyboard 19:input-change', heldTo: 300 },
   { name: 'the digits alone in a field the app controls', field: controlled, acts: ['=1234'], slots: '1234__', hidden: '1234', focus: 'slot-4', changes: '1:input-change 12:input-change 123:input-change 1234:input-change', heldTo: 300 },
 ];
+
+/** A press of the mouse in the middle of an element, with nothing waited for. */
+const press = async (target: Locator) => {
+  const box = (await target.boundingBox())!;
+  await target.page().mouse.click(box.x + box.width / 2, box.y + box.height / 2, { delay: 15 });
+};
+
+// The review of 2026-12-16 of the first fix: what the app does with the value, and what it hears of it, while the next keys
+// are on their way. WebAssembly at a slow pace is the reference.
+const typed = '1:input-change 12:input-change 123:input-change 1234:input-change';
+const full = `${typed} 12345:input-change 123456:input-change`;
+// `held` names the timings, delay/pace, at which the sequence held before the fix.
+const reviewed: (Omit<Sequence, 'heldTo'> & { completes: string; held?: string[] })[] = [
+  { name: 'a digit more than the code has', field: controlled, acts: ['=1234569'], slots: '123459', hidden: '123459', focus: 'slot-5', changes: `${full} 123459:input-change`, completes: '123456:input-change', held: ['100/120'] },
+  { name: 'the last digit corrected', field: controlled, acts: ['=123456', 'Backspace', '=9'], slots: '12349_', hidden: '12349', focus: 'slot-5', changes: `${full} 12345:keyboard 12349:input-change`, completes: '123456:input-change', held: ['100/120'] },
+  { name: 'the last digit of a pasted code corrected', field: own, acts: [(field) => paste(field.slot(0), '123456'), 'Backspace', '=7'], slots: '12347_', hidden: '12347', focus: 'slot-5', changes: '123456:input-paste 12345:keyboard 12347:input-change', completes: '123456:input-paste' },
+  { name: 'digits after a code the app takes and clears', field: { ...controlled, query: '?mode=consume' }, acts: ['=12345698'], slots: '98____', hidden: '98', focus: 'slot-2', changes: `${full} 9:input-change 98:input-change`, completes: '123456:input-change', held: ['100/120'] },
+  { name: "the slot's own character on a pressed slot, then another digit", field: controlled, acts: [(field) => paste(field.slot(0), '1234'), (field) => press(field.slot(1)), '=29'], slots: '1294__', hidden: '1294', focus: 'slot-3', changes: '1234:input-paste 1294:input-change', completes: '' },
+  { name: "digits after the app's own button cleared the field", field: { ...controlled, query: '?mode=mirror&apply=' }, acts: ['=1234', (field) => press(field.fixture.getByTestId('apply')), (field) => press(field.slot(0)), '=98'], slots: '98____', hidden: '98', focus: 'slot-2', changes: `${typed} 9:input-change 98:input-change`, completes: '', held: ['100/120'] },
+  { name: 'a digit before the end while the app still handles the edits', field: { ...controlled, query: '?mode=slow' }, acts: ['=1234', 'Backspace', '=9', 'ArrowLeft', '=8'], slots: '1238__', hidden: '1238', focus: 'slot-4', changes: `${typed} 123:keyboard 1239:input-change 1238:input-change`, completes: '', held: ['100/15', '100/120', '400/15', '400/120'] },
+];
+
+for (const [delay, pace] of [[0, 250], [100, 15], [100, 120], [400, 15], [400, 120]] as const) {
+  for (const { name, field: where, acts, held = [], ...expected } of reviewed) {
+    test(`port: ${name}: ${delay} ms each way, ${pace} ms a key`, { tag: delay === 0 || held.includes(`${delay}/${pace}`) ? ['@coverage'] : [] }, async ({ page, mode }) => {
+      const field = await open(page, mode, delay, where.fixture, where.query);
+      await expect(field.fixture).toHaveAttribute('data-attached', 'true');
+      await field.slot(0).focus();
+      await page.waitForTimeout(200 + 4 * delay);
+
+      await act(page, field, acts, pace);
+
+      await expectOutcome(page, field, delay, expected);
+    });
+  }
+}
 
 for (const delay of DELAYS) {
   for (const { name, field: where, acts, heldTo = 0, ...expected } of sequences) {
@@ -160,5 +214,37 @@ for (const delay of DELAYS) {
     await expect(field.fixture).toHaveAttribute('data-valid-submits', '1');
     await expect(field.fixture).toHaveAttribute('data-invalid-submits', '0');
     await expectOutcome(page, field, delay, { slots: '123456', hidden: '123456' });
+  });
+
+  // The review of the typing fixes (2026-12-16, T8): the hidden input posts the code and takes it with C#'s answer, so a submit
+  // right behind the last digit posted an empty or a cut code, or the browser's check of the shorter one stopped it.
+  for (const { name, query = '', acts } of [
+    { name: 'Enter right after the code', acts: ['=123456', 'Enter'] },
+    { name: 'a press of Submit right after the code', acts: ['=123456', ({ fixture }) => fixture.getByRole('button', { name: 'Submit' }).click()] },
+    { name: 'Enter right after a pasted code', acts: [({ slot }) => paste(slot(0), '123456'), 'Enter'] },
+    { name: 'Enter right after a corrected code', acts: ['=1234576', 'Enter'] },
+    { name: 'Enter right after the code in a form the browser does not check', query: '&novalidate', acts: ['=123456', 'Enter'] },
+  ] satisfies { name: string; query?: string; acts: Act[] }[]) {
+    test(`port: ${name} submits it once, ${delay} ms each way`, { tag: delay === 0 ? ['@coverage'] : [] }, async ({ page, mode }) => {
+      const { field, expectSubmits } = await openForm(page, mode, delay, `?case=plain${query}`);
+
+      await act(page, field, acts);
+
+      await expectSubmits(['123456']);
+    });
+  }
+}
+
+// The review of the typing fixes (2026-12-16, T9): the answer to the digit before the last let the completion go ahead, so
+// AutoSubmit submitted the code without its last digit, which the browser's check refuses. On a quick circuit that answer
+// comes after the last digit at an ordinary pace.
+for (const pace of [80, 120]) {
+  test(`port: AutoSubmit submits a code typed at ${pace} ms a digit, 30 ms each way`, async ({ page, mode }) => {
+    const { field, expectSubmits } = await openForm(page, mode, 30, '?case=named');
+
+    await act(page, field, ['=123456'], pace);
+
+    await expectSubmits(['123456']);
+    await expect(field.fixture).toHaveAttribute('data-completes', '123456:input-change');
   });
 }

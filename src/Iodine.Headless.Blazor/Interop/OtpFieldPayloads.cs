@@ -19,6 +19,9 @@ internal sealed record OtpFieldEditReport
     public bool Advanced { get; init; }
 
     // The release-readiness work, 2026-12-16: a key typed before the answer to the edit before it moved focus.
+    /// <summary>Gets a value indicating whether an edit before this one was unanswered, so the module did not judge the key by the slot's character.</summary>
+    public bool Open { get; init; }
+
     /// <summary>Gets a value indicating whether the edit belongs to the slot the edit before it moves focus to, instead of <see cref="Index"/>.</summary>
     public bool Follows { get; init; }
 

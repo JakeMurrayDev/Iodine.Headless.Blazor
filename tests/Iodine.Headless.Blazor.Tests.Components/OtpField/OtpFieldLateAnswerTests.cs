@@ -1,5 +1,6 @@
 using Bunit;
 using Iodine.Headless.Blazor.Interop;
+using System.Text.Json;
 using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.JSInterop;
@@ -34,6 +35,7 @@ public sealed class OtpFieldLateAnswerTests : IDisposable
     [InlineData("12h19", "19", 2)]
     [InlineData("12he3", "123", 3)]
     [InlineData("12hrr3", "123", 3)]
+    [InlineData("12hrrrl9", "19", 2)]
     [InlineData("12x3", "123", 3)]
     [InlineData("1<<", "", 0)]
     [InlineData("12x", "12", 2)]
@@ -107,6 +109,125 @@ public sealed class OtpFieldLateAnswerTests : IDisposable
         Assert.Equal(("1", 1), (answer.Value, answer.Focus!.Index));
     }
 
+    // AutoSubmit submits what the hidden input holds, so the render of the digit before must not let the last one's go ahead.
+    [Fact(DisplayName = "port: a code completes once the hidden input has it, not with the answer to the digit before")]
+    [Trait("Requirement", "OTP-EVT-13")]
+    public async Task A_code_completes_once_the_hidden_input_has_it_not_with_the_answer_to_the_digit_before()
+    {
+        List<string> log = [];
+        HeldUpdatesRuntime runtime = new(test.Context.JSInterop.JSRuntime, OtpFieldTestContext.FormModulePath, log);
+        test.Context.Services.AddSingleton<IJSRuntime>(runtime);
+        IRenderedComponent<OtpFieldRoot> cut = test.RenderSix(p => p
+            .Add(x => x.DefaultValue, "1234")
+            .Add(x => x.AutoSubmit, true)
+            .Add(x => x.OnValueComplete, (OtpFieldCompleteEventArgs args) => log.Add($"complete {args.Value}")));
+        runtime.Holds = true;
+        await test.EditAsync(cut, 4, "input", "5", 1);
+        await test.EditAsync(cut, 5, "input", "6", 2);
+
+        await runtime.AnswerAsync("12345", cut.InvokeAsync);
+        await runtime.AnswerAsync("123456", cut.InvokeAsync);
+
+        Assert.True(await HeldAttachRuntime.SentUpdateAsync(test.Context.Renderer.Dispatcher, test.OtpFieldHandle, json =>
+            System.Text.Json.JsonSerializer.Deserialize(json, IodineJsonContext.Default.OtpFieldOptions) is { Value: "123456", Revision: 2, SubmitRevision: 1 }));
+        Assert.Equal(["hidden 12345", "hidden 123456", "complete 123456"], log);
+    }
+
+    // Base UI raises onValueComplete inside the last digit's own event, so no later key can come before it.
+    [Theory(DisplayName = "port: a key right behind the last digit leaves the code its completion")]
+    [InlineData("<9", "12349")]
+    [InlineData("9", "123459")]
+    [InlineData("<", "12345")]
+    [Trait("Requirement", "OTP-EVT-10")]
+    public async Task A_key_right_behind_the_last_digit_leaves_the_code_its_completion(string keys, string expected)
+    {
+        List<string> log = [];
+        HeldUpdatesRuntime runtime = new(test.Context.JSInterop.JSRuntime, OtpFieldTestContext.FormModulePath, log);
+        test.Context.Services.AddSingleton<IJSRuntime>(runtime);
+        string value = "12345";
+        IRenderedComponent<OtpFieldRoot> cut = test.RenderSix(p => p
+            .Add(x => x.DefaultValue, value)
+            .Add(x => x.ValueChanged, (string next) => value = next)
+            .Add(x => x.OnValueComplete, (OtpFieldCompleteEventArgs args) => log.Add($"complete {args.Value} at {value}")));
+        runtime.Holds = true;
+
+        await test.EditAsync(cut, 5, "input", "6", 1);
+        await TypeAsync(cut, keys, 1);
+
+        Assert.Equal(expected, value);
+        Assert.Equal(["complete 123456 at 123456"], log);
+    }
+
+    // The app sees the code before the next key, so what it does with the value then comes first too.
+    [Fact(DisplayName = "port: a key right behind the last digit is made on the value the app sets when the code is complete, its renders held back")]
+    [Trait("Requirement", "OTP-EVT-10")]
+    public async Task A_key_right_behind_the_last_digit_is_made_on_the_value_the_app_sets_when_the_code_is_complete()
+    {
+        List<string> completed = [];
+        IRenderedComponent<BusyScreen<string>> cut = Render((screen, root) => root.Add(x => x.OnValueComplete, EventCallback.Factory.Create<OtpFieldCompleteEventArgs>(this, async args =>
+        {
+            completed.Add(args.Value);
+            await screen.ValueChanged.InvokeAsync(string.Empty);
+        })));
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() => _ = TypeAsync(cut, "12345698"));
+
+        Assert.Equal(["123456"], completed);
+        Assert.Equal("98", cut.Instance.Value);
+    }
+
+    [Fact(DisplayName = "port: a digit typed after a press outside the field is made on the value that press left, its render held back")]
+    [Trait("Requirement", "OTP-STA-01")]
+    public async Task A_digit_typed_after_a_press_outside_the_field_is_made_on_the_value_that_press_left()
+    {
+        IRenderedComponent<BusyScreen<string>> cut = Render();
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            _ = TypeAsync(cut, "1234");
+            _ = test.BlurAsync(cut, 0);
+            _ = cut.Instance.ValueChanged.InvokeAsync(string.Empty);
+            _ = cut.InvokeAsync(() => test.OtpTwin().OnEdit(OtpFieldTestContext.EditJson(0, "input", "9", 5, open: true)));
+            _ = cut.InvokeAsync(() => test.OtpTwin().OnEdit(OtpFieldTestContext.EditJson(0, "input", "8", 6, follows: true)));
+        });
+
+        Assert.Equal("98", cut.Instance.Value);
+    }
+
+    // OTP-KEY-09: the module judges the slot's own character by the value it shows, so while an edit is open C# does.
+    [Fact(DisplayName = "port: the slot's own character, typed on a slot chosen before the answer, moves focus on")]
+    [Trait("Requirement", "OTP-KEY-09")]
+    public async Task The_slots_own_character_typed_on_a_slot_chosen_before_the_answer_moves_focus_on()
+    {
+        IRenderedComponent<BusyScreen<string>> cut = Render();
+        await test.EditAsync(cut, 0, "paste", "1234", 1);
+
+        await cut.InvokeAsync(() => test.OtpTwin().OnEdit(OtpFieldTestContext.EditJson(1, "input", "2", 2, open: true)));
+        Assert.Equal(2, test.OtpOptions[^1].Focus!.Index);
+        await cut.InvokeAsync(() => test.OtpTwin().OnEdit(OtpFieldTestContext.EditJson(1, "input", "9", 3, follows: true)));
+
+        Assert.Equal("1294", cut.Instance.Value);
+    }
+
+    // On WebAssembly the app goes on after a handler's exception, and so must the field.
+    [Theory(DisplayName = "port: an edit whose OnValueChange throws is answered, with the value and the slot it left")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "OTP-STA-01")]
+    public async Task An_edit_whose_OnValueChange_throws_is_answered_with_the_value_and_the_slot_it_left(bool advanced)
+    {
+        IRenderedComponent<OtpFieldRoot> cut = test.RenderSix(p => p
+            .Add(x => x.DefaultValue, "12")
+            .Add(x => x.OnValueChange, (ValueChangeEventArgs<string> args) => throw new InvalidOperationException("the app's")));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => cut.InvokeAsync(() => cut.Instance.HandleEditAsync(
+            JsonSerializer.Deserialize(OtpFieldTestContext.EditJson(2, "input", "7", 1, advanced), IodineJsonContext.Default.OtpFieldEditReport)!)));
+
+        OtpFieldOptions options = test.OtpOptions[^1];
+        Assert.Equal(("12", 1, advanced ? true : null), (options.Value, options.Revision, options.Rollback));
+        Assert.Equal(advanced ? 2 : null, options.Focus?.Index);
+    }
+
     [Fact(DisplayName = "port: shows the value the consumer kept once its held back render ran")]
     [Trait("Requirement", "OTP-STA-01")]
     public async Task Shows_the_value_the_consumer_kept_once_its_held_back_render_ran()
@@ -122,6 +243,62 @@ public sealed class OtpFieldLateAnswerTests : IDisposable
         Assert.Equal("12", cut.Instance.Value);
         OtpFieldOptions options = test.OtpOptions[^1];
         Assert.Equal(("12", 4, 2), (options.Value, options.Revision, options.Focus!.Index));
+    }
+
+    // The after-render of an earlier batch runs while the render of the Backspace is held back; the app then refuses it.
+    [Fact(DisplayName = "port: focus waits for the app's word on an edit whose render is held back")]
+    [Trait("Requirement", "OTP-FOC-10")]
+    public async Task Focus_waits_for_the_apps_word_on_an_edit_whose_render_is_held_back()
+    {
+        IRenderedComponent<BusyScreen<string>> cut = Render();
+        await TypeAsync(cut, "12");
+        cut.Render(p => p.Add(x => x.Refuses, true));
+        IHandleAfterRender field = cut.FindComponent<OtpFieldRoot>().Instance;
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            test.OtpTwin().OnEdit(OtpFieldTestContext.EditJson(1, "backspace", string.Empty, 3, follows: true));
+            _ = field.OnAfterRenderAsync();
+        });
+
+        OtpFieldOptions options = test.OtpOptions[^1];
+        Assert.Equal(("12", 3, 2), (options.Value, options.Revision, options.Focus!.Index));
+    }
+
+    [Fact(DisplayName = "port: focus leaving the field validates the digits whose render is held back")]
+    [Trait("Requirement", "OTP-FRM-10")]
+    public async Task Focus_leaving_the_field_validates_the_digits_whose_render_is_held_back()
+    {
+        using FieldTestContext host = new();
+        BunitJSModuleInterop module = host.Context.JSInterop.SetupModule(OtpFieldTestContext.OtpFieldModulePath);
+        module.SetupModule("attach", _ => true).SetupVoid("update", _ => true).SetVoidResult();
+        List<object?> validated = [];
+        IRenderedComponent<BusyScreen<string>> cut = host.Context.Render<BusyScreen<string>>(p => p
+            .Add(x => x.Value, string.Empty)
+            .Add(x => x.ChildContent, screen => SliderTestContext.Part<FieldRoot>(field => field
+                .Add(x => x.ValidationMode, ValidationMode.OnBlur)
+                .Add(x => x.Validate, arguments =>
+                {
+                    validated.Add(arguments.Value);
+                    return ValueTask.FromResult<FieldValidationResult?>(null);
+                })
+                .Add(x => x.ChildContent, SliderTestContext.Part<OtpFieldRoot>(root => root
+                    .Add(x => x.Length, 6)
+                    .Add(x => x.Value, screen.Value)
+                    .Add(x => x.ValueChanged, screen.ValueChanged)
+                    .Add(x => x.ChildContent, OtpFieldTestContext.Slots(6)))))));
+        OtpFieldTwin twin = ((DotNetObjectReference<OtpFieldTwin>)module.Invocations["attach"][^1].Arguments[2]!).Value;
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            twin.OnEdit(OtpFieldTestContext.EditJson(0, "input", "1", 1));
+            twin.OnEdit(OtpFieldTestContext.EditJson(0, "input", "2", 2, follows: true));
+            twin.OnBlur("""{"index":0,"outside":true,"event":{"kind":"FocusEvent","type":"focusout"}}""");
+        });
+        host.Module.Settle(cut);
+        await cut.InvokeAsync(() => { });
+
+        Assert.Equal("12", validated[^1]);
     }
 
     [Fact(DisplayName = "port: text reported by the attach is not rendered over what the user types meanwhile")]
@@ -143,9 +320,9 @@ public sealed class OtpFieldLateAnswerTests : IDisposable
         Assert.All(cut.FindAll("input:not([aria-hidden])"), slot => Assert.Equal(string.Empty, slot.GetAttribute("value")));
     }
 
-    private async Task TypeAsync(IRenderedComponent<BusyScreen<string>> cut, string keys)
+    private async Task TypeAsync<TComponent>(IRenderedComponent<TComponent> cut, string keys, int revision = 0)
+        where TComponent : IComponent
     {
-        int revision = 0;
         List<string> moves = [];
         foreach (char key in keys)
         {
@@ -163,13 +340,79 @@ public sealed class OtpFieldLateAnswerTests : IDisposable
         }
     }
 
-    private IRenderedComponent<BusyScreen<string>> Render() => test.Context.Render<BusyScreen<string>>(p => p
-        .Add(x => x.Value, string.Empty)
-        .Add(x => x.ChildContent, screen => SliderTestContext.Part<OtpFieldRoot>(root => root
-            .Add(x => x.Length, 6)
-            .Add(x => x.Value, screen.Value)
-            .Add(x => x.ValueChanged, screen.ValueChanged)
-            .Add(x => x.ChildContent, OtpFieldTestContext.Slots(6)))));
+    private IRenderedComponent<BusyScreen<string>> Render(Action<BusyScreen<string>, FragmentParameters<OtpFieldRoot>>? parameters = null) =>
+        test.Context.Render<BusyScreen<string>>(p => p
+            .Add(x => x.Value, string.Empty)
+            .Add(x => x.ChildContent, screen => SliderTestContext.Part<OtpFieldRoot>(root =>
+            {
+                root
+                    .Add(x => x.Length, 6)
+                    .Add(x => x.Value, screen.Value)
+                    .Add(x => x.ValueChanged, screen.ValueChanged)
+                    .Add(x => x.ChildContent, OtpFieldTestContext.Slots(6));
+                parameters?.Invoke(screen, root);
+            })));
+
+    /// <summary>A runtime whose module answers each <c>update</c> that names a value when the test says so.</summary>
+    private sealed class HeldUpdatesRuntime(IJSRuntime inner, string module, List<string> log) : IJSRuntime
+    {
+        private readonly List<(string Options, TaskCompletionSource Answered)> held = [];
+
+        public bool Holds { get; set; }
+
+        /// <summary>Answers the updates that carry a value, off the renderer as a circuit does, and lets what waited for them run.</summary>
+        public async Task AnswerAsync(string value, Func<Action, Task> dispatch)
+        {
+            TaskCompletionSource[] answered = [.. held.Where(update => update.Options.Contains($"\"value\":\"{value}\"", StringComparison.Ordinal)).Select(update => update.Answered)];
+            Assert.NotEmpty(answered);
+            await dispatch(() => log.Add($"hidden {value}"));
+            await Task.Run(() => Array.ForEach(answered, update => update.TrySetResult()));
+
+            // Each await of the calls in between takes a turn of the thread pool, the renderer, or both.
+            for (int turn = 0; turn < 20; turn++)
+            {
+                await Task.Run(static () => { });
+                await dispatch(static () => { });
+            }
+        }
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => InvokeAsync<TValue>(identifier, CancellationToken.None, args);
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args)
+        {
+            ValueTask<TValue> invocation = inner.InvokeAsync<TValue>(identifier, cancellationToken, args);
+            return args is [string path] && path == module ? new ValueTask<TValue>(WrapAsync(invocation)) : invocation;
+        }
+
+        private async Task<TValue> WrapAsync<TValue>(ValueTask<TValue> answer) => (TValue)(object)new Reference(this, (IJSObjectReference)(await answer)!);
+
+        private async Task<TValue> HoldAsync<TValue>(ValueTask<TValue> answer, string options)
+        {
+            TaskCompletionSource answered = new();
+            held.Add((options, answered));
+            await answered.Task.ConfigureAwait(false);
+            return await answer.ConfigureAwait(false);
+        }
+
+        // The module, whose `attach` answers another one: its handle.
+        private sealed class Reference(HeldUpdatesRuntime runtime, IJSObjectReference inner) : IJSObjectReference
+        {
+            public ValueTask DisposeAsync() => inner.DisposeAsync();
+
+            public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => InvokeAsync<TValue>(identifier, CancellationToken.None, args);
+
+            public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args)
+            {
+                ValueTask<TValue> invocation = inner.InvokeAsync<TValue>(identifier, cancellationToken, args);
+                return identifier switch
+                {
+                    "attach" => new ValueTask<TValue>(runtime.WrapAsync(invocation)),
+                    "update" when runtime.Holds && args is [string options, ..] => new ValueTask<TValue>(runtime.HoldAsync(invocation, options)),
+                    _ => invocation,
+                };
+            }
+        }
+    }
 }
 
 #pragma warning restore BL0016
