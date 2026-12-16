@@ -32,6 +32,9 @@ internal sealed class RecordingRuntime : IJSRuntime
     /// <summary>Gets or sets a value indicating whether the page removed the tree: an attach sent from then on finds no element.</summary>
     public bool ElementsGone { get; set; }
 
+    /// <summary>Gets the modules a part attached after the page removed the tree: its twin was not disposed when the module came.</summary>
+    public ConcurrentQueue<string> AttachedAfterRemoval { get; } = new();
+
     /// <summary>
     /// Gets or sets the elements the page removed while the tree stayed, by their reference's id or their own: an attach sent to
     /// one finds none.
@@ -142,6 +145,11 @@ internal sealed class RecordingRuntime : IJSRuntime
 
             string? named = args is [ElementReference element, ..] ? element.Id : args is [string elementId, ..] ? elementId : null;
             bool gone = typeof(TValue) == typeof(IJSObjectReference) && named is not null && (runtime.ElementsGone || runtime.Removed?.Contains(named) is true);
+            if (gone && runtime.ElementsGone)
+            {
+                runtime.AttachedAfterRemoval.Enqueue(path);
+            }
+
             await runtime.BeforeAsync(typeof(TValue) == typeof(IJSObjectReference) ? "attach" : identifier);
             if (gone)
             {

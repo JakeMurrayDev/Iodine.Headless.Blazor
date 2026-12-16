@@ -582,7 +582,8 @@ public sealed class RemovedTreeTests
         return context.Renderer.UnhandledException.IsCompleted ? $"unhandled: {await context.Renderer.UnhandledException}"
             : runtime.Behaviors.Live.Any() ? $"live behaviors: {string.Join(", ", runtime.Behaviors.Live)}"
             : runtime.Behaviors.LiveReferences is { Count: > 0 } references ? $"live .NET references: {string.Join(", ", references)}"
-            : log.Failures.FirstOrDefault();
+            : runtime.AttachedAfterRemoval.IsEmpty ? log.Failures.FirstOrDefault()
+            : $"attached after the removal: {string.Join(", ", runtime.AttachedAfterRemoval)}";
     }
 
     // Waits until no call is in flight for a run of turns; a call that never ends shows in what is asserted next.
