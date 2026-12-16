@@ -134,7 +134,7 @@ async function hideAfter(page: Page, gate: Awaited<ReturnType<typeof gateAnswers
   return all;
 }
 
-test('port: repeated lives of every popup, composite and form control leave no node, listener or mark in the page', async ({ page, mode }) => {
+test('port: repeated lives of every popup, composite and form control leave no node, listener or mark in the page', { tag: '@coverage' }, async ({ page, mode }) => {
   test.setTimeout(120_000);
   const container = await gotoFixture(page, mode, 'soak');
   const clean = await marks(page);

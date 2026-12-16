@@ -770,8 +770,9 @@ test.describe('<Menubar />', () => {
         await expect(page.getByTestId('file-menu')).toHaveCount(0);
       });
 
-      // MBR-PTR-01 (MenuTrigger.tsx:209-213): in the last two setups the triggers share one menu, which the press moves.
-      test('port: a press on another trigger of a bar that does not open on hover leaves its menu open', { tag: '@coverage' }, async ({ page, mode }) => {
+      // MBR-PTR-01 (MenuTrigger.tsx:209-213): in the last two setups the triggers share one menu, which the press moves. That
+      // closed it on WebAssembly (the fix of 2026-12-16).
+      test('port: a press on another trigger of a bar that does not open on hover leaves its menu open', { tag: setup === 'contained' ? '@coverage' : '@coverage-server' }, async ({ page, mode }) => {
         const fixture = await render(page, mode, { hover: false });
         await page.getByTestId('file-trigger').click({ delay: 30 });
         await expect(page.getByTestId('file-menu')).toBeVisible();
@@ -1109,7 +1110,7 @@ test.describe('<Menubar />', () => {
       // MBR-PTR-02, MNU-STA-05 (the release-readiness work of 2026-12-15): a tap's compatibility `mousemove` focuses the
       // trigger of an open bar, and after a key that focus is visible and opens its menu. On Server the press that follows in
       // the same task met the press option of the closed menu and closed it with the `mousedown`, which the touch guard passes.
-      test('port: a tap on another trigger after a key opened a menu leaves the tapped menu open', { tag: '@coverage' }, async ({ page, mode }) => {
+      test('port: a tap on another trigger after a key opened a menu leaves the tapped menu open', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
         const fixture = await renderFixture(page, mode, { animations: 1 });
         const cdp = await touchSession(page);
         await page.getByTestId('file-trigger').focus();

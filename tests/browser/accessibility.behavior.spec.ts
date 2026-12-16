@@ -97,7 +97,7 @@ test.describe('keyboard', { tag: '@coverage' }, () => {
 });
 
 // The label is inside the number field's root, which renders it again when the input claims its id.
-test('port: pressing the label inside a number field moves the focus to its input', async ({ page, mode }) => {
+test('port: pressing the label inside a number field moves the focus to its input', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
   await gotoAccessibility(page, mode, 'accessibility-fields');
 
   await page.locator('form').getByText('Instances', { exact: true }).click();
