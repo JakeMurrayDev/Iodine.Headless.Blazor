@@ -3166,6 +3166,21 @@ describe('list navigation rows without a Base UI title (port)', () => {
     expect([release('ArrowDown'), release(' '), release(' ')]).toEqual([false, true, false]);
   });
 
+  // The review of the fixes, 2026-12-16: a trigger that is no native button presses itself on the keyup its `button` handle hears.
+  it('port: a Space held on a trigger that is no native button presses it no second time when it is released', () => {
+    const trigger = document.createElement('div');
+    trigger.tabIndex = 0;
+    document.body.append(trigger);
+    const harness = app({ reference: trigger, list: { focusItemOnOpen: true } });
+    harness.reference.focus();
+    harness.popup.setOpen(true, 'none');
+    harness.showList();
+    keyDown(trigger, ' ');
+    const release = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+    trigger.dispatchEvent(release);
+    expect(release.defaultPrevented).toBe(true);
+  });
+
   // The review of the scenario suite, 2026-12-16: the first keys after the one that opens the list come inside the request's
   // round trip, while the session is still closed. An arrow key asked for the open again and Enter took it back.
   describe('the keys pressed on a trigger whose open awaits C#', () => {

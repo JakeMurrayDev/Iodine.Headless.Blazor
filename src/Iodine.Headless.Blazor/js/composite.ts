@@ -4166,8 +4166,9 @@ function replayOn(target: HTMLElement, state: ListState, event: KeyboardEvent): 
   }
 }
 
-// A native button's own Space click comes with the keyup, and a browser may make it although the keydown was prevented
-// (useButton.ts prevents that keyup too). The keyup goes to the document, as the focus may have moved by then.
+// A trigger's Space click comes with the keyup: a native button's own, which a browser may make although the keydown was
+// prevented (useButton.ts prevents that keyup too), and the one `button.ts` makes on any other element. The keyup goes to
+// the document, as the focus may have moved by then.
 function preventSpaceClick(button: Element): void {
   const doc = ownerDocument(button);
   const onKeyUp = (event: KeyboardEvent): void => {
@@ -4273,7 +4274,7 @@ function holdPressedKey(state: ListState, handle: ListHandle, event: KeyboardEve
   }
   event.preventDefault();
   event.stopImmediatePropagation();
-  if (!isFloating && event.key === ' ' && isButtonElement(handle.element)) {
+  if (!isFloating && event.key === ' ') {
     preventSpaceClick(handle.element);
   }
   pushHeldKey(state, { handle, event, run: (held) => replayOnHighlight(state, held), followers: [], typeahead });
