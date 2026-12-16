@@ -86,7 +86,7 @@ export interface ComboboxOptions extends TwinOptions {
   valueRevision?: number;
   inputAck?: number;
   keyAck?: number;
-  textIsValue?: boolean;
+  selection?: string | null;
   autoHighlight?: 'input-change' | 'always' | null;
   open?: boolean;
   mounted?: boolean;
@@ -821,7 +821,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     // C# opens the popup for a typed text although the focus has left meanwhile: the note closes it, as in Base UI.
     const keys = behindEnter;
     dropBehindEnter();
-    if (options.textIsValue) {
+    if (options.selection === 'none') {
       // The letters that wait behind an Enter are the value's: they are written as if none had waited.
       keys.filter(({ key }) => key !== 'Enter').forEach((key) => runKeyDefault(element, key));
     }

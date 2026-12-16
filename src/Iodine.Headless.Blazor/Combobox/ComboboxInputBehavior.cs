@@ -516,7 +516,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             ValueRevision = sentValueRevision,
             InputAck = sentInputAck,
             KeyAck = keyAck,
-            TextIsValue = state.SelectionMode == ComboboxSelectionMode.None,
+            Selection = state.SelectionMode == ComboboxSelectionMode.None ? "none" : null,
             AutoHighlight = root.AutoHighlight switch
             {
                 ComboboxAutoHighlightMode.InputChange => "input-change",

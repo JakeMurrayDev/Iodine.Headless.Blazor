@@ -2206,10 +2206,10 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       });
 
       it.each([
-        ['an Autocomplete keeps the letter typed after an Enter', true, 'px'],
-        ['a Combobox, which resets its text as it closes, drops the letter typed after an Enter', false, 'p'],
-      ])('port: left before C# has answered, %s', (__, textIsValue, text) => {
-        const list = typed({ textIsValue });
+        ['an Autocomplete keeps the letter typed after an Enter', 'none', 'px'],
+        ['a Combobox, which resets its text as it closes, drops the letter typed after an Enter', null, 'p'],
+      ])('port: left before C# has answered, %s', (__, selection, text) => {
+        const list = typed({ selection });
         const { input } = list;
         input.focus();
         typeInto(input, 'p');
