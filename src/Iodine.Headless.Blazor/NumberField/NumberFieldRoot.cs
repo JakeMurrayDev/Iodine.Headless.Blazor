@@ -71,6 +71,8 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     private string? shownText;
     private int textVersion;
     private NumberFieldCaret textCaret;
+    private int personVersion;
+    private int runningSteps;
     private NumberFormatter? formatter;
     private NumberFormatter? allowedFor;
     private bool allowedMinus;
@@ -563,39 +565,49 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
         bool shouldFireChange = !Equality.StrictEquals(validated, current)
             || (isInputReason && (!Equality.StrictEquals(unvalidated, current) || !AllowInputSync));
 
-        if (shouldFireChange)
+        // The text a step leaves is one the person asked for, whoever writes it (UpdateState).
+        int steps = isInputReason ? 0 : 1;
+        runningSteps += steps;
+        try
         {
-            // NUM-EVT-04 (ADR 05 Amendments 2026-12-01): a canceled change of every reason is not stored, typed and cleared
-            // text included; the text stays as typed (the caller set it first), as NumberFieldRoot.tsx:251-257 returns.
-            if (!await value!.RequestAsync(validated, details, OnValueChange, ValueChanged))
+            if (shouldFireChange)
             {
-                return false;
+                // NUM-EVT-04 (ADR 05 Amendments 2026-12-01): a canceled change of every reason is not stored, typed and cleared
+                // text included; the text stays as typed (the caller set it first), as NumberFieldRoot.tsx:251-257 returns.
+                if (!await value!.RequestAsync(validated, details, OnValueChange, ValueChanged))
+                {
+                    return false;
+                }
+
+                fieldHalf!.SetDirty(validated);
+                HasPendingCommit = true;
             }
 
-            fieldHalf!.SetDirty(validated);
-            HasPendingCommit = true;
+            LastChangedValue = validated;
+
+            // Keep the text in sync at once for steps; while the user types the text stays until blur.
+            if (AllowInputSync)
+            {
+                SetInputValue(FormatText(validated));
+            }
+
+            // The format can change the text even when the value did not, so the parts render either way.
+            UpdateState();
+            if (shouldFireChange && !Equality.StrictEquals(validated, CurrentValue))
+            {
+                // A busy circuit runs the consumer's render after this point (RenderTurn), so the next report, a step from the
+                // value that render brings, waits for it.
+                await (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
+                return true;
+            }
+
+            StateHasChanged();
+            return shouldFireChange;
         }
-
-        LastChangedValue = validated;
-
-        // Keep the text in sync at once for steps; while the user types the text stays until blur.
-        if (AllowInputSync)
+        finally
         {
-            SetInputValue(FormatText(validated));
+            runningSteps -= steps;
         }
-
-        // The format can change the text even when the value did not, so the parts render either way.
-        UpdateState();
-        if (shouldFireChange && !Equality.StrictEquals(validated, CurrentValue))
-        {
-            // A busy circuit runs the consumer's render after this point (RenderTurn), so the next report, a step from the
-            // value that render brings, waits for it.
-            await (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
-            return true;
-        }
-
-        StateHasChanged();
-        return shouldFireChange;
     }
 
     // NUM-STA-17; number-field/root/NumberFieldRoot.tsx:279-298 (incrementValue).
@@ -1140,6 +1152,10 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
             {
                 textVersion++;
                 textCaret = NumberFieldCaret.After(inputValue);
+                if (runningSteps > 0)
+                {
+                    personVersion = textVersion;
+                }
             }
 
             shownText = inputValue;
@@ -1193,7 +1209,14 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
             return (false, text, NumberFieldCaret.After(text));
         }
 
+        // The app or the browser's locale changed the text, and the page showed all the person had done: an edit that left
+        // nothing of that text, such as a number typed over the selected one, leaves nothing of this one either.
         bool behind = seen != textVersion;
+        if (behind && seen >= personVersion && edit.Move is null && string.Equals(edit.Insert, text, StringComparison.Ordinal))
+        {
+            return (true, text, NumberFieldCaret.After(text));
+        }
+
         (string made, NumberFieldCaret caret) = edit.MakeIn(inputValue, behind ? textCaret : new(edit.Start, edit.End));
         return (behind, behind ? made : text, caret);
     }
@@ -1207,6 +1230,7 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
         shownText = text;
         textCaret = caret;
         textVersion++;
+        personVersion = textVersion;
     }
 
     private static string Serialize(double? number) => number is double n ? NumberSerializer.Serialize(n) : string.Empty;

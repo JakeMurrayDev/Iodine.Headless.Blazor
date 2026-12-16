@@ -106,6 +106,38 @@ public sealed class NumberFieldLateAnswerTests : IDisposable
         Assert.Equal((63, EventReason.InputChange), changes[^1]);
     }
 
+    [Theory(DisplayName = "port: an edit of the whole text stands when only the app changed the text since")]
+    [InlineData("7", 7.0)]
+    [InlineData("", null)]
+    [Trait("Requirement", "NUM-EVT-15")]
+    public async Task An_edit_of_the_whole_text_stands_when_only_the_app_changed_the_text_since(string typed, double? expected)
+    {
+        IRenderedComponent<NumberFieldRoot> cut = RenderControlled(5);
+
+        await cut.InvokeAsync(() => cut.Instance.SetParametersAsync(ParameterView.FromDictionary(new Dictionary<string, object?> { ["Value"] = 10.0 })));
+        Assert.Equal("10", test.Text);
+        await test.EditAsync(cut, new { insert = typed, start = 0, end = 1 }, text: typed);
+
+        Assert.Equal(typed, test.Text);
+        Assert.Equal(expected, Assert.Single(changes).Value);
+    }
+
+    [Theory(DisplayName = "port: a digit typed over the whole text before a step's answer is behind the number the step leaves, also when the app sets it")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Coverage", "release-1.0.0")]
+    [Trait("Requirement", "NUM-EVT-15")]
+    public async Task A_digit_typed_over_the_whole_text_before_a_steps_answer_is_behind_the_number_the_step_leaves(bool controlled)
+    {
+        IRenderedComponent<NumberFieldRoot> cut = controlled ? RenderControlled(5) : Render(5);
+
+        await test.KeyAsync(cut, "ArrowUp");
+        await test.EditAsync(cut, new { insert = "3", start = 0, end = 1 }, text: "3");
+
+        Assert.Equal("63", test.Text);
+        Assert.Equal((63, EventReason.InputChange), changes[^1]);
+    }
+
     [Fact(DisplayName = "port: a paste made before a step's answer is spliced into the stepped text, and the next key follows it")]
     [Trait("Requirement", "NUM-EVT-16")]
     public async Task A_paste_made_before_a_steps_answer_is_spliced_into_the_stepped_text()
@@ -257,6 +289,19 @@ public sealed class NumberFieldLateAnswerTests : IDisposable
     {
         await test.ScrubStartAsync(cut);
         await test.ScrubStepAsync(cut, 1);
+    }
+
+    // The app stores each value it is told of, and can set one of its own.
+    private IRenderedComponent<NumberFieldRoot> RenderControlled(double value)
+    {
+        IRenderedComponent<NumberFieldRoot>? cut = null;
+        cut = test.Context.Render<NumberFieldRoot>(p => p
+            .Add(x => x.Value, value)
+            .Add(x => x.ValueChanged, (double? next) => cut!.Instance.SetParametersAsync(ParameterView.FromDictionary(new Dictionary<string, object?> { ["Value"] = next })))
+            .Add(x => x.Culture, CultureInfo.GetCultureInfo("en-US"))
+            .Add(x => x.OnValueChange, (ValueChangeEventArgs<double?> e) => changes.Add((e.Value, e.Details.Reason)))
+            .AddChildContent<NumberFieldInput>());
+        return cut;
     }
 
     private IRenderedComponent<NumberFieldRoot> Render(double value, CultureInfo? culture = null, double step = 1, double? max = null) => test.Context.Render<NumberFieldRoot>(p => p
