@@ -1253,7 +1253,8 @@ export function attach(
     twin.report(INTERACTION_TYPE_REPORT, { type } satisfies InteractionTypeChange);
   };
 
-  const requestClose = (snapshot: EventInfo): void => {
+  // `fromPopup`: the focus left the popup, not its anchor, which hears its own blur.
+  const requestClose = (snapshot: EventInfo, fromPopup: boolean): void => {
     if (closeRequested || disposed) {
       return;
     }
@@ -1261,7 +1262,7 @@ export function attach(
     const release = session === null ? () => {} : claimSessionClose(session);
     if (release === null) {
       // The final review of 2026-12-03: sent once the close in flight settles canceled, as Base UI runs it after that one.
-      noteDroppedClose(session!, () => requestClose(snapshot), true);
+      noteDroppedClose(session!, () => requestClose(snapshot, fromPopup), fromPopup);
       return;
     }
     releaseSessionClose = release;
@@ -1274,21 +1275,21 @@ export function attach(
   // and release return focus before focus lands, where Base UI's commit waits for React's render and Server's for the
   // round trip (M4 track 5's Gap 12, settled by the orchestrator 2026-10-28): the request waits for the next `focusin`,
   // or the next task when focus lands nowhere.
-  const requestFocusOutClose = (snapshot: EventInfo, to: Element | null): void => {
+  const requestFocusOutClose = (snapshot: EventInfo, to: Element | null, fromPopup: boolean): void => {
     // An Enter the list still holds came before the focus left: its item runs first.
     const waits = session?.dataRef.current[LIST_KEPT_KEYS_KEY] as CloseBehindKeptKeys | undefined;
-    if (waits?.(to, () => requestFocusOutClose(snapshot, to)) === true) {
+    if (waits?.(to, () => requestFocusOutClose(snapshot, to, fromPopup)) === true) {
       return;
     }
     cancelPendingFocusOutClose?.();
     const current = ownerDocument(popup);
     if (activeElement(current) !== current.body) {
-      requestClose(snapshot);
+      requestClose(snapshot, fromPopup);
       return;
     }
     const send = (): void => {
       cancelPendingFocusOutClose?.();
-      requestClose(snapshot);
+      requestClose(snapshot, fromPopup);
     };
     const timeout = setTimeout(send, 0);
     current.addEventListener('focusin', send, true);
@@ -1462,7 +1463,7 @@ export function attach(
           (untrapped || relatedTarget !== getPreviouslyFocusedElement())
         ) {
           preventReturnFocus = true;
-          requestFocusOutClose(snapshot, relatedTarget);
+          requestFocusOutClose(snapshot, relatedTarget, currentTarget !== reference);
         }
       });
     };
@@ -1989,7 +1990,7 @@ export function attach(
       open,
       domReference: reference,
       insideGuards: { before: beforeGuard(), after: afterGuard() },
-      close: (event: Event) => requestClose(eventInfo(event)),
+      close: (event: Event) => requestClose(eventInfo(event), true),
     };
     return () => {
       state.focusManager = null;
@@ -2097,7 +2098,7 @@ export function attach(
         !contains(portal, focused)
       ) {
         preventReturnFocus = true;
-        requestFocusOutClose(pendingFocusOut.event, focused);
+        requestFocusOutClose(pendingFocusOut.event, focused, false);
       }
     }
   };

@@ -4,6 +4,7 @@
 // `role="option"`, the arrows), with the geometry stubbed as Base UI's test stubs it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { styleWriter } from './dom';
+import { attach as attachFocusManager } from './focus-manager';
 import { claimSessionClose, getSession, noteDroppedClose } from './interactions';
 import { attach, FIRST_PLACEMENT_WAIT_MS, getArrowVisibility, getTargetScrollTop, POSITIONER_PART, SCROLL_ARROW_PART, TRIGGER_PART } from './select';
 import type { TwinHandle } from './twin';
@@ -739,6 +740,40 @@ describe('select module: the trigger (port titles)', () => {
 
     expect(fake.reports.filter((report) => report.method === 'OnTriggerBlur').map((report) => report.payload)).toEqual(Array.from({ length: blurs }, () => ({ intoPopup: false })));
     expect(replayed).toHaveBeenCalledTimes(outcome === 'commits' ? 0 : 1);
+  });
+
+  // The review of 72d543a6, 2026-12-16: the focus manager also hears the trigger's own focus-out.
+  it.each(['popup', 'trigger'])('port: the field hears once of a Tab from the %s behind a close that is under way', async (from) => {
+    const popup = createPopupHarness({ open: true });
+    const trigger = document.createElement('button');
+    trigger.id = 'trigger';
+    const next = document.createElement('button');
+    const floating = document.createElement('div');
+    floating.setAttribute('data-open', '');
+    floating.tabIndex = -1;
+    document.body.append(trigger, next, floating);
+    popup.attachSession();
+    popup.attachTrigger(trigger);
+    popup.setReference(trigger);
+    popup.attachFloating(floating);
+    const fake = createFakeTwin();
+    handles.push(attach(trigger, JSON.stringify({ part: TRIGGER_PART, open: true, positioner: 0 }), fake.twin, [floating]));
+    trigger.focus();
+    handles.push(attachFocusManager(floating, JSON.stringify({ modal: false, sessionToken: popup.token, domReferenceId: 'trigger', treatPopupAsFloatingElement: true }), createFakeTwin().twin));
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
+    await settle();
+    (from === 'popup' ? floating : trigger).focus();
+    await settle();
+    const before = fake.reports.length;
+
+    claimSessionClose(getSession(popup.token)!, 'escape-key');
+    next.focus();
+    await settle();
+    floating.removeAttribute('data-open');
+    popup.setOpen(false, 'escape-key');
+    await settle();
+
+    expect(fake.reports.slice(before).filter((report) => report.method === 'OnTriggerBlur').map((report) => report.payload)).toEqual([{ intoPopup: false }]);
   });
 });
 
