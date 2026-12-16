@@ -212,21 +212,31 @@ describe('the input', () => {
     expect(input.value).toBe('');
   });
 
-  // The third review of the fixes, 2026-12-16: the text an Enter chose arrives after a select-all pressed behind it. The write
-  // dropped the selection, so the next letter went to the end of the text and the second choice was lost.
-  it('port: a committed value keeps the whole text selected, and no smaller selection', () => {
-    const { input, handle } = setupInput('b');
+  // The reviews of the fixes, 2026-12-16: the text an Enter chose arrives after a select-all pressed behind it. The write dropped
+  // the selection, so the next letter went to the end of the text and the second choice was lost. A selection from before the
+  // Enter ends with its text, as in Base UI: kept, it let the next key wipe the choice.
+  it.each([
+    ['behind the Enter', ['Enter', 'a'], true],
+    ['before the Enter', ['a', 'Enter'], false],
+    ['behind an Enter C# has answered', ['Enter', 'ack', 'a'], false],
+  ] as const)('port: the text an Enter chose is selected only when a select-all came %s', (_, keys, selected) => {
+    const { input, handle } = setupInput('Bern');
+    handle.update(options({ open: true, value: 'Bern' }));
     input.focus();
-    input.select();
-    handle.update(options({ value: 'Berlin', valueRevision: 1 }));
-    expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(['Berlin', 0, 6]);
-    input.setSelectionRange(1, 3);
-    handle.update(options({ value: 'Bergen', valueRevision: 2 }));
-    expect([input.value, input.selectionStart === 0 && input.selectionEnd === 6]).toEqual(['Bergen', false]);
-    input.setSelectionRange(0, 0);
-    handle.update(options({ value: '', valueRevision: 3 }));
-    handle.update(options({ value: 'Lima', valueRevision: 4 }));
-    expect([input.value, input.selectionStart === 0 && input.selectionEnd === 4]).toEqual(['Lima', false]);
+    let keyAck = 0;
+    for (const key of keys) {
+      if (key === 'ack') {
+        keyAck = 1;
+        handle.update(options({ open: true, value: 'Bern', keyAck }));
+        continue;
+      }
+      input.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: key === 'a', bubbles: true, cancelable: true }));
+      if (key === 'a') {
+        input.select();
+      }
+    }
+    handle.update(options({ value: 'Bergen', valueRevision: 1, keyAck: 1 }));
+    expect([input.value, input.selectionStart === 0 && input.selectionEnd === 6]).toEqual(['Bergen', selected]);
   });
 
   // The Combobox audit's F4 and the Autocomplete audit's F1 (2026-12-01; NumberField's rule, ADR 04 Amendments 2026-11-03

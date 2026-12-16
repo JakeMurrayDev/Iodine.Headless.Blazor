@@ -3760,9 +3760,7 @@ describe('list navigation rows without a Base UI title (port)', () => {
           if (leaving !== 'Shift+Tab') {
             expect([document.activeElement, moved]).toEqual([next, []]);
           }
-          if (leaving !== 'a press elsewhere') {
-            expect(harness.openRequests.slice(asked).map(({ open: opens, reason }) => [opens, reason])).toEqual([[false, 'focus-out']]);
-          }
+          expect(harness.openRequests.slice(asked).map(({ open: opens, reason }) => [opens, reason])).toEqual([[false, 'focus-out']]);
         } finally {
           document.removeEventListener('focusin', onFocusIn);
           next.remove();

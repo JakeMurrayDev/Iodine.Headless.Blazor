@@ -3440,6 +3440,27 @@ describe('FloatingFocusManager', () => {
         expect(document.activeElement).toBe(app.last);
       });
 
+      // The popup opens with the focus before this handle attaches on Server, so a Tab can reach a guard nobody listens to yet.
+      it('port: a focus that waits on a guard for the handle goes on from there', async () => {
+        const app = renderTabbingApp();
+        app.reference.click();
+        const manage = () => attachManager(app.floating, { modal: false });
+        // C# renders the outside guards with the popup; here they come with a first handle.
+        app.floating.setAttribute('data-open', '');
+        const after = insideGuard();
+        app.portal.node.append(insideGuard(), app.floating, after);
+        const first = manage();
+        app.portal.syncOutsideGuards();
+        await settle();
+        first.handle.dispose();
+        await settle();
+        byTestId('inside').focus();
+        after.focus();
+        const manager = manage();
+        await settle();
+        expect([document.activeElement, manager.fake.reported(FOCUS_OUT_CLOSE_REPORT).length]).toEqual([app.last, 1]);
+      });
+
       it('shift+tab', async () => {
         const app = renderTabbingApp();
 
@@ -4103,6 +4124,44 @@ describe('FloatingFocusManager', () => {
         expect([movedAgain, document.activeElement]).toEqual([movedAgain, movedAgain ? left.one : next]);
         [left.floating, left.reference, next, other].forEach((node) => node.remove());
       }
+    });
+
+    // The review of that fix, 2026-12-16: this handle attaches after the list's keys on Server and replays the focus-out of the
+    // trigger, so its close came before the item the Enter chose.
+    it('port: a close for the focus that left waits behind the keys the list keeps for an Enter', async () => {
+      const left = markedList();
+      const next = element('button', 'next');
+      document.body.append(next);
+      const kept: Array<[Element | null, () => void]> = [];
+      let waits = true;
+      left.data['iodine.composite.keptKeys'] = (to: Element | null, close: () => void) => {
+        if (waits) {
+          kept.push([to, close]);
+        }
+        return waits;
+      };
+      left.reference.focus();
+      noteReferenceFocusOut(left.reference, new FocusEvent('focusout', { relatedTarget: next }));
+      next.focus();
+      const manager = left.attachLate();
+      await settle();
+      expect([kept.map(([to]) => to), manager.fake.reported(FOCUS_OUT_CLOSE_REPORT).length]).toEqual([[next], 0]);
+
+      waits = false;
+      kept[0]![1]();
+      await settle();
+      expect(manager.fake.reported<FocusOutCloseRequest>(FOCUS_OUT_CLOSE_REPORT).map(({ event }) => event.type)).toEqual(['focusout']);
+      next.remove();
+    });
+
+    it('port: the mark of where the user took the focus ends with its open', async () => {
+      const left = markedList();
+      left.attachLate();
+      await settle();
+      left.data['iodine.composite.movedOn'] = { to: left.reference, until: performance.now() + 5_000 };
+      left.floating.removeAttribute('data-open');
+      await settle();
+      expect(left.data['iodine.composite.movedOn']).toBeUndefined();
     });
 
     it('port: an arm with no open-focus mark takes the initial focus', { tags: ['coverage'] }, async () => {

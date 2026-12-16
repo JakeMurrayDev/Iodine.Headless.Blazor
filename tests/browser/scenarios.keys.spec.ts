@@ -169,6 +169,48 @@ test.describe('behind an Enter, 100 ms one way', () => {
     });
   }
 
+  // The page's first open fetches the popup's scripts behind the list's own, so the last handles attach after all of the keys.
+  for (const [start, keys, { ran, focus, text }] of [
+    ['menu', 'Tab Enter ArrowDown Enter Tab', { ran: 'Lima', focus: 'menu-div' }],
+    ['select-several', 'Enter p Enter Tab', { ran: 'Bern+Paris', focus: 'chips' }],
+    ['menu', 'Enter ArrowDown Enter press h i', { ran: 'two', focus: 'notes', text: 'hi' }],
+  ] as const) {
+    test(`the page's first open runs the item and leaves the focus where the keys took it: ${start}: ${keys}`, async ({ page, mode }) => {
+      const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay: 100 });
+      await page.locator(`#${start}`).focus();
+      for (const key of keys.split(' ')) {
+        await (key === 'press' ? page.locator('#notes').click({ force: true, noWaitAfter: true }) : page.keyboard.press(key));
+        await page.waitForTimeout(120);
+      }
+      await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS.closed);
+      await expect(page.getByLabel('Ran', { exact: true })).toHaveText(ran);
+      await expect(page.locator('.sc-popup:visible')).toHaveCount(0);
+      await expect(page.locator(`#${focus}`)).toBeFocused();
+      await expect(page.locator('#notes')).toHaveValue(text ?? '');
+      await expectNoProblems(page, scenario);
+    });
+  }
+
+  // A Tab into the input selects its text, and the choice ends that selection: the next key edits the text it chose.
+  test('a key after the choice edits its text: combobox', async ({ page, mode }) => {
+    const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay: 100 });
+    await popupScripts(page);
+    const input = page.locator('#combobox');
+    const ran = page.getByLabel('Ran', { exact: true });
+    await input.focus();
+    for (const [keys, chosen] of [['b ArrowDown Enter', 'Berlin'], ['Shift+Tab Tab ArrowDown ArrowDown Enter', 'Berlin Bergen']] as const) {
+      for (const key of keys.split(' ')) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(120);
+      }
+      await expect(ran).toHaveText(chosen);
+      await expect(page.locator('.sc-popup:visible')).toHaveCount(0);
+    }
+    await page.keyboard.press('Backspace');
+    await expect(input).toHaveValue('Berge');
+    await expectNoProblems(page, scenario);
+  });
+
   for (const [keys, text] of [
     ['b Enter x ArrowLeft y', 'byx'],
     ['b Enter x ControlOrMeta+a y', 'y'],

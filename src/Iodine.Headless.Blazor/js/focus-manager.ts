@@ -23,6 +23,8 @@ import {
   isSessionCloseInFlight,
   isVirtualClick,
   isVirtualPointerEvent,
+  LIST_KEPT_KEYS_KEY,
+  LIST_MOVED_ON_KEY,
   LIST_OPEN_FOCUS_KEY,
   manageReferenceFocusOut,
   noteDroppedClose,
@@ -31,6 +33,7 @@ import {
   subscribeCloseSettled,
   subscribeListFloating,
   takeReferenceFocusOut,
+  type CloseBehindKeptKeys,
   type InteractionSession,
   type ListOpenFocus,
   type SessionData,
@@ -1271,7 +1274,12 @@ export function attach(
   // and release return focus before focus lands, where Base UI's commit waits for React's render and Server's for the
   // round trip (M4 track 5's Gap 12, settled by the orchestrator 2026-10-28): the request waits for the next `focusin`,
   // or the next task when focus lands nowhere.
-  const requestFocusOutClose = (snapshot: EventInfo): void => {
+  const requestFocusOutClose = (snapshot: EventInfo, to: Element | null): void => {
+    // An Enter the list still holds came before the focus left: its item runs first.
+    const waits = session?.dataRef.current[LIST_KEPT_KEYS_KEY] as CloseBehindKeptKeys | undefined;
+    if (waits?.(to, () => requestFocusOutClose(snapshot, to)) === true) {
+      return;
+    }
     cancelPendingFocusOutClose?.();
     const current = ownerDocument(popup);
     if (activeElement(current) !== current.body) {
@@ -1454,7 +1462,7 @@ export function attach(
           (untrapped || relatedTarget !== getPreviouslyFocusedElement())
         ) {
           preventReturnFocus = true;
-          requestFocusOutClose(snapshot);
+          requestFocusOutClose(snapshot, relatedTarget);
         }
       });
     };
@@ -2089,7 +2097,7 @@ export function attach(
         !contains(portal, focused)
       ) {
         preventReturnFocus = true;
-        requestFocusOutClose(pendingFocusOut.event);
+        requestFocusOutClose(pendingFocusOut.event, focused);
       }
     }
   };
@@ -2116,6 +2124,11 @@ export function attach(
       }
       return { element, listener };
     });
+    // On Server the popup is open and has the focus before this handle attaches, so a Tab can have left the focus on a guard.
+    const missed = guards.find((guard) => guard === activeElement(doc));
+    if (missed !== undefined) {
+      onGuardFocus(missed === beforeGuard(), new FocusEvent('focusin', { relatedTarget: floatingElement() }));
+    }
   };
 
   const onGuardFocus = (before: boolean, event: FocusEvent): void => {
@@ -2174,6 +2187,9 @@ export function attach(
     if (open) {
       seenOpen = true;
       closeRequested = false;
+    } else {
+      // Where the focus was during this open says nothing about the next one.
+      delete session?.dataRef.current[LIST_MOVED_ON_KEY];
     }
     sync();
   });

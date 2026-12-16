@@ -306,6 +306,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   let behindTimer: ReturnType<typeof setTimeout> | null = null;
   // The last Enter, until the next text.
   let lastEnter: KeyboardEvent | null = null;
+  // Whether the person selected all of the text behind that Enter.
+  let selectedBehindEnter = false;
   // The Enters C# heard of, and when the last one was sent.
   let sentEnters = 0;
   let sentEnterAt = 0;
@@ -432,6 +434,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       // have to be there. A modifier alone does nothing yet, and a Tab's focus-out writes them.
       if (kind === 'pass' && (event.isComposing || event.which === 229 || !PASSING_KEYS.has(event.key))) {
         writeBehindEnter();
+        selectedBehindEnter ||= lastEnter !== null && event.key.toLowerCase() === 'a' && (event.ctrlKey || event.metaKey);
       }
       return false;
     }
@@ -599,6 +602,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
     if (event.key === 'Enter') {
       lastEnter = event;
+      selectedBehindEnter = false;
     }
     const pending = !options.open && !options.inline && openPending && !channel.synchronous;
     if (event.key === 'Enter' && (options.inputAck ?? 0) < seq && (pending || (options.open && isListShown()))) {
@@ -846,13 +850,15 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // focus manager, whose handle may not have attached yet (Server); the focus manager ignores the note while a live handle
   // manages this input.
   const onFocusOut = (event: FocusEvent): void => {
+    // An Enter typed before the focus left chose its item first, as in Base UI, so the list still runs the keys it holds.
+    const chooses = heldEnters.length > 0 || (lastEnter !== null && isListKeyHeld(element, lastEnter));
+    selectedBehindEnter = false;
     // C# opens the popup for a typed text although the focus has left meanwhile: the note closes it, as in Base UI.
     writeBehindEnter();
     dropBehindEnter();
     const opening = openPending && !channel.synchronous;
-    // An Escape can no longer reach this input before its next report (the independent review, 2026-12-01). An Enter typed
-    // before the focus left chose its item first, as in Base UI, so the list still runs the keys it holds.
-    if (heldEnters.length === 0 && (lastEnter === null || !isListKeyHeld(element, lastEnter))) {
+    // An Escape can no longer reach this input before its next report (the independent review, 2026-12-01).
+    if (!chooses) {
       openPending = false;
       expectListOpen(element, false);
     }
@@ -920,15 +926,20 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         // During a composition the input keeps the composing text; its end reports the text, which supersedes this value.
         const next = composing ? null : resolveCommittedValue(seq, options.inputAck ?? 0, options.value, element.value);
         if (next !== null) {
-          // The text an Enter chose can come after a select-all: typing over it still replaces all of it.
-          const selectsAll = activeElement(doc) === element && element.selectionStart === 0 && element.selectionEnd === element.value.length && element.value !== '';
+          // The text an Enter chose comes a round trip later. Selected behind that Enter, it stays selected, so typing replaces
+          // it; a selection from before the Enter ends with it, as in Base UI.
+          const selected = selectedBehindEnter && activeElement(doc) === element && element.selectionStart === 0 && element.selectionEnd === element.value.length;
+          selectedBehindEnter = false;
           element.value = next;
-          if (selectsAll) {
+          if (selected) {
             element.select();
           }
           // React's tracker follows the write, so the text the composition ended on can be typed or pasted anew.
           compositionText = null;
         }
+      }
+      if (!awaitsEnter()) {
+        selectedBehindEnter = false;
       }
       if (navigationKeys.length > 0 || heldEnters.length > 0) {
         reconcileKeys();

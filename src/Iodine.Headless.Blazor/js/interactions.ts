@@ -661,6 +661,18 @@ export function hasMovedOn(session: InteractionSession): boolean {
   return mark !== undefined && performance.now() < mark.until && activeElement(ownerDocument(mark.to)) === mark.to;
 }
 
+/** The key of the session data slot where the `composite` module takes a close that has to wait for keys (2026-12-16). */
+export const LIST_KEPT_KEYS_KEY = 'iodine.composite.keptKeys';
+
+/**
+ * Puts a close of the list's popup behind the keys the list still holds for an Enter: pressed before the focus left, it
+ * chooses its item first.
+ * @param to The element that has the focus, or takes it next.
+ * @param close Asks for the close.
+ * @returns Whether the close waits; otherwise the caller asks for it.
+ */
+export type CloseBehindKeptKeys = (to: Element | null, close: () => void) => boolean;
+
 /**
  * The key of the session data slot where this module marks a collapsed reopen: an open requested in the same task as a
  * close request of the same session, which React's batching would collapse into no change at all (issue 372, design point

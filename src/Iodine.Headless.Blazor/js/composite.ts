@@ -36,6 +36,7 @@ import {
   isTypeableElement,
   isVirtualClick,
   isVirtualPointerEvent,
+  LIST_KEPT_KEYS_KEY,
   LIST_MOVED_ON_KEY,
   LIST_OPEN_FOCUS_KEY,
   noteCloseRequest,
@@ -44,6 +45,7 @@ import {
   openingTriggerOf,
   releaseSession,
   requestListOpen,
+  type CloseBehindKeptKeys,
   type InteractionSession,
   type ListMovedOn,
   type ListOpenFocus,
@@ -2732,6 +2734,8 @@ interface HeldKey {
   readonly followers: Array<(open: boolean) => void>;
   /** Whether the key is a typeahead character, so a Space after it continues its search. */
   readonly typeahead: boolean;
+  /** Whether a follower closes the list: the focus left it behind this key. */
+  closes?: boolean;
 }
 
 /** One list handle as the shared logic sees it: its element, its channel and its current options. */
@@ -3444,6 +3448,7 @@ function createListState(session: InteractionSession, list: CompositeListOptions
   session.events.on('openchange', state.onOpenChange);
   session.events.on(OPEN_DECLINED_EVENT, state.onOpenDeclined);
   (session.dataRef.current as ListData)[LIST_STATE] = state;
+  session.dataRef.current[LIST_KEPT_KEYS_KEY] = ((to, close) => closeBehindKeptKeys(state, session, to, close)) satisfies CloseBehindKeptKeys;
   return state;
 }
 
@@ -3463,6 +3468,7 @@ function releaseListState(state: ListState, session: InteractionSession): void {
   state.descendantTargets.clear();
   if ((session.dataRef.current as ListData)[LIST_STATE] === state) {
     delete (session.dataRef.current as ListData)[LIST_STATE];
+    delete session.dataRef.current[LIST_KEPT_KEYS_KEY];
   }
 }
 
@@ -3657,15 +3663,18 @@ function typeaheadFocusOut(state: ListState, handle: ListHandle, event: FocusEve
   if (contains(reference, next) || contains(floating, next)) {
     return;
   }
+  // The popup is on the page before its list's handle says which element it is: until then it is in a portal of its own.
+  const elsewhere = next !== null && (floating !== null || next.closest(`[${PORTAL}]`) === (reference?.closest(`[${PORTAL}]`) ?? null));
   // The review of 2026-12-01: a closed list's held characters belong to the focused reference; once focus leaves it, a late
   // attach must not change the value behind the user's back. An open list's keys end with its close, and, as Enter is one of
   // them (the scenario suite's review, 2026-12-16), with a focus that goes elsewhere: before the open's answer no popup can have
   // taken it, and later a focus that goes nowhere is the page around a modal popup turning inert.
-  if (!state.heldOpen || openingTriggerOf(handle.session) !== null || (next !== null && floating)) {
-    leaveHeldKeys(state);
-    if (state.heldKeys.length > 0 && next !== null) {
-      // The keys up to an Enter still run, and the list they run in takes no focus from where the user is now.
-      noteMovedOn(handle.session, next);
+  if (!state.heldOpen || openingTriggerOf(handle.session) !== null || elsewhere) {
+    if (handle.list().virtual === true || next === null) {
+      // An input's popup closes by its focus manager, which hears of every focus that leaves the input.
+      leaveHeldKeys(state);
+    } else if (!closeBehindKeptKeys(state, handle.session, next, () => requestFocusOutClose(handle, event))) {
+      dropHeldKeys(state);
     }
   }
   if (handle.list().typeahead) {
@@ -3697,7 +3706,12 @@ function stopDispatch(dispatch: KeyDispatch): void {
   stopEvent(dispatch.event);
 }
 
-function requestOpen(handle: ListHandle, open: boolean, reason: 'list-navigation' | 'focus-out', event: KeyboardEvent, trigger: Element | null): void {
+function requestFocusOutClose(handle: ListHandle, event: KeyboardEvent | FocusEvent): void {
+  noteCloseRequest(handle.session);
+  requestOpen(handle, false, 'focus-out', event, null);
+}
+
+function requestOpen(handle: ListHandle, open: boolean, reason: 'list-navigation' | 'focus-out', event: KeyboardEvent | FocusEvent, trigger: Element | null): void {
   const payload: CompositeListOpenRequestReport = {
     open,
     reason,
@@ -3956,6 +3970,7 @@ const MAX_HELD_KEYS = 64;
 
 // The marker of the focus guards a portal renders beside the trigger.
 const FOCUS_GUARD = 'data-base-ui-focus-guard';
+const PORTAL = 'data-base-ui-portal';
 
 // The review of 2026-12-01: an attach or an order report that never comes (lost, or a list no render shows) must not hold
 // the keys for ever. Past this bound, counted from the first key held, the held keys run as they would have without the
@@ -4061,6 +4076,24 @@ function leaveHeldKeys(state: ListState): void {
   } else {
     state.heldKeys.length = Math.min(state.heldKeys.length, state.heldForEnter);
   }
+}
+
+// The focus left a list that still has to run an Enter pressed before: in Base UI the item ran first, and then the list closed.
+// The list closes behind that key, once, whoever asks, and takes no focus from where the person is.
+function closeBehindKeptKeys(state: ListState, session: InteractionSession, to: Element | null, close: () => void): boolean {
+  if (state.heldForEnter === 0) {
+    return false;
+  }
+  leaveHeldKeys(state);
+  const last = state.heldKeys.at(-1)!;
+  if (last.closes !== true) {
+    last.closes = true;
+    last.followers.push(() => close());
+  }
+  if (to !== null) {
+    noteMovedOn(session, to);
+  }
+  return true;
 }
 
 // C# attaches the handles of an open's parts one after another, the list's before those of the submenu triggers in it. A key
@@ -4274,32 +4307,25 @@ function leaveOpeningList(state: ListState, handle: ListHandle, event: KeyboardE
   if (!isHTMLElement(trigger)) {
     return false;
   }
-  const close = (): void => {
-    noteCloseRequest(handle.session);
-    requestOpen(handle, false, 'focus-out', event, null);
-  };
-  leaveHeldKeys(state);
-  const last = state.heldKeys.at(-1);
-  if (last) {
-    // An Enter before the Tab runs its item first, as in Base UI; a list its item leaves open closes behind it.
-    last.followers.push(close);
-    if (event.shiftKey || handle.list().nested) {
-      // The close returns the focus to the trigger. Taking it there now would close a Select before its item ran, and taking it
-      // out of the parent menu would close that one, and the submenu with it.
-      stopEvent(event);
-      return true;
-    }
-  } else {
+  const close = (): void => requestFocusOutClose(handle, event);
+  const waits = closeBehindKeptKeys(state, handle.session, null, close);
+  if (!waits) {
+    dropHeldKeys(state);
     close();
   }
   const popup = state.floating?.element ?? handle.session.floatingElement;
   const order = tabbable(ownerDocument(trigger).body);
   const next = event.shiftKey ? trigger : order.slice(order.indexOf(trigger) + 1).find((element) => !element.hasAttribute(FOCUS_GUARD) && !contains(popup, element));
+  if (waits && (event.shiftKey || next === undefined || handle.list().nested)) {
+    // The item has still to run, and the close behind it returns the focus to the trigger. Taking it there now would close a
+    // Select first. Taking it out of the parent menu would close that one and its submenu, and the browser's own Tab out of the
+    // last control of a dialog would close the list.
+    stopEvent(event);
+    return true;
+  }
   if (next === undefined) {
     // The last control of the page: the browser's Tab goes on from the trigger.
-    if (!last) {
-      trigger.focus();
-    }
+    trigger.focus();
     return false;
   }
   stopEvent(event);
