@@ -23,6 +23,7 @@ import {
   type StyleLayer,
 } from './dom';
 import { matchesFocusVisible } from './interactions';
+import { platform } from './platform';
 import {
   BASE_UI_SWIPE_IGNORE_SELECTOR,
   DEFAULT_SWIPE_THRESHOLD,
@@ -423,8 +424,16 @@ function attachViewport(
     }
     const tabIndex = previousFocus ? '0' : '-1';
     for (const guard of [viewport.previousElementSibling, viewport.firstElementChild, viewport.lastElementChild]) {
-      if (isGuard(guard) && guard.getAttribute('tabindex') !== tabIndex) {
+      if (!isGuard(guard)) {
+        continue;
+      }
+      if (guard.getAttribute('tabindex') !== tabIndex) {
         guard.setAttribute('tabindex', tabIndex);
+      }
+      // PSH-ARIA-05: VoiceOver's virtual cursor fires focus only on focusable or role=button elements through WebKit.
+      if (previousFocus && platform.screenReader.voiceOver && platform.engine.webkit) {
+        guard.setAttribute('role', 'button');
+        guard.removeAttribute('aria-hidden');
       }
     }
   }
