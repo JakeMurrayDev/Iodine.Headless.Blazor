@@ -4790,6 +4790,44 @@ describe('useHoverReferenceInteraction', () => {
       expect([list.style.pointerEvents, second.style.pointerEvents, floating.style.pointerEvents]).toEqual(['none', 'auto', 'auto']);
     });
 
+    // NAV-PTR-12: the polygon the first trigger's leave started still tracks the pointer when it comes back from the popup to
+    // another trigger, and closes itself at the first move after the switch's commit. Base UI's hover state is the Trigger's,
+    // so that close releases no lock but the first trigger's own.
+    it('port: a move after a hover switch from the popup keeps the new trigger\'s lock when the polygon of the trigger left before closes', async () => {
+      const popup = harness();
+      popup.attachSession();
+      const hover: HoverTestOptions = { safePolygon: true, blockPointerEvents: true, blockPointerEventsOnEnter: true, pointerEventsScopeSelector: 'ul', move: false };
+      const list = document.createElement('ul');
+      document.body.append(list);
+      const first = element('button', 'polygon-first');
+      const second = element('button', 'polygon-second');
+      list.append(first, second);
+      popup.attachTrigger(first, { trigger: { hover } });
+      popup.attachTrigger(second, { trigger: { hover } });
+      const floating = element('div');
+      popup.attachFloating(floating, { floating: { hover: {} } });
+      getSession(popup.token)!.dataRef.current.floatingContext = { placement: 'bottom', elements: { domReference: first, floating } } as never;
+      first.getBoundingClientRect = () => hoverRect(0, 0, 60, 20);
+      second.getBoundingClientRect = () => hoverRect(70, 0, 60, 20);
+      floating.getBoundingClientRect = () => hoverRect(0, 22, 120, 60);
+
+      hoverMouse(first, 'mouseenter', { clientX: 10, clientY: 10 });
+      expect(popup.open).toBe(true);
+      hoverMouse(first, 'mouseleave', { clientX: 10, clientY: 21, relatedTarget: floating });
+      hoverMouse(floating, 'mouseenter', { clientX: 10, clientY: 30, relatedTarget: first });
+      hoverMouse(floating, 'mousemove', { clientX: 10, clientY: 30 });
+      expect(list.style.pointerEvents).toBe('');
+
+      hoverMouse(floating, 'mouseleave', { clientX: 80, clientY: 10, relatedTarget: second });
+      hoverMouse(second, 'mouseenter', { clientX: 80, clientY: 10, relatedTarget: floating });
+      await Promise.resolve();
+      expect([list.style.pointerEvents, second.style.pointerEvents]).toEqual(['none', 'auto']);
+      hoverMouse(second, 'mousemove', { clientX: 85, clientY: 12 });
+      hoverMouse(second, 'mousemove', { clientX: 90, clientY: 12 });
+
+      expect([list.style.pointerEvents, second.style.pointerEvents, floating.style.pointerEvents]).toEqual(['none', 'auto', 'auto']);
+    });
+
     // NavigationMenuTrigger.tsx:488-501 (the effect's cleanup; M5 track 2): NAV-EDGE-10, NavigationMenuTrigger.test.tsx
     // "releases the pointer-events lock on the list when the open trigger unmounts".
     it('port: the unmount of the trigger that applied the lock releases it, and another trigger\'s unmount does not', () => {

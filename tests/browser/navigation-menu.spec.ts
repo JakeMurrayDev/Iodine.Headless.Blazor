@@ -572,6 +572,23 @@ test.describe('<NavigationMenu.Root /> pointer-events lock', () => {
     expect(await computedPointerEvents(topLink)).toBe('none');
   });
 
+  // NAV-PTR-12. The title above ends with the second of two moves, which a fast page gets before the switch's commit; a hand
+  // keeps moving. The polygon that trigger 1's leave started closes at the first move after the commit.
+  test('port: moving on over the trigger a hover switch from the popup opened keeps its pointer-events lock', async ({ page, mode }) => {
+    await gotoMenu(page, mode, { topLink: true });
+    await hoverOpen(page, 1);
+    await hoverElement(page, page.getByTestId('positioner'));
+    await expect.poll(() => inlinePointerEvents(list(page))).toBe('');
+
+    await hoverTrigger(page, 2);
+    await expect(trigger(page, 2)).toHaveAttribute('aria-expanded', 'true');
+    await expect(content(page, 2)).toBeVisible();
+    await hoverTrigger(page, 2);
+
+    expect(await inlinePointerEvents(list(page))).toBe('none');
+    expect(await computedPointerEvents(page.getByTestId('top-link'))).toBe('none');
+  });
+
   test('keeps top-level safePolygon pointer events active when switching directly to a different trigger', async ({ page, mode }) => {
     // Gap G1 of the review of PR 168 (PR 184): on Server the hover switch's commit cleared the new trigger's lock.
     await gotoMenu(page, mode, { topLink: true });

@@ -5031,7 +5031,11 @@ function createHoverReferenceController(context: HandleContext): Controller {
         x: event.clientX,
         y: event.clientY,
         onClose() {
-          clearPointerEvents();
+          // NAV-PTR-12: Base UI keeps a NavigationMenu's hover state per Trigger, so a polygon that outlived a hover switch
+          // releases its own trigger's lock, never the one the new trigger applied. Every other popup's triggers share one state there too.
+          if (hoverOptions()?.blockPointerEventsOnEnter !== true || instance.pointerEventsReferenceElement === currentTrigger) {
+            clearPointerEvents();
+          }
           cleanupMouseMoveHandler();
           if (hoverOptions() !== null && !isClickLikeOpen() && currentTrigger === effectiveReference(record)) {
             closeWithDelay(event, true);
