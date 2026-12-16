@@ -710,16 +710,19 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
   }
 
   // A browser puts the caret at the end on every write of another value, and on Server a write answers the key of a round trip
-  // ago: the next letter typed in the middle of the text went to its end. The caret keeps its distance from the end, which is
-  // right for a text changed in place (upper case) and for characters taken out or put in before it (digits only, a mask).
+  // ago: the next letter typed in the middle of the text went to its end. Each end of the selection keeps its distance from the
+  // text's end, which is right for a text changed in place (upper case) and for characters taken out or put in before it
+  // (digits only, a mask). A selection from the start stays one, so typing over the whole text replaces all of it.
   function setConsumerValue(value: string): void {
     const input = element as HTMLInputElement;
-    const caret = activeElement(ownerDocument(element)) === element ? input.selectionEnd : null;
-    const fromEnd = typeof caret === 'number' ? input.value.length - caret : 0;
+    const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = input;
+    const length = input.value.length;
+    const focused = activeElement(ownerDocument(element)) === element;
     setValue(value);
-    if (fromEnd > 0) {
-      const index = Math.max(0, value.length - fromEnd);
-      input.setSelectionRange(index, index);
+    // An email or a number input has no selection to read.
+    if (focused && start !== null && end !== null && start < length) {
+      const moved = (index: number): number => Math.max(0, value.length - (length - index));
+      input.setSelectionRange(start === 0 && end > 0 ? 0 : moved(start), moved(end), direction ?? undefined);
     }
   }
 

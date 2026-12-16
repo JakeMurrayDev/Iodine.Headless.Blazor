@@ -84,7 +84,7 @@ A part doesn't render again when only a static field or property that its conten
 ## Changes while a part is shown
 
 - **A list changed in place while the user filters it.** `Combobox` and `Autocomplete` show a change you make to the list you passed as `Items` the next time your component renders. While typed text filters the list, the change shows with the next character instead. To show it at once, pass a new list: `items = [.. items, added];`.
-- **A part that gets another element can lose some behaviour.** This happens when `Render` starts to return a different element, or `Enabled` is turned off and on again, while the part is on the page. Pressing a button keeps working, but list navigation, animations, hover and typed input may stay attached to the old element. Give the part a `@key` that changes with the element, so Blazor creates a new part.
+- **A part that gets another element can lose some behaviour.** This happens when `Render` starts to return a different element, or `Enabled` is turned off and on again, while the part is on the page. Pressing a button keeps working, but list navigation, animations, hover and typed input may stay attached to the old element. Give the part a `@key` that changes with the element, so Blazor creates a new part. With `RenderFunction`, this includes a button whose new element keeps the old `id`.
 
 ## Shadow DOM and iframes
 

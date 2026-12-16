@@ -478,6 +478,24 @@ describe('control', () => {
     expect([element.value, element.selectionStart, element.selectionEnd]).toEqual([value, expected, expected]);
   });
 
+  // The review of the fixes, 2026-12-16: select all, then typing before the answer arrived, appended to the old text.
+  it.each<[string, string, [number, number, 'forward' | 'backward'], string, [number, number, string]]>([
+    ['all of it', 'abcde', [0, 5, 'forward'], 'ABCDE', [0, 5, 'forward']],
+    ['all of it, which the consumer lengthens', '1234567', [0, 7, 'forward'], '123 456 7', [0, 9, 'forward']],
+    ['its end, backwards', 'abcde', [3, 5, 'backward'], 'ABCDE', [3, 5, 'backward']],
+    ['its middle', 'abcde', [1, 3, 'forward'], 'ABCDE', [1, 3, 'forward']],
+  ])('port: a value the consumer changed keeps the selection when the user selected %s', (_, typed, [start, end, direction], value, expected) => {
+    const element = input('<input id="control" value="" />');
+    const { handle } = attachControl(element, { controlled: true, value: '' });
+    element.focus();
+
+    type(element, typed);
+    element.setSelectionRange(start, end, direction);
+    handle.update(controlJson({ controlled: true, value, valueRevision: 1, rollback: true }));
+
+    expect([element.value, element.selectionStart, element.selectionEnd, element.selectionDirection]).toEqual([value, ...expected]);
+  });
+
   // The handover hands over the element's state: a value that differs at attach from the one C# rendered is the user's
   // edit, made before the module listened, and is reported rather than overwritten.
   it('reports an edit made before attach instead of overwriting it', () => {

@@ -31,6 +31,7 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     private DotNetObjectReference<TTwin>? selfReference;
     private Task<IJSObjectReference?>? module;
     private bool disposed;
+    private bool warnedNoElement;
 
     /// <summary>Initializes a new instance of the <see cref="TwinBase{TTwin, TOptions}"/> class.</summary>
     /// <param name="jsRuntime">The runtime of the part's circuit or WebAssembly application.</param>
@@ -439,6 +440,13 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
             throw;
         }
 
+        // The review of the circuit fixes, 2026-12-16: an element can get the id later, unlike a reference, which names one
+        // element for good. A part that keeps no disposed handle (the button) then attaches at the render after.
+        if (elementOrId is string && reference.Result is null && !handle.IsDisposed)
+        {
+            handle.Forget();
+        }
+
         return handle;
     }
 
@@ -558,8 +566,9 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         }
         catch (JSException exception) when (disposed || (!throwsWhenGone && exception.Message.Contains(ElementGone, StringComparison.Ordinal)))
         {
-            if (DevelopmentWarnings.IsEnabled && !disposed && elementOrId is string id)
+            if (DevelopmentWarnings.IsEnabled && !disposed && !warnedNoElement && elementOrId is string id)
             {
+                warnedNoElement = true;
                 _ = WarnNoElementAsync(id);
             }
 

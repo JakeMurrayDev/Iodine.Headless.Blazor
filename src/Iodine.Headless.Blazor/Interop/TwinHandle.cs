@@ -187,6 +187,13 @@ internal sealed class TwinHandle<TOptions> : IAsyncDisposable
         return SendAsync(options, references);
     }
 
+    /// <summary>Ends a handle whose attach found no element, so a later attach under the same key is sent.</summary>
+    internal void Forget()
+    {
+        disposed = true;
+        owner.Remove(Key);
+    }
+
     /// <summary>Sends options to the module's <c>update</c> as <see cref="UpdateAsync"/> does, without counting it as the part's.</summary>
     /// <param name="options">The options record to serialize and send.</param>
     /// <param name="references">The elements and script-held objects the options name by index.</param>
