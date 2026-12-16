@@ -185,6 +185,36 @@ for (const delay of scenarioDelays) {
       });
     }
 
+    // Playwright taps only in a context made with `hasTouch`, which the worker's shared one is not.
+    test('the project flow by touch, one tap outside per level', async ({ browser, mode }) => {
+      const context = await browser.newContext({ hasTouch: true });
+      const page = await context.newPage();
+      const scenario = await openScenario(page, mode, 'scenario-overlays', { query: '?animations=1', delay });
+      await page.getByRole('button', { name: 'New project' }).tap();
+      const project = page.getByRole('dialog', { name: 'New project' });
+      await project.getByRole('textbox', { name: 'Name' }).tap();
+      await page.keyboard.type('Apollo');
+      const priority = project.getByRole('combobox', { name: 'Priority' });
+      await priority.tap();
+      await page.getByRole('option', { name: 'High' }).tap();
+      await expect(page.getByRole('listbox')).toBeHidden();
+      await expect(priority).toHaveText(/High/);
+      await project.getByRole('button', { name: 'More' }).tap();
+      await page.getByRole('menuitem', { name: 'Advanced…' }).tap();
+      const advanced = page.getByRole('dialog', { name: 'Advanced settings' });
+      await expect(advanced).toBeVisible();
+      await expect(page.getByRole('menu')).toHaveCount(0);
+      await page.touchscreen.tap(5, 5);
+      await expect(advanced).toBeHidden();
+      await expect(project).toBeVisible();
+      await project.getByRole('button', { name: 'Create' }).tap();
+      await expect(page.getByText('Apollo, high, no owner')).toBeVisible();
+      await expect(project).toBeHidden();
+      await expectNoLeftovers(page);
+      await expectNoProblems(page, scenario);
+      await context.close();
+    });
+
     test('a button inside the inner dialog closes every level', async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-overlays', { query: '?animations=1', delay });
       await page.getByRole('button', { name: 'New project' }).click();

@@ -113,8 +113,9 @@ export async function partsListen(page: Page, delay: number): Promise<void> {
       const last = before;
       before = await attached();
       same = before === last ? same + 1 : 0;
-      // A build without the count, which the red check runs the suite against, gets a fixed while instead.
-      return before === undefined ? same > 5 : before > 0 && same > 0;
+      // A build without the count, which the red check runs the suite against, gets a fixed while instead. Two quiet
+      // intervals: a part whose module is still on its way attaches after a gap longer than one on a busy machine.
+      return before === undefined ? same > 5 : before > 0 && same > 1;
     }, { intervals: [2 * delay + 100] })
     .toBe(true);
 }

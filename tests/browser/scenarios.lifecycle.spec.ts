@@ -47,6 +47,8 @@ test('200 mounts and removals leave nothing behind', { tag: '@coverage' }, async
   await expectNoProblems(page, scenario);
 });
 
+const textOf = (message: string | Buffer): string => (typeof message === 'string' ? message : message.toString('latin1'));
+
 /** Waits until the live screen rendered five times more. */
 async function rendersOften(page: Page): Promise<void> {
   const ticks = async (): Promise<number> => Number(await page.getByRole('status', { name: 'Ticks', includeHidden: true }).textContent());
@@ -346,6 +348,94 @@ test.describe('the circuit', { tag: '@coverage' }, () => {
     });
     await expect(output('Price value')).toHaveText('1237.5');
     await expect(price).toHaveValue('1,237.50');
+    await expectNoProblems(page, scenario);
+  });
+
+  // A connection that stalls between an edit and the click on Send: C# runs both before its next render. What the validators
+  // saw and what was sent are the same values, with the edit. One edit a page: one that waits for a render holds the form too.
+  const unedited = { amount: '1', express: 'False', gift: 'False', note: '', size: 'small', tip: '5', wrap: 'none' };
+  const edits: [edited: Partial<typeof unedited>, edit: (page: Page) => Promise<void>][] = [
+    [{ note: 'fragile' }, async (page) => { await page.getByRole('textbox', { name: 'Note' }).click(); await page.keyboard.type('fragile', { delay: 10 }); }],
+    [{ gift: 'True' }, (page) => page.getByRole('checkbox', { name: 'Gift' }).click()],
+    [{ express: 'True' }, (page) => page.getByRole('switch', { name: 'Express' }).click()],
+    [{ size: 'large' }, (page) => page.getByRole('radio', { name: 'large' }).click()],
+    [{ wrap: 'ribbon' }, (page) => page.getByRole('combobox', { name: 'Wrap' }).press('r')],
+    [{ tip: '6' }, (page) => page.getByRole('slider', { name: 'Tip' }).press('ArrowRight')],
+    [{ amount: '2' }, (page) => page.getByRole('textbox', { name: 'Amount' }).press('ArrowUp')],
+  ];
+  for (const [edited, edit] of edits) {
+    test(`an edit of "${Object.keys(edited)[0]}" sent while the circuit holds its renders back is checked and sent`, async ({ page, mode }) => {
+      const circuit = await watchCircuit(page);
+      const scenario = await openScenario(page, mode, 'scenario-order', { query: '?animations=1&interval=50' });
+      const output = (name: string) => page.getByRole('status', { name });
+      // The closed Select's list, which its typeahead reads, mounts with the focus.
+      await page.getByRole('combobox', { name: 'Wrap' }).focus();
+      await partsListen(page, 0);
+      circuit.holdAcknowledgements();
+      let ticks = '';
+      // The backlog is full once the ticks stop.
+      await expect.poll(async () => { const before = ticks; ticks = (await output('Ticks').textContent())!; return before === ticks; }, { intervals: [150] }).toBe(true);
+      await edit(page);
+      await page.getByRole('button', { name: 'Send' }).click();
+      // C# has done all it does before a render once the circuit is quiet.
+      let messages = -1;
+      await expect.poll(() => { const before = messages; messages = circuit.received(() => true); return before === messages; }, { intervals: [250] }).toBe(true);
+      await expect(output('Sent')).toHaveText('');
+      circuit.release();
+      const values = Object.entries({ ...unedited, ...edited }).map(([name, value]) => `${name}=${value}`).join(' ');
+      await expect(output('Sent')).toHaveText(values);
+      await expect(output('Checked')).toHaveText(values);
+      await expectNoProblems(page, scenario);
+    });
+  }
+
+  // The focus mounts a Select's closed list, whose order tells C# the selected index. Here that report travels longer than the
+  // key that opens the list, and reaches C# while the open waits for its render.
+  test('a select whose list reports its order after the opening key still starts from its selected item', async ({ page, mode }) => {
+    let order: string | Buffer | undefined;
+    let opened = false;
+    let answered = false;
+    let release = (): void => {};
+    await page.routeWebSocket(/_blazor/, (socket) => {
+      const server = socket.connectToServer();
+      let acknowledgements: (string | Buffer)[] | undefined;
+      release = () => {
+        acknowledgements?.forEach((message) => server.send(message));
+        acknowledgements = undefined;
+      };
+      socket.onMessage((message) => {
+        const text = textOf(message);
+        if (!opened && text.includes('OnItemsChange')) {
+          order = message;
+          return;
+        }
+        if (acknowledgements && text.includes('OnRenderCompleted')) {
+          acknowledgements.push(message);
+          return;
+        }
+        server.send(message);
+        if (!opened && order && /OnListOpenRequest|OnPress/.test(text)) {
+          opened = true;
+          acknowledgements = [];
+          server.send(order);
+        }
+      });
+      server.onMessage((message) => {
+        answered ||= /orderApplied[^,]*true/.test(textOf(message));
+        socket.send(message);
+      });
+    });
+    const scenario = await openScenario(page, mode, 'scenario-pace', { query: '?animations=1' });
+    const office = page.getByRole('combobox', { name: 'Office' });
+    await office.focus();
+    await expect.poll(() => order !== undefined).toBe(true);
+    await page.keyboard.press('Enter');
+    await expect.poll(() => answered).toBe(true);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    release();
+    await expect(page.getByLabel('Office value')).toHaveText('Lima');
+    await expect(office).toHaveAttribute('aria-expanded', 'false');
     await expectNoProblems(page, scenario);
   });
 

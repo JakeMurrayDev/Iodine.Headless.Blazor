@@ -448,6 +448,8 @@ public static class FixtureCatalog
         ["scenario-data"] = new(typeof(DataFixture)),
         ["scenario-overlays"] = new(typeof(OverlaysFixture)),
         ["scenario-live"] = new(typeof(LiveFixture)),
+        ["scenario-order"] = new(typeof(OrderFixture)),
         ["scenario-churn"] = new(typeof(ChurnFixture)),
+        ["scenario-pace"] = new(typeof(PaceFixture)),
     };
 }

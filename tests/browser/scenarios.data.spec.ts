@@ -141,6 +141,65 @@ for (const delay of scenarioDelays) {
       await expectNoProblems(page, scenario);
     });
 
+    test('a row of another page deleted from its menu, and brought back from the toast', async ({ page, mode }) => {
+      const scenario = await openScenario(page, mode, 'scenario-data', { query: '?animations=1', delay });
+      const count = page.getByRole('status', { name: 'Count' });
+      const next = page.getByRole('button', { name: 'Next' });
+      await next.click();
+      await next.click();
+      await expect(page.getByRole('status', { name: 'Page' })).toHaveText('3 of 22');
+      await expect(page.getByRole('row')).toHaveCount(31);
+      // Person 75; the row and its menu's trigger came with the page.
+      const trigger = page.getByRole('button', { name: 'Actions for Jean Engelbart', exact: true });
+      await trigger.click();
+      await page.getByRole('menuitem', { name: 'Delete…' }).click();
+      await page.getByRole('alertdialog', { name: 'Delete Jean Engelbart?' }).getByRole('button', { name: 'Delete' }).click();
+      await expect(count).toHaveText('639 of 639');
+      await expect(trigger).toHaveCount(0);
+      const toast = page.getByRole('dialog', { name: 'Jean Engelbart deleted' });
+      await expect(toast).toBeVisible();
+      await expectNoLeftovers(page);
+      await toast.getByRole('button', { name: 'Undo' }).click();
+      await expect(count).toHaveText('640 of 640');
+      await expect(toast).toHaveCount(0);
+      // The row that came back has a menu that works, on the page the user is on.
+      await expect(page.getByRole('status', { name: 'Page' })).toHaveText('3 of 22');
+      await trigger.click();
+      await page.getByRole('menuitem', { name: 'Add a title' }).click();
+      await expect(page.getByRole('row', { name: /^Dr\. Jean Engelbart/ })).toBeVisible();
+      await expect(page.getByRole('menu')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Actions for Dr. Jean Engelbart' })).toBeFocused();
+      await expectNoProblems(page, scenario);
+    });
+
+    test('virtual rows: the menu of a row far down works, and outlives a row that scrolls away under it', async ({ page, mode }) => {
+      const scenario = await openScenario(page, mode, 'scenario-data', { query: '?animations=1&virtual=1', delay });
+      const scroller = page.locator('.sc-rows');
+      // Person 320 of 640, or the first ones.
+      const scrollTo = (share: number) => scroller.evaluate((element, value) => element.scrollTo({ top: element.scrollHeight * value - 100 }), share);
+      const trigger = page.getByRole('button', { name: 'Actions for Radia Ullman', exact: true });
+      const menu = page.getByRole('menu');
+      await scrollTo(0.5);
+      await trigger.click();
+      await expect(menu).toBeVisible();
+      // The page scrolls the list itself, as one that follows new entries does; the row and the menu's trigger are removed.
+      await scrollTo(0);
+      await expect(page.locator('[id="actions-320"]')).toHaveCount(0);
+      await expect(page.locator('tr', { hasText: 'Ada Allen' }).first()).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(menu).toHaveCount(0);
+      await expectNoLeftovers(page);
+      // Back at the row, which is a new one with the same id.
+      await scrollTo(0.5);
+      await trigger.click();
+      await page.getByRole('menuitem', { name: 'Add a title' }).click();
+      await expect(page.getByRole('row', { name: /^Dr\. Radia Ullman/ })).toBeVisible();
+      await expect(menu).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Actions for Dr. Radia Ullman' })).toBeFocused();
+      await expectNoLeftovers(page);
+      await expectNoProblems(page, scenario);
+    });
+
     test('the list changes under an open row menu, context menu and select', async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-data', { query: '?animations=1', delay });
       const sync = () => page.getByRole('button', { name: 'Sync', includeHidden: true }).evaluate((button) => (button as HTMLElement).click());

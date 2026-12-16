@@ -2,6 +2,11 @@
 @using Iodine.Headless.Blazor
 
 @* Scenario B: a people directory with a filter, row menus, and a confirmation that deletes the row its menu belongs to. *@
+@{
+    // One read per render: the filter and the sort run over every person.
+    matches = [.. Matches];
+    page = Math.Clamp(page, 0, Pages - 1);
+}
 <h1>People</h1>
 
 <ReviewerPicker Api="api" @bind-Selected="reviewers" />
@@ -47,39 +52,37 @@
         </SelectPortal>
     </SelectRoot>
     <Button @onclick="Sync">Sync</Button>
-    <output aria-label="Count">@Matches.Count() of @people.Count</output>
+    <output aria-label="Count">@matches.Count of @people.Count</output>
 </div>
 
 <div class="sc-rows">
     <table class="sc-table" aria-label="People">
         <thead><tr><th>Name</th><th>Team</th><th>Actions</th></tr></thead>
         <tbody>
-            @foreach (Person person in Matches.Take(Rows))
+            @if (Virtual)
             {
-                <ContextMenuRoot @key="person.Id">
-                    <ContextMenuTrigger>
-                        <Render><tr></tr></Render>
-                        <ChildContent>
-                            <td>@person.Name</td>
-                            <td>@person.Team</td>
-                            <td>
-                                <MenuTrigger Handle="rowMenu" Payload="person" id="@($"actions-{person.Id}")" aria-label="@($"Actions for {person.Name}")">…</MenuTrigger>
-                            </td>
-                        </ChildContent>
-                    </ContextMenuTrigger>
-                    <ContextMenuPortal>
-                        <ContextMenuPositioner>
-                            <ContextMenuPopup class="sc sc-popup">
-                                <ContextMenuItem class="sc-item" @onclick="() => Rename(person)">Add a title</ContextMenuItem>
-                                <ContextMenuItem class="sc-item" @onclick="() => AskToDelete(person)">Delete…</ContextMenuItem>
-                            </ContextMenuPopup>
-                        </ContextMenuPositioner>
-                    </ContextMenuPortal>
-                </ContextMenuRoot>
+                <Virtualize Items="matches" ItemSize="41" OverscanCount="3" SpacerElement="tr" Context="person">
+                    <PersonRow @key="person.Id" Person="person" Menu="rowMenu" OnRename="Rename" OnDelete="AskToDelete" />
+                </Virtualize>
+            }
+            else
+            {
+                @foreach (Person person in matches.Skip(page * Rows).Take(Rows))
+                {
+                    <PersonRow @key="person.Id" Person="person" Menu="rowMenu" OnRename="Rename" OnDelete="AskToDelete" />
+                }
             }
         </tbody>
     </table>
 </div>
+@if (!Virtual)
+{
+    <div class="sc-row" role="group" aria-label="Pages">
+        <Button Disabled="page == 0" FocusableWhenDisabled="true" @onclick="() => page--">Previous</Button>
+        <output aria-label="Page">@(page + 1) of @Pages</output>
+        <Button Disabled="page + 1 >= Pages" FocusableWhenDisabled="true" @onclick="() => page++">Next</Button>
+    </div>
+}
 
 <MenuRoot Handle="rowMenu">
     <PayloadContent Context="person">
@@ -145,14 +148,25 @@
     private Person? doomed;
     private bool confirming;
     private int lastId = 1000;
+    private List<Person> matches = [];
+    private int page;
 
     /// <summary>Gets or sets how long the API takes to answer, in milliseconds.</summary>
     [Parameter]
     public int Latency { get; set; }
 
-    /// <summary>Gets or sets how many matches the table shows.</summary>
+    /// <summary>Gets or sets how many matches a page of the table shows.</summary>
     [Parameter]
     public int Rows { get; set; } = 30;
+
+    /// <summary>Gets or sets a value indicating whether the table renders only the rows in view, instead of pages.</summary>
+    [Parameter]
+    public bool Virtual { get; set; }
+
+    [CascadingParameter]
+    private ToastManager<NoPayload> Toasts { get; set; } = null!;
+
+    private int Pages => Math.Max(1, (matches.Count + Rows - 1) / Rows);
 
     private IEnumerable<Person> Matches
     {
@@ -185,7 +199,31 @@
         confirming = true;
     }
 
-    private void Delete() => people = [.. people.Where(person => person.Id != doomed?.Id)];
+    private void Delete()
+    {
+        int index = people.FindIndex(person => person.Id == doomed?.Id);
+        if (index < 0)
+        {
+            return;
+        }
+
+        Person gone = people[index];
+        people = [.. people.Where(person => person.Id != gone.Id)];
+        string id = string.Empty;
+        id = Toasts.Add(new ToastObject
+        {
+            Title = $"{gone.Name} deleted",
+            ActionContent = static builder => builder.AddContent(0, "Undo"),
+            ActionAttributes = new Dictionary<string, object>
+            {
+                ["onclick"] = EventCallback.Factory.Create<MouseEventArgs>(this, () =>
+                {
+                    Toasts.Close(id);
+                    people = [.. people.Take(index), gone, .. people.Skip(index)];
+                }),
+            },
+        });
+    }
 
     // What a colleague did meanwhile: the first person left, the second was renamed, a new one joined at the top.
     private void Sync() =>

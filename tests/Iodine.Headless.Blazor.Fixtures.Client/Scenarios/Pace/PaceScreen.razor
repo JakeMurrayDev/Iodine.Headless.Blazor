@@ -1,0 +1,65 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@using Iodine.Headless.Blazor
+
+@* Scenario E: the same city chosen in a select, a combobox and a menu of radio items, each with a value, for a person who
+   presses the next key without looking at what the page has answered. *@
+<h1>Travel</h1>
+
+<SelectRoot TValue="string" Items="s_cities" @bind-Value="office">
+    <SelectLabel>Office</SelectLabel>
+    <SelectTrigger><SelectValue /></SelectTrigger>
+    <SelectPortal>
+        <SelectPositioner>
+            <SelectPopup class="sc sc-popup">
+                @foreach (LabeledValue<string> city in s_cities)
+                {
+                    <SelectItem @key="city.Value" Value="city.Value" class="sc-item"><SelectItemText>@city.Label</SelectItemText></SelectItem>
+                }
+            </SelectPopup>
+        </SelectPositioner>
+    </SelectPortal>
+</SelectRoot>
+<output aria-label="Office value">@office</output>
+
+<ComboboxRoot TValue="string" Items="s_names" @bind-Value="destination">
+    <label for="destination">Destination</label>
+    <ComboboxInput id="destination" />
+    <ComboboxPortal>
+        <ComboboxPositioner SideOffset="4">
+            <ComboboxPopup class="sc sc-popup">
+                <ComboboxList>
+                    <ItemContent Context="item">
+                        <ComboboxItem @key="item.Value" Value="item.Value" class="sc-item">@item.Value</ComboboxItem>
+                    </ItemContent>
+                </ComboboxList>
+            </ComboboxPopup>
+        </ComboboxPositioner>
+    </ComboboxPortal>
+</ComboboxRoot>
+<output aria-label="Destination value">@destination</output>
+
+<MenuRoot TPayload="NoPayload">
+    <MenuTrigger>Time zone</MenuTrigger>
+    <MenuPortal>
+        <MenuPositioner>
+            <MenuPopup class="sc sc-popup">
+                <MenuRadioGroup TValue="string" @bind-Value="zone">
+                    @foreach (string city in s_names)
+                    {
+                        <MenuRadioItem @key="city" TValue="string" Value="@city" CloseOnClick="true" class="sc-item">@city</MenuRadioItem>
+                    }
+                </MenuRadioGroup>
+            </MenuPopup>
+        </MenuPositioner>
+    </MenuPortal>
+</MenuRoot>
+<output aria-label="Time zone value">@zone</output>
+
+@code {
+    private static readonly string[] s_names = ["Berlin", "Bergen", "Bern", "Lima", "Lisbon", "Manila", "Paris"];
+    private static readonly LabeledValue<string>[] s_cities = [.. s_names.Select(static name => new LabeledValue<string>(name, name))];
+
+    private string office = "Bern";
+    private string? destination = "Bern";
+    private string zone = "Bern";
+}
