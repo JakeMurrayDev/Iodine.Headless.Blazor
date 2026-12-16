@@ -770,6 +770,8 @@ interface SessionRecord extends InteractionSession {
   pending: PendingRequest | null;
   /** The session's close request C# has not answered yet, or `null` (design point 13.9, gap 14). */
   closeInFlight: CloseClaim | null;
+  /** Whether the session's last request was a close C# has neither committed nor canceled (`isOpenTakenBack`). */
+  openTakenBack: boolean;
   /**
    * This module's own close whose claim a session update ended (the answered counter's re-arm, or a relay that left the
    * popup open) before its invocation's answer said whether it closed the popup, or `null`; the drops wait for that answer
@@ -916,6 +918,7 @@ function createSessionRecord(token: string): SessionRecord {
     answered: 0,
     pending: null,
     closeInFlight: null,
+    openTakenBack: false,
     closeAwaitingAnswer: null,
     requestedCloseSequence: 0,
     optimisticOpenEvent: null,
@@ -1174,6 +1177,7 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
       record.optimisticOpenEvent = null;
       record.pressOpen = null;
       record.listOpen = null;
+      record.openTakenBack &&= open;
       syncOpenEvent(record, open, event);
       if (open && !record.open) {
         reconcileCollapsedReopen(record, relay.reason, event);
@@ -1605,6 +1609,7 @@ function requestOpenChange(
     ...extra,
     ...(number === 0 ? {} : { request: number }),
   };
+  record.openTakenBack = !open;
   if (open) {
     record.pending = { open, reason, event };
     // ADR 04 Amendments 2026-10-28 (design point 13.4 (1) of M4 track 6, settled by the orchestrator 2026-10-28; ADR 01's
@@ -1730,6 +1735,9 @@ type CloseOutcome = 'committed' | 'canceled' | 'unknown';
 function notifyCloseSettled(record: SessionRecord, outcome: CloseOutcome): void {
   if (outcome !== 'canceled' || !record.open) {
     record.droppedCloses.length = 0;
+  }
+  if (outcome === 'canceled') {
+    record.openTakenBack = false;
   }
   record.closeSettles += 1;
   notifyCloseSettledListeners(record);
@@ -2284,6 +2292,15 @@ export function openingTriggerOf(session: InteractionSession): Element | null {
   return asked !== null && asked.open && asked.reason === 'trigger-focus' ? asked.trigger : null;
 }
 
+/**
+ * Whether an Escape or a press took the session's open back: the open or its list may still arrive, and the close after it.
+ * @param session The session.
+ * @returns `true` until that close commits or is canceled, or another open is asked for.
+ */
+export function isOpenTakenBack(session: InteractionSession): boolean {
+  return (session as SessionRecord).openTakenBack;
+}
+
 // The scenario suite, 2026-12-15: the same round trip after a key. Base UI's popup is open from its arrow key's commit, so an
 // Escape right after closes it; on Server the closed session left that Escape to the dialog around the list.
 /**
@@ -2296,6 +2313,7 @@ export function openingTriggerOf(session: InteractionSession): Element | null {
  */
 export function requestListOpen(session: InteractionSession, trigger: Element, channel: Pick<HandleChannel, 'synchronous'>, send: () => void): void {
   const record = session as SessionRecord;
+  record.openTakenBack = false;
   setListOpen(record, record.open ? null : trigger);
   send();
   if (channel.synchronous) {
@@ -2314,6 +2332,7 @@ export function expectTypedOpen(session: InteractionSession, input: Element | nu
   const record = session as SessionRecord;
   const ends = input === null && record.typedOpen !== null;
   record.typedOpen = record.open ? null : input;
+  record.openTakenBack &&= input === null;
   if (ends) {
     record.events.emit(OPEN_DECLINED_EVENT);
   }
@@ -3564,6 +3583,7 @@ function createClickController(context: HandleContext): Controller {
     const request: PendingRequest = { open: nextOpen, reason, event, trigger: pressed };
     record.pending = request;
     if (nextOpen) {
+      record.openTakenBack = false;
       recordOptimisticOpenEvent(record, request);
       noteBarMenuOpenRequest(record);
     }

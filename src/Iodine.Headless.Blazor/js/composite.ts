@@ -31,6 +31,7 @@ import {
   expectTypedOpen,
   getSession,
   isDialogSession,
+  isOpenTakenBack,
   isTypeableElement,
   isVirtualClick,
   isVirtualPointerEvent,
@@ -3955,9 +3956,13 @@ function isTypeaheadCharacter(event: KeyboardEvent): boolean {
  * for awaits C# (any part's, for a virtual list, whose input keeps the focus, and for the popup, which shows and takes the
  * focus before the open arrives when it was kept mounted); the list is open and its floating handle has not attached, or,
  * for a list that mounts while closed (Select), its family has not applied the first order, whose selected index the keys
- * start from; or such a list is closed in the same state and its typeahead reads the registered items' labels.
+ * start from; or such a list is closed in the same state and its typeahead reads the registered items' labels. Nothing is
+ * held for an open that Escape took back: the next key is the closed trigger's.
  */
 function holdingOpenOf(state: ListState, handle: ListHandle): boolean | null {
+  if (isOpenTakenBack(handle.session)) {
+    return null;
+  }
   const opening = openingTriggerOf(handle.session);
   if (opening !== null && (opening === handle.element || handle.element === state.floating?.element || handle.list().virtual === true)) {
     return true;

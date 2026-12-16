@@ -10,6 +10,7 @@ import {
   clearListHighlight,
   highlightListEdge,
   highlightListItem,
+  expectListOpen,
   holdListKey,
   LEAVE_POINT,
   LIST_HIGHLIGHT_REPORT,
@@ -2270,6 +2271,25 @@ describe.each([false, true])('list keyboard relay (port, synchronous: %s)', (syn
     });
   });
 
+  // The second review of the fixes, 2026-12-16: the list kept the arrow for an open that the Escape had taken back, and the keys
+  // after it ran the old menu's command.
+  it('port: an arrow after the Escape that takes an open back goes to the bar, while that open or its list still arrives', async () => {
+    const bar = menubar();
+    const list = { focusItemOnOpen: true, nested: true, parentOrientation: 'horizontal' as const };
+    const edit = createListHarness({ synchronous, reference: bar.items[1]!, items: ['Undo', 'Redo'], list, floatingList: { relayElement: 0 }, references: [bar.root], session: { deferred: true } });
+    cleanups.push(() => edit.dispose());
+    edit.popup.updateSession({ session: { dismiss: {} } });
+    bar.items[1]!.focus();
+    edit.popup.setOpen(true, 'none');
+    edit.showList();
+    keyDown(bar.items[1]!, 'Escape');
+    keyDown(bar.items[1]!, 'ArrowRight');
+    // C# runs the close before the list's handle attaches.
+    edit.popup.runRequests();
+    await flushMicrotasks();
+    expect(document.activeElement).toBe(bar.items[2]);
+  });
+
   // MNU-KEY-20 with MNU-KEY-21 (the Dialog audit's F1 follow-up, 2026-12-01): MenuRoot.tsx:692-699 relays a keydown only
   // when `!event.isPropagationStopped()`, and inside a toolbar the popup's own stop (MenuPopup.tsx:169-173) runs first. The
   // port's popup marks the key instead (`dom`'s stopCompositeKeyAt), here from a capture listener on the document, before
@@ -3576,6 +3596,31 @@ describe('list navigation rows without a Base UI title (port)', () => {
         next.remove();
         guard.remove();
       }
+    });
+
+    it.each(['C# canceled that close', 'that close committed', 'a text asked for another', 'an arrow key asked for another', 'a press asked for another'])('port: an Escape that takes an open back lets the keys of a later open wait again, once %s', async (when) => {
+      let declines = (opens: boolean): boolean => opens || when === 'C# canceled that close';
+      const harness = app({ session: { deferred: true, onOpenChange: (opens, details) => (declines(opens) ? details.cancel() : undefined) } });
+      harness.popup.answering = false;
+      harness.popup.updateSession({ session: { dismiss: {} } });
+      const waits = (): boolean => holdListKey(harness.reference, new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }), () => {});
+      keyDown(harness.reference, 'ArrowDown');
+      expect(waits()).toBe(true);
+      keyDown(harness.reference, 'Escape');
+      expect(waits()).toBe(false);
+      if (when === 'a text asked for another') {
+        expectListOpen(harness.reference, true);
+      } else if (when === 'an arrow key asked for another') {
+        keyDown(harness.reference, 'ArrowDown');
+      } else if (when === 'a press asked for another') {
+        fireClick(harness.reference);
+      } else {
+        harness.popup.runRequests();
+        await settle();
+        declines = () => false;
+        harness.popup.setOpen(true, 'none');
+      }
+      expect(waits()).toBe(true);
     });
 
     it.each(open)('port: after %s run on no later open once C# declined, Tab was pressed or the focus left', { tags: ['coverage'] }, async (_, request) => {

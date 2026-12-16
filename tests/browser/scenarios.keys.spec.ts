@@ -71,6 +71,7 @@ const rows: [List, string, Ending, string[]][] = [
   ['autocomplete', 'b e r ArrowDown Enter', { text: 'Berlin' }, LATE],
   ['file', 'Enter ArrowDown Enter', { ran: 'open' }, LATE],
   ['file', 'Enter ArrowRight ArrowDown Enter', { ran: 'undo', focus: 'edit' }, LATE],
+  ['file', 'Enter Escape ArrowRight Enter Enter', { ran: 'undo', focus: 'edit' }, LATE],
   ['select-several', 'Enter p Enter', { ran: 'Bern+Paris', open: 'still' }, LATE],
 ];
 
