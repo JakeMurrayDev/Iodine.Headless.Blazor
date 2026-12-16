@@ -101,7 +101,7 @@ export async function openScenario(
   await page.locator(Fixture.started).waitFor({ state: 'attached' });
   await page.locator(Fixture.interactive(name)).first().waitFor({ state: 'attached' });
   if (!options.impatient) {
-    await partsListen(page, options.delay ?? 0);
+    await partsListen(page);
   }
   return { container: page.locator(Fixture.container(name)), mode, problems };
 }
@@ -130,7 +130,7 @@ function countLoadingScripts(page: Page): void {
  * faster than a person there; the titles about an impatient user pass `impatient` instead. The same holds for the first
  * popup of a page, whose scripts load as it opens: closed before they are there, it returns no focus.
  */
-export async function partsListen(page: Page, delay: number): Promise<void> {
+export async function partsListen(page: Page): Promise<void> {
   // A round trip through the renderer's queue: C# has run all that came before it. Without it a host that stood still for a
   // second looks like one with nothing left to attach.
   const answers = () =>
@@ -150,7 +150,7 @@ export async function partsListen(page: Page, delay: number): Promise<void> {
       // A build without the count, which the red check runs the suite against, gets a fixed while instead. Two quiet
       // intervals: a part attaches a moment after its script has loaded.
       return before === undefined ? same > 5 : before > 0 && same > 1;
-    }, { intervals: [2 * delay + 100] })
+    }, { intervals: [100] })
     .toBe(true);
 }
 

@@ -113,7 +113,7 @@ for (const delay of scenarioDelays) {
       await page.getByRole('button', { name: 'New project' }).click();
       await expect(project).toBeVisible();
       // The page's first popup: the scripts the next ones need to return the focus load now.
-      await partsListen(page, delay);
+      await partsListen(page);
       const heading = project.getByRole('heading', { name: 'New project' });
       await project.getByRole('button', { name: 'Help' }).click();
       const about = page.getByRole('dialog', { name: 'About projects' });

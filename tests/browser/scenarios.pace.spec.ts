@@ -105,7 +105,7 @@ for (const delay of [0, 100]) {
     await page.getByRole('button', { name: 'New project' }).click();
     const project = page.getByRole('dialog', { name: 'New project' });
     await project.waitFor();
-    await partsListen(page, delay);
+    await partsListen(page);
     await project.getByRole('textbox', { name: 'Name' }).click();
     await page.keyboard.type('Apollo', { delay: 120 });
     // The priority from Normal to High, then the owner by two letters. The person sees each choice before going on: leaving a

@@ -393,7 +393,7 @@ test.describe('the circuit', () => {
       const output = (name: string) => page.getByRole('status', { name });
       // The closed Select's list, which its typeahead reads, mounts with the focus.
       await page.getByRole('combobox', { name: 'Wrap' }).focus();
-      await partsListen(page, 0);
+      await partsListen(page);
       circuit.holdAcknowledgements();
       let ticks = '';
       // The backlog is full once the ticks stop.
@@ -480,7 +480,7 @@ test.describe('the circuit', () => {
     await key.fill('AP');
     // Blazor sends the renders a closed connection lost again, but not the calls to JavaScript: a part that attaches at that
     // moment never hears of it. The dialog is open and attached here.
-    await partsListen(page, 0);
+    await partsListen(page);
     sockets.at(-1)!.close();
     await expect.poll(() => sockets.length, { timeout: 15_000 }).toBeGreaterThan(1);
     await expect(page.locator('#components-reconnect-modal')).toBeHidden({ timeout: 15_000 });

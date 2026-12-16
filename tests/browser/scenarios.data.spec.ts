@@ -80,7 +80,7 @@ for (const delay of scenarioDelays) {
       await page.keyboard.press('ArrowRight');
       await expect(page.getByRole('menuitem', { name: 'Compilers' })).toBeFocused();
       // The teams' own submenu triggers have just rendered: a key reaches them once they listen (ADR 01).
-      await partsListen(page, delay);
+      await partsListen(page);
       await page.keyboard.press('ArrowDown');
       await page.keyboard.press('ArrowRight');
       await expect(page.getByRole('menuitem', { name: 'As member' })).toBeFocused();

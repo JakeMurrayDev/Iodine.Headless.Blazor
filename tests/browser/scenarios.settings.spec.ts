@@ -3,10 +3,10 @@ import { expect, test } from './helpers/test';
 import { expectNoLeftovers, expectNoProblems, openScenario, partsListen, scenarioDelays } from './scenarios.helpers';
 
 /** Shows a tab and waits until the parts of its panel listen, which a panel mounted just now takes a moment for. */
-async function showTab(page: Page, name: string, delay: number): Promise<void> {
+async function showTab(page: Page, name: string): Promise<void> {
   await page.getByRole('tab', { name }).click();
   await expect(page.getByRole('tabpanel', { name })).toBeVisible();
-  await partsListen(page, delay);
+  await partsListen(page);
 }
 
 // Account settings as an application writes them: tabs over one form, the library's validation or an EditForm, and toasts.
@@ -24,19 +24,19 @@ for (const delay of scenarioDelays) {
       await expect(page.getByRole('combobox', { name: 'Time zone' })).toHaveText(/Manila/);
       await expect(page.getByRole('combobox', { name: 'Time zone' })).toBeFocused();
 
-      await showTab(page, 'Preferences', delay);
+      await showTab(page, 'Preferences');
       await page.getByRole('switch', { name: 'Weekly digest' }).click();
       await expect(page.getByRole('radiogroup', { name: 'Theme' })).toBeVisible();
       await page.getByRole('radio', { name: 'light' }).click();
       await expect(page.getByRole('radio', { name: 'light' })).toBeChecked();
 
-      await showTab(page, 'Security', delay);
+      await showTab(page, 'Security');
       await page.getByRole('button', { name: 'Longer' }).click();
       await expect(page.getByRole('textbox', { name: 'Session length' })).toHaveValue('35');
 
-      await showTab(page, 'Profile', delay);
+      await showTab(page, 'Profile');
       await expect(page.getByRole('textbox', { name: 'Display name' })).toHaveValue('Grace Hopper');
-      await showTab(page, 'Preferences', delay);
+      await showTab(page, 'Preferences');
       await expect(page.getByRole('switch', { name: 'Weekly digest' })).toBeChecked();
       await expect(page.getByRole('radio', { name: 'light' })).toBeChecked();
       await expect(output('Draft')).toHaveText('Grace Hopper|ada@example.com|manila|light|True|True|35');
@@ -53,7 +53,7 @@ for (const delay of scenarioDelays) {
       await expect(page.getByRole('switch', { name: 'Weekly digest' })).not.toBeChecked();
       await expect(page.getByRole('radio', { name: 'system' })).toBeChecked();
       await expect(page.getByRole('button', { name: 'Undo' })).toHaveCount(0);
-      await showTab(page, 'Profile', delay);
+      await showTab(page, 'Profile');
       await expect(page.getByRole('textbox', { name: 'Display name' })).toHaveValue('Ada Lovelace');
       await expect(page.getByRole('combobox', { name: 'Time zone' })).toHaveText(/UTC/);
       await expectNoLeftovers(page);
@@ -130,11 +130,11 @@ for (const delay of scenarioDelays) {
     test('a field in a hidden panel blocks the save, and its message waits in the panel', async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-settings', { query: '?animations=1&latency=100', delay });
       await page.getByRole('textbox', { name: 'Display name' }).fill('ab');
-      await showTab(page, 'Security', delay);
+      await showTab(page, 'Security');
       await page.getByRole('button', { name: 'Save changes' }).click();
       await expect(page.locator('.sc-error')).toHaveCount(1);
       await expect(page.getByRole('status', { name: 'Saves' })).toHaveText('0');
-      await showTab(page, 'Profile', delay);
+      await showTab(page, 'Profile');
       await expect(page.locator('.sc-error')).toBeVisible();
       await expect(page.getByRole('textbox', { name: 'Display name' })).toHaveAttribute('aria-invalid', 'true');
       await expectNoProblems(page, scenario);
@@ -145,32 +145,32 @@ for (const delay of scenarioDelays) {
       const name = page.getByRole('textbox', { name: 'Display name' });
       const save = page.getByRole('button', { name: 'Save changes' });
       await name.fill('ab');
-      await showTab(page, 'Preferences', delay);
+      await showTab(page, 'Preferences');
       await page.getByRole('radio', { name: 'dark' }).click();
-      await showTab(page, 'Security', delay);
+      await showTab(page, 'Security');
       await page.getByRole('textbox', { name: 'Session length' }).fill('500');
       await page.getByRole('checkbox', { name: 'I accept the terms' }).click();
       await save.click();
       await expect(page.locator('.validation-errors li')).toHaveCount(4);
       await expect(page.locator('.sc-error', { hasText: 'Choose between 5 and 240 minutes.' })).toBeVisible();
       await expect(page.locator('.sc-error', { hasText: 'Accept the terms to continue.' })).toBeVisible();
-      await showTab(page, 'Profile', delay);
+      await showTab(page, 'Profile');
       await expect(name).toHaveValue('ab');
       await expect(page.locator('.sc-error', { hasText: 'Use at least 3 characters.' })).toBeVisible();
       await expect(name).toHaveAttribute('aria-invalid', 'true');
       await name.fill('taken');
       await expect(page.locator('.sc-error', { hasText: 'Use at least 3 characters.' })).toBeHidden();
-      await showTab(page, 'Preferences', delay);
+      await showTab(page, 'Preferences');
       await expect(page.locator('.sc-error', { hasText: 'Dark is not available' })).toBeVisible();
       await page.getByRole('radio', { name: 'light' }).click();
-      await showTab(page, 'Security', delay);
+      await showTab(page, 'Security');
       await page.getByRole('textbox', { name: 'Session length' }).fill('60');
       await page.getByRole('checkbox', { name: 'I accept the terms' }).click();
       await expect(page.locator('.validation-errors li')).toHaveCount(0);
       await save.dblclick();
       await expect(page.locator('.validation-errors li')).toHaveText(['That name is taken.']);
       await expect(page.getByRole('status', { name: 'Saves' })).toHaveText('1');
-      await showTab(page, 'Profile', delay);
+      await showTab(page, 'Profile');
       await expect(page.locator('.sc-error', { hasText: 'That name is taken.' })).toBeVisible();
       await name.fill('Katherine');
       await expect(page.locator('.sc-error:visible')).toHaveCount(0);
