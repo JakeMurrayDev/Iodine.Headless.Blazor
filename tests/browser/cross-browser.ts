@@ -531,6 +531,16 @@ export const EXCLUSIONS: readonly Exclusion[] = [
     },
   },
   {
+    on: ['webkit'],
+    mode: 'wasm',
+    kind: 'harness',
+    reason:
+      "With the wait for animations switched off, as only a test does, the old menu leaves within the trigger's `mouseenter` and gives its focus back. Base UI's rule for Safari opens a menu on a focus that no press came before, and the bar's triggers start to watch for presses only once a menu is open, so that focus opens the old menu again. The title with the wait runs.",
+    titles: {
+      'menubar.spec.ts': ['port: a hover switch between bar menus closes the outgoing menu with sibling-open, with no wait for animations'],
+    },
+  },
+  {
     on: ['firefox'],
     kind: 'harness',
     reason:

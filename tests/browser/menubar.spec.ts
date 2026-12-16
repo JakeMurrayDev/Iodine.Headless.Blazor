@@ -30,7 +30,8 @@ const render = renderFixture;
 
 // The fixtures turn the wait for a popup's animations off, so on WebAssembly a menu that a hover switches away from is gone
 // within the trigger's `mouseenter`, and its focus goes back to the old trigger before the `mousemove` of the same movement
-// moves it to the new one. With the wait, which applications have, the old menu leaves a frame later.
+// moves it to the new one. On WebKit that focus opens the old menu again (cross-browser.ts has why), so seven titles failed
+// there. With the wait, which every application has, the old menu leaves a frame later. One title runs without it as well.
 const ANIMATIONS = { animations: 1 } as const;
 
 // Base UI's `pressWithTouch` fires `pointerdown` (touch) and `mousedown`. Here a touch is a real tap, as in
@@ -644,19 +645,24 @@ test.describe('<Menubar />', () => {
       await expect(page.getByRole('menubar')).toHaveAttribute('data-has-submenu-open', '');
     });
 
-    test('port: a hover switch between bar menus closes the outgoing menu with sibling-open', { tag: '@coverage' }, async ({ page, mode }) => {
-      const fixture = await render(page, mode, ANIMATIONS);
-      await page.getByTestId('file-trigger').click();
-      await expect(page.getByTestId('file-menu')).toBeVisible();
+    for (const { title, options } of [
+      { title: 'port: a hover switch between bar menus closes the outgoing menu with sibling-open', options: ANIMATIONS },
+      { title: 'port: a hover switch between bar menus closes the outgoing menu with sibling-open, with no wait for animations', options: {} },
+    ]) {
+      test(title, { tag: '@coverage' }, async ({ page, mode }) => {
+        const fixture = await render(page, mode, options);
+        await page.getByTestId('file-trigger').click();
+        await expect(page.getByTestId('file-menu')).toBeVisible();
 
-      await moveTo(page, page.getByTestId('edit-trigger'));
+        await moveTo(page, page.getByTestId('edit-trigger'));
 
-      await expect(page.getByTestId('edit-menu')).toBeVisible();
-      await expect(page.getByTestId('file-menu')).toHaveCount(0);
-      await expect(fixture).toHaveAttribute('data-file-changes', 'true:trigger-press false:sibling-open');
-      await expect(fixture).toHaveAttribute('data-edit-changes', 'true:trigger-hover');
-      await expect(page.getByRole('menubar')).toHaveAttribute('data-has-submenu-open', '');
-    });
+        await expect(page.getByTestId('edit-menu')).toBeVisible();
+        await expect(page.getByTestId('file-menu')).toHaveCount(0);
+        await expect(fixture).toHaveAttribute('data-file-changes', 'true:trigger-press false:sibling-open');
+        await expect(fixture).toHaveAttribute('data-edit-changes', 'true:trigger-hover');
+        await expect(page.getByRole('menubar')).toHaveAttribute('data-has-submenu-open', '');
+      });
+    }
 
     test('port: a switch between bar menus is instant as a group, and a submenu in a bar menu never is', async ({ page, mode }) => {
       // MBR-ANI-01.
