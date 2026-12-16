@@ -285,6 +285,17 @@ internal abstract class SelectStore : PopupLifecycleStore<SelectStoreState>, IFl
     protected override SelectStoreState ApplyOpenChange(SelectStoreState state, bool open, OpenChangeEventDetails details) =>
         open ? state : state with { CloseEvent = details.Event, CloseByItemPress = details.Reason == EventReason.ItemPress };
 
+    // On Server the focus-out that closes the list can cross the close of the item an Enter chose just before. Base UI raises
+    // one close there: by the time the focus leaves, its list has closed (ADR 04 Amendments 2026-12-16, point 3).
+    /// <inheritdoc />
+    public override Task<bool> RequestOpenAsync(bool open, OpenChangeEventDetails details)
+    {
+        ArgumentNullException.ThrowIfNull(details);
+        return !open && details.Reason == EventReason.FocusOut && !State.Lifecycle.EffectiveOpen
+            ? Task.FromResult(false)
+            : base.RequestOpenAsync(open, details);
+    }
+
     // SEL-FOC-10, SEL-FRM-03 (SelectRoot.tsx:303-313): a committed focus-out or outside-press close marks the field.
     /// <inheritdoc />
     protected override void BeforeDispatch(bool open, OpenChangeEventDetails details)

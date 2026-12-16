@@ -3415,9 +3415,15 @@ function createListState(session: InteractionSession, list: CompositeListOptions
       if (details.open !== state.heldOpen) {
         dropHeldKeys(state);
       }
+      const movedOn = session.dataRef.current[LIST_MOVED_ON_KEY] as ListMovedOn | undefined;
       if (!details.open) {
-        delete session.dataRef.current[LIST_MOVED_ON_KEY];
+        // The popup is on the page until the close's batch, and its focus manager reads the mark until then.
+        if (movedOn) {
+          movedOn.closed = true;
+        }
         state.heldForText = false;
+      } else if (movedOn?.closed === true) {
+        delete session.dataRef.current[LIST_MOVED_ON_KEY];
       }
       const handle = currentHandle(state);
       if (!handle) {

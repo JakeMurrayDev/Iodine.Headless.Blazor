@@ -139,7 +139,7 @@ for (const { delay, pace } of [
 }
 
 // What a person types next must not depend on the connection either.
-test.describe('behind an Enter, 100 ms one way', () => {
+test.describe('behind an Enter', () => {
   test.beforeEach(({ mode }) => test.skip(mode === 'wasm', 'no circuit'));
 
   for (const [list, keys, next] of [
@@ -190,6 +190,22 @@ test.describe('behind an Enter, 100 ms one way', () => {
       await expectNoProblems(page, scenario);
     });
   }
+
+  // The close that follows the choice comes while the popup's focus manager attaches, and it is the only one.
+  test('a list that closes behind its choice leaves the focus and the letters in the next list, 150 ms one way: select-several', async ({ page, mode }) => {
+    const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay: 150 });
+    await page.locator('#select-several').focus();
+    for (const key of ['Enter', 'p', 'Enter', 'Tab', 'z']) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(120);
+    }
+    await expect(page.getByLabel('Ran', { exact: true })).toHaveText('Bern+Paris');
+    await expect(page.getByLabel('Opens', { exact: true })).toHaveText('+several +chips -several');
+    await expect(page.locator('.sc-popup:visible')).toHaveCount(0);
+    await expect(page.locator('#chips')).toBeFocused();
+    await expect(page.locator('#chips')).toHaveValue('z');
+    await expectNoProblems(page, scenario);
+  });
 
   // A Tab into the input selects its text, and the choice ends that selection: the next key edits the text it chose.
   test('a key after the choice edits its text: combobox', async ({ page, mode }) => {

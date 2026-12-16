@@ -55,6 +55,28 @@
         Assert.Contains(("second", false, true), snapshots);
     }
 
+    // The review of 18967aed, 2026-12-16: on Server a Tab right after the Enter that chooses sends a focus-out behind the
+    // item's press, and the application heard of two closes.
+    [Fact(DisplayName = "port: a focus-out that meets a list its item has closed raises no second close")]
+    [Trait("Requirement", "SEL-FOC-10")]
+    public async Task A_focus_out_that_meets_a_list_its_item_has_closed_raises_no_second_close()
+    {
+        List<(bool Open, EventReason Reason)> changes = [];
+        IRenderedComponent<SelectHost> cut = RenderSelect(@<SelectRoot TValue="string" OnOpenChange="e => changes.Add((e.Value, e.Details.Reason))">
+            <SelectTrigger />
+        </SelectRoot>);
+        SelectStore<string> store = StoreOf<string>(cut);
+        Task<bool> RequestAsync(bool open, EventReason reason) => cut.InvokeAsync(() => store.RequestOpenAsync(open, new OpenChangeEventDetails(reason)));
+
+        await RequestAsync(true, EventReason.TriggerPress);
+        await RequestAsync(false, EventReason.ItemPress);
+        Assert.False(await RequestAsync(false, EventReason.FocusOut));
+        await RequestAsync(true, EventReason.TriggerPress);
+        Assert.True(await RequestAsync(false, EventReason.FocusOut));
+
+        Assert.Equal([(true, EventReason.TriggerPress), (false, EventReason.ItemPress), (true, EventReason.TriggerPress), (false, EventReason.FocusOut)], changes);
+    }
+
     [Fact(DisplayName = "provides setOpen to a descendant ref callback on the first commit")]
     [Trait("Requirement", "SEL-STA-01")]
     public void Provides_setOpen_to_a_descendant_ref_callback_on_the_first_commit()

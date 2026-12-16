@@ -25,7 +25,7 @@ import {
 import { stopCompositeKeyAt } from './dom';
 import { recordEarlyPresses } from './early-press';
 import { attach as attachFocusManager, enqueueFocus, resetFocusManagerState } from './focus-manager';
-import { attach as attachInteractions, COLLAPSED_REOPEN_KEY, type CollapsedReopen, getSession, resetInteractionsForTest } from './interactions';
+import { attach as attachInteractions, COLLAPSED_REOPEN_KEY, type CollapsedReopen, getSession, hasMovedOn, resetInteractionsForTest } from './interactions';
 import { resetFrameScheduler } from './transitions';
 import type { DotNetTwin, TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
@@ -3692,6 +3692,25 @@ describe('list navigation rows without a Base UI title (port)', () => {
         next.remove();
         other.remove();
       }
+    });
+
+    // The review of 18967aed, 2026-12-16: C#'s close reaches the list before the batch that closes the popup, and a focus manager
+    // that attached in between gave the popup the focus of the next field.
+    it('port: where the user went outlasts the close of that open, for its focus manager, and ends with the next open', async () => {
+      const { harness, commit } = pending({ focusItemOnOpen: true });
+      const next = document.createElement('button');
+      harness.reference.after(next);
+      fireClick(harness.reference);
+      keyDown(harness.reference, 'Tab');
+      const session = getSession(harness.popup.token)!;
+      commit();
+      await settle();
+      harness.setOpen(false);
+      expect([session.open, hasMovedOn(session)]).toEqual([false, true]);
+      await settle();
+      commit();
+      expect([session.open, hasMovedOn(session)]).toEqual([true, false]);
+      next.remove();
     });
 
     // The second review of the fixes, 2026-12-16: an application can refuse one open and allow the next.

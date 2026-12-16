@@ -649,6 +649,8 @@ export const LIST_MOVED_ON_KEY = 'iodine.composite.movedOn';
 export interface ListMovedOn {
   readonly to: Element;
   readonly until: number;
+  /** Whether that open has closed: the next one takes the focus again. */
+  closed?: boolean;
 }
 
 /**
