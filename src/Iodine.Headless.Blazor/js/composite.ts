@@ -39,6 +39,7 @@ import {
   LIST_KEPT_KEYS_KEY,
   LIST_MOVED_ON_KEY,
   LIST_OPEN_FOCUS_KEY,
+  LIST_QUEUED_FOCUS_KEY,
   noteCloseRequest,
   noteListFloating,
   OPEN_DECLINED_EVENT,
@@ -2646,6 +2647,8 @@ interface ListState {
   cancelQueuedFocus: (() => void) | null;
   /** Whether the highlighted item's focus waits for its frame; one that another queued focus replaced stays set (`isFocusQueued`). */
   focusWaits: boolean;
+  /** Whether the list mounted with the open that shows it, and not before. */
+  mountedByOpen: boolean;
   readonly focusFrame: FrameSlot;
   readonly waitFrame: FrameSlot;
   // CMP-ALG-24's dated note.
@@ -3076,18 +3079,23 @@ function noteMovedOn(session: InteractionSession, to: Element): void {
 function focusItem(state: ListState, handle: ListHandle): void {
   state.focusFrame.cancel();
   const virtual = handle.list().virtual === true;
+  const data = handle.session.dataRef.current;
   const runFocus = (item: HTMLElement): void => {
     if (!virtual) {
       // Issue 433: the gate focuses the item itself, so it can mark only a focus that landed; `enqueueFocus` then focuses
       // nothing more.
       const shouldFocus = (): boolean => {
         state.focusWaits = false;
+        delete data[LIST_QUEUED_FOCUS_KEY];
         if (!hasMovedOn(handle.session)) {
           focusAndMark(state, handle, item);
         }
         return false;
       };
       state.focusWaits = true;
+      if (state.mountedByOpen) {
+        data[LIST_QUEUED_FOCUS_KEY] = true;
+      }
       state.cancelQueuedFocus = enqueueFocus(item, { sync: state.forceSyncFocus, preventScroll: true, shouldFocus });
     }
   };
@@ -3339,6 +3347,9 @@ function syncOpenAndMount(state: ListState, handle: ListHandle): void {
   if (!open || !mounted) {
     state.initialSync = null;
   }
+  // Base UI's open focuses what it queued last: the item of a list that mounts with the open, the popup's initial focus
+  // over a list that was there before (FLT-FOC-06's notes of 2026-11-30 and 2026-12-17).
+  state.mountedByOpen = open && (!state.previousMounted || (state.previousOpen && state.mountedByOpen));
   if (enabledOf(list)) {
     // :389-403, CMP-STA-33
     const selectedIndex = selectedIndexOf(list);
@@ -3396,6 +3407,7 @@ function createListState(session: InteractionSession, list: CompositeListOptions
     previousFocusItemOnOpen: focusItemOnOpenOf(list),
     cancelQueuedFocus: null,
     focusWaits: false,
+    mountedByOpen: false,
     focusFrame: createFrameSlot(),
     waitFrame: createFrameSlot(),
     stopWaitForShow: null,

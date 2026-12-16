@@ -640,6 +640,12 @@ export interface SessionData {
 export const LIST_OPEN_FOCUS_KEY = 'iodine.composite.openFocus';
 
 /**
+ * The key of the session data slot the `composite` module sets while the focus of a list that mounted with the open waits
+ * for its frame. The page keeps one queued focus, so a focus manager that attaches then waits for that frame (2026-12-17).
+ */
+export const LIST_QUEUED_FOCUS_KEY = 'iodine.composite.queuedFocus';
+
+/**
  * The key of the session data slot where the `composite` module marks where the user took the focus while the list's open
  * awaited C#, with a Tab or a press elsewhere (2026-12-16). That open takes no focus from there.
  */

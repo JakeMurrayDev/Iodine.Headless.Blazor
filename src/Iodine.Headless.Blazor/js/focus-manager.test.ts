@@ -4095,6 +4095,30 @@ describe('FloatingFocusManager', () => {
       expect(document.activeElement).toBe(listed.reference);
     });
 
+    // The release-readiness work, 2026-12-17: a handle that attached after the list had queued its open focus, and before that
+    // focus's frame, queued its own in its place, so the first focusable element of the popup kept the focus from the item.
+    for (const [lands, tags] of [[true, []], [false, ['coverage']]] as [boolean, string[]][]) {
+      it(`port: an arm while the list module’s open focus waits for its frame leaves the focus to the list, unless that focus does not land (lands: ${lands})`, { tags }, async () => {
+        const listed = markedList();
+        listed.reference.focus();
+        listed.data['iodine.composite.queuedFocus'] = true;
+        enqueueFocus(listed.two, {
+          shouldFocus: () => {
+            delete listed.data['iodine.composite.queuedFocus'];
+            if (lands) {
+              listed.two.focus();
+              listed.data['iodine.composite.openFocus'] = { element: listed.two, origin: listed.reference };
+            }
+            return false;
+          },
+        });
+        listed.attachLate();
+        await settle();
+        await settle();
+        expect(document.activeElement).toBe(lands ? listed.two : listed.one);
+      });
+    }
+
     // The third review of the fixes, 2026-12-16: a Tab pressed while the open awaited C# took the focus to the next control, and
     // the popup took it from there as it opened, so the letters typed next were lost.
     it.each(['before the arm', 'before the focus it asked for runs'])('port: an open the user moved on from %s takes no initial focus, unless the focus moved again', async (when) => {

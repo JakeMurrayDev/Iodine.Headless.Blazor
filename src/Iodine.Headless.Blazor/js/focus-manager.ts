@@ -26,6 +26,7 @@ import {
   LIST_KEPT_KEYS_KEY,
   LIST_MOVED_ON_KEY,
   LIST_OPEN_FOCUS_KEY,
+  LIST_QUEUED_FOCUS_KEY,
   manageReferenceFocusOut,
   noteDroppedClose,
   noteInitialFocusArmed,
@@ -1598,8 +1599,8 @@ export function attach(
 
     const previouslyFocusedElement = activeElement(doc);
 
-    // Waits for the other post-batch writes, such as the managed `tabindex`, to land.
-    queueMicrotask(() => {
+    let ended = false;
+    const takeInitialFocus = (): void => {
       if (disposed || options.initialFocus === false) {
         return;
       }
@@ -1622,6 +1623,18 @@ export function attach(
       if (session !== null && hasMovedOn(session)) {
         return;
       }
+      const target = resolveTarget(options.initialFocusElement, options.initialFocusId);
+      // The same, where that focus still waits for its frame (2026-12-17): the default one would take its place in the
+      // queue. It is decided behind that frame, since the item may take no focus. A custom target takes the place (DP
+      // 10-433 (a), chosen by the user 2026-11-30).
+      if (!target && session?.dataRef.current[LIST_QUEUED_FOCUS_KEY] === true && isFocusQueued()) {
+        requestFrame(() => {
+          if (!ended) {
+            takeInitialFocus();
+          }
+        });
+        return;
+      }
 
       let focusableElements: FocusableElement[] | null = null;
       const getDefaultFocusElement = () => {
@@ -1637,7 +1650,6 @@ export function attach(
         return focusableElements.find((element) => !isFocusGuard(element) && !unmovedPortal(element)) || floatingFocusElement;
       };
 
-      const target = resolveTarget(options.initialFocusElement, options.initialFocusId);
       const elToFocus: FocusableElement = target || getDefaultFocusElement();
 
       const hadFocusInside = contains(floatingFocusElement, activeElement(doc));
@@ -1704,9 +1716,12 @@ export function attach(
           return shouldFocus();
         },
       });
-    });
+    };
+    // Waits for the other post-batch writes, such as the managed `tabindex`, to land.
+    queueMicrotask(takeInitialFocus);
 
     return () => {
+      ended = true;
       stopRepick?.();
       heldInitialFocus = null;
       clearListWait();

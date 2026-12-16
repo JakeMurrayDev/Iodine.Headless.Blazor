@@ -254,6 +254,43 @@ describe('useListNavigation', () => {
     expect(slot()).toBeUndefined();
   });
 
+  // The release-readiness work, 2026-12-17: between the highlight and the frame that focuses its item, the popup's focus
+  // manager attached and queued the first focusable element instead; the page keeps one queued focus. Base UI's open ends
+  // with the focus it queued last: the item of a list that mounts with the open, the initial focus of a popup whose list
+  // was there before, and a custom target (DP 10-433 (a), chosen by the user 2026-11-30).
+  const opens: [string, string[]][] = [
+    ['mounts with the open', []],
+    ['was mounted before', ['coverage']],
+    ['mounts with the open of a popup with a target of its own', ['coverage']],
+  ];
+  for (const [list, tags] of opens) {
+    it(`port: a focus manager that attaches before the open focus runs, where the list ${list}`, { tags }, async () => {
+      const harness = app({ keepMounted: list === 'was mounted before' });
+      harness.reference.focus();
+      keyDown(harness.reference, 'ArrowDown');
+      for (let turn = 0; turn < 20 && !highlighted(harness.item(0)); turn += 1) {
+        await Promise.resolve();
+      }
+      expect(highlighted(harness.item(0))).toBe(true);
+      expect(document.activeElement).toBe(harness.reference);
+
+      const link = document.createElement('button');
+      link.id = 'link';
+      menu(harness).prepend(link);
+      menu(harness).setAttribute('data-open', '');
+      const custom = list.endsWith('its own') ? { initialFocusId: 'link' } : {};
+      const manager = attachFocusManager(
+        menu(harness),
+        JSON.stringify({ treatPopupAsFloatingElement: true, modal: false, sessionToken: harness.popup.token, ...custom }),
+        createFakeTwin().twin,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 60));
+
+      expect(document.activeElement).toBe(list === 'mounts with the open' ? harness.item(0) : link);
+      manager.dispose();
+    });
+  }
+
   // Issue 433: a controlled consumer's close reaches the session as its next render's state, without an `openchange`
   // (the relay is the request it answered), and a kept-mounted list stays attached; the mark is the open's, so the list's
   // next update while closed clears it, and the next open marks the element its own focus came from.
@@ -4471,43 +4508,6 @@ describe('highlightListEdge (port)', () => {
     ]);
   });
 
-  it('port: a highlight cleared behind moves waiting for the registry is reported after them', async () => {
-    // Combobox's loopFocus: past the last item the highlight escapes to the input (allowEscape), which clears it.
-    const harness = windowedList({ escape: true });
-    await waitFor(() => {
-      expect(descendantOf(harness.reference)).toBe(harness.item(2).id);
-    });
-    harness.item(0).remove();
-    const before = harness.reports.length;
-    for (let count = 0; count < 4; count += 1) {
-      keyDown(harness.reference, 'ArrowDown');
-    }
-    await nextTask();
-
-    harness.update({});
-    await nextTask();
-
-    expect(movesSince(harness, before)).toEqual([
-      [3, null, 'ArrowDown'],
-      [4, null, 'ArrowDown'],
-      [5, null, 'ArrowDown'],
-      [null, null, 'ArrowDown'],
-    ]);
-  });
-
-  it('port: a move back to the item reported before the registry went stale is reported after the moves away from it', async () => {
-    const harness = windowedList();
-    const two = harness.item(2);
-    await waitFor(() => {
-      expect(descendantOf(harness.reference)).toBe(two.id);
-    });
-    harness.item(0).remove();
-    const before = harness.reports.length;
-    keyDown(harness.reference, 'ArrowDown');
-    keyDown(harness.reference, 'ArrowUp');
-    await nextTask();
-
-    harness.update({});
   // The release-readiness work, 2026-12-17: C# renders the filtered list, updates the handle for another reason, and sends
   // the items' new indices only then. The first update drops the removed item and leaves the others at their old indices.
   describe('an update that reaches the list between its items and their indices', () => {
@@ -4565,6 +4565,43 @@ describe('highlightListEdge (port)', () => {
     });
   });
 
+  it('port: a highlight cleared behind moves waiting for the registry is reported after them', async () => {
+    // Combobox's loopFocus: past the last item the highlight escapes to the input (allowEscape), which clears it.
+    const harness = windowedList({ escape: true });
+    await waitFor(() => {
+      expect(descendantOf(harness.reference)).toBe(harness.item(2).id);
+    });
+    harness.item(0).remove();
+    const before = harness.reports.length;
+    for (let count = 0; count < 4; count += 1) {
+      keyDown(harness.reference, 'ArrowDown');
+    }
+    await nextTask();
+
+    harness.update({});
+    await nextTask();
+
+    expect(movesSince(harness, before)).toEqual([
+      [3, null, 'ArrowDown'],
+      [4, null, 'ArrowDown'],
+      [5, null, 'ArrowDown'],
+      [null, null, 'ArrowDown'],
+    ]);
+  });
+
+  it('port: a move back to the item reported before the registry went stale is reported after the moves away from it', async () => {
+    const harness = windowedList();
+    const two = harness.item(2);
+    await waitFor(() => {
+      expect(descendantOf(harness.reference)).toBe(two.id);
+    });
+    harness.item(0).remove();
+    const before = harness.reports.length;
+    keyDown(harness.reference, 'ArrowDown');
+    keyDown(harness.reference, 'ArrowUp');
+    await nextTask();
+
+    harness.update({});
     await nextTask();
 
     expect(movesSince(harness, before)).toEqual([
