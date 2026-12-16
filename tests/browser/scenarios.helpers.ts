@@ -77,7 +77,7 @@ export function globalListeners(page: Page): Promise<Record<string, number>> {
 /**
  * Opens a scenario and records everything the page complains about from its first script on.
  * @param options `query` is appended to the address; `delay` is the Server circuit's one-way delay in milliseconds;
- * `impatient` uses the page the moment it shows, instead of waiting until its parts listen; `popupFollowsScroll` expects
+ * `impatient` uses the page the moment it shows, instead of waiting until its parts listen; `popupFollowsScroll` allows
  * Firefox's advice about that (`SCROLL_LINKED_ADVICE`).
  */
 export async function openScenario(
@@ -113,7 +113,7 @@ const PLAYWRIGHT_LAYOUT_WARNING = /^\[JavaScript Warning: "Layout was forced bef
 
 /**
  * Firefox's advice about an element moved from a scroll listener. Floating UI's `autoUpdate` keeps an open popup at its
- * anchor that way (`ancestorScroll`), in Base UI too, so a title that scrolls a list under an open popup expects it:
+ * anchor that way (`ancestorScroll`), in Base UI too, so a title that scrolls a list under an open popup allows it:
  * `popupFollowsScroll`. Any other message still counts as a problem there.
  */
 const SCROLL_LINKED_ADVICE = /^\[JavaScript Warning: "This site appears to use a scroll-linked positioning effect\./;
