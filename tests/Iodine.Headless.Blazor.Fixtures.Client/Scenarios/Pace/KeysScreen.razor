@@ -93,6 +93,20 @@
     </AutocompleteRoot>
 }
 
+<SelectRoot TValue="string" Multiple="true" Items="s_cities" DefaultValues="@(["Bern"])" OnValuesChange="@(change => Ran(string.Join('+', change.Value)))" OnOpenChange="@(change => Opened("several", change.Value))">
+    <SelectTrigger id="select-several" aria-label="Select several"><SelectValue /></SelectTrigger>
+    <SelectPortal>
+        <SelectPositioner>
+            <SelectPopup class="sc sc-popup">
+                @foreach (string city in s_names)
+                {
+                    <SelectItem @key="city" Value="@city" class="sc-item"><SelectItemText>@city</SelectItemText></SelectItem>
+                }
+            </SelectPopup>
+        </SelectPositioner>
+    </SelectPortal>
+</SelectRoot>
+
 <ComboboxRoot TValue="string" Multiple="true" Items="s_names" OnValuesChange="@(change => Ran(string.Join('+', change.Value)))" OnOpenChange="@(change => Opened("chips", change.Value))">
     <ComboboxChips class="sc-row">
         <ComboboxValue TValue="string">

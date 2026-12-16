@@ -2145,7 +2145,42 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         expect([clicks, fake.reported('OnClear').length]).toEqual([['apple'], 1]);
       });
 
-      it('port: a typed text, or leaving the input, drops the arrow after an Enter', () => {
+      it('port: a letter typed after an Enter waits for it, and the keys after the letter act on its query', () => {
+        const list = typed();
+        const { harness, input, clicks, fake } = list;
+        typeInto(input, 'p');
+        const keys = ['ArrowDown', 'Enter', 'm', 'ArrowDown', 'Enter'].map((key) => keyDown(input, key));
+        arrive(list);
+        expect([keys.map((event) => event.defaultPrevented), clicks, input.value, fake.reported('OnInputChange').length]).toEqual([[true, true, true, true, true], ['apple'], 'p', 1]);
+
+        // C# chose the item, emptied the input of a root of several values and closed the popup.
+        harness.setOpen(false);
+        list.handle.update(options({ open: false, value: '', valueRevision: 1, inputAck: 1, keyAck: 1 }));
+        expect([clicks, input.value, fake.reported('OnInputChange').at(-1)]).toEqual([['apple'], 'm', expect.objectContaining({ text: 'm', typed: true })]);
+        harness.setItems(['lemon', 'lime']);
+        harness.showList();
+        harness.setOpen(true);
+        list.handle.update(options({ open: true, mounted: true, listId: `${harness.popup.token}-floating`, valueRevision: 1, inputAck: 2, keyAck: 1 }));
+        expect(clicks).toEqual(['apple', 'lemon']);
+      });
+
+      it.each([
+        ['an Autocomplete keeps the letter typed after an Enter', true, 'px'],
+        ['a Combobox, which resets its text as it closes, drops the letter typed after an Enter', false, 'p'],
+      ])('port: left before C# has answered, %s', (__, textIsValue, text) => {
+        const list = typed({ textIsValue });
+        const { input } = list;
+        input.focus();
+        typeInto(input, 'p');
+        keyDown(input, 'Enter');
+        keyDown(input, 'x');
+        keyDown(input, 'Enter');
+        input.blur();
+        arrive(list);
+        expect([input.value, list.clicks, list.harness.activeIndex]).toEqual([text, [], null]);
+      });
+
+      it('port: a pasted text, or leaving the input, drops the arrow after an Enter', () => {
         for (const ends of [(input: HTMLInputElement) => typeInto(input, 'pi'), (input: HTMLInputElement) => input.blur()]) {
           const list = typed();
           typeInto(list.input, 'p');
@@ -2204,6 +2239,23 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
     // A root of several values keeps its popup open.
     handle.update(options({ open: true, mounted: true, multiple: true, listId, keyAck: 1 }));
     expect([harness.activeIndex, clicks]).toEqual([1, ['apple']]);
+  });
+
+  it('port: an Enter C# never answers holds the keys after it five seconds at most, and no typed letter is lost', () => {
+    vi.useFakeTimers();
+    try {
+      const { harness, clicks } = setupList(['apple', 'banana'], {}, false);
+      const input = harness.reference as HTMLInputElement;
+      keyDown(input, 'ArrowDown');
+      keyDown(input, 'Enter');
+      keyDown(input, 'x');
+      vi.advanceTimersByTime(4_900);
+      expect([clicks, input.value]).toEqual([['apple'], '']);
+      vi.advanceTimersByTime(200);
+      expect([clicks, input.value]).toEqual([['apple'], 'x']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // Issue 271's rule: a key never waits for the circuit when no report is on its way.

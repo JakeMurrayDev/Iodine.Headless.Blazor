@@ -64,6 +64,10 @@ internal sealed record ComboboxOptions : TwinOptions
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int KeyAck { get; init; }
 
+    /// <summary>Gets whether the text is the root's value, as in an Autocomplete.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TextIsValue { get; init; }
+
     /// <summary>Gets when the root highlights the first item by itself, from which the arrows typed ahead of a query's items move on.</summary>
     /// <value><c>input-change</c>, <c>always</c>, or <see langword="null"/> when it does not and on handles other than the input.</value>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

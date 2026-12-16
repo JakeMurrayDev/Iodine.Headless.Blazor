@@ -11,6 +11,8 @@ type Ending = {
   ran?: string | RegExp;
   /** The keys end on the list they opened again. */
   open?: true;
+  /** That list has no items, and the page hides it. */
+  hidden?: true;
   /** What the input shows. */
   text?: string;
   /** The element with the focus; the list's own trigger when left out. */
@@ -60,6 +62,10 @@ const rows: [List, string, Ending, string[]][] = [
   ['autocomplete', 'b Enter ArrowDown', { open: true, text: 'b' }, LATE],
   ['chips', 'b Enter ArrowDown', { open: true }, LATE],
   ['chips', 'l Enter ArrowDown', { open: true }, LATE],
+  // A letter after an Enter is the next query, not the one the Enter chooses from.
+  ['combobox', 'b ArrowDown Enter x', { ran: 'Berlin', open: true, hidden: true, text: 'Berlinx' }, LATE],
+  ['autocomplete', 'b Enter x Tab', { text: 'bx', focus: 'combobox-auto' }, []],
+  ['chips', 'b ArrowDown Enter m ArrowDown Enter p ArrowDown Enter', { ran: 'Berlin Berlin+Lima Berlin+Lima+Paris', text: '' }, LATE],
   ['combobox-auto', 'l ArrowDown Enter', { ran: 'Lima', text: 'Lima' }, LATE],
   ['autocomplete', 'b e r ArrowDown Enter', { text: 'Berlin' }, LATE],
   ['file', 'Enter ArrowDown Enter', { ran: 'open' }, LATE],
@@ -76,7 +82,7 @@ for (const { delay, pace } of [
   test.describe(`${pace} ms a key, ${delay} ms one way`, () => {
     test.beforeEach(({ mode }) => test.skip(mode === 'wasm' && delay > 0, 'no circuit'));
 
-    for (const [list, keys, { ran = '', open = false, text, focus = list }, changed] of rows) {
+    for (const [list, keys, { ran = '', open = false, hidden = false, text, focus = list }, changed] of rows) {
       test(`${list}: ${keys}`, sameOnRc2(!changed.includes(`${pace}/${delay}`)), async ({ page, mode }) => {
         const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay });
         const trigger = page.locator(`#${list}`);
@@ -88,7 +94,7 @@ for (const { delay, pace } of [
         // The root's log is written as C# runs the close, so nothing is on its way to open the list afterwards.
         await expect(page.getByLabel('Opens', { exact: true })).toHaveText(open ? /^\+[a-z]+ -[a-z]+ \+[a-z]+$/ : /^\+[a-z]+ (.* )?-[a-z]+$/);
         await expect(page.getByLabel('Ran', { exact: true })).toHaveText(ran);
-        await expect(page.locator('.sc-popup:visible')).toHaveCount(open ? 1 : 0);
+        await expect(page.locator('.sc-popup:visible')).toHaveCount(open && !hidden ? 1 : 0);
         await expect(page.locator(`#${focus}`)).toBeFocused();
         if (text !== undefined) {
           await expect(trigger).toHaveValue(text);

@@ -86,6 +86,7 @@ export interface ComboboxOptions extends TwinOptions {
   valueRevision?: number;
   inputAck?: number;
   keyAck?: number;
+  textIsValue?: boolean;
   autoHighlight?: 'input-change' | 'always' | null;
   open?: boolean;
   mounted?: boolean;
@@ -250,17 +251,6 @@ export function submitImplicitly(input: HTMLInputElement): void {
 // mousedowns a chip's consumer handler vetoed in its own handle, which the Chips' key handling and press then skip.
 const baseHandlerPrevented = new WeakSet<Event>();
 
-// The keys the input or its list acts on, which wait behind an Enter: Left and Right move the caret of an input without a grid.
-function followsEnter(event: KeyboardEvent, input: Element): boolean {
-  if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing || event.which === 229) {
-    return false;
-  }
-  if (event.key === 'Enter' || event.key === 'Escape') {
-    return !event.shiftKey;
-  }
-  return event.key === 'ArrowUp' || event.key === 'ArrowDown' || (event.key.startsWith('Arrow') && input.getAttribute('aria-haspopup') === 'grid');
-}
-
 function isStopVerdict(verdict: DecisionPolicy): boolean {
   return verdict === 'stop' || verdict === 'prevent-and-stop';
 }
@@ -310,15 +300,16 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // The second review of the fixes, 2026-12-16: an Enter chooses an item or closes the popup in its own commit in Base UI, and
   // the next key meets the input as it left it. On Server the Enter waits here or in the list, then C# runs it a round trip
   // later; an arrow pressed meanwhile ran before it, or moved over the list the Enter closes, and a later Enter chose the item
-  // it reached. So the keys after an Enter wait here, in order, until it has run and C# has acknowledged it (`keyAck`, sent
-  // after the renders it caused). A typed text ends the wait, as the keys after it are the new query's.
-  let behindEnter: { readonly key: KeptKey; readonly at: number }[] = [];
-  // The last Enter, until the next typed text.
+  // it reached; a letter typed meanwhile was the next query, which dropped the choice. So the keys after an Enter wait here, in
+  // order, until it has run and C# has acknowledged it (`keyAck`, sent after the renders it caused), or past the bound.
+  let behindEnter: KeptKey[] = [];
+  let behindTimer: ReturnType<typeof setTimeout> | null = null;
+  // The last Enter, until the next text.
   let lastEnter: KeyboardEvent | null = null;
   // The Enters C# heard of, and when the last one was sent.
   let sentEnters = 0;
   let sentEnterAt = 0;
-  let released: Event | null = null;
+  let releasing = false;
 
   const report = (text: string, typed: boolean, isComposing: boolean, event: Event, compositionEnd = false): void => {
     if (!isComposing) {
@@ -327,7 +318,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       openingSeq = seq;
       escaped = false;
       lastEnter = null;
-      behindEnter = [];
+      // A text no key typed (a paste, an input method's) is there already, so the keys before it have nothing to act on.
+      if (!releasing) {
+        dropBehindEnter();
+      }
       if (!channel.synchronous) {
         expectListOpen(element, openPending && !options.open, options.autoHighlight != null);
       }
@@ -418,37 +412,60 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       isListKeyHeld(element, lastEnter) ||
       ((options.keyAck ?? 0) < sentEnters && performance.now() - sentEnterAt < KEPT_KEYS_LIMIT_MS));
 
-  // Holds a key the input or its list acts on behind the last Enter, before any listener of the page hears it.
+  const dropBehindEnter = (): void => {
+    behindEnter = [];
+    if (behindTimer !== null) {
+      clearTimeout(behindTimer);
+      behindTimer = null;
+    }
+  };
+
+  // Holds a key behind the last Enter, before any listener of the page hears it: a text edit, or a key the input or its list
+  // acts on. Left and Right move the caret of an input, but the highlight of a grid.
   const holdBehindEnter = (event: KeyboardEvent): boolean => {
-    if (event === released || replayedKeys.has(event) || getTarget(event) !== element || !followsEnter(event, element)) {
+    if (releasing || replayedKeys.has(event) || getTarget(event) !== element || !awaitsEnter()) {
       return false;
     }
-    if (!awaitsEnter()) {
-      // The keys behind an Enter that was dropped, as its open was declined, go with it.
-      behindEnter = [];
+    if (keptKindOf(event) !== 'keep' && !(event.key.startsWith('Arrow') && element.getAttribute('aria-haspopup') === 'grid')) {
       return false;
     }
     event.preventDefault();
     event.stopImmediatePropagation();
     if (behindEnter.length < MAX_KEPT_KEYS) {
-      behindEnter.push({ key: keptKeyOf(event), at: performance.now() });
+      behindEnter.push(keptKeyOf(event));
     }
+    waitBehindEnter();
     return true;
+  };
+
+  const waitBehindEnter = (): void => {
+    behindTimer ??= setTimeout(() => {
+      lastEnter = null;
+      releaseBehindEnter();
+    }, KEPT_KEYS_LIMIT_MS);
   };
 
   // Runs the keys behind the last Enter as new keydowns once C# answered it, up to the next Enter that has to wait.
   const releaseBehindEnter = (): void => {
-    while (behindEnter.length > 0 && !awaitsEnter()) {
-      const { key, at } = behindEnter.shift()!;
-      if (performance.now() - at >= KEPT_KEYS_LIMIT_MS) {
-        behindEnter = [];
-        return;
+    if (releasing || behindEnter.length === 0 || awaitsEnter()) {
+      return;
+    }
+    const keys = behindEnter;
+    dropBehindEnter();
+    releasing = true;
+    try {
+      while (keys.length > 0 && !awaitsEnter() && activeElement(doc) === element) {
+        const key = keys.shift()!;
+        if (element.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true, composed: true }))) {
+          runKeyDefault(element, key);
+        }
       }
-      released = new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true, composed: true });
-      // A dispatched Enter does not submit the form, which the browser does for a pressed one that nothing prevented.
-      if (element.dispatchEvent(released) && key.key === 'Enter') {
-        submitImplicitly(element);
-      }
+    } finally {
+      releasing = false;
+    }
+    if (keys.length > 0 && awaitsEnter()) {
+      behindEnter = keys;
+      waitBehindEnter();
     }
   };
 
@@ -790,8 +807,13 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // manages this input.
   const onFocusOut = (event: FocusEvent): void => {
     // C# opens the popup for a typed text although the focus has left meanwhile: the note closes it, as in Base UI.
+    const keys = behindEnter;
+    dropBehindEnter();
+    if (options.textIsValue) {
+      // The letters that wait behind an Enter are the value's: they are written as if none had waited.
+      keys.filter(({ key }) => key !== 'Enter').forEach((key) => runKeyDefault(element, key));
+    }
     const opening = openPending && !channel.synchronous;
-    behindEnter = [];
     // An Escape can no longer reach this input before its next report (the independent review, 2026-12-01). An Enter typed
     // before the focus left chose its item first, as in Base UI, so the list still runs the keys it holds.
     if (heldEnters.length === 0) {
@@ -876,7 +898,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         }
       }
       heldEnters = [];
-      behindEnter = [];
+      dropBehindEnter();
       expandedObserver.disconnect();
       element.removeEventListener('focusout', onFocusOut);
       element.removeEventListener('focusin', onFocusIn);
@@ -1110,13 +1132,13 @@ function keptKeyOf(event: KeyboardEvent): KeptKey {
 }
 
 // The text edit typing a key makes, which a dispatched keydown does not run. `execCommand` makes it through the browser's
-// editing, as typing does (its `beforeinput` and `input` with the `inputType`, the undo history); without it (jsdom) the
-// text is written at the selection and an `input` event of the same `inputType` follows, which the input's handle
-// classifies as typed.
+// editing, as typing does (its `beforeinput` and `input` with the `inputType`, the undo history); without it (jsdom), or once
+// the focus has left the field, the text is written at the selection and an `input` event of the same `inputType` follows,
+// which the input's handle classifies as typed.
 function editText(field: HTMLElement, inputType: 'insertText' | 'deleteContentBackward' | 'deleteContentForward', data: string | null): void {
   const doc = field.ownerDocument;
   const command = inputType === 'insertText' ? 'insertText' : inputType === 'deleteContentBackward' ? 'delete' : 'forwardDelete';
-  if (typeof doc.execCommand === 'function' && doc.queryCommandSupported(command)) {
+  if (activeElement(doc) === field && typeof doc.execCommand === 'function' && doc.queryCommandSupported(command)) {
     doc.execCommand(command, false, data ?? undefined);
     return;
   }
