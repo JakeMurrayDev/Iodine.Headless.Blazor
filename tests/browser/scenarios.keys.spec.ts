@@ -5,7 +5,7 @@ import { expectNoProblems, openScenario, sameOnRc2 } from './scenarios.helpers';
 // each key meets the open list of the one before it; on Server the open takes several round trips, and a key that met the
 // page half open closed the list again, was lost, or ran another item. Each row has to end as it does on WebAssembly.
 
-type List = 'menu' | 'menu-div' | 'select' | 'select-div' | 'combobox' | 'combobox-auto' | 'autocomplete' | 'chips' | 'select-several' | 'file';
+type List = 'menu' | 'menu-div' | 'select' | 'select-div' | 'combobox' | 'combobox-auto' | 'autocomplete' | 'chips' | 'select-several' | 'file' | 'edit';
 type Ending = {
   /** What ran or was chosen, in order. */
   ran?: string | RegExp;
@@ -19,9 +19,9 @@ type Ending = {
   focus?: string;
 };
 
-// `-div` is the same list on a trigger that is no native button, `-auto` the same one with AutoHighlight, and `file` the first
-// menu of a bar. The menu's items are One, Two and More, a submenu with Deep and Deeper; the select has Bern selected, its
-// third city. `chips` and `select-several` take several values.
+// `-div` is the same list on a trigger that is no native button, `-auto` the same one with AutoHighlight, and `file` and
+// `edit` the two menus of a bar. The menu's items are One, Two and More, a submenu with Deep and Deeper; the select has Bern
+// selected, its third city. `chips` and `select-several` take several values.
 // The last column is rc.2 (`f94dd56f`): the cells, `pace/delay`, where the keys ended otherwise there, on Server. It passes every
 // other cell, so the release changed the cells named.
 const LATE = ['15/100', '120/100', '120/300'];
@@ -71,6 +71,7 @@ const rows: [List, string, Ending, string[]][] = [
   ['autocomplete', 'b e r ArrowDown Enter', { text: 'Berlin' }, LATE],
   ['file', 'Enter ArrowDown Enter', { ran: 'open' }, LATE],
   ['file', 'Enter ArrowRight ArrowDown Enter', { ran: 'undo', focus: 'edit' }, LATE],
+  ['edit', 'Enter ArrowLeft ArrowDown Enter', { ran: 'new', focus: 'file' }, LATE],
   ['file', 'Enter Escape ArrowRight Enter Enter', { ran: 'undo', focus: 'edit' }, LATE],
   ['select-several', 'Enter p Enter', { ran: 'Bern+Paris', open: 'still' }, LATE],
 ];

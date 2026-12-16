@@ -2148,7 +2148,7 @@ describe.each([false, true])('list keyboard relay (port, synchronous: %s)', (syn
     return keys;
   }
 
-  function menubar(): Bar {
+  function menubar(direction: 'ltr' | 'rtl' = 'ltr'): Bar {
     barIds += 1;
     const root = document.createElement('div');
     root.setAttribute('role', 'menubar');
@@ -2170,7 +2170,7 @@ describe.each([false, true])('list keyboard relay (port, synchronous: %s)', (syn
       stopEventPropagation: true,
       highlightItemOnHover: false,
       modifierKeys: [],
-      direction: 'ltr',
+      direction,
       items: items.map((element) => ({ id: element.id, tabIndex: null })),
       selectOnNavigation: false,
       reportFocusLeave: false,
@@ -2248,27 +2248,39 @@ describe.each([false, true])('list keyboard relay (port, synchronous: %s)', (syn
     expect(document.activeElement).toBe(bar.items[0]);
   });
 
-  // The review of the fixes, 2026-12-16: the keys after it ran on the menu the focus had left.
-  it('port: the keys held after an arrow the menu relays to its bar go to the next menu\'s trigger', async () => {
-    const bar = menubar();
-    const list = { focusItemOnOpen: true, nested: true, parentOrientation: 'horizontal' as const };
-    const edit = createListHarness({ synchronous, reference: bar.items[1]!, items: ['Undo', 'Redo'], list, floatingList: { relayElement: 0 }, references: [bar.root] });
-    const view = createListHarness({ synchronous, reference: bar.items[2]!, items: ['Zoom'], list, session: { onOpenChange: (_, details) => details.cancel() } });
-    cleanups.push(() => edit.dispose(), () => view.dispose());
+  // The reviews of the fixes, 2026-12-16: the keys after it ran on the menu the focus had left, or nowhere when the arrow closes
+  // its own menu first, as the one towards the previous menu does.
+  it.each([
+    ['ArrowRight', 'ltr', 2],
+    ['ArrowLeft', 'ltr', 0],
+    ['ArrowLeft', 'rtl', 2],
+    ['ArrowRight', 'rtl', 0],
+  ] as const)('port: the keys held after an %s the menu relays to its %s bar go to the next menu\'s trigger', async (arrow, direction, to) => {
+    const bar = menubar(direction);
+    const list = { focusItemOnOpen: true, nested: true, parentOrientation: 'horizontal' as const, rtl: direction === 'rtl' };
+    // The close the arrow asks for comes a round trip later, so the menu is still open as the trigger takes the focus.
+    const session = { onOpenChange: (opens: boolean, details: { cancel(): void }) => (opens ? undefined : details.cancel()) };
+    const edit = createListHarness({ synchronous, reference: bar.items[1]!, items: ['Undo', 'Redo'], list, floatingList: { relayElement: 0 }, references: [bar.root], session });
+    const next = createListHarness({ synchronous, reference: bar.items[to]!, items: ['Zoom'], list, session: { onOpenChange: (_, details) => details.cancel() } });
+    cleanups.push(() => edit.dispose(), () => next.dispose());
     bar.items[1]!.focus();
     edit.popup.setOpen(true, 'none');
     const heard: string[] = [];
     const listener = (event: KeyboardEvent) => heard.push(`${event.key} ${(event.target as HTMLElement).textContent}`);
     edit.showList().addEventListener('keydown', listener);
-    for (const key of ['ArrowRight', 'ArrowDown', 'Enter']) {
+    for (const key of [arrow, 'ArrowDown', 'Enter']) {
       keyDown(bar.items[1]!, key);
     }
-    bar.items[2]!.addEventListener('keydown', listener, true);
+    bar.items[to]!.addEventListener('keydown', listener, true);
 
     edit.setOpen(true);
+    const name = bar.items[to]!.textContent;
     await vi.waitFor(() => {
-      expect(heard).toEqual(['ArrowRight Undo', 'ArrowDown View', 'Enter View']);
+      expect(heard).toEqual([`${arrow} Undo`, `ArrowDown ${name}`, `Enter ${name}`]);
     });
+    // The focus the open had queued for its first item does not follow it there.
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    expect(document.activeElement).toBe(bar.items[to]);
   });
 
   // The second review of the fixes, 2026-12-16: the list kept the arrow for an open that the Escape had taken back, and the keys

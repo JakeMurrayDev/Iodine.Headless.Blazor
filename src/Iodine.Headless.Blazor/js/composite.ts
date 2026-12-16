@@ -3226,11 +3226,16 @@ function syncActiveIndex(state: ListState, handle: ListHandle, activeIndex: numb
       // The keys held for the list replay after this sync, as Base UI's keys follow the open's commit; while it waits for
       // the list, the replay waits with it.
       const sync = {};
+      let waited = state.initialSync !== null;
       state.initialSync = sync;
       const done = (): void => {
         if (state.initialSync === sync) {
           state.initialSync = null;
-          replayHeldKeys(state, handle.session);
+          // A sync that waited for nothing is followed by its caller's replay. A key that ran inside it, the arrow that leaves for
+          // the trigger, had the open's first highlight and its queued focus made again.
+          if (waited) {
+            replayHeldKeys(state, handle.session);
+          }
         }
       };
       const waitForListPopulated = (): void => {
@@ -3274,6 +3279,7 @@ function syncActiveIndex(state: ListState, handle: ListHandle, activeIndex: numb
         done();
       };
       waitForListPopulated();
+      waited = true;
     }
   } else if (!isIndexOutOfListBounds(elements, activeIndex)) {
     state.index = activeIndex;
@@ -4421,25 +4427,27 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
       previous = key.event;
     }
     const before = state.floating ? activeElement(ownerDocument(state.floating.element)) : null;
+    // Asked before the key runs: the arrow towards the previous menu of a bar closes its own menu first.
+    const relayed = state.floating?.relays(key.event) === true;
     key.run?.(key.event);
     for (const follower of key.followers) {
       follower();
     }
     const rest = held.slice(position + 1);
+    if (relayed) {
+      // The bar moves its focus a microtask later, to the trigger of the next menu, which opens as it takes it.
+      queueMicrotask(() => {
+        if (!runKeysWhereFocusWent(state, rest, before) && state.heldOpen === isOpen(state, session)) {
+          runKeys(state, session, rest, expired);
+        }
+      });
+      return;
+    }
     if (runKeysWhereFocusWent(state, rest, before)) {
       return;
     }
     // A replayed key can end the open state the rest were pressed under (WebAssembly's close inside the keydown).
     if ((!expired && state.floating === null) || state.heldOpen !== isOpen(state, session)) {
-      return;
-    }
-    if (state.floating?.relays(key.event)) {
-      // The bar moves its focus a microtask later, to the trigger of the next menu, which opens as it takes it.
-      queueMicrotask(() => {
-        if (!runKeysWhereFocusWent(state, rest, before)) {
-          runKeys(state, session, rest, expired);
-        }
-      });
       return;
     }
   }
@@ -4448,13 +4456,13 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
 // The keys after one that took the focus out of the list, into a submenu, back to the parent menu or to the next menu of a
 // bar, are that list's. Where the focus finds no list they are dropped: they were not meant for this one.
 function runKeysWhereFocusWent(state: ListState, keys: readonly HeldKey[], before: Element | null): boolean {
-  const floating = state.floating?.element;
-  const now = floating ? activeElement(ownerDocument(floating)) : null;
-  if (!floating || !state.heldOpen || now === before || !isOutside(state, now)) {
+  const doc = before?.ownerDocument;
+  const now = doc ? activeElement(doc) : null;
+  if (!doc || !state.heldOpen || now === before || !isOutside(state, now)) {
     return false;
   }
   for (const { event } of keys) {
-    const focused = activeElement(ownerDocument(floating)) as AttachedElement | null;
+    const focused = activeElement(doc) as AttachedElement | null;
     if (!isHTMLElement(focused) || !(focused[listKeyHold] || focused.closest('[role="menu"]'))) {
       break;
     }
