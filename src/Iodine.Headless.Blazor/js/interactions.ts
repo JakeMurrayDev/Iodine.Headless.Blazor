@@ -1136,6 +1136,7 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   const relay = options.relay ?? null;
   const reference = record.domReferenceElement;
   const answered = role.answered ?? 0;
+  let declined = false;
   const answeredRequest = (relay !== null && relay.revision !== record.lastRevision) || answered !== record.answered;
   const claim = record.closeInFlight;
   const closeWasInFlight = claim !== null;
@@ -1226,13 +1227,10 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
     // A canceled close moves no revision: the name it was given does not wait for a later close.
     record.namedTrigger = null;
     // ADR 04 Amendments 2026-11-11: C# answers a press it declined (canceled or vetoed), which stops counting as open.
-    const declined = record.pressOpen !== null || record.listOpen !== null;
+    declined = record.pressOpen !== null || record.listOpen !== null;
     record.pressOpen = null;
     record.listOpen = null;
     rollBackOptimisticOpenEvent(record);
-    if (declined) {
-      record.events.emit(OPEN_DECLINED_EVENT);
-    }
     rearmDismiss(record);
   }
   // ADR 04 Amendments 2026-12-01: C# ran the trigger requests up to `ran`, after the relay of any commit they made.
@@ -1259,6 +1257,10 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   }
   if (claim !== null && record.closeInFlight === null) {
     settleEndedClaim(record, claim);
+  }
+  // Last, as a key the list held can ask for an open of its own.
+  if (declined) {
+    record.events.emit(OPEN_DECLINED_EVENT);
   }
 }
 

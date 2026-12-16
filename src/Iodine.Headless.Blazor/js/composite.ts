@@ -1466,8 +1466,8 @@ interface AttachedElement extends HTMLElement {
   [listEdgeHighlight]?: (edge: 'first' | 'last' | null, event: Event | undefined) => boolean;
   [listItemHighlight]?: (item: Element, event: Event | undefined) => boolean;
   [listMoveFrom]?: (item: Element, event: KeyboardEvent) => boolean;
-  [listKeyHold]?: (event: KeyboardEvent, replay: () => void) => boolean;
-  [typedListOpen]?: (expected: boolean, highlightsFirst: boolean) => void;
+  [listKeyHold]?: (event: KeyboardEvent, replay: (open: boolean) => void) => boolean;
+  [typedListOpen]?: (expected: boolean | 'declined', highlightsFirst: boolean) => void;
   [heldKeysKeep]?: () => void;
   [heldKeyQuery]?: (event: KeyboardEvent) => boolean;
   [submenuArrival]?: () => void;
@@ -2436,10 +2436,10 @@ export function moveListHighlightFrom(element: Element | null | undefined, item:
  * attaches, after the keys before it, while the same open lasts. A close drops it.
  * @param element The element with an attached reference list handle, such as Combobox's input.
  * @param event The keydown.
- * @param replay The module's handling of the key, run at the replay.
+ * @param replay The module's handling of the key, run at the replay with whether the list opened: C# can decline the open.
  * @returns `true` when the key was held; `false` when the list is closed, attached, or has no reference handle here.
  */
-export function holdListKey(element: Element | null | undefined, event: KeyboardEvent, replay: () => void): boolean {
+export function holdListKey(element: Element | null | undefined, event: KeyboardEvent, replay: (open: boolean) => void): boolean {
   const hold = (element as AttachedElement | null | undefined)?.[listKeyHold];
   return hold ? hold(event, replay) : false;
 }
@@ -2456,12 +2456,13 @@ export function isListKeyHeld(element: Element, event: KeyboardEvent): boolean {
 
 /**
  * Tells the list of an input that its typed text is about to open the popup, so the list holds the keys that follow; or that
- * no such open comes. The keys held before are dropped either way: a typed change clears the highlight they moved.
+ * no such open comes. The keys held before are dropped, as a typed change clears the highlight they moved, unless C#
+ * declined the open they wait for: then they act on the closed input.
  * @param element The input with an attached reference list handle.
- * @param expected Whether the open is on its way.
+ * @param expected Whether the open is on its way, or `'declined'` once C# answered the text without it.
  * @param highlightsFirst Whether the list then opens with its first item highlighted, which the held keys move on from.
  */
-export function expectListOpen(element: Element, expected: boolean, highlightsFirst = false): void {
+export function expectListOpen(element: Element, expected: boolean | 'declined', highlightsFirst = false): void {
   (element as AttachedElement)[typedListOpen]?.(expected, highlightsFirst);
 }
 
@@ -2724,7 +2725,7 @@ interface HeldKey {
   /** The handle's own handling of the key at the replay; `null` when the handle handled it as it was pressed. */
   run: ((event: KeyboardEvent) => void) | null;
   /** Another module's handling of the key on the same element, run after the handle's (Combobox's Enter). */
-  readonly followers: Array<() => void>;
+  readonly followers: Array<(open: boolean) => void>;
   /** Whether the key is a typeahead character, so a Space after it continues its search. */
   readonly typeahead: boolean;
 }
@@ -3424,9 +3425,14 @@ function createListState(session: InteractionSession, list: CompositeListOptions
         queueMicrotask(() => replayHeldKeys(state, handle.session));
       }
     },
+    // The second review of the fixes, 2026-12-16: an application can refuse one open and allow the next. The keys pressed for
+    // the refused one act on the closed trigger or input, as they do in Base UI.
     onOpenDeclined: () => {
       if (state.heldOpen) {
+        const held = state.heldKeys;
         dropHeldKeys(state);
+        state.heldOpen = false;
+        runKeys(state, session, held, false);
       }
     },
   };
@@ -4170,7 +4176,7 @@ function holdKey(state: ListState, handle: ListHandle, dispatch: KeyDispatch, ru
 }
 
 // The hold of a key another module acts on (holdListKey), on the open list only.
-function holdFollowedKey(state: ListState, handle: ListHandle, event: KeyboardEvent, replay: () => void): boolean {
+function holdFollowedKey(state: ListState, handle: ListHandle, event: KeyboardEvent, replay: (open: boolean) => void): boolean {
   if (isComposingKey(event) || holdingOpenOf(state, handle) !== true) {
     return false;
   }
@@ -4360,7 +4366,7 @@ function holdPressedKey(state: ListState, handle: ListHandle, event: KeyboardEve
   if (!isFloating && event.key === ' ') {
     preventSpaceClick(handle.element);
   }
-  pushHeldKey(state, { handle, event, run: (held) => replayOnHighlight(state, held), followers: [], typeahead });
+  pushHeldKey(state, { handle, event, run: (held) => (state.heldOpen ? replayOnHighlight(state, held) : replayOn(handle.element, state, held)), followers: [], typeahead });
   if (trigger !== null) {
     holdForTrigger(state, handle.session, trigger);
   }
@@ -4431,9 +4437,17 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
     const relayed = state.floating?.relays(key.event) === true;
     key.run?.(key.event);
     for (const follower of key.followers) {
-      follower();
+      follower(state.heldOpen);
     }
     const rest = held.slice(position + 1);
+    if (!state.heldOpen && openingTriggerOf(session) !== null) {
+      // The key asked for the open, again after C# declined one: the rest wait for it.
+      beginHolding(state, true);
+      for (const waiting of rest) {
+        pushHeldKey(state, waiting);
+      }
+      return;
+    }
     if (relayed) {
       // The bar moves its focus a microtask later, to the trigger of the next menu, which opens as it takes it.
       queueMicrotask(() => {
@@ -4447,7 +4461,7 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
       return;
     }
     // A replayed key can end the open state the rest were pressed under (WebAssembly's close inside the keydown).
-    if ((!expired && state.floating === null) || state.heldOpen !== isOpen(state, session)) {
+    if ((!expired && state.heldOpen && state.floating === null) || state.heldOpen !== isOpen(state, session)) {
       return;
     }
   }
@@ -5217,9 +5231,11 @@ function attachList(
       state.heldForEnter = state.heldKeys.length;
     };
     element[typedListOpen] = (expected, highlightsFirst) => {
-      dropHeldKeys(state);
-      state.heldFromFirst = expected && highlightsFirst;
-      expectTypedOpen(session, expected ? element : null);
+      if (expected !== 'declined') {
+        dropHeldKeys(state);
+      }
+      state.heldFromFirst = expected === true && highlightsFirst;
+      expectTypedOpen(session, expected === true ? element : null);
     };
   }
   element[listHighlightClear] = (event) => {

@@ -605,13 +605,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     if (event.key === 'Enter' && !options.open && !options.inline) {
       // The review of the scenario suite, 2026-12-16: the open an arrow key or a press asked for awaits C#, and Base UI's Enter
       // meets the open list. A popup that then shows no list leaves it without effect.
-      const submits = !event.defaultPrevented;
-      holdListKey(element, event, () => {
-        if (isListShown()) {
-          replayEnter(event, submits);
-        }
-        releaseBehindEnter();
-      });
+      holdEnterForOpen(event, !event.defaultPrevented);
       return;
     }
     if (event.key === 'Enter' && options.open) {
@@ -657,6 +651,17 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       releaseBehindEnter();
     });
 
+  // Keeps an Enter for an open that awaits C#. Where C# declines it, the Enter is the closed input's.
+  const holdEnterForOpen = (event: KeyboardEvent, submits: boolean): boolean =>
+    holdListKey(element, event, (open) => {
+      if (!open && submits) {
+        submitImplicitly(element);
+      } else if (isListShown()) {
+        replayEnter(event, submits);
+      }
+      releaseBehindEnter();
+    });
+
   // The popup's list is shown, or the list is inline: the items a query filters are on the page.
   const isListShown = (): boolean => (options.inline === true || options.open === true) && options.listId != null && doc.getElementById(options.listId) !== null;
 
@@ -670,7 +675,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       }
       const { event, submits } = held;
       if (held.pending && !options.open) {
-        if (submits) {
+        // An arrow before it can have asked for the open again, after C# declined the typed one.
+        if (!holdEnterForOpen(event, submits) && submits) {
           submitImplicitly(element);
         }
         continue;
@@ -854,7 +860,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       options = parseOptions<ComboboxOptions>(optionsJson);
       if (openPending && !options.open && (wasOpen || (options.inputAck ?? 0) >= openingSeq)) {
         openPending = false;
-        expectListOpen(element, false);
+        expectListOpen(element, 'declined');
       } else if (isMounted()) {
         // Not before the page shows the popup: the update can come ahead of the batch that does.
         openPending = false;

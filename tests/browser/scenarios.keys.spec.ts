@@ -5,7 +5,7 @@ import { expectNoProblems, openScenario, sameOnRc2 } from './scenarios.helpers';
 // each key meets the open list of the one before it; on Server the open takes several round trips, and a key that met the
 // page half open closed the list again, was lost, or ran another item. Each row has to end as it does on WebAssembly.
 
-type List = 'menu' | 'menu-div' | 'select' | 'select-div' | 'combobox' | 'combobox-auto' | 'autocomplete' | 'chips' | 'select-several' | 'file' | 'edit';
+type List = 'menu' | 'menu-div' | 'select' | 'select-div' | 'combobox' | 'combobox-auto' | 'autocomplete' | 'chips' | 'select-several' | 'combobox-refuses' | 'menu-refuses' | 'file' | 'edit';
 type Ending = {
   /** What ran or was chosen, in order. */
   ran?: string | RegExp;
@@ -21,7 +21,8 @@ type Ending = {
 
 // `-div` is the same list on a trigger that is no native button, `-auto` the same one with AutoHighlight, and `file` and
 // `edit` the two menus of a bar. The menu's items are One, Two and More, a submenu with Deep and Deeper; the select has Bern
-// selected, its third city. `chips` and `select-several` take several values.
+// selected, its third city. `chips` and `select-several` take several values. The application refuses the open a typed text
+// asks `combobox-refuses` for, and the one a press asks `menu-refuses` for.
 // The last column is rc.2 (`f94dd56f`): the cells, `pace/delay`, where the keys ended otherwise there, on Server. It passes every
 // other cell, so the release changed the cells named.
 const LATE = ['15/100', '120/100', '120/300'];
@@ -74,6 +75,9 @@ const rows: [List, string, Ending, string[]][] = [
   ['edit', 'Enter ArrowLeft ArrowDown Enter', { ran: 'new', focus: 'file' }, LATE],
   ['file', 'Enter Escape ArrowRight Enter Enter', { ran: 'undo', focus: 'edit' }, LATE],
   ['select-several', 'Enter p Enter', { ran: 'Bern+Paris', open: 'still' }, LATE],
+  // The arrow asks the closed list for an open the application allows.
+  ['combobox-refuses', 'b ArrowDown ArrowDown Enter', { ran: 'Berlin', text: 'Berlin' }, LATE],
+  ['menu-refuses', 'Enter ArrowDown Enter', { ran: 'one' }, LATE],
 ];
 
 // Past 300 ms a submenu's item runs some fifteen one-way delays after the first key, later than an assertion waits.

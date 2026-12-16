@@ -3635,18 +3635,36 @@ describe('list navigation rows without a Base UI title (port)', () => {
       expect(waits()).toBe(true);
     });
 
-    it.each(open)('port: after %s run on no later open once C# declined, Tab was pressed or the focus left', { tags: ['coverage'] }, async (_, request) => {
-      for (const end of ['declined', 'Tab', 'blur']) {
+    // The second review of the fixes, 2026-12-16: an application can refuse one open and allow the next.
+    it.each(open)('port: after %s act on the closed trigger once C# declined that open, and the rest wait for the one they ask for', async (_, request) => {
+      for (const keys of [['ArrowDown', 'ArrowDown', 'Enter'], ['Enter', 'ArrowDown', 'Enter']]) {
+        const { harness, chosen, commit } = pending({ selectedIndex: 0 });
+        request(harness);
+        for (const key of keys) {
+          keyDown(harness.reference, key);
+        }
+        const asked = harness.popup.changes.length;
+        harness.popup.updateSession({ session: { answered: 1, ran: Number.MAX_SAFE_INTEGER } });
+        expect([keys, harness.popup.changes.slice(asked).map((change) => change.open), chosen]).toEqual([keys, [true], []]);
+
+        commit();
+        await waitFor(() => {
+          expect([keys, chosen]).toEqual([keys, ['item-1']]);
+        });
+        harness.dispose();
+      }
+    });
+
+    it.each(open)('port: after %s run on no later open once Escape or Tab was pressed or the focus left', { tags: ['coverage'] }, async (_, request) => {
+      for (const end of ['Escape', 'Tab', 'blur']) {
         const { harness, chosen, commit } = pending();
         request(harness);
         keyDown(harness.reference, 'ArrowDown');
         keyDown(harness.reference, 'Enter');
-        if (end === 'declined') {
-          harness.popup.updateSession({ session: { answered: 1 } });
-        } else if (end === 'Tab') {
-          keyDown(harness.reference, end);
-        } else {
+        if (end === 'blur') {
           harness.reference.blur();
+        } else {
+          keyDown(harness.reference, end);
         }
         commit();
         await waitFor(() => {

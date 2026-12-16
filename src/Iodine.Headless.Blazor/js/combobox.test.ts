@@ -2011,7 +2011,11 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       });
     }
 
-    it('port: an Enter typed before the open of a query that C# answers without opening submits the form, and the arrows before it run on no later open', () => {
+    // The second review of the fixes, 2026-12-16: the arrow opens the closed list in Base UI, and the Enter takes an item of it.
+    it.each([
+      ['comes', true],
+      ['is declined too', false],
+    ])('port: an Enter typed before the open of a query that C# answers without opening submits the form, unless the arrows before it ask for the open again, which %s', (_, opens) => {
       const { harness, input, clicks, show } = typed();
       const form = document.createElement('form');
       const submitted = vi.fn((event: Event) => event.preventDefault());
@@ -2020,15 +2024,25 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       form.append(input);
       input.focus();
       typeInto(input, 'p');
-      keyDown(input, 'ArrowDown');
       keyDown(input, 'Enter');
-      expect(submitted).not.toHaveBeenCalled();
-
       (handles.at(-1) as TwinHandle).update(options({ open: false, inputAck: 1 }));
       expect(submitted).toHaveBeenCalledTimes(1);
-      show(1);
-      harness.setOpen(true);
-      expect([harness.activeIndex, clicks]).toEqual([null, []]);
+
+      typeInto(input, 'pi');
+      keyDown(input, 'ArrowDown');
+      keyDown(input, 'ArrowDown');
+      keyDown(input, 'Enter');
+      (handles.at(-1) as TwinHandle).update(options({ open: false, inputAck: 2 }));
+      expect([submitted.mock.calls.length, harness.openRequests.map((request) => request.open)]).toEqual([1, [true]]);
+      if (opens) {
+        show(2);
+        harness.setOpen(true, 'list-navigation');
+      } else {
+        // Each arrow asks, and each answer declines.
+        harness.popup.updateSession({ session: { answered: 1 } });
+        harness.popup.updateSession({ session: { answered: 2 } });
+      }
+      expect([submitted.mock.calls.length, clicks]).toEqual(opens ? [1, ['apple']] : [2, []]);
     });
 
     // Base UI's typed change puts the highlight on the first item, and the arrow moves on from it.

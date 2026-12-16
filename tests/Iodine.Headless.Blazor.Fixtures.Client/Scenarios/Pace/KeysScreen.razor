@@ -132,6 +132,33 @@
     </ComboboxPortal>
 </ComboboxRoot>
 
+@* An application that refuses an open: the one a typed text asks for, and the one a press asks for. An arrow key opens both. *@
+<ComboboxRoot TValue="string" Items="s_names" OnValueChange="@(change => Ran(change.Value))" OnOpenChange="@(change => Refuse(change, EventReason.InputChange, "combobox"))">
+    <ComboboxInput id="combobox-refuses" aria-label="Combobox that refuses" />
+    <ComboboxPortal>
+        <ComboboxPositioner class="sc-hides-empty">
+            <ComboboxPopup class="sc sc-popup">
+                <ComboboxList>
+                    <ItemContent Context="item">
+                        <ComboboxItem @key="item.Value" Value="item.Value" class="sc-item">@item.Value</ComboboxItem>
+                    </ItemContent>
+                </ComboboxList>
+            </ComboboxPopup>
+        </ComboboxPositioner>
+    </ComboboxPortal>
+</ComboboxRoot>
+<MenuRoot TPayload="NoPayload" OnOpenChange="@(change => Refuse(change, EventReason.TriggerPress, "menu"))">
+    <MenuTrigger id="menu-refuses">Menu that refuses</MenuTrigger>
+    <MenuPortal>
+        <MenuPositioner>
+            <MenuPopup class="sc sc-popup">
+                <MenuItem class="sc-item" @onclick="@(() => Ran("one"))">One</MenuItem>
+                <MenuItem class="sc-item" @onclick="@(() => Ran("two"))">Two</MenuItem>
+            </MenuPopup>
+        </MenuPositioner>
+    </MenuPortal>
+</MenuRoot>
+
 <Menubar class="sc-row">
     <MenuRoot TPayload="NoPayload" OnOpenChange="@(change => Opened("file", change.Value))">
         <MenuTrigger id="file">File</MenuTrigger>
@@ -170,6 +197,17 @@
     private readonly List<string> opens = [];
 
     private void Ran(string? what) => ran.Add(what ?? "none");
+
+    private void Refuse(ValueChangeEventArgs<bool> change, EventReason reason, string what)
+    {
+        if (change.Value && change.Details.Reason == reason)
+        {
+            change.Details.Cancel();
+            return;
+        }
+
+        Opened(what, change.Value);
+    }
 
     private void Opened(string what, bool open) => opens.Add($"{(open ? "+" : "-")}{what}");
 }
