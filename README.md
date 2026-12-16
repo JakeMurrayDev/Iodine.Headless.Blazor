@@ -90,7 +90,7 @@ All 38 component families from Base UI v1.9.0 are implemented:
 - **Disclosure, layout, and feedback:** Accordion, Avatar, Collapsible, Meter, Progress, Scroll Area, Separator
 - **Providers and primitives:** `DirectionProvider`, `CspProvider`, `RenderElement<TState>` (`Iodine.Headless.Blazor.Rendering`, Base UI's `useRender`), and `ToastManager`
 
-Each family's contract lives in `docs/components/<family>.md`. `useMediaQuery` is deferred from v1; `filter-dropdown` and `internals/temporal*` are not exported by Base UI v1.9.0.
+Each family's contract lives in `docs/components/<family>.md`. `useMediaQuery` is deferred from v1; `filter-dropdown` is not exported by Base UI v1.9.0, and `internals/temporal*` is internal and used by no public component.
 
 ## Sample application
 

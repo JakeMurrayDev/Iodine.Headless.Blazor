@@ -8,6 +8,15 @@ The version, for every command below:
 export VERSION=1.0.0
 ```
 
+## 0. Once, before the first stable release
+
+Settings of the repository, which no file holds ([ADR 20](../docs/decisions/20-stable-release-compatibility-and-verification.md), "Open for the owner"):
+
+- Protect `main`: require a pull request and the check `gate`.
+- Add a ruleset for tags `v*` that only the owner may create, move or delete.
+- Turn on private vulnerability reporting (Settings, Advanced Security). `SECURITY.md` sends reporters there.
+- Accept ADR 20 or change it, set its status, and correct the count of accepted decision records in `README.md` (after `.github/stable-wording.patch` is applied, which has that line as context).
+
 ## 1. Before the tag
 
 ### 1.1 The last changes
@@ -27,6 +36,8 @@ grep -n TODO "RELEASE_NOTES/$VERSION.md"
 ```bash
 grep -rniE "release candidate|--prerelease" README.md src/Iodine.Headless.Blazor/README.md site/content/overview/quick-start.md
 ```
+
+Merge all of this some days before the tag, and let two scheduled nights of `nightly.yml` and `cross-browser.yml` run on `main`. GitHub starts a workflow only once its file is on `main`, so `cross-browser.yml` has its first run ever after that merge, and a failure found on the release's own commit starts section 1.2 over.
 
 ### 1.2 The commit
 
@@ -50,7 +61,7 @@ export SHA=$(git fetch -q origin main && git rev-parse origin/main)
 |---|---|---|
 | 8 | Tag the commit and push the tag. | `git ls-remote --tags origin v$VERSION` |
 | 9 | Re-run the `pack` job of `$SHA`'s `ci` run. It ran before the tag existed, so MinVer versioned its package from the previous tag. GitHub allows a re-run for 30 days after the run. | The job's log lists `Iodine.Headless.Blazor.<version>.nupkg` and its `.snupkg`; the jobs that depend on it are green again |
-| 10 | Start the release workflow with the tag. Its `verify` job finds that run, checks the version, the commit and the content, and runs the consumer applications against the artifact, without any credential. | `verify` is green; its summary shows the two SHA-256 sums |
+| 10 | Start the release workflow with the tag, not before step 9's log names the new version (`gh run watch` can still see the first attempt and return at once). Its `verify` job finds that run, checks the version, the commit and the content, and runs the consumer applications against the artifact, without any credential. | `verify` is green; its summary shows the two SHA-256 sums |
 | 11 | Read `verify`, then approve the `nuget` environment. `publish` requires the recorded sums, logs in to nuget.org for one hour and pushes the package, then its symbols. | The log shows `Your package was pushed` twice; `confirm` then goes green: nuget.org's package holds the verified files, and the consumer applications work with it |
 | 12 | Create the GitHub Release from the notes. | The link on the site's Releases page opens it |
 

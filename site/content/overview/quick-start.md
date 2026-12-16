@@ -178,12 +178,13 @@ The library's JavaScript loads as files from your own origin, so `script-src 'se
 
 ### Portals
 
-Components that render popups, such as Dialog and Popover, move them to the end of the `<body>` with a portal. To make portaled popups always appear above the page, give your application's root element its own stacking context:
+Components that render popups, such as Dialog and Popover, move them to the end of the `<body>` with a portal. To make portaled popups always appear above the page, give your application's root element its own stacking context. Put the wrapper around what your layout already has:
 
 ```razor title="MainLayout.razor"
 @inherits LayoutComponentBase
 
 <div class="root">
+    @* What your layout already has, with its @Body *@
     @Body
 </div>
 ```
@@ -222,4 +223,4 @@ Two files describe this documentation for AI assistants: [llms.txt](/llms.txt) l
 
 ## Next steps
 
-If you know Base UI, read [Coming from Base UI](/overview/coming-from-base-ui). Then continue with the [Styling](/handbook/styling) handbook, or explore the components, starting with [Popover](/components/popover).
+If you know Base UI, read [Coming from Base UI](/overview/coming-from-base-ui). Then continue with the [Styling](/handbook/styling) handbook, the [Forms](/handbook/forms) handbook if your page has a form, or explore the components, starting with [Popover](/components/popover).

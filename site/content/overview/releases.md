@@ -22,7 +22,7 @@ Each release ports one Base UI release, currently **Base UI v1.9.0**. The versio
 - the assembly carries it as metadata, `[assembly: AssemblyMetadata("BaseUIVersion", "v1.9.0")]`;
 - the package README states it.
 
-The Base UI version stays at v1.9.0 until the port's `1.0.0`. Each new Base UI release is triaged against the port in the meantime, and a severe fix to a component the port already has may be applied without moving to the new Base UI release. Moving to a newer Base UI release later bumps the port's minor version.
+`1.0.0` and its release candidates port v1.9.0. Each new Base UI release is compared with the port, and a severe fix to a component the port already has may be applied without moving to the new Base UI release. Moving to a newer Base UI release bumps the port's minor version.
 
 ## Prerelease labels
 

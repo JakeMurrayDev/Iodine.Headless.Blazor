@@ -63,7 +63,7 @@ Start with [conventions.md](conventions.md) (scope, ID scheme, writing rules). C
 | components/toolbar.md | TLB | implemented | 94 reqs; revised 2026-10-29, M4 tracks 5, 8 and 9 (the Dialog, Popover and AlertDialog clauses run); revised 2026-11-10, M5 track 6 (the Menu clauses run); revised 2026-11-11, M5 track 9 (TLB-KEY-15, TLB-FOC-06 and the Select clauses run); the non-native Switch shape open to issue 115; 2026-11-30 (M6 lane A, [issue 115](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues/115), [PR 445](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/pull/445)): a non-native Switch or Checkbox substituted into a toolbar button is the toolbar's item (TLB-STR-05's note of that date), so nothing on this row is open | |
 | components/tooltip.md | TIP | implemented | 169 reqs; `implemented` 2026-10-29 (chosen by the user); TIP-POS-08's `none` clause, TIP-PTR-20 (skipped, noted) and the hand-off payload (issue 142) with dated notes; revised 2026-11-19, M6 track 2 (issue 176): the Viewport morph holds under circuit latency on Server; a trigger change before the Viewport handle attaches is an ADR 01 relaxation row (TIP-ANI-09) |
 
-Out of scope for v1.9.0: `filter-dropdown`, `internals/temporal*` (not exported).
+Out of scope for v1.9.0: `filter-dropdown` (not exported), `internals/temporal*` (internal, used by no public component).
 
 ## Phases
 

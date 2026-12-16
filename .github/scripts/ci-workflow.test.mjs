@@ -113,6 +113,29 @@ describe('the jobs of ci.yml', () => {
   });
 });
 
+// ADR 11 Amendments 2026-12-16: a matrix with fewer shards than its jobs divide the suite by leaves titles unrun, in silence.
+describe('the sharded browser jobs', () => {
+  it.each([
+    ['ci.yml', 'browser-server', 8],
+    ['ci.yml', 'browser-wasm', 6],
+    ['nightly.yml', 'browser-server', 8],
+    ['nightly.yml', 'browser-wasm', 12],
+    ['nightly.yml', 'browser-release', 4],
+  ])('%s %s runs every shard it divides the suite into', (file, job, count) => {
+    const workflow = readFileSync(`.github/workflows/${file}`, 'utf8');
+    const start = workflow.indexOf(`\n  ${job}:\n`);
+    const body = workflow.slice(start + 1, start + 1 + workflow.slice(start + 1).search(/\n {2}(?:# .*\n {2})*[a-z-]+:\n(?<!^)/));
+    const matrix = /^ {8}shard: (\[[\d, ]+\])$/m.exec(body);
+    expect(JSON.parse(matrix?.[1] ?? '[]')).toEqual(Array.from({ length: count }, (_, index) => index + 1));
+    expect([...jobSteps(workflow, job).join('\n').matchAll(/^ {10}shards: (.+)$/gm)].map((match) => match[1])).toEqual([String(count)]);
+  });
+});
+
+// The analyzer is referenced only when its baseline exists, because the red check builds older sources that have none.
+it('records the public API, so a change of it fails the build', () => {
+  expect(readFileSync('src/Iodine.Headless.Blazor/PublicAPI.Shipped.txt', 'utf8').split('\n').length).toBeGreaterThan(1000);
+});
+
 describe('the other workflows', () => {
   it('run every browser test three times a night and summarize the run', () => {
     const nightly = readFileSync('.github/workflows/nightly.yml', 'utf8');
