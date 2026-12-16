@@ -622,19 +622,26 @@ internal sealed class MenuFilterRootContext
     /// <returns>A task that completes when the request ran.</returns>
     public async Task RequestQueryAsync(string value, EventReason reason, EventSnapshot? snapshot)
     {
-        if (reason is EventReason.InputChange or EventReason.InputClear)
+        bool isEdit = reason is EventReason.InputChange or EventReason.InputClear;
+        if (isEdit)
         {
             inputText = value;
         }
 
-        pendingRequests++;
-        try
+        // MNU-STA-21's note of 2026-12-17 (FilterDropdownInput.tsx:45-53): on Server an edit typed before the close reached
+        // the browser arrives after the close has reset the query; it is dropped, and the revision below writes the closing
+        // query back over it.
+        if (!isEdit || open.Value)
         {
-            await provider.RequestValueAsync(value, reason, snapshot);
-        }
-        finally
-        {
-            pendingRequests--;
+            pendingRequests++;
+            try
+            {
+                await provider.RequestValueAsync(value, reason, snapshot);
+            }
+            finally
+            {
+                pendingRequests--;
+            }
         }
 
         // A canceled or rewritten request moves the revision only now, after the parts heard the provider: they hear it again.

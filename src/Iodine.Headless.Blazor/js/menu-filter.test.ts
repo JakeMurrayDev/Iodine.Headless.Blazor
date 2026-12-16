@@ -416,6 +416,55 @@ describe('the key router', () => {
     expect(fake.reported('OnFocusOut')).toHaveLength(1);
   });
 
+  // MNU-ANI-09, its note of 2026-12-17: the popup's session learns of a close with the batch that draws it; on Server the
+  // Input's own `open` follows a round trip later. The Input reads the session, so nothing pressed in between reaches the
+  // list, whose closed reference opens the menu on a vertical arrow.
+  async function closeBeforeTheInputHears(): Promise<{ harness: ListHarness; input: HTMLInputElement; fake: FakeTwin }> {
+    const harness = createListHarness({ reference: 'input', list: { virtual: true } });
+    harnesses.push(harness);
+    const input = harness.reference as HTMLInputElement;
+    const fake = createFakeTwin();
+    handles.push(attach(input, JSON.stringify({ part: 'input', menuKey: harness.popup.token, open: true, orientation: 'vertical' }), fake.twin));
+    input.focus();
+    harness.setOpen(true);
+    harness.setOpen(false);
+    return { harness, input, fake };
+  }
+
+  it.each(['ArrowDown', 'ArrowUp'])('port: ignores %s once the menu has closed, before the Input\'s own update says so', async (key) => {
+    const { harness, input } = await closeBeforeTheInputHears();
+    const before = harness.openRequests.length;
+
+    keyDown(input, key);
+
+    expect(harness.openRequests.slice(before)).toEqual([]);
+    expect(harness.popup.open).toBe(false);
+  });
+
+  // The Trigger relays its arrows to the Input only while the menu is open, so one pressed there in the same gap is the
+  // trigger's own and opens the menu, where the Input would ignore it.
+  it('port: keeps ArrowDown on the trigger once the menu has closed, before the Trigger\'s own update says so', async () => {
+    const { harness, input } = await closeBeforeTheInputHears();
+    const trigger = document.createElement('button');
+    document.body.append(trigger);
+    handles.push(attach(trigger, JSON.stringify({ part: 'trigger', menuKey: harness.popup.token, open: true }), createFakeTwin().twin));
+    trigger.focus();
+
+    expect(keyDown(trigger, 'ArrowDown').defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+    expect(input.value).toBe('');
+  });
+
+  it('port: drops an edit made once the menu has closed, before the Input\'s own update says so', async () => {
+    const { input, fake } = await closeBeforeTheInputHears();
+
+    input.value = 'n';
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+
+    expect(fake.reported('OnValueChange')).toEqual([]);
+    expect(input.value).toBe('');
+  });
+
   // MNU-STA-18 (FilterDropdownRoot.tsx:98-184): Base UI filters in the input's change event, so a navigation key moves
   // through the items of the query typed before it. On Server the query's items render a round trip later (menu.filter.spec.ts
   // :1837 on CI, 2026-12-01): the key acts at once on the items shown (issue 271), and once C# echoes the edit's number

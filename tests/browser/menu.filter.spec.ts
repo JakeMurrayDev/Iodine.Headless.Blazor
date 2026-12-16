@@ -1815,6 +1815,58 @@ test.describe('keys and presses while the popup animates out', () => {
     });
   }
 
+  // MNU-ANI-09's note of 2026-12-17: on Server the input's own handle learns of the close a round trip after the closing
+  // popup is drawn, and a vertical arrow pressed in that gap opened the menu again. On WebAssembly there is no gap.
+  for (const key of ['ArrowDown', 'ArrowUp']) {
+    test(`port: ignores ${key} in the input as soon as the popup animates out, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      await delayCircuit(page, 50);
+      const fixture = await open(page, mode);
+      await trigger(page).focus();
+      await page.keyboard.press('ArrowDown');
+      await expect(input(page)).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toHaveAttribute('data-ending-style', '');
+
+      await page.keyboard.press(key);
+      // Longer than a request's way to C# and its render's way back.
+      await page.waitForTimeout(300);
+
+      await expect(fixture).toHaveAttribute('data-open-changes', 'true false');
+      await expect(page.getByRole('dialog')).toHaveAttribute('data-ending-style', '');
+      await expect(trigger(page)).toHaveAttribute('aria-expanded', 'false');
+    });
+  }
+
+  // MNU-STA-21's note of 2026-12-17: the letter leaves before the browser knows of the close, or in the same gap as the
+  // arrows above; C# kept it as the query, so the menu opened again already filtered.
+  for (const { when, waits } of [
+    { when: 'right after the Escape', waits: false },
+    { when: 'as soon as the popup animates out', waits: true },
+  ]) {
+    test(`port: drops a letter typed ${when}, 50 ms each way, and the menu opens again unfiltered`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      await delayCircuit(page, 50);
+      const fixture = await open(page, mode);
+      await trigger(page).focus();
+      await page.keyboard.press('ArrowDown');
+      await expect(input(page)).toBeFocused();
+      await page.keyboard.press('Escape');
+      if (waits) {
+        await expect(page.getByRole('dialog')).toHaveAttribute('data-ending-style', '');
+      }
+      await page.keyboard.press('n');
+      await expect(page.getByRole('dialog')).toHaveAttribute('data-ending-style', '');
+      await page.waitForTimeout(300);
+
+      await expect(fixture).toHaveAttribute('data-value-changes', '');
+      await expect(input(page)).toHaveValue('');
+
+      await trigger(page).click();
+      await expect(fixture).toHaveAttribute('data-open-changes', 'true false true');
+      await expect(input(page)).toHaveValue('');
+      await expect(page.getByRole('menuitem')).toHaveCount(2);
+    });
+  }
+
   test('does not highlight the first item while closing from the trigger with a pointer', async ({ page, mode }) => {
     await open(page, mode);
     await trigger(page).click();

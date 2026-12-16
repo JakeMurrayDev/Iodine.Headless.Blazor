@@ -108,6 +108,48 @@ public sealed class MenuFilterCloseTests : BunitContext
         });
     }
 
+    // MNU-STA-21, its note of 2026-12-17: on Server an edit typed before the close reached the browser arrives after the close.
+    [Theory(DisplayName = "port: drops an edit that arrives after the menu closed, and the input shows the closing query again")]
+    [Trait("Requirement", "MNU-STA-21")]
+    [Trait("Requirement", "MNU-ANI-09")]
+    [InlineData("", "n", "input-change")]
+    [InlineData("ren", "rena", "input-change")]
+    [InlineData("ren", "", "input-clear")]
+    public async Task Drops_an_edit_that_arrives_after_the_close(string query, string edit, string reason)
+    {
+        List<(string Value, EventReason Reason)> requests = [];
+        IRenderedComponent<MenuFilterInputHost> cut = Render<MenuFilterInputHost>(p => p
+            .Add(x => x.DefaultQuery, query)
+            .Add(x => x.KeepMounted, true)
+            .Add(x => x.OnValueChange, (ValueChangeEventArgs<string> args) => requests.Add((args.Value, args.Details.Reason))));
+        MenuFilterTwin twin = ((DotNetObjectReference<MenuFilterTwin>)module.Invocations["attach"].Last(i => ((string)i.Arguments[1]!).Contains("\"part\":\"input\"", StringComparison.Ordinal)).Arguments[2]!).Value;
+        (string, EventReason)[] reset = query.Length == 0 ? [] : [("", EventReason.PopupClose)];
+        cut.Render(p => p.Add(x => x.Open, false));
+        cut.WaitForAssertion(() => Assert.Equal(reset, requests));
+
+        await cut.InvokeAsync(() => twin.OnValueChange($$"""{"value":"{{edit}}","reason":"{{reason}}","event":null,"seq":1}"""));
+
+        Assert.Equal(reset, requests);
+
+        // The kept input shows the edit, so the closing query is written back.
+        cut.WaitForAssertion(() =>
+        {
+            string update = LastUpdate();
+            Assert.Contains($"\"value\":\"{query}\"", update, StringComparison.Ordinal);
+            Assert.Contains("\"valueRevision\":1", update, StringComparison.Ordinal);
+            Assert.Contains("\"inputAck\":1", update, StringComparison.Ordinal);
+        });
+
+        cut.Render(p => p.Add(x => x.Open, true));
+        cut.WaitForAssertion(() =>
+        {
+            string update = LastUpdate();
+            Assert.Contains("\"open\":true", update, StringComparison.Ordinal);
+            Assert.Contains("\"value\":\"\"", update, StringComparison.Ordinal);
+        });
+        Assert.Equal(reset, requests);
+    }
+
     private string LastUpdate() =>
         (string)handle.Invocations["update"].Last(i => ((string)i.Arguments[0]!).Contains("\"part\":\"input\"", StringComparison.Ordinal)).Arguments[0]!;
 }

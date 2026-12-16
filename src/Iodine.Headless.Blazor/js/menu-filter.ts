@@ -23,7 +23,7 @@ import {
   skipListNavigation,
 } from './composite';
 import { eventInfo } from './event-info';
-import { isVirtualPointerEvent } from './interactions';
+import { getSession, isVirtualPointerEvent } from './interactions';
 import { platform } from './platform';
 import {
   createTwinChannel,
@@ -335,6 +335,13 @@ const HIGHLIGHTED = 'data-highlighted';
 // The keys the list navigation moves the highlight with.
 const NAVIGATION_KEYS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown']);
 
+// MNU-ANI-09's note of 2026-12-17: the menu's session learns of a close with the batch that draws it, and a handle's own
+// `open` a round trip later on Server, so for the keys and the text of the Input and the Trigger the menu is closed as soon
+// as either says so.
+function isMenuOpen(options: MenuFilterOptions): boolean {
+  return options.open === true && (!options.menuKey || getSession(options.menuKey)?.open !== false);
+}
+
 // The Input (filter-dropdown/input/FilterDropdownInput.tsx; menu/input/MenuInput.tsx).
 function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channel: TwinChannel): TwinHandle {
   let options = initial;
@@ -365,7 +372,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   // FilterDropdownInput.tsx:45-53: an edit made while the popup animates out would land after the close reset the query,
   // so it is dropped; React's controlled input then shows the query again, which the port restores itself (MNU-STA-21).
   const commit = (event: Event): void => {
-    if (options.open !== true) {
+    if (!isMenuOpen(options)) {
       if (input.value !== shownValue) {
         input.value = shownValue;
       }
@@ -475,7 +482,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   const onKeyDownCapture = (event: KeyboardEvent): void => {
     // MNU-ANI-09 (useMenuFilterKeyDown.ts:124-127): like a plain menu, keys are ignored while the popup animates out with
     // the input still focused; composite's reference handle would otherwise reopen the menu on a vertical arrow.
-    if (options.open !== true) {
+    if (!isMenuOpen(options)) {
       skipListNavigation(event);
       return;
     }
@@ -878,7 +885,7 @@ function attachTrigger(trigger: HTMLElement, initial: MenuFilterOptions, channel
 
   const onKeyDown = (event: KeyboardEvent): void => {
     const owner = options.menuKey ? owners.get(options.menuKey) : undefined;
-    if (options.open !== true || options.inBar === true || owner === undefined) {
+    if (!isMenuOpen(options) || options.inBar === true || owner === undefined) {
       return;
     }
     // Design point 6 (a): the consumer's onKeyDown may keep the key on the trigger (MenuFilterDropdown.tsx:131-150 runs
