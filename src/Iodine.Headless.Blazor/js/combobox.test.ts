@@ -1327,7 +1327,7 @@ describe('an Enter before the popup list attaches (port)', () => {
 
   // The second review of the fixes, 2026-12-16: an application hides a list without items, as Base UI's form handbook does with
   // `data-empty:hidden`. No batch shows that one, so its keys were held for the whole bound, on WebAssembly too.
-  it('port: an Enter on an open input whose list the application hides closes at once', () => {
+  it('port: an Enter on an open input whose list the application hides closes at once', { tags: ['coverage'] }, () => {
     const { harness, fake } = setupList();
     harness.reference.focus();
     harness.setOpen(true);
@@ -2205,10 +2205,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         expect(clicks).toEqual(['apple', 'lemon']);
       });
 
-      it.each([
-        ['an Autocomplete keeps the letter typed after an Enter', 'none', 'px'],
-        ['a Combobox, which resets its text as it closes, drops the letter typed after an Enter', null, 'p'],
-      ])('port: left before C# has answered, %s', (__, selection, text) => {
+      function leftEarly(selection: string | null): { input: HTMLInputElement; clicks: string[]; activeIndex: number | null } {
         const list = typed({ selection });
         const { input } = list;
         input.focus();
@@ -2218,10 +2215,20 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         keyDown(input, 'Enter');
         input.blur();
         arrive(list);
-        expect([input.value, list.clicks, list.harness.activeIndex]).toEqual([text, [], null]);
+        return { input, clicks: list.clicks, activeIndex: list.harness.activeIndex };
+      }
+
+      it('port: left before C# has answered, an Autocomplete keeps the letter typed after an Enter', () => {
+        const { input, clicks, activeIndex } = leftEarly('none');
+        expect([input.value, clicks, activeIndex]).toEqual(['px', [], null]);
       });
 
-      it('port: a pasted text, or leaving the input, drops the arrow after an Enter', () => {
+      it('port: left before C# has answered, a Combobox, which resets its text as it closes, drops the letter typed after an Enter', { tags: ['coverage'] }, () => {
+        const { input, clicks, activeIndex } = leftEarly(null);
+        expect([input.value, clicks, activeIndex]).toEqual(['p', [], null]);
+      });
+
+      it('port: a pasted text, or leaving the input, drops the arrow after an Enter', { tags: ['coverage'] }, () => {
         for (const ends of [(input: HTMLInputElement) => typeInto(input, 'pi'), (input: HTMLInputElement) => input.blur()]) {
           const list = typed();
           typeInto(list.input, 'p');
@@ -2295,20 +2302,26 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
   });
 
   // The same order on a list that shows: the arrow moved over the list the Enter closes, and the next Enter chose its item.
-  it.each([
-    ['waits on Server until C# answers it', false],
-    ['runs at once on WebAssembly', true],
-  ])('port: an arrow after an Enter on the open list %s', (_, synchronous) => {
+  function arrowBehindEnter(synchronous: boolean): [string[], boolean, number | null] {
     const { harness, handle, listId, clicks } = setupList(['apple', 'banana'], {}, synchronous);
     const input = harness.reference;
     keyDown(input, 'ArrowDown');
     keyDown(input, 'Enter');
     const arrow = keyDown(input, 'ArrowDown');
-    expect([clicks, arrow.defaultPrevented, harness.activeIndex]).toEqual([['apple'], true, synchronous ? 1 : 0]);
+    const atOnce: [string[], boolean, number | null] = [[...clicks], arrow.defaultPrevented, harness.activeIndex];
 
     // A root of several values keeps its popup open.
     handle.update(options({ open: true, mounted: true, multiple: true, listId, keyAck: 1 }));
     expect([harness.activeIndex, clicks]).toEqual([1, ['apple']]);
+    return atOnce;
+  }
+
+  it('port: an arrow after an Enter on the open list waits on Server until C# answers it', () => {
+    expect(arrowBehindEnter(false)).toEqual([['apple'], true, 0]);
+  });
+
+  it('port: an arrow after an Enter on the open list runs at once on WebAssembly', { tags: ['coverage'] }, () => {
+    expect(arrowBehindEnter(true)).toEqual([['apple'], true, 1]);
   });
 
   it('port: an Enter C# never answers holds the keys after it five seconds at most, and no typed letter is lost', () => {
