@@ -118,6 +118,10 @@ These are limits of how Blazor listens for events, not of the components:
 - In Safari, an accessibility checker such as axe-core reports unnamed buttons inside an open popup. They are Base UI's focus guards, which VoiceOver needs as buttons there.
 - In iOS 26 and later, Safari needs [a global style](/overview/quick-start#ios-26-safari) for backdrops to cover the page.
 - Dragging a `NumberFieldScrubArea` doesn't lock the pointer in Safari or on touch screens, so a long drag can reach the edge of the screen.
+- In Safari, a text field inside a closing popup loses focus as soon as the close starts, so keys typed during the closing animation are lost.
+- In Safari, on a page zoomed by pinching, a `Select` opens beside its trigger instead of over it.
+- In Firefox and Safari, a `Checkbox` or `Switch` that gets its name from a label keeps the old name when the `id` of its input changes while it is on the page. Keep the `id` stable, or set `aria-labelledby`.
+- In every browser, the CSS `zoom` property on an element around a popup puts the popup in the wrong place. Use `transform: scale()` instead. The browser's own zoom works.
 - The system back gesture closes a drawer only in Chromium on Android.
 - The browser's find-in-page opens a closed panel (`HiddenUntilFound`) only in browsers that support `hidden="until-found"`.
 

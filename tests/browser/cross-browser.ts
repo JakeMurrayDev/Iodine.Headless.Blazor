@@ -197,7 +197,7 @@ export const OMITTED: readonly { reason: string; files: readonly string[] }[] = 
   {
     reason:
       'Whole pages of the families above. scenarios.data.spec.ts is the one of them that types, filters and moves the focus between popups; the others read the DevTools protocol or Chromium\'s console.',
-    files: ['scenarios.lifecycle.spec.ts', 'scenarios.overlays.spec.ts', 'scenarios.settings.spec.ts'],
+    files: ['scenarios.keys.spec.ts', 'scenarios.lifecycle.spec.ts', 'scenarios.overlays.spec.ts', 'scenarios.pace.spec.ts', 'scenarios.settings.spec.ts'],
   },
 ];
 
