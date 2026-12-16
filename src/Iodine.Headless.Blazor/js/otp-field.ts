@@ -9,7 +9,7 @@ import { contains, ownerWindow, platform as runtimePlatform, selectAll, trackCom
 import type { CompositionTracker, Platform } from './dom';
 import { eventInfo } from './event-info';
 import type { EventInfo } from './event-info';
-import { holdSubmits } from './held-submit';
+import { holdSubmits, openReports } from './held-submit';
 import { createTwinChannel, disposeOnLost, parseOptions, resolveElement } from './twin';
 import type { DotNetTwin, TwinCaptures, TwinHandle, TwinOptions, TwinReferences } from './twin';
 
@@ -284,27 +284,38 @@ function attachWith(
     return form;
   };
 
-  // Base UI submits inside the last digit's event, with the code in the hidden input. C#'s word comes later, when a key or the
-  // app can have changed the value: the hidden input holds the code while the form builds what it posts, inside
-  // `requestSubmit`, then its value again, unless that submit wrote another.
+  // Base UI submits inside the last digit's event, with the code in the hidden input and the slots, which the browser checks
+  // when they are required. C#'s word comes later, when a key or the app can have changed the value: they hold the code while
+  // the form is checked and builds what it posts, inside `requestSubmit`, then their text again, unless that submit wrote
+  // another.
   const withCode = (code: string | null, submit: () => void) => {
     const hidden = hiddenInput();
-    const kept = hidden?.value;
-    if (hidden === null || code === null || kept === undefined || kept === code) {
-      submit();
-      return;
+    const put: [HTMLInputElement, string, string, number | null, number | null][] = [];
+    if (code !== null && hidden !== null) {
+      [hidden, ...slots()].forEach((input, index) => {
+        const text = index === 0 ? code : (code[index - 1] ?? '');
+        if (input.value !== text) {
+          put.push([input, input.value, text, input.selectionStart, input.selectionEnd]);
+          input.value = text;
+        }
+      });
     }
-    hidden.value = code;
     try {
       submit();
     } finally {
-      if (hidden.value === code) {
-        hidden.value = kept;
+      for (const [input, kept, text, start, end] of put) {
+        if (input.value === text) {
+          input.value = kept;
+          if (input === listenRoot.activeElement) {
+            input.setSelectionRange(start, end);
+          }
+        }
       }
     }
   };
   // C# writes the hidden input before it answers the edit, so a submit goes ahead with the answer.
-  const submits = holdSubmits(root, { form: owningForm, behind: () => answered < lastEdit });
+  const reports = openReports();
+  const submits = holdSubmits(root, { form: owningForm, behind: () => answered < lastEdit, resend: reports.resend });
 
   const apply = (next: OtpFieldOptions, initial: boolean) => {
     options = next;
@@ -320,6 +331,13 @@ function attachWith(
     // The answer to an edit moves focus only from where the edit left it; any other request (an autofill) always does.
     const placed = lastEdit <= answered || focusHeld();
     answered = Math.max(answered, next.revision);
+    if (reports.answer(next.revision)) {
+      // The `form` module's write of the hidden input went with the connection.
+      const hidden = hiddenInput();
+      if (hidden !== null) {
+        hidden.value = next.value;
+      }
+    }
     const closes = openEdit !== 0 && next.revision >= openEdit;
     const moves = closes && placed ? openMoves : [];
     if (closes) {
@@ -402,7 +420,7 @@ function attachWith(
     if (event) {
       decide(twin, EDIT_POINT, event, 'run');
     }
-    twin.report('OnEdit', report);
+    reports.send(revision, () => twin.report('OnEdit', report));
     selectOpenSlot();
     return true;
   };

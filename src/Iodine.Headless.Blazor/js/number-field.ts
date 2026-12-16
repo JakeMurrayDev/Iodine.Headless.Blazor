@@ -23,7 +23,7 @@
 import { decide } from './decide';
 import { activeElement, claimKey, ownerDocument, ownerWindow, setCaret, styleWriter, writeTextValue } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
-import { holdSubmits } from './held-submit';
+import { holdSubmits, openReports } from './held-submit';
 import { platform } from './platform';
 import {
   createTwinChannel,
@@ -353,9 +353,9 @@ function warnOnce(message: string): void {
  */
 export const HELD_SUBMIT_BOUND_MS = 2000;
 
-// The input handle's revision counter, on the input element, so a scrub step takes the next revision of the same line.
-const inputRevision = Symbol('iodine.numberField.inputRevision');
-type RevisionedInput = HTMLInputElement & { [inputRevision]?: () => number };
+// The input handle's line of reports, on the input element, so a scrub step takes the next revision of it.
+const inputReports = Symbol('iodine.numberField.inputReports');
+type RevisionedInput = HTMLInputElement & { [inputReports]?: (deliver: (revision: number) => void) => void };
 
 /**
  * Attaches the input role to the visible input of a number field, or the scrub role to a ScrubArea or ScrubAreaCursor
@@ -422,6 +422,10 @@ export function attach(
     return ++revision;
   };
   const onStepperPress = (event: Event) => {
+    if (event.target === input && event.type === 'pointerdown' && stale() && input.value !== '') {
+      // A click where the caret already is names that place too.
+      moved = 'pointer';
+    }
     const controls = event.target instanceof Element ? event.target.closest('[aria-controls]')?.getAttribute('aria-controls') : null;
     if (input.id !== '' && controls?.split(/\s+/).includes(input.id)) {
       expectText(revision + 1);
@@ -440,7 +444,12 @@ export function attach(
     }
     return { start: start === 0 ? null : length - start, end: end === 0 ? null : length - end };
   };
-  input[inputRevision] = nextRevision;
+  const reports = openReports();
+  const reportStep = (deliver: (revision: number) => void) => {
+    const step = nextRevision();
+    reports.send(step, () => deliver(step));
+  };
+  input[inputReports] = reportStep;
   const releaseMirror = hidden !== null ? mirrorValueAttribute(hidden) : null;
   // Audit finding F7: the latest revision C# answered, and the hidden input's value C# holds. A submit of the form waits until
   // C# has answered every report and the `form` module has written that value. The `form` module reports the hidden input's
@@ -460,6 +469,7 @@ export function attach(
   const submits = holdSubmits(input, {
     form: () => hidden?.form ?? input.form,
     behind: () => answered < revision || (unwritten !== undefined && hidden!.value !== expectedHidden),
+    resend: reports.resend,
   });
   const onHiddenWritten = () => {
     if (unwritten !== undefined && hidden!.value === expectedHidden) {
@@ -480,7 +490,7 @@ export function attach(
     const step = deferredStep;
     deferredStep = null;
     if (step !== null && !disposed) {
-      twin.report('OnKeyStep', step);
+      reports.send(step.revision, () => twin.report('OnKeyStep', step));
     }
   };
   const stepChannel = typeof MessageChannel === 'function' ? new MessageChannel() : null;
@@ -497,9 +507,14 @@ export function attach(
       setTimeout(flushStep, 0);
     }
   };
-  const send = (method: string, payload: object) => {
+  const send = <T extends object>(method: string, payload: T & { revision?: number }) => {
     flushStep();
-    twin.report(method, payload);
+    const deliver = () => twin.report(method, payload);
+    if (payload.revision === undefined) {
+      deliver();
+    } else {
+      reports.send(payload.revision, deliver);
+    }
   };
   // The `form` module writes the hidden input's value through the mirror below, which keeps the attribute equal to it.
   const hiddenWrites = hidden !== null && typeof MutationObserver === 'function' ? new MutationObserver(onHiddenWritten) : null;
@@ -508,8 +523,13 @@ export function attach(
   // The handover at attach (ADR 04 Amendments 2026-10-18): C# rendered the first text; from now on the module writes it.
   // An answer older than the module's last report is not applied (design point 7 (a)).
   const write = (next: NumberFieldOptions) => {
+    const lost = reports.answer(next.revision);
     if (typeof next.hidden === 'string') {
       expectedHidden = next.hidden;
+      if (lost && hidden !== null) {
+        // The `form` module's write went with the connection.
+        hidden.value = expectedHidden;
+      }
       stopAwaiting();
       if (hidden !== null && hidden.value !== expectedHidden) {
         unwritten = setTimeout(() => {
@@ -675,7 +695,7 @@ export function attach(
       };
       flushStep();
       if (twin.synchronous) {
-        twin.report('OnKeyStep', step);
+        send('OnKeyStep', step);
       } else {
         deferStep(step);
       }
@@ -733,7 +753,7 @@ export function attach(
       reportEdit(edit, event);
     } else {
       revision += 1;
-      send('OnInputChange', { text, revision, event: eventInfo(event) } satisfies NumberFieldChangeReport);
+      send('OnInputChange', { text, seen, revision, event: eventInfo(event) } satisfies NumberFieldChangeReport);
     }
   };
 
@@ -861,8 +881,8 @@ export function attach(
         return;
       }
       disposed = true;
-      if (input[inputRevision] === nextRevision) {
-        delete input[inputRevision];
+      if (input[inputReports] === reportStep) {
+        delete input[inputReports];
       }
       releaseMirror?.();
       input.removeEventListener('focus', onFocus);
@@ -1111,8 +1131,10 @@ function attachScrubArea(area: ScrubElement, initial: NumberFieldScrubOptions, t
       didMove = true;
       const delta = vertical ? -event.movementY : event.movementX;
       if (delta !== 0) {
-        const revision = input?.[inputRevision]?.() ?? 0;
-        twin.report('OnScrubStep', { delta, revision, event: eventInfo(event) } satisfies NumberFieldScrubStepReport);
+        const info = eventInfo(event);
+        const deliver = (revision: number) => twin.report('OnScrubStep', { delta, revision, event: info } satisfies NumberFieldScrubStepReport);
+        const line = input?.[inputReports] ?? ((step: typeof deliver) => step(0));
+        line(deliver);
       }
     }
   };

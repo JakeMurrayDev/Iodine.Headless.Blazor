@@ -706,7 +706,7 @@ describe('otp-field: paste and composition (OTP-KEY-18..23, OTP-EDGE-05)', () =>
     expect(edits(fake).map((e) => [e.kind, e.raw])).toEqual([['input', ''], ['input', '9']]);
   });
 
-  it('port: a text committed in one step, with no input during the composition, is committed once', { tags: ['coverage'] }, () => {
+  it('port: a text committed in one step, with no input during the composition, is committed once', () => {
     const { slots, fake } = mount({ value: '', optimistic: false });
     slots[0].focus();
     slots[0].dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
@@ -851,8 +851,11 @@ describe('otp-field: form (OTP-FRM-14, OTP-EVT-13)', () => {
       button.type = 'submit';
       button.id = 'go';
       attached.form.append(button);
+      // A required field's slots are checked too, each for its own character (OTPFieldRoot.tsx:342-345).
       attached.hidden.pattern = '\\d{6}';
-      attached.hidden.required = true;
+      for (const input of [attached.hidden, ...attached.slots]) {
+        input.required = true;
+      }
       const submits: (string | undefined)[] = [];
       attached.form.addEventListener('submit', (event) => {
         event.preventDefault();
@@ -895,13 +898,16 @@ describe('otp-field: form (OTP-FRM-14, OTP-EVT-13)', () => {
       expect(submits).toEqual([]);
     });
 
-    it('port: AutoSubmit submits the code it was asked for, whatever was typed since', { tags: ['coverage'] }, () => {
-      const { slots, submits, answer } = submittable({ value: '12345' });
+    it('port: AutoSubmit submits the code it was asked for, whatever was typed since', () => {
+      const { slots, hidden, submits, update } = submittable({ value: '12345' });
       slots[5].focus();
       type(slots[5], '6');
       type(slots[5], '7');
-      answer('123456', 1, { submitRevision: 1 });
+      // The `form` module's write of the value the later digit made.
+      hidden.value = '123457';
+      update({ value: '123456', revision: 1, submitRevision: 1, submitValue: '123456' });
       expect(submits).toEqual(['123456 alone']);
+      expect(hidden.value).toBe('123457');
     });
 
     // The second round of the review (R2-2): by then the hidden input can hold what a later key, or the app at the completion,
@@ -919,6 +925,47 @@ describe('otp-field: form (OTP-FRM-14, OTP-EVT-13)', () => {
 
       expect(submits).toEqual(['123456 alone']);
       expect(hidden.value).toBe(value);
+      expect(slots.map((slot) => slot.value).join('')).toBe(value);
+    });
+
+    it('port: AutoSubmit leaves the selection of the slot the person is in', () => {
+      const { slots, submits, answer } = submittable({ value: '12345' });
+      slots[5].focus();
+      type(slots[5], '6');
+      answer('12345', 2);
+      slots[4].focus();
+      slots[4].setSelectionRange(1, 1);
+
+      answer('1234', 2, { submitRevision: 1, submitValue: '123456' });
+
+      expect(submits).toEqual(['123456 alone']);
+      expect([document.activeElement, slots[4].value]).toEqual([slots[4], '']);
+    });
+
+    // A connection that drops takes the report, or its answer, with it (the second round, R2-3).
+    it('port: an edit behind one the connection lost goes after it, in the order they were made', () => {
+      vi.useFakeTimers();
+      const { slots, fake } = submittable({ value: '1234' });
+      slots[4].focus();
+      type(slots[4], '5');
+      vi.advanceTimersByTime(9000);
+      type(slots[5], '6');
+
+      expect(fake.reported<OtpFieldEditReport>('OnEdit').map(({ revision, raw }) => [revision, raw])).toEqual([[1, '5'], [1, '5'], [2, '6']]);
+    });
+
+    it('port: the answer to an edit sent again brings the hidden input its value', () => {
+      vi.useFakeTimers();
+      const { slots, hidden, button, submits, update } = submittable({ value: '12345' });
+      hidden.value = '12345';
+      slots[5].focus();
+      type(slots[5], '6');
+      button.click();
+      vi.advanceTimersByTime(2000);
+
+      update({ value: '123456', revision: 1 });
+
+      expect(submits).toEqual(['123456 go']);
     });
 
     it('port: a value written while AutoSubmit submits stays', () => {

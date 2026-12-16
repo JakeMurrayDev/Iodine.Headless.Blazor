@@ -270,3 +270,16 @@ for (const [delay, pace] of [[0, 30], [0, 120], [100, 30], [100, 120], [400, 120
     });
   }
 }
+
+// R2-4 of that round: the browser focuses the slot it misses a digit in, a round trip after the Enter that asked for the
+// submit, and took the digits typed meanwhile to the wrong slot.
+for (const delay of [0, 100, 400]) {
+  test(`port: digits typed on after an Enter in a required code go on where they were, ${delay} ms each way`, { tag: delay === 0 ? ['@coverage'] : [] }, async ({ page, mode }) => {
+    const { field, expectSubmits } = await openForm(page, mode, delay, '?case=plain');
+
+    await act(page, field, ['=1234', 'Enter', '=56', 'Enter']);
+
+    await expectSubmits(['123456']);
+    await expectOutcome(page, field, delay, { slots: '123456', hidden: '123456' });
+  });
+}

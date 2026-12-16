@@ -114,12 +114,150 @@ public sealed class NumberFieldLateAnswerTests : IDisposable
     {
         IRenderedComponent<NumberFieldRoot> cut = RenderControlled(5);
 
-        await cut.InvokeAsync(() => cut.Instance.SetParametersAsync(ParameterView.FromDictionary(new Dictionary<string, object?> { ["Value"] = 10.0 })));
+        await SetAsync(cut, 10);
         Assert.Equal("10", test.Text);
         await test.EditAsync(cut, new { insert = typed, start = 0, end = 1 }, text: typed);
 
         Assert.Equal(typed, test.Text);
         Assert.Equal(expected, Assert.Single(changes).Value);
+    }
+
+    // The second round of the review (2026-12-16): the edit that replaces the whole text is the one that left nothing of the
+    // text the page showed, and only while no step came between.
+    [Fact(DisplayName = "port: an edit of a part of the text is made in the one the app changed it to, and the next one follows it")]
+    [Trait("Requirement", "NUM-EVT-15")]
+    public async Task An_edit_of_a_part_of_the_text_is_made_in_the_one_the_app_changed_it_to()
+    {
+        IRenderedComponent<NumberFieldRoot> cut = RenderControlled(15);
+
+        await SetAsync(cut, 20);
+        await test.EditAsync(cut, new { insert = "7", start = 1, end = 1 }, text: "175");
+        Assert.Equal(("207", (3, 3)), (test.Text, test.Caret));
+        await test.EditAsync(cut, new { insert = "8", start = 2, end = 2 }, text: "1785");
+
+        Assert.Equal("2078", test.Text);
+        Assert.Equal([207, 2078], changes.Select(change => change.Value));
+    }
+
+    [Theory(DisplayName = "port: a digit behind one that replaced the whole text follows it")]
+    [InlineData(10.0)]
+    [InlineData(null)]
+    [Trait("Requirement", "NUM-EVT-15")]
+    public async Task A_digit_behind_one_that_replaced_the_whole_text_follows_it(double? set)
+    {
+        IRenderedComponent<NumberFieldRoot> cut = RenderControlled(5);
+
+        await SetAsync(cut, set);
+        await test.EditAsync(cut, new { insert = "7", start = 0, end = 1 }, text: "7");
+        await test.EditAsync(cut, new { insert = "8", start = 1, end = 1 }, text: "78");
+
+        Assert.Equal(("78", (2, 2)), (test.Text, test.Caret));
+        Assert.Equal(78, changes[^1].Value);
+    }
+
+    [Fact(DisplayName = "port: a move of the caret in an empty field keeps the text the app gave it since")]
+    [Trait("Coverage", "release-1.0.0")]
+    [Trait("Requirement", "NUM-EVT-15")]
+    public async Task A_move_of_the_caret_in_an_empty_field_keeps_the_text_the_app_gave_it_since()
+    {
+        IRenderedComponent<NumberFieldRoot> cut = RenderControlled(null);
+
+        await SetAsync(cut, 10);
+        await test.EditAsync(cut, new { move = new { step = -1 } }, text: string.Empty);
+
+        Assert.Equal(("10", (1, 1)), (test.Text, test.Caret));
+        Assert.Empty(changes);
+    }
+
+    [Theory(DisplayName = "port: a number typed over the whole text stands after a step the app refused, and after typing the app answered with another value")]
+    [InlineData(true, "7", 7.0)]
+    [InlineData(false, "8", 8.0)]
+    [Trait("Requirement", "NUM-EVT-15")]
+    public async Task A_number_typed_over_the_whole_text_stands_when_only_the_app_changed_the_text(bool step, string typed, double expected)
+    {
+        IRenderedComponent<NumberFieldRoot> cut = RenderControlled(5, next => next == 57 ? 100 : next, refusesSteps: step);
+
+        if (step)
+        {
+            await test.KeyAsync(cut, "ArrowUp");
+            await SetAsync(cut, 100);
+        }
+        else
+        {
+            await test.EditAsync(cut, new { insert = "7", start = 1, end = 1 }, text: "57");
+            await test.BlurAsync(cut, "57");
+        }
+
+        Assert.Equal("100", test.Text);
+        await test.EditAsync(cut, new { insert = typed, start = 0, end = step ? 1 : 2 }, text: typed);
+
+        Assert.Equal(typed, test.Text);
+        Assert.Equal(expected, changes[^1].Value);
+    }
+
+    [Fact(DisplayName = "port: a digit behind a paste over the whole text follows it")]
+    [Trait("Requirement", "NUM-EVT-16")]
+    public async Task A_digit_behind_a_paste_over_the_whole_text_follows_it()
+    {
+        IRenderedComponent<NumberFieldRoot> cut = Render(25);
+
+        await test.EditAsync(cut, new { insert = "8", start = 0, end = 2 }, text: "8", paste: true);
+        await test.EditAsync(cut, new { insert = "3", start = 0, end = 2 }, text: "3");
+
+        Assert.Equal("83", test.Text);
+    }
+
+    [Fact(DisplayName = "port: a text a script wrote before a step's answer is the one the next digit follows")]
+    [Trait("Requirement", "NUM-EVT-15")]
+    public async Task A_text_a_script_wrote_before_a_steps_answer_is_the_one_the_next_digit_follows()
+    {
+        IRenderedComponent<NumberFieldRoot> cut = Render(5);
+
+        await test.KeyAsync(cut, "ArrowUp");
+        await test.EditAsync(cut, null, text: "77");
+        await test.EditAsync(cut, new { insert = "1", start = 2, end = 2 }, text: "771");
+
+        Assert.Equal("771", test.Text);
+    }
+
+    // A connection that drops takes the report, or its answer, with it, and the module sends the report again (R2-3).
+    [Theory(DisplayName = "port: a report sent again is made once, and answered again with all the page can have lost")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "NUM-FRM-01")]
+    public async Task A_report_sent_again_is_made_once_and_answered_again(bool step)
+    {
+        IRenderedComponent<NumberFieldRoot> cut = Render(5);
+        await (step ? test.KeyAsync(cut, "ArrowUp") : test.EditAsync(cut, new { insert = "7", start = 1, end = 1 }, text: "57"));
+        int answers = test.NumberFieldOptions.Count;
+
+        await test.ReportAgainAsync();
+
+        string expected = step ? "6" : "57";
+        Assert.Single(changes);
+        Assert.Equal(answers + 1, test.NumberFieldOptions.Count);
+        JsonElement answer = JsonDocument.Parse(test.NumberFieldOptions[^1]).RootElement;
+        Assert.Equal((expected, 1, expected), (answer.GetProperty("value").GetString(), answer.GetProperty("revision").GetInt32(), answer.GetProperty("hidden").GetString()));
+        Assert.Equal(step ? 1 : 0, answer.GetProperty("version").GetInt32());
+        Assert.True(answer.TryGetProperty("input", out _));
+    }
+
+    [Fact(DisplayName = "port: the reports of an input rendered anew start again")]
+    [Trait("Requirement", "NUM-EVT-15")]
+    public async Task The_reports_of_an_input_rendered_anew_start_again()
+    {
+        IRenderedComponent<NumberFieldRoot> cut = Render(5);
+        await test.EditAsync(cut, new { insert = "7", start = 1, end = 1 }, text: "57");
+
+        cut.Render(p => p.Add(x => x.ChildContent, (RenderFragment)(_ => { })));
+        cut.Render(p => p.AddChildContent<NumberFieldInput>());
+        // The attaches come before the updates in the list.
+        Assert.Equal(0, JsonDocument.Parse(test.NumberFieldOptions[1]).RootElement.GetProperty("revision").GetInt32());
+        test.RestartRevisions();
+        await test.EditAsync(cut, new { insert = "8", start = 2, end = 2 }, text: "578");
+
+        Assert.Equal([57, 578], changes.Select(change => change.Value));
+        Assert.Equal(1, test.SentRevision);
     }
 
     [Theory(DisplayName = "port: a digit typed over the whole text before a step's answer is behind the number the step leaves, also when the app sets it")]
@@ -272,7 +410,9 @@ public sealed class NumberFieldLateAnswerTests : IDisposable
             })));
         await cut.InvokeAsync(() => { });
 
-        Assert.Equal("5", JsonDocument.Parse(test.NumberFieldOptions[0]).RootElement.GetProperty("value").GetString());
+        JsonElement attach = JsonDocument.Parse(test.NumberFieldOptions[0]).RootElement;
+        Assert.Equal("5", attach.GetProperty("value").GetString());
+        Assert.False(attach.TryGetProperty("version", out _));
         Assert.Equal("6", test.Text);
     }
 
@@ -291,15 +431,27 @@ public sealed class NumberFieldLateAnswerTests : IDisposable
         await test.ScrubStepAsync(cut, 1);
     }
 
-    // The app stores each value it is told of, and can set one of its own.
-    private IRenderedComponent<NumberFieldRoot> RenderControlled(double value)
+    private static Task SetAsync(IRenderedComponent<NumberFieldRoot> cut, double? value) =>
+        cut.InvokeAsync(() => cut.Instance.SetParametersAsync(ParameterView.FromDictionary(new Dictionary<string, object?> { ["Value"] = value })));
+
+    // The app stores each value it is told of, or the one it makes of it, and can set one of its own.
+    private IRenderedComponent<NumberFieldRoot> RenderControlled(double? value, Func<double?, double?>? stores = null, bool refusesSteps = false)
     {
         IRenderedComponent<NumberFieldRoot>? cut = null;
         cut = test.Context.Render<NumberFieldRoot>(p => p
             .Add(x => x.Value, value)
-            .Add(x => x.ValueChanged, (double? next) => cut!.Instance.SetParametersAsync(ParameterView.FromDictionary(new Dictionary<string, object?> { ["Value"] = next })))
+            .Add(x => x.ValueChanged, (double? next) => SetAsync(cut!, stores is null ? next : stores(next)))
             .Add(x => x.Culture, CultureInfo.GetCultureInfo("en-US"))
-            .Add(x => x.OnValueChange, (ValueChangeEventArgs<double?> e) => changes.Add((e.Value, e.Details.Reason)))
+            .Add(x => x.OnValueChange, (ValueChangeEventArgs<double?> e) =>
+            {
+                if (refusesSteps && e.Details.Reason == EventReason.Keyboard)
+                {
+                    e.Details.Cancel();
+                    return;
+                }
+
+                changes.Add((e.Value, e.Details.Reason));
+            })
             .AddChildContent<NumberFieldInput>());
         return cut;
     }

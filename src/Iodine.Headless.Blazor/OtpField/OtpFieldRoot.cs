@@ -90,6 +90,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
     private TwinHandle<OtpFieldOptions>? handle;
     private OtpFieldOptions? sentOptions;
     private int editRevision;
+    private bool answersAgain;
     private bool rollback;
     private int pendingFocusIndex = -1;
     private string? pendingFocusValue;
@@ -710,6 +711,15 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
     /// <returns>A task that completes when the request and its callbacks have run.</returns>
     internal async Task HandleEditAsync(OtpFieldEditReport edit)
     {
+        // A connection that dropped can have taken an edit or its answer, so the module sends the edit again: it is made once
+        // and answered every time. The edits run one at a time, so this one's own run has ended.
+        if (edit.Revision <= editRevision)
+        {
+            answersAgain = true;
+            StateHasChanged();
+            return;
+        }
+
         await SettleAsync().ConfigureAwait(true);
         if (IsDisposed)
         {
@@ -1258,8 +1268,9 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
             // A circuit runs the after-render of a batch once the page acknowledges it, which can be after a later edit was handled,
             // while the render that brings that edit's value is still held back (RenderTurn). An answer now would carry the value
             // from before the edit, and the module would put the next digit in the same slot. The held render answers.
-            if (heldValue is null && OptionsChanged(mask))
+            if (heldValue is null && (answersAgain || OptionsChanged(mask)))
             {
+                answersAgain = false;
                 OtpFieldOptions next = BuildOptions(mask);
                 sentOptions = next;
                 rollback = false;

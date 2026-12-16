@@ -18,6 +18,7 @@ public sealed class NumberFieldEditTests
     [InlineData("", null, 0, 2, 2, "5", 0)]
     [InlineData("", 0, null, 1, 1, "1", 1)]
     [InlineData("3", 0, 0, 5, 7, "1253", 4)]
+    [InlineData("3", 5, 5, 1, 1, "3", 1)]
     [Trait("Requirement", "NUM-EVT-15")]
     public void An_edit_at_the_caret_or_over_the_selection(string insert, int? erase, int? delete, int anchor, int focus, string text, int caret)
     {

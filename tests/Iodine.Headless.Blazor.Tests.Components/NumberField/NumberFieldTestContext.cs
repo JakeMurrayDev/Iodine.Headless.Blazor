@@ -236,6 +236,9 @@ public sealed class NumberFieldTestContext : IDisposable
 
     private int inputRevision;
 
+    /// <summary>Starts the revisions anew, as the module attached to a new input does.</summary>
+    internal void RestartRevisions() => inputRevision = 0;
+
     /// <summary>Reports an allowed edit of the visible input, as the module does, with the next revision.</summary>
     internal Task ChangeAsync<TComponent>(IRenderedComponent<TComponent> cut, string text)
         where TComponent : IComponent
@@ -251,7 +254,7 @@ public sealed class NumberFieldTestContext : IDisposable
     /// <param name="text">The text the input shows after it, which only an edit of the field's own text uses.</param>
     /// <param name="seen">The version of the text the input showed, or <see langword="null"/> for the one sent last.</param>
     /// <param name="paste">Whether the edit is a paste.</param>
-    internal Task EditAsync<TComponent>(IRenderedComponent<TComponent> cut, object edit, string text = "unused", int? seen = 0, bool paste = false)
+    internal Task EditAsync<TComponent>(IRenderedComponent<TComponent> cut, object? edit, string text = "unused", int? seen = 0, bool paste = false)
         where TComponent : IComponent
     {
         NumberFieldTwin twin = NumberFieldTwin();
@@ -263,7 +266,7 @@ public sealed class NumberFieldTestContext : IDisposable
             revision = ++inputRevision,
             @event = new { kind = paste ? "ClipboardEvent" : "InputEvent", type = paste ? "paste" : "input" },
         });
-        return cut.InvokeAsync(() =>
+        return ReportAsync(() => cut.InvokeAsync(() =>
         {
             if (paste)
             {
@@ -273,8 +276,15 @@ public sealed class NumberFieldTestContext : IDisposable
             {
                 twin.OnInputChange(json);
             }
-        });
+        }));
     }
+
+    private Func<Task> lastReport = static () => Task.CompletedTask;
+
+    private Task ReportAsync(Func<Task> report) => (lastReport = report)();
+
+    /// <summary>Reports the last edit or step key once more, as the module does when the connection lost it or its answer.</summary>
+    internal Task ReportAgainAsync() => lastReport();
 
     /// <summary>Reports a step key the module prevented, with the text the input showed and the next revision.</summary>
     internal Task KeyAsync<TComponent>(IRenderedComponent<TComponent> cut, string key, bool altKey = false, bool shiftKey = false, string? text = null)
@@ -282,7 +292,7 @@ public sealed class NumberFieldTestContext : IDisposable
     {
         NumberFieldTwin twin = NumberFieldTwin();
         string json = JsonSerializer.Serialize(new { key, text = text ?? Text, revision = ++inputRevision, @event = new { kind = "KeyboardEvent", type = "keydown", key, altKey, shiftKey } });
-        return cut.InvokeAsync(() => twin.OnKeyStep(json));
+        return ReportAsync(() => cut.InvokeAsync(() => twin.OnKeyStep(json)));
     }
 
     /// <summary>Reports a paste the module prevented, with the spliced text and the next revision.</summary>

@@ -91,6 +91,7 @@ public sealed class NumberInputCharactersTests
     [InlineData(",", "1,234", "1,2,34", false)]
     [InlineData("1", "11", "111", false)]
     [InlineData("%", "5%", "5%%", true)]
+    [InlineData("%", "5%%", "5%%", false)]
     [Trait("Requirement", "NUM-KEY-08")]
     [Trait("Requirement", "NUM-KEY-09")]
     public void A_typed_symbol_repeats_the_one_the_text_has_unless_it_replaces_it(string typed, string before, string after, bool repeats)

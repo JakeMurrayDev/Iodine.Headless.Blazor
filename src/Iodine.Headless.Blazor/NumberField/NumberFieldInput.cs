@@ -52,6 +52,7 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
     private string? renderedValue;
     private int renderedVersion;
     private int sentVersion;
+    private int sentRepeats;
     private AttributeValue consumerFocus;
     private AttributeValue consumerBlur;
     private AttributeValue consumerKeyDown;
@@ -237,6 +238,16 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         bool hasMin = root.Min.HasValue;
         bool hasMax = root.Max.HasValue;
         string hidden = root.SerializedValue;
+        bool again = sentRepeats != root.RepeatedReports;
+        if (again)
+        {
+            // Any update since the page was last heard can be lost.
+            sentRepeats = root.RepeatedReports;
+            sentInput = null;
+            sentHidden = null;
+            sentVersion = -1;
+        }
+
         bool gateChanged = sentInput is not { } gate
             || !ReferenceEquals(gate.Allowed, allowed)
             || gate.Min != hasMin
@@ -251,7 +262,14 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
             bool first = twin is null && renderedValue is not null;
             string shown = first ? renderedValue! : text;
             sentVersion = first ? renderedVersion : version;
-            twin ??= CreateTwin();
+            if (twin is null)
+            {
+                root.RestartReports();
+                revision = 0;
+                sentRepeats = root.RepeatedReports;
+                twin = CreateTwin();
+            }
+
             sentInput = InputOptions(root, allowed, hasMin, hasMax, wheel, disabled, readOnly);
             sentHidden = hidden;
             sentOptions = new NumberFieldOptions { Value = shown, Revision = revision, Version = sentVersion == 0 ? null : sentVersion, Input = sentInput, Hidden = hidden };
@@ -286,7 +304,7 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         }
 
         string? hiddenUpdate = null;
-        if (echoes && !string.Equals(sentHidden, hidden, StringComparison.Ordinal))
+        if ((echoes || again) && !string.Equals(sentHidden, hidden, StringComparison.Ordinal))
         {
             sentHidden = hidden;
             hiddenUpdate = hidden;

@@ -175,7 +175,7 @@ describe('number-field module: the caret under an unanswered step (NUM-KEY-01)',
     expect(changes(fake)[2]).toMatchObject({ revision: 4, seen: 3 });
   });
 
-  it('port: stays where it is when the answer changed nothing (a step at a bound)', () => {
+  it('port: stays where it is when the answer changed nothing (a step at a bound)', { tags: ['coverage'] }, () => {
     const { input, fake, update } = mount('15');
     input.setSelectionRange(1, 1);
     key(input, 'ArrowUp');
@@ -198,7 +198,7 @@ describe('number-field module: the caret under an unanswered step (NUM-KEY-01)',
     expect(caret(input)).toEqual([1, 1]);
   });
 
-  it('port: goes behind a pasted text, also when that is the text it replaced', () => {
+  it('port: goes behind a pasted text, also when that is the text it replaced', { tags: ['coverage'] }, () => {
     const { input, update } = mount('5');
     input.setSelectionRange(0, 1);
     const event = new Event('paste', { bubbles: true, cancelable: true });
@@ -247,6 +247,57 @@ describe('number-field module: the caret under an unanswered step (NUM-KEY-01)',
     input.setSelectionRange(0, 0);
     update('8', 5, 5);
     expect(caret(input)).toEqual([0, 0]);
+  });
+
+  // The second round of the review of the typing fixes (2026-12-16), its third P3 group.
+  it('port: a click where the caret already is names that place', () => {
+    const { input, fake } = mount('15');
+    input.setSelectionRange(0, 0);
+    key(input, 'ArrowUp');
+    input.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    edit(input, '7');
+    expect(edits(fake)).toMatchObject([{ move: { start: null, end: null } }, { insert: '7' }]);
+  });
+
+  it('port: a text a script writes before the answer names the text the input showed', () => {
+    const { input, fake } = mount('5');
+    key(input, 'ArrowUp');
+    input.value = '77';
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    expect(changes(fake)).toMatchObject([{ text: '77', seen: 0 }]);
+  });
+
+  it.each([
+    ['Home', { start: null, end: null }],
+    ['End', { start: 0, end: 0 }],
+  ])('port: %s in a text the page shows empty names the start or the end of the one C# has', (name, move) => {
+    const { input, fake } = mount('');
+    key(input, 'ArrowUp');
+    key(input, name);
+    edit(input, '7');
+    expect(edits(fake)).toMatchObject([{ move }, { insert: '7' }]);
+  });
+
+  it('port: a paste before the answer goes where the person put the caret', () => {
+    const { input, fake } = mount('15');
+    key(input, 'ArrowUp');
+    input.setSelectionRange(0, 0);
+    const event = new Event('paste', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', { value: { getData: () => '8' } });
+    input.dispatchEvent(event);
+    expect(fake.reports.slice(-2)).toMatchObject([
+      { method: 'OnInputChange', payload: { edit: { move: { start: null, end: null } } } },
+      { method: 'OnInputPaste', payload: { edit: { insert: '8' } } },
+    ]);
+  });
+
+  it('port: the answer gives a selection the side its next Shift key moves', () => {
+    const { input, update } = mount('15');
+    key(input, 'ArrowUp');
+    key(input, 'ArrowLeft', { shiftKey: true });
+    input.setSelectionRange(1, 2, 'backward');
+    update('16', 2, 1, [2, 1]);
+    expect([...caret(input), input.selectionDirection]).toEqual([1, 2, 'backward']);
   });
 
   it('port: a key that finds nothing to remove in the old text is reported', () => {
@@ -330,7 +381,7 @@ describe('number-field module: a symbol typed under an unanswered step (NUM-KEY-
     expect(type(input, '.')).toBe(false);
   });
 
-  it('port: typed text alone leaves the module to judge, answered or not', { tags: ['coverage'] }, () => {
+  it('port: typed text alone leaves the module to judge, answered or not', () => {
     const { input, fake } = mount('2');
     expect(type(input, '.')).toBe(true);
     expect(type(input, '5')).toBe(true);

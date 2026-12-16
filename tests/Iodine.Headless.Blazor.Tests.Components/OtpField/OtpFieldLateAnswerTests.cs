@@ -68,6 +68,83 @@ public sealed class OtpFieldLateAnswerTests : IDisposable
         Assert.Equal(("12", 2, 1), (options.Value, options.Revision, options.Focus!.Index));
     }
 
+    // A press can come from a slot past the value, which is shorter than the one the page shows (OTP-STA-12).
+    [Fact(DisplayName = "port: a digit typed in a slot past the value goes behind it, and focus after it")]
+    [Trait("Requirement", "OTP-STA-12")]
+    public async Task A_digit_typed_in_a_slot_past_the_value_goes_behind_it_and_focus_after_it()
+    {
+        IRenderedComponent<BusyScreen<string>> cut = Render();
+        await TypeAsync(cut, "12");
+
+        await test.EditAsync(cut.FindComponent<OtpFieldRoot>(), 4, "input", "3", 3);
+
+        OtpFieldOptions options = test.OtpOptions[^1];
+        Assert.Equal(("123", 3), (options.Value, options.Focus!.Index));
+    }
+
+    [Fact(DisplayName = "port: Backspace takes back a digit whose render is held back")]
+    [Trait("Requirement", "OTP-STA-01")]
+    public async Task Backspace_takes_back_a_digit_whose_render_is_held_back()
+    {
+        IRenderedComponent<BusyScreen<string>> cut = Render();
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() => _ = TypeAsync(cut, "1<"));
+
+        Assert.Equal((string.Empty, string.Empty), (cut.Instance.Value, test.OtpOptions[^1].Value));
+    }
+
+    // An edit that waits for a held back render has nothing to wait for once its field is gone.
+    [Fact(DisplayName = "port: an edit that waits for a held back render ends when the field is removed")]
+    [Trait("Requirement", "OTP-STA-01")]
+    public async Task An_edit_that_waits_for_a_held_back_render_ends_when_the_field_is_removed()
+    {
+        bool shown = true;
+        IRenderedComponent<BusyScreen<string>> cut = Render();
+        RenderFragment<BusyScreen<string>> field = cut.Instance.ChildContent!;
+        cut.Render(p => p.Add(x => x.ChildContent, screen => shown ? field(screen) : _ => { }));
+        await TypeAsync(cut, "12345");
+        OtpFieldRoot root = cut.FindComponent<OtpFieldRoot>().Instance;
+        Task waiting = Task.CompletedTask;
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            // The app's render, which takes the field off the screen, comes before the field's own.
+            shown = false;
+            _ = cut.Instance.ValueChanged.InvokeAsync("12345");
+            _ = root.HandleEditAsync(Edit(5, "6", 6));
+            waiting = root.HandleEditAsync(Edit(5, "7", 7));
+            Assert.False(waiting.IsCompleted);
+        });
+
+        await waiting.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+
+        static OtpFieldEditReport Edit(int index, string digit, int revision) =>
+            JsonSerializer.Deserialize(OtpFieldTestContext.EditJson(index, "input", digit, revision), IodineJsonContext.Default.OtpFieldEditReport)!;
+    }
+
+    // A connection that drops takes the report, or its answer, with it, and the module sends the report again (the second round
+    // of the review, R2-3).
+    [Fact(DisplayName = "port: an edit sent again is made once, and answered again")]
+    [Trait("Requirement", "OTP-FRM-01")]
+    public async Task An_edit_sent_again_is_made_once_and_answered_again()
+    {
+        List<string> requests = [];
+        IRenderedComponent<OtpFieldRoot> cut = test.RenderSix(p => p
+            .Add(x => x.DefaultValue, "12")
+            .Add(x => x.ValueChanged, (string value) => requests.Add(value)));
+        await test.EditAsync(cut, 1, "backspace", string.Empty, 1);
+        int answers = test.OtpOptions.Count;
+
+        await test.EditAsync(cut, 1, "backspace", string.Empty, 1);
+
+        Assert.Equal(["1"], requests);
+        Assert.Equal(answers + 1, test.OtpOptions.Count);
+        Assert.Equal(("1", 1), (test.OtpOptions[^1].Value, test.OtpOptions[^1].Revision));
+
+        await test.EditAsync(cut, 1, "input", "3", 2);
+        Assert.Equal(["1", "13"], requests);
+    }
+
     [Fact(DisplayName = "port: keeps the digits when the consumer's renders are held back")]
     [Trait("Requirement", "OTP-STA-01")]
     public async Task Keeps_the_digits_when_the_consumers_renders_are_held_back()

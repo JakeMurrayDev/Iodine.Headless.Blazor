@@ -66,6 +66,7 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     private object? boxedValue;
     private int mountedInputs;
     private int echoedRevision;
+    private int receivedRevision;
     private string? inputId;
     private string inputValue = string.Empty;
     private string? shownText;
@@ -382,6 +383,9 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     // Design point 7 (a): the revision of the last input report applied, echoed to the module with the text.
     /// <summary>Gets the revision of the last input report the root applied.</summary>
     internal int EchoedRevision => echoedRevision;
+
+    /// <summary>Gets how many reports the module sent again, each of which the input answers with all it ever sent.</summary>
+    internal int RepeatedReports { get; private set; }
 
     /// <summary>Gets the hidden input, once rendered.</summary>
     internal ElementReference? HiddenInput => hiddenInput;
@@ -1095,9 +1099,28 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     /// <param name="handler">The handler.</param>
     internal void Report(int revision, Func<Task> handler)
     {
+        // A connection that dropped can have taken a report or its answer, so the module sends the report again: what it says
+        // is done once, and the answer comes behind the handler, which can still run.
+        if (revision != 0 && revision <= receivedRevision)
+        {
+            handler = AnswerAgainAsync;
+        }
+        else if (revision != 0)
+        {
+            receivedRevision = revision;
+        }
+
         // A twin's callback runs on the renderer's dispatcher (the circuit's on Server, which invokes .NET from JS through
         // it; the one thread on WebAssembly), so the chain is extended in place, with no lock and no dispatch to allocate.
         reports = RunReportAsync(reports, revision, handler);
+    }
+
+    /// <summary>Starts the line of revisions anew, for the module that attaches to a new input.</summary>
+    internal void RestartReports()
+    {
+        receivedRevision = 0;
+        echoedRevision = 0;
+        refreshedRevision = 0;
     }
 
     /// <summary>Re-renders the root and its parts after a change of the fields a part renders.</summary>
@@ -1205,14 +1228,14 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     /// <returns>Whether the input showed an older text than the field's, the text, and the caret.</returns>
     private (bool Behind, string Text, NumberFieldCaret Caret) Make(NumberFieldEdit? edit, string text, int seen)
     {
+        bool behind = seen != textVersion;
         if (edit is null)
         {
-            return (false, text, NumberFieldCaret.After(text));
+            return (behind, text, NumberFieldCaret.After(text));
         }
 
         // The app or the browser's locale changed the text, and the page showed all the person had done: an edit that left
         // nothing of that text, such as a number typed over the selected one, leaves nothing of this one either.
-        bool behind = seen != textVersion;
         if (behind && seen >= personVersion && edit.Move is null && string.Equals(edit.Insert, text, StringComparison.Ordinal))
         {
             return (true, text, NumberFieldCaret.After(text));
@@ -1281,6 +1304,13 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
 
         formatter = NumberFormatter.Get(culture, Format);
         Refresh();
+    }
+
+    private Task AnswerAgainAsync()
+    {
+        RepeatedReports++;
+        Refresh(syncText: false);
+        return Task.CompletedTask;
     }
 
     // The chain of Report. Each run routes its handler's exception to the renderer, and a fault of the run before (the

@@ -12,12 +12,71 @@ import { ownerWindow } from './dom';
 /** Marks a form while the `form` module issues a submission C# has confirmed, with the values it confirmed. */
 const submitConfirmed = Symbol.for('iodine.form.confirmed');
 
+/** How long a report waits for an answer, to itself or to another, before it counts as lost with the connection. */
+export const RESEND_AFTER_MS = 2000;
+
+/**
+ * The reports of a field that C# has yet to answer. Blazor sends nothing again after a connection that dropped and came back,
+ * and says nothing of it: the report, or the answer, is gone (R2-3 of that review). A report without an answer goes again
+ * before the next one, and while a submit waits; C# takes each revision once and answers it each time.
+ */
+export interface OpenReports {
+  /** Sends a report, behind the ones that were lost. */
+  send(revision: number, deliver: () => void): void;
+  /**
+   * Takes the reports C# answered off the list.
+   * @returns Whether one was sent again, so what C# wrote besides its answer can be lost too.
+   */
+  answer(revision: number): boolean;
+  /** Sends the reports again that got no answer for `RESEND_AFTER_MS`. */
+  resend(): void;
+}
+
+/**
+ * Creates the list of a field's unanswered reports.
+ * @returns The list.
+ */
+export function openReports(): OpenReports {
+  let open: { revision: number; deliver(): void }[] = [];
+  let heardAt = 0;
+  let resent = false;
+  const resend = () => {
+    if (open.length > 0 && Date.now() - heardAt >= RESEND_AFTER_MS) {
+      heardAt = Date.now();
+      resent = true;
+      for (const report of open) {
+        report.deliver();
+      }
+    }
+  };
+  return {
+    send(revision, deliver) {
+      resend();
+      if (open.length === 0) {
+        heardAt = Date.now();
+      }
+      open.push({ revision, deliver });
+      deliver();
+    },
+    answer(revision) {
+      const lost = resent;
+      open = open.filter((report) => report.revision > revision);
+      resent &&= open.length > 0;
+      heardAt = Date.now();
+      return lost;
+    },
+    resend,
+  };
+}
+
 /** A field whose hidden input posts a value C# keeps. */
 export interface PostingField {
   /** Gets the form that posts the field's value. */
   form(): HTMLFormElement | null;
   /** Tells whether C# has yet to answer a report of the field, or the hidden input has yet to take the value it answered. */
   behind(): boolean;
+  /** Sends the field's lost reports again. */
+  resend(): void;
 }
 
 /** A field's part in the hold of submits. */
@@ -40,6 +99,8 @@ interface HeldSubmit {
   by: PostingField | null;
   /** Runs the submit of that field. */
   post?: (submit: () => void) => void;
+  /** Whether the person pressed a key, or pressed elsewhere, since. */
+  left?: boolean;
 }
 
 /** The fields of one document or shadow root. */
@@ -120,26 +181,66 @@ function watch(root: EventTarget): FieldTree {
 
   // The form whose submission is issued here: its `submit` event goes on, and that one alone.
   let issuing: HTMLFormElement | null = null;
-  const request = (form: HTMLFormElement, submitter: HTMLElement | null) => {
+  const request = (form: HTMLFormElement, { submitter, left }: HeldSubmit) => {
     const button = submitter as HTMLButtonElement | null;
-    const own = button?.isConnected === true && button.form === form ? button : undefined;
+    const own = button?.isConnected === true && button.form === form ? button : null;
+    // The browser focuses the control it refuses, which is where the keys go that a person types meanwhile (R2-4).
+    if (left === true && !form.noValidate && own?.formNoValidate !== true && !form.checkValidity()) {
+      return;
+    }
+    // A button posts its name and value unless it is disabled, as one can be by now that disables itself when pressed.
+    const disabled = own?.disabled === true;
     issuing = form;
     try {
+      if (disabled) {
+        own.disabled = false;
+      }
       form.requestSubmit(own);
     } catch {
       // The submitter is no submit button any more.
       form.requestSubmit();
     } finally {
       issuing = null;
+      if (disabled) {
+        own.disabled = true;
+      }
+    }
+  };
+  const issue = (form: HTMLFormElement, submit: HeldSubmit) => {
+    if (submit.post !== undefined) {
+      submit.post(() => request(form, submit));
+    } else {
+      request(form, submit);
     }
   };
 
-  const issue = (form: HTMLFormElement, { submitter, post }: HeldSubmit) => {
-    if (post !== undefined) {
-      post(() => request(form, submitter));
-    } else {
-      request(form, submitter);
+  const onLeave = () => {
+    for (const submit of held.values()) {
+      submit.left = true;
     }
+  };
+  const resend = () => {
+    for (const field of fields) {
+      if (field.behind()) {
+        field.resend();
+      }
+    }
+  };
+  let resending: ReturnType<typeof setInterval> | undefined;
+  const hold = (form: HTMLFormElement, submit: HeldSubmit) => {
+    held.set(form, submit);
+    if (resending === undefined) {
+      resending = setInterval(resend, RESEND_AFTER_MS / 4);
+      root.addEventListener('keydown', onLeave, true);
+      root.addEventListener('pointerdown', onLeave, true);
+    }
+    resend();
+  };
+  const rest = () => {
+    clearInterval(resending);
+    resending = undefined;
+    root.removeEventListener('keydown', onLeave, true);
+    root.removeEventListener('pointerdown', onLeave, true);
   };
 
   const settle = () => {
@@ -151,6 +252,9 @@ function watch(root: EventTarget): FieldTree {
           issue(form, submit);
         }
       }
+    }
+    if (held.size === 0 && resending !== undefined) {
+      rest();
     }
   };
 
@@ -170,7 +274,7 @@ function watch(root: EventTarget): FieldTree {
     }
     event.preventDefault();
     event.stopImmediatePropagation();
-    held.set(form, { submitter: (event as SubmitEvent).submitter ?? null, by: null });
+    hold(form, { submitter: (event as SubmitEvent).submitter ?? null, by: null });
     settle();
   };
 
@@ -188,7 +292,7 @@ function watch(root: EventTarget): FieldTree {
       if (!waits(form, field)) {
         issue(form, submit);
       } else if (!held.has(form)) {
-        held.set(form, submit);
+        hold(form, submit);
       }
     },
     stop() {
