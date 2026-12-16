@@ -1,5 +1,5 @@
 import { expect, test } from './helpers/test';
-import { expectNoProblems, openScenario, sameOnRc2 } from './scenarios.helpers';
+import { expectNoProblems, openScenario, popupScripts, sameOnRc2 } from './scenarios.helpers';
 
 // The first keys a person presses on every list a keyboard opens, at a fixed pace that never waits for the page. In Base UI
 // each key meets the open list of the one before it; on Server the open takes several round trips, and a key that met the
@@ -15,8 +15,11 @@ type Ending = {
   hidden?: true;
   /** What the input shows. */
   text?: string;
-  /** The element with the focus; the list's own trigger when left out. */
-  focus?: string;
+  /**
+   * The element with the focus; the list's own trigger when left out. `null` where two menus of a bar close within a round
+   * trip: each returns the focus, and either can be last.
+   */
+  focus?: string | null;
 };
 
 // `-div` is the same list on a trigger that is no native button, `-auto` the same one with AutoHighlight, and `file` and
@@ -73,7 +76,7 @@ const rows: [List, string, Ending, string[]][] = [
   ['file', 'Enter ArrowDown Enter', { ran: 'open' }, LATE],
   ['file', 'Enter ArrowRight ArrowDown Enter', { ran: 'undo', focus: 'edit' }, LATE],
   ['edit', 'Enter ArrowLeft ArrowDown Enter', { ran: 'new', focus: 'file' }, LATE],
-  ['file', 'Enter Escape ArrowRight Enter Enter', { ran: 'undo', focus: 'edit' }, LATE],
+  ['file', 'Enter Escape ArrowRight Enter Enter', { ran: 'undo', focus: null }, LATE],
   ['select-several', 'Enter p Enter', { ran: 'Bern+Paris', open: 'still' }, LATE],
   // The arrow asks the closed list for an open the application allows.
   ['combobox-refuses', 'b ArrowDown ArrowDown Enter', { ran: 'Berlin', text: 'Berlin' }, LATE],
@@ -94,6 +97,7 @@ for (const { delay, pace } of [
       test(`${list}: ${keys}`, sameOnRc2(!changed.includes(`${pace}/${delay}`)), async ({ page, mode }) => {
         const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay });
         const trigger = page.locator(`#${list}`);
+        await popupScripts(page);
         await trigger.focus();
         for (const key of keys.split(' ')) {
           await page.keyboard.press(key);
@@ -101,10 +105,17 @@ for (const { delay, pace } of [
         }
         // The root's log is written as C# runs the close, so nothing is on its way to open the list afterwards.
         await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS[open ?? 'closed']);
-        await expect(page.getByLabel('Ran', { exact: true })).toHaveText(ran);
+        const log = page.getByLabel('Ran', { exact: true });
+        // Each choice takes round trips of its own.
+        for (const choice of typeof ran === 'string' ? ran.split(' ') : []) {
+          await expect(log).toContainText(choice);
+        }
+        await expect(log).toHaveText(ran);
         await expect(page.locator('.sc-popup:visible')).toHaveCount(open && !hidden ? 1 : 0);
         // The first list still open is one that takes the focus.
-        await expect(page.locator(open === 'still' ? '.sc-popup:visible :focus' : `#${focus}`)).toBeFocused();
+        if (focus !== null) {
+          await expect(page.locator(open === 'still' ? '.sc-popup:visible :focus' : `#${focus}`)).toBeFocused();
+        }
         if (text !== undefined) {
           await expect(trigger).toHaveValue(text);
         }

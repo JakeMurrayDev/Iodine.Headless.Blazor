@@ -146,6 +146,15 @@ export async function partsListen(page: Page, delay: number): Promise<void> {
     .toBe(true);
 }
 
+/**
+ * Loads the scripts the first popup of a page loads as it opens. A title that presses keys at a fixed pace needs them there:
+ * on a slow machine they come after the second key, and what a popup does without them is not what the title is about.
+ */
+export async function popupScripts(page: Page): Promise<void> {
+  await page.evaluate(() =>
+    Promise.all(['popup', 'positioning', 'focus-manager', 'transitions'].map((name) => import(new URL(`_content/Iodine.Headless.Blazor/js/${name}.js`, document.baseURI).href))));
+}
+
 /** Asserts that the page and C# reported nothing: no console error or warning, no exception, no logged warning or error. */
 export async function expectNoProblems(page: Page, scenario: Scenario): Promise<void> {
   const logged = (await readDiagnostics(page, scenario.mode, scenario.container)).filter((entry) => /Warning|Error|Critical/.test(entry.level));
