@@ -3367,6 +3367,42 @@ describe('list navigation rows without a Base UI title (port)', () => {
       expect([heard, harness.activeIndex]).toEqual([['Enter', ' ', 'ArrowUp'], 1]);
     });
 
+    // A held Space can be held again on the submenu's trigger, after its keyup.
+    it('port: a Space held twice leaves the next Space of another button alone', async () => {
+      const outer = app({ items: ['one', 'two', 'more'], list: { focusItemOnOpen: true, loopFocus: true } });
+      outer.reference.focus();
+      outer.popup.setOpen(true, 'none');
+      const trigger = outer.showList().querySelectorAll<HTMLElement>('[data-list-item]')[2]!;
+      const inner = app({
+        items: ['deep', 'deeper'],
+        reference: trigger,
+        list: { focusItemOnOpen: true, nested: true, parentOrientation: 'vertical' },
+        session: { onOpenChange: (opens, details) => (opens ? details.cancel() : undefined) },
+      });
+      inner.popup.answering = false;
+      trigger.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          fireClick(trigger);
+        }
+      });
+      const press = (element: Element, key: string): boolean => {
+        keyDown(element, key);
+        const release = new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true });
+        element.dispatchEvent(release);
+        return release.defaultPrevented;
+      };
+      for (const key of ['ArrowUp', 'Enter', ' ']) {
+        press(outer.reference, key);
+      }
+      outer.setOpen(true);
+      await settle();
+      const other = document.createElement('button');
+      document.body.append(other);
+      const prevented = press(other, ' ');
+      other.remove();
+      expect(prevented).toBe(false);
+    });
+
     // Base UI's focus moves in the frame after the open too, and a key in that frame starts at the top of the list there.
     it.each(['trigger', 'popup'])('port: a key pressed on the %s in the frame before the open list takes the focus goes on from its highlight', async (on) => {
       const runFrames = holdFrames();

@@ -4192,16 +4192,22 @@ function replayOn(target: HTMLElement, state: ListState, event: KeyboardEvent): 
 
 // A trigger's Space click comes with the keyup: a native button's own, which a browser may make although the keydown was
 // prevented (useButton.ts prevents that keyup too), and the one `button.ts` makes on any other element. The keyup goes to
-// the document, as the focus may have moved by then.
+// the document, as the focus may have moved by then. The next press of Space has a keyup of its own: the one of a key held
+// for a second time can have come before.
 function preventSpaceClick(button: Element): void {
   const doc = ownerDocument(button);
-  const onKeyUp = (event: KeyboardEvent): void => {
-    if (event.key === ' ') {
-      doc.removeEventListener('keyup', onKeyUp, true);
+  const onKey = (event: KeyboardEvent): void => {
+    if (event.key !== ' ' || (event.type === 'keydown' && (event.repeat || replayedKeys.has(event)))) {
+      return;
+    }
+    doc.removeEventListener('keyup', onKey, true);
+    doc.removeEventListener('keydown', onKey, true);
+    if (event.type === 'keyup') {
       event.preventDefault();
     }
   };
-  doc.addEventListener('keyup', onKeyUp, true);
+  doc.addEventListener('keyup', onKey, true);
+  doc.addEventListener('keydown', onKey, true);
 }
 
 // Puts the highlight and the focus where the held keys of an open list start, as they are in Base UI's commit: C#'s highlight
