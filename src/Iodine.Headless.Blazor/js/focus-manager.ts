@@ -1261,7 +1261,7 @@ export function attach(
     const release = session === null ? () => {} : claimSessionClose(session);
     if (release === null) {
       // The final review of 2026-12-03: sent once the close in flight settles canceled, as Base UI runs it after that one.
-      noteDroppedClose(session!, () => requestClose(snapshot));
+      noteDroppedClose(session!, () => requestClose(snapshot), true);
       return;
     }
     releaseSessionClose = release;

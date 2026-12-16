@@ -4,9 +4,11 @@
 // `role="option"`, the arrows), with the geometry stubbed as Base UI's test stubs it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { styleWriter } from './dom';
+import { claimSessionClose, getSession, noteDroppedClose } from './interactions';
 import { attach, FIRST_PLACEMENT_WAIT_MS, getArrowVisibility, getTargetScrollTop, POSITIONER_PART, SCROLL_ARROW_PART, TRIGGER_PART } from './select';
 import type { TwinHandle } from './twin';
 import { createFakeTwin } from './test-support/fake-twin';
+import { createPopupHarness } from './test-support/interactions-harness';
 
 // The `positioning` handle of the positioner is not attached here: `setAligned` answers as a live handle would, running
 // the aligned pass at once.
@@ -704,6 +706,39 @@ describe('select module: the trigger (port titles)', () => {
     label.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 300, clientY: 300 }));
 
     expect(fake.reports.filter((report) => report.method === 'OnCancelOpen')).toEqual([]);
+  });
+
+  // The review of 0b50aeae, 2026-12-16: on Server a Tab right behind an Escape leaves from the popup while the Escape's close is
+  // in flight. The trigger has no blur, the focus manager's close is dropped, and the field was never touched or validated.
+  it.each([
+    ['an Escape that commits', 'escape-key', 'commits', 'next', 1],
+    ['an Escape that commits, where the focus came back to the trigger since', 'escape-key', 'commits', 'trigger', 0],
+    ['an Escape the application cancels', 'escape-key', 'is canceled', 'next', 0],
+    ['an outside press, which tells the field itself', 'outside-press', 'commits', 'next', 0],
+  ])('port: the field hears of a focus that left the popup behind %s: %s %s, focus on %s, %i blur', (_, reason, outcome, focusOn, blurs) => {
+    const popup = createPopupHarness({ open: true });
+    const trigger = document.createElement('button');
+    const next = document.createElement('button');
+    document.body.append(trigger, next);
+    popup.attachSession();
+    popup.attachTrigger(trigger);
+    popup.setReference(trigger);
+    const fake = createFakeTwin();
+    handles.push(attach(trigger, JSON.stringify({ part: TRIGGER_PART, open: true }), fake.twin, []));
+    const session = getSession(popup.token)!;
+    const release = claimSessionClose(session, reason)!;
+
+    const replayed = vi.fn();
+    noteDroppedClose(session, replayed, true);
+    (focusOn === 'next' ? next : trigger).focus();
+    if (outcome === 'commits') {
+      popup.setOpen(false, reason);
+    } else {
+      release(false);
+    }
+
+    expect(fake.reports.filter((report) => report.method === 'OnTriggerBlur').map((report) => report.payload)).toEqual(Array.from({ length: blurs }, () => ({ intoPopup: false })));
+    expect(replayed).toHaveBeenCalledTimes(outcome === 'commits' ? 0 : 1);
   });
 });
 

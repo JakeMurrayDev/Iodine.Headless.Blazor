@@ -858,9 +858,9 @@ interface SessionRecord extends InteractionSession {
   /**
    * The closes the session dropped while another close was in flight, in order, each with the page's time of its drop
    * (ADR 04 Amendments 2026-12-03, the final review): the first is sent once that close settles canceled; a committed
-   * close, or any committed closed state, discards them.
+   * close, or any committed closed state, discards them (`discardDroppedCloses`).
    */
-  droppedCloses: { readonly at: number; readonly replay: () => void }[];
+  droppedCloses: DroppedClose[];
   /** How many times a claimed close settled: tells a replay that sent nothing from one WebAssembly answered inside it. */
   closeSettles: number;
   treeEvents: SessionEvents;
@@ -1288,7 +1288,7 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   if (!record.open) {
     // A committed closed state ends any close a module dropped meanwhile, as Base UI's later close finds the popup closed.
     if (!closeWasInFlight || record.closeInFlight !== null) {
-      record.droppedCloses.length = 0;
+      discardDroppedCloses(record);
     }
   }
   if (claim !== null && record.closeInFlight === null) {
@@ -1624,7 +1624,7 @@ function requestOpenChange(
   // (`applySessionOptions`) and the request's own invocation, which answers with the store's result (`answerClose`; a
   // trigger's or the floating element's twin routes its request to the store directly, and a canceled one moves neither
   // counter). Marked before the call, which WebAssembly answers inside it.
-  const claim = open ? null : claimClose(record, true);
+  const claim = open ? null : claimClose(record, true, reason);
   if (!open && claim === null) {
     // Dropped: the caller does not disarm for a request it did not send. PR 400's verifier nit: nor is a dropped close a
     // close request of the task, so an open after it is no collapsed reopen. The final review of 2026-12-03: Base UI runs
@@ -1692,15 +1692,17 @@ function requestOpenChange(
 interface CloseClaim {
   /** Whether the claim is this module's own request, whose invocation answers with the store's result. */
   readonly byRequest: boolean;
+  /** The reason the close was asked for. */
+  readonly reason: string;
   /** The store's result once the request's invocation answered: whether it applied the close. */
   applied?: boolean;
 }
 
-function claimClose(record: SessionRecord, byRequest: boolean): CloseClaim | null {
+function claimClose(record: SessionRecord, byRequest: boolean, reason: string): CloseClaim | null {
   if (record.closeInFlight !== null) {
     return null;
   }
-  const claim: CloseClaim = { byRequest };
+  const claim: CloseClaim = { byRequest, reason };
   record.closeInFlight = claim;
   return claim;
 }
@@ -1740,12 +1742,13 @@ function outcomeOf(applied: boolean | undefined): CloseOutcome {
  * it before the report, so the session's handles send no second close while C# has not answered the first. A session
  * update whose relay revision or answered counter moved clears the claim.
  * @param session The session.
+ * @param reason The reason the close is asked for.
  * @returns The release to call once C# answered the request, canceled or not (with `true` when the answer says it closed the
  * popup), or `null` while a close is in flight.
  */
-export function claimSessionClose(session: InteractionSession): ((committed?: boolean) => void) | null {
+export function claimSessionClose(session: InteractionSession, reason = 'focus-out'): ((committed?: boolean) => void) | null {
   const record = session as SessionRecord;
-  const claim = claimClose(record, false);
+  const claim = claimClose(record, false, reason);
   if (claim === null) {
     return null;
   }
@@ -1755,6 +1758,16 @@ export function claimSessionClose(session: InteractionSession): ((committed?: bo
       notifyCloseSettled(record, outcomeOf(committed));
     }
   };
+}
+
+/** A close a module dropped while another close of its session was in flight. */
+interface DroppedClose {
+  /** The page's time of the drop. */
+  readonly at: number;
+  /** Sends the close again. */
+  readonly replay: () => void;
+  /** The popup's anchor, where the focus left the popup for the page and no close tells the anchor's component. */
+  readonly focusLeft?: Element | null;
 }
 
 /**
@@ -1772,7 +1785,7 @@ type CloseOutcome = 'committed' | 'canceled' | 'unknown';
 // tell.
 function notifyCloseSettled(record: SessionRecord, outcome: CloseOutcome): void {
   if (outcome !== 'canceled' || !record.open) {
-    record.droppedCloses.length = 0;
+    discardDroppedCloses(record);
   }
   if (outcome === 'canceled') {
     record.openTakenBack = false;
@@ -1803,9 +1816,43 @@ function notifyCloseSettledListeners(record: SessionRecord): void {
  * sent once that close settles canceled (ADR 04 Amendments 2026-12-03, the final review).
  * @param session The session.
  * @param replay Sends the dropped close again.
+ * @param focusOut Whether the focus left the popup for the page, which the anchor's component hears of when the close in
+ * flight commits (`onFocusLeftBehindClose`).
  */
-export function noteDroppedClose(session: InteractionSession, replay: () => void): void {
-  (session as SessionRecord).droppedCloses.push({ at: performance.now(), replay });
+export function noteDroppedClose(session: InteractionSession, replay: () => void, focusOut = false): void {
+  const record = session as SessionRecord;
+  const reason = record.closeInFlight?.reason;
+  const anchor = focusOut && reason !== 'focus-out' && reason !== 'outside-press' ? record.domReferenceElement : null;
+  record.droppedCloses.push({ at: performance.now(), replay, focusLeft: anchor });
+}
+
+// Base UI's close moves the focus back to the trigger before the next key, so a Tab behind an Escape leaves from the trigger,
+// and a field hears its blur. On Server the Tab can leave from the popup while the Escape's close is in flight: the trigger has
+// no blur, and the focus-out's close is dropped (ADR 04 Amendments 2026-12-16). A focus-out or outside-press close tells the
+// field by itself (SEL-FOC-10).
+const focusLeftListeners = new WeakMap<Element, () => void>();
+
+/**
+ * Listens for a focus that left an anchor's popup for the page behind another close, once that close commits.
+ * @param anchor The popup's anchor.
+ * @param listener Called after the commit.
+ * @returns Stops listening.
+ */
+export function onFocusLeftBehindClose(anchor: Element, listener: () => void): () => void {
+  focusLeftListeners.set(anchor, listener);
+  return () => {
+    if (focusLeftListeners.get(anchor) === listener) {
+      focusLeftListeners.delete(anchor);
+    }
+  };
+}
+
+function discardDroppedCloses(record: SessionRecord): void {
+  const dropped = record.droppedCloses.splice(0);
+  const anchor = record.open ? undefined : dropped.find((close) => close.focusLeft)?.focusLeft;
+  if (anchor) {
+    focusLeftListeners.get(anchor)?.();
+  }
 }
 
 /**

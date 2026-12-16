@@ -18,6 +18,7 @@
 import { isElementDisabled } from './button';
 import { clearListHighlight } from './composite';
 import {
+  activeElement,
   contains,
   getCssDimensions,
   getMaxScrollOffset,
@@ -33,7 +34,7 @@ import {
 } from './dom';
 import { decide } from './decide';
 import { eventInfo } from './event-info';
-import { isVirtualClick } from './interactions';
+import { isVirtualClick, onFocusLeftBehindClose } from './interactions';
 import { platform } from './platform';
 import { setAligned } from './positioning';
 import {
@@ -1223,6 +1224,13 @@ function attachTrigger(element: SelectElement, initial: SelectOptions, twinRefer
 
   element.addEventListener('mousedown', onMouseDown);
   element.addEventListener('blur', onBlur);
+  // SEL-FRM-03: the field hears of a focus that went from the popup to the page behind a close, unless it came back since.
+  const stopHearingFocusLeft = onFocusLeftBehindClose(element, () => {
+    const focused = activeElement(ownerDocument(element));
+    if (!contains(element, focused) && !contains(positionerElement(), focused)) {
+      twin.report('OnTriggerBlur', { intoPopup: false });
+    }
+  });
 
   let wasOpen = Boolean(options.open);
   const handle: TwinHandle = {
@@ -1245,6 +1253,7 @@ function attachTrigger(element: SelectElement, initial: SelectOptions, twinRefer
       stop();
       element.removeEventListener('mousedown', onMouseDown);
       element.removeEventListener('blur', onBlur);
+      stopHearingFocusLeft();
       delete element[triggerHandle];
     },
   };

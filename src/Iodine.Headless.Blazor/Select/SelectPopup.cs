@@ -538,11 +538,11 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
 
     // SEL-STA-04..06, 12..14: the floating handle's order report reaches the store, which joins the item values to it.
     // The sweep of 2026-12-02: a reconciliation's value request (its OnValueChange) that fails reaches the part.
+    private void OnItemsChanged() => InvokeObserved(() => store!.PublishOrderAsync(OrderedIds()));
+
     // The answer says whether the list is closed, also where its item had closed it before this request came.
     private async Task<bool> CloseOnFocusOutAsync(EventSnapshot snapshot) =>
         await store!.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.FocusOut) { Event = snapshot }) || !store.IsOpen;
-
-    private void OnItemsChanged() => InvokeObserved(() => store!.PublishOrderAsync(OrderedIds()));
 
     private IReadOnlyList<string> OrderedIds()
     {
