@@ -532,6 +532,18 @@ test.describe('<Combobox.Popup />', () => {
 
     await expect(page.getByRole('button', { name: 'final focus' })).toBeFocused();
   });
+
+  // CMB-API-52's note of 2026-12-17: it was called at each render, open or closed, and told how the popup had opened.
+  test('port: asks FinalFocusResolver once for a close, with what closed the popup', async ({ page, mode }) => {
+    const fixture = await gotoParts(page, mode, { case: 'popup-final', resolver: true });
+
+    await expect(page.getByRole('listbox')).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    await expect(page.getByRole('button', { name: 'final focus' })).toBeFocused();
+    await settle(fixture);
+    await expect(fixture).toHaveAttribute('data-final-focus-calls', 'keyboard');
+  });
 });
 
 test.describe('<Combobox.Positioner />', () => {

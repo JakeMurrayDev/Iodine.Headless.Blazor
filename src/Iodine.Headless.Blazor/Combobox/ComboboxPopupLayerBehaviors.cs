@@ -496,6 +496,7 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
     private FocusTargetValue? finalFocus;
 
     private Func<InteractionType, FocusTargetValue?>? finalFocusResolver;
+    private FinalFocusAnswer finalAnswer;
 
     private string? consumerId;
 
@@ -505,6 +506,7 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
 
     // The input's place the focus manager's inputs were last made for.
     private bool guardedInside;
+    private bool sentOpen;
 
     private string? id;
 
@@ -637,8 +639,10 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
     /// <param name="builder">The part's render tree builder.</param>
     public void BuildBeforeElement(RenderTreeBuilder builder)
     {
-        // An input that mounts or goes after the popup did changes the guards, with no parameter set of the popup.
-        if (guardedInside != Store.State.InputInsidePopup)
+        // An input that mounts or goes after the popup did changes the guards, with no parameter set of the popup. A close is
+        // sent with its render, as the other popups send it: after the render it reaches a Server page once the focus has moved.
+        ComboboxStoreState state = Store.State;
+        if (guardedInside != state.InputInsidePopup || sentOpen != state.Lifecycle.EffectiveOpen)
         {
             focus.SetInputs(FocusInputs());
         }
@@ -715,6 +719,7 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
         PopupLifecycleState lifecycle = state.Lifecycle;
         bool inside = state.InputInsidePopup;
         guardedInside = inside;
+        sentOpen = lifecycle.EffectiveOpen;
         bool modal = !inside || state.Modal;
         InteractionType method = lifecycle.OpenMethod ?? InteractionType.Unknown;
         List<string> insideIds = [];
@@ -735,7 +740,8 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
             Modal = modal,
             Disabled = !lifecycle.Mounted,
             InitialFocus = ResolveInitialFocus(method, inside, state),
-            ReturnFocus = ResolveFinalFocus(method, inside),
+            ReturnFocus = ResolveFinalFocus(lifecycle.EffectiveOpen, inside),
+            CloseEvent = Store.CloseEvent,
             OpenInteractionType = lifecycle.OpenMethod,
             TypeableComboboxAnchor = !inside,
             DomReferenceId = inside ? state.ElementIds.Trigger : state.ElementIds.Input,
@@ -772,11 +778,12 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
     }
 
     // CMB-API-52 (ComboboxPopup.tsx:134-140): the default inside (the trigger), none outside.
-    private FocusTargetValue? ResolveFinalFocus(InteractionType method, bool inside)
+    private FocusTargetValue? ResolveFinalFocus(bool open, bool inside)
     {
-        if (finalFocusResolver is { } resolver)
+        FocusTargetValue? answer = finalAnswer.Resolve(open, finalFocusResolver, Store.CloseEvent, focus.RecordedInteractionType);
+        if (finalFocusResolver is not null)
         {
-            return resolver(method) ?? new FocusTargetValue(false);
+            return answer;
         }
 
         return finalFocus ?? (inside ? (FocusTargetValue?)null : new FocusTargetValue(false));

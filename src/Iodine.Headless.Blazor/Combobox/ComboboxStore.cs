@@ -62,6 +62,14 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     /// <summary>Gets the family whose parts the diagnostics name: <c>Combobox</c> or <c>Autocomplete</c>.</summary>
     public string Family { get; }
 
+    // CMB-API-52, FLT-FOC-10: an item press closes through the root's own setOpen in Base UI, which skips the event that
+    // records the close type (Select's known gap, SEL-EVT-17), so it has none here either.
+    /// <summary>Gets the event that closed the popup, or <see langword="null"/> while open and after a close without one.</summary>
+    public EventSnapshot? CloseEvent { get; private set; }
+
+    /// <inheritdoc />
+    protected override bool RecordsBoundRequests => true;
+
     /// <summary>Gets the list navigation context the list's handles join.</summary>
     public abstract ListNavigationContext ListNavigation { get; }
 
@@ -377,6 +385,20 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
     /// <summary>Raises <see cref="ClosedFromInsidePopup"/>.</summary>
     protected void NotifyClosedFromInsidePopup() => ClosedFromInsidePopup?.Invoke();
+
+    /// <inheritdoc />
+    protected override ComboboxStoreState ApplyOpenChange(ComboboxStoreState state, bool open, OpenChangeEventDetails details)
+    {
+        CloseEvent = open || details.Reason == EventReason.ItemPress ? null : details.Event;
+        return state;
+    }
+
+    /// <inheritdoc />
+    protected override ComboboxStoreState ForgetClose(ComboboxStoreState state)
+    {
+        CloseEvent = null;
+        return state;
+    }
 
     private sealed class EmptyRegistration(ComboboxStore store) : IDisposable
     {

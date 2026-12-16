@@ -13,12 +13,13 @@
     - `clear-single` (Input + Clear; `defaultValue`, `disabled`, `readOnly`), `clear-chips`, `clear-list` (Clear beside a popup of `items`; `defaultOpen`), `clear-trigger` (a Trigger, a Clear outside
       the popup, an Input inside it), `clear-keepmounted` (the Clear inside the popup), `clear-animated` (a Clear with a transition; `defaultValue`, `keepMounted`);
     - `indicator` (a controlled `value`, set by `[data-set-value]` controls; `keepMounted`), `indicator-open` (a kept-mounted Portal and Indicator);
-    - `popup-trigger` (a Trigger and a Popup holding the Input; `initialFocus=false`), `popup-final` (a final-focus button, a defaultOpen Root, a Popup with `finalFocus`);
+    - `popup-trigger` (a Trigger and a Popup holding the Input; `initialFocus=false`), `popup-final` (a final-focus button, a defaultOpen Root, a Popup with `finalFocus`; with `resolver=true` a resolver, which sends only a keyboard close to the button, and whose calls `data-final-focus-calls` lists);
     - `pos-scroll`, `pos-side`, `pos-anchor-input`, `pos-anchor-group`;
     - `users-multiple`, `users-single`, `users-string` (createItems over three users, in a form).
 *@
 <FixtureContainer Name="combobox-parts" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync"
-                  data-open-changes="@OpenChanges" data-open-change-completes="@OpenChangeCompletes" @attributes="Records">
+                  data-open-changes="@OpenChanges" data-open-change-completes="@OpenChangeCompletes"
+                  data-final-focus-calls="@(finalCalls.Count == 0 ? null : string.Join(' ', finalCalls))" @attributes="Records">
     <style>
         .animation-test-indicator { transition: opacity 1ms; }
         .animation-test-indicator[data-starting-style], .animation-test-indicator[data-ending-style] { opacity: 0; }
@@ -185,7 +186,7 @@
                     <ComboboxInput @ref="input" />
                     <ComboboxPortal>
                         <ComboboxPositioner style="position: relative; z-index: 1">
-                            <ComboboxPopup FinalFocus="@finalFocus">
+                            <ComboboxPopup FinalFocus="@finalFocus" FinalFocusResolver="@(QueryFlag("resolver") == true ? ResolveFinalFocus : null)">
                                 <ComboboxList TValue="string">
                                     <ComboboxItem TValue="string" Value="@("a")">a</ComboboxItem>
                                 </ComboboxList>
@@ -313,6 +314,7 @@
     private ComboboxTrigger? trigger;
     private ElementReference finalButton;
     private FocusTargetValue? finalFocus;
+    private readonly List<string> finalCalls = [];
     private string? controlledValue = "b";
 
     private IReadOnlyDictionary<string, object?> RootParameters => rootParameters;
@@ -438,5 +440,11 @@
         {
             rootParameters[parameter] = true;
         }
+    }
+
+    private FocusTargetValue? ResolveFinalFocus(InteractionType type)
+    {
+        finalCalls.Add(type.ToString().ToLowerInvariant());
+        return type == InteractionType.Keyboard ? finalButton : null;
     }
 }

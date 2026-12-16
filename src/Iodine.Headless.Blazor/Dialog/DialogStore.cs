@@ -295,6 +295,13 @@ internal sealed class DialogStore<TPayload> : PopupStore<DialogStoreState<TPaylo
         return state;
     }
 
+    /// <inheritdoc />
+    protected override DialogStoreState<TPayload> ForgetClose(DialogStoreState<TPayload> state)
+    {
+        lastCloseEvent = null;
+        return state;
+    }
+
     // ADL §3.5 (useRenderDialogRoot.tsx:35-39): alert mode forces modal, no pointer dismissal and the alertdialog role.
     private static DialogStoreState<TPayload> Forced(DialogMode mode, DialogStoreState<TPayload> state)
     {

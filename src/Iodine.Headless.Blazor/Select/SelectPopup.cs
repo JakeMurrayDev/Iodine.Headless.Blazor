@@ -107,8 +107,7 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
     private string? consumerStyle;
     private bool announcedRetain;
     private bool disposed;
-    private EventSnapshot? finalResolvedFor;
-    private FocusTargetValue? resolvedFinal;
+    private FinalFocusAnswer finalAnswer;
     private bool warnedFinalFocus;
 
     /// <summary>Initializes a new instance of the <see cref="SelectPopup"/> class.</summary>
@@ -568,7 +567,7 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
             Open = isOpen,
             Modal = false,
             Disabled = !mounted!.Value,
-            ReturnFocus = ResolveFinalFocus(isOpen ? null : closeEvent!.Value),
+            ReturnFocus = ResolveFinalFocus(isOpen),
             RestoreFocus = FocusManagerTwin.RestoreTabbable,
             OpenInteractionType = method,
             CloseEvent = isOpen ? null : closeEvent!.Value,
@@ -584,28 +583,11 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
 
     // ADR 08 Amendments 2026-10-28: the resolver wins, called once per committed close with the close interaction type
     // the focus manager classifies (FLT-FOC-10); SEL-EVT-17's item-press `''` is §16 Q5's known gap, replicated.
-    private FocusTargetValue? ResolveFinalFocus(EventSnapshot? closeEvent)
+    private FocusTargetValue? ResolveFinalFocus(bool isOpen)
     {
-        if (FinalFocusResolver is { } resolver)
-        {
-            if (closeEvent is not { } snapshot)
-            {
-                return default(FocusTargetValue?);
-            }
-
-            if (!ReferenceEquals(finalResolvedFor, snapshot))
-            {
-                finalResolvedFor = snapshot;
-                InteractionType closeType = store!.State.CloseByItemPress
-                    ? InteractionType.Unknown
-                    : CloseTypeClassifier.Classify(snapshot, focus!.RecordedInteractionType);
-                resolvedFinal = resolver(closeType) ?? new FocusTargetValue(false);
-            }
-
-            return resolvedFinal;
-        }
-
-        return FinalFocus;
+        EventSnapshot? cause = store!.State.CloseByItemPress ? null : closeEvent!.Value;
+        FocusTargetValue? answer = finalAnswer.Resolve(isOpen, FinalFocusResolver, cause, focus!.RecordedInteractionType);
+        return FinalFocusResolver is null ? FinalFocus : answer;
     }
 
     private void WarnBothFocusForms()

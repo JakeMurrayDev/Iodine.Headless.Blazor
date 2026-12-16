@@ -1,31 +1,38 @@
 @namespace Iodine.Headless.Blazor.Tests.Components
-@* One open popup of `Family` whose open state is this host's field, as `@bind-Open` on a page holds it. Its
-   `FinalFocusResolver` records the interaction type of each call in `Calls`. *@
+@* One open popup of `Family` whose open state is this host's field, as `@bind-Open` on a page holds it. `SetOpen` changes
+   the field as a button of the page does; with `Holds` the page answers a request only there, as one that awaits something
+   first. The popup's `FinalFocusResolver` records the interaction type of each call in `Calls`. *@
 @switch (Family)
 {
     case "popover":
-        <PopoverRoot TPayload="NoPayload" @bind-Open="open">
+        <PopoverRoot TPayload="NoPayload" Open="open" OpenChanged="Change">
             <PopoverTrigger TPayload="NoPayload">Open</PopoverTrigger>
             <PopoverPortal><PopoverPositioner><PopoverPopup FinalFocusResolver="Record">Content</PopoverPopup></PopoverPositioner></PopoverPortal>
         </PopoverRoot>
         break;
     case "menu":
-        <MenuRoot TPayload="NoPayload" @bind-Open="open">
+        <MenuRoot TPayload="NoPayload" Open="open" OpenChanged="Change">
             <MenuTrigger TPayload="NoPayload">Open</MenuTrigger>
             <MenuPortal><MenuPositioner><MenuPopup FinalFocusResolver="Record"><MenuItem>Rename</MenuItem></MenuPopup></MenuPositioner></MenuPortal>
         </MenuRoot>
         break;
     case "drawer":
-        <DrawerRoot TPayload="NoPayload" @bind-Open="open">
+        <DrawerRoot TPayload="NoPayload" Open="open" OpenChanged="Change">
             <DrawerTrigger TPayload="NoPayload">Open</DrawerTrigger>
             <DrawerPortal><DrawerViewport><DrawerPopup FinalFocusResolver="Record">Content</DrawerPopup></DrawerViewport></DrawerPortal>
         </DrawerRoot>
         break;
     case "select":
-        <SelectRoot TValue="string" @bind-Open="open">
+        <SelectRoot TValue="string" Open="open" OpenChanged="Change">
             <SelectTrigger><SelectValue /></SelectTrigger>
             <SelectPortal><SelectPositioner><SelectPopup FinalFocusResolver="Record"><SelectItem Value="@("a")">A</SelectItem></SelectPopup></SelectPositioner></SelectPortal>
         </SelectRoot>
+        break;
+    case "combobox":
+        <ComboboxRoot TValue="string" Open="open" OpenChanged="Change">
+            <ComboboxInput />
+            <ComboboxPortal><ComboboxPositioner><ComboboxPopup FinalFocusResolver="Record"><ComboboxList><ComboboxItem Value="@("a")">A</ComboboxItem></ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal>
+        </ComboboxRoot>
         break;
 }
 
@@ -36,8 +43,22 @@
     [Parameter]
     public string Family { get; set; } = "";
 
+    /// <summary>Gets or sets a value indicating whether a request changes nothing until <see cref="SetOpen"/>.</summary>
+    [Parameter]
+    public bool Holds { get; set; }
+
     /// <summary>Gets the interaction types the resolver received.</summary>
     public List<InteractionType> Calls { get; } = [];
+
+    /// <summary>Opens or closes the popup as the page itself does, with no request.</summary>
+    /// <param name="value">The open state.</param>
+    public void SetOpen(bool value)
+    {
+        open = value;
+        StateHasChanged();
+    }
+
+    private void Change(bool value) => open = Holds ? open : value;
 
     private FocusTargetValue? Record(InteractionType type)
     {

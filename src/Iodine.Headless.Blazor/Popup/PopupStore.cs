@@ -147,7 +147,7 @@ internal class PopupStore<TState, TPayload> : PopupLifecycleStore<TState>, IPopu
         }
 
         PopupStoreState<TPayload> next = current with { OpenProp = openProp, TriggerIdControlled = triggerIdControlled, TriggerIdProp = triggerIdProp };
-        Write(TState.WithPopup(RecordRequest(State, next.Lifecycle), next));
+        Write(TState.WithPopup(ApplyBoundChange(State, next.Lifecycle), next));
     }
 
     // PSH-ALG-04 (popupStoreUtils.ts:117-178): register(element) with a non-null element.

@@ -94,6 +94,9 @@ internal abstract class SelectStore : PopupLifecycleStore<SelectStoreState>, IFl
     /// <summary>Gets the number of items in rendered order, as the list last reported them.</summary>
     public abstract int ItemCount { get; }
 
+    /// <inheritdoc />
+    protected override bool RecordsBoundRequests => true;
+
     /// <summary>Raises <see cref="FieldStateChanged"/>; the field half calls it.</summary>
     public void FieldChanged() => FieldStateChanged?.Invoke();
 
@@ -283,7 +286,13 @@ internal abstract class SelectStore : PopupLifecycleStore<SelectStoreState>, IFl
     // which skips the event that records the close type).
     /// <inheritdoc />
     protected override SelectStoreState ApplyOpenChange(SelectStoreState state, bool open, OpenChangeEventDetails details) =>
-        open ? state : state with { CloseEvent = details.Event, CloseByItemPress = details.Reason == EventReason.ItemPress };
+        open == state.Lifecycle.EffectiveOpen ? state
+        : open ? ForgetClose(state)
+        : state with { CloseEvent = details.Event, CloseByItemPress = details.Reason == EventReason.ItemPress };
+
+    /// <inheritdoc />
+    protected override SelectStoreState ForgetClose(SelectStoreState state) =>
+        state.CloseEvent is null ? state : state with { CloseEvent = null, CloseByItemPress = false };
 
     // On Server the focus-out that closes the list can cross the close of the item an Enter chose just before. Base UI raises
     // one close there: by the time the focus leaves, its list has closed. The focus has left the field all the same, and no

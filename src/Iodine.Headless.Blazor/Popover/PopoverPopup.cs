@@ -130,8 +130,7 @@ public sealed partial class PopoverPopup : PartBase<PopoverPopupState>
     private bool rendered;
     private bool warnedUncaptured;
     private FocusTargetValue? resolvedInitial;
-    private EventSnapshot? finalResolvedFor;
-    private FocusTargetValue? resolvedFinal;
+    private FinalFocusAnswer finalAnswer;
     private bool warnedInitialFocus;
     private bool warnedFinalFocus;
 
@@ -643,28 +642,11 @@ public sealed partial class PopoverPopup : PartBase<PopoverPopupState>
         return type == InteractionType.Touch && Element is { } popup ? new FocusTargetValue(popup) : default(FocusTargetValue?);
     }
 
-    // The close interaction type as the focus manager classifies it (FLT-FOC-10), from the event that caused the close;
-    // called once per committed close, while closed, as Base UI's return focus calls it once (a popup mounted by a
-    // reopen never resolves the previous close).
+    // The close interaction type as the focus manager classifies it (FLT-FOC-10), from the event that caused the close.
     private FocusTargetValue? ResolveFinalFocus()
     {
-        if (FinalFocusResolver is { } resolver)
-        {
-            if (open!.Value || closeEvent!.Value is not { } snapshot)
-            {
-                return default(FocusTargetValue?);
-            }
-
-            if (!ReferenceEquals(finalResolvedFor, snapshot))
-            {
-                finalResolvedFor = snapshot;
-                resolvedFinal = resolver(CloseTypeClassifier.Classify(snapshot, focus!.RecordedInteractionType)) ?? new FocusTargetValue(false);
-            }
-
-            return resolvedFinal;
-        }
-
-        return FinalFocus;
+        FocusTargetValue? answer = finalAnswer.Resolve(open!.Value, FinalFocusResolver, closeEvent!.Value, focus!.RecordedInteractionType);
+        return FinalFocusResolver is null ? FinalFocus : answer;
     }
 
     // PSH-FOC-02's port note of 2026-12-01: an element reference names nothing until the render that creates the element has

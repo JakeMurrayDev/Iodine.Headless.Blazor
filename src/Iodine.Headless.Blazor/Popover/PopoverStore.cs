@@ -160,13 +160,18 @@ internal sealed class PopoverStore<TPayload> : PopupStore<PopoverStoreState<TPay
             && popup.EffectiveActiveTriggerId is { } previous && !string.Equals(previous, next, StringComparison.Ordinal);
         PopoverInstantType? instantType = switches ? null : InstantTypeFor(open, details);
 
-        // FLT-FOC-10: the focus manager classifies the close type from the event that caused the close (PopoverPopup); a
-        // close request applied while already closed (on Server a focus-out a round trip late) closed nothing.
-        EventSnapshot? closeEvent = open || !popup.EffectiveOpen ? state.CloseEvent : details.Event;
+        // FLT-FOC-10: the focus manager classifies the close type from the event that caused the close (PopoverPopup), which
+        // an open forgets; a close request applied while already closed (on Server a focus-out a round trip late) closed
+        // nothing.
+        EventSnapshot? closeEvent = open == popup.EffectiveOpen ? state.CloseEvent : open ? null : details.Event;
         return state.OpenChangeReason == details.Reason && state.InstantType == instantType && ReferenceEquals(state.CloseEvent, closeEvent)
             ? state
             : state with { OpenChangeReason = details.Reason, InstantType = instantType, CloseEvent = closeEvent };
     }
+
+    /// <inheritdoc />
+    protected override PopoverStoreState<TPayload> ForgetClose(PopoverStoreState<TPayload> state) =>
+        state.CloseEvent is null ? state : state with { CloseEvent = null };
 
     // useOpenStateTransitions' unmount callback (PopoverRoot.tsx:59-62): the reason resets with the popover.
     /// <inheritdoc />

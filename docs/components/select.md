@@ -8,7 +8,7 @@
 | Docs page | `docs/src/app/(docs)/react/components/select/page.mdx` |
 | Prefix | `SEL` |
 | Status | implemented |
-| Revised | 2026-12-12 |
+| Revised | 2026-12-17 |
 | Builds on | none |
 | Derived by | none |
 | Depends on | [rendering-and-composition](../architecture/rendering-and-composition.md), [event-details-and-reasons](../architecture/event-details-and-reasons.md), [button-behavior](../architecture/button-behavior.md), [field-and-form-infrastructure](../architecture/field-and-form-infrastructure.md), [composite-and-list-navigation](../architecture/composite-and-list-navigation.md), [floating-and-positioning](../architecture/floating-and-positioning.md), [popup-store-and-handles](../architecture/popup-store-and-handles.md), [transitions-and-mounting](../architecture/transitions-and-mounting.md), [shared-utilities](../architecture/shared-utilities.md) |
@@ -1260,6 +1260,7 @@ Select renders the Popup inside the shared focus manager (FLT `FloatingFocusMana
 - **SEL-EVT-17** — MUST. A `finalFocus` function is called exactly once per close with the close interaction type derived from the closing event (`'keyboard'` for Escape/Tab; `'mouse'`/`'touch'`/`'pen'` for pointer-initiated closes that carry a pointer event); an item-press close reports `''` because the item's own close request carries a click whose pointer type is not retained (known gap, §16 Q5). The function is not called again when the popup is already closed.
   Source: `floating-ui-react/components/FloatingFocusManager.tsx:795-800,846-853`. Test: [L4] `SelectPopup.test.tsx` focus-props suite "passes the close type to a function" (`mouseCloseType: ''`).
   Port note 2026-11-11 (M5 track 9, [issue 173](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues/173); design point N3, settled by the orchestrator 2026-11-11 under the user's "Do recommended for decisions", on the M5 plan's quirk precedent, decision 14; the user may overturn it): replicated as SEL-API-39's note says; the focus-props suite's "passes the close type to a function" asserts `''` then `'keyboard'` on Server and WebAssembly.
+  Port note 2026-12-17 (the release-readiness work for 1.0.0): with a bound open state the resolver was called after the focus had moved, and a close of the page itself did not call it. Both follow FLT-FOC-10's note of the same day.
 
 ## 8. Form integration
 

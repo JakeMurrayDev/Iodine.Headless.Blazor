@@ -39,7 +39,7 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
     private int boundaryParts;
     private bool seeded;
 
-    // RecordRequest: the request whose consumer step is running, and the last one a write in its step has recorded.
+    // ApplyBoundChange: the request whose consumer step is running, and the last one a write in its step has recorded.
     private OpenChangeEventDetails? request;
     private bool requestedOpen;
     private OpenChangeEventDetails? recordedRequest;
@@ -175,7 +175,7 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
         if (current.OpenProp != openProp)
         {
             PopupLifecycleState next = current with { OpenProp = openProp };
-            Write(TState.WithLifecycle(RecordRequest(State, next), next));
+            Write(TState.WithLifecycle(ApplyBoundChange(State, next), next));
         }
     }
 
@@ -491,6 +491,12 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
     /// <returns>The record with the family's fields applied; the open lifecycle is replaced after this step.</returns>
     protected virtual TState ApplyOpenChange(TState state, bool open, OpenChangeEventDetails details) => state;
 
+    // FloatingFocusManager.tsx:685: Base UI's open clears the close type.
+    /// <summary>Clears what the last close recorded for the focus manager, as the popup opens.</summary>
+    /// <param name="state">The current record.</param>
+    /// <returns>The record without it.</returns>
+    protected virtual TState ForgetClose(TState state) => state;
+
     /// <summary>Runs the family's cleanup when the popup unmounts, between the store's reset and the completion callback.</summary>
     protected virtual void OnUnmount()
     {
@@ -550,30 +556,28 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
     /// <summary>Asks the root for a render-batch boundary that no part's render will bring.</summary>
     protected void RequestBoundary() => BoundaryRequested?.Invoke();
 
-    // FLT-FOC-10's and MNU-STA-03's notes of 2026-12-17. Base UI's setOpen calls the consumer, then writes the reason with
-    // the open state, and React commits both together. An `Open` the page binds reaches the root inside the consumer step,
-    // as an open state on its own: the popup closed without its close event, and opened as if not from the keyboard.
-    /// <summary>
-    /// Applies the family's fields of the request in progress to a write in which the page's own <c>Open</c> carries the
-    /// request out, so the open state and what the request records reach the parts together.
-    /// </summary>
-    /// <param name="state">The current record.</param>
-    /// <param name="next">The open lifecycle the write applies.</param>
-    /// <returns>The record with the request's fields; <paramref name="state"/> when the write does not carry out a request.</returns>
-    private protected TState RecordRequest(TState state, in PopupLifecycleState next)
+    // FLT-FOC-10's and MNU-STA-03's notes of 2026-12-17: a page's `@bind-Open` applies the open state inside the request's
+    // consumer step, ahead of the request's own write. React commits both together, so what the request records goes with
+    // the open state here. A page that opens the popup itself records nothing, but the last close is over.
+    /// <summary>Applies to the record what a change of the page's <c>Open</c> brings with it besides the open state.</summary>
+    /// <param name="state">The record before the change.</param>
+    /// <param name="next">The lifecycle fields the write commits.</param>
+    /// <returns>The record the write builds on.</returns>
+    private protected TState ApplyBoundChange(TState state, in PopupLifecycleState next)
     {
-        if (!RecordsBoundRequests || request is not { } details || details.IsCanceled || ReferenceEquals(recordedRequest, details)
-            || next.EffectiveOpen != requestedOpen || state.Lifecycle.EffectiveOpen == requestedOpen)
+        if (next.EffectiveOpen == state.Lifecycle.EffectiveOpen)
         {
             return state;
         }
 
-        recordedRequest = details;
-        return ApplyOpenChange(state, requestedOpen, details);
-    }
+        if (RecordsBoundRequests && request is { IsCanceled: false } details && !ReferenceEquals(recordedRequest, details) && next.EffectiveOpen == requestedOpen)
+        {
+            recordedRequest = details;
+            return ApplyOpenChange(state, requestedOpen, details);
+        }
 
-    /// <summary>Keeps the request in progress out of the writes that follow: the consumer step declines it.</summary>
-    private protected void DropRequest() => request = null;
+        return next.EffectiveOpen ? ForgetClose(state) : state;
+    }
 
     // ADR 04 Amendments 2026-12-03 (the final review of the same day): the seeding writes the first open state without a
     // write, so the count starts at that state's parity here.

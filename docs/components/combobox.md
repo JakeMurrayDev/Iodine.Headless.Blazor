@@ -8,7 +8,7 @@
 | Docs page | `docs/src/app/(docs)/react/components/combobox/page.mdx` |
 | Prefix | `CMB` |
 | Status | implemented |
-| Revised | 2026-12-16 |
+| Revised | 2026-12-17 |
 | Builds on | none (the shared engine `combobox/root/AriaCombobox.tsx` is internal; Combobox is its `selectionMode: 'single' \| 'multiple'` surface) |
 | Derived by | [autocomplete](autocomplete.md) (same engine with `selectionMode: 'none'`; cites CMB IDs for everything it shares) |
 | Depends on | [rendering-and-composition](../architecture/rendering-and-composition.md), [event-details-and-reasons](../architecture/event-details-and-reasons.md), [button-behavior](../architecture/button-behavior.md), [field-and-form-infrastructure](../architecture/field-and-form-infrastructure.md), [composite-and-list-navigation](../architecture/composite-and-list-navigation.md), [floating-and-positioning](../architecture/floating-and-positioning.md), [popup-store-and-handles](../architecture/popup-store-and-handles.md), [transitions-and-mounting](../architecture/transitions-and-mounting.md), [shared-utilities](../architecture/shared-utilities.md) |
@@ -769,6 +769,7 @@ None.
 - **CMB-API-52** — MUST. `finalFocus` is forwarded as the focus manager's `returnFocus` (FLT-API-05). Its default is `undefined` (manager default: return to the anchor/trigger) when the input is inside the popup and `false` (no return focus) when it is outside.
   Source: `combobox/popup/ComboboxPopup.tsx:118-123,134`. Test: [L4] `ComboboxPopup.test.tsx` "returns focus to an explicitly provided element when the popup closes"; `ComboboxRoot.test.tsx` "selects with the keyboard, restores focus, and resets the query on reopen".
   Port note (2026-11-11, M5 track 10, [issue 174](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues/174)): green at L4 on both render modes: every [L4] title the row lists (`tests/browser/combobox*.spec.ts`, mostly session M2's ports, and the shared suites) passed in this session's full run at f12e7738.
+  Port note 2026-12-17 (the release-readiness work for 1.0.0; FLT-FOC-10's note of the same day): the Popup called `FinalFocusResolver` at each render, open or closed, with the type that opened it (also in 1.0.0-rc.2); a resolver that renders its page never came to rest. It is asked once for each close now, with what closed the popup; for an item press that is `Unknown`, as in Select (SEL-EVT-17), since Base UI's item press closes through the root's own `setOpen` there too. Test: [L2] `BoundCloseTests`, its `combobox` rows; [L4] `combobox.parts.spec.ts` "port: asks FinalFocusResolver once for a close, with what closed the popup".
 
 #### State object
 

@@ -22,6 +22,10 @@
                   data-open-changes="@OpenChanges" data-open-change-completes="@OpenChangeCompletes"
                   data-initial-focus-calls="@string.Join(' ', initialCalls)" data-final-focus-calls="@string.Join(' ', finalCalls)">
     <button type="button" data-sync-button data-key-control @onclick="() => Sync++" @onkeydown="OnShift(() => Sync++)">Sync</button>
+    @if (BoundOpen is not null)
+    {
+        <button type="button" data-testid="page-toggle" data-key-control @onkeydown="OnShift(ToggleBoundOpen)">Toggle from the page</button>
+    }
     <input data-testid="outside-before" aria-label="Outside before" />
     <PopoverRoot TPayload="NoPayload" @ref="root" @attributes="BoundOpen" OnOpenChange="RecordOpenChange" OnOpenChangeComplete="RecordOpenChangeComplete">
         <PopoverTrigger TPayload="NoPayload" @ref="trigger">Open</PopoverTrigger>
