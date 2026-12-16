@@ -5391,7 +5391,7 @@ describe('port: a trigger request in flight (Server)', () => {
     ]);
   });
 
-  // MNU-PTR-08 (MenuTrigger.tsx:209-213): the mousedown that moves a shared menu to a second bar trigger is an opening one for
+  // MBR-PTR-01 (MenuTrigger.tsx:209-213): the mousedown that moves a shared menu to a second bar trigger is an opening one for
   // that trigger, so the click after it is ignored.
   for (const commit of [true, false]) {
     it(`port: a press on a second bar trigger of the open menu moves the menu there and its click keeps it open, commit ${commit ? 'at once' : 'awaited'}`, async () => {
