@@ -51,6 +51,7 @@ public sealed class ComboboxTwinContractTests
             Value = "v",
             ValueRevision = 3,
             InputAck = 5,
+            AutoHighlight = "always",
             Open = true,
             Mounted = true,
             Rtl = true,
@@ -76,7 +77,7 @@ public sealed class ComboboxTwinContractTests
         Assert.IsType<DotNetObjectReference<ComboboxTwin>>(attach.Arguments[2]);
         JSRuntimeInvocation update = Assert.Single(handle.Invocations["update"]);
         Assert.Equal(
-            """{"part":"input","insidePopup":true,"inline":true,"disabled":true,"readOnly":true,"multiple":true,"hasValue":true,"virtualized":true,"chipsId":"c","listId":"l","popupId":"p","value":"v","valueRevision":3,"inputAck":5,"open":true,"mounted":true,"rtl":true,"inputId":"i","touchOpened":true,"chipIds":["a","b"],"index":2,"dismissId":"d","submitRevision":4,"submitFormElement":0,"decidesKeyDown":true,"decidesPress":true,"focusOnAttach":true}""",
+            """{"part":"input","insidePopup":true,"inline":true,"disabled":true,"readOnly":true,"multiple":true,"hasValue":true,"virtualized":true,"chipsId":"c","listId":"l","popupId":"p","value":"v","valueRevision":3,"inputAck":5,"autoHighlight":"always","open":true,"mounted":true,"rtl":true,"inputId":"i","touchOpened":true,"chipIds":["a","b"],"index":2,"dismissId":"d","submitRevision":4,"submitFormElement":0,"decidesKeyDown":true,"decidesPress":true,"focusOnAttach":true}""",
             update.Arguments[0]);
         Assert.Single(handle.Invocations["dispose"]);
     }

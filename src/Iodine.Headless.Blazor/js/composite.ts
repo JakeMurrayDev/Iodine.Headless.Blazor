@@ -28,6 +28,7 @@ import { readEarlyPress } from './early-press';
 import { addPreviouslyFocusedElement, enqueueFocus, isFocusQueued } from './focus-manager';
 import {
   acquireSession,
+  expectTypedOpen,
   getSession,
   isDialogSession,
   isTypeableElement,
@@ -1446,6 +1447,8 @@ const listMoveFrom = Symbol('iodine.composite.list-move-from');
 // The audit of 2026-12-01 (Combobox F3): a reference list handle publishes, on its element, the hold of a key another
 // module's handle on the same element acts on, so that key keeps its place among the keys the list holds.
 const listKeyHold = Symbol('iodine.composite.list-key-hold');
+const typedListOpen = Symbol('iodine.composite.typed-list-open');
+const heldKeysKeep = Symbol('iodine.composite.held-keys-keep');
 const submenuArrival = Symbol('iodine.composite.submenu-arrival');
 
 // The Select audit's F1 (2026-12-01; ADR 04 Amendments 2026-12-01): a list handle publishes, on its element, the clear of
@@ -1460,6 +1463,8 @@ interface AttachedElement extends HTMLElement {
   [listItemHighlight]?: (item: Element, event: Event | undefined) => boolean;
   [listMoveFrom]?: (item: Element, event: KeyboardEvent) => boolean;
   [listKeyHold]?: (event: KeyboardEvent, replay: () => void) => boolean;
+  [typedListOpen]?: (expected: boolean, highlightsFirst: boolean) => void;
+  [heldKeysKeep]?: () => void;
   [submenuArrival]?: () => void;
   [listHighlightClear]?: (event: Event | undefined) => boolean;
 }
@@ -2433,6 +2438,25 @@ export function holdListKey(element: Element | null | undefined, event: Keyboard
 }
 
 /**
+ * Tells the list of an input that its typed text is about to open the popup, so the list holds the keys that follow; or that
+ * no such open comes. The keys held before are dropped either way: a typed change clears the highlight they moved.
+ * @param element The input with an attached reference list handle.
+ * @param expected Whether the open is on its way.
+ * @param highlightsFirst Whether the list then opens with its first item highlighted, which the held keys move on from.
+ */
+export function expectListOpen(element: Element, expected: boolean, highlightsFirst = false): void {
+  (element as AttachedElement)[typedListOpen]?.(expected, highlightsFirst);
+}
+
+/**
+ * Tells the list of an input that an Enter waits behind the keys it holds, so the keys run although the focus leaves the input.
+ * @param element The input with an attached reference list handle.
+ */
+export function keepHeldKeys(element: Element): void {
+  (element as AttachedElement)[heldKeysKeep]?.();
+}
+
+/**
  * Clears the highlight of the list whose handle is attached to the element, as the consumer setting the active index to
  * `null` does: the highlight is written and reported, and the navigation cursor follows only the effect's own reset (the
  * cursor stays while an item is selected). Nothing is reported when no item is highlighted.
@@ -2618,6 +2642,10 @@ interface ListState {
   heldOpen: boolean;
   /** The bound on the held keys' wait (HELD_KEYS_LIMIT_MS), running while any key is held; `null` otherwise. */
   heldTimer: ReturnType<typeof setTimeout> | null;
+  /** How many of the held keys an Enter in the input followed (`keepHeldKeys`): it chose an item, so leaving the input keeps them. */
+  heldForEnter: number;
+  /** Whether the keys held for a typed open start at the first item, which the list highlights by itself. */
+  heldFromFirst: boolean;
   /** The submenu trigger the held keys wait for, as its own list handle has not attached; `null` while they wait for none. */
   heldForTrigger: AttachedElement | null;
   /** The initial sync of the open that waits for the list (a frame, or the batch that shows it); `null` while none waits. */
@@ -3324,6 +3352,8 @@ function createListState(session: InteractionSession, list: CompositeListOptions
     heldKeys: [],
     heldOpen: session.open,
     heldTimer: null,
+    heldForEnter: 0,
+    heldFromFirst: false,
     heldForTrigger: null,
     initialSync: null,
     paddedElements: null,
@@ -3579,7 +3609,7 @@ function typeaheadFocusOut(state: ListState, handle: ListHandle, event: FocusEve
   // them (the scenario suite's review, 2026-12-16), with a focus that goes elsewhere: before the open's answer no popup can have
   // taken it, and later a focus that goes nowhere is the page around a modal popup turning inert.
   if (!state.heldOpen || openingTriggerOf(handle.session) !== null || (next !== null && floating)) {
-    dropHeldKeys(state);
+    leaveHeldKeys(state);
   }
   if (handle.list().typeahead) {
     endTypeaheadSearch(state);
@@ -3948,6 +3978,7 @@ function dropsHeldKeys(event: KeyboardEvent, list: CompositeListOptions): boolea
 // Drops the held keys and their bound.
 function dropHeldKeys(state: ListState): void {
   state.heldKeys = [];
+  state.heldForEnter = 0;
   if (state.heldTimer !== null) {
     clearTimeout(state.heldTimer);
     state.heldTimer = null;
@@ -3955,6 +3986,15 @@ function dropHeldKeys(state: ListState): void {
   if (state.heldForTrigger !== null) {
     delete state.heldForTrigger[submenuArrival];
     state.heldForTrigger = null;
+  }
+}
+
+// Drops the held keys as the focus leaves the list, but not those an Enter closed.
+function leaveHeldKeys(state: ListState): void {
+  if (state.heldForEnter === 0) {
+    dropHeldKeys(state);
+  } else {
+    state.heldKeys.length = Math.min(state.heldKeys.length, state.heldForEnter);
   }
 }
 
@@ -4057,7 +4097,9 @@ function holdKey(state: ListState, handle: ListHandle, dispatch: KeyDispatch, ru
   if (kind === null) {
     // A closed list's held characters only wait for its items, so they survive the keys the list leaves alone, such as the
     // Tab that moves on; an open drops them.
-    if (open && dropsHeldKeys(event, handle.list())) {
+    if (open && event.key === TAB) {
+      leaveHeldKeys(state);
+    } else if (open && dropsHeldKeys(event, handle.list())) {
       dropHeldKeys(state);
     }
     return false;
@@ -4267,8 +4309,14 @@ function runHeldKeys(state: ListState, session: InteractionSession, expired: boo
   if (forSubmenu || state.heldOpen !== isOpen(state, session)) {
     return;
   }
-  if (state.heldOpen && state.floating !== null && held[0]!.handle.list().virtual !== true) {
-    settleHighlight(state, held[0]!.handle);
+  if (state.heldOpen && state.floating !== null) {
+    const { element, list } = held[0]!.handle;
+    if (list().virtual !== true) {
+      settleHighlight(state, held[0]!.handle);
+    } else if (state.heldFromFirst && state.activeIndex === null) {
+      highlightListEdge(element, 'first', undefined);
+    }
+    state.heldFromFirst = false;
   }
   runKeys(state, session, held, expired);
 }
@@ -4999,6 +5047,8 @@ function attachList(
       delete element[listItemHighlight];
       delete element[listMoveFrom];
       delete element[listKeyHold];
+      delete element[typedListOpen];
+      delete element[heldKeysKeep];
       delete element[listHighlightClear];
       for (const [type, listener, capture] of listeners) {
         element.removeEventListener(type, listener, capture);
@@ -5062,6 +5112,14 @@ function attachList(
   };
   if (!isFloating) {
     element[listKeyHold] = (event, replay) => holdFollowedKey(state, handle, event, replay);
+    element[heldKeysKeep] = () => {
+      state.heldForEnter = state.heldKeys.length;
+    };
+    element[typedListOpen] = (expected, highlightsFirst) => {
+      dropHeldKeys(state);
+      state.heldFromFirst = expected && highlightsFirst;
+      expectTypedOpen(session, expected ? element : null);
+    };
   }
   element[listHighlightClear] = (event) => {
     if (state.activeIndex === null) {

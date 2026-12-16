@@ -511,6 +511,12 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             Value = sentValue,
             ValueRevision = sentValueRevision,
             InputAck = sentInputAck,
+            AutoHighlight = root.AutoHighlight switch
+            {
+                ComboboxAutoHighlightMode.InputChange => "input-change",
+                ComboboxAutoHighlightMode.Always => "always",
+                _ => null,
+            },
             Open = state.Lifecycle.EffectiveOpen,
             Mounted = state.Lifecycle.Mounted,
             Rtl = Rtl,

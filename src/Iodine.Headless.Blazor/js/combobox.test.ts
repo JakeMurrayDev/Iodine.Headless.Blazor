@@ -83,6 +83,16 @@ describe('the input', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(replayed.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(1);
 
+    // The review of the fixes, 2026-12-16: the open the typed text asked for is still on its way.
+    const { input: typed } = setupInput();
+    typed.id = 'typed-input';
+    typed.focus();
+    typeInto(typed, 'a');
+    elsewhere.focus();
+    const typedOpen = openFocusManager('typed-input');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(typedOpen.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(1);
+
     const { input: canceled } = setupInput();
     canceled.id = 'canceled-input';
     canceled.setAttribute('aria-expanded', 'true');
@@ -319,6 +329,15 @@ describe('the input', () => {
     const { input, fake, handle } = setupInput('', { mounted: false });
     typeInto(input, 'ap');
     handle.update(options({ value: 'ap', valueRevision: 1, inputAck: 1, open: true, mounted: false }));
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(fake.reported<{ pendingOpen?: boolean }>('OnClear').map((request) => request.pendingOpen)).toEqual([true]);
+  });
+
+  // The update can come before the batch that shows the popup; an Escape between them cleared the value.
+  it('port: while C# says the popup is mounted but the page does not show it yet, the Escape is the pending open\'s', () => {
+    const { input, fake, handle } = setupInput('', { mounted: false });
+    typeInto(input, 'ap');
+    handle.update(options({ value: 'ap', valueRevision: 1, inputAck: 1, open: true, mounted: true, listId: 'on-its-way' }));
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     expect(fake.reported<{ pendingOpen?: boolean }>('OnClear').map((request) => request.pendingOpen)).toEqual([true]);
   });
@@ -1893,6 +1912,201 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       [1, 0],
       [0, 1],
     ]);
+  });
+
+  // The review of the fixes, 2026-12-16: an arrow typed after a query had two owners, the list's hold and the input's, and ran
+  // twice; and the open that typing asks for was unknown to the list, so an arrow asked for it again.
+  describe('whose list is still on its way', () => {
+    function typed(extra: Partial<ComboboxOptions> = {}): { harness: ListHarness; input: HTMLInputElement; clicks: string[]; show: (ack: number) => void } {
+      let hold = true;
+      const harness = createListHarness({
+        reference: 'input',
+        floatingRole: 'listbox',
+        items: ['apple', 'banana', 'pineapple'],
+        itemAttributes: () => ({ role: 'option' }),
+        list: { virtual: true, focusItemOnOpen: false },
+        session: { onOpenChange: (open, details) => (hold && open ? details.cancel() : undefined) },
+      });
+      cleanups.push(() => harness.dispose());
+      harness.popup.answering = false;
+      const handle = createAttach(desktop)(harness.reference, options({ open: false, ...extra }), createFakeTwin().twin);
+      handles.push(handle);
+      const clicks: string[] = [];
+      const recordClick = (event: MouseEvent): void => {
+        clicks.push((event.target as Element).textContent ?? '');
+      };
+      document.addEventListener('click', recordClick);
+      cleanups.push(() => document.removeEventListener('click', recordClick));
+      harness.reference.focus();
+      const listId = `${harness.popup.token}-floating`;
+      const show = (ack: number): void => {
+        hold = false;
+        handle.update(options({ open: true, mounted: true, listId, inputAck: ack, ...extra }));
+      };
+      return { harness, input: harness.reference as HTMLInputElement, clicks, show };
+    }
+
+    it.each([
+      ['before the query\'s answer', true],
+      ['after the query\'s answer', false],
+    ])('port: arrows and Enter typed before the open of the query run once each on its items, when the list attaches %s', (_, attachFirst) => {
+      const { harness, input, clicks, show } = typed();
+      typeInto(input, 'p');
+      const keys = [keyDown(input, 'ArrowDown'), keyDown(input, 'ArrowDown'), keyDown(input, 'Enter')];
+      expect([keys.map((event) => event.defaultPrevented), harness.openRequests, clicks]).toEqual([[true, true, true], [], []]);
+
+      if (attachFirst) {
+        show(0);
+        harness.setOpen(true);
+        expect(clicks).toEqual([]);
+        harness.setItems(['apple', 'pineapple']);
+        show(1);
+      } else {
+        // The open's render shows the query's items; the update and the attach follow it.
+        harness.setItems(['apple', 'pineapple']);
+        harness.showList();
+        show(1);
+        harness.setOpen(true);
+      }
+      expect(clicks).toEqual(['pineapple']);
+    });
+
+    it.each([
+      ['before the query\'s answer', true],
+      ['after the query\'s answer', false],
+    ])('port: arrows typed on the shown list run once over the items of the query they followed, when the list attaches %s', (_, attachFirst) => {
+      const { harness, input, clicks, show } = typed();
+      typeInto(input, 'a');
+      show(1);
+      harness.popup.setOpen(true, 'none');
+      harness.showList();
+      typeInto(input, 'ap');
+      keyDown(input, 'ArrowDown');
+      if (attachFirst) {
+        harness.setOpen(true);
+        keyDown(input, 'Enter');
+        harness.setItems(['apple', 'pineapple']);
+        show(2);
+      } else {
+        show(2);
+        keyDown(input, 'Enter');
+        harness.setOpen(true);
+      }
+      expect(clicks).toEqual(['apple']);
+    });
+
+    it('port: an Enter typed before the open of a query that C# answers without opening submits the form, and the arrows before it run on no later open', () => {
+      const { harness, input, clicks, show } = typed();
+      const form = document.createElement('form');
+      const submitted = vi.fn((event: Event) => event.preventDefault());
+      form.addEventListener('submit', submitted);
+      input.replaceWith(form);
+      form.append(input);
+      input.focus();
+      typeInto(input, 'p');
+      keyDown(input, 'ArrowDown');
+      keyDown(input, 'Enter');
+      expect(submitted).not.toHaveBeenCalled();
+
+      (handles.at(-1) as TwinHandle).update(options({ open: false, inputAck: 1 }));
+      expect(submitted).toHaveBeenCalledTimes(1);
+      show(1);
+      harness.setOpen(true);
+      expect([harness.activeIndex, clicks]).toEqual([null, []]);
+    });
+
+    // Base UI's typed change puts the highlight on the first item, and the arrow moves on from it.
+    it.each([
+      ['before the query\'s answer', true],
+      ['after the query\'s answer', false],
+    ])('port: an arrow typed after the query moves on from the first item under autoHighlight, when the list attaches %s', (_, attachFirst) => {
+      const { harness, input, clicks, show } = typed({ autoHighlight: 'input-change' });
+      typeInto(input, 'p');
+      keyDown(input, 'ArrowDown');
+      if (attachFirst) {
+        show(0);
+        harness.setOpen(true);
+        harness.setItems(['apple', 'pineapple']);
+        show(1);
+      } else {
+        harness.setItems(['apple', 'pineapple']);
+        harness.showList();
+        show(1);
+        harness.setOpen(true);
+      }
+      expect(harness.activeIndex).toBe(1);
+
+      typeInto(input, 'pi');
+      keyDown(input, 'ArrowDown');
+      keyDown(input, 'Enter');
+      harness.setItems(['pie', 'pineapple']);
+      show(2);
+      expect(clicks).toEqual(['pineapple']);
+    });
+
+    it.each([
+      ['runs the arrow and the Enter that chose an item before it', true, ['pineapple']],
+      ['drops an arrow with no Enter after it', false, []],
+    ])('port: leaving the input before its typed open arrives %s', (_, enters, chosen) => {
+      const { harness, input, clicks, show } = typed({ autoHighlight: 'input-change' });
+      const next = document.createElement('button');
+      document.body.append(next);
+      typeInto(input, 'p');
+      keyDown(input, 'ArrowDown');
+      if (enters) {
+        keyDown(input, 'Enter');
+      }
+      next.focus();
+      harness.setItems(['apple', 'pineapple']);
+      harness.showList();
+      show(1);
+      harness.setOpen(true);
+      expect([clicks, document.activeElement]).toEqual([chosen, next]);
+      expect(harness.activeIndex).toBe(enters ? 1 : null);
+    });
+
+    it('port: an Escape typed before the query\'s open closes it, so the keys after it choose nothing', () => {
+      const { harness, input, clicks, show } = typed({ autoHighlight: 'input-change' });
+      typeInto(input, 'p');
+      keyDown(input, 'ArrowDown');
+      keyDown(input, 'Escape');
+      const enter = keyDown(input, 'Enter');
+      // C# ran the open before it heard of the Escape.
+      harness.setItems(['apple', 'pineapple']);
+      harness.showList();
+      show(1);
+      harness.setOpen(true);
+      expect([enter.defaultPrevented, clicks, harness.activeIndex]).toEqual([false, [], null]);
+    });
+
+    it('port: an Enter typed before the next query chooses none of that query\'s items', () => {
+      const { harness, input, clicks, show } = typed();
+      typeInto(input, 'b');
+      keyDown(input, 'ArrowDown');
+      keyDown(input, 'Enter');
+      typeInto(input, 'p');
+      keyDown(input, 'ArrowDown');
+      harness.setItems(['apple', 'pineapple']);
+      harness.showList();
+      show(2);
+      harness.setOpen(true);
+      expect([harness.activeIndex, clicks]).toEqual([0, []]);
+    });
+
+    it('port: an arrow typed before the query\'s next letter moves nothing over the new items', () => {
+      const { harness, input, clicks, show } = typed();
+      typeInto(input, 'a');
+      harness.setOpen(true);
+      show(0);
+      keyDown(input, 'ArrowDown');
+      typeInto(input, 'ap');
+      keyDown(input, 'ArrowDown');
+      keyDown(input, 'Enter');
+
+      harness.setItems(['apple', 'pineapple']);
+      show(2);
+      expect(clicks).toEqual(['apple']);
+    });
   });
 
   // Issue 271's rule: a key never waits for the circuit when no report is on its way.

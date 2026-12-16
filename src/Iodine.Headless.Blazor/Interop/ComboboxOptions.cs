@@ -60,6 +60,11 @@ internal sealed record ComboboxOptions : TwinOptions
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int InputAck { get; init; }
 
+    /// <summary>Gets when the root highlights the first item by itself, from which the arrows typed ahead of a query's items move on.</summary>
+    /// <value><c>input-change</c>, <c>always</c>, or <see langword="null"/> when it does not and on handles other than the input.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AutoHighlight { get; init; }
+
     /// <summary>Gets a value indicating whether the popup is open, for Enter's activation.</summary>
     public bool Open { get; init; }
 

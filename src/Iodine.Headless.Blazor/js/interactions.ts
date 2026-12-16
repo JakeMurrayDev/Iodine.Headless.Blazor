@@ -787,6 +787,8 @@ interface SessionRecord extends InteractionSession {
   pressOpen: PendingRequest | null;
   /** The trigger whose key made the list ask for an open that awaits C# (`requestListOpen`), or `null`: the popup counts as open for Escape too. */
   listOpen: Element | null;
+  /** The input whose typed text made C# open the popup, while that open is on its way (`expectTypedOpen`), or `null`. */
+  typedOpen: Element | null;
   /** The trigger request in flight, the session's effective open state (`effectiveOpen`), or `null`. */
   inFlight: InFlightRequest | null;
   /** The `ran` number last applied. */
@@ -919,6 +921,7 @@ function createSessionRecord(token: string): SessionRecord {
     optimisticOpenEvent: null,
     pressOpen: null,
     listOpen: null,
+    typedOpen: null,
     inFlight: null,
     ran: 0,
     collapsedReopenRequest: 0,
@@ -1201,6 +1204,9 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
     record.placement = undefined;
   }
   record.open = open;
+  if (open) {
+    record.typedOpen = null;
+  }
   // Design point 13.4 (1): C#'s answer replaces a hand-off's pending anchor with the active trigger it committed, or
   // reverts it when the hand-off was canceled.
   if (answeredRequest) {
@@ -2257,17 +2263,23 @@ export const OPEN_DECLINED_EVENT = 'opendeclined';
 // The review of the scenario suite, 2026-12-16: in Base UI the next key after the opening press or arrow key meets the open
 // popup. On Server it comes inside the request's round trip, while the session is closed.
 /**
- * The trigger whose press or list key asked for the open that awaits C#.
+ * The trigger whose press or list key asked for the open that awaits C#, or the input whose typed text did.
  * @param session The session.
  * @returns The trigger, or `null` while the popup is open or no such open is pending.
  */
 export function openingTriggerOf(session: InteractionSession): Element | null {
   const record = session as SessionRecord;
-  if (record.open || !isOpenForDismissal(record)) {
+  if (record.open) {
     return null;
   }
-  // Not the request in flight: C# says it ran that one before a popup kept mounted tells the session of its open.
-  return record.listOpen ?? record.pressOpen?.trigger ?? null;
+  if (record.typedOpen !== null) {
+    return record.typedOpen;
+  }
+  if (isOpenForDismissal(record)) {
+    // Not the request in flight: C# says it ran that one before a popup kept mounted tells the session of its open.
+    return record.listOpen ?? record.pressOpen?.trigger ?? null;
+  }
+  return null;
 }
 
 // The scenario suite, 2026-12-15: the same round trip after a key. Base UI's popup is open from its arrow key's commit, so an
@@ -2286,6 +2298,22 @@ export function requestListOpen(session: InteractionSession, trigger: Element, c
   send();
   if (channel.synchronous) {
     setListOpen(record, null);
+  }
+}
+
+// The review of the fixes, 2026-12-16: Base UI opens a Combobox in its typed change's handler. On Server C# decides that open,
+// so nothing here has asked for it. The input handles its own Escape meanwhile, so the dismissal does not count it as open.
+/**
+ * Notes that C# is about to open the popup for a text typed into an input, or that it answered the text without opening.
+ * @param session The session.
+ * @param input The input, or `null` when no open comes.
+ */
+export function expectTypedOpen(session: InteractionSession, input: Element | null): void {
+  const record = session as SessionRecord;
+  const ends = input === null && record.typedOpen !== null;
+  record.typedOpen = record.open ? null : input;
+  if (ends) {
+    record.events.emit(OPEN_DECLINED_EVENT);
   }
 }
 
