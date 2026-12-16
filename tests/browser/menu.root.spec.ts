@@ -618,9 +618,11 @@ test.describe('<Menu.Root />', () => {
 
       test.describe('focus guards', () => {
         test('closes the menu and moves focus to the next element when tabbing forward from the open menu', async ({ page, mode }) => {
-          await render(page, mode, { ...base, inputs: true, modal: false });
+          const fixture = await render(page, mode, { ...base, inputs: true, modal: false });
           await trigger(page).click();
           await expect(popup(page)).toBeVisible();
+          // The page's first popup loads the scripts that handle Tab.
+          await expect(fixture).toHaveAttribute('data-popup-attached', 'true');
 
           await page.getByTestId('item-1').focus();
           await page.keyboard.press('Tab');
@@ -630,9 +632,11 @@ test.describe('<Menu.Root />', () => {
         });
 
         test('closes the menu and moves focus to the trigger when shift-tabbing from the open menu', async ({ page, mode }) => {
-          await render(page, mode, { ...base, inputs: true });
+          const fixture = await render(page, mode, { ...base, inputs: true });
           await trigger(page).click();
           await expect(popup(page)).toBeVisible();
+          // The page's first popup loads the scripts that handle Tab.
+          await expect(fixture).toHaveAttribute('data-popup-attached', 'true');
 
           await page.getByTestId('item-1').focus();
           await page.keyboard.press('Shift+Tab');
