@@ -178,7 +178,7 @@ public sealed class NumberFieldTypingTests : IDisposable
         // Amended 2026-12-01 (audit finding F4): the paste's revision is echoed with the unchanged text, as every report's is,
         // or the module, a revision ahead, would drop C#'s later texts; this title asserted that nothing was sent.
         Assert.Equal(updates + 1, test.NumberFieldOptions.Count);
-        Assert.Equal("""{"value":"1","revision":1}""", test.NumberFieldOptions[^1]);
+        Assert.Equal("""{"value":"1","revision":1,"hidden":"1"}""", test.NumberFieldOptions[^1]);
     }
 
     [Fact(DisplayName = "calls onValueChange and onValueCommitted on wheel")]

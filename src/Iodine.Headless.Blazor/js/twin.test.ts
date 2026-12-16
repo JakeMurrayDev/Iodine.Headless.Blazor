@@ -189,6 +189,28 @@ describe('disposeOnLost', () => {
     expect(disposals).toHaveBeenCalledTimes(1);
   });
 
+  // The third round of the typing review, R3-6: a field sends a lost report again every two seconds while the connection is down.
+  it('port: a report that fails is an uncaught error once, not each time it is sent again', async () => {
+    const reported = vi.fn();
+    vi.stubGlobal('reportError', reported);
+    const channel = createTwinChannel({
+      invokeMethod<T>(): T {
+        throw new Error('The current dispatcher does not support synchronous calls from JS to .NET.');
+      },
+      invokeMethodAsync<T>(): Promise<T> {
+        return Promise.reject(new Error("Cannot send data if the connection is not in the 'Connected' State."));
+      },
+    });
+
+    channel.report('OnEdit', {});
+    channel.report('OnEdit', {}, true);
+    channel.report('OnEdit', {}, true);
+    await settle();
+
+    expect(reported).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+
   it('port: without a channel the handle is returned as it is', () => {
     const handle = { update() {}, dispose() {} };
     const dispose = handle.dispose;

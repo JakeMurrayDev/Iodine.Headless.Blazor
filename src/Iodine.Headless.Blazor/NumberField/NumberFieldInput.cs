@@ -48,7 +48,6 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
     private TwinHandle<NumberFieldOptions>? handle;
     private NumberFieldOptions? sentOptions;
     private NumberFieldInputOptions? sentInput;
-    private string? sentHidden;
     private string? renderedValue;
     private int renderedVersion;
     private int sentVersion;
@@ -249,7 +248,6 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
             // Any update since the page was last heard can be lost.
             sentRepeats = root.RepeatedReports;
             sentInput = null;
-            sentHidden = null;
             sentVersion = -1;
         }
 
@@ -276,7 +274,6 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
             }
 
             sentInput = InputOptions(root, allowed, hasMin, hasMax, wheel, disabled, readOnly);
-            sentHidden = hidden;
             sentOptions = new NumberFieldOptions { Value = shown, Revision = revision, Version = sentVersion == 0 ? null : sentVersion, Input = sentInput, Hidden = hidden };
             TwinReferences? references = null;
             if (root.HiddenInput is { } hiddenInput)
@@ -298,21 +295,15 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
             return;
         }
 
-        // ADR 16 rule 7: the input part goes only with an update that changes it, and the hidden value only with one that
-        // answers a report and changes it (a held submit waits for such an answer, audit finding F7, so a stepper's update
-        // stays small); the module keeps the last ones.
+        // ADR 16 rule 7: the input part goes only with an update that changes it, and the module keeps the last one. The hidden
+        // value goes with every answer to a report, which a held submit waits for (audit finding F7), and not with a stepper's
+        // update: the answer that changed it can be lost with the connection, and a later one answers for both (R3-1 of the
+        // typing review, 2026-12-16).
         NumberFieldInputOptions? input = null;
         if (gateChanged)
         {
             sentInput = InputOptions(root, allowed, hasMin, hasMax, wheel, disabled, readOnly);
             input = sentInput;
-        }
-
-        string? hiddenUpdate = null;
-        if ((echoes || again) && !string.Equals(sentHidden, hidden, StringComparison.Ordinal))
-        {
-            sentHidden = hidden;
-            hiddenUpdate = hidden;
         }
 
         sentVersion = version;
@@ -323,7 +314,7 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
             Version = rewritten ? version : null,
             Caret = rewritten && root.TextCaret is var caret && caret != NumberFieldCaret.After(text) ? [caret.Anchor, caret.Focus] : null,
             Input = input,
-            Hidden = hiddenUpdate,
+            Hidden = echoes || again ? hidden : null,
         };
         await handle.UpdateAsync(sentOptions);
     }

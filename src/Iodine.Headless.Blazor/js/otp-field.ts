@@ -315,7 +315,7 @@ function attachWith(
   };
   // C# writes the hidden input before it answers the edit, so a submit goes ahead with the answer.
   const reports = openReports();
-  const submits = holdSubmits(root, { form: owningForm, behind: () => answered < lastEdit, resend: reports.resend });
+  const submits = holdSubmits(root, { form: owningForm, behind: () => answered < lastEdit });
 
   const apply = (next: OtpFieldOptions, initial: boolean) => {
     options = next;
@@ -420,7 +420,7 @@ function attachWith(
     if (event) {
       decide(twin, EDIT_POINT, event, 'run');
     }
-    reports.send(revision, () => twin.report('OnEdit', report));
+    reports.send(revision, (again) => twin.report('OnEdit', report, again));
     selectOpenSlot();
     return true;
   };
@@ -752,6 +752,7 @@ function attachWith(
       }
       trackers.clear();
       ended.clear();
+      reports.stop();
       submits.dispose();
     },
   });

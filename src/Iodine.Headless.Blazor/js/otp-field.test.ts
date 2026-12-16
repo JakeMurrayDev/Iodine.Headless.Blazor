@@ -948,7 +948,7 @@ describe('otp-field: form (OTP-FRM-14, OTP-EVT-13)', () => {
       const { slots, fake } = submittable({ value: '1234' });
       slots[4].focus();
       type(slots[4], '5');
-      vi.advanceTimersByTime(9000);
+      vi.advanceTimersByTime(2400);
       type(slots[5], '6');
 
       expect(fake.reported<OtpFieldEditReport>('OnEdit').map(({ revision, raw }) => [revision, raw])).toEqual([[1, '5'], [1, '5'], [2, '6']]);

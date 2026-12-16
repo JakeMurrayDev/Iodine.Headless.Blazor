@@ -347,15 +347,15 @@ function warnOnce(message: string): void {
 }
 
 /**
- * How long a submit held for C#'s answer waits, after the answer, for the hidden input to take C#'s value before it goes
- * with the value the hidden input holds (audit finding F7, bounded by the review of 2026-12-01). The value arrives in the
+ * How long a submit held for C#'s answer waits, after the answer, for the hidden input to take C#'s value before the module
+ * writes it and the submit goes (audit finding F7, bounded by the review of 2026-12-01). The value arrives in the
  * answer's round trip, so the bound only ends a hold the value never ends.
  */
 export const HELD_SUBMIT_BOUND_MS = 2000;
 
 // The input handle's line of reports, on the input element, so a scrub step takes the next revision of it.
 const inputReports = Symbol('iodine.numberField.inputReports');
-type RevisionedInput = HTMLInputElement & { [inputReports]?: (deliver: (revision: number) => void) => void };
+type RevisionedInput = HTMLInputElement & { [inputReports]?: (deliver: (revision: number, again: boolean) => void) => void };
 
 /**
  * Attaches the input role to the visible input of a number field, or the scrub role to a ScrubArea or ScrubAreaCursor
@@ -445,9 +445,9 @@ export function attach(
     return { start: start === 0 ? null : length - start, end: end === 0 ? null : length - end };
   };
   const reports = openReports();
-  const reportStep = (deliver: (revision: number) => void) => {
+  const reportStep = (deliver: (revision: number, again: boolean) => void) => {
     const step = nextRevision();
-    reports.send(step, () => deliver(step));
+    reports.send(step, (again) => deliver(step, again));
   };
   input[inputReports] = reportStep;
   const releaseMirror = hidden !== null ? mirrorValueAttribute(hidden) : null;
@@ -458,9 +458,9 @@ export function attach(
   let answered = 0;
   let expectedHidden: string | null = null;
   // The review of the audit fixes (2026-12-01): the `form` module's write of C#'s value arrives with C#'s answer, in the same
-  // round trip. A hidden input that never takes it (the browser sanitising the value, no `form` module write) is given up
-  // `HELD_SUBMIT_BOUND_MS` after the answer, and the value it holds goes, so a submit is never held for ever. The timer runs
-  // while the value is awaited.
+  // round trip. `HELD_SUBMIT_BOUND_MS` after the answer a hidden input that never took it (a connection that dropped, no `form`
+  // module write) takes it here, and the submit goes, so none is held for ever, also when the browser sanitises the value. The
+  // timer runs while the value is awaited.
   let unwritten: ReturnType<typeof setTimeout> | undefined;
   const stopAwaiting = () => {
     clearTimeout(unwritten);
@@ -469,7 +469,6 @@ export function attach(
   const submits = holdSubmits(input, {
     form: () => hidden?.form ?? input.form,
     behind: () => answered < revision || (unwritten !== undefined && hidden!.value !== expectedHidden),
-    resend: reports.resend,
   });
   const onHiddenWritten = () => {
     if (unwritten !== undefined && hidden!.value === expectedHidden) {
@@ -490,7 +489,7 @@ export function attach(
     const step = deferredStep;
     deferredStep = null;
     if (step !== null && !disposed) {
-      reports.send(step.revision, () => twin.report('OnKeyStep', step));
+      reports.send(step.revision, (again) => twin.report('OnKeyStep', step, again));
     }
   };
   const stepChannel = typeof MessageChannel === 'function' ? new MessageChannel() : null;
@@ -509,9 +508,9 @@ export function attach(
   };
   const send = <T extends object>(method: string, payload: T & { revision?: number }) => {
     flushStep();
-    const deliver = () => twin.report(method, payload);
+    const deliver = (again: boolean) => twin.report(method, payload, again);
     if (payload.revision === undefined) {
-      deliver();
+      deliver(false);
     } else {
       reports.send(payload.revision, deliver);
     }
@@ -532,8 +531,13 @@ export function attach(
       }
       stopAwaiting();
       if (hidden !== null && hidden.value !== expectedHidden) {
+        const held = hidden.value;
         unwritten = setTimeout(() => {
           unwritten = undefined;
+          // The write went with the connection (the third round of the typing review, R3-1). Another value is a later one of C#'s.
+          if (hidden.value === held) {
+            hidden.value = expectedHidden!;
+          }
           submits.settle();
         }, HELD_SUBMIT_BOUND_MS);
       }
@@ -902,6 +906,7 @@ export function attach(
       deferredStep = null;
       stepChannel?.port1.close();
       stepChannel?.port2.close();
+      reports.stop();
       submits.dispose();
     },
   });
@@ -1132,8 +1137,8 @@ function attachScrubArea(area: ScrubElement, initial: NumberFieldScrubOptions, t
       const delta = vertical ? -event.movementY : event.movementX;
       if (delta !== 0) {
         const info = eventInfo(event);
-        const deliver = (revision: number) => twin.report('OnScrubStep', { delta, revision, event: info } satisfies NumberFieldScrubStepReport);
-        const line = input?.[inputReports] ?? ((step: typeof deliver) => step(0));
+        const deliver = (revision: number, again: boolean) => twin.report('OnScrubStep', { delta, revision, event: info } satisfies NumberFieldScrubStepReport, again);
+        const line = input?.[inputReports] ?? ((step: typeof deliver) => step(0, false));
         line(deliver);
       }
     }

@@ -242,6 +242,21 @@ public sealed class NumberFieldLateAnswerTests : IDisposable
         Assert.True(answer.TryGetProperty("input", out _));
     }
 
+    // The answer to the last digit went with a connection that dropped, and the answer to the blur covers both reports (R3-1).
+    [Fact(DisplayName = "port: every answer names the hidden input's value, as the one that changed it can be lost")]
+    [Trait("Requirement", "NUM-FRM-01")]
+    public async Task Every_answer_names_the_hidden_value()
+    {
+        IRenderedComponent<NumberFieldRoot> cut = Render(5);
+        await test.EditAsync(cut, new { insert = "7", start = 1, end = 1 }, text: "57");
+        int answers = test.NumberFieldOptions.Count;
+
+        await test.BlurAsync(cut, "57");
+
+        Assert.True(test.NumberFieldOptions.Count > answers);
+        Assert.Equal("57", JsonDocument.Parse(test.NumberFieldOptions[^1]).RootElement.GetProperty("hidden").GetString());
+    }
+
     [Fact(DisplayName = "port: the reports of an input rendered anew start again")]
     [Trait("Requirement", "NUM-EVT-15")]
     public async Task The_reports_of_an_input_rendered_anew_start_again()

@@ -479,3 +479,45 @@ for (const delay of [0, 100, 400]) {
     });
   }
 }
+
+// The third round, R3-1: on Server the page confirms the batch of a digit before C# answers it, so the batch can arrive and the
+// answer be lost. The answer to the blur covers both reports.
+test('port: Enter in the next field posts the number the page shows after the connection dropped with the answer to its last digit, 100 ms each way', async ({ page, mode }) => {
+  test.skip(mode === 'wasm', 'WebAssembly has no circuit to lose.');
+  const circuit = await droppingCircuit(page, 100);
+  const form = await openForm(page, mode, 0, '?fields=nn');
+
+  await form.fixture.getByTestId('first').focus();
+  await page.keyboard.type('7');
+  await page.waitForTimeout(600);
+  await page.keyboard.type('8');
+  // The batch is here after 200 ms; the answer leaves after 300.
+  await page.waitForTimeout(250);
+  circuit.lose('answer');
+  await page.waitForTimeout(100);
+  await circuit.drop();
+  await page.keyboard.press('Tab');
+  await page.waitForTimeout(500);
+  await page.keyboard.press('Enter');
+
+  await form.expectPosts(['first=78&second=&action=save']);
+});
+
+// R3-2: what the connection took comes back by itself.
+for (const delay of [0, 100]) {
+  test(`port: AutoSubmit posts a code whose last digit the connection took, with nothing typed after it, ${delay} ms each way`, async ({ page, mode }) => {
+    test.skip(mode === 'wasm', 'WebAssembly has no circuit to lose.');
+    const circuit = await droppingCircuit(page, delay);
+    const form = await openForm(page, mode, 0, '?fields=on&auto');
+
+    await form.fixture.getByTestId('first-0').focus();
+    await page.keyboard.type('12345', { delay: PACE });
+    await page.waitForTimeout(200 + 4 * delay);
+    circuit.lose('report');
+    await page.keyboard.type('6');
+    await page.waitForTimeout(50 + 2 * delay);
+    await circuit.drop();
+
+    await form.expectPosts(['first=123456&second=']);
+  });
+}

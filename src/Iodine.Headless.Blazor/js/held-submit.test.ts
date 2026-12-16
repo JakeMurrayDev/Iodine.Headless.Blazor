@@ -203,9 +203,9 @@ describe('held-submit: the fields of one form', () => {
     vi.advanceTimersByTime(HELD_SUBMIT_BOUND_MS - 1);
     expect(posts).toEqual([]);
     vi.advanceTimersByTime(1);
-    expect(posts).toEqual(['form a= action=save']);
+    expect(posts).toEqual(['form a=7 action=save']);
 
-    // A hidden input that does not take the value holds no later submit up.
+    // The wait is over for a later submit as well.
     press();
     expect(posts).toHaveLength(2);
   });
@@ -351,20 +351,59 @@ describe('held-submit: the fields of one form', () => {
     expect(posts).toEqual([kind === 'otp' ? 'form a=1234 action=save' : 'form a=7 action=save']);
   });
 
-  it('port: a submit long after the connection lost a report asks for its answer at once', async () => {
+  // The third round, R3-2: nothing but a submit or the next edit sent a lost report again, so a code whose last digit the
+  // connection took stayed on the page as it was, and AutoSubmit never came.
+  it.each(kinds)('port: a report the connection lost is sent again by itself until it is answered, and not once the field has gone, %s', (kind) => {
     vi.useFakeTimers();
-    const field = add('number', 'a', { required: true });
-    const posts = recordPosts();
+    const field = add(kind, 'a');
+    const before = field.sent().length;
+    const sent = () => field.sent().slice(before).map((revision) => revision - before);
     field.type('7');
+    vi.advanceTimersByTime(1999);
+    expect(sent()).toEqual([1]);
+
+    vi.advanceTimersByTime(2500);
+    expect(sent()).toEqual([1, 1, 1]);
+    field.answer();
     vi.advanceTimersByTime(9000);
-    expect(field.sent()).toEqual([1]);
+    expect(sent()).toEqual([1, 1, 1]);
+
+    field.type('78');
+    field.handle.dispose();
+    vi.advanceTimersByTime(9000);
+    expect(sent()).toEqual([1, 1, 1, 2]);
+  });
+
+  // The third round, R3-1: the answer to the last digit went with the connection, and the `form` module's write with it. The
+  // answer to the blur covers both reports, so nothing was sent again, and the form posted the number from before the digit.
+  it('port: a value the hidden input never got is written when the wait for it ends', () => {
+    vi.useFakeTimers();
+    const number = add('number', 'a', { required: true });
+    const posts = recordPosts();
+    number.type('7');
+    number.answer();
+    number.type('78');
+    number.answer({ write: false });
 
     press();
-    expect(field.sent()).toEqual([1, 1]);
-    field.answer({ write: false });
-    await vi.advanceTimersByTimeAsync(0);
+    vi.advanceTimersByTime(HELD_SUBMIT_BOUND_MS);
 
-    expect(posts).toEqual(['form a=7 action=save']);
+    expect(posts).toEqual(['form a=78 action=save']);
+  });
+
+  it('port: a value C# wrote to the hidden input meanwhile stays when that wait ends', { tags: ['coverage'] }, () => {
+    vi.useFakeTimers();
+    const number = add('number', 'a', { required: true });
+    const posts = recordPosts();
+    number.type('7');
+    number.answer({ write: false });
+    // A step button's value, whose update names no hidden value.
+    number.hidden.value = '8';
+
+    press();
+    vi.advanceTimersByTime(HELD_SUBMIT_BOUND_MS);
+
+    expect(posts).toEqual(['form a=8 action=save']);
   });
 
   it('port: a report that is answered is not sent again while a person types on', { tags: ['coverage'] }, () => {

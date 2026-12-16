@@ -475,7 +475,7 @@ describe('number-field module: the input role', () => {
     // The review of the audit fixes (2026-12-01): a hidden input that never takes C#'s value (a browser that sanitises it, a
     // `form` module that does not write it) must not hold the submit for ever; after 2 s from C#'s answer it goes with the
     // value the hidden input holds.
-    it('port: a held submit goes 2 s after C#\'s answer with the value the hidden input holds when it never takes C#\'s (F7)', () => {
+    it('port: a held submit goes 2 s after C#\'s answer with C#\'s value when the hidden input never took it (F7)', () => {
       vi.useFakeTimers();
       try {
         const { input, hidden, handle } = mount({ ...EN_US, hidden: '' });
@@ -488,7 +488,7 @@ describe('number-field module: the input role', () => {
         expect(submits).toEqual([]);
         vi.advanceTimersByTime(1);
 
-        expect(submits).toEqual([{ value: '', submitter: 'go' }]);
+        expect(submits).toEqual([{ value: '50', submitter: 'go' }]);
       } finally {
         vi.useRealTimers();
       }

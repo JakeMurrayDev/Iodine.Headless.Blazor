@@ -18,18 +18,19 @@ export const RESEND_AFTER_MS = 2000;
 /**
  * The reports of a field that C# has yet to answer. Blazor sends nothing again after a connection that dropped and came back,
  * and says nothing of it: the report, or the answer, is gone (R2-3 of that review). A report without an answer goes again
- * before the next one, and while a submit waits; C# takes each revision once and answers it each time.
+ * before the next one, and every `RESEND_AFTER_MS` until it has one (R3-2: the last digit of a code has no next one, and the
+ * page showed the code without it for good); C# takes each revision once and answers it each time.
  */
 export interface OpenReports {
-  /** Sends a report, behind the ones that were lost. */
-  send(revision: number, deliver: () => void): void;
+  /** Sends a report, behind the ones that were lost. `deliver` learns whether it runs again. */
+  send(revision: number, deliver: (again: boolean) => void): void;
   /**
    * Takes the reports C# answered off the list.
    * @returns Whether one was sent again, so what C# wrote besides its answer can be lost too.
    */
   answer(revision: number): boolean;
-  /** Sends the reports again that got no answer for `RESEND_AFTER_MS`. */
-  resend(): void;
+  /** Ends the list with the field: nothing is sent again. */
+  stop(): void;
 }
 
 /**
@@ -37,17 +38,22 @@ export interface OpenReports {
  * @returns The list.
  */
 export function openReports(): OpenReports {
-  let open: { revision: number; deliver(): void }[] = [];
+  let open: { revision: number; deliver(again: boolean): void }[] = [];
   let heardAt = 0;
   let resent = false;
+  let timer: ReturnType<typeof setInterval> | undefined;
   const resend = () => {
     if (open.length > 0 && Date.now() - heardAt >= RESEND_AFTER_MS) {
       heardAt = Date.now();
       resent = true;
       for (const report of open) {
-        report.deliver();
+        report.deliver(true);
       }
     }
+  };
+  const rest = () => {
+    clearInterval(timer);
+    timer = undefined;
   };
   return {
     send(revision, deliver) {
@@ -56,16 +62,23 @@ export function openReports(): OpenReports {
         heardAt = Date.now();
       }
       open.push({ revision, deliver });
-      deliver();
+      timer ??= setInterval(resend, RESEND_AFTER_MS / 4);
+      deliver(false);
     },
     answer(revision) {
       const lost = resent;
       open = open.filter((report) => report.revision > revision);
       resent &&= open.length > 0;
       heardAt = Date.now();
+      if (open.length === 0) {
+        rest();
+      }
       return lost;
     },
-    resend,
+    stop() {
+      open = [];
+      rest();
+    },
   };
 }
 
@@ -75,8 +88,6 @@ export interface PostingField {
   form(): HTMLFormElement | null;
   /** Tells whether C# has yet to answer a report of the field, or the hidden input has yet to take the value it answered. */
   behind(): boolean;
-  /** Sends the field's lost reports again. */
-  resend(): void;
 }
 
 /** A field's part in the hold of submits. */
@@ -219,28 +230,10 @@ function watch(root: EventTarget): FieldTree {
       submit.left = true;
     }
   };
-  const resend = () => {
-    for (const field of fields) {
-      if (field.behind()) {
-        field.resend();
-      }
-    }
-  };
-  let resending: ReturnType<typeof setInterval> | undefined;
   const hold = (form: HTMLFormElement, submit: HeldSubmit) => {
     held.set(form, submit);
-    if (resending === undefined) {
-      resending = setInterval(resend, RESEND_AFTER_MS / 4);
-      root.addEventListener('keydown', onLeave, true);
-      root.addEventListener('pointerdown', onLeave, true);
-    }
-    resend();
-  };
-  const rest = () => {
-    clearInterval(resending);
-    resending = undefined;
-    root.removeEventListener('keydown', onLeave, true);
-    root.removeEventListener('pointerdown', onLeave, true);
+    root.addEventListener('keydown', onLeave, true);
+    root.addEventListener('pointerdown', onLeave, true);
   };
 
   const settle = () => {
@@ -253,8 +246,9 @@ function watch(root: EventTarget): FieldTree {
         }
       }
     }
-    if (held.size === 0 && resending !== undefined) {
-      rest();
+    if (held.size === 0) {
+      root.removeEventListener('keydown', onLeave, true);
+      root.removeEventListener('pointerdown', onLeave, true);
     }
   };
 

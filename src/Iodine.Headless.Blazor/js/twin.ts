@@ -69,9 +69,9 @@ export interface TwinChannel {
    * rejects because the twin is gone (its circuit no longer available, its reference disposed) marks the channel lost:
    * later reports send nothing, `decide` returns the fallback, and the `onLost` callbacks run once. Only Blazor's own
    * sentences count. Any other rejection (a failure of the twin's handler) is reported as an uncaught error
-   * (`reportError`) and leaves the channel live.
+   * (`reportError`) and leaves the channel live, unless the delivery is sent `again`: the first one reported it.
    */
-  report(methodName: string, payload: unknown): void;
+  report(methodName: string, payload: unknown, again?: boolean): void;
   /**
    * Registers a callback that runs once when the channel learns its twin is gone, so the module can dispose the orphaned
    * handle; it runs at once when the channel is already lost.
@@ -157,14 +157,14 @@ export function createTwinChannel(twin: DotNetTwin): TwinChannel {
     get lastDecisionWasSynchronous() {
       return lastSynchronous;
     },
-    report(methodName, payload) {
+    report(methodName, payload, again = false) {
       if (lost) {
         return;
       }
       twin.invokeMethodAsync<void>(methodName, JSON.stringify(payload)).catch((error: unknown) => {
         if (isLostTwin(error)) {
           markLost();
-        } else {
+        } else if (!again) {
           reportFailure(error);
         }
       });
