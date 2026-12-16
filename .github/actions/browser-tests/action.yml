@@ -38,6 +38,7 @@ runs:
       # run may hold no test at all, which is not a failure; a shard of a full run without a test is one. Retries stay 0 and
       # --fail-on-flaky-tests guards the gate (ADR 11 section 4).
       # IODINE_CROSS_BROWSER adds the Firefox and WebKit projects to the config; without it the config has server and wasm alone.
+      # Their suite is a part of the specs, so a scoped run of theirs without a test named specs outside it, and fails.
       shell: bash
       env:
         IODINE_CROSS_BROWSER: ${{ (startsWith(inputs.project, 'firefox-') || startsWith(inputs.project, 'webkit-')) && 'suite' || '' }}
@@ -50,7 +51,7 @@ runs:
       run: |
         args=("--project=$PROJECT" "--shard=$SHARD/$SHARDS" --fail-on-flaky-tests "--repeat-each=$REPEAT_EACH")
         read -ra spec_files <<< "$SPECS"
-        if [ "${#spec_files[@]}" -gt 0 ]; then args+=(--pass-with-no-tests); fi
+        if [ "${#spec_files[@]}" -gt 0 ] && [ -z "$IODINE_CROSS_BROWSER" ]; then args+=(--pass-with-no-tests); fi
         npx playwright test "${args[@]}" "${spec_files[@]}"
     - uses: actions/upload-artifact@v6
       if: always()

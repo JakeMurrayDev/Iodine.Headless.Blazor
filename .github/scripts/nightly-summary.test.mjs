@@ -1,4 +1,8 @@
 // @vitest-environment node
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { summarizeNightly } from './nightly-summary.mjs';
 
@@ -72,6 +76,32 @@ describe('nightly summary', () => {
     expect(summarizeNightly(report([spec('server only', [test('wasm', 'skipped')])], { skipped: 1 })).ok).toBe(false);
   });
 
+  it('fails a run that lacks an expected project, or in which one ran no test, and names it', () => {
+    const passed = report([spec('moves', [test('server', 'expected'), test('wasm', 'skipped')])], { expected: 1, skipped: 1 });
+    expect(summarizeNightly(passed, { projects: ['server'] }).ok).toBe(true);
+
+    const skippedAlone = summarizeNightly(passed, { projects: ['server', 'wasm'] });
+    expect(skippedAlone.ok).toBe(false);
+    expect(skippedAlone.markdown).toContain('**No test ran in:** wasm');
+
+    const missing = summarizeNightly(passed, { projects: ['server', 'firefox-server', 'webkit-wasm'] });
+    expect(missing.ok).toBe(false);
+    expect(missing.markdown).toContain('**No test ran in:** firefox-server, webkit-wasm');
+  });
+
+  it('takes the heading and the expected projects on the command line', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'nightly-summary-')), 'merged-report.json');
+    writeFileSync(file, JSON.stringify(report([spec('moves', [test('firefox-server', 'expected')])], { expected: 1 })));
+    const run = (...args) => spawnSync(process.execPath, ['.github/scripts/nightly-summary.mjs', file, ...args], { env: { ...process.env, GITHUB_STEP_SUMMARY: '' }, encoding: 'utf8' });
+
+    const complete = run('Cross-browser L4', '--projects=firefox-server');
+    expect(complete.stdout).toMatch(/^### Cross-browser L4\n/);
+    expect(complete.status).toBe(0);
+    const missing = run('--projects=firefox-server,webkit-server', 'Cross-browser L4');
+    expect(missing.stdout).toContain('**No test ran in:** webkit-server');
+    expect(missing.status).toBe(1);
+  });
+
   it('heads the summary with the run it is given, the Chromium nightly by default', () => {
     const passed = report([spec('moves', [test('server', 'expected')])], { expected: 1 });
     expect(summarizeNightly(passed).markdown).toMatch(/^### Nightly L4 \(full, both render modes/);
@@ -91,10 +121,10 @@ describe('nightly summary', () => {
       ),
     );
     expect(ok).toBe(true);
-    expect(markdown).toContain('Excluded by tests/browser/cross-browser.ts: firefox-server 1, webkit-server 1');
+    expect(markdown).toContain('Skipped for their engine, with the reason in the report: firefox-server 1, webkit-server 1');
   });
 
   it('says nothing of exclusions on a run that has none', () => {
-    expect(summarizeNightly(report([spec('moves', [test('server', 'expected')])])).markdown).not.toContain('Excluded by');
+    expect(summarizeNightly(report([spec('moves', [test('server', 'expected')])])).markdown).not.toContain('Skipped for their engine');
   });
 });

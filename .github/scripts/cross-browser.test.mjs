@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { EXCLUSIONS, SUITE } from '../../tests/browser/cross-browser.ts';
 
@@ -57,6 +59,23 @@ describe('the cross-browser suite', () => {
       expect(reason.length).toBeGreaterThan(30);
       expect(Object.keys(titles).length).toBeGreaterThan(0);
     }
+  });
+
+  it('fails a job whose specs are none of the suite, where a scoped Chromium shard may be empty', () => {
+    // The step's own script, with a `npx` that prints what it is given.
+    const action = readFileSync('.github/actions/browser-tests/action.yml', 'utf8');
+    const script = /- name: Test \(browser\)[\s\S]*?\n {6}run: \|\n((?: {8}.*\n)+)/.exec(action)[1].replace(/^ {8}/gm, '');
+    const bin = mkdtempSync(join(tmpdir(), 'browser-tests-'));
+    writeFileSync(join(bin, 'npx'), '#!/bin/bash\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+    const args = (project, request, specs) =>
+      spawnSync('bash', ['-euo', 'pipefail', '-c', script], {
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, PROJECT: project, IODINE_CROSS_BROWSER: request, SPECS: specs, SHARD: '1', SHARDS: '1', REPEAT_EACH: '1' },
+        encoding: 'utf8',
+      }).stdout.trim().split('\n');
+
+    expect(args('server', '', 'tabs.spec.ts')).toContain('--pass-with-no-tests');
+    expect(args('server', '', '')).not.toContain('--pass-with-no-tests');
+    expect(args('firefox-server', 'suite', 'tabs.spec.ts')).toEqual(['playwright', 'test', '--project=firefox-server', '--shard=1/1', '--fail-on-flaky-tests', '--repeat-each=1', 'tabs.spec.ts']);
   });
 
   it('runs on both engines through the shared action, which installs the one browser a job needs', () => {

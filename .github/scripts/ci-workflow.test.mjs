@@ -143,7 +143,7 @@ describe('the other workflows', () => {
   it('let a browser run without a test pass only when it was scoped to spec files', () => {
     const action = readFileSync('.github/actions/browser-tests/action.yml', 'utf8');
     expect(action.match(/--pass-with-no-tests/g)).toHaveLength(1);
-    expect(action).toContain('if [ "${#spec_files[@]}" -gt 0 ]; then args+=(--pass-with-no-tests); fi');
+    expect(action).toContain('if [ "${#spec_files[@]}" -gt 0 ] && [ -z "$IODINE_CROSS_BROWSER" ]; then args+=(--pass-with-no-tests); fi');
     expect(action).toContain("IODINE_FIXTURE_RELEASE: ${{ inputs.release == 'true' && '1' || '' }}");
   });
 
