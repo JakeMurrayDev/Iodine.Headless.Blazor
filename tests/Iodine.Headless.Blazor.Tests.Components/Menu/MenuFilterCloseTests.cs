@@ -184,6 +184,38 @@ public sealed class MenuFilterCloseTests : BunitContext
         Assert.Equal(reset, requests);
     }
 
+    // MNU-EVT-18's note of 2026-12-17: Base UI's effect sees the closed menu and the new query together; here the close
+    // commits inside the request, ahead of the query.
+    [Theory(DisplayName = "port: a menu that OnValueChange closes opens again unfiltered")]
+    [Trait("Requirement", "MNU-EVT-18")]
+    [InlineData("", "n")]
+    [InlineData("ren", "rena", Traits = ["Coverage", "release-readiness"])]
+    public async Task A_menu_its_own_query_closes_is_reset(string query, string edit)
+    {
+        List<(string Value, EventReason Reason)> requests = [];
+        IRenderedComponent<MenuFilterInputHost> cut = null!;
+        cut = Render<MenuFilterInputHost>(p => p
+            .Add(x => x.DefaultQuery, query)
+            .Add(x => x.KeepMounted, true)
+            .Add(x => x.OnValueChange, (ValueChangeEventArgs<string> args) =>
+            {
+                requests.Add((args.Value, args.Details.Reason));
+                cut.Render(p => p.Add(x => x.Open, false));
+            }));
+        MenuFilterTwin twin = ((DotNetObjectReference<MenuFilterTwin>)module.Invocations["attach"].Last(i => ((string)i.Arguments[1]!).Contains("\"part\":\"input\"", StringComparison.Ordinal)).Arguments[2]!).Value;
+
+        await cut.InvokeAsync(() => twin.OnValueChange($$"""{"value":"{{edit}}","reason":"input-change","event":null,"seq":1}"""));
+        cut.WaitForAssertion(() => Assert.Equal([(edit, EventReason.InputChange), ("", EventReason.PopupClose)], requests));
+
+        cut.Render(p => p.Add(x => x.Open, true));
+        cut.WaitForAssertion(() =>
+        {
+            string update = LastUpdate();
+            Assert.Contains("\"open\":true", update, StringComparison.Ordinal);
+            Assert.Contains("\"value\":\"\"", update, StringComparison.Ordinal);
+        });
+    }
+
     private string LastUpdate() =>
         (string)handle.Invocations["update"].Last(i => ((string)i.Arguments[0]!).Contains("\"part\":\"input\"", StringComparison.Ordinal)).Arguments[0]!;
 }

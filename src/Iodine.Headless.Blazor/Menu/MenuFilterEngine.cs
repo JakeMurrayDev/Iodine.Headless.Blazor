@@ -275,6 +275,7 @@ internal sealed class MenuFilterRootContext
     private readonly MenuSelection<bool> mounted;
     private bool wasOpen;
     private string? closeQuery;
+    private bool resetPending;
     private string? ownedKey;
     private int inputs;
     private bool inputCheckPending;
@@ -642,6 +643,12 @@ internal sealed class MenuFilterRootContext
             {
                 pendingRequests--;
             }
+
+            // MNU-EVT-18's note of 2026-12-17: the consumer closed the menu inside the request, ahead of the query's commit.
+            if (isEdit && !open.Value && provider.Value.Length > 0)
+            {
+                CloseQuery();
+            }
         }
 
         // A canceled or rewritten request moves the revision only now, after the parts heard the provider: they hear it again.
@@ -763,15 +770,7 @@ internal sealed class MenuFilterRootContext
         wasOpen = isOpen;
         if (closed && provider.Value.Length > 0)
         {
-            closeQuery = provider.Value;
-
-            // The sweep of 2026-12-02 (ADR 05 Amendments 2026-12-02): the reset's query request, the consumer's
-            // OnValueChange among it, fails into the provider instead of a discarded task.
-            Task reset = ResetOnCloseAsync();
-            if (provider.Owner is { } owner)
-            {
-                ConsumerTasks.Observe(reset, owner);
-            }
+            CloseQuery();
         }
         else if ((isOpen || !mounted.Value) && closeQuery is not null)
         {
@@ -799,10 +798,29 @@ internal sealed class MenuFilterRootContext
         }
     }
 
+    private void CloseQuery()
+    {
+        closeQuery = provider.Value;
+        if (resetPending)
+        {
+            return;
+        }
+
+        // The sweep of 2026-12-02 (ADR 05 Amendments 2026-12-02): the reset's query request, the consumer's
+        // OnValueChange among it, fails into the provider instead of a discarded task.
+        resetPending = true;
+        Task reset = ResetOnCloseAsync();
+        if (provider.Owner is { } owner)
+        {
+            ConsumerTasks.Observe(reset, owner);
+        }
+    }
+
     private async Task ResetOnCloseAsync()
     {
         // After the close's own commit, not inside the store's notification.
         await Task.Yield();
+        resetPending = false;
         await provider.RequestValueAsync("", EventReason.PopupClose, null);
         Track();
         Flush();

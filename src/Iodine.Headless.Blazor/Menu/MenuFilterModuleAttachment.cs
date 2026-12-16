@@ -9,7 +9,8 @@ namespace Iodine.Headless.Blazor;
 // move; an unchanged options record sends nothing (ADR 16 rule 7); a render during the pending first attach awaits it, then
 // sends its own options when they differ; a part that leaves while its attach is in flight gets TwinBase's no-op handle
 // (issue 132). A connection that drops takes a call under way with it, and Blazor sends the render again but not the call, so
-// a render on Server sends options again whose early update has no answer yet (the release-readiness work of 2026-12-17).
+// a render on Server sends an early update again that opens or closes the menu, or that follows one without an answer yet (the
+// release-readiness work of 2026-12-17). Other early updates, one for each letter typed, go once.
 /// <summary>Attaches a filter part's <c>menu-filter</c> handle and sends its options when they changed.</summary>
 internal sealed class MenuFilterModuleAttachment : IAsyncDisposable
 {
@@ -19,6 +20,7 @@ internal sealed class MenuFilterModuleAttachment : IAsyncDisposable
     private MenuFilterOptions? sent;
     private Task? attaching;
     private Task? early;
+    private bool repeats;
     private bool disposed;
 
     /// <summary>Initializes a new instance of the <see cref="MenuFilterModuleAttachment"/> class.</summary>
@@ -64,9 +66,9 @@ internal sealed class MenuFilterModuleAttachment : IAsyncDisposable
             await attaching;
         }
 
-        if (handle is not null && (options != sent || early is { IsCompleted: false }))
+        if (handle is not null && (options != sent || repeats))
         {
-            early = null;
+            repeats = false;
             sent = options;
             await handle.UpdateAsync(options);
         }
@@ -79,10 +81,10 @@ internal sealed class MenuFilterModuleAttachment : IAsyncDisposable
     {
         if (!disposed && handle is not null && options != sent)
         {
+            repeats = repeatsUnanswered && (repeats || options.Open != sent?.Open || early is { IsCompleted: false });
             sent = options;
-            Task update = handle.UpdateAsync(options).AsTask();
-            early = repeatsUnanswered ? update : null;
-            await update;
+            early = handle.UpdateAsync(options).AsTask();
+            await early;
         }
     }
 
