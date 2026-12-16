@@ -1,5 +1,5 @@
 import { type Locator } from '@playwright/test';
-import { expect, Fixture, holdCircuit, letFilteredListLand, test, type Page, type RenderMode } from './helpers';
+import { droppingCircuit, expect, Fixture, holdCircuit, letFilteredListLand, test, type Page, type RenderMode } from './helpers';
 
 // useMenuFilterItem.test.tsx and MenuFilterRoot.test.tsx's item-text and item-press titles (MNU-STA-17, PTR-20; M5 track
 // 12, issue 197; docs/components/menu.md) on `menu-filter-items` (its cases are in the fixture's header), titles verbatim
@@ -265,6 +265,25 @@ test.describe('the filter query over a fruit menu', () => {
     await page.getByRole('button', { name: 'Close' }).click();
 
     await expect.poll(async () => (await changes(fixture)).slice(before)).toEqual([':popup-close']);
+  });
+
+  // A dropped connection takes the server's answer with it, and the answer is the only thing that puts a refused text right.
+  test('port: shows the query again after a reconnect when the connection dropped as a change was canceled', async ({ page, mode }) => {
+    test.skip(mode !== 'server', 'only Server has a connection');
+    const circuit = await droppingCircuit(page, 0);
+    const fixture = await render(page, mode, { case: 'cancel' });
+    const filter = fruitInput(page);
+    await filter.focus();
+    circuit.lose('answer');
+    await page.keyboard.press('End');
+    await page.keyboard.type('x');
+    await expect(filter).toHaveValue('appx');
+    // The server's answer to the letter is on its way, and lost.
+    await page.waitForTimeout(300);
+    await circuit.drop();
+
+    await expect(filter).toHaveValue('app');
+    await expect(fixture).toHaveAttribute('data-value-changes', /appx:input-change$/);
   });
 
   // MNU-EVT-16, API-58.
