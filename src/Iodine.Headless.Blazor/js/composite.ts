@@ -3321,6 +3321,15 @@ function syncOpenAndMount(state: ListState, handle: ListHandle): void {
     }
   }
   state.previousFocusItemOnOpen = focusItemOnOpen;
+  const movedOn = handle.session.dataRef.current[LIST_MOVED_ON_KEY] as ListMovedOn | undefined;
+  if (movedOn && open !== state.previousOpen) {
+    if (!open) {
+      // The popup is on the page until the close's batch, and its focus manager reads the mark until then.
+      movedOn.closed = true;
+    } else if (movedOn.closed) {
+      delete handle.session.dataRef.current[LIST_MOVED_ON_KEY];
+    }
+  }
   if (!open) {
     clearOpenFocus(handle.session);
     // A close ends a wait to show (CMP-ALG-24's dated note), so the open it belonged to runs no search later.
@@ -3415,15 +3424,8 @@ function createListState(session: InteractionSession, list: CompositeListOptions
       if (details.open !== state.heldOpen) {
         dropHeldKeys(state);
       }
-      const movedOn = session.dataRef.current[LIST_MOVED_ON_KEY] as ListMovedOn | undefined;
       if (!details.open) {
-        // The popup is on the page until the close's batch, and its focus manager reads the mark until then.
-        if (movedOn) {
-          movedOn.closed = true;
-        }
         state.heldForText = false;
-      } else if (movedOn?.closed === true) {
-        delete session.dataRef.current[LIST_MOVED_ON_KEY];
       }
       const handle = currentHandle(state);
       if (!handle) {

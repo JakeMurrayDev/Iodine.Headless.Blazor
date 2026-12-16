@@ -286,14 +286,20 @@ internal abstract class SelectStore : PopupLifecycleStore<SelectStoreState>, IFl
         open ? state : state with { CloseEvent = details.Event, CloseByItemPress = details.Reason == EventReason.ItemPress };
 
     // On Server the focus-out that closes the list can cross the close of the item an Enter chose just before. Base UI raises
-    // one close there: by the time the focus leaves, its list has closed (ADR 04 Amendments 2026-12-16, point 3).
+    // one close there: by the time the focus leaves, its list has closed. The focus has left the field all the same, and no
+    // blur of the trigger says so (ADR 04 Amendments 2026-12-16, point 3). An open a controlled parent has yet to apply is
+    // no closed list.
     /// <inheritdoc />
     public override Task<bool> RequestOpenAsync(bool open, OpenChangeEventDetails details)
     {
         ArgumentNullException.ThrowIfNull(details);
-        return !open && details.Reason == EventReason.FocusOut && !State.Lifecycle.EffectiveOpen
-            ? Task.FromResult(false)
-            : base.RequestOpenAsync(open, details);
+        if (open || IsInert || details.Reason != EventReason.FocusOut || State.Lifecycle is not { Open: false, EffectiveOpen: false })
+        {
+            return base.RequestOpenAsync(open, details);
+        }
+
+        Dismissed?.Invoke();
+        return Task.FromResult(false);
     }
 
     // SEL-FOC-10, SEL-FRM-03 (SelectRoot.tsx:303-313): a committed focus-out or outside-press close marks the field.

@@ -1039,4 +1039,44 @@
         // SEL-ARIA-07: the hidden input gets the field's ids without the consumer's tokens.
         Assert.Equal(descriptionId, cut.Find("input[aria-hidden=\"true\"]").GetAttribute("aria-describedby"));
     }
+
+    // The review of 10fff074, 2026-12-16: on Server a Tab right behind the Enter that chooses takes the focus from the popup to the
+    // next field, so the trigger reports no blur, and the close it asks for meets a list the item has closed. Where the keys
+    // waited for the list, the trigger's blur came before the choice.
+    [Theory(DisplayName = "port: the field is touched and validates the value an Enter chose when the focus leaves behind it")]
+    [Trait("Requirement", "SEL-FRM-03")]
+    [Trait("Requirement", "SEL-FRM-07")]
+    [Trait("Coverage", "release-1.0.0")]
+    [InlineData(true, "1")]
+    [InlineData(false, ",1")]
+    public async Task The_field_validates_the_value_an_Enter_chose_when_the_focus_leaves_behind_it(bool fromThePopup, string validated)
+    {
+        List<object?> values = [];
+        IRenderedComponent<SelectHost> cut = RenderSelect(@<FieldRoot ValidationMode="@ValidationMode.OnBlur" Validate="@(args => { values.Add(args.Value); return ValueTask.FromResult<FieldValidationResult?>(Equals(args.Value, "1") ? "error" : null); })">
+            <SelectRoot TValue="string">
+                <SelectTrigger data-testid="trigger" />
+                <SelectPortal>
+                    <SelectPositioner>
+                        <SelectPopup>
+                            <SelectItem Value="@("1")">Option 1</SelectItem>
+                        </SelectPopup>
+                    </SelectPositioner>
+                </SelectPortal>
+            </SelectRoot>
+        </FieldRoot>);
+        await this.SettleFormAsync(cut);
+        SelectStore<string> store = StoreOf<string>(cut);
+
+        await this.FocusTriggerAsync(cut);
+        await OpenAsync(cut);
+        await this.BlurTriggerAsync(cut, intoPopup: fromThePopup);
+        await cut.InvokeAsync(() => store.RequestValueAsync("1", new ChangeEventDetails(EventReason.ItemPress)));
+        await cut.InvokeAsync(() => store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.ItemPress)));
+        await cut.InvokeAsync(() => store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.FocusOut)));
+        await this.SettleFormAsync(cut);
+
+        IElement trigger = Trigger(cut);
+        Assert.Equal(validated, string.Join(",", values));
+        Assert.Equal((true, false, "true"), (trigger.HasAttribute("data-touched"), trigger.HasAttribute("data-focused"), trigger.GetAttribute("aria-invalid")));
+    }
 }

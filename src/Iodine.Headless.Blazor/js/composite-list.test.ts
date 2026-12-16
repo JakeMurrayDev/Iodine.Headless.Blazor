@@ -3696,7 +3696,7 @@ describe('list navigation rows without a Base UI title (port)', () => {
 
     // The review of 18967aed, 2026-12-16: C#'s close reaches the list before the batch that closes the popup, and a focus manager
     // that attached in between gave the popup the focus of the next field.
-    it('port: where the user went outlasts the close of that open, for its focus manager, and ends with the next open', async () => {
+    it.each(['the application hears of', 'a controlled parent applies'])('port: where the user went outlasts the close of that open, for its focus manager, and ends with the next open %s', async (how) => {
       const { harness, commit } = pending({ focusItemOnOpen: true });
       const next = document.createElement('button');
       harness.reference.after(next);
@@ -3708,7 +3708,15 @@ describe('list navigation rows without a Base UI title (port)', () => {
       harness.setOpen(false);
       expect([session.open, hasMovedOn(session)]).toEqual([false, true]);
       await settle();
-      commit();
+      if (how === 'a controlled parent applies') {
+        // Issue 433: a second session handle plays the render of a change that raises no `openchange`. The popup mounts again.
+        const relay = { revision: harness.popup.revision, reason: 'none', eventKind: null, eventType: null, pointerType: null, triggerId: null };
+        const state = { open: true, activeTriggerId: harness.popup.activeTriggerId, mounted: true };
+        attachInteractions(null, JSON.stringify({ sessionToken: harness.popup.token, relay, session: state }), createFakeTwin().twin);
+        harness.forceMount();
+      } else {
+        commit();
+      }
       expect([session.open, hasMovedOn(session)]).toEqual([true, false]);
       next.remove();
     });
