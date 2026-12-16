@@ -96,6 +96,13 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
     private int pendingFocusVersion;
     private int pendingFocusEdit;
     private OtpFieldFocusRequest? focusRequest;
+    private int focusRequestEdit;
+    private int followingEdit;
+    private int editedIndex;
+    private int editedFocusIndex;
+    private string? editedValue;
+    private RenderTurn? turn;
+    private string? heldValue;
     private string? pendingCompleteValue;
     private GenericEventDetails? pendingCompleteDetails;
     private int pendingCompleteVersion;
@@ -137,6 +144,9 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
     // Variant (ii) (decision 6 (a)): the optimistic advance needs built-in validation, no custom normalization and the
     // field's own value.
     private bool Optimistic => !value!.IsControlled && NormalizeValue is null && SlotPattern is not null;
+
+    // The value of the last edit the consumer took, whose render a busy circuit still holds back, or the value shown.
+    private string LatestValue => heldValue ?? normalized;
 
     [CascadingParameter]
     private FieldRootContext? FieldContext { get; set; }
@@ -392,7 +402,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
 
     // OTP-DOM-08, design point 5 (a): once the module is attached it owns the slots' `value` and `tabindex`.
     /// <summary>Gets a value indicating whether the module owns the slots' <c>value</c> and <c>tabindex</c>.</summary>
-    internal bool ModuleOwnsSlots => handle is not null;
+    internal bool ModuleOwnsSlots => twin is not null;
 
     /// <summary>Gets a task that completes once the <c>otp-field</c> module is attached (the browser fixtures' marker).</summary>
     internal Task TwinAttached => attachedSource.Task;
@@ -485,6 +495,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
     {
         if (disposing)
         {
+            turn?.Rendered();
             ReleaseFocus();
             slots?.Dispose();
             fieldHalf?.Dispose();
@@ -507,6 +518,8 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        turn?.Rendered();
+        heldValue = null;
         slots!.AddAttributes(attributes, Id ?? GeneratedId);
         attributes.Set("role", "group");
     }
@@ -644,7 +657,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
         focused = false;
         focusOwner = null;
         Refresh();
-        await fieldHalf.HandleLeaveAsync(slot, normalized).ConfigureAwait(true);
+        await fieldHalf.HandleLeaveAsync(slot, LatestValue).ConfigureAwait(true);
     }
 
     // OTP-FOC-09 (useSetFieldFocused): the slot that owns the focused flag left or became disabled.
@@ -684,17 +697,19 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
     /// <returns>A task that completes when the request and its callbacks have run.</returns>
     internal async Task HandleEditAsync(OtpFieldEditReport edit)
     {
-        string current = normalized;
-        int index = edit.Index;
+        string current = LatestValue;
+        int index = edit.Follows ? MovedFrom(EditedFocus(), edit.Moves) : edit.Index;
         EventSnapshot @event = edit.Event;
         bool canEdit = !EffectiveDisabled && !ReadOnly && index >= 0;
+        editedIndex = index;
+        editedValue = null;
         if (canEdit)
         {
             switch (edit.Kind)
             {
                 case "input":
                 case "paste":
-                    await CommitTextAsync(current, edit, edit.Kind == "paste" ? EventReason.InputPaste : EventReason.InputChange).ConfigureAwait(true);
+                    await CommitTextAsync(current, edit, Math.Min(index, current.Length), edit.Kind == "paste" ? EventReason.InputPaste : EventReason.InputChange).ConfigureAwait(true);
                     break;
                 case "clear":
                     await SetValueAsync(string.Empty, EventReason.Keyboard, @event, 0, edit.Revision).ConfigureAwait(true);
@@ -721,12 +736,57 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
 
         // The revision rule: the update that follows echoes the report, so the module applies it (and restores the slots).
         editRevision = Math.Max(editRevision, edit.Revision);
+        if (edit.Follows)
+        {
+            followingEdit = edit.Revision;
+        }
+
         Refresh();
     }
 
-    private async Task CommitTextAsync(string current, OtpFieldEditReport edit, EventReason reason)
+    // The slot focus goes to after the last edit: the one its value moves focus to once the consumer took that value.
+    private int EditedFocus() => editedValue is not null && string.Equals(LatestValue, editedValue, StringComparison.Ordinal) ? editedFocusIndex : editedIndex;
+
+    // Focus is not where an edit that follows ran, so its answer moves it there even when no value change did.
+    private void FocusFollowingEdit()
     {
-        int index = edit.Index;
+        if (followingEdit != 0 && heldValue is null)
+        {
+            if (focusRequestEdit != followingEdit)
+            {
+                RequestFocus(EditedFocus(), followingEdit);
+            }
+
+            followingEdit = 0;
+        }
+    }
+
+    // OTPFieldInput.tsx:231-262, then OTP-FOC-03's redirect: where the navigation keys leave focus.
+    private int MovedFrom(int index, IReadOnlyList<string>? moves)
+    {
+        int end = Math.Min(LatestValue.Length, Length - 1);
+        foreach (string move in moves ?? [])
+        {
+            index = Math.Min(end, move switch
+            {
+                "previous" => Math.Max(0, index - 1),
+                "next" => index + 1,
+                "first" => 0,
+                _ => end,
+            });
+        }
+
+        return index;
+    }
+
+    private void RequestFocus(int index, int edit)
+    {
+        focusRequest = new OtpFieldFocusRequest(index, (focusRequest?.Revision ?? 0) + 1);
+        focusRequestEdit = edit;
+    }
+
+    private async Task CommitTextAsync(string current, OtpFieldEditReport edit, int index, EventReason reason)
+    {
         (string digits, bool rejected) = OtpValue.NormalizeWithDetails(edit.Raw, Length, EffectiveValidationType, NormalizeValue);
         if (rejected)
         {
@@ -745,6 +805,14 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
             return;
         }
 
+        if (edit.Follows && edit.Raw.Length == 1 && index < current.Length && current[index] == edit.Raw[0])
+        {
+            // OTP-KEY-09 (OTPFieldInput.tsx:288-296): the slot's own character again moves focus on; the module, which did not
+            // know that slot, reported it as text.
+            editedIndex = Math.Min(index + 1, Length - 1);
+            return;
+        }
+
         string? committed = await SetValueAsync(
             OtpValue.Replace(current, index, digits, Length, EffectiveValidationType, NormalizeValue),
             reason,
@@ -753,7 +821,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
             edit.Revision).ConfigureAwait(true);
         if (committed is null && edit.Advanced)
         {
-            RollBack(index);
+            RollBack(edit.Index);
         }
     }
 
@@ -762,7 +830,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
     private void RollBack(int index)
     {
         rollback = true;
-        focusRequest = new OtpFieldFocusRequest(index, (focusRequest?.Revision ?? 0) + 1);
+        RequestFocus(index, editRevision);
     }
 
     // OTPFieldRoot.tsx:228-266 `setValue`: Cancel() keeps the value for every reason (OTP-EVT-04; audit F5). The focus and the
@@ -770,7 +838,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
     // is the revision of the report the queued focus answers. Returns the committed value, or null.
     private async Task<string?> SetValueAsync(string next, EventReason reason, EventSnapshot @event, int focusIndex, int edit)
     {
-        string current = normalized;
+        string current = LatestValue;
         string value = OtpValue.Normalize(next, Length, EffectiveValidationType, NormalizeValue);
         bool canComplete = reason is EventReason.InputChange or EventReason.InputPaste;
         GenericEventDetails? complete = canComplete && value.Length == Length && (current.Length != Length || reason == EventReason.InputPaste)
@@ -824,6 +892,23 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
             return null;
         }
 
+        Normalize();
+        heldValue = null;
+        if (!IsDisposed && !string.Equals(normalized, value, StringComparison.Ordinal))
+        {
+            // A busy circuit runs the consumer's render after this point (RenderTurn). The next edit is made on the value the
+            // consumer took until then, and not held back itself: a submit right behind it finds every digit. A value the
+            // consumer refused or changed costs one render of the root.
+            Task reached = (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
+            heldValue = reached.IsCompleted ? null : value;
+        }
+
+        if (focusIndex >= 0)
+        {
+            editedValue = value;
+            editedFocusIndex = focusIndex;
+        }
+
         return value;
     }
 
@@ -835,6 +920,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
     {
         if (processedVersion == valueVersion)
         {
+            FocusFollowingEdit();
             return;
         }
 
@@ -849,10 +935,11 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
                 // inside the request, before the edit's revision is echoed: the value shown is the edit's own, so the update
                 // that carries the request echoes it.
                 editRevision = Math.Max(editRevision, pendingFocusEdit);
-                focusRequest = new OtpFieldFocusRequest(pendingFocusIndex, (focusRequest?.Revision ?? 0) + 1);
+                RequestFocus(pendingFocusIndex, pendingFocusEdit);
             }
         }
 
+        FocusFollowingEdit();
         if (pendingCompleteValue is not null && pendingCompleteVersion < valueVersion)
         {
             string queued = pendingCompleteValue;

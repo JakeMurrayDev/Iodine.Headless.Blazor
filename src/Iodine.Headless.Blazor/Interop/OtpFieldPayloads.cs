@@ -18,6 +18,13 @@ internal sealed record OtpFieldEditReport
     /// <summary>Gets a value indicating whether the module already wrote the character and advanced focus.</summary>
     public bool Advanced { get; init; }
 
+    // The release-readiness work, 2026-12-16: a key typed before the answer to the edit before it moved focus.
+    /// <summary>Gets a value indicating whether the edit belongs to the slot the edit before it moves focus to, instead of <see cref="Index"/>.</summary>
+    public bool Follows { get; init; }
+
+    /// <summary>Gets the navigation keys pressed since that edit, which start from that slot: <c>previous</c>, <c>next</c>, <c>first</c> or <c>end</c>.</summary>
+    public IReadOnlyList<string>? Moves { get; init; }
+
     /// <summary>Gets the report's revision, which C# echoes once it applied the edit.</summary>
     public int Revision { get; init; }
 

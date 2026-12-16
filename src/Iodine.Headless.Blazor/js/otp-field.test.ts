@@ -346,17 +346,20 @@ describe('otp-field: typing and the revision rule (variant (ii), decision 6 (a);
   });
 
   // Audit F3: a focus request answers one edit; a later edit the module reported makes it stale (C# answers that one).
+  // Since 2026-12-16 that later edit follows the paste, so it goes to the slot the paste moves focus to.
   it('port: a focus request for an edit older than the last reported one is not performed (a paste, then a typed digit)', () => {
     const attached = mount({ value: '' });
-    const { slots } = attached;
+    const { slots, fake } = attached;
     slots[0].focus();
     paste(slots[0], () => '123');
     type(slots[0], '9');
-    expect(document.activeElement).toBe(slots[1]);
+    expect(document.activeElement).toBe(slots[0]);
+    expect(edits(fake).map((e) => [e.raw, e.advanced, e.follows])).toEqual([['123', false, undefined], ['9', false, true]]);
     attached.update({ value: '123', revision: 1, focus: { index: 3, revision: 1 } });
-    attached.update({ value: '923', revision: 2, focus: { index: 3, revision: 1 } });
-    expect(slots.map((slot) => slot.value).join('')).toBe('923');
-    expect(document.activeElement).toBe(slots[1]);
+    expect(document.activeElement).toBe(slots[0]);
+    attached.update({ value: '1239', revision: 2, focus: { index: 4, revision: 2 } });
+    expect(slots.map((slot) => slot.value).join('')).toBe('1239');
+    expect(document.activeElement).toBe(slots[4]);
   });
 
   // Coverage (ADR 11 Amendments 2026-11-19): pairs the red stale-request title: a request that answers the last reported edit must still be performed.
@@ -435,6 +438,179 @@ describe('otp-field: typing and the revision rule (variant (ii), decision 6 (a);
   });
 });
 
+// The release-readiness work, 2026-12-16 (scenario findings 5 and 7): on Server an edit the module leaves to C# moves focus a
+// round trip late, so what the person does meanwhile belongs to a slot only C# can name.
+describe('otp-field: the keys inside the round trip of an edit left to C# (OTP-FOC-10)', () => {
+  const shape = (fake: FakeTwin) => edits(fake).map((e) => [e.kind, e.raw, e.follows === true, e.moves?.join(' ') ?? '']);
+
+  it('port: each edit before the answer follows the one before it, and the slot stays selected so its text is the new key alone', () => {
+    const { slots, fake } = mount({ value: '', optimistic: false });
+    slots[0].focus();
+    for (const digit of '12') {
+      type(slots[0], digit);
+      expect([slots[0].selectionStart, slots[0].selectionEnd]).toEqual([0, 1]);
+    }
+    key(slots[0], 'Backspace');
+    type(slots[0], '9');
+    expect(shape(fake)).toEqual([
+      ['input', '1', false, ''],
+      ['input', '2', true, ''],
+      ['backspace', '', true, ''],
+      ['input', '9', true, ''],
+    ]);
+  });
+
+  it('port: an edit after the answer names its own slot again', { tags: ['coverage'] }, () => {
+    const attached = mount({ value: '', optimistic: false });
+    const { slots, fake } = attached;
+    slots[0].focus();
+    type(slots[0], '1');
+    attached.update({ value: '1', revision: 1, focus: { index: 1, revision: 1 } });
+    type(slots[1], '2');
+    expect(edits(fake).map((e) => [e.index, e.follows])).toEqual([[0, undefined], [1, undefined]]);
+  });
+
+  it("port: the slot's own character is reported as text while an edit is open, since the slot it goes to is not known", () => {
+    const { slots, fake } = mount({ value: '12', optimistic: false });
+    slots[0].focus();
+    type(slots[0], '3');
+    slots[0].select();
+    const again = key(slots[0], '1');
+    expect(again.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(slots[0]);
+    expect(shape(fake)).toEqual([['input', '3', false, '']]);
+  });
+
+  it('port: a navigation key before the answer goes with the next edit', () => {
+    const { slots, fake } = mount({ value: '', optimistic: false });
+    slots[0].focus();
+    type(slots[0], '1');
+    type(slots[0], '2');
+    const left = key(slots[0], 'ArrowLeft');
+    expect(left.defaultPrevented).toBe(true);
+    key(slots[0], 'Home');
+    key(slots[0], 'ArrowRight');
+    type(slots[0], '9');
+    expect(shape(fake).at(-1)).toEqual(['input', '9', true, 'previous first next']);
+  });
+
+  it('port: a navigation key before the answer moves focus from the slot the answer focuses', () => {
+    const attached = mount({ value: '', optimistic: false });
+    const { slots } = attached;
+    slots[0].focus();
+    type(slots[0], '1');
+    type(slots[0], '2');
+    key(slots[0], 'ArrowLeft');
+    attached.update({ value: '1', revision: 1, focus: { index: 1, revision: 1 } });
+    expect(document.activeElement).toBe(slots[0]);
+    attached.update({ value: '12', revision: 2, focus: { index: 2, revision: 2 } });
+    expect(document.activeElement).toBe(slots[1]);
+  });
+
+  it('port: a pressed slot is the slot of the next edit, and the answer leaves focus there', () => {
+    const attached = mount({ value: '', optimistic: false });
+    const { slots, fake } = attached;
+    slots[0].focus();
+    type(slots[0], '1');
+    type(slots[0], '2');
+    slots[1].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(slots[1]);
+    attached.update({ value: '12', revision: 2, focus: { index: 2, revision: 2 } });
+    expect(document.activeElement).toBe(slots[1]);
+    type(slots[1], '9');
+    expect(edits(fake).at(-1)).toMatchObject({ index: 1, raw: '9' });
+    expect(edits(fake).at(-1)!.follows).toBeUndefined();
+  });
+
+  it("port: the answer does not take focus back from a person who left the field", () => {
+    const attached = mount({ value: '', optimistic: false });
+    const { slots, form } = attached;
+    const next = document.createElement('input');
+    form.append(next);
+    slots[0].focus();
+    type(slots[0], '1');
+    next.focus();
+    attached.update({ value: '1', revision: 1, focus: { index: 1, revision: 1 } });
+    expect(document.activeElement).toBe(next);
+  });
+
+  it('port: a Backspace that finds nothing on a field with the optimistic advance leaves the next digit optimistic', { tags: ['coverage'] }, () => {
+    const { slots, fake } = mount({ value: '' });
+    slots[0].focus();
+    key(slots[0], 'Backspace');
+    type(slots[0], '1');
+    expect(document.activeElement).toBe(slots[1]);
+    expect(edits(fake).at(-1)).toMatchObject({ index: 0, raw: '1', advanced: true });
+  });
+});
+
+describe('otp-field: what the person typed before the module attached (OTP-DOM-08)', () => {
+  /** Attaches to slots whose text differs from the value C# rendered. */
+  function attachOver(texts: Record<number, string>, overrides: Partial<OtpFieldOptions> = {}, focused = -1, twin: { synchronous?: boolean } = {}) {
+    const opts = options(overrides);
+    const field = render(opts.length, opts.value);
+    for (const [index, text] of Object.entries(texts)) {
+      field.slots[Number(index) as 0].value = text;
+    }
+    if (focused >= 0) {
+      field.slots[focused as 0].focus();
+    }
+    const fake = createFakeTwin({ synchronous: twin.synchronous ?? false });
+    const handle = attach(field.root, JSON.stringify(opts), fake.twin);
+    handles.push(handle);
+    return { ...field, fake, update: (next: Partial<OtpFieldOptions>) => handle.update(JSON.stringify({ ...opts, ...next })) };
+  }
+
+  it.each([false, true])('port: the text stays, is reported as the edit of its slot, and the answer distributes it (synchronous: %s)', (synchronous) => {
+    const { slots, fake, update } = attachOver({ 0: '1234' }, {}, 0, { synchronous });
+    expect(slots[0].value).toBe('1234');
+    expect(fake.reported('OnFocus')).toMatchObject([{ index: 0 }]);
+    expect(edits(fake)).toMatchObject([{ index: 0, kind: 'input', raw: '1234', advanced: false, revision: 1 }]);
+    // C#'s update for the render before the report.
+    update({ revision: 0 });
+    expect(slots[0].value).toBe('1234');
+    update({ value: '1234', revision: 1, focus: { index: 4, revision: 1 } });
+    expect(slots.map((slot) => slot.value).join('')).toBe('1234');
+    expect(document.activeElement).toBe(slots[4]);
+  });
+
+  it('port: a key typed after the attach and before the answer follows that edit', () => {
+    const { slots, fake } = attachOver({ 0: '12' }, {}, 0);
+    expect([slots[0].selectionStart, slots[0].selectionEnd]).toEqual([0, 2]);
+    type(slots[0], '3');
+    expect(edits(fake).map((e) => [e.raw, e.follows])).toEqual([['12', undefined], ['3', true]]);
+  });
+
+  it("port: a digit typed beside a slot's character replaces it, as the selection of a focused slot does", () => {
+    const { fake } = attachOver({ 0: '19', 2: '73' }, { value: '123' });
+    expect(edits(fake).map((e) => [e.index, e.raw])).toEqual([[0, '9'], [2, '7']]);
+  });
+
+  it('port: a person who already left the field is reported as gone, and keeps the focus where it is', () => {
+    const next = document.createElement('input');
+    document.body.append(next);
+    next.focus();
+    const { fake, update } = attachOver({ 0: '1234' });
+    expect(fake.reported('OnFocus')).toEqual([]);
+    expect(fake.reported('OnBlur')).toMatchObject([{ outside: true }]);
+    update({ value: '1234', revision: 1, focus: { index: 4, revision: 1 } });
+    expect(document.activeElement).toBe(next);
+  });
+
+  it('port: a focused slot without text is reported and selected, and one past the value sends focus to the end target', () => {
+    const { slots, fake } = attachOver({}, { value: '12' }, 4);
+    expect(document.activeElement).toBe(slots[2]);
+    expect(fake.reported('OnFocus')).toMatchObject([{ index: 4 }, { index: 2 }]);
+    expect(edits(fake)).toEqual([]);
+  });
+
+  it('port: a read-only field gets its value back', { tags: ['coverage'] }, () => {
+    const { slots, fake } = attachOver({ 0: '9' }, { value: '12', readOnly: true });
+    expect(slots[0].value).toBe('1');
+    expect(edits(fake)).toEqual([]);
+  });
+});
+
 describe('otp-field: paste and composition (OTP-KEY-18..23, OTP-EDGE-05)', () => {
   it('port: a paste reports the clipboard text as one edit and prevents the native paste', () => {
     const { slots, fake } = mount({ value: '' });
@@ -479,6 +655,16 @@ describe('otp-field: paste and composition (OTP-KEY-18..23, OTP-EDGE-05)', () =>
     expect(edits(fake).map((e) => [e.kind, e.raw])).toEqual([['input', '']]);
     type(slots[0], '9');
     expect(edits(fake).map((e) => [e.kind, e.raw])).toEqual([['input', ''], ['input', '9']]);
+  });
+
+  it('port: a text committed in one step, with no input during the composition, is committed once', { tags: ['coverage'] }, () => {
+    const { slots, fake } = mount({ value: '', optimistic: false });
+    slots[0].focus();
+    slots[0].dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    slots[0].value = '4';
+    slots[0].dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    slots[0].dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText' }));
+    expect(edits(fake).map((e) => [e.kind, e.raw])).toEqual([['input', '4']]);
   });
 
   it("port: Firefox's input event after a composition that ended on a disabled slot commits nothing", () => {

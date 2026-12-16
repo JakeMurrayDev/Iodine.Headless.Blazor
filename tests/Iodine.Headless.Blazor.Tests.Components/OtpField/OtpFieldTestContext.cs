@@ -125,12 +125,13 @@ public sealed class OtpFieldTestContext : IDisposable
             timeStamp = 7,
         });
 
-    public static string EditJson(int index, string kind, string raw, int revision, bool advanced = false)
+    public static string EditJson(int index, string kind, string raw, int revision, bool advanced = false, bool follows = false, string[]? moves = null)
     {
         string type = kind switch { "paste" => "paste", "input" => "input", _ => "keydown" };
         string? key = kind switch { "backspace" or "clear" => "Backspace", "delete" => "Delete", _ => null };
         string @event = EventJson(type, key, null, kind == "clear");
-        return $$"""{"index":{{index}},"kind":"{{kind}}","raw":{{JsonSerializer.Serialize(raw)}},"advanced":{{(advanced ? "true" : "false")}},"revision":{{revision}},"event":{{@event}}}""";
+        string following = follows ? $"\"follows\":true,\"moves\":{JsonSerializer.Serialize(moves)}," : string.Empty;
+        return $$"""{"index":{{index}},"kind":"{{kind}}","raw":{{JsonSerializer.Serialize(raw)}},"advanced":{{(advanced ? "true" : "false")}},{{following}}"revision":{{revision}},"event":{{@event}}}""";
     }
 
     // Server: the module reports the edit after the dispatch.

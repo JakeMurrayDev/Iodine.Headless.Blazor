@@ -65,12 +65,19 @@ export interface OtpFieldOptions extends TwinOptions {
 /** The kinds of edit the module reports. */
 export type OtpFieldEditKind = 'input' | 'paste' | 'backspace' | 'delete' | 'clear';
 
+/** A navigation key's move: one slot back or on, to the first slot, or to the end target. */
+export type OtpFieldMove = 'previous' | 'next' | 'first' | 'end';
+
 /** The payload of `OnEdit` and `OnEditHandover`. Mirrors `OtpFieldEditReport`. */
 export interface OtpFieldEditReport {
   index: number;
   kind: OtpFieldEditKind;
   raw: string;
   advanced: boolean;
+  /** Whether the edit belongs to the slot C# moves focus to for the edit before it, not to `index`. */
+  follows?: boolean;
+  /** The navigation keys pressed between that edit and this one, which start from that slot. */
+  moves?: OtpFieldMove[];
   revision: number;
   event: EventInfo;
 }
@@ -152,6 +159,17 @@ function attachWith(
   let appliedSubmit = options.submitRevision;
   let focusedIndex = -1;
   let reportedFocus = false;
+  // The edits the module leaves to C# (a controlled or custom-normalized field, a paste, Delete): Base UI moves focus inside
+  // the event, so the next key reaches the next slot; on Server focus moves with the answer, a round trip later (settled by
+  // the release-readiness work 2026-12-16, the owner may overturn it). Until then the next edit follows the open one, and C#
+  // makes it at the slot that edit's focus goes to. `openEdit` is the revision of the last edit left to C#, 0 once answered;
+  // `answered` the last revision C# echoed; `heldFocus` the element focused after the last edit: a person who moved focus
+  // since chose the slot of the next edit, and the answer leaves focus there. `openMoves` are the navigation keys pressed
+  // since the last edit: they start from a slot only the answer names, so they run after it, or go with the next edit.
+  let openEdit = 0;
+  let answered = options.revision;
+  let heldFocus: Element | null = null;
+  let openMoves: OtpFieldMove[] = [];
   let slotPattern = compilePattern(options.slotPattern);
 
   // OTP-KEY-21..23 (OTPFieldInput.tsx:73-76,189-199): one tracker per slot from `dom`; a slot composes only off Android.
@@ -221,7 +239,28 @@ function attachWith(
       target.focus();
       selectAll(target);
     }
+    heldFocus = listenRoot.activeElement;
   };
+  // A slot the person chose, by a key or a press; it may be the focused one.
+  const chooseSlot = (index: number) => {
+    focusInput(index);
+    heldFocus = null;
+    openMoves = [];
+  };
+  const move = (index: number, to: OtpFieldMove) => {
+    const last = lastIndex();
+    switch (to) {
+      case 'previous':
+        return Math.max(0, index - 1);
+      case 'next':
+        return Math.min(last, index + 1);
+      case 'first':
+        return 0;
+      default:
+        return Math.min(value.length, last);
+    }
+  };
+  const focusHeld = () => heldFocus !== null && listenRoot.activeElement === heldFocus;
 
   // OTPFieldRoot.tsx:176-199 (OTP-EVT-13, design point 7 (a)): the `Form` id when it names a form, else the hidden input's
   // owner, else slot 0's; `requestSubmit()` only where the form has it.
@@ -257,13 +296,28 @@ function attachWith(
     if (focus) {
       appliedFocus = focus.revision;
     }
+    // The answer to an edit moves focus only from where the edit left it; any other request (an autofill) always does.
+    const placed = lastEdit <= answered || focusHeld();
+    answered = Math.max(answered, next.revision);
+    const closes = openEdit !== 0 && next.revision >= openEdit;
+    const moves = closes && placed ? openMoves : [];
+    if (closes) {
+      openEdit = 0;
+      openMoves = [];
+    }
     if (next.revision >= lastAct || next.rollback === true) {
       value = next.value;
       lastAct = Math.max(lastAct, next.revision);
       writeSlots();
       writeTabStops();
-      if (focus && (next.rollback === true || next.revision >= lastEdit)) {
+      if (focus && placed && (next.rollback === true || next.revision >= lastEdit)) {
         focusInput(focus.index);
+      } else if (closes && !placed && focusedIndex > value.length) {
+        // A slot chosen while an edit was open is judged against the value now (`handleInputFocus`).
+        focusInput(value.length);
+      }
+      if (moves.length > 0) {
+        focusInput(moves.reduce((index, to) => Math.min(value.length, move(index, to)), focusedIndex));
       }
     }
     if (!initial && next.submitRevision > appliedSubmit) {
@@ -272,30 +326,57 @@ function attachWith(
     }
   };
 
+  // OTPFieldInput.tsx:134-141: after the commit Base UI focuses and selects the next slot, so a further key replaces its text.
+  // While that commit is a round trip away the slot of the edit is selected instead: the next key replaces the text C# has.
+  const selectOpenSlot = () => {
+    const slot = listenRoot.activeElement;
+    if (openEdit !== 0 && indexOf(slot) >= 0) {
+      selectAll(slot as HTMLInputElement);
+    }
+  };
+
   // One message per edit (ADR 04 §3). On WebAssembly the edit is handed over, then `edit` runs C#'s chain inside the
   // dispatch, whose update may arrive before `decide` returns (design point 2 (a)); elsewhere the fallback runs and the
-  // edit is reported. Returns whether the edit ran.
-  const edit = (index: number, kind: OtpFieldEditKind, raw: string, event: Event, advanced: boolean): boolean => {
+  // edit is reported, as one made before the module listened (no `event`) always is. Returns whether the edit ran.
+  const edit = (index: number, kind: OtpFieldEditKind, raw: string, event: Event | undefined, advanced: boolean): boolean => {
     const previousAct = lastAct;
     const previousEdit = lastEdit;
+    const previousOpen = openEdit;
+    const follows = event !== undefined && openEdit !== 0 && focusHeld();
+    const moves = openMoves;
     revision += 1;
     lastEdit = revision;
+    openEdit = advanced ? 0 : revision;
     if (advanced || kind === 'input') {
       lastAct = revision;
     }
+    heldFocus = listenRoot.activeElement;
     const report: OtpFieldEditReport = { index, kind, raw, advanced, revision, event: eventInfo(event) };
-    if (twin.synchronous) {
+    if (follows) {
+      report.follows = true;
+      if (moves.length > 0) {
+        report.moves = moves;
+      }
+    }
+    openMoves = [];
+    if (event && twin.synchronous) {
       twinReference.invokeMethod<void>('OnEditHandover', JSON.stringify(report));
       if (decide(twin, EDIT_POINT, event, 'run') === 'run') {
+        selectOpenSlot();
         return true;
       }
       // A vetoed edit reaches no request, so C# never echoes its revision: the last act and edit are the ones before it.
       lastAct = previousAct;
       lastEdit = previousEdit;
+      openEdit = previousOpen;
+      openMoves = moves;
       return false;
     }
-    decide(twin, EDIT_POINT, event, 'run');
+    if (event) {
+      decide(twin, EDIT_POINT, event, 'run');
+    }
     twin.report('OnEdit', report);
+    selectOpenSlot();
     return true;
   };
 
@@ -304,7 +385,12 @@ function attachWith(
     // Variant (ii) (decision 6 (a); design point 3 (a)): a single typed character the slot pattern accepts is written and
     // focus advances before C# answers. On WebAssembly C# answers inside the dispatch, so nothing runs ahead of it.
     const optimistic =
-      kind === 'input' && options.optimistic === true && !twin.synchronous && raw.length === 1 && slotPattern?.test(raw) === true;
+      kind === 'input' &&
+      options.optimistic === true &&
+      !twin.synchronous &&
+      openEdit === 0 &&
+      raw.length === 1 &&
+      slotPattern?.test(raw) === true;
     if (optimistic) {
       value = value.slice(0, index) + raw + value.slice(index + 1);
     }
@@ -316,11 +402,6 @@ function attachWith(
     }
     if (optimistic) {
       focusInput(Math.min(index + 1, lastIndex()));
-    } else if (kind === 'input' && index === lastIndex() && listenRoot.activeElement === slot) {
-      // OTPFieldInput.tsx:134-141: after the commit Base UI focuses and selects slot min(i + n, last), which for the last slot
-      // is the slot itself, so a further key replaces its text. Without the optimistic advance that commit is a round trip
-      // away; the module selects the slot now, as the answer would (audit F7).
-      selectAll(slot);
     }
   };
 
@@ -388,6 +469,24 @@ function attachWith(
     }
   };
 
+  // OTPFieldInput.tsx:231-262.
+  const moveOf = (key: string, boundary: boolean): OtpFieldMove | null => {
+    switch (key) {
+      case options.rtl ? 'ArrowRight' : 'ArrowLeft':
+        return boundary ? 'first' : 'previous';
+      case options.rtl ? 'ArrowLeft' : 'ArrowRight':
+        return boundary ? 'end' : 'next';
+      case 'Home':
+      case 'ArrowUp':
+        return 'first';
+      case 'End':
+      case 'ArrowDown':
+        return 'end';
+      default:
+        return null;
+    }
+  };
+
   // OTPFieldInput.tsx:219-304.
   const onKeyDown = (event: KeyboardEvent) => {
     const index = indexOf(event.target);
@@ -398,35 +497,18 @@ function attachWith(
     if (event.defaultPrevented || options.disabled || composing(slot)) {
       return;
     }
-    const first = 0;
-    const last = lastIndex();
-    const endTarget = Math.min(value.length, last);
     const boundary = (event.ctrlKey || event.metaKey) && !event.altKey;
-    const previousKey = options.rtl ? 'ArrowRight' : 'ArrowLeft';
-    const nextKey = options.rtl ? 'ArrowLeft' : 'ArrowRight';
-
-    const navigate = (target: number) => {
+    const to = moveOf(event.key, boundary);
+    if (to !== null) {
       if (asks(KEY_POINT) && decide(twin, KEY_POINT, event, 'run') !== 'run') {
         return;
       }
       stopEvent(event);
-      focusInput(target);
-    };
-
-    if (event.key === previousKey) {
-      navigate(boundary ? first : Math.max(first, index - 1));
-      return;
-    }
-    if (event.key === nextKey) {
-      navigate(boundary ? endTarget : Math.min(last, index + 1));
-      return;
-    }
-    if (event.key === 'Home' || event.key === 'ArrowUp') {
-      navigate(first);
-      return;
-    }
-    if (event.key === 'End' || event.key === 'ArrowDown') {
-      navigate(endTarget);
+      if (openEdit !== 0 && focusHeld()) {
+        openMoves.push(to);
+      } else {
+        chooseSlot(move(index, to));
+      }
       return;
     }
     if (options.readOnly) {
@@ -448,8 +530,9 @@ function attachWith(
       return;
     }
     // OTP-KEY-09, §16 item 5 (replicated, filed upstream): no modifier check.
+    // While an edit is open the slot's character is not known here: the key is reported as text.
     const fullSelection = slot.selectionStart === 0 && slot.selectionEnd === slot.value.length;
-    if (event.key.length === 1 && fullSelection && slotValue(index) === event.key) {
+    if (openEdit === 0 && event.key.length === 1 && fullSelection && slotValue(index) === event.key) {
       if (asks(KEY_POINT) && decide(twin, KEY_POINT, event, 'run') !== 'run') {
         return;
       }
@@ -463,14 +546,19 @@ function attachWith(
       // OTPFieldInput.tsx:298-303: the previous slot's character when this slot is empty. Under variant (ii) the deletion and
       // the focus move are the module's own, before C# answers, as typing's are (decision 6 (a); audit F1): a press inside
       // the round trip acts on what the press before it left, and a canceled one is rolled back by the update.
-      const target = Math.max(first, index - 1);
+      const target = Math.max(0, index - 1);
       const deleteIndex = slotValue(index) === '' ? target : index;
-      const optimistic = options.optimistic === true && !twin.synchronous && deleteIndex < value.length;
+      const known = options.optimistic === true && !twin.synchronous && openEdit === 0;
+      const optimistic = known && deleteIndex < value.length;
       if (optimistic) {
         value = value.slice(0, deleteIndex) + value.slice(deleteIndex + 1);
       }
       if (!edit(index, 'backspace', '', event, optimistic)) {
         return;
+      }
+      if (known) {
+        // A press that finds nothing to delete leaves nothing open either.
+        openEdit = 0;
       }
       stopEvent(event);
       if (optimistic) {
@@ -490,7 +578,7 @@ function attachWith(
       return;
     }
     event.preventDefault();
-    focusInput(index);
+    chooseSlot(index);
   };
 
   // OTP-FOC-03..05, OTP-FOC-07, OTP-FOC-09 (OTPFieldInput.tsx:171-187; OTPFieldRoot.tsx:274-283): a slot past the value's
@@ -504,15 +592,18 @@ function attachWith(
     if (asks(FOCUS_POINT) && decide(twin, FOCUS_POINT, event, 'run') !== 'run') {
       return;
     }
+    takeFocus(event.target as HTMLInputElement, index, event);
+  };
+  const takeFocus = (slot: HTMLInputElement, index: number, event: FocusEvent | undefined) => {
     reportedFocus = true;
     twin.report('OnFocus', { index, event: eventInfo(event) } satisfies OtpFieldFocusReport);
-    if (index > value.length) {
+    if (index > value.length && openEdit === 0) {
       focusInput(Math.min(value.length, options.length - 1));
       return;
     }
     focusedIndex = index;
     writeTabStops();
-    selectAll(event.target as HTMLInputElement);
+    selectAll(slot);
   };
 
   // OTP-FOC-07, OTP-FRM-09, OTP-FRM-10 (OTPFieldRoot.tsx:286-300): reported once when focus leaves the root.
@@ -565,7 +656,34 @@ function attachWith(
   listenRoot.addEventListener('compositionend', onCompositionEnd, true);
   listenRoot.addEventListener('reset', onReset);
 
+  // The handover at attach hands over what the person did meanwhile, as the `form` module's does (settled by the
+  // release-readiness work 2026-12-16, the owner may overturn it): text typed into a slot before the module listened stays
+  // and is reported as that slot's edit, without the character C# rendered, which a focused slot's selection would have
+  // replaced; and the slot that has focus, or the leave of a person who typed and went on, is reported.
+  const typedInto = (index: number) => {
+    const shown = slotValue(index);
+    const text = lookup(options.slots[index]!)?.value ?? shown;
+    if (text === shown) {
+      return null;
+    }
+    return text.startsWith(shown) ? text.slice(shown.length) : text.endsWith(shown) ? text.slice(0, -shown.length) : text;
+  };
+  const typed = options.disabled || options.readOnly ? [] : options.slots.map((_, index) => typedInto(index));
+  const focused = indexOf(listenRoot.activeElement);
+  typed.forEach((text, index) => {
+    if (text !== null) {
+      edit(index, 'input', text, undefined, false);
+    }
+  });
+  if (focused < 0) {
+    heldFocus = null;
+  }
   apply(options, true);
+  if (focused >= 0 && !options.disabled) {
+    takeFocus(listenRoot.activeElement as HTMLInputElement, focused, undefined);
+  } else if (openEdit !== 0) {
+    twin.report('OnBlur', { index: 0, outside: true, event: eventInfo(undefined) } satisfies OtpFieldBlurReport);
+  }
 
   return disposeOnLost(twin, {
     update(nextJson: string): void {
