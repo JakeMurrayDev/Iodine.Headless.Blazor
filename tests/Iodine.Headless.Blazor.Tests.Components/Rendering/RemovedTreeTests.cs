@@ -529,6 +529,7 @@ public sealed class RemovedTreeTests
 
     [Fact(DisplayName = "port: a list part and a value part removed from a root that stays leave nothing that keeps them")]
     [Trait("Requirement", "ADR16-11")]
+    [Trait("Coverage", "release-readiness")]
     public async Task Parts_removed_from_a_root_that_stays_are_not_kept()
     {
         string[] readers = [nameof(ComboboxList<string>), nameof(ComboboxValue<string>), nameof(SelectValue<string>)];

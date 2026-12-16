@@ -96,6 +96,7 @@ public sealed class OtpFieldLateAnswerTests : IDisposable
     // An edit that waits for a held back render has nothing to wait for once its field is gone.
     [Fact(DisplayName = "port: an edit that waits for a held back render ends when the field is removed")]
     [Trait("Requirement", "OTP-STA-01")]
+    [Trait("Coverage", "release-readiness")]
     public async Task An_edit_that_waits_for_a_held_back_render_ends_when_the_field_is_removed()
     {
         bool shown = true;

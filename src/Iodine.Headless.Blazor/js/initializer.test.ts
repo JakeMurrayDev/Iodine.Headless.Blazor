@@ -77,7 +77,7 @@ describe('form guard', () => {
 
 describe('the press recorder', () => {
   // A standalone Server host calls `beforeServerStart` and no other hook before its page shows.
-  it.each(['beforeWebStart', 'beforeServerStart', 'beforeStart'] as const)('port: %s keeps the press made on a trigger before its module', { tags: ['coverage'] }, async (hook) => {
+  it.each(['beforeWebStart', 'beforeServerStart', 'beforeStart'] as const)('port: %s keeps the press made on a trigger before its module', async (hook) => {
     document.body.innerHTML = '<button data-base-ui-click-trigger></button>';
     const trigger = document.querySelector('button')!;
     vi.resetModules();

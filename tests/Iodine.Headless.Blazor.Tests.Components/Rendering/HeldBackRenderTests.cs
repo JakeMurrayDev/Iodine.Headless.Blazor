@@ -116,6 +116,7 @@ public sealed class HeldBackRenderTests : IDisposable
     // What follows the wait, here the field's touched state, must not wait until the slider is turned on again.
     [Fact(DisplayName = "port: a slider turned off while its step waits for a held back render finishes the step")]
     [Trait("Requirement", "SLD-EVT-01")]
+    [Trait("Coverage", "release-readiness")]
     public async Task A_slider_turned_off_while_its_step_waits_for_a_held_back_render_finishes_the_step()
     {
         bool on = true;
@@ -159,6 +160,7 @@ public sealed class HeldBackRenderTests : IDisposable
 
     [Fact(DisplayName = "port: steps the number field from the value the consumer kept once its held back render ran")]
     [Trait("Requirement", "NUM-KEY-12")]
+    [Trait("Coverage", "release-readiness")]
     public async Task Steps_the_number_field_from_the_value_the_consumer_kept_once_its_held_back_render_ran()
     {
         IRenderedComponent<BusyScreen<double?>> cut = RenderNumberField(refuses: true);

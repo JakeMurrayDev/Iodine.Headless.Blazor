@@ -32,6 +32,7 @@ public sealed class EnumAttributeValueTests
     [Theory(DisplayName = "port: an enum field of a part's state renders the values written here")]
     [MemberData(nameof(Values))]
     [Trait("Requirement", "RND-DOM-03")]
+    [Trait("Coverage", "release-readiness")]
     public void An_enum_field_renders_the_values_written_here(string type, string values)
     {
         Assert.Contains((type, values), RenderedValues());
@@ -39,6 +40,7 @@ public sealed class EnumAttributeValueTests
 
     [Fact(DisplayName = "port: every enum field a part renders has its values written here")]
     [Trait("Requirement", "RND-DOM-03")]
+    [Trait("Coverage", "release-readiness")]
     public void Every_enum_field_a_part_renders_has_its_values_written_here()
     {
         Assert.Empty(RenderedValues().Except(Values.Select(row => row.Data)));

@@ -50,6 +50,7 @@ public sealed class ParameterAssignmentTests : BunitContext
     [Theory(DisplayName = "port: a part with static content shows every change of what its consumer passes, as a component of the app does")]
     [Trait("Requirement", "ADR16-11")]
     [MemberData(nameof(AttributeChanges))]
+    [Trait("Coverage", "release-readiness")]
     public void A_part_shows_every_change_of_what_it_receives(string change)
     {
         ((string, object?)[] before, (string, object?)[] after, string attribute, string? expected) = s_attributeChanges[change];
@@ -70,6 +71,7 @@ public sealed class ParameterAssignmentTests : BunitContext
     [Theory(DisplayName = "port: a part reports a parameter its consumer got wrong with the framework's own error")]
     [Trait("Requirement", "ADR16-11")]
     [MemberData(nameof(Mistakes))]
+    [Trait("Coverage", "release-readiness")]
     public void A_part_reports_a_wrong_parameter_as_the_framework_does(string mistake)
     {
         (string, object?)[] passed = mistake switch
@@ -86,6 +88,7 @@ public sealed class ParameterAssignmentTests : BunitContext
 
     [Fact(DisplayName = "port: a part calls the handler its consumer passed last")]
     [Trait("Requirement", "ADR16-11")]
+    [Trait("Coverage", "release-readiness")]
     public async Task A_part_calls_the_handler_passed_last()
     {
         List<int> calls = [];
@@ -101,6 +104,7 @@ public sealed class ParameterAssignmentTests : BunitContext
 
     [Fact(DisplayName = "port: a part that gets another key is a new part")]
     [Trait("Requirement", "ADR16-11")]
+    [Trait("Coverage", "release-readiness")]
     public void A_part_with_another_key_is_a_new_part()
     {
         IRenderedComponent<Host> cut = Render<Host>(p => p.Add(x => x.Type, typeof(Button)).Add(x => x.Key, "a"));

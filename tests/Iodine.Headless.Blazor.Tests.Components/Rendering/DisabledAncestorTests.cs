@@ -69,14 +69,14 @@ public sealed class DisabledAncestorTests : BunitContext
     [InlineData("Select", "button")]
     [InlineData("Combobox", "input")]
     [InlineData("Autocomplete", "input")]
-    [InlineData("Menu", "button[aria-haspopup=menu]")]
-    [InlineData("Checkbox", "[role=checkbox]")]
-    [InlineData("Switch", "[role=switch]")]
-    [InlineData("NumberField", "input")]
-    [InlineData("OtpField", "input")]
-    [InlineData("Slider", "input")]
-    [InlineData("RadioGroup", "[role=radio]")]
-    [InlineData("CheckboxGroup", "[role=checkbox]")]
+    [InlineData("Menu", "button[aria-haspopup=menu]", Traits = ["Coverage", "release-readiness"])]
+    [InlineData("Checkbox", "[role=checkbox]", Traits = ["Coverage", "release-readiness"])]
+    [InlineData("Switch", "[role=switch]", Traits = ["Coverage", "release-readiness"])]
+    [InlineData("NumberField", "input", Traits = ["Coverage", "release-readiness"])]
+    [InlineData("OtpField", "input", Traits = ["Coverage", "release-readiness"])]
+    [InlineData("Slider", "input", Traits = ["Coverage", "release-readiness"])]
+    [InlineData("RadioGroup", "[role=radio]", Traits = ["Coverage", "release-readiness"])]
+    [InlineData("CheckboxGroup", "[role=checkbox]", Traits = ["Coverage", "release-readiness"])]
     public void A_control_mounted_disabled_is_usable_once_enabled(string family, string control)
     {
         IRenderedComponent<DisabledAncestorConsumer> cut = Render<DisabledAncestorConsumer>(p => p.Add(x => x.Family, family).Add(x => x.Disabled, true));

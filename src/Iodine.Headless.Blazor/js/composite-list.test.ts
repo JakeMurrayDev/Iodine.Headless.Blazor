@@ -2285,7 +2285,7 @@ describe.each([false, true])('list keyboard relay (port, synchronous: %s)', (syn
 
   // The second review of the fixes, 2026-12-16: the list kept the arrow for an open that the Escape had taken back, and the keys
   // after it ran the old menu's command.
-  it('port: an arrow after the Escape that takes an open back goes to the bar, while that open or its list still arrives', async () => {
+  it('port: an arrow after the Escape that takes an open back goes to the bar, while that open or its list still arrives', { tags: ['coverage'] }, async () => {
     const bar = menubar();
     const list = { focusItemOnOpen: true, nested: true, parentOrientation: 'horizontal' as const };
     const edit = createListHarness({ synchronous, reference: bar.items[1]!, items: ['Undo', 'Redo'], list, floatingList: { relayElement: 0 }, references: [bar.root], session: { deferred: true } });
@@ -3394,7 +3394,7 @@ describe('list navigation rows without a Base UI title (port)', () => {
 
     // The second review of the fixes, 2026-12-16: an application's own item with a submenu trigger's attributes, one that opens
     // a dialog, was taken for one that has not attached, so its keys were held and dropped.
-    it.each([true, false])('port: an item that says it opens a popup of the application keeps its keys (WebAssembly: %s)', async (synchronous) => {
+    it.each([true, false])('port: an item that says it opens a popup of the application keeps its keys (WebAssembly: %s)', { tags: ['coverage'] }, async (synchronous) => {
       const harness = app({
         items: ['one', 'two', 'Settings'],
         synchronous,
@@ -3417,7 +3417,7 @@ describe('list navigation rows without a Base UI title (port)', () => {
     });
 
     // A held Space can be held again on the submenu's trigger, after its keyup.
-    it('port: a Space held twice leaves the next Space of another button alone', async () => {
+    it('port: a Space held twice leaves the next Space of another button alone', { tags: ['coverage'] }, async () => {
       const outer = app({ items: ['one', 'two', 'more'], list: { focusItemOnOpen: true, loopFocus: true } });
       outer.reference.focus();
       outer.popup.setOpen(true, 'none');
@@ -3510,7 +3510,7 @@ describe('list navigation rows without a Base UI title (port)', () => {
     });
 
     // `checkVisibility` is false for an element without a box of its own.
-    it('port: a list styled `display: contents` counts as shown, so its keys run at once', async () => {
+    it('port: a list styled `display: contents` counts as shown, so its keys run at once', { tags: ['coverage'] }, async () => {
       const harness = app({ items: ['one', 'two', 'three'], list: { focusItemOnOpen: true, selectedIndex: 0 } });
       harness.reference.focus();
       harness.setOpen(true);
@@ -3843,7 +3843,7 @@ describe('list navigation rows without a Base UI title (port)', () => {
     expect(document.activeElement).toBe(harness.item(3));
   });
 
-  it('port: an input keeps the Enter pressed before its list attached', () => {
+  it('port: an input keeps the Enter pressed before its list attached', { tags: ['coverage'] }, () => {
     const harness = app({ reference: 'input', floatingRole: 'listbox', list: { virtual: true, focusItemOnOpen: false } });
     harness.reference.focus();
     harness.popup.setOpen(true, 'none');

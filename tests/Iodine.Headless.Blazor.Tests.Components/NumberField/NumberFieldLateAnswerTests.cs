@@ -156,7 +156,6 @@ public sealed class NumberFieldLateAnswerTests : IDisposable
     }
 
     [Fact(DisplayName = "port: a move of the caret in an empty field keeps the text the app gave it since")]
-    [Trait("Coverage", "release-1.0.0")]
     [Trait("Requirement", "NUM-EVT-15")]
     public async Task A_move_of_the_caret_in_an_empty_field_keeps_the_text_the_app_gave_it_since()
     {
@@ -278,7 +277,6 @@ public sealed class NumberFieldLateAnswerTests : IDisposable
     [Theory(DisplayName = "port: a digit typed over the whole text before a step's answer is behind the number the step leaves, also when the app sets it")]
     [InlineData(false)]
     [InlineData(true)]
-    [Trait("Coverage", "release-1.0.0")]
     [Trait("Requirement", "NUM-EVT-15")]
     public async Task A_digit_typed_over_the_whole_text_before_a_steps_answer_is_behind_the_number_the_step_leaves(bool controlled)
     {

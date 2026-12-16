@@ -131,6 +131,7 @@ public sealed partial class StaticContentEquivalenceTests
 
     [Fact(DisplayName = "port: every parameter of every part is changed in one of the static trees, or is named with a reason")]
     [Trait("Requirement", "ADR16-11")]
+    [Trait("Coverage", "release-readiness")]
     public async Task Every_parameter_is_changed_in_a_tree()
     {
         HashSet<string> changed = new(StringComparer.Ordinal);

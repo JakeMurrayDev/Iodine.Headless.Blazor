@@ -16,8 +16,8 @@ public sealed class ControlledSelectionTests : IDisposable
 
     [Theory(DisplayName = "port: the parts below a root and its field follow a selection the consumer changed")]
     [Trait("Requirement", "ADR16-11")]
-    [InlineData("Select")]
-    [InlineData("Select multiple")]
+    [InlineData("Select", Traits = ["Coverage", "release-readiness"])]
+    [InlineData("Select multiple", Traits = ["Coverage", "release-readiness"])]
     [InlineData("Combobox")]
     [InlineData("Combobox multiple")]
     public void Parts_and_field_follow_a_controlled_selection(string family)

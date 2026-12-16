@@ -74,6 +74,7 @@
     [Fact(DisplayName = "port: an open the list asked for on a key is left to its commit while the render travels")]
     [Trait("Requirement", "FLT-KEY-02")]
     [Trait("Requirement", "CMP-EVT-06")]
+    [Trait("Coverage", "release-readiness")]
     public async Task An_open_the_list_asked_for_is_left_to_its_commit_while_the_render_travels()
     {
         RenderFragment select = @<SelectRoot TValue="string">

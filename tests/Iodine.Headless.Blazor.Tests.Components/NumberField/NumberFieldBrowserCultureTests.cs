@@ -83,6 +83,7 @@ public sealed class NumberFieldBrowserCultureTests : IDisposable
     [Fact(DisplayName = "port: a number typed over the whole text while the browser's locale is on its way replaces the text")]
     [Trait("Requirement", "NUM-API-12")]
     [Trait("Requirement", "NUM-EVT-15")]
+    [Trait("Coverage", "release-readiness")]
     public async Task A_number_typed_over_the_whole_text_while_the_locale_is_on_its_way_replaces_the_text()
     {
         CultureInfo.CurrentCulture = s_enUs;

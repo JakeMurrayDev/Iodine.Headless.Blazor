@@ -24,7 +24,7 @@ public sealed class MutatedParameterTests : BunitContext
     [InlineData("CheckboxGroup.AllValues", "aria-checked", "true", "mixed")]
     [InlineData("ToggleGroup.Value", "aria-pressed", "false", "true")]
     [InlineData("AccordionRoot.Value", "data-open", null, "")]
-    [InlineData("SliderRoot.Values", null, "10 – 20", "10 – 90")]
+    [InlineData("SliderRoot.Values", null, "10 – 20", "10 – 90", Traits = ["Coverage", "release-readiness"])]
     [InlineData("ProgressValue.ValueContent", null, "before", "after")]
     [InlineData("MeterValue.ValueContent", null, "before", "after")]
     [InlineData("SliderValue.ValueContent", null, "before", "after")]

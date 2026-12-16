@@ -520,7 +520,7 @@ describe('useFocus', () => {
   });
 
   // FLT-A11Y-06 (useFocus.ts:23,90-91,142-147). The flags are constants of the module, so it is imported again over a mock.
-  it('port: on a Mac\'s WebKit a focus with no origin opens after a key and not after a press, but for a text field', async () => {
+  it('port: on a Mac\'s WebKit a focus with no origin opens after a key and not after a press, but for a text field', { tags: ['coverage'] }, async () => {
     vi.resetModules();
     vi.doMock('./platform', async (importOriginal) => {
       const actual = await importOriginal<typeof import('./platform')>();
@@ -1165,7 +1165,7 @@ describe.each([false, true])('useClick (synchronous: %s)', (synchronous) => {
       expect(popup.open).toBe(false);
     });
 
-    it('port: is given up for the later input of the user, and for a wait of more than five seconds', () => {
+    it('port: is given up for the later input of the user, and for a wait of more than five seconds', { tags: ['coverage'] }, () => {
       const pressed = Early();
       click(pressed.reference);
       pressed.reference.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
@@ -1211,7 +1211,7 @@ describe.each([false, true])('useClick (synchronous: %s)', (synchronous) => {
       expect([document.activeElement, popup.changes.length]).toEqual([heading, 1]);
     });
 
-    it('port: is kept for five seconds at most, taken or not', () => {
+    it('port: is kept for five seconds at most, taken or not', { tags: ['coverage'] }, () => {
       const kept = () => (globalThis as unknown as Record<symbol, unknown>)[Symbol.for('iodine.earlyPress')];
       const { reference, attachTrigger } = Early();
       click(reference);
@@ -1222,7 +1222,7 @@ describe.each([false, true])('useClick (synchronous: %s)', (synchronous) => {
     });
 
     // Blazor dispatched the press long ago, so C# takes the verdict of the consumer's onclick from that dispatch.
-    it('port: the replayed press says that its event is over', { tags: ['coverage'] }, () => {
+    it('port: the replayed press says that its event is over', () => {
       const { popup, reference, attachTrigger } = Early();
       click(reference);
       attachTrigger();
@@ -1244,7 +1244,7 @@ describe.each([false, true])('useClick (synchronous: %s)', (synchronous) => {
       expect([popup.open, popup.changes.length]).toEqual([true, changes]);
     });
 
-    it('port: leaves alone a popup that opened meanwhile, and a press its trigger already handled', () => {
+    it('port: leaves alone a popup that opened meanwhile, and a press its trigger already handled', { tags: ['coverage'] }, () => {
       const open = Early({ initialOpen: true });
       click(open.reference);
       open.attachTrigger();
@@ -5405,7 +5405,7 @@ describe('port: a trigger request in flight (Server)', () => {
   // MBR-PTR-01 (MenuTrigger.tsx:209-213): the mousedown that moves a shared menu to a second bar trigger is an opening one for
   // that trigger, so the click after it is ignored.
   for (const commit of [true, false]) {
-    it(`port: a press on a second bar trigger of the open menu moves the menu there and its click keeps it open, commit ${commit ? 'at once' : 'awaited'}`, async () => {
+    it(`port: a press on a second bar trigger of the open menu moves the menu there and its click keeps it open, commit ${commit ? 'at once' : 'awaited'}`, { tags: ['coverage'] }, async () => {
       const held = { commit: true };
       const { popup } = barTrigger(held, 'click', true);
       const second = element('button');
@@ -5582,7 +5582,7 @@ describe('port: a trigger request in flight (Server)', () => {
 
   // The press takes the reference on its mousedown, so a click without one (a script's `click()`, a key on the trigger) meets
   // the input as the reference and leaves the popup open, as a click on any inactive trigger does (useClick.ts:100-105).
-  it('port: with takesReference, a click without a mousedown keeps an open popup whose reference is another element', () => {
+  it('port: with takesReference, a click without a mousedown keeps an open popup whose reference is another element', { tags: ['coverage'] }, () => {
     const popup = harness({ open: true });
     popup.attachSession();
     const input = element('input');

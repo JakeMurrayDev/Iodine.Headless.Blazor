@@ -59,6 +59,7 @@ public sealed class TwinAttachDisposalTests
     [InlineData("element that the part attaches again itself", true, "Iodine: no element for the reference")]
     [InlineData("id", false, "Iodine: the module failed")]
     [InlineData("id", true, "Iodine: no element for id 'base-ui-1'")]
+    [Trait("Coverage", "release-readiness")]
     public async Task An_attach_that_fails_for_another_reason_reports_the_error(string target, bool throwsWhenGone, string message)
     {
         StallingRuntime runtime = new();

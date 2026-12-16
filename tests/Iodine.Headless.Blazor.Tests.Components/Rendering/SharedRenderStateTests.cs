@@ -24,6 +24,7 @@ public sealed class SharedRenderStateTests
     [InlineData("render")]
     [InlineData("render function")]
     [InlineData("class function")]
+    [Trait("Coverage", "release-readiness")]
     public async Task A_render_that_throws_leaves_nothing_behind(string place)
     {
         string expected = await PrerenderAsync(AllFamilies);
@@ -39,6 +40,7 @@ public sealed class SharedRenderStateTests
 
     [Fact(DisplayName = "port: circuits that render at the same time do not see each other's parts")]
     [Trait("Requirement", "ADR16-11")]
+    [Trait("Coverage", "release-readiness")]
     public async Task Circuits_that_render_at_the_same_time_are_separate()
     {
         // Many small parts, so the circuits are in the shared buffers most of the time; each part carries its circuit's name.

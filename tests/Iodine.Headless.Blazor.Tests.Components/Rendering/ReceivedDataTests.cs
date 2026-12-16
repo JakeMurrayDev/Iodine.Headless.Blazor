@@ -18,6 +18,13 @@ public sealed class ReceivedDataTests : BunitContext
         Services.AddIodineHeadlessBlazor();
     }
 
+    // The rows that 1.0.0-rc.2 shows too.
+    private static readonly HashSet<(string Family, string Change)> s_unchanged =
+    [
+        ("ComboboxValue values", "clear"), ("ComboboxValue label", "rename"), ("ComboboxValue label", "replace"),
+        ("SelectValue template", "replace"), ("SelectValue label", "replace"), ("Combobox rows", "clear"),
+    ];
+
     public static TheoryData<string, string, string> Changes()
     {
         TheoryData<string, string, string> rows = [];
@@ -48,6 +55,14 @@ public sealed class ReceivedDataTests : BunitContext
         rows.Add("Combobox rows", "add", "a,d");
         rows.Add("Combobox rows", "clear", "");
         rows.Add("Toast data", "toast", "z");
+        foreach (TheoryDataRow<string, string, string> row in rows)
+        {
+            if (s_unchanged.Contains((row.Data.Item1, row.Data.Item2)))
+            {
+                row.Traits["Coverage"] = ["release-readiness"];
+            }
+        }
+
         return rows;
     }
 
@@ -67,9 +82,9 @@ public sealed class ReceivedDataTests : BunitContext
 
     [Theory(DisplayName = "port: a list renders at most once for a render of its consumer, and not at all when nothing can have changed")]
     [Trait("Requirement", "ADR16-11")]
-    [InlineData("Combobox", 0)]
+    [InlineData("Combobox", 0, Traits = ["Coverage", "release-readiness"])]
     [InlineData("Combobox objects", 1)]
-    [InlineData("Combobox objects, capturing content", 1)]
+    [InlineData("Combobox objects, capturing content", 1, Traits = ["Coverage", "release-readiness"])]
     public void A_list_renders_only_for_data_that_can_have_changed(string family, int renders)
     {
         IRenderedComponent<ReceivedDataConsumer> cut = Render<ReceivedDataConsumer>(p => p.Add(x => x.Family, family));
