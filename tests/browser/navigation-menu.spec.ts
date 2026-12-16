@@ -1035,6 +1035,15 @@ test.describe('<NavigationMenu.Root /> nested', () => {
   const nestedTrigger = (page: Page, n: number) => page.getByTestId(`nested-trigger-${n}`);
   const nestedContent = (page: Page, n: number) => page.getByTestId(`nested-content-${n}`);
 
+  /**
+   * Rests a real mouse on an inline nested panel. The popup keeps its old height in pixels until its size pass ends (NAV-ANI-05),
+   * and the panel moves when it ends, so a point read before lies beside the popup on a slow page, and a move there closes it.
+   */
+  async function hoverNestedPanel(page: Page, n: number): Promise<void> {
+    await expect.poll(() => page.getByTestId('popup-root').evaluate((popup) => popup.style.getPropertyValue('--popup-height'))).not.toMatch(/px$/);
+    await hoverElement(page, nestedContent(page, n));
+  }
+
   async function hoverOpen(page: Page, locator: Locator): Promise<void> {
     await hoverElement(page, locator);
     await page.clock.runFor(OPEN_DELAY + 10);
@@ -1051,7 +1060,7 @@ test.describe('<NavigationMenu.Root /> nested', () => {
     await expect(nestedContent(page, 1)).toBeVisible();
     await expect(nestedTrigger(page, 1)).toHaveAttribute('aria-expanded', 'true');
 
-    await hoverElement(page, nestedContent(page, 1));
+    await hoverNestedPanel(page, 1);
     await expect(content(page, 1)).toBeVisible();
     await expect(nestedContent(page, 1)).toBeVisible();
     await expect(trigger(page, 1)).toHaveAttribute('aria-expanded', 'true');
@@ -1077,7 +1086,7 @@ test.describe('<NavigationMenu.Root /> nested', () => {
     await expect(nestedTrigger(page, 1)).toHaveAttribute('aria-expanded', 'true');
 
     // A real pointer crosses the nested panel first, which releases the inline lock on the nested List (NAV-PTR-13).
-    await hoverElement(page, nestedContent(page, 1));
+    await hoverNestedPanel(page, 1);
     await hoverOpen(page, nestedTrigger(page, 2));
     await expect(content(page, 1)).toBeVisible();
     await expect(trigger(page, 1)).toHaveAttribute('aria-expanded', 'true');
@@ -1099,7 +1108,7 @@ test.describe('<NavigationMenu.Root /> nested', () => {
     await expect(nestedContent(page, 1)).toHaveCount(0);
 
     // A real pointer crosses the nested panel first, which releases the inline lock on the nested List (NAV-PTR-13).
-    await hoverElement(page, nestedContent(page, 2));
+    await hoverNestedPanel(page, 2);
     await hoverOpen(page, nestedTrigger(page, 1));
     await expect(nestedTrigger(page, 1)).toHaveAttribute('aria-expanded', 'true');
     await expect(nestedTrigger(page, 2)).toHaveAttribute('aria-expanded', 'false');
@@ -1116,7 +1125,7 @@ test.describe('<NavigationMenu.Root /> nested', () => {
     await expect(nestedTrigger(page, 2)).toHaveAttribute('aria-expanded', 'true');
     await expect(nestedContent(page, 2)).toBeVisible();
 
-    await hoverElement(page, nestedContent(page, 2));
+    await hoverNestedPanel(page, 2);
     await settle(fixture);
     await expect(nestedTrigger(page, 2)).toHaveAttribute('aria-expanded', 'true');
     await expect(nestedContent(page, 2)).toBeVisible();
