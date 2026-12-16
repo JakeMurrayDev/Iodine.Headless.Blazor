@@ -3213,11 +3213,13 @@ describe('list navigation rows without a Base UI title (port)', () => {
       // The request's commit has not arrived yet, so C# has not answered it either.
       harness.popup.answering = false;
       const chosen: string[] = [];
-      document.body.addEventListener('keydown', (event) => {
+      const choose = (event: KeyboardEvent): void => {
         if (event.key === 'Enter' && event.target !== harness.reference) {
           chosen.push((event.target as HTMLElement).getAttribute('data-testid') ?? (event.target as HTMLElement).id);
+          document.body.removeEventListener('keydown', choose);
         }
-      }, { once: true });
+      };
+      document.body.addEventListener('keydown', choose);
       harness.reference.focus();
       const commit = (): void => {
         hold = false;
@@ -3237,6 +3239,21 @@ describe('list navigation rows without a Base UI title (port)', () => {
       const keys = [keyDown(harness.reference, 'ArrowDown'), keyDown(harness.reference, 'Enter')];
       expect([keys.map((event) => event.defaultPrevented), harness.popup.changes.length, chosen]).toEqual([[true, true], asked, []]);
 
+      commit();
+      await waitFor(() => {
+        expect(chosen).toEqual(['item-1']);
+      });
+    });
+
+    // The second review of the fixes, 2026-12-16: the trigger of a Select of several values has no typeahead until its list opens.
+    // The letter was lost, and the Enter after it took the chosen item out of the value.
+    it.each(open)('port: a letter pressed after %s waits for the open list\'s typeahead where the closed trigger has none', async (_, request) => {
+      const { harness, chosen, commit } = pending();
+      request(harness);
+      const keys = [keyDown(harness.reference, 't'), keyDown(harness.reference, 'Enter')];
+      expect(keys.map((event) => event.defaultPrevented)).toEqual([true, true]);
+
+      harness.update({ typeahead: { resetMs: 750 } });
       commit();
       await waitFor(() => {
         expect(chosen).toEqual(['item-1']);

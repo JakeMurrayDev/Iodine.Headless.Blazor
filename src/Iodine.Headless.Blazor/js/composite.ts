@@ -3984,7 +3984,8 @@ function heldKindOf(state: ListState, handle: ListHandle, event: KeyboardEvent, 
   const list = handle.list();
   const navigates = enabledOf(list);
   // A typed character is the input's own on a typeable reference (Combobox's input), never the typeahead's.
-  if (list.typeahead != null && !isTypeableElement(handle.element) && isTypeaheadCharacter(event)) {
+  // A list that opens has a typeahead where its closed trigger has none (a Select of several values).
+  if ((open || list.typeahead != null) && !isTypeableElement(handle.element) && isTypeaheadCharacter(event)) {
     if (event.key !== ' ') {
       return { typeahead: true, prevent: open };
     }
