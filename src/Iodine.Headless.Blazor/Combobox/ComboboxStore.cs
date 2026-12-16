@@ -2120,9 +2120,14 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             RefreshDerivation(State);
         }
 
-        // AriaCombobox.tsx:1028-1035 (closeQueryReleased): an open that interrupts the close, or the close's end, releases its
-        // query, and the selected item has another index in the whole list than in the filtered one the close kept. Indexed here
-        // rather than at the boundary, which on Server comes after an open the user asked for meanwhile (2026-12-17).
+        FollowCloseQuery();
+    }
+
+    // AriaCombobox.tsx:1028-1035 (closeQueryReleased): an open that interrupts the close, or the close's end, releases its query,
+    // and the selected item has another index in the whole list than in the filtered one the close kept. Indexed here rather
+    // than at the boundary, which on Server comes after an open the user asked for meanwhile (2026-12-17).
+    private void FollowCloseQuery()
+    {
         bool released = observedCloseQuery is not null && closeQuery is null;
         observedCloseQuery = closeQuery;
         if (released && State.HasItems)
@@ -2236,6 +2241,14 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         try
         {
             await HandleTypedChangeAsync(text, typed, autoHighlight, @event, report);
+
+            // As SetInputValueCoreAsync does for an open list: a kept-mounted one this change opened shows its candidates already,
+            // so the highlight goes with the open. At the boundary it came a round trip after the popup, and an Enter pressed
+            // between them chose nothing (the review of the release-readiness work, 2026-12-17).
+            if (pendingHighlight is not null && !highlightDeferred && report == inputSeq && IsOpen && HasListPart && HasStoreCandidates && State.MembershipRevision == membership)
+            {
+                await ResolvePendingHighlightAsync();
+            }
         }
         finally
         {
@@ -2260,7 +2273,6 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     private async Task HandleTypedChangeAsync(string text, bool typed, bool autoHighlight, EventSnapshot @event, int report)
     {
         ChangeEventDetails changeDetails = CreateDetails(EventReason.InputChange, @event);
-        int membership = State.MembershipRevision;
         await SetInputValueCoreAsync(text, changeDetails, typed, report);
 
         // A change superseded during its consumer's callback runs none of its follow-ups (the independent review, 2026-12-01).
@@ -2288,14 +2300,6 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         if (IsOpen && State.ActiveIndex is not null && !autoHighlight)
         {
             await ClearHighlightAsync(@event);
-        }
-
-        // As SetInputValueCoreAsync does for an open list: a kept-mounted one this change opened shows its candidates already,
-        // so the highlight goes with the open. At the boundary it came a round trip after the popup, and an Enter pressed
-        // between them chose nothing (the review of the release-readiness work, 2026-12-17).
-        if (pendingHighlight is not null && IsOpen && HasListPart && HasStoreCandidates && State.MembershipRevision == membership)
-        {
-            await ResolvePendingHighlightAsync();
         }
     }
 
