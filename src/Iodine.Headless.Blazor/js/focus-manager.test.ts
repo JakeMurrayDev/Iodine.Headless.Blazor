@@ -4119,6 +4119,41 @@ describe('FloatingFocusManager', () => {
       });
     }
 
+    // The same review, round five: a focus of another popup that took the list's place in the queue, a focus the user moved inside
+    // the popup meanwhile, and a mark whose focus is gone, which says nothing.
+    it.each([
+      ['another queued focus replaced the list’s', 'elsewhere'],
+      ['the user moved the focus inside and the item takes none', 'three'],
+      ['no focus is queued any more', 'one'],
+    ])('port: an arm that finds the list module’s open focus waiting, where %s', { tags: ['coverage'] }, async (_, focused) => {
+      const listed = markedList();
+      const three = element('button', 'three');
+      const elsewhere = element('button', 'elsewhere');
+      listed.floating.append(three);
+      document.body.append(elsewhere);
+      listed.reference.focus();
+      listed.data['iodine.composite.queuedFocus'] = true;
+      if (focused !== 'one') {
+        enqueueFocus(listed.two, {
+          shouldFocus: () => {
+            delete listed.data['iodine.composite.queuedFocus'];
+            return false;
+          },
+        });
+      }
+      listed.attachLate({ closeOnFocusOut: false });
+      await Promise.resolve();
+      if (focused === 'elsewhere') {
+        enqueueFocus(elsewhere);
+      } else if (focused === 'three') {
+        three.focus();
+      }
+      await settle();
+      await settle();
+      expect((document.activeElement as HTMLElement).textContent || (document.activeElement as HTMLElement).dataset.testid).toBe(focused);
+      elsewhere.remove();
+    });
+
     // The third review of the fixes, 2026-12-16: a Tab pressed while the open awaited C# took the focus to the next control, and
     // the popup took it from there as it opened, so the letters typed next were lost.
     it.each(['before the arm', 'before the focus it asked for runs'])('port: an open the user moved on from %s takes no initial focus, unless the focus moved again', async (when) => {

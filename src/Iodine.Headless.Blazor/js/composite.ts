@@ -3067,6 +3067,7 @@ function focusAndMark(state: ListState, handle: ListHandle, item: HTMLElement): 
 // its render's state without an `openchange`, so the close's sync is not the only place the mark is cleared.
 function clearOpenFocus(session: InteractionSession): void {
   delete session.dataRef.current[LIST_OPEN_FOCUS_KEY];
+  delete session.dataRef.current[LIST_QUEUED_FOCUS_KEY];
 }
 
 // Where the user took the focus while the list's open awaited C#: neither the list nor its focus manager takes it from there.
@@ -4726,6 +4727,7 @@ function itemPointerLeave(state: ListState, handle: ListHandle, event: PointerEv
   }
   state.cancelQueuedFocus?.();
   state.cancelQueuedFocus = null;
+  delete handle.session.dataRef.current[LIST_QUEUED_FOCUS_KEY];
   state.focusWaits = false;
   state.index = -1;
   navigateTo(state, handle, event);

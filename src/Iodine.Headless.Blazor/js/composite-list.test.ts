@@ -287,9 +287,58 @@ describe('useListNavigation', () => {
       await new Promise((resolve) => setTimeout(resolve, 60));
 
       expect(document.activeElement).toBe(list === 'mounts with the open' ? harness.item(0) : link);
+      expect(getSession(harness.popup.token)!.dataRef.current['iodine.composite.queuedFocus']).toBeUndefined();
       manager.dispose();
     });
   }
+
+  it('port: a focus manager that attaches before the open focus runs, where the items came behind the list that mounted with the open', async () => {
+    const harness = app({ items: [] });
+    harness.reference.focus();
+    keyDown(harness.reference, 'ArrowDown');
+    await Promise.resolve();
+    // The session hears the open a second time.
+    harness.setOpen(true);
+    harness.setItems(['one', 'two']);
+    await vi.waitFor(() => expect(highlighted(harness.item(0))).toBe(true), { interval: 1 });
+    expect(document.activeElement).toBe(harness.reference);
+
+    const link = document.createElement('button');
+    menu(harness).prepend(link);
+    menu(harness).setAttribute('data-open', '');
+    const manager = attachFocusManager(
+      menu(harness),
+      JSON.stringify({ treatPopupAsFloatingElement: true, modal: false, sessionToken: harness.popup.token }),
+      createFakeTwin().twin,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    expect(document.activeElement).toBe(harness.item(0));
+    manager.dispose();
+  });
+
+  // The review of the fix above: its mark outlived a focus that never ran, and the next open took it for its own.
+  it.each(['a close', 'a pointer that leaves the item', 'its frame'])('port: %s takes the mark of the waiting open focus away', { tags: ['coverage'] }, async (what) => {
+    const harness = app();
+    const data = getSession(harness.popup.token)!.dataRef.current;
+    const run = holdFrames();
+    keyDown(harness.reference, 'ArrowDown');
+    await settle();
+    const item = harness.item(0);
+    expect(highlighted(item)).toBe(true);
+    expect(document.activeElement).not.toBe(item);
+    if (what === 'a close') {
+      harness.setOpen(false);
+    } else if (what === 'its frame') {
+      run();
+    } else {
+      item.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+      item.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+      expect(highlighted(item)).toBe(false);
+    }
+    expect(data['iodine.composite.queuedFocus']).toBeUndefined();
+    run();
+  });
 
   // Issue 433: a controlled consumer's close reaches the session as its next render's state, without an `openchange`
   // (the relay is the request it answered), and a kept-mounted list stays attached; the mark is the open's, so the list's
@@ -4543,6 +4592,32 @@ describe('highlightListEdge (port)', () => {
 
       expect(descendantOf(harness.reference)).toBe(two.id);
       expect(highlighted(two)).toBe(true);
+      expect(movesSince(harness, before)).toEqual([[0, two.id, 'ArrowDown']]);
+    });
+
+    it('port: the removed item is gone once the new indices come, so the next key is reported at once', { tags: ['coverage'] }, async () => {
+      const { harness, two } = filteredList();
+      harness.updateBeforeItems({ itemCount: 2 });
+      harness.update({});
+      await nextTask();
+      const before = harness.reports.length;
+      keyDown(harness.reference, 'ArrowDown');
+      await nextTask();
+      keyDown(harness.reference, 'ArrowDown');
+      await nextTask();
+      expect(movesSince(harness, before)).toEqual([[0, two.id, 'ArrowDown'], [1, harness.item(2).id, 'ArrowDown']]);
+    });
+
+    it('port: a key pressed behind it is reported at once where the items have no index of their own', { tags: ['coverage'] }, async () => {
+      const harness = app({ reference: 'input', items: ['one', 'two', 'three'], session: { open: true }, list: { virtual: true } });
+      harness.reference.focus();
+      const two = harness.item(1);
+      harness.item(0).remove();
+      const before = harness.reports.length;
+      harness.updateBeforeItems({});
+      await nextTask();
+      keyDown(harness.reference, 'ArrowDown');
+      await nextTask();
       expect(movesSince(harness, before)).toEqual([[0, two.id, 'ArrowDown']]);
     });
 

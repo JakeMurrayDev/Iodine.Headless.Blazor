@@ -1600,7 +1600,7 @@ export function attach(
     const previouslyFocusedElement = activeElement(doc);
 
     let ended = false;
-    const takeInitialFocus = (): void => {
+    const takeInitialFocus = (hadFocusInside = contains(floatingFocusElement, activeElement(doc))): void => {
       if (disposed || options.initialFocus === false) {
         return;
       }
@@ -1627,10 +1627,14 @@ export function attach(
       // The same, where that focus still waits for its frame (2026-12-17): the default one would take its place in the
       // queue. It is decided behind that frame, since the item may take no focus. A custom target takes the place (DP
       // 10-433 (a), chosen by the user 2026-11-30).
-      if (!target && session?.dataRef.current[LIST_QUEUED_FOCUS_KEY] === true && isFocusQueued()) {
+      const waiting = session?.dataRef.current;
+      if (!target && waiting?.[LIST_QUEUED_FOCUS_KEY] === true && isFocusQueued()) {
         requestFrame(() => {
-          if (!ended) {
-            takeInitialFocus();
+          // The list's frame clears the mark. One that is still there lost its place to another focus, which keeps it.
+          const replaced = waiting[LIST_QUEUED_FOCUS_KEY] === true;
+          delete waiting[LIST_QUEUED_FOCUS_KEY];
+          if (!ended && !replaced) {
+            takeInitialFocus(hadFocusInside);
           }
         });
         return;
@@ -1651,8 +1655,6 @@ export function attach(
       };
 
       const elToFocus: FocusableElement = target || getDefaultFocusElement();
-
-      const hadFocusInside = contains(floatingFocusElement, activeElement(doc));
 
       if (!target) {
         watchLateTabStop(floatingFocusElement, elToFocus, previouslyFocusedElement);
@@ -1681,6 +1683,8 @@ export function attach(
         return !focusMovedInside;
       };
 
+      // It takes the place of any other in the queue, the list's too.
+      delete dataRef().current[LIST_QUEUED_FOCUS_KEY];
       enqueueFocus(elToFocus, {
         sync: openedByVirtualPress,
         preventScroll,
@@ -1718,7 +1722,7 @@ export function attach(
       });
     };
     // Waits for the other post-batch writes, such as the managed `tabindex`, to land.
-    queueMicrotask(takeInitialFocus);
+    queueMicrotask(() => takeInitialFocus());
 
     return () => {
       ended = true;
