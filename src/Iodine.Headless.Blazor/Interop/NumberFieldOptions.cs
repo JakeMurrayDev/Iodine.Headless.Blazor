@@ -16,6 +16,19 @@ internal sealed record NumberFieldOptions : TwinOptions
     /// <value>The revision; 0 before any report.</value>
     public int Revision { get; init; }
 
+    // NUM-EVT-15, note of 2026-12-16. Sent with a text C# changed by itself, so an update that only echoes an edit stays small.
+    /// <summary>
+    /// Gets the number of times C# changed the text by itself, or <see langword="null"/> when that did not change. An edit
+    /// names the one the input showed, so C# knows whether the person saw the text it has.
+    /// </summary>
+    /// <value>The count; 0 for the text of the first render.</value>
+    public int? Version { get; init; }
+
+    // NUM-EVT-16, NUM-KEY-01.
+    /// <summary>Gets the caret or selection in the text, or <see langword="null"/> for a caret at its end.</summary>
+    /// <value>The index the selection starts from and the caret's, sent with <see cref="Version"/>.</value>
+    public int[]? Caret { get; init; }
+
     // ADR 16 rule 7: the input role's configuration travels apart, at attach and when it changes, so a step's update carries
     // only the text and the revision.
     /// <summary>Gets the input role's configuration, or <see langword="null"/> to keep the last one the module received.</summary>

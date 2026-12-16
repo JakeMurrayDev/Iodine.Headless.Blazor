@@ -68,6 +68,9 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     private int echoedRevision;
     private string? inputId;
     private string inputValue = string.Empty;
+    private string? shownText;
+    private int textVersion;
+    private NumberFieldCaret textCaret;
     private NumberFormatter? formatter;
     private NumberFormatter? allowedFor;
     private bool allowedMinus;
@@ -367,6 +370,12 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
 
     /// <summary>Gets the text the visible input shows.</summary>
     internal string InputValue => inputValue;
+
+    /// <summary>Gets how often the text changed otherwise than by an edit of the text the input showed.</summary>
+    internal int TextVersion => textVersion;
+
+    /// <summary>Gets the caret or selection the input takes with the text of <see cref="TextVersion"/>.</summary>
+    internal NumberFieldCaret TextCaret => textCaret;
 
     // Design point 7 (a): the revision of the last input report applied, echoed to the module with the text.
     /// <summary>Gets the revision of the last input report the root applied.</summary>
@@ -814,18 +823,37 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     }
 
     // NUM-EVT-13, NUM-EVT-15, NUM-EDGE-06 (NumberFieldInput.tsx:225-262): the text is shown as typed; a parse requests it.
-    /// <summary>Applies an edit of the visible input.</summary>
-    /// <param name="text">The text the input shows.</param>
-    /// <param name="edit">What the edit did to the text the input showed before it, or <see langword="null"/>.</param>
-    /// <param name="revision">The revision of the module's report, echoed in the next options.</param>
-    /// <param name="snapshot">The input event.</param>
-    /// <param name="rejected"><see langword="true"/> when the module reverted an edit with a character the input does not accept.</param>
+    /// <summary>Applies an edit of the visible input, or a move of its caret while it did not show the field's text.</summary>
+    /// <param name="report">The module's report.</param>
     /// <returns>A task that completes when the request has run.</returns>
-    internal async Task HandleInputChangeAsync(string text, NumberFieldEdit? edit, int revision, EventSnapshot snapshot, bool rejected = false)
+    internal async Task HandleInputChangeAsync(NumberFieldChangeReport report)
     {
-        echoedRevision = Math.Max(echoedRevision, revision);
+        echoedRevision = Math.Max(echoedRevision, report.Revision);
         if (EffectiveDisabled || ReadOnly)
         {
+            Refresh();
+            return;
+        }
+
+        NumberFieldEdit? edit = report.Edit;
+        (bool behind, string text, NumberFieldCaret caret) = Make(edit, report.Text, report.Seen);
+
+        // NUM-KEY-08, NUM-KEY-09: where the page shows the field's text, the module prevents a second symbol's key.
+        if (edit is { Unjudged: true } && NumberInputCharacters.Repeats(edit.Insert, inputValue, text, Formatter.LocaleDetails()))
+        {
+            WriteText(inputValue, behind ? textCaret : new(edit.Start, edit.End));
+            Refresh();
+            return;
+        }
+
+        // A move, or a key that found nothing to remove: React's onChange fires for a new text alone.
+        if (edit is not null && string.Equals(text, inputValue, StringComparison.Ordinal))
+        {
+            if (behind)
+            {
+                WriteText(text, caret);
+            }
+
             Refresh();
             return;
         }
@@ -833,32 +861,32 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
         // NumberFieldInput.tsx:237 marks the text as typed before it checks the characters, so a reverted edit (an IME
         // commit, a drop, a script) still makes the next step parse the text the input shows (audit finding F13).
         AllowInputSync = false;
-        if (rejected)
-        {
-            Refresh();
-            return;
-        }
-
-        text = Rebase(text, edit);
-        if (NumberParser.IsBlank(text))
-        {
-            SetInputValue(text);
-            await SetValueAsync(null, new NumberFieldChangeEventDetails(EventReason.InputClear, null, snapshot)).ConfigureAwait(true);
-            Refresh();
-            return;
-        }
 
         // C# runs the module's character test again: a text it would not accept goes back to the last accepted one.
-        if (!NumberInputCharacters.IsAllowedText(text, AllowedCharacters()))
+        bool blank = NumberParser.IsBlank(text);
+        if (report.Rejected || (!blank && !NumberInputCharacters.IsAllowedText(text, AllowedCharacters())))
         {
             Refresh();
             return;
         }
 
-        SetInputValue(text);
-        if (ParseText(text) is double parsed)
+        if (behind)
         {
-            await SetValueAsync(parsed, new NumberFieldChangeEventDetails(EventReason.InputChange, null, snapshot)).ConfigureAwait(true);
+            WriteText(text, caret);
+        }
+        else
+        {
+            inputValue = text;
+            shownText = text;
+        }
+
+        if (blank)
+        {
+            await SetValueAsync(null, new NumberFieldChangeEventDetails(EventReason.InputClear, null, report.Event)).ConfigureAwait(true);
+        }
+        else if (ParseText(text) is double parsed)
+        {
+            await SetValueAsync(parsed, new NumberFieldChangeEventDetails(EventReason.InputChange, null, report.Event)).ConfigureAwait(true);
         }
 
         Refresh();
@@ -866,17 +894,14 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
 
     // NUM-EVT-13, NUM-EVT-16 (NumberFieldInput.tsx:406-445): a spliced paste that parses is requested and shown.
     /// <summary>Applies a paste into the visible input.</summary>
-    /// <param name="text">The display text with the pasted text spliced in.</param>
-    /// <param name="edit">What the paste does to the text the input showed, or <see langword="null"/>.</param>
-    /// <param name="revision">The revision of the module's report, echoed in the next options.</param>
-    /// <param name="snapshot">The paste event.</param>
+    /// <param name="report">The module's report.</param>
     /// <returns>A task that completes when the request has run.</returns>
-    internal async Task HandleInputPasteAsync(string text, NumberFieldEdit? edit, int revision, EventSnapshot snapshot)
+    internal async Task HandleInputPasteAsync(NumberFieldPasteReport report)
     {
         // Audit finding F4: the paste's revision is echoed whatever happens to it, or the module, a revision ahead, drops
         // every later text C# sends; a paste that does not parse changes nothing and the text stays as it was.
-        echoedRevision = Math.Max(echoedRevision, revision);
-        text = Rebase(text, edit);
+        echoedRevision = Math.Max(echoedRevision, report.Revision);
+        (_, string text, NumberFieldCaret caret) = Make(report.Edit, report.Text, report.Seen);
         if (EffectiveDisabled || ReadOnly || ParseText(text) is not double parsed)
         {
             Refresh();
@@ -887,9 +912,10 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
 
         // NumberFieldInput.tsx:450-451 sets the value and the text in one React batch; here the change's own render (on
         // WebAssembly, inside the request) must already carry the spliced text, or the module sees the old text answer its
-        // paste and drops the caret it was to restore.
-        SetInputValue(text);
-        await SetValueAsync(parsed, new NumberFieldChangeEventDetails(EventReason.InputPaste, null, snapshot)).ConfigureAwait(true);
+        // paste and drops the caret it was to restore. The caret goes behind the pasted text, also when that is the text it
+        // replaced (NumberFieldRoot.tsx:275, `forceRender`).
+        WriteText(text, caret);
+        await SetValueAsync(parsed, new NumberFieldChangeEventDetails(EventReason.InputPaste, null, report.Event)).ConfigureAwait(true);
         Refresh();
     }
 
@@ -1107,6 +1133,18 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
             SetInputValue(FormatText(current));
         }
 
+        // The text to render is another one than the input has: writing it puts the caret at its end.
+        if (!string.Equals(shownText, inputValue, StringComparison.Ordinal))
+        {
+            if (shownText is not null)
+            {
+                textVersion++;
+                textCaret = NumberFieldCaret.After(inputValue);
+            }
+
+            shownText = inputValue;
+        }
+
         FieldStateSnapshot snapshot = fieldHalf!.Snapshot;
         bool disabled = snapshot.Disabled;
 
@@ -1139,15 +1177,37 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
 
     // Settled by the release-readiness work 2026-12-16, the owner may overturn it (NUM-EVT-15, NUM-EVT-16). Base UI's field
     // has one text, so a digit typed after ArrowUp lands in the stepped text. On Server the page shows that text a round trip
-    // later, and a person types inside it: the edit then starts from the text before the step, and taken as the whole text it
-    // undid the step (5, ArrowUp, 3 gave 53). The reports arrive in the order the person made them, so the edit made again on
-    // the field's own text is the one Base UI would have seen; the parser and the formatter stay here alone.
-    /// <summary>Gets the text an edit leaves in the field.</summary>
-    /// <param name="text">The text the edit left in the input.</param>
-    /// <param name="edit">What the edit did to the text the input showed, or <see langword="null"/>.</param>
-    /// <returns><paramref name="text"/> while the input showed the field's text; otherwise the field's text with the edit made on it.</returns>
-    private string Rebase(string text, NumberFieldEdit? edit) =>
-        edit is null || string.Equals(edit.Before, inputValue, StringComparison.Ordinal) ? text : edit.ApplyTo(inputValue);
+    // later, and a person types meanwhile: taken as the whole text, the edit undid the step (5, ArrowUp, 3 gave 53). The
+    // reports arrive in the order the person made them, so what the keys did is done again in the field's own text, at the
+    // caret that text has; everything that reaches the circuit after a key finds it made. The parser, the formatter and the
+    // value stay here alone.
+    /// <summary>Gets the text a report leaves in the field, and its caret.</summary>
+    /// <param name="edit">What the person did, or <see langword="null"/> for a text written whole.</param>
+    /// <param name="text">The text the input shows after it.</param>
+    /// <param name="seen">The version of the text the input showed before it.</param>
+    /// <returns>Whether the input showed an older text than the field's, the text, and the caret.</returns>
+    private (bool Behind, string Text, NumberFieldCaret Caret) Make(NumberFieldEdit? edit, string text, int seen)
+    {
+        if (edit is null)
+        {
+            return (false, text, NumberFieldCaret.After(text));
+        }
+
+        bool behind = seen != textVersion;
+        (string made, NumberFieldCaret caret) = edit.MakeIn(inputValue, behind ? textCaret : new(edit.Start, edit.End));
+        return (behind, behind ? made : text, caret);
+    }
+
+    /// <summary>Sets the text and the caret the input has yet to take, so a report made before it took them is done again in that text.</summary>
+    /// <param name="text">The text.</param>
+    /// <param name="caret">The caret.</param>
+    private void WriteText(string text, NumberFieldCaret caret)
+    {
+        inputValue = text;
+        shownText = text;
+        textCaret = caret;
+        textVersion++;
+    }
 
     private static string Serialize(double? number) => number is double n ? NumberSerializer.Serialize(n) : string.Empty;
 

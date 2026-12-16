@@ -25,23 +25,62 @@ public sealed class NumberFieldLateAnswerTests : IDisposable
     /// <inheritdoc />
     public void Dispose() => test.Dispose();
 
-    [Theory(DisplayName = "port: an edit made before a step's answer is made on the stepped text")]
-    [InlineData("3", 0, 0, "163", 163)]
-    [InlineData("3", 1, 0, "136", 136)]
-    [InlineData("3", null, 0, "316", 316)]
-    [InlineData("", 0, 1, "1", 1)]
-    [InlineData("8", 0, null, "8", 8)]
-    [InlineData("", 0, null, "", null)]
+    [Fact(DisplayName = "port: the keys pressed before a step's answer do in the stepped text what they do in one the page shows")]
     [Trait("Requirement", "NUM-EVT-15")]
-    public async Task An_edit_made_before_a_steps_answer_is_made_on_the_stepped_text(string insert, int? tail, int? removed, string text, int? value)
+    public async Task The_keys_pressed_before_a_steps_answer_do_in_the_stepped_text_what_they_do_in_one_the_page_shows()
     {
-        IRenderedComponent<NumberFieldRoot> cut = Render(15);
+        IRenderedComponent<NumberFieldRoot> cut = Render(9);
 
         await test.KeyAsync(cut, "ArrowUp");
-        await test.EditAsync(cut, "15", insert, tail, removed);
+        await test.EditAsync(cut, new { insert = "3", erase = 0, start = 1, end = 1 });
+        Assert.Equal(("103", (3, 3)), (test.Text, test.Caret));
+        await test.EditAsync(cut, new { move = new { step = -1 } });
+        await test.EditAsync(cut, new { erase = 1 });
+        Assert.Equal(("13", (1, 1)), (test.Text, test.Caret));
+        await test.EditAsync(cut, new { delete = 1 });
+        Assert.Equal(("1", (1, 1)), (test.Text, test.Caret));
+        await test.EditAsync(cut, new { move = new { start = (int?)null, end = 0 } });
+        Assert.Equal(("1", (0, 1)), (test.Text, test.Caret));
+        await test.EditAsync(cut, new { erase = 1 });
+        Assert.Equal((string.Empty, (0, 0)), (test.Text, test.Caret));
 
-        Assert.Equal(text, test.Text);
-        Assert.Equal([(16, EventReason.Keyboard), (value, insert.Length == 0 && value is null ? EventReason.InputClear : EventReason.InputChange)], changes);
+        // The page has the text now, and the next edit is its own.
+        await test.EditAsync(cut, new { insert = "7", erase = 0, start = 0, end = 0 }, text: "7", seen: null);
+
+        Assert.Equal("7", test.Text);
+        Assert.Equal([10, 103, 13, 1, null, 7], changes.Select(change => change.Value));
+        Assert.Equal(EventReason.InputClear, changes[4].Reason);
+    }
+
+    [Fact(DisplayName = "port: a key behind a step that changed nothing is the edit the page shows")]
+    [Trait("Requirement", "NUM-EVT-15")]
+    public async Task A_key_behind_a_step_that_changed_nothing_is_the_edit_the_page_shows()
+    {
+        IRenderedComponent<NumberFieldRoot> cut = Render(15, max: 15);
+
+        await test.KeyAsync(cut, "ArrowUp");
+        await test.EditAsync(cut, new { move = new { step = -1 } }, text: "15");
+        await test.EditAsync(cut, new { start = 0, end = 0, erase = 1 }, text: "15");
+        Assert.Empty(changes);
+        await test.EditAsync(cut, new { start = 1, end = 1, delete = 1 }, text: "1");
+
+        Assert.Equal("1", test.Text);
+        Assert.Equal([(1, EventReason.InputChange)], changes);
+        Assert.DoesNotContain("\"version\"", test.NumberFieldOptions[^1], StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "port: the answer to steps that end at the text they started from puts the caret at its end")]
+    [Trait("Requirement", "NUM-KEY-01")]
+    public async Task The_answer_to_steps_that_end_at_the_text_they_started_from_puts_the_caret_at_its_end()
+    {
+        IRenderedComponent<NumberFieldRoot> cut = Render(5);
+
+        await test.KeyAsync(cut, "ArrowUp");
+        int first = test.SentVersion;
+        await test.KeyAsync(cut, "ArrowDown");
+
+        Assert.Equal(("5", (1, 1)), (test.Text, test.Caret));
+        Assert.True(test.SentVersion > first);
     }
 
     [Theory(DisplayName = "port: the step can come from a key, a stepper, the wheel or a scrub")]
@@ -61,36 +100,87 @@ public sealed class NumberFieldLateAnswerTests : IDisposable
             "wheel" => test.WheelAsync(cut, 1),
             _ => ScrubAsync(cut),
         });
-        await test.EditAsync(cut, "5", "3");
+        await test.EditAsync(cut, new { insert = "3", start = 1, end = 1 });
 
         Assert.Equal("63", test.Text);
         Assert.Equal((63, EventReason.InputChange), changes[^1]);
     }
 
-    [Fact(DisplayName = "port: a paste made before a step's answer is spliced into the stepped text")]
+    [Fact(DisplayName = "port: a paste made before a step's answer is spliced into the stepped text, and the next key follows it")]
     [Trait("Requirement", "NUM-EVT-16")]
     public async Task A_paste_made_before_a_steps_answer_is_spliced_into_the_stepped_text()
     {
         IRenderedComponent<NumberFieldRoot> cut = Render(5);
 
         await test.KeyAsync(cut, "ArrowUp");
-        await test.EditAsync(cut, "5", "34", paste: true);
+        await test.EditAsync(cut, new { insert = "34", start = 1, end = 1 }, paste: true);
 
         Assert.Equal("634", test.Text);
         Assert.Equal((634, EventReason.InputPaste), changes[^1]);
+        await test.EditAsync(cut, new { insert = "2", start = 1, end = 1 });
+        Assert.Equal("6342", test.Text);
     }
 
-    [Fact(DisplayName = "port: the edit is counted in the text the field's culture formats")]
+    [Fact(DisplayName = "port: a paste puts the caret behind it, also when it pastes the text it replaces")]
+    [Trait("Requirement", "NUM-EVT-16")]
+    public async Task A_paste_puts_the_caret_behind_it()
+    {
+        IRenderedComponent<NumberFieldRoot> cut = Render(25);
+
+        await test.EditAsync(cut, new { insert = "8", start = 0, end = 0 }, text: "825", paste: true);
+        Assert.Equal(("825", (1, 1)), (test.Text, test.Caret));
+        await test.EditAsync(cut, new { insert = "825", start = 0, end = 3 }, text: "825", seen: null, paste: true);
+
+        Assert.Equal(("825", (3, 3)), (test.Text, test.Caret));
+        Assert.Equal(2, test.SentVersion);
+    }
+
+    [Fact(DisplayName = "port: the keys do their edit in the text the field's culture formats")]
     [Trait("Requirement", "NUM-EVT-15")]
-    public async Task The_edit_is_counted_in_the_text_the_fields_culture_formats()
+    public async Task The_keys_do_their_edit_in_the_text_the_fields_culture_formats()
     {
         IRenderedComponent<NumberFieldRoot> cut = Render(1234.5, CultureInfo.GetCultureInfo("de-DE"));
 
         await test.KeyAsync(cut, "ArrowUp");
-        await test.EditAsync(cut, "1.234,5", "2");
+        await test.EditAsync(cut, new { insert = "2", start = 7, end = 7 });
 
         Assert.Equal("1.235,52", test.Text);
         Assert.Equal((1235.52, EventReason.InputChange), changes[^1]);
+    }
+
+    // The module's key gate cannot judge "one of each symbol" while the page shows the text from before a step.
+    [Theory(DisplayName = "port: a symbol typed before a step's answer is judged on the stepped text")]
+    [InlineData(2.5, ".", "3.", false)]
+    [InlineData(1, ".", "1.5", true)]
+    [InlineData(-0.5, "-", "0-", false)]
+    [InlineData(-1, "-", "-0.5", true)]
+    [Trait("Requirement", "NUM-KEY-08")]
+    [Trait("Requirement", "NUM-KEY-09")]
+    public async Task A_symbol_typed_before_a_steps_answer_is_judged_on_the_stepped_text(double value, string symbol, string text, bool refused)
+    {
+        IRenderedComponent<NumberFieldRoot> cut = Render(value, step: 0.5);
+
+        await test.KeyAsync(cut, "ArrowUp");
+        await test.EditAsync(cut, new { insert = symbol, unjudged = true });
+
+        Assert.Equal((text, (text.Length, text.Length)), (test.Text, test.Caret));
+        Assert.Equal(2, test.SentRevision);
+
+        // A refused symbol did nothing, as a key the module prevents does.
+        Assert.Equal(refused, changes.All(change => change.Reason == EventReason.Keyboard));
+    }
+
+    [Fact(DisplayName = "port: a second symbol behind a step that changed nothing is refused, and the caret stays")]
+    [Trait("Requirement", "NUM-KEY-09")]
+    public async Task A_second_symbol_behind_a_step_that_changed_nothing_is_refused()
+    {
+        IRenderedComponent<NumberFieldRoot> cut = Render(1.5, max: 1.5);
+
+        await test.KeyAsync(cut, "ArrowUp");
+        await test.EditAsync(cut, new { insert = ".", start = 1, end = 1, unjudged = true }, text: "1..5");
+
+        Assert.Equal(("1.5", (1, 1)), (test.Text, test.Caret));
+        Assert.Empty(changes);
     }
 
     // The reports still name the text the page showed: what a module sent before this change, and what C# must not use.
@@ -102,9 +192,9 @@ public sealed class NumberFieldLateAnswerTests : IDisposable
         IRenderedComponent<NumberFieldRoot> cut = Render(5);
 
         await test.KeyAsync(cut, "ArrowUp");
-        await test.EditAsync(cut, "5", "3");
+        await test.EditAsync(cut, new { insert = "3" });
         await test.KeyAsync(cut, "ArrowUp", text: "53");
-        await test.EditAsync(cut, "53", "2");
+        await test.EditAsync(cut, new { insert = "2" });
         await test.BlurAsync(cut, "532", revision: 5);
 
         Assert.Equal([6, 63, 64, 642], changes.Select(change => change.Value));
@@ -117,7 +207,7 @@ public sealed class NumberFieldLateAnswerTests : IDisposable
     public async Task Text_reported_by_the_attach_is_not_rendered_over_what_the_user_types_meanwhile()
     {
         EarlyReportRuntime<NumberFieldTwin> runtime = new(test.Context.JSInterop.JSRuntime, NumberFieldTestContext.NumberFieldModulePath, twin =>
-            twin.OnInputChange("""{"text":"577","edit":{"before":"5","insert":"77","tail":0,"removed":0},"revision":1}"""));
+            twin.OnInputChange("""{"text":"577","edit":{"insert":"77","start":1,"end":1},"revision":1}"""));
         test.Context.Services.AddSingleton<IJSRuntime>(runtime);
         IRenderedComponent<NumberFieldRoot> cut = Render(5);
 
@@ -131,15 +221,49 @@ public sealed class NumberFieldLateAnswerTests : IDisposable
         Assert.Equal("5", cut.Find("input[type=text]").GetAttribute("value"));
     }
 
+    // The steppers can attach before the input. The module compares the attach's text with the one the input shows, so a text
+    // the page does not have yet would make the old one look typed, and undo the step.
+    [Fact(DisplayName = "port: the attach names the text the page has, and a step made before it follows")]
+    [Trait("Requirement", "NUM-EVT-15")]
+    public async Task The_attach_names_the_text_the_page_has_and_a_step_made_before_it_follows()
+    {
+        // The renders an after-render asks for wait until the batch ends, so the step's comes after the input's attach.
+        IRenderedComponent<NumberFieldRoot> cut = test.Context.Render<NumberFieldRoot>(p => p
+            .Add(x => x.DefaultValue, 5)
+            .Add(x => x.Culture, CultureInfo.GetCultureInfo("en-US"))
+            .Add(x => x.ChildContent, (RenderFragment)(parts =>
+            {
+                parts.OpenComponent<StepAfterRender>(0);
+                parts.CloseComponent();
+                parts.OpenComponent<NumberFieldInput>(1);
+                parts.CloseComponent();
+            })));
+        await cut.InvokeAsync(() => { });
+
+        Assert.Equal("5", JsonDocument.Parse(test.NumberFieldOptions[0]).RootElement.GetProperty("value").GetString());
+        Assert.Equal("6", test.Text);
+    }
+
+    private sealed class StepAfterRender : ComponentBase
+    {
+        [CascadingParameter]
+        private NumberFieldRootContext Field { get; set; } = null!;
+
+        protected override Task OnAfterRenderAsync(bool firstRender) =>
+            firstRender ? Field.Root.HandleKeyStepAsync("ArrowUp", 0, EventSnapshot.CreatePlaceholder()) : Task.CompletedTask;
+    }
+
     private async Task ScrubAsync(IRenderedComponent<NumberFieldRoot> cut)
     {
         await test.ScrubStartAsync(cut);
         await test.ScrubStepAsync(cut, 1);
     }
 
-    private IRenderedComponent<NumberFieldRoot> Render(double value, CultureInfo? culture = null) => test.Context.Render<NumberFieldRoot>(p => p
+    private IRenderedComponent<NumberFieldRoot> Render(double value, CultureInfo? culture = null, double step = 1, double? max = null) => test.Context.Render<NumberFieldRoot>(p => p
         .Add(x => x.DefaultValue, value)
         .Add(x => x.AllowWheelScrub, true)
+        .Add(x => x.Step, step)
+        .Add(x => x.Max, max)
         .Add(x => x.Culture, culture ?? CultureInfo.GetCultureInfo("en-US"))
         .Add(x => x.OnValueChange, (ValueChangeEventArgs<double?> e) => changes.Add((e.Value, e.Details.Reason)))
         .Add(x => x.OnValueCommitted, (ValueCommittedEventArgs<double?> e) => commits.Add(e.Value))

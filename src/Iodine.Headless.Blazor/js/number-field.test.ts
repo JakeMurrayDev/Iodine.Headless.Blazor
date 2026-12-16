@@ -433,6 +433,20 @@ describe('number-field module: the input role', () => {
       });
     }
 
+    it("port: the browser's check of the hidden input waits for C#'s value too (F7)", async () => {
+      const { input, hidden, handle } = mount({ ...EN_US, hidden: '' });
+      const { button, submits } = form(input, hidden);
+      hidden.required = true;
+
+      type(input, '5');
+      button.click();
+      hidden.value = '5';
+      handle.update(optionsJson({ value: '5', revision: 1, hidden: '5' }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(submits).toEqual([{ value: '5', submitter: 'go' }]);
+    });
+
     // Coverage (ADR 11 Amendments 2026-11-19): pairs the red held-submit titles: a submit after C# answered every report must still go through at once.
     it('port: a submit after C# answered every report goes through at once (F7)', { tags: ['coverage'] }, () => {
       const { input, hidden, handle } = mount(EN_US);
@@ -533,7 +547,7 @@ describe('number-field module: the input role', () => {
       const [report] = fake.reported<{ text: string; revision: number }>('OnInputPaste');
       expect(report).toEqual(expect.objectContaining({ text: '1453', revision: 1 }));
 
-      handle.update(optionsJson({ ...EN_US, value: '1453', revision: 1 }));
+      handle.update(optionsJson({ ...EN_US, value: '1453', revision: 1, version: 1, caret: [3, 3] }));
       expect(input.value).toBe('1453');
       expect([input.selectionStart, input.selectionEnd]).toEqual([3, 3]);
     });

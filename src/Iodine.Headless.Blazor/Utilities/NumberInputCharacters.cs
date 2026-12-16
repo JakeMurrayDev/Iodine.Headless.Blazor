@@ -12,6 +12,7 @@ internal static class NumberInputCharacters
     private const string BaseSymbols = ".,．，٫٬";
     private const string PlusSigns = "+＋﹢";
     private const string MinusSigns = "-−－‒–—﹣";
+    private const string Signs = MinusSigns + PlusSigns;
     private const string PercentSigns = "%٪％﹪";
     private const string PermilleSigns = "‰؉";
 
@@ -92,6 +93,49 @@ internal static class NumberInputCharacters
         }
 
         return true;
+    }
+
+    // NUM-KEY-08, NUM-KEY-09 (NumberFieldInput.tsx:303-336): the `number-field` module's key gate judges this on the text the
+    // input shows; here it is judged for a symbol typed before the input showed the field's text (NUM-EVT-15, note of
+    // 2026-12-16).
+    /// <summary>Gets whether a typed sign, decimal separator, currency or percent symbol gives a text a second one.</summary>
+    /// <param name="typed">The typed text.</param>
+    /// <param name="before">The text before the edit.</param>
+    /// <param name="after">The text the edit leaves.</param>
+    /// <param name="details">The symbols of the field's culture and format.</param>
+    /// <returns><see langword="true"/> when the text had the symbol and the edit did not replace it.</returns>
+    public static bool Repeats(string typed, string before, string after, NumberLocaleDetails details)
+    {
+        string symbols;
+        if (typed.Length == 1 && Signs.Contains(typed[0], StringComparison.Ordinal))
+        {
+            symbols = Signs;
+        }
+        else if (typed.Length == 1 && (typed == details.Decimal || typed == details.Currency || typed == details.PercentSign))
+        {
+            symbols = typed;
+        }
+        else
+        {
+            return false;
+        }
+
+        int count = Count(after, symbols);
+        return count > 1 && count > Count(before, symbols);
+    }
+
+    private static int Count(string text, string symbols)
+    {
+        int count = 0;
+        foreach (char c in text)
+        {
+            if (symbols.Contains(c, StringComparison.Ordinal))
+            {
+                count++;
+            }
+        }
+
+        return count;
     }
 
     private static void Add(StringBuilder keys, string? characters)

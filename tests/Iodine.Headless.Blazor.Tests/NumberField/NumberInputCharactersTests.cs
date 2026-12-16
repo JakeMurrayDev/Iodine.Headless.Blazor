@@ -78,4 +78,25 @@ public sealed class NumberInputCharactersTests
         Assert.False(NumberInputCharacters.IsAllowedText("12a", allowed));
         Assert.False(NumberInputCharacters.IsAllowedText("12%", allowed));
     }
+
+    [Theory(DisplayName = "port: a typed symbol repeats the one the text has unless it replaces it")]
+    [InlineData(".", "3", "3.", false)]
+    [InlineData(".", "1.5", "1.5.", true)]
+    [InlineData(".", "1.5", "1.", false)]
+    [InlineData(".", "1.5", ".", false)]
+    [InlineData("-", "1", "-1", false)]
+    [InlineData("-", "-1", "--1", true)]
+    [InlineData("-", "+1", "-+1", true)]
+    [InlineData("−", "-1", "−1", false)]
+    [InlineData(",", "1,234", "1,2,34", false)]
+    [InlineData("1", "11", "111", false)]
+    [InlineData("%", "5%", "5%%", true)]
+    [Trait("Requirement", "NUM-KEY-08")]
+    [Trait("Requirement", "NUM-KEY-09")]
+    public void A_typed_symbol_repeats_the_one_the_text_has_unless_it_replaces_it(string typed, string before, string after, bool repeats)
+    {
+        NumberLocaleDetails details = NumberFormatter.Get(s_enUs, new() { Style = NumberFormatStyle.Percent }).LocaleDetails();
+
+        Assert.Equal(repeats, NumberInputCharacters.Repeats(typed, before, after, details));
+    }
 }

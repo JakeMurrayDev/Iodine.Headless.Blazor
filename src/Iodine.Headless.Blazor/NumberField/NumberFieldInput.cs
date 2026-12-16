@@ -50,6 +50,8 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
     private NumberFieldInputOptions? sentInput;
     private string? sentHidden;
     private string? renderedValue;
+    private int renderedVersion;
+    private int sentVersion;
     private AttributeValue consumerFocus;
     private AttributeValue consumerBlur;
     private AttributeValue consumerKeyDown;
@@ -101,8 +103,8 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
             bool vetoed = TakeVerdict(keyMarker, consumerKeyDown, report.Key);
             context!.Root.Report(report.Revision, () => vetoed ? Task.CompletedTask : context.Root.HandleKeyStepAsync(report.Key, report.Revision, report.Event));
         };
-        changed = report => context!.Root.Report(report.Revision, () => context.Root.HandleInputChangeAsync(report.Text, report.Edit, report.Revision, report.Event, report.Rejected));
-        pasted = report => context!.Root.Report(report.Revision, () => context.Root.HandleInputPasteAsync(report.Text, report.Edit, report.Revision, report.Event));
+        changed = report => context!.Root.Report(report.Revision, () => context.Root.HandleInputChangeAsync(report));
+        pasted = report => context!.Root.Report(report.Revision, () => context.Root.HandleInputPasteAsync(report));
         wheelStepped = report => context!.Root.Report(report.Revision, () => context.Root.HandleWheelStepAsync(report.Direction, report.Event, report.Revision));
         autofilled = report => context!.Root.Report(() => context.Root.HandleAutofillAsync(report.Value, report.Event));
     }
@@ -227,6 +229,7 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         context.PublishInput(element);
         string text = root.InputValue;
         int revision = root.EchoedRevision;
+        int version = root.TextVersion;
         string allowed = root.AllowedCharacters();
         bool disabled = root.EffectiveDisabled;
         bool readOnly = root.ReadOnly;
@@ -245,11 +248,13 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         {
             // The attach carries the text the page was given, which the module compares with the text the input shows; a newer
             // one follows with its own render, as an update.
-            string shown = twin is null ? renderedValue ?? text : text;
+            bool first = twin is null && renderedValue is not null;
+            string shown = first ? renderedValue! : text;
+            sentVersion = first ? renderedVersion : version;
             twin ??= CreateTwin();
             sentInput = InputOptions(root, allowed, hasMin, hasMax, wheel, disabled, readOnly);
             sentHidden = hidden;
-            sentOptions = new NumberFieldOptions { Value = shown, Revision = revision, Input = sentInput, Hidden = hidden };
+            sentOptions = new NumberFieldOptions { Value = shown, Revision = revision, Version = sentVersion == 0 ? null : sentVersion, Input = sentInput, Hidden = hidden };
             TwinReferences? references = null;
             if (root.HiddenInput is { } hiddenInput)
             {
@@ -264,7 +269,8 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
 
         // Compared before constructing, so an unchanged render allocates no options record.
         bool echoes = sentOptions is not { } sent || sent.Revision != revision;
-        if (!gateChanged && !echoes && string.Equals(sentOptions!.Value, text, StringComparison.Ordinal))
+        bool rewritten = sentVersion != version;
+        if (!gateChanged && !echoes && !rewritten && string.Equals(sentOptions!.Value, text, StringComparison.Ordinal))
         {
             return;
         }
@@ -286,7 +292,16 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
             hiddenUpdate = hidden;
         }
 
-        sentOptions = new NumberFieldOptions { Value = text, Revision = revision, Input = input, Hidden = hiddenUpdate };
+        sentVersion = version;
+        sentOptions = new NumberFieldOptions
+        {
+            Value = text,
+            Revision = revision,
+            Version = rewritten ? version : null,
+            Caret = rewritten && root.TextCaret is var caret && caret != NumberFieldCaret.After(text) ? [caret.Anchor, caret.Focus] : null,
+            Input = input,
+            Hidden = hiddenUpdate,
+        };
         await handle.UpdateAsync(sentOptions);
     }
 
@@ -347,6 +362,7 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         if (twin is null)
         {
             renderedValue = rootState.InputValue;
+            renderedVersion = root.TextVersion;
         }
 
         attributes.Set("value", renderedValue);

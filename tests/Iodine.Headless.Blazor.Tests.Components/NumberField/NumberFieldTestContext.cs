@@ -152,6 +152,20 @@ public sealed class NumberFieldTestContext : IDisposable
     /// <summary>Gets the text the visible input shows: the last text sent to the <c>number-field</c> module.</summary>
     public string Text => JsonDocument.Parse(NumberFieldOptions[^1]).RootElement.GetProperty("value").GetString()!;
 
+    /// <summary>Gets the revision the last options answer.</summary>
+    public int SentRevision => JsonDocument.Parse(NumberFieldOptions[^1]).RootElement.GetProperty("revision").GetInt32();
+
+    /// <summary>Gets the version of the text sent last.</summary>
+    public int SentVersion => NumberFieldOptions
+        .Select(options => JsonDocument.Parse(options).RootElement.TryGetProperty("version", out JsonElement version) ? version.GetInt32() : 0)
+        .Last(version => version != 0);
+
+    /// <summary>Gets the selection the module gives the input with the last options: the one named, or the end of the text.</summary>
+    public (int Start, int End) Caret =>
+        JsonDocument.Parse(NumberFieldOptions[^1]).RootElement.TryGetProperty("caret", out JsonElement caret)
+            ? (caret[0].GetInt32(), caret[1].GetInt32())
+            : (Text.Length, Text.Length);
+
     /// <summary>The <see cref="NumberFieldTwin"/> attached last.</summary>
     internal NumberFieldTwin NumberFieldTwin() =>
         NumberFieldModule.Invocations["attach"].Select(i => i.Arguments[2]).OfType<DotNetObjectReference<NumberFieldTwin>>().Last().Value;
@@ -231,23 +245,21 @@ public sealed class NumberFieldTestContext : IDisposable
         return cut.InvokeAsync(() => twin.OnInputChange(json));
     }
 
-    /// <summary>Reports an edit made on a text C# may have changed since, with the next revision.</summary>
+    /// <summary>Reports what a key did in a text C# may have changed since, with the next revision.</summary>
     /// <param name="cut">The rendered component.</param>
-    /// <param name="before">The text the input showed.</param>
-    /// <param name="insert">The text the edit inserted.</param>
-    /// <param name="tail">The characters after the edit, or <see langword="null"/> for an insertion at the start.</param>
-    /// <param name="removed">The characters the edit removed, or <see langword="null"/> for everything before it.</param>
+    /// <param name="edit">The edit, as the module writes it.</param>
+    /// <param name="text">The text the input shows after it, which only an edit of the field's own text uses.</param>
+    /// <param name="seen">The version of the text the input showed, or <see langword="null"/> for the one sent last.</param>
     /// <param name="paste">Whether the edit is a paste.</param>
-    internal Task EditAsync<TComponent>(IRenderedComponent<TComponent> cut, string before, string insert, int? tail = 0, int? removed = 0, bool paste = false)
+    internal Task EditAsync<TComponent>(IRenderedComponent<TComponent> cut, object edit, string text = "unused", int? seen = 0, bool paste = false)
         where TComponent : IComponent
     {
         NumberFieldTwin twin = NumberFieldTwin();
-        int end = before.Length - (tail ?? before.Length);
-        string text = before[..(removed is { } count ? end - count : 0)] + insert + before[end..];
         string json = JsonSerializer.Serialize(new
         {
             text,
-            edit = new { before, insert, tail, removed },
+            edit,
+            seen = seen ?? SentVersion,
             revision = ++inputRevision,
             @event = new { kind = paste ? "ClipboardEvent" : "InputEvent", type = paste ? "paste" : "input" },
         });

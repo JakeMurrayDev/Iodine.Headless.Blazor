@@ -127,19 +127,34 @@ public sealed class NumberFieldTwinContractTests
         NumberFieldTwin twin = new(context.JSInterop.JSRuntime);
         List<string> log = [];
         twin.KeyStepped += r => log.Add($"key:{r.Key}:{r.Revision}:{r.Event.AltKey}");
-        twin.InputChanged += r => log.Add($"change:{r.Text}:{r.Revision}:{r.Edit?.Before}:{r.Edit?.Insert}:{r.Edit?.Tail}:{r.Edit?.Removed}");
-        twin.InputPasted += r => log.Add($"paste:{r.Text}:{r.Revision}:{r.Edit?.Before}:{r.Edit?.Insert}:{r.Edit?.Tail}:{r.Edit?.Removed}");
+        twin.InputChanged += r => log.Add($"change:{r.Text}:{r.Revision}:{r.Seen}:{r.Edit}");
+        twin.InputPasted += r => log.Add($"paste:{r.Text}:{r.Revision}:{r.Seen}:{r.Edit}");
         twin.WheelStepped += r => log.Add($"wheel:{r.Direction}");
         twin.Autofilled += r => log.Add($"autofill:{r.Value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "null"}");
 
         twin.OnKeyStep("""{"key":"ArrowDown","revision":2,"event":{"kind":"KeyboardEvent","type":"keydown","altKey":true}}""");
-        twin.OnInputChange("""{"text":"1,2","edit":{"before":"1,","insert":"2","tail":0,"removed":0},"revision":3,"event":{"kind":"InputEvent","type":"input"}}""");
-        twin.OnInputPaste("""{"text":"1453","edit":{"before":"123","insert":"145","tail":1,"removed":null},"revision":4,"event":{"kind":"ClipboardEvent","type":"paste"}}""");
+        twin.OnInputChange("""{"text":"1,2","edit":{"start":2,"end":2,"insert":".","erase":0,"unjudged":true},"seen":1,"revision":3,"event":{"kind":"InputEvent","type":"input"}}""");
+        twin.OnInputChange("""{"text":"1","edit":{"start":1,"end":1,"erase":null},"seen":1,"revision":4,"event":{"kind":"InputEvent","type":"input"}}""");
+        twin.OnInputChange("""{"text":"1","edit":{"move":{"step":-1,"extend":true}},"seen":1,"revision":5,"event":{"kind":"KeyboardEvent","type":"keydown"}}""");
+        twin.OnInputChange("""{"text":"1","edit":{"move":{"start":null,"end":2}},"seen":1,"revision":6,"event":{"kind":"InputEvent","type":"beforeinput"}}""");
+        twin.OnInputPaste("""{"text":"1453","edit":{"start":1,"end":2,"insert":"45"},"seen":2,"revision":7,"event":{"kind":"ClipboardEvent","type":"paste"}}""");
         twin.OnWheelStep("""{"direction":-1,"event":{"kind":"WheelEvent","type":"wheel"}}""");
         twin.OnAutofill("""{"value":42,"event":{"kind":"Event","type":"change"}}""");
         twin.OnAutofill("""{"value":null,"event":{"kind":"Event","type":"change"}}""");
 
-        Assert.Equal(["key:ArrowDown:2:True", "change:1,2:3:1,:2:0:0", "paste:1453:4:123:145:1:", "wheel:-1", "autofill:42", "autofill:null"], log);
+        Assert.Equal(
+            [
+                "key:ArrowDown:2:True",
+                $"change:1,2:3:1:{new NumberFieldEdit(".", Start: 2, End: 2, Unjudged: true)}",
+                $"change:1:4:1:{new NumberFieldEdit(Erase: null, Start: 1, End: 1)}",
+                $"change:1:5:1:{new NumberFieldEdit(Move: new(-1, Extend: true))}",
+                $"change:1:6:1:{new NumberFieldEdit(Move: new(Start: null, End: 2))}",
+                $"paste:1453:7:2:{new NumberFieldEdit("45", Start: 1, End: 2)}",
+                "wheel:-1",
+                "autofill:42",
+                "autofill:null",
+            ],
+            log);
         Assert.Throws<JsonException>(() => twin.OnKeyStep("null"));
     }
 

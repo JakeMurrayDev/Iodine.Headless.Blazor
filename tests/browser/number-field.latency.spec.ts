@@ -33,10 +33,10 @@ async function open(page: Page, mode: RenderMode, delay: number, query = ''): Pr
   return { fixture, input };
 }
 
-async function act(page: Page, parts: Parts, acts: readonly Act[]): Promise<void> {
+async function act(page: Page, parts: Parts, acts: readonly Act[], pace = PACE): Promise<void> {
   for (const step of acts) {
     if (typeof step === 'string' && step.startsWith('=')) {
-      await page.keyboard.type(step.slice(1), { delay: PACE });
+      await page.keyboard.type(step.slice(1), { delay: pace });
       continue;
     }
     if (typeof step !== 'string') {
@@ -44,7 +44,7 @@ async function act(page: Page, parts: Parts, acts: readonly Act[]): Promise<void
     } else {
       await page.keyboard.press(step);
     }
-    await page.waitForTimeout(PACE);
+    await page.waitForTimeout(pace);
   }
 }
 
@@ -56,6 +56,7 @@ async function expectOutcome(page: Page, { fixture, input }: Parts, delay: numbe
       value: await fixture.getAttribute('data-value'),
       changes: await fixture.getAttribute('data-changes'),
       commits: await fixture.getAttribute('data-commits'),
+      read: await fixture.getAttribute('data-read'),
     };
     return Object.fromEntries(Object.keys(expected).map((name) => [name, all[name]]));
   };
@@ -90,6 +91,23 @@ const scrub: Act = async (_page, { fixture }) => {
   });
 };
 
+const paste = (text: string): Act => async (_page, { input }) => {
+  await input.evaluate((element, value) => {
+    const data = new DataTransfer();
+    data.setData('text/plain', value);
+    element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
+  }, text);
+};
+
+/** The app's own button, whose handler reads the value. */
+const read: Act = async (_page, { fixture }) => {
+  await fixture.getByTestId('read').evaluate((button) => (button as HTMLElement).click());
+};
+
+const wait: Act = async (page) => {
+  await page.waitForTimeout(3000);
+};
+
 interface Sequence {
   name: string;
   query?: string;
@@ -98,6 +116,8 @@ interface Sequence {
   value: string;
   changes: string;
   commits: string;
+  /** The value the app's own button found. */
+  read?: string;
   /** Whether the sequence guards what already held before the fix. */
   held?: boolean;
 }
@@ -114,6 +134,15 @@ const sequences: Sequence[] = [
   { name: 'a digit after a step to the maximum', query: '?value=9&max=10', acts: ['ArrowUp', 'ArrowUp', '=5'], text: '105', value: '10', changes: '10/keyboard 10/input-change', commits: '10/keyboard' },
   { name: 'a digit after a step in a German field', query: '?value=1234.5&culture=de-DE', acts: ['ArrowUp', '=2'], text: '1.235,52', value: '1235.52', changes: '1235.5/keyboard 1235.52/input-change', commits: '1235.5/keyboard' },
   { name: 'a digit after a step to a decimal', query: '?value=1&step=0.5', acts: ['ArrowUp', '=2'], text: '1.52', value: '1.52', changes: '1.5/keyboard 1.52/input-change', commits: '1.5/keyboard' },
+  { name: 'a decimal separator after a step to a whole number, then Tab', query: '?value=2.5&step=0.5', acts: ['ArrowUp', '=.25', 'Tab'], text: '3.25', value: '3.25', changes: '3/keyboard 3/input-change 3.2/input-change 3.25/input-change', commits: '3/keyboard 3.25/input-blur' },
+  { name: 'a decimal separator after a press of Increment', query: '?value=2.5&step=0.5', acts: [increment, '=.25'], text: '3.25', value: '3.25', changes: '3/increment-press 3/input-change 3.2/input-change 3.25/input-change', commits: '3/increment-press' },
+  { name: 'a decimal separator after a turn of the wheel in a German field', query: '?value=2.5&step=0.5&culture=de-DE', acts: [wheelUp, '=,25'], text: '3,25', value: '3.25', changes: '3/wheel 3/input-change 3.2/input-change 3.25/input-change', commits: '3/wheel' },
+  { name: 'Backspace and a decimal after a step to a whole number', query: '?value=2.5&step=0.5', acts: ['ArrowUp', 'Backspace', '=1.5'], text: '1.5', value: '1.5', changes: '3/keyboard null/input-clear 1/input-change 1/input-change 1.5/input-change', commits: '3/keyboard' },
+  { name: 'a second decimal separator after a step to a decimal', query: '?value=1&step=0.5', acts: ['ArrowUp', '=.2'], text: '1.52', value: '1.52', changes: '1.5/keyboard 1.52/input-change', commits: '1.5/keyboard' },
+  { name: 'a second decimal separator after two presses of Increment', query: '?value=2.5&step=0.5', acts: [increment, increment, '=.2'], text: '3.52', value: '3.52', changes: '3/increment-press 3.5/increment-press 3.52/input-change', commits: '3/increment-press 3.5/increment-press' },
+  { name: 'a minus sign at the start after a step to a positive number', query: '?value=-1&step=2', acts: ['ArrowUp', 'ArrowLeft', '=-'], text: '-1', value: '-1', changes: '1/keyboard -1/input-change', commits: '1/keyboard' },
+  { name: 'the digit the field shows, typed over all of it after a press of Increment', acts: [increment, 'ControlOrMeta+a', '=5'], text: '5', value: '5', changes: '6/increment-press 5/input-change', commits: '6/increment-press' },
+  { name: 'a second decimal separator in a typed number', query: '?value=', acts: ['=1.2.5'], text: '1.25', value: '1.25', changes: '1/input-change 1/input-change 1.2/input-change 1.25/input-change', commits: '', held: true },
   { name: 'a digit after a step in a field that owns its value', query: '?mode=own', acts: ['ArrowUp', '=3'], text: '63', value: '63', changes: '6/keyboard 63/input-change', commits: '6/keyboard' },
   { name: 'a digit after a step, over what the app allows, then Tab', query: '?mode=cap', acts: ['ArrowUp', '=3', 'Tab'], text: '50', value: '50', changes: '6/keyboard 63/input-change 63/input-blur', commits: '6/keyboard 63/input-blur' },
   { name: 'Backspace and a digit after ArrowUp', acts: ['ArrowUp', 'Backspace', '=4'], text: '4', value: '4', changes: '6/keyboard null/input-clear 4/input-change', commits: '6/keyboard', held: true },
@@ -123,6 +152,61 @@ const sequences: Sequence[] = [
   { name: 'a step the app cancels, then a digit and Tab', query: '?mode=cancel', acts: ['ArrowUp', '=3', 'Tab'], text: '5', value: '5', changes: '6/keyboard 53/input-change 53/input-blur', commits: '', held: true },
   { name: 'a typed digit taken back with undo', acts: ['=2', 'ControlOrMeta+z'], text: '5', value: '5', changes: '52/input-change 5/input-change', commits: '', held: true },
 ];
+
+// The review of 2026-12-16 of the first fix: what a key does while a step or a paste is unanswered is judged and done in the
+// text that answer brings. WebAssembly at a slow pace is the reference; the last two are acts C# has to see in order.
+// `always` names a sequence that failed without a delay too.
+const reviewed: (Sequence & { always?: boolean })[] = [
+  { name: 'a price: 19.5, ArrowUp, .99', query: '?value=19.5&step=0.5', acts: ['ArrowUp', '=.99'], text: '20.99', value: '20.99', changes: '20/keyboard 20/input-change 20.9/input-change 20.99/input-change', commits: '20/keyboard' },
+  { name: 'a price and Tab: 19.5, ArrowUp, .99, Tab', query: '?value=19.5&step=0.5', acts: ['ArrowUp', '=.99', 'Tab'], text: '20.99', value: '20.99', changes: '20/keyboard 20/input-change 20.9/input-change 20.99/input-change', commits: '20/keyboard 20.99/input-blur' },
+  { name: '2.5, ArrowUp, .25', query: '?value=2.5&step=0.5', acts: ['ArrowUp', '=.25'], text: '3.25', value: '3.25', changes: '3/keyboard 3/input-change 3.2/input-change 3.25/input-change', commits: '3/keyboard' },
+  { name: '2.5, ArrowUp, .25, Tab', query: '?value=2.5&step=0.5', acts: ['ArrowUp', '=.25', 'Tab'], text: '3.25', value: '3.25', changes: '3/keyboard 3/input-change 3.2/input-change 3.25/input-change', commits: '3/keyboard 3.25/input-blur' },
+  { name: '2.5, Increment, .25', query: '?value=2.5&step=0.5', acts: [increment, '=.25'], text: '3.25', value: '3.25', changes: '3/increment-press 3/input-change 3.2/input-change 3.25/input-change', commits: '3/increment-press' },
+  { name: '2.5, the wheel, .25', query: '?value=2.5&step=0.5', acts: [wheelUp, '=.25'], text: '3.25', value: '3.25', changes: '3/wheel 3/input-change 3.2/input-change 3.25/input-change', commits: '3/wheel' },
+  { name: '9.99, ArrowUp, .5', query: '?value=9.99&step=0.01', acts: ['ArrowUp', '=.5'], text: '10.5', value: '10.5', changes: '10/keyboard 10/input-change 10.5/input-change', commits: '10/keyboard' },
+  { name: '2,5 in German, ArrowUp, ,25', query: '?value=2.5&step=0.5&culture=de-DE', acts: ['ArrowUp', '=,25'], text: '3,25', value: '3.25', changes: '3/keyboard 3/input-change 3.2/input-change 3.25/input-change', commits: '3/keyboard' },
+  { name: '2.5, ArrowUp, Backspace, 1.5', query: '?value=2.5&step=0.5', acts: ['ArrowUp', 'Backspace', '=1.5'], text: '1.5', value: '1.5', changes: '3/keyboard null/input-clear 1/input-change 1/input-change 1.5/input-change', commits: '3/keyboard' },
+  { name: '1, ArrowUp, .2', query: '?value=1&step=0.5', acts: ['ArrowUp', '=.2'], text: '1.52', value: '1.52', changes: '1.5/keyboard 1.52/input-change', commits: '1.5/keyboard' },
+  { name: '0, ArrowDown, Home, -', query: '?value=0', acts: ['ArrowDown', 'Home', '=-'], text: '-1', value: '-1', changes: '-1/keyboard', commits: '-1/keyboard' },
+  { name: '-1, ArrowUp twice, Home, -', query: '?value=-1', acts: ['ArrowUp', 'ArrowUp', 'Home', '=-'], text: '-1', value: '-1', changes: '0/keyboard 1/keyboard -1/input-change', commits: '0/keyboard 1/keyboard' },
+  { name: '5, all selected, 5 pasted, 3', acts: ['ControlOrMeta+a', paste('5'), '=3'], text: '53', value: '53', changes: '5/input-paste 53/input-change', commits: '', always: true },
+  { name: '15 at the maximum, ArrowLeft, ArrowUp, 34', query: '?value=15&max=15', acts: ['ArrowLeft', 'ArrowUp', '=34'], text: '1345', value: '15', changes: '15/input-change 15/input-change', commits: '' },
+  { name: '15, ArrowLeft, an ArrowUp the app refuses, 34', query: '?value=15&mode=refuse', acts: ['ArrowLeft', 'ArrowUp', '=34'], text: '1345', value: '15', changes: '16/keyboard 135/input-change 1345/input-change', commits: '16/keyboard' },
+  { name: '15, ArrowLeft, an ArrowUp the app cancels, 34', query: '?value=15&mode=cancel', acts: ['ArrowLeft', 'ArrowUp', '=34'], text: '1345', value: '15', changes: '16/keyboard 135/input-change 1345/input-change', commits: '' },
+  { name: '15 at the maximum, ArrowLeft, ArrowUp, Delete', query: '?value=15&max=15', acts: ['ArrowLeft', 'ArrowUp', 'Delete'], text: '1', value: '1', changes: '1/input-change', commits: '' },
+  { name: '15 at the maximum, Home, ArrowUp, Backspace', query: '?value=15&max=15', acts: ['Home', 'ArrowUp', 'Backspace'], text: '15', value: '15', changes: '', commits: '' },
+  { name: '9, ArrowUp, Backspace twice, 2', query: '?value=9', acts: ['ArrowUp', 'Backspace', 'Backspace', '=2'], text: '2', value: '2', changes: '10/keyboard 1/input-change null/input-clear 2/input-change', commits: '10/keyboard' },
+  { name: '1, 8 pasted, Backspace twice', query: '?value=1', acts: [paste('8'), 'Backspace', 'Backspace'], text: '', value: 'null', changes: '18/input-paste 1/input-change null/input-clear', commits: '' },
+  { name: 'an emptied field, ArrowUp, Backspace', acts: ['Backspace', 'ArrowUp', 'Backspace'], text: '', value: 'null', changes: 'null/input-clear 0/keyboard null/input-clear', commits: '0/keyboard' },
+  { name: '5, all selected, ArrowUp, ArrowDown, 3', acts: ['ControlOrMeta+a', 'ArrowUp', 'ArrowDown', '=3'], text: '53', value: '53', changes: '6/keyboard 5/keyboard 53/input-change', commits: '6/keyboard 5/keyboard' },
+  { name: '5, all selected, ArrowUp, ArrowDown, three seconds, 3', acts: ['ControlOrMeta+a', 'ArrowUp', 'ArrowDown', wait, '=3'], text: '53', value: '53', changes: '6/keyboard 5/keyboard 53/input-change', commits: '6/keyboard 5/keyboard' },
+  { name: '15, ArrowLeft, ArrowUp, ArrowDown, 3', query: '?value=15', acts: ['ArrowLeft', 'ArrowUp', 'ArrowDown', '=3'], text: '153', value: '153', changes: '16/keyboard 15/keyboard 153/input-change', commits: '16/keyboard 15/keyboard' },
+  { name: '2.5, Home, 8 pasted, 3', query: '?value=2.5&step=0.5', acts: ['Home', paste('8'), '=3'], text: '832.5', value: '832.5', changes: '82.5/input-paste 832.5/input-change', commits: '' },
+  { name: '5, ArrowLeft, 8 pasted, 1', acts: ['ArrowLeft', paste('8'), '=1'], text: '815', value: '815', changes: '85/input-paste 815/input-change', commits: '' },
+  { name: '9, ArrowUp, ArrowLeft, 3', query: '?value=9', acts: ['ArrowUp', 'ArrowLeft', '=3'], text: '130', value: '130', changes: '10/keyboard 130/input-change', commits: '10/keyboard' },
+  { name: '99, ArrowUp, Home, ArrowRight, 3', query: '?value=99', acts: ['ArrowUp', 'Home', 'ArrowRight', '=3'], text: '1300', value: '1300', changes: '100/keyboard 1300/input-change', commits: '100/keyboard' },
+  { name: '5, ArrowUp, 3, Increment', acts: ['ArrowUp', '=3', increment], text: '64', value: '64', changes: '6/keyboard 63/input-change 64/increment-press', commits: '6/keyboard 64/increment-press', held: true },
+  { name: '5, ArrowUp, 3, the app\'s own button', acts: ['ArrowUp', '=3', read], text: '63', value: '63', changes: '6/keyboard 63/input-change', commits: '6/keyboard', read: '63', held: true },
+];
+
+/** The circuit's delay each way and the pause after each key, in ms. */
+const TIMINGS = [[0, 250], [100, 15], [100, 120], [400, 15], [400, 120]] as const;
+
+for (const [delay, pace] of TIMINGS) {
+  for (const { name, query, acts, held, always, ...expected } of reviewed) {
+    test(`port: ${name}: ${delay} ms each way, ${pace} ms a key`, { tag: (delay === 0 && !always) || held ? ['@coverage'] : [] }, async ({ page, mode }) => {
+      const parts = await open(page, mode, delay, query);
+      await expect(parts.fixture).toHaveAttribute('data-attached', 'true');
+      await parts.input.focus();
+      await page.keyboard.press('End');
+      await page.waitForTimeout(200 + 4 * delay);
+
+      await act(page, parts, acts, pace);
+
+      await expectOutcome(page, parts, delay, expected);
+    });
+  }
+}
 
 for (const delay of DELAYS) {
   for (const { name, query, acts, held, ...expected } of sequences) {
