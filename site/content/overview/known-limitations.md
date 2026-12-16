@@ -46,6 +46,23 @@ On Blazor Server your C# runs at the other end of a network connection. The libr
 | `PreventPartHandler()` in a C# handler can't stop what JavaScript already did: opening a list with a key, starting a drag, stepping a number field. | Cancel the resulting change in `OnOpenChange` or `OnValueChange`, or call `preventDefault()` in a JavaScript listener on the element. |
 | `Cancel()` in a context menu's `OnOpenChange` keeps the menu closed, but the browser's own menu doesn't appear instead. | Disable the trigger where you want the browser's menu. |
 
+### Keys and clicks that come early
+
+Keys pressed while a list is still opening wait for it, for up to five seconds. They then act on the list in the order they were pressed. A press on the trigger of a popup waits in the same way until the trigger's script has loaded. Some early input is still lost or acts on something else. Most of it needs a connection with a delay of about 100 ms each way and someone who presses keys without a pause.
+
+| What you do | What happens |
+|---|---|
+| Use a component in the first moment after it becomes interactive, before its script has loaded. This can also happen in WebAssembly, on the first use. | Arrow keys on tabs or a slider, a press on a number field's step button, a click on a tab, a checkbox, a radio or a switch, and a right click for a context menu do nothing. Text typed in a `Combobox` stays, but its list opens with the next change. |
+| Type right after the press that opens a dialog. | The text is lost until the dialog has the focus. |
+| Press <kbd>Home</kbd> or <kbd>End</kbd> in a page's first popup before its scripts have loaded. This can also happen in WebAssembly. | The key is lost, and the next arrow key starts from the old item. |
+| Open a `Select` or `Menu` again while it is closing. | The keys go to the list that is closing, as in Base UI, and the old value stays. A short closing animation makes this rare. |
+| Press <kbd>Escape</kbd> before a list has appeared. | The list doesn't open, and the keys before <kbd>Escape</kbd> choose nothing. In a submenu, the whole menu closes. |
+| Press <kbd>Tab</kbd> right after the arrow key that opens a `Combobox`. | The focus moves on, but the list opens and stays open until <kbd>Escape</kbd> or a press outside. |
+| Open, close and open a submenu without a pause. | The next keys act on the parent menu, and can choose one of its items. |
+| Type a letter right after the <kbd>Enter</kbd> that closes a `Combobox` without a choice. | The letter joins the old text, so the next choice can find no item. |
+| Move the focus from your own code while a list opens. | The list still opens and takes the focus. |
+| Close a `Select`, or a `Combobox` with chips, with <kbd>Escape</kbd> and choose again, all without a pause. | In rare cases another item is chosen. The field shows the chosen item. |
+
 Some interactions send many small updates. Blazor Server stops sending render batches once 10 are waiting for the browser's acknowledgement, and one press on a slider makes ten. A render of your own caused by the same press then waits for another round trip. Raising the limit removes that wait, at the cost of some server memory for each slow connection:
 
 ```csharp title="Program.cs"

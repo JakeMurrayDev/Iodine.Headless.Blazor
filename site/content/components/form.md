@@ -64,6 +64,10 @@ Unlike `Form`, an `EditForm` does not move the focus to the first invalid contro
 
 To validate a model inside a `Form` instead, place a validator component inside it that registers an `IFormValidator` with the form's `IFormValidationHost`; the form waits for it on submission, and `FormErrorSummary` shows the messages no field shows. See [Validating with a validator component](/handbook/forms#validating-with-a-validator-component). For a one-off check, validate the values in `OnFormSubmit` and return the messages as a `FormErrors` instance mapped to each field's `Name`, as in [Returning errors from a server](#returning-errors-from-a-server).
 
+### Fields in a hidden panel
+
+A field in a tab or accordion panel that is hidden but still mounted takes part in validation, so an invalid one stops the submission with nothing to see. Give such fields `ValidationMode.OnBlur` or `ValidationMode.OnChange`, so the user sees the error before leaving the panel. `FormErrorSummary` doesn't help here: it shows only the messages that no field shows.
+
 ## API reference
 
 <api part="Form"></api>

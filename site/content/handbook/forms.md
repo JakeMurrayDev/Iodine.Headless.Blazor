@@ -242,7 +242,7 @@ To add your own validation logic, give `FieldRoot` a `Validate` function. It run
 `ValidationMode` sets when the field validates:
 
 - `ValidationMode.OnSubmit` (the default) validates every field when the enclosing `Form` is submitted, and again on every change after the first submission.
-- `ValidationMode.OnBlur` validates the field when focus leaves it.
+- `ValidationMode.OnBlur` validates the field when focus leaves it. A message that appears then can push down the button the user is about to click, and the click misses it. Keep room for the message in your layout.
 - `ValidationMode.OnChange` validates the field whenever its value changes, for example after each keypress in a text field, or when a checkbox is checked or unchecked.
 
 A field without its own mode uses the enclosing form's `ValidationMode`. `ValidationDebounceTime`, in milliseconds or as a `TimeSpan`, delays validation on change, for asynchronous checks or text fields that validate on every keypress.
@@ -289,6 +289,8 @@ A field without its own mode uses the enclosing form's `ValidationMode`. `Valida
 Give the errors returned by validation on the server, after a submission, to the form's `Errors` parameter. They are merged into the fields' own state for display.
 
 `Errors` takes a `FormErrors` instance, keyed by field name, whose values are an error message or an array of messages. Give the form a new instance to replace its errors: the form does not watch an instance for changes. As soon as a field's value changes, the field stops showing its error from `Errors`.
+
+A `FieldError` with a `Match` shows only while that check fails, so it doesn't show an error from the server. Give a field whose errors can come from the server a plain `<FieldError />` as well.
 
 ```razor title="Displaying errors returned by server-side validation"
 <Form Errors="errors" OnFormSubmit="SubmitAsync">
