@@ -25,7 +25,7 @@ import { decide } from './decide';
 import { activeElement, closest, compositeKeyBoundaryOf, contains, getTarget, isElement, isElementVisible, isHiddenByStyles, isHTMLElement, isKeyClaimed, ownerDocument, ownerWindow, platform } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
 import { readEarlyPress } from './early-press';
-import { addPreviouslyFocusedElement, enqueueFocus, isFocusQueued } from './focus-manager';
+import { addPreviouslyFocusedElement, enqueueFocus, isFocusQueued, tabbable } from './focus-manager';
 import {
   acquireSession,
   expectTypedOpen,
@@ -2642,6 +2642,8 @@ interface ListState {
   heldOpen: boolean;
   /** The bound on the held keys' wait (HELD_KEYS_LIMIT_MS), running while any key is held; `null` otherwise. */
   heldTimer: ReturnType<typeof setTimeout> | null;
+  /** Where a Tab took the focus while the list's open awaited C#, and when: that open takes no focus from there. */
+  movedOn: { readonly to: Element; readonly at: number } | null;
   /** How many of the held keys an Enter in the input followed (`keepHeldKeys`): it chose an item, so leaving the input keeps them. */
   heldForEnter: number;
   /** Whether the keys held for a typed open start at the first item, which the list highlights by itself. */
@@ -3034,6 +3036,12 @@ function clearOpenFocus(session: InteractionSession): void {
   delete session.dataRef.current[LIST_OPEN_FOCUS_KEY];
 }
 
+// Whether the focus still is where a Tab took it while the open awaited C#.
+function hasMovedOn(state: ListState, item: Element): boolean {
+  const { movedOn } = state;
+  return movedOn !== null && performance.now() - movedOn.at < HELD_KEYS_LIMIT_MS && activeElement(ownerDocument(item)) === movedOn.to;
+}
+
 // useListNavigation.ts:330-371 `focusItem`: the queued focus of CMP-ALG-23/ALG-31 and the scroll of CMP-STA-34.
 function focusItem(state: ListState, handle: ListHandle): void {
   state.focusFrame.cancel();
@@ -3044,7 +3052,9 @@ function focusItem(state: ListState, handle: ListHandle): void {
       // nothing more.
       const shouldFocus = (): boolean => {
         state.focusWaits = false;
-        focusAndMark(state, handle, item);
+        if (!hasMovedOn(state, item)) {
+          focusAndMark(state, handle, item);
+        }
         return false;
       };
       state.focusWaits = true;
@@ -3352,6 +3362,7 @@ function createListState(session: InteractionSession, list: CompositeListOptions
     heldKeys: [],
     heldOpen: session.open,
     heldTimer: null,
+    movedOn: null,
     heldForEnter: 0,
     heldFromFirst: false,
     heldForTrigger: null,
@@ -3366,6 +3377,9 @@ function createListState(session: InteractionSession, list: CompositeListOptions
       // The held keys belong to the open state they were pressed under.
       if (details.open !== state.heldOpen) {
         dropHeldKeys(state);
+      }
+      if (!details.open) {
+        state.movedOn = null;
       }
       const handle = currentHandle(state);
       if (!handle) {
@@ -3897,6 +3911,9 @@ function isKeptNavigationKey(event: KeyboardEvent, list: CompositeListOptions, r
 /** The most keys a list holds; a key past it drops them all, as a key the list cannot hold does. */
 const MAX_HELD_KEYS = 64;
 
+// The marker of the focus guards a portal renders beside the trigger.
+const FOCUS_GUARD = 'data-base-ui-focus-guard';
+
 // The review of 2026-12-01: an attach or an order report that never comes (lost, or a list no render shows) must not hold
 // the keys for ever. Past this bound, counted from the first key held, the held keys run as they would have without the
 // hold: against the list as it is. ADR 01 measures the attach at up to 1,246 ms at 150 ms one way; the bound leaves room
@@ -4196,6 +4213,30 @@ function settleHighlight(state: ListState, handle: ListHandle): void {
   }
 }
 
+// Base UI's Tab meets the open list, closes it and moves on from the trigger; Shift+Tab stays there. Left alone, the list
+// opened behind it and took the focus back, or the browser left the focus on the popup's focus guard beside the trigger.
+function leaveOpeningList(state: ListState, handle: ListHandle, event: KeyboardEvent): boolean {
+  const trigger = referenceElementOf(state, handle.session) ?? openingTriggerOf(handle.session);
+  if (!isHTMLElement(trigger)) {
+    return false;
+  }
+  dropHeldKeys(state);
+  noteCloseRequest(handle.session);
+  requestOpen(handle, false, 'focus-out', event, null);
+  const popup = state.floating?.element ?? handle.session.floatingElement;
+  const order = tabbable(ownerDocument(trigger).body);
+  const next = event.shiftKey ? trigger : order.slice(order.indexOf(trigger) + 1).find((element) => !element.hasAttribute(FOCUS_GUARD) && !contains(popup, element));
+  if (next === undefined) {
+    // The last control of the page: the browser's Tab goes on from the trigger.
+    trigger.focus();
+    return false;
+  }
+  stopEvent(event);
+  next.focus();
+  state.movedOn = event.shiftKey ? null : { to: next, at: performance.now() };
+  return true;
+}
+
 // An open list's item takes the focus in the next frame. A key within that frame, as the held keys after the one that opened a
 // submenu are, still comes to the trigger or the popup, where it would start at the top of the list, or in the parent menu:
 // the focus goes ahead of it instead, and the key runs on the highlighted item.
@@ -4248,6 +4289,9 @@ function holdPressedKey(state: ListState, handle: ListHandle, event: KeyboardEve
   }
   let typeahead = false;
   beginHolding(state, true);
+  if (event.key === TAB && handle.list().virtual !== true && (isFloating || event.target === handle.element)) {
+    return leaveOpeningList(state, handle, event);
+  }
   if (isFloating) {
     const kind = heldKindOf(state, handle, event, true);
     if (event.target !== handle.element && !itemOfEvent(state, event)) {

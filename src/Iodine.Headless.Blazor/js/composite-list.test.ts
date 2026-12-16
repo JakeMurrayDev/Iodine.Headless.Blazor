@@ -3453,6 +3453,36 @@ describe('list navigation rows without a Base UI title (port)', () => {
       });
     });
 
+    // Base UI's Tab meets the open list: it closes it and moves on, and Shift+Tab closes it and stays on the trigger. The
+    // popup's focus guard is on the page beside the trigger before anything listens to it.
+    it.each(open)('port: after %s take the open back when they are Tab or Shift+Tab, and only Tab moves the focus on', async (_, request) => {
+      for (const shiftKey of [false, true]) {
+        const { harness, commit } = pending();
+        const next = document.createElement('button');
+        const guard = document.createElement('span');
+        guard.tabIndex = 0;
+        guard.setAttribute('data-base-ui-focus-guard', '');
+        harness.reference.after(guard, next);
+        request(harness);
+        const before = harness.openRequests.length;
+        keyDown(harness.reference, 'ArrowDown');
+        const tab = keyDown(harness.reference, 'Tab', { shiftKey });
+        expect([tab.defaultPrevented, harness.openRequests.slice(before).map(({ open: opens, reason }) => [opens, reason])]).toEqual([true, [[false, 'focus-out']]]);
+        const kept = shiftKey ? harness.reference : next;
+        expect(document.activeElement).toBe(kept);
+
+        // C# ran the open before it heard of the Tab.
+        commit();
+        await settle();
+        await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+        if (!shiftKey) {
+          expect(document.activeElement).toBe(next);
+        }
+        next.remove();
+        guard.remove();
+      }
+    });
+
     it.each(open)('port: after %s run on no later open once C# declined, Tab was pressed or the focus left', { tags: ['coverage'] }, async (_, request) => {
       for (const end of ['declined', 'Tab', 'blur']) {
         const { harness, chosen, commit } = pending();
