@@ -451,5 +451,6 @@ public static class FixtureCatalog
         ["scenario-order"] = new(typeof(OrderFixture)),
         ["scenario-churn"] = new(typeof(ChurnFixture)),
         ["scenario-pace"] = new(typeof(PaceFixture)),
+        ["scenario-keys"] = new(typeof(KeysFixture)),
     };
 }

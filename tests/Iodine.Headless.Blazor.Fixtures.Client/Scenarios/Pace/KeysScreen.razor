@@ -1,0 +1,135 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@using Iodine.Headless.Blazor
+
+@* Scenario E, the key table: every list a keyboard opens, and what each key sequence ran or chose, in order. *@
+<h1>Keys</h1>
+
+@foreach (bool native in s_natives)
+{
+    <MenuRoot TPayload="NoPayload" OnOpenChange="@(change => Opened("menu", change.Value))">
+        @if (native)
+        {
+            <MenuTrigger id="menu">Menu</MenuTrigger>
+        }
+        else
+        {
+            <MenuTrigger id="menu-div" NativeButton="false"><Render><div></div></Render><ChildContent>Menu div</ChildContent></MenuTrigger>
+        }
+        <MenuPortal>
+            <MenuPositioner>
+                <MenuPopup class="sc sc-popup">
+                    <MenuItem class="sc-item" @onclick="@(() => Ran("one"))">One</MenuItem>
+                    <MenuItem class="sc-item" @onclick="@(() => Ran("two"))">Two</MenuItem>
+                    <MenuSubmenuRoot>
+                        <MenuSubmenuTrigger class="sc-item">More</MenuSubmenuTrigger>
+                        <MenuPortal>
+                            <MenuPositioner>
+                                <MenuPopup class="sc sc-popup">
+                                    <MenuItem class="sc-item" @onclick="@(() => Ran("deep"))">Deep</MenuItem>
+                                    <MenuItem class="sc-item" @onclick="@(() => Ran("deeper"))">Deeper</MenuItem>
+                                </MenuPopup>
+                            </MenuPositioner>
+                        </MenuPortal>
+                    </MenuSubmenuRoot>
+                </MenuPopup>
+            </MenuPositioner>
+        </MenuPortal>
+    </MenuRoot>
+
+    <SelectRoot TValue="string" Items="s_cities" DefaultValue="@("Bern")" OnValueChange="@(change => Ran(change.Value))" OnOpenChange="@(change => Opened("select", change.Value))">
+        @if (native)
+        {
+            <SelectTrigger id="select" aria-label="Select"><SelectValue /></SelectTrigger>
+        }
+        else
+        {
+            <SelectTrigger id="select-div" aria-label="Select div" NativeButton="false"><Render><div></div></Render><ChildContent><SelectValue /></ChildContent></SelectTrigger>
+        }
+        <SelectPortal>
+            <SelectPositioner>
+                <SelectPopup class="sc sc-popup">
+                    @foreach (string city in s_names)
+                    {
+                        <SelectItem @key="city" Value="@city" class="sc-item"><SelectItemText>@city</SelectItemText></SelectItem>
+                    }
+                </SelectPopup>
+            </SelectPositioner>
+        </SelectPortal>
+    </SelectRoot>
+}
+
+@foreach (bool highlight in s_highlights)
+{
+    string kind = highlight ? "-auto" : "";
+    <ComboboxRoot TValue="string" Items="s_names" AutoHighlight="highlight" OnValueChange="@(change => Ran(change.Value))" OnOpenChange="@(change => Opened("combobox", change.Value))">
+        <ComboboxInput id="@("combobox" + kind)" aria-label="@("Combobox" + kind)" />
+        <ComboboxPortal>
+            <ComboboxPositioner>
+                <ComboboxPopup class="sc sc-popup">
+                    <ComboboxList>
+                        <ItemContent Context="item">
+                            <ComboboxItem @key="item.Value" Value="item.Value" class="sc-item">@item.Value</ComboboxItem>
+                        </ItemContent>
+                    </ComboboxList>
+                </ComboboxPopup>
+            </ComboboxPositioner>
+        </ComboboxPortal>
+    </ComboboxRoot>
+
+    <AutocompleteRoot TValue="string" Items="s_names" AutoHighlight="highlight" OnOpenChange="@(change => Opened("autocomplete", change.Value))">
+        <AutocompleteInput id="@("autocomplete" + kind)" aria-label="@("Autocomplete" + kind)" />
+        <AutocompletePortal>
+            <AutocompletePositioner>
+                <AutocompletePopup class="sc sc-popup">
+                    <AutocompleteList>
+                        <ItemContent Context="item">
+                            <AutocompleteItem @key="item.Value" Value="item.Value" class="sc-item">@item.Value</AutocompleteItem>
+                        </ItemContent>
+                    </AutocompleteList>
+                </AutocompletePopup>
+            </AutocompletePositioner>
+        </AutocompletePortal>
+    </AutocompleteRoot>
+}
+
+<Menubar class="sc-row">
+    <MenuRoot TPayload="NoPayload" OnOpenChange="@(change => Opened("file", change.Value))">
+        <MenuTrigger id="file">File</MenuTrigger>
+        <MenuPortal>
+            <MenuPositioner>
+                <MenuPopup class="sc sc-popup">
+                    <MenuItem class="sc-item" @onclick="@(() => Ran("new"))">New</MenuItem>
+                    <MenuItem class="sc-item" @onclick="@(() => Ran("open"))">Open</MenuItem>
+                </MenuPopup>
+            </MenuPositioner>
+        </MenuPortal>
+    </MenuRoot>
+    <MenuRoot TPayload="NoPayload" OnOpenChange="@(change => Opened("edit", change.Value))">
+        <MenuTrigger id="edit">Edit</MenuTrigger>
+        <MenuPortal>
+            <MenuPositioner>
+                <MenuPopup class="sc sc-popup">
+                    <MenuItem class="sc-item" @onclick="@(() => Ran("undo"))">Undo</MenuItem>
+                    <MenuItem class="sc-item" @onclick="@(() => Ran("redo"))">Redo</MenuItem>
+                </MenuPopup>
+            </MenuPositioner>
+        </MenuPortal>
+    </MenuRoot>
+</Menubar>
+
+<output aria-label="Ran">@string.Join(' ', ran)</output>
+<output aria-label="Opens">@string.Join(' ', opens)</output>
+
+@code {
+    private static readonly bool[] s_natives = [true, false];
+    private static readonly bool[] s_highlights = [false, true];
+    private static readonly string[] s_names = ["Berlin", "Bergen", "Bern", "Lima", "Lisbon", "Manila", "Paris"];
+    private static readonly LabeledValue<string>[] s_cities = [.. s_names.Select(static name => new LabeledValue<string>(name, name))];
+
+    private readonly List<string> ran = [];
+    private readonly List<string> opens = [];
+
+    private void Ran(string? what) => ran.Add(what ?? "none");
+
+    private void Opened(string what, bool open) => opens.Add($"{(open ? "+" : "-")}{what}");
+}

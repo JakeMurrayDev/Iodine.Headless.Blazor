@@ -78,6 +78,7 @@ The fixture components and the harness services, in a Blazor WebAssembly project
   - `scenario-live` (`Lifecycle/`, `?interval=`): every control under a timer that renders the page, with theme, direction and language switched from a menu;
   - `scenario-order` (`Lifecycle/`, `?interval=`; 2026-12-16): a form of seven kinds of control under the same timer, which shows what its validators were given and what each submission sent;
   - `scenario-pace` (`Pace/`; 2026-12-16): a select, a combobox and a menu of radio items over the same seven cities, the third selected, for the keys of a person who does not wait;
+  - `scenario-keys` (`Pace/`; 2026-12-16): the lists a keyboard opens, side by side (menus and selects on a native button and on a `div`, comboboxes and autocompletes with and without `AutoHighlight`, a menu bar, a submenu), which write down what each run chose (`Ran`) and each root's opens and closes (`Opens`), for `scenarios.keys.spec.ts`;
   - `scenario-churn` (`Lifecycle/`, `?cycles=`): widgets with popups mounted and removed over and over;
   - `App/`: the pages of a routed application (`ScenarioRoutes`, served at `/scenario-app/{mode}/...`) and the island of the static pages (`ContactIsland`, served at `/scenario-static/{mode}/{topic}`).
 - `Prerender/`, `Allocation/`, `KeepAlive/`: the fixtures of the M0 verification items (ADR-02/1, ADR-06/1, ADR-05/3, ADR-06/2).
