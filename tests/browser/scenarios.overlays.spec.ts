@@ -1,6 +1,6 @@
 import { isScrollLocked } from './helpers/scrollLock';
 import { expect, test } from './helpers/test';
-import { expectNoLeftovers, expectNoProblems, openScenario, scenarioDelays } from './scenarios.helpers';
+import { expectNoLeftovers, expectNoProblems, openScenario, partsListen, scenarioDelays } from './scenarios.helpers';
 
 // A dialog with a form whose popups nest three deep, a drawer with a dialog in it, and a page that closes them all.
 
@@ -112,6 +112,8 @@ for (const delay of scenarioDelays) {
       const project = page.getByRole('dialog', { name: 'New project' });
       await page.getByRole('button', { name: 'New project' }).click();
       await expect(project).toBeVisible();
+      // The page's first popup: the scripts the next ones need to return the focus load now.
+      await partsListen(page, delay);
       const heading = project.getByRole('heading', { name: 'New project' });
       await project.getByRole('button', { name: 'Help' }).click();
       const about = page.getByRole('dialog', { name: 'About projects' });

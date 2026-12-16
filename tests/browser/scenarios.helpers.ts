@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect, type Locator, type Page, type Request } from '@playwright/test';
 import { delayCircuit } from './helpers/circuit';
 import { Fixture } from './helpers/navigation';
 import { isScrollLocked } from './helpers/scrollLock';
@@ -83,6 +83,7 @@ export async function openScenario(
       problems.push(`console.${message.type()}: ${message.text()}`);
     }
   });
+  countLoadingScripts(page);
   await countGlobalListeners(page);
   if (mode === 'server' && options.delay) {
     await delayCircuit(page, options.delay);
@@ -99,10 +100,26 @@ export async function openScenario(
 /** Firefox's warning about a layout before the page has loaded, when the script that forced it is Playwright's own, not the page's. */
 const PLAYWRIGHT_LAYOUT_WARNING = /^\[JavaScript Warning: "Layout was forced before the page was fully loaded\..*\{file: "debugger eval code"/s;
 
+// The library's scripts each page is still loading.
+const loadingScripts = new WeakMap<Page, Set<Request>>();
+
+function countLoadingScripts(page: Page): void {
+  const loading = new Set<Request>();
+  loadingScripts.set(page, loading);
+  page.on('request', (request) => {
+    if (request.url().includes('/_content/Iodine.Headless.Blazor/js/')) {
+      loading.add(request);
+    }
+  });
+  page.on('requestfinished', (request) => loading.delete(request));
+  page.on('requestfailed', (request) => loading.delete(request));
+}
+
 /**
  * Waits until no more browser halves of the parts attach, which starts after the page shows them and takes two round trips
  * on Server: a key or a right click before that reaches nothing, as on any page whose scripts still load (ADR 01). A test is
- * faster than a person there; the titles about an impatient user pass `impatient` instead.
+ * faster than a person there; the titles about an impatient user pass `impatient` instead. The same holds for the first
+ * popup of a page, whose scripts load as it opens: closed before they are there, it returns no focus.
  */
 export async function partsListen(page: Page, delay: number): Promise<void> {
   const attached = () => page.evaluate(() => (globalThis as unknown as Record<symbol, Set<unknown> | undefined>)[Symbol.for('iodine.circuitHandles')]?.size);
@@ -112,9 +129,9 @@ export async function partsListen(page: Page, delay: number): Promise<void> {
     .poll(async () => {
       const last = before;
       before = await attached();
-      same = before === last ? same + 1 : 0;
+      same = before === last && !loadingScripts.get(page)?.size ? same + 1 : 0;
       // A build without the count, which the red check runs the suite against, gets a fixed while instead. Two quiet
-      // intervals: a part whose module is still on its way attaches after a gap longer than one on a busy machine.
+      // intervals: a part attaches a moment after its script has loaded.
       return before === undefined ? same > 5 : before > 0 && same > 1;
     }, { intervals: [2 * delay + 100] })
     .toBe(true);
