@@ -225,12 +225,12 @@ public sealed class NumberFieldTestContext : IDisposable
         return cut.InvokeAsync(() => twin.OnInputFocus("""{"event":{"kind":"FocusEvent","type":"focus"}}"""));
     }
 
-    /// <summary>Reports a blur of the visible input with the text it shows, as the module does.</summary>
-    internal Task BlurAsync<TComponent>(IRenderedComponent<TComponent> cut, string text, int revision = 1)
+    /// <summary>Reports a blur of the visible input with the text it shows and the next revision, as the module does.</summary>
+    internal Task BlurAsync<TComponent>(IRenderedComponent<TComponent> cut, string text)
         where TComponent : IComponent
     {
         NumberFieldTwin twin = NumberFieldTwin();
-        string json = JsonSerializer.Serialize(new { text, revision, @event = new { kind = "FocusEvent", type = "blur" } });
+        string json = JsonSerializer.Serialize(new { text, revision = ++inputRevision, @event = new { kind = "FocusEvent", type = "blur" } });
         return cut.InvokeAsync(() => twin.OnInputBlur(json));
     }
 

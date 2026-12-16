@@ -227,7 +227,7 @@ public sealed class NumberFieldLateAnswerTests : IDisposable
         await test.EditAsync(cut, new { insert = "3" });
         await test.KeyAsync(cut, "ArrowUp", text: "53");
         await test.EditAsync(cut, new { insert = "2" });
-        await test.BlurAsync(cut, "532", revision: 5);
+        await test.BlurAsync(cut, "532");
 
         Assert.Equal([6, 63, 64, 642], changes.Select(change => change.Value));
         Assert.Equal([6, 64, 642], commits);

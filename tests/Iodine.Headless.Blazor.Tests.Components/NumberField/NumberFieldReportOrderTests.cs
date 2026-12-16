@@ -98,7 +98,7 @@ public sealed class NumberFieldReportOrderTests : IDisposable
         {
             case "blur":
                 await test.ChangeAsync(cut, "7");
-                await test.BlurAsync(cut, "7", revision: 2);
+                await test.BlurAsync(cut, "7");
                 break;
             case "key":
                 await test.KeyAsync(cut, "ArrowUp");

@@ -26,7 +26,7 @@ public sealed class NumberFieldTextSyncTests : IDisposable
         IRenderedComponent<CancellingHost> cut = test.Context.Render<CancellingHost>();
 
         await test.ChangeAsync(cut, "1.239");
-        await test.BlurAsync(cut, "1.239", revision: 1);
+        await test.BlurAsync(cut, "1.239");
 
         Assert.True(cut.Instance.Renders > 1);
         Assert.Empty(cut.Instance.Commits);
@@ -39,7 +39,7 @@ public sealed class NumberFieldTextSyncTests : IDisposable
     {
         IRenderedComponent<CancellingHost> cut = test.Context.Render<CancellingHost>();
         await test.ChangeAsync(cut, "1.239");
-        await test.BlurAsync(cut, "1.239", revision: 1);
+        await test.BlurAsync(cut, "1.239");
         Assert.Equal("1.239", test.Text);
 
         cut.Instance.Value = 7;

@@ -97,7 +97,7 @@ public sealed class NumberFieldConsumerVetoTests : IDisposable
         await test.ChangeAsync(cut, "7");
 
         await cut.InvokeAsync(() => cut.Find("input[type=text]").Blur());
-        await test.BlurAsync(cut, "7", revision: 2);
+        await test.BlurAsync(cut, "7");
 
         Assert.Equal(1, calls);
         Assert.Empty(commits);

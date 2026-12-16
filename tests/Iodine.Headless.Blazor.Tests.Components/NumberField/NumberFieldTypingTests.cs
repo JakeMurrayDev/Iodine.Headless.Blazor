@@ -100,7 +100,7 @@ public sealed class NumberFieldTypingTests : IDisposable
         Assert.Equal([0d, -1d, -1.5], changes.Select(c => c.Value));
         Assert.Empty(commits);
 
-        await test.BlurAsync(root!, "-1.5", revision: 5);
+        await test.BlurAsync(root!, "-1.5");
         Assert.Equal(-1.5, Assert.Single(commits).Value);
     }
 
@@ -116,7 +116,7 @@ public sealed class NumberFieldTypingTests : IDisposable
         await test.ChangeAsync(root!, "1,5");
 
         Assert.Equal([1d, 1d, 1.5], changes.Select(c => c.Value));
-        await test.BlurAsync(root!, "1,5", revision: 3);
+        await test.BlurAsync(root!, "1,5");
         Assert.Equal(1.5, Assert.Single(commits).Value);
     }
 
@@ -197,7 +197,7 @@ public sealed class NumberFieldTypingTests : IDisposable
         Assert.Equal(2, commits.Count);
 
         // Blur doesn't commit again; the wheel changes were already committed.
-        await test.BlurAsync(root!, test.Text, revision: 0);
+        await test.BlurAsync(root!, test.Text);
         Assert.Equal(2, commits.Count);
     }
 
@@ -273,7 +273,7 @@ public sealed class NumberFieldTypingTests : IDisposable
         await test.ChangeAsync(root!, "1234");
         Assert.Equal("1234", test.Text);
 
-        await test.BlurAsync(root!, "1234", revision: 1);
+        await test.BlurAsync(root!, "1234");
         Assert.Equal("1,234", test.Text);
     }
 
@@ -287,7 +287,7 @@ public sealed class NumberFieldTypingTests : IDisposable
         await test.ChangeAsync(root!, "-1");
         Assert.Equal("-1", test.Text);
 
-        await test.BlurAsync(root!, "-1", revision: 1);
+        await test.BlurAsync(root!, "-1");
         Assert.Equal("0", test.Text);
     }
 

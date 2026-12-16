@@ -53,7 +53,7 @@ public sealed class NumberFieldBrowserCultureTests : IDisposable
         Assert.Equal("1.235,5", test.Text);
 
         await test.ChangeAsync(cut, "2,5");
-        await test.BlurAsync(cut, "2,5", revision: 2);
+        await test.BlurAsync(cut, "2,5");
         Assert.Equal(2.5, changes[^1]);
         Assert.Equal("2,5", test.Text);
     }
@@ -76,7 +76,7 @@ public sealed class NumberFieldBrowserCultureTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal(",", Decimal(test)));
         Assert.Equal("1234", test.Text);
 
-        await test.BlurAsync(cut, "1234", revision: 1);
+        await test.BlurAsync(cut, "1234");
         Assert.Equal("1.234", test.Text);
     }
 

@@ -106,7 +106,7 @@ public sealed class NumberFieldCommitTests : IDisposable
         await test.ClickAsync(cut, cut.FindComponent<NumberFieldIncrement>().Instance);
         await test.ChangeAsync(cut, string.Empty);
         commits.Clear();
-        await test.BlurAsync(cut, string.Empty, revision: 2);
+        await test.BlurAsync(cut, string.Empty);
 
         ValueCommittedEventArgs<double?> commit = Assert.Single(commits);
         Assert.Null(commit.Value);

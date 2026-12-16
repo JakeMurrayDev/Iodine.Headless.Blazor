@@ -149,7 +149,7 @@ const sequences: Sequence[] = [
   { name: 'a digit over the text selected after ArrowUp', acts: ['ArrowUp', 'ControlOrMeta+a', '=8'], text: '8', value: '8', changes: '6/keyboard 8/input-change', commits: '6/keyboard', held: true },
   { name: 'a digit in the middle after a step at the maximum', query: '?value=15&max=15', acts: ['ArrowLeft', 'ArrowUp', '=3'], text: '135', value: '15', changes: '15/input-change', commits: '', held: true },
   { name: 'a step the app refuses, then a digit and Tab', query: '?mode=refuse', acts: ['ArrowUp', '=3', 'Tab'], text: '5', value: '5', changes: '6/keyboard 53/input-change 53/input-blur', commits: '6/keyboard 53/input-blur', held: true },
-  { name: 'a step the app cancels, then a digit and Tab', query: '?mode=cancel', acts: ['ArrowUp', '=3', 'Tab'], text: '5', value: '5', changes: '6/keyboard 53/input-change 53/input-blur', commits: '', held: true },
+  { name: 'a step the app cancels, then a digit and Tab', query: '?mode=cancel', acts: ['ArrowUp', '=3', 'Tab'], text: '53', value: '5', changes: '6/keyboard 53/input-change 53/input-blur', commits: '', held: true },
   { name: 'a typed digit taken back with undo', acts: ['=2', 'ControlOrMeta+z'], text: '5', value: '5', changes: '52/input-change 5/input-change', commits: '', held: true },
 ];
 

@@ -94,7 +94,7 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     public NumberFieldRoot()
     {
         context = new NumberFieldRootContext(this);
-        fieldChanged = Refresh;
+        fieldChanged = () => Refresh();
         captureHiddenInput = element => hiddenInput = element;
     }
 
@@ -1101,12 +1101,13 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     }
 
     /// <summary>Re-renders the root and its parts after a change of the fields a part renders.</summary>
-    internal void Refresh()
+    /// <param name="syncText">Whether the text follows the value again, where it does.</param>
+    internal void Refresh(bool syncText = true)
     {
         refreshedRevision = echoedRevision;
 
         // The parts render fields beside the state (the echoed revision, the bounds), so they are told either way.
-        if (!UpdateState())
+        if (!UpdateState(syncText))
         {
             context.Notify();
         }
@@ -1307,11 +1308,12 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
         {
             // A path that returned before rendering (disabled, a text that does not parse, a canceled request) or threw still
             // echoes the report's revision, so the module neither drops C#'s next text nor holds a submit for an answer that
-            // never comes (audit finding F7).
+            // never comes (audit finding F7). The echo leaves the text alone: the one a canceled blur keeps is not the value's
+            // (NUM-STA-06, design point 11 (b)).
             if (revision > refreshedRevision)
             {
                 echoedRevision = Math.Max(echoedRevision, revision);
-                Refresh();
+                Refresh(syncText: false);
             }
         }
     }
