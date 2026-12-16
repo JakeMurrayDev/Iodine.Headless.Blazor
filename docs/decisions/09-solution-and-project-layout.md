@@ -24,7 +24,7 @@ Blazix.Primitives/
   CONTEXT.md                     the glossary (unchanged); AGENTS.md states that the root file is the glossary and that folder-level CONTEXT.md files are contracts
   README.md  LICENSE  THIRD-PARTY-NOTICES.md
   Blazix.Primitives.slnx  Directory.Build.props  Directory.Packages.props  global.json  .editorconfig  .node-version
-  package.json                   one Node toolchain for the repository: typescript, esbuild, vitest, @playwright/test, @floating-ui/dom@1.8.0 (exact), tailwindcss and @tailwindcss/cli (the sample's styles, Amendments 2026-10-22)
+  package.json                   one Node toolchain for the repository: typescript, esbuild, vitest, @playwright/test, @floating-ui/dom@1.8.0 (exact), tailwindcss and @tailwindcss/cli (the sample's styles, Amendments 2026-10-22), @axe-core/playwright (exact, for L4 alone; ADR 06 Amendments 2026-12-16)
   playwright.config.ts           the L4 projects (ADR 06 Amendments 2026-10-20)
   docs/                          the specification, unchanged (ADR 07 decision 5)
   src/
