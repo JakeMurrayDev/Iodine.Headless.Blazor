@@ -2178,6 +2178,30 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         expect(clicks).toEqual(['apple', 'lemon']);
       });
 
+      // The popup of the last choice was closing: its list took the arrow before C# had sent it the query's items and selection,
+      // and the arrow moved on from the item chosen last.
+      it('port: the keys after a letter typed while the last popup closes wait for the list of its query', async () => {
+        const list = typed();
+        const { harness, input, clicks } = list;
+        const { handle } = list;
+        typeInto(input, 'p');
+        ['ArrowDown', 'Enter', 'm', 'ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+        arrive(list);
+        harness.update({ selectedIndex: 0 });
+        harness.popup.setOpen(false);
+        const listId = `${harness.popup.token}-floating`;
+        handle.update(options({ open: false, mounted: true, listId, value: '', valueRevision: 1, inputAck: 1, keyAck: 1 }));
+        expect([clicks, input.value]).toEqual([['apple'], 'm']);
+
+        harness.popup.setOpen(true, 'none');
+        await Promise.resolve();
+        expect(harness.activeIndex).toBe(null);
+        harness.setItems(['lemon', 'lime']);
+        harness.update({ selectedIndex: undefined, selectedIndexAct: Number.MAX_SAFE_INTEGER });
+        handle.update(options({ open: true, mounted: true, listId, valueRevision: 1, inputAck: 2, keyAck: 1 }));
+        expect(clicks).toEqual(['apple', 'lemon']);
+      });
+
       it.each([
         ['an Autocomplete keeps the letter typed after an Enter', true, 'px'],
         ['a Combobox, which resets its text as it closes, drops the letter typed after an Enter', false, 'p'],

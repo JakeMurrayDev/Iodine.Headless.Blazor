@@ -1467,7 +1467,7 @@ interface AttachedElement extends HTMLElement {
   [listItemHighlight]?: (item: Element, event: Event | undefined) => boolean;
   [listMoveFrom]?: (item: Element, event: KeyboardEvent) => boolean;
   [listKeyHold]?: (event: KeyboardEvent, replay: (open: boolean) => void) => boolean;
-  [typedListOpen]?: (expected: boolean | 'declined', highlightsFirst: boolean) => void;
+  [typedListOpen]?: (expected: boolean | 'answered' | 'declined', highlightsFirst: boolean) => void;
   [heldKeysKeep]?: () => void;
   [heldKeyQuery]?: (event: KeyboardEvent) => boolean;
   [submenuArrival]?: () => void;
@@ -2457,12 +2457,13 @@ export function isListKeyHeld(element: Element, event: KeyboardEvent): boolean {
 /**
  * Tells the list of an input that its typed text is about to open the popup, so the list holds the keys that follow; or that
  * no such open comes. The keys held before are dropped, as a typed change clears the highlight they moved, unless C#
- * declined the open they wait for: then they act on the closed input.
+ * declined the open they wait for: then they act on the closed input. A list still there from the last open has that one's
+ * items and selected item, so the keys wait until C# has answered the text too.
  * @param element The input with an attached reference list handle.
- * @param expected Whether the open is on its way, or `'declined'` once C# answered the text without it.
+ * @param expected Whether the open is on its way, or C#'s answer to the text: `'answered'` with it, `'declined'` without.
  * @param highlightsFirst Whether the list then opens with its first item highlighted, which the held keys move on from.
  */
-export function expectListOpen(element: Element, expected: boolean | 'declined', highlightsFirst = false): void {
+export function expectListOpen(element: Element, expected: boolean | 'answered' | 'declined', highlightsFirst = false): void {
   (element as AttachedElement)[typedListOpen]?.(expected, highlightsFirst);
 }
 
@@ -2670,6 +2671,8 @@ interface ListState {
   heldForEnter: number;
   /** Whether the keys held for a typed open start at the first item, which the list highlights by itself. */
   heldFromFirst: boolean;
+  /** Whether the held keys wait for C#'s answer to the typed text their list opens for. */
+  heldForText: boolean;
   /** The submenu trigger the held keys wait for, as its own list handle has not attached; `null` while they wait for none. */
   heldForTrigger: AttachedElement | null;
   /** The initial sync of the open that waits for the list (a frame, or the batch that shows it); `null` while none waits. */
@@ -3394,6 +3397,7 @@ function createListState(session: InteractionSession, list: CompositeListOptions
     movedOn: null,
     heldForEnter: 0,
     heldFromFirst: false,
+    heldForText: false,
     heldForTrigger: null,
     initialSync: null,
     paddedElements: null,
@@ -3409,6 +3413,7 @@ function createListState(session: InteractionSession, list: CompositeListOptions
       }
       if (!details.open) {
         state.movedOn = null;
+        state.heldForText = false;
       }
       const handle = currentHandle(state);
       if (!handle) {
@@ -3982,7 +3987,7 @@ function holdingOpenOf(state: ListState, handle: ListHandle): boolean | null {
   if (state.heldForTrigger !== null) {
     return state.heldOpen;
   }
-  const waits = state.floating === null || state.floating.awaitsOrder();
+  const waits = state.floating === null || state.floating.awaitsOrder() || (state.heldForText && state.heldKeys.length > 0);
   if (isOpen(state, handle.session)) {
     return waits || isLeftClosed(state.floating!.element) ? true : null;
   }
@@ -4386,7 +4391,7 @@ function runHeldKeys(state: ListState, session: InteractionSession, expired: boo
   if (state.heldKeys.length === 0) {
     return;
   }
-  if (!expired && (state.floating === null || state.initialSync !== null || state.heldForTrigger !== null || state.floating.awaitsOrder() || (state.heldOpen && openingTriggerOf(session) !== null))) {
+  if (!expired && (state.floating === null || state.initialSync !== null || state.heldForTrigger !== null || state.heldForText || state.floating.awaitsOrder() || (state.heldOpen && openingTriggerOf(session) !== null))) {
     return;
   }
   if (!expired && awaitsShow(state, session)) {
@@ -5231,6 +5236,11 @@ function attachList(
       state.heldForEnter = state.heldKeys.length;
     };
     element[typedListOpen] = (expected, highlightsFirst) => {
+      state.heldForText = expected === true;
+      if (expected === 'answered') {
+        replayHeldKeys(state, session);
+        return;
+      }
       if (expected !== 'declined') {
         dropHeldKeys(state);
       }

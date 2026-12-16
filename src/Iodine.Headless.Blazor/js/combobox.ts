@@ -865,6 +865,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         // Not before the page shows the popup: the update can come ahead of the batch that does.
         openPending = false;
       }
+      if (options.open && (options.inputAck ?? 0) >= seq) {
+        expectListOpen(element, 'answered');
+      }
       if (!options.open && (options.inputAck ?? 0) >= openingSeq) {
         escaped = false;
       }
