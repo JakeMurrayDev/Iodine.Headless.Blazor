@@ -106,6 +106,8 @@ export interface ListHarness {
   item(index: number): HTMLElement;
   /** Sends every handle an `update` whose list options merge `list` (a re-render of the Root), with the registrations when they changed. */
   update(list: Partial<CompositeListOptions>): void;
+  /** As `update`, but for the registrations of changed items, which C# sends with a later render on Server. */
+  updateBeforeItems(list: Partial<CompositeListOptions>): void;
   /** Commits an open change C# started. */
   setOpen(open: boolean, reason?: string): void;
   /** Mounts the popup while it is closed and keeps it mounted, as Select's force-mount on the trigger's focus does. */
@@ -193,7 +195,7 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
   // C# sends the registrations with the attach and then only when they changed; an update that changes none sends the
   // options alone (the audit of 2026-12-01, Composite F3).
   let sentRegistrations: string | null = null;
-  const floatingOptions = (attaching = false): string => {
+  const floatingOptions = (attaching = false, withItems = true): string => {
     const items = registrations();
     const sent = JSON.stringify(items);
     const json: Record<string, unknown> = {
@@ -204,7 +206,7 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
       ...(orderApplied ? { orderApplied: true } : {}),
     };
     delete json['items'];
-    if (attaching || sent !== sentRegistrations) {
+    if (withItems && (attaching || sent !== sentRegistrations)) {
       json['items'] = items;
       sentRegistrations = sent;
     }
@@ -364,6 +366,11 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
       list = { ...list, ...next };
       referenceHandle.update(referenceOptions());
       floatingHandle?.update(floatingOptions());
+    },
+    updateBeforeItems(next) {
+      list = { ...list, ...next };
+      referenceHandle.update(referenceOptions());
+      floatingHandle?.update(floatingOptions(false, false));
     },
     setOpen(open, reason = 'none') {
       popup.setOpen(open, reason);

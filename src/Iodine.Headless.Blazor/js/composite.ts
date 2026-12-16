@@ -4839,14 +4839,20 @@ function attachList(
     return result;
   };
 
-  const syncListItems = (registrations: ReadonlyArray<CompositeItemRegistration>): boolean => {
+  // `itemsSent`: whether C# sent the registrations now. An item with an index of C#'s whose element left the document since
+  // the last ones stays registered until the next: the others keep the old indices until then, and a registry without it
+  // would pass for the rendered list (`hasRemovedElements`; the release-readiness work, 2026-12-17).
+  const syncListItems = (registrations: ReadonlyArray<CompositeItemRegistration>, itemsSent: boolean): boolean => {
     if (!registry) {
       return false;
     }
     const next = new Map<string, AttachedItem>();
     for (const registration of registrations) {
       const found = resolveById(element, registration.id);
-      if (found) {
+      const removed = found || itemsSent || registration.index == null ? undefined : items.get(registration.id);
+      if (removed) {
+        next.set(registration.id, removed);
+      } else if (found) {
         next.set(registration.id, {
           id: registration.id,
           element: found,
@@ -5133,7 +5139,7 @@ function attachList(
   // The first publication, then the open sync of a floating element mounted open (CMP-STA-37; ADR 01 Amendments
   // 2026-10-27: a handle the opening render creates attaches from OnAfterRender).
   if (registry && floatingPart) {
-    syncListItems(options.items);
+    syncListItems(options.items, true);
     registry.flush();
     derived = deriveDisabled();
     // A kept-mounted list's new floating element: the waiting moves named the previous one's items.
@@ -5179,7 +5185,7 @@ function attachList(
       if (!sameWarningInputs(previous, list)) {
         warnListOptions(list);
       }
-      if (registry && (next.itemsSent || itemsNeedResolving(options.items, items)) && syncListItems(options.items)) {
+      if (registry && (next.itemsSent || itemsNeedResolving(options.items, items)) && syncListItems(options.items, next.itemsSent)) {
         registry.flush();
       }
       if (registry) {

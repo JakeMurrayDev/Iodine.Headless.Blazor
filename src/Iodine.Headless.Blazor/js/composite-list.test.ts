@@ -4508,6 +4508,63 @@ describe('highlightListEdge (port)', () => {
     await nextTask();
 
     harness.update({});
+  // The release-readiness work, 2026-12-17: C# renders the filtered list, updates the handle for another reason, and sends
+  // the items' new indices only then. The first update drops the removed item and leaves the others at their old indices.
+  describe('an update that reaches the list between its items and their indices', () => {
+    function filteredList(): { harness: ListHarness; two: HTMLElement; before: number } {
+      const harness = app({
+        reference: 'input',
+        items: ['one', 'two', 'three'],
+        itemRegistration: (index) => ({ index }),
+        session: { open: true },
+        list: { virtual: true, itemCount: 3 },
+      });
+      harness.reference.focus();
+      const two = harness.item(1);
+      harness.item(0).remove();
+      return { harness, two, before: harness.reports.length };
+    }
+
+    it.each(['before', 'behind'])('port: a key pressed %s it keeps its item highlighted, and is reported once at the new index', async (order) => {
+      const { harness, two, before } = filteredList();
+      if (order === 'before') {
+        keyDown(harness.reference, 'ArrowDown');
+      }
+      harness.updateBeforeItems({ itemCount: 2 });
+      await nextTask();
+      if (order === 'behind') {
+        keyDown(harness.reference, 'ArrowDown');
+      }
+      await nextTask();
+      expect(descendantOf(harness.reference)).toBe(two.id);
+
+      harness.update({});
+      await nextTask();
+
+      expect(descendantOf(harness.reference)).toBe(two.id);
+      expect(highlighted(two)).toBe(true);
+      expect(movesSince(harness, before)).toEqual([[0, two.id, 'ArrowDown']]);
+    });
+
+    it('port: a key pressed behind it is reported also when the items keep their indices', { tags: ['coverage'] }, async () => {
+      const harness = windowedList();
+      await waitFor(() => {
+        expect(descendantOf(harness.reference)).toBe(harness.item(2).id);
+      });
+      harness.item(0).remove();
+      const before = harness.reports.length;
+      harness.updateBeforeItems({});
+      await nextTask();
+      keyDown(harness.reference, 'ArrowDown');
+      await nextTask();
+
+      harness.update({});
+      await nextTask();
+
+      expect(movesSince(harness, before)).toEqual([[3, null, 'ArrowDown']]);
+    });
+  });
+
     await nextTask();
 
     expect(movesSince(harness, before)).toEqual([
