@@ -1189,7 +1189,10 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
         int mask = PointsMask();
         if (handle is not null)
         {
-            if (OptionsChanged(mask))
+            // A circuit runs the after-render of a batch once the page acknowledges it, which can be after a later edit was handled,
+            // while the render that brings that edit's value is still held back (RenderTurn). An answer now would carry the value
+            // from before the edit, and the module would put the next digit in the same slot. The held render answers.
+            if (heldValue is null && OptionsChanged(mask))
             {
                 OtpFieldOptions next = BuildOptions(mask);
                 sentOptions = next;

@@ -86,6 +86,27 @@ public sealed class OtpFieldLateAnswerTests : IDisposable
         Assert.Equal("123", test.OtpOptions[^1].Value);
     }
 
+    // A circuit runs the after-render of a batch once the page acknowledges it. That can come after a later edit was handled,
+    // while the render that brings the edit's value still waits: here the acknowledgement of the batch before the digits.
+    [Fact(DisplayName = "port: answers an edit once its value rendered, not from the after-render of an earlier batch")]
+    [Trait("Requirement", "OTP-STA-01")]
+    public async Task Answers_an_edit_once_its_value_rendered_not_from_the_after_render_of_an_earlier_batch()
+    {
+        IRenderedComponent<BusyScreen<string>> cut = Render();
+        IHandleAfterRender field = cut.FindComponent<OtpFieldRoot>().Instance;
+        int before = test.OtpOptions.Count;
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            _ = TypeAsync(cut, "1");
+            _ = field.OnAfterRenderAsync();
+        });
+
+        Assert.Equal("1", cut.Instance.Value);
+        OtpFieldOptions answer = Assert.Single(test.OtpOptions.Skip(before), options => options.Revision == 1);
+        Assert.Equal(("1", 1), (answer.Value, answer.Focus!.Index));
+    }
+
     [Fact(DisplayName = "port: shows the value the consumer kept once its held back render ran")]
     [Trait("Requirement", "OTP-STA-01")]
     public async Task Shows_the_value_the_consumer_kept_once_its_held_back_render_ran()
