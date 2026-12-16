@@ -29,6 +29,8 @@ type Ending = {
 // The last column is rc.2 (`f94dd56f`): the cells, `pace/delay`, where the keys ended otherwise there, on Server. It passes every
 // other cell, so the release changed the cells named.
 const LATE = ['15/100', '120/100', '120/300'];
+// With a delay of 100 ms the open had come by the second key.
+const LATEST = ['15/100', '120/300'];
 const OPENS = { still: /^\+[a-z]+$/, again: /^\+[a-z]+ -[a-z]+ \+[a-z]+$/, closed: /^\+[a-z]+ (.* )?-[a-z]+$/ };
 const rows: [List, string, Ending, string[]][] = [
   ['menu', 'Space Space', { ran: 'one' }, LATE],
@@ -48,11 +50,11 @@ const rows: [List, string, Ending, string[]][] = [
   ['select-div', 'Space ArrowDown Space', { ran: 'Lima' }, LATE],
   ['combobox', 'b e r ArrowDown Enter', { ran: 'Berlin', text: 'Berlin' }, LATE],
   ['combobox', 'l i ArrowDown ArrowDown Enter', { ran: 'Lima', text: 'Lima' }, LATE],
-  ['combobox', 'b ArrowDown e ArrowDown ArrowDown Enter', { ran: 'Bergen', text: 'Bergen' }, LATE],
-  ['combobox', 'b e Tab', { focus: 'autocomplete' }, LATE],
+  ['combobox', 'b ArrowDown e ArrowDown ArrowDown Enter', { ran: 'Bergen', text: 'Bergen' }, LATEST],
+  ['combobox', 'b e Tab', { focus: 'autocomplete' }, LATEST],
   // The page hides a list without items, so no batch shows it.
-  ['combobox', 'z z Enter', { text: '' }, LATE],
-  ['autocomplete', 'z z Enter', { text: 'zz' }, LATE],
+  ['combobox', 'z z Enter', { text: '' }, LATEST],
+  ['autocomplete', 'z z Enter', { text: 'zz' }, LATEST],
   // An Enter without a highlight closes the list, and the arrow after it opens the list again. Pressed before the popup has
   // gone, it finds the list as the query left it, without a highlight; afterwards the whole list, on its first item.
   ['combobox', 'm Enter ArrowDown', { open: 'again' }, LATE],
@@ -69,7 +71,7 @@ const rows: [List, string, Ending, string[]][] = [
   ['chips', 'l Enter ArrowDown', { open: 'again' }, LATE],
   // A letter after an Enter is the next query, not the one the Enter chooses from.
   ['combobox', 'b ArrowDown Enter x', { ran: 'Berlin', open: 'again', hidden: true, text: 'Berlinx' }, LATE],
-  ['autocomplete', 'b Enter x Tab', { text: 'bx', focus: 'combobox-auto' }, []],
+  ['autocomplete', 'b Enter x Tab', { text: 'bx', focus: 'combobox-auto' }, LATEST],
   ['chips', 'b ArrowDown Enter m ArrowDown Enter p ArrowDown Enter', { ran: 'Berlin Berlin+Lima Berlin+Lima+Paris', text: '' }, LATE],
   ['combobox-auto', 'l ArrowDown Enter', { ran: 'Lima', text: 'Lima' }, LATE],
   ['autocomplete', 'b e r ArrowDown Enter', { text: 'Berlin' }, LATE],

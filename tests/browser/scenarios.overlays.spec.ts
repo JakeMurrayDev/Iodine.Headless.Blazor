@@ -1,14 +1,14 @@
 import { isScrollLocked } from './helpers/scrollLock';
 import { expect, test } from './helpers/test';
-import { expectNoLeftovers, expectNoProblems, openScenario, partsListen, scenarioDelays } from './scenarios.helpers';
+import { expectNoLeftovers, expectNoProblems, openScenario, partsListen, sameOnRc2, scenarioDelays } from './scenarios.helpers';
 
 // A dialog with a form whose popups nest three deep, a drawer with a dialog in it, and a page that closes them all.
 
 for (const delay of scenarioDelays) {
-  test.describe(`overlays, ${delay} ms one way`, { tag: '@coverage' }, () => {
+  test.describe(`overlays, ${delay} ms one way`, () => {
     test.beforeEach(({ mode }) => test.skip(mode === 'wasm' && delay > 0, 'no circuit'));
 
-    test('the whole project flow by keyboard, one Escape per level', async ({ page, mode }) => {
+    test('the whole project flow by keyboard, one Escape per level', sameOnRc2(delay > 0), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-overlays', { query: '?animations=1', delay });
       const opener = page.getByRole('button', { name: 'New project' });
       const project = page.getByRole('dialog', { name: 'New project' });
@@ -144,7 +144,7 @@ for (const delay of scenarioDelays) {
     });
 
     for (const inner of ['nothing', 'the select', 'the menu', 'the popover', 'the advanced dialog', 'the archive confirmation'] as const) {
-      test(`the page closes the project under ${inner}`, async ({ page, mode }) => {
+      test(`the page closes the project under ${inner}`, sameOnRc2(true), async ({ page, mode }) => {
         const scenario = await openScenario(page, mode, 'scenario-overlays', { query: `?animations=1&session=${2_500 + 40 * delay}`, delay });
         await page.getByRole('button', { name: 'End the session soon' }).click();
         await page.getByRole('button', { name: 'New project' }).click();
@@ -188,7 +188,7 @@ for (const delay of scenarioDelays) {
     }
 
     // Playwright taps only in a context made with `hasTouch`, which the worker's shared one is not.
-    test('the project flow by touch, one tap outside per level', async ({ browser, mode }) => {
+    test('the project flow by touch, one tap outside per level', sameOnRc2(true), async ({ browser, mode }) => {
       const context = await browser.newContext({ hasTouch: true });
       const page = await context.newPage();
       const scenario = await openScenario(page, mode, 'scenario-overlays', { query: '?animations=1', delay });
@@ -217,7 +217,7 @@ for (const delay of scenarioDelays) {
       await context.close();
     });
 
-    test('a button inside the inner dialog closes every level', async ({ page, mode }) => {
+    test('a button inside the inner dialog closes every level', sameOnRc2(true), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-overlays', { query: '?animations=1', delay });
       await page.getByRole('button', { name: 'New project' }).click();
       const project = page.getByRole('dialog', { name: 'New project' });
@@ -232,7 +232,7 @@ for (const delay of scenarioDelays) {
       await expectNoProblems(page, scenario);
     });
 
-    test('a drawer that holds a dialog', async ({ page, mode }) => {
+    test('a drawer that holds a dialog', sameOnRc2(true), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-overlays', { query: '?animations=1', delay });
       const opener = page.getByRole('button', { name: 'Filters' });
       await opener.click();

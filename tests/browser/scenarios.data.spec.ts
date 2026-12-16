@@ -1,12 +1,12 @@
 import { expect, test } from './helpers/test';
-import { expectNoLeftovers, expectNoProblems, openScenario, partsListen, scenarioDelays } from './scenarios.helpers';
+import { expectNoLeftovers, expectNoProblems, openScenario, partsListen, sameOnRc2, scenarioDelays } from './scenarios.helpers';
 
 // A people directory: an asynchronous multi-select, two filters over 640 people, and row menus whose rows come and go.
 for (const delay of scenarioDelays) {
-  test.describe(`data, ${delay} ms one way`, { tag: '@coverage' }, () => {
+  test.describe(`data, ${delay} ms one way`, () => {
     test.beforeEach(({ mode }) => test.skip(mode === 'wasm' && delay > 0, 'no circuit'));
 
-    test('async search: late answers never replace newer ones, chips persist, errors and empty results show', async ({ page, mode }) => {
+    test('async search: late answers never replace newer ones, chips persist, errors and empty results show', sameOnRc2(true), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-data', { query: '?animations=1&latency=80', delay });
       const input = page.getByRole('combobox', { name: 'Reviewers' });
       // An open list hides the rest of the page from assistive technology, this output with it.
@@ -52,7 +52,7 @@ for (const delay of scenarioDelays) {
       await expectNoProblems(page, scenario);
     });
 
-    test('filters 640 people while the user types fast', async ({ page, mode }) => {
+    test('filters 640 people while the user types fast', sameOnRc2(true), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-data', { query: '?animations=1', delay });
       const filter = page.getByRole('textbox', { name: 'Filter' });
       await filter.pressSequentially('grace hop', { delay: 15 });
@@ -70,7 +70,7 @@ for (const delay of scenarioDelays) {
       await expectNoProblems(page, scenario);
     });
 
-    test('a row menu with submenus, by keyboard, and the focus back on the row', async ({ page, mode }) => {
+    test('a row menu with submenus, by keyboard, and the focus back on the row', sameOnRc2(delay === 0), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-data', { query: '?animations=1', delay, impatient: true });
       const trigger = page.getByRole('button', { name: 'Actions for Claude Allen' });
       await trigger.focus();
@@ -93,7 +93,7 @@ for (const delay of scenarioDelays) {
       await expectNoProblems(page, scenario);
     });
 
-    test('deleting a row from its own menu moves the focus where the page says, and keeping it returns to the row', async ({ page, mode }) => {
+    test('deleting a row from its own menu moves the focus where the page says, and keeping it returns to the row', sameOnRc2(true), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-data', { query: '?animations=1', delay });
       const trigger = page.getByRole('button', { name: 'Actions for Claude Allen' });
       await trigger.focus();
@@ -123,7 +123,7 @@ for (const delay of scenarioDelays) {
       await expectNoProblems(page, scenario);
     });
 
-    test('the context menu of a row, and the row deleted from it', async ({ page, mode }) => {
+    test('the context menu of a row, and the row deleted from it', sameOnRc2(true), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-data', { query: '?animations=1', delay });
       const row = page.getByRole('row', { name: /^Ada Allen Compilers/ });
       await row.getByRole('cell').first().click({ button: 'right' });
@@ -143,7 +143,7 @@ for (const delay of scenarioDelays) {
       await expectNoProblems(page, scenario);
     });
 
-    test('a row of another page deleted from its menu, and brought back from the toast', async ({ page, mode }) => {
+    test('a row of another page deleted from its menu, and brought back from the toast', sameOnRc2(delay === 0 && 'server'), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-data', { query: '?animations=1', delay });
       const count = page.getByRole('status', { name: 'Count' });
       const next = page.getByRole('button', { name: 'Next' });
@@ -174,7 +174,7 @@ for (const delay of scenarioDelays) {
       await expectNoProblems(page, scenario);
     });
 
-    test('virtual rows: the menu of a row far down works, and outlives a row that scrolls away under it', async ({ page, mode }) => {
+    test('virtual rows: the menu of a row far down works, and outlives a row that scrolls away under it', sameOnRc2(delay === 0), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-data', { query: '?animations=1&virtual=1', delay });
       const scroller = page.locator('.sc-rows');
       // Person 320 of 640, or the first ones.
@@ -202,7 +202,7 @@ for (const delay of scenarioDelays) {
       await expectNoProblems(page, scenario);
     });
 
-    test('the list changes under an open row menu, context menu and select', async ({ page, mode }) => {
+    test('the list changes under an open row menu, context menu and select', sameOnRc2(delay === 0), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-data', { query: '?animations=1', delay });
       const sync = () => page.getByRole('button', { name: 'Sync', includeHidden: true }).evaluate((button) => (button as HTMLElement).click());
       // The first row goes away with its trigger: the menu it opened closes.

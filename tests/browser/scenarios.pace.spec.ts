@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './helpers/test';
-import { expectNoProblems, openScenario, partsListen } from './scenarios.helpers';
+import { expectNoProblems, openScenario, partsListen, sameOnRc2 } from './scenarios.helpers';
 
 // A person at the keyboard: the keys come at a fixed pace and never wait for what the page has answered, which the other
 // titles of the suite do before each step. On Server the first open of a list takes several round trips, so the next keys
@@ -20,11 +20,40 @@ async function press(page: Page, pace: number, keys: readonly string[]): Promise
 
 // Every list has Bern, its third city, selected. A menu opens on its first item whatever is checked, and has no highlight
 // when the mouse opened it. The first two are used twice, as their second open takes another path: a Select keeps its popup.
-const lists = [
-  { role: 'combobox', name: 'Office', kind: 'a select', stored: { ArrowDown: ['Lima', 'Lisbon'], Enter: ['Lima', 'Lisbon'], click: ['Lima', 'Lisbon'] } },
-  { role: 'combobox', name: 'Destination', kind: 'a combobox', stored: { ArrowDown: ['Lima', 'Lisbon'], click: ['Lima', 'Lisbon'] } },
-  { role: 'button', name: 'Time zone', kind: 'a menu of radio items', stored: { ArrowDown: ['Bergen'], Enter: ['Bergen'], click: ['Berlin'] } },
-] as const;
+// Beside what each opener stores is rc.2 (`f94dd56f`): the slowest pace at which it still stored something else, by the
+// one-way delay. The release changed those cells and the faster ones.
+type Opener = [opener: 'ArrowDown' | 'Enter' | 'click', stored: string[], rc2: Record<number, number>];
+const lists: { role: 'combobox' | 'button'; name: string; kind: string; openers: Opener[] }[] = [
+  {
+    role: 'combobox',
+    name: 'Office',
+    kind: 'a select',
+    openers: [
+      ['ArrowDown', ['Lima', 'Lisbon'], { 50: 150, 100: 350, 150: 500, 300: 250 }],
+      ['Enter', ['Lima', 'Lisbon'], { 50: 150, 100: 350, 150: 500, 300: 250 }],
+      ['click', ['Lima', 'Lisbon'], { 50: 350, 100: 500, 150: 500, 300: 250 }],
+    ],
+  },
+  {
+    role: 'combobox',
+    name: 'Destination',
+    kind: 'a combobox',
+    openers: [
+      ['ArrowDown', ['Lima', 'Lisbon'], { 100: 150, 150: 150, 300: 250 }],
+      ['click', ['Lima', 'Lisbon'], { 100: 150, 150: 150, 300: 250 }],
+    ],
+  },
+  {
+    role: 'button',
+    name: 'Time zone',
+    kind: 'a menu of radio items',
+    openers: [
+      ['ArrowDown', ['Bergen'], { 50: 150, 100: 350, 150: 350, 300: 250 }],
+      ['Enter', ['Bergen'], { 50: 150, 100: 350, 150: 350, 300: 250 }],
+      ['click', ['Berlin'], { 50: 150, 100: 150, 150: 350, 300: 250 }],
+    ],
+  },
+];
 
 const cells = [
   { delay: 0, paces: [150, 350] },
@@ -35,15 +64,15 @@ const cells = [
 ].flatMap(({ delay, paces }) => paces.map((pace, index) => ({ delay, pace, all: index % 2 === 0 })));
 
 for (const { delay, pace, all } of cells) {
-  test.describe(`${pace} ms a key, ${delay} ms one way`, { tag: '@coverage' }, () => {
+  test.describe(`${pace} ms a key, ${delay} ms one way`, () => {
     test.beforeEach(({ mode }) => test.skip(mode === 'wasm' && delay > 0, 'no circuit'));
 
-    for (const { role, name, kind, stored } of lists) {
+    for (const { role, name, kind, openers } of lists) {
       if (kind !== 'a select' && !all) {
         continue;
       }
-      for (const [opener, cities] of Object.entries(stored)) {
-        test(`${kind} opened by ${opener}, ArrowDown and Enter`, async ({ page, mode }) => {
+      for (const [opener, cities, rc2] of openers) {
+        test(`${kind} opened by ${opener}, ArrowDown and Enter`, sameOnRc2(pace > (rc2[delay] ?? 0)), async ({ page, mode }) => {
           const scenario = await openScenario(page, mode, 'scenario-pace', { query: '?animations=1', delay });
           const trigger = page.getByRole(role, { name });
           for (const city of cities) {
@@ -70,7 +99,7 @@ for (const { delay, pace, all } of cells) {
 }
 
 for (const delay of [0, 100]) {
-  test(`a project filled in at a person's pace, ${delay} ms one way`, { tag: '@coverage' }, async ({ page, mode }) => {
+  test(`a project filled in at a person's pace, ${delay} ms one way`, sameOnRc2(delay === 0), async ({ page, mode }) => {
     test.skip(mode === 'wasm' && delay > 0, 'no circuit');
     const scenario = await openScenario(page, mode, 'scenario-overlays', { query: '?animations=1', delay });
     await page.getByRole('button', { name: 'New project' }).click();

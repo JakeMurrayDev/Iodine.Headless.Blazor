@@ -3,12 +3,12 @@ import { watchCircuit } from './helpers/circuit';
 import { throttleCpu } from './helpers/cpu';
 import { isScrollLocked } from './helpers/scrollLock';
 import { expect, test } from './helpers/test';
-import { expectNoLeftovers, expectNoProblems, globalListeners, openScenario, partsListen, scenarioDelays } from './scenarios.helpers';
+import { expectNoLeftovers, expectNoProblems, globalListeners, openScenario, partsListen, sameOnRc2, scenarioDelays } from './scenarios.helpers';
 
 // What a page goes through around the components: parts that come and go, renders that never stop, navigation, a slow start
 // and a lost circuit.
 
-test('200 mounts and removals leave nothing behind', { tag: '@coverage' }, async ({ page, mode }) => {
+test('200 mounts and removals leave nothing behind', async ({ page, mode }) => {
   const scenario = await openScenario(page, mode, 'scenario-churn', { query: '?animations=1&cycles=200' });
   await expect(page.getByRole('region', { name: 'Widget 1' })).toBeVisible();
   // One full use first, so what a module sets up once for the page is there before the count.
@@ -57,10 +57,10 @@ async function rendersOften(page: Page): Promise<void> {
 }
 
 for (const delay of scenarioDelays) {
-  test.describe(`lifecycle, ${delay} ms one way`, { tag: '@coverage' }, () => {
+  test.describe(`lifecycle, ${delay} ms one way`, () => {
     test.beforeEach(({ mode }) => test.skip(mode === 'wasm' && delay > 0, 'no circuit'));
 
-    test('the user works while a timer renders the page 20 times a second', async ({ page, mode }) => {
+    test('the user works while a timer renders the page 20 times a second', sameOnRc2(delay === 0), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-live', { query: '?animations=1&interval=50', delay, impatient: true });
       if (mode === 'wasm') {
         await throttleCpu(page, 4);
@@ -136,7 +136,7 @@ for (const delay of scenarioDelays) {
       await expectNoProblems(page, scenario);
     });
 
-    test('theme, direction and language change inside an open menu', async ({ page, mode }) => {
+    test('theme, direction and language change inside an open menu', sameOnRc2(delay === 0), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-live', { query: '?animations=1&interval=0', delay, impatient: true });
       const menu = page.getByRole('menu').first();
       await page.getByRole('button', { name: 'View' }).focus();
@@ -183,7 +183,7 @@ for (const delay of scenarioDelays) {
       await expectNoProblems(page, scenario);
     });
 
-    test('navigation between interactive pages with a popup open', async ({ page, mode }) => {
+    test('navigation between interactive pages with a popup open', sameOnRc2(delay === 0 && 'wasm'), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-app', { path: `/scenario-app/${mode}/projects`, query: '?animations=1', delay });
       await page.getByRole('button', { name: 'Leave…' }).click();
       await page.getByRole('link', { name: 'Go to the settings' }).click();
@@ -207,7 +207,7 @@ for (const delay of scenarioDelays) {
     });
 
     // The app focuses the new page's heading (FocusOnNavigate), on Server a round trip after the page shows and after this press.
-    test('a trigger pressed as soon as a navigation shows it opens its popup', async ({ page, mode }) => {
+    test('a trigger pressed as soon as a navigation shows it opens its popup', sameOnRc2(delay === 0 && 'server'), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-app', { path: `/scenario-app/${mode}/projects`, query: '?animations=1', delay });
       // The page presses, so that no time of the test's own passes between the render and the press.
       await page.evaluate(() => {
@@ -229,7 +229,7 @@ for (const delay of scenarioDelays) {
       await expectNoProblems(page, scenario);
     });
 
-    test('a menu that navigates, and a toast that outlives its page', async ({ page, mode }) => {
+    test('a menu that navigates, and a toast that outlives its page', sameOnRc2(true), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-app', { path: `/scenario-app/${mode}/projects`, query: '?animations=1', delay });
       const project = page.getByRole('dialog', { name: 'New project' });
       for (const target of ['Settings page', 'Board page', 'Projects page']) {
@@ -254,7 +254,7 @@ for (const delay of scenarioDelays) {
       await expectNoProblems(page, scenario);
     });
 
-    test('enhanced navigation between static pages with an island and its dialog open', async ({ page, mode }) => {
+    test('enhanced navigation between static pages with an island and its dialog open', sameOnRc2(delay === 0), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-island', { path: `/scenario-static/${mode}/sales`, query: '?animations=1', delay });
       await page.evaluate(() => { (window as unknown as { samePage: boolean }).samePage = true; });
       for (const topic of ['support', 'sales', 'support']) {
@@ -299,7 +299,7 @@ for (const delay of scenarioDelays) {
       });
     }
 
-    test('Escape right after the press that opens a menu, a dialog and a popover closes them', async ({ page, mode }) => {
+    test('Escape right after the press that opens a menu, a dialog and a popover closes them', sameOnRc2(delay === 0), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-live', { query: '?animations=1&interval=0', delay });
       for (const [name, role] of [['View', 'menu'], ['Details', 'dialog'], ['Legend', 'dialog']] as const) {
         const trigger = page.getByRole('button', { name });
@@ -331,7 +331,7 @@ for (const delay of scenarioDelays) {
   });
 }
 
-test.describe('the circuit', { tag: '@coverage' }, () => {
+test.describe('the circuit', () => {
   test.beforeEach(({ mode }) => test.skip(mode !== 'server', 'the circuit belongs to Server'));
 
   // Blazor stops rendering while ten batches wait for the page's acknowledgement, which is what 20 renders a second do on a
@@ -377,17 +377,17 @@ test.describe('the circuit', { tag: '@coverage' }, () => {
   // A connection that stalls between an edit and the click on Send: C# runs both before its next render. What the validators
   // saw and what was sent are the same values, with the edit. One edit a page: one that waits for a render holds the form too.
   const unedited = { amount: '1', express: 'False', gift: 'False', note: '', size: 'small', tip: '5', wrap: 'none' };
-  const edits: [edited: Partial<typeof unedited>, edit: (page: Page) => Promise<void>][] = [
-    [{ note: 'fragile' }, async (page) => { await page.getByRole('textbox', { name: 'Note' }).click(); await page.keyboard.type('fragile', { delay: 10 }); }],
+  const edits: [edited: Partial<typeof unedited>, edit: (page: Page) => Promise<void>, same?: boolean][] = [
+    [{ note: 'fragile' }, async (page) => { await page.getByRole('textbox', { name: 'Note' }).click(); await page.keyboard.type('fragile', { delay: 10 }); }, true],
     [{ gift: 'True' }, (page) => page.getByRole('checkbox', { name: 'Gift' }).click()],
     [{ express: 'True' }, (page) => page.getByRole('switch', { name: 'Express' }).click()],
     [{ size: 'large' }, (page) => page.getByRole('radio', { name: 'large' }).click()],
     [{ wrap: 'ribbon' }, (page) => page.getByRole('combobox', { name: 'Wrap' }).press('r')],
     [{ tip: '6' }, (page) => page.getByRole('slider', { name: 'Tip' }).press('ArrowRight')],
-    [{ amount: '2' }, (page) => page.getByRole('textbox', { name: 'Amount' }).press('ArrowUp')],
+    [{ amount: '2' }, (page) => page.getByRole('textbox', { name: 'Amount' }).press('ArrowUp'), true],
   ];
-  for (const [edited, edit] of edits) {
-    test(`an edit of "${Object.keys(edited)[0]}" sent while the circuit holds its renders back is checked and sent`, async ({ page, mode }) => {
+  for (const [edited, edit, same = false] of edits) {
+    test(`an edit of "${Object.keys(edited)[0]}" sent while the circuit holds its renders back is checked and sent`, sameOnRc2(same), async ({ page, mode }) => {
       const circuit = await watchCircuit(page);
       const scenario = await openScenario(page, mode, 'scenario-order', { query: '?animations=1&interval=50' });
       const output = (name: string) => page.getByRole('status', { name });
@@ -462,7 +462,7 @@ test.describe('the circuit', { tag: '@coverage' }, () => {
     await expectNoProblems(page, scenario);
   });
 
-  test('reconnects to the same circuit with a dialog open and a form half filled', async ({ page, mode }) => {
+  test('reconnects to the same circuit with a dialog open and a form half filled', sameOnRc2(true), async ({ page, mode }) => {
     const sockets: { close: () => void }[] = [];
     await page.routeWebSocket(/_blazor/, (socket) => {
       const server = socket.connectToServer();
