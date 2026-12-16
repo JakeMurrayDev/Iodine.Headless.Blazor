@@ -142,7 +142,7 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_NAME: merged-report.json
         run: npx playwright merge-reports --reporter html,json ./all-blob-reports
       - name: Summarize
-        run: node .github/scripts/nightly-summary.mjs merged-report.json
+        run: node .github/scripts/nightly-summary.mjs merged-report.json --projects=server,wasm
       - uses: actions/upload-artifact@v6
         if: always()
         with:

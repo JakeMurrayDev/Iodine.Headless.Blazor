@@ -117,7 +117,7 @@ describe('the other workflows', () => {
   it('run every browser test three times a night and summarize the run', () => {
     const nightly = readFileSync('.github/workflows/nightly.yml', 'utf8');
     for (const job of ['browser-server', 'browser-wasm']) expect(jobSteps(nightly, job).join('\n')).toMatch(/^ {10}repeat-each: 3$/m);
-    expect(jobSteps(nightly, 'report').join('\n')).toContain('nightly-summary.mjs merged-report.json');
+    expect(jobSteps(nightly, 'report').join('\n')).toMatch(/nightly-summary\.mjs merged-report\.json --projects=server,wasm$/m);
     expect(jobSteps(nightly, 'consumers-aot').join('\n')).toContain('run.mjs --quick --aot');
     const release = jobSteps(nightly, 'browser-release').join('\n');
     expect(release).toContain('release: "true"');
@@ -137,7 +137,8 @@ describe('the other workflows', () => {
     expect(browser).not.toMatch(/specs:|continue-on-error/);
     // The WebKit that shares Safari's system frameworks is the one for macOS.
     expect(workflow).toContain("runs-on: ${{ startsWith(matrix.project, 'webkit-') && 'macos-26' || 'ubuntu-26.04' }}");
-    expect(jobSteps(workflow, 'report').join('\n')).toContain('nightly-summary.mjs merged-report.json');
+    // A project whose reports are missing fails the summary.
+    expect(jobSteps(workflow, 'report').join('\n')).toContain(`--projects=${[...projects.keys()].join(',')}`);
   });
 
   it('let a browser run without a test pass only when it was scoped to spec files', () => {
