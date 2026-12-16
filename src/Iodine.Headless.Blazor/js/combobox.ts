@@ -604,11 +604,13 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
     if (event.key === 'Enter' && !options.open && !options.inline) {
       // The review of the scenario suite, 2026-12-16: the open an arrow key or a press asked for awaits C#, and Base UI's Enter
-      // meets the open list. A popup that then shows no list leaves it without effect.
-      holdEnterForOpen(event, !event.defaultPrevented);
-      return;
+      // meets the open list. A popup that then shows no list leaves it without effect. The page shows the popup open ahead of this
+      // input's update, and the Enter is the open list's from there.
+      if (holdEnterForOpen(event, !event.defaultPrevented) || element.getAttribute('aria-expanded') !== 'true') {
+        return;
+      }
     }
-    if (event.key === 'Enter' && options.open) {
+    if (event.key === 'Enter' && (options.open || !options.inline)) {
       // The audit of 2026-12-01 (Combobox F3; ADR 01's row of a popup element the opening render creates): Base UI's list
       // mounts in the open's commit, so its Enter meets the highlight the keys before it made. While the popup list's handle
       // has not attached (Server), the Enter waits with the keys the list holds, prevented so the form does not submit
@@ -616,8 +618,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       // The review of 2026-12-01: only a list the open rendered is waited for; a popup with no List part, or a list not in
       // the document, has no attach coming, so the Enter closes at once and stays the form's.
       const submits = !event.defaultPrevented;
-      const listRendered = options.listId != null && doc.getElementById(options.listId) !== null;
-      if (!options.inline && listRendered && holdEnterInList(event, submits)) {
+      if (!options.inline && isListRendered() && holdEnterInList(event, submits)) {
         return;
       }
       enterOnOpenList(event);
@@ -639,7 +640,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // A held Enter once the list attached: with a highlight it clicks the item; without one it closes and, as it was
   // prevented while held, submits the form the way the browser's implicit submission would have.
   const replayEnter = (event: KeyboardEvent, submits: boolean): void => {
-    if (options.open && !enterOnOpenList(event) && submits) {
+    if (!enterOnOpenList(event) && submits) {
       submitImplicitly(element);
     }
   };
@@ -651,19 +652,22 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       releaseBehindEnter();
     });
 
-  // Keeps an Enter for an open that awaits C#. Where C# declines it, the Enter is the closed input's.
+  // Keeps an Enter for an open that awaits C#. Where C# declines it, the Enter is the closed input's. The list hears of the open
+  // ahead of this input when it is still on the page from the last one.
   const holdEnterForOpen = (event: KeyboardEvent, submits: boolean): boolean =>
     holdListKey(element, event, (open) => {
       if (!open && submits) {
         submitImplicitly(element);
-      } else if (isListShown()) {
+      } else if (open && isListRendered()) {
         replayEnter(event, submits);
       }
       releaseBehindEnter();
     });
 
+  const isListRendered = (): boolean => options.listId != null && doc.getElementById(options.listId) !== null;
+
   // The popup's list is shown, or the list is inline: the items a query filters are on the page.
-  const isListShown = (): boolean => (options.inline === true || options.open === true) && options.listId != null && doc.getElementById(options.listId) !== null;
+  const isListShown = (): boolean => (options.inline === true || options.open === true) && isListRendered();
 
   // The held Enters, in order, as their keydown would have run then: still waiting for an unattached list (holdListKey) when
   // one is shown. Their consumer handlers ran at the press (the `navigate` point, or `OnKeyHandled` for the stopped key).
@@ -687,7 +691,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       if (!options.inline && isListShown() && holdEnterInList(event, submits)) {
         continue;
       }
-      replayEnter(event, submits);
+      if (options.open) {
+        replayEnter(event, submits);
+      }
     }
   };
 

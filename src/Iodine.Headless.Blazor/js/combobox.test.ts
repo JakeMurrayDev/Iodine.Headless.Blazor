@@ -1930,7 +1930,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
   // The review of the fixes, 2026-12-16: an arrow typed after a query had two owners, the list's hold and the input's, and ran
   // twice; and the open that typing asks for was unknown to the list, so an arrow asked for it again.
   describe('whose list is still on its way', () => {
-    function typed(extra: Partial<ComboboxOptions> = {}): { harness: ListHarness; handle: TwinHandle; fake: FakeTwin; input: HTMLInputElement; clicks: string[]; show: (ack: number) => void } {
+    function typed(extra: Partial<ComboboxOptions> = {}): { harness: ListHarness; handle: TwinHandle; fake: FakeTwin; input: HTMLInputElement; clicks: string[]; allowOpen: () => void; show: (ack: number) => void } {
       let hold = true;
       const harness = createListHarness({
         reference: 'input',
@@ -1953,11 +1953,14 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       cleanups.push(() => document.removeEventListener('click', recordClick));
       harness.reference.focus();
       const listId = `${harness.popup.token}-floating`;
-      const show = (ack: number): void => {
+      const allowOpen = (): void => {
         hold = false;
+      };
+      const show = (ack: number): void => {
+        allowOpen();
         handle.update(options({ open: true, mounted: true, listId, inputAck: ack, ...extra }));
       };
-      return { harness, handle, fake, input: harness.reference as HTMLInputElement, clicks, show };
+      return { harness, handle, fake, input: harness.reference as HTMLInputElement, clicks, allowOpen, show };
     }
 
     it.each([
@@ -2230,6 +2233,35 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
           expect([list.harness.activeIndex, list.clicks]).toEqual([null, []]);
         }
       });
+    });
+
+    // An arrow key opens the popup while the last one closes: its list is ready with the session's open, ahead of the input's
+    // own update, and the Enter was dropped as if the popup showed no list.
+    it('port: an Enter held for the open of a list still on the page chooses the item the arrows before it reached', async () => {
+      const { harness, handle, input, clicks, allowOpen } = typed();
+      const listId = `${harness.popup.token}-floating`;
+      harness.forceMount();
+      handle.update(options({ open: false, mounted: true, listId }));
+      ['ArrowDown', 'ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      expect(clicks).toEqual([]);
+
+      allowOpen();
+      harness.popup.setOpen(true, 'list-navigation');
+      await Promise.resolve();
+      expect(clicks).toEqual(['apple']);
+    });
+
+    // The same list, and the Enter pressed once the page shows the popup open: it was lost until the input's update came.
+    it('port: an Enter on a popup the page shows open chooses the highlighted item before the input hears of the open', () => {
+      const { harness, handle, input, clicks, allowOpen } = typed();
+      harness.forceMount();
+      handle.update(options({ open: false, mounted: true, listId: `${harness.popup.token}-floating` }));
+      allowOpen();
+      keyDown(input, 'ArrowDown');
+      expect(harness.popup.open).toBe(true);
+      input.setAttribute('aria-expanded', 'true');
+      keyDown(input, 'ArrowDown');
+      expect([keyDown(input, 'Enter').defaultPrevented, clicks]).toEqual([true, ['apple']]);
     });
 
     it('port: an Enter typed before the next query chooses none of that query\'s items', () => {
