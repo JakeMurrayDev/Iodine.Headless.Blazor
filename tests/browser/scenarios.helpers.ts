@@ -131,14 +131,22 @@ function countLoadingScripts(page: Page): void {
  * popup of a page, whose scripts load as it opens: closed before they are there, it returns no focus.
  */
 export async function partsListen(page: Page, delay: number): Promise<void> {
+  // A round trip through the renderer's queue: C# has run all that came before it. Without it a host that stood still for a
+  // second looks like one with nothing left to attach.
+  const answers = () =>
+    page.evaluate(() => {
+      const token = document.querySelector('[data-interactive="true"][data-session]')?.getAttribute('data-session');
+      return token ? window.iodineFixture.diagnostics(token).then(() => true, () => false) : true;
+    });
   const attached = () => page.evaluate(() => (globalThis as unknown as Record<symbol, Set<unknown> | undefined>)[Symbol.for('iodine.circuitHandles')]?.size);
   let before: number | undefined;
   let same = 0;
   await expect
     .poll(async () => {
       const last = before;
+      const answered = await answers();
       before = await attached();
-      same = before === last && !loadingScripts.get(page)?.size ? same + 1 : 0;
+      same = answered && before === last && !loadingScripts.get(page)?.size ? same + 1 : 0;
       // A build without the count, which the red check runs the suite against, gets a fixed while instead. Two quiet
       // intervals: a part attaches a moment after its script has loaded.
       return before === undefined ? same > 5 : before > 0 && same > 1;
