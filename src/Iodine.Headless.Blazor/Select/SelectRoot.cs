@@ -821,6 +821,10 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
         if (open && (openDeferred || (keptMounted && !session!.Open && store.PositionerElement is not null && store.PopupListAttached)))
         {
             openDeferred = true;
+
+            // The list's order can arrive in this window, and its answer carries the options as they are: without the
+            // selected index the keys held for it would start from the top of the list.
+            SetListOptions();
             return;
         }
 

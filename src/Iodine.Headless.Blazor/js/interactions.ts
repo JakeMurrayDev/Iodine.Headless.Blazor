@@ -725,6 +725,8 @@ interface PendingRequest {
   open: boolean;
   reason: string;
   event: Event | undefined;
+  /** The trigger a press was made on. */
+  trigger?: Element;
 }
 
 // ADR 04 Amendments 2026-12-01 (the effective open state; audit 2026-12-01, popover-tooltip F1, F2 and composite F1).
@@ -2264,7 +2266,8 @@ export function openingTriggerOf(session: InteractionSession): Element | null {
   if (record.open || !isOpenForDismissal(record)) {
     return null;
   }
-  return record.listOpen ?? record.inFlight?.trigger ?? null;
+  // Not the request in flight: C# says it ran that one before a popup kept mounted tells the session of its open.
+  return record.listOpen ?? record.pressOpen?.trigger ?? null;
 }
 
 // The scenario suite, 2026-12-15: the same round trip after a key. Base UI's popup is open from its arrow key's commit, so an
@@ -3528,7 +3531,7 @@ function createClickController(context: HandleContext): Controller {
       ...(deferred ? { deferred } : {}),
       request: number,
     };
-    const request: PendingRequest = { open: nextOpen, reason, event };
+    const request: PendingRequest = { open: nextOpen, reason, event, trigger: pressed };
     record.pending = request;
     if (nextOpen) {
       recordOptimisticOpenEvent(record, request);

@@ -3205,6 +3205,24 @@ describe('list navigation rows without a Base UI title (port)', () => {
       });
     });
 
+    // Every open of a Select after its first: the popup shows and takes the focus a round trip before the session is open.
+    it.each(open)('port: after %s run on a list kept mounted too, pressed on the popup that shows before its open arrives', async (_, request) => {
+      const { harness, chosen, commit } = pending({ mountsWhileClosed: true });
+      harness.forceMount();
+      harness.applyOrder();
+      request(harness);
+      // C# says that it ran the request when it has, and the popup's open follows with its render.
+      harness.popup.updateSession({ session: { ran: Number.MAX_SAFE_INTEGER } });
+      menu(harness).focus();
+      const keys = [keyDown(menu(harness), 'ArrowDown'), keyDown(menu(harness), 'Enter')];
+      expect([keys.map((event) => event.defaultPrevented), chosen]).toEqual([[true, true], []]);
+
+      commit();
+      await waitFor(() => {
+        expect(chosen).toEqual(['item-1']);
+      });
+    });
+
     it.each(open)('port: after %s run on no later open once C# declined, Tab was pressed or the focus left', { tags: ['coverage'] }, async (_, request) => {
       for (const end of ['declined', 'Tab', 'blur']) {
         const { harness, chosen, commit } = pending();
