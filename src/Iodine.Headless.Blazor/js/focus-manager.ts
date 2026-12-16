@@ -657,6 +657,14 @@ export function enqueueFocus(el: FocusableElement | null | undefined, options: E
   };
 }
 
+/**
+ * Tells whether a focus this module queued still waits for its frame.
+ * @returns Whether one waits.
+ */
+export function isFocusQueued(): boolean {
+  return queuedFocusFrame !== 0;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // The previously-focused stack (FLT-FOC-09, FLT-EDGE-06): page-global, at most 20 weakly held entries
 // ---------------------------------------------------------------------------------------------------------------

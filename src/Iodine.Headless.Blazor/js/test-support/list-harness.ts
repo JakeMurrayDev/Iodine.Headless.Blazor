@@ -54,8 +54,8 @@ export interface ListHarnessOptions {
   slottedRows?: boolean;
   /** The registration fields C# sends for an item beyond its id; `element` is the rendered item, at `index` in the DOM. */
   itemRegistration?: (index: number, label: string, element: HTMLElement) => Partial<CompositeItemRegistration>;
-  /** The reference element: a button (the default) or an input. */
-  reference?: 'button' | 'input';
+  /** The reference element: a button (the default), an input, or an element on the page, such as a menu's item that opens a submenu. */
+  reference?: 'button' | 'input' | HTMLElement;
   /** The floating element's role; `menu` by default. */
   floatingRole?: string;
   /** Whether the popup stays mounted while closed, as Select's does. */
@@ -71,6 +71,10 @@ export interface ListHarnessOptions {
   navigateVerdict?: DecisionPolicy | ((event: EventInfo) => DecisionPolicy);
   /** Whether C# reports the items' order. */
   reportItems?: boolean;
+  /** List options only the floating handle gets, such as the bar it relays its keys to; their elements are `references`. */
+  floatingList?: Partial<CompositeListOptions>;
+  /** The elements the floating handle's options name by number. */
+  references?: Element[];
   /** Handle-level options merged into the reference handle's, such as a role. */
   referenceExtra?: Record<string, unknown>;
   /** The session harness's options (the consumer's `OnOpenChange`, the initial open state). */
@@ -147,12 +151,17 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
   let forceMounted = false;
   let orderApplied = false;
 
-  const reference = document.createElement(options.reference ?? 'button');
-  reference.id = `${popup.token}-reference`;
+  const given = typeof options.reference === 'object' ? options.reference : null;
+  const reference = given ?? document.createElement(options.reference === 'input' ? 'input' : 'button');
+  if (given === null) {
+    reference.id = `${popup.token}-reference`;
+  }
   if (options.reference === 'input') {
     reference.setAttribute('role', 'combobox');
   }
-  container.appendChild(reference);
+  if (given === null) {
+    container.appendChild(reference);
+  }
   options.beforeAttach?.(reference);
 
   const commonOptions = (): CompositeOptions =>
@@ -189,6 +198,7 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
     const sent = JSON.stringify(items);
     const json: Record<string, unknown> = {
       ...commonOptions(),
+      list: { ...list, ...options.floatingList },
       floating: {},
       ...(options.reportItems ? { reportItems: true } : {}),
       ...(orderApplied ? { orderApplied: true } : {}),
@@ -306,7 +316,7 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
       floating = shown ?? createList();
       shown = null;
       popup.attachFloating(floating);
-      floatingHandle = attach(floating, floatingOptions(true), twin);
+      floatingHandle = attach(floating, floatingOptions(true), twin, options.references);
     } else if (!shouldMount && mounted) {
       mounted = false;
       floatingHandle?.dispose();
