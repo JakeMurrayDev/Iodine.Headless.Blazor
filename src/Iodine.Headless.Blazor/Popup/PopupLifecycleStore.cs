@@ -39,6 +39,11 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
     private int boundaryParts;
     private bool seeded;
 
+    // RecordRequest: the request whose consumer step is running, and the last one a write in its step has recorded.
+    private OpenChangeEventDetails? request;
+    private bool requestedOpen;
+    private OpenChangeEventDetails? recordedRequest;
+
     /// <summary>Occurs when the store needs a render-batch boundary that no part's render will bring: the root renders.</summary>
     public event Action? BoundaryRequested;
 
@@ -106,6 +111,12 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
     /// <summary>Gets the number of times the effective open state has changed since the store was seeded.</summary>
     public int OpenRevision => openRevision;
 
+    /// <summary>
+    /// Gets a value indicating whether <see cref="ApplyOpenChange"/> may run with the write of a bound <c>Open</c>, ahead of
+    /// the request's own: it reads the record as it was before the change, and nothing of the lifecycle it commits.
+    /// </summary>
+    protected virtual bool RecordsBoundRequests => false;
+
     /// <inheritdoc />
     ILogger? IConsumerTaskOwner.ConsumerFailureLogger => Logger;
 
@@ -163,7 +174,8 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
 
         if (current.OpenProp != openProp)
         {
-            WriteLifecycle(current with { OpenProp = openProp });
+            PopupLifecycleState next = current with { OpenProp = openProp };
+            Write(TState.WithLifecycle(RecordRequest(State, next), next));
         }
     }
 
@@ -199,6 +211,10 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
         // returns at its commit. The callback's rest is observed by the part's dispatch that started the request, or by the
         // owner of the open state, never by this request's task: a caller's follow-ups do not wait for it.
         bool applied;
+
+        // The callback can make a request of its own, which ends before this one commits.
+        (OpenChangeEventDetails? outer, bool outerOpen) = (request, requestedOpen);
+        (request, requestedOpen) = (details, open);
         try
         {
             applied = await RunConsumerStepAsync(open, details);
@@ -206,6 +222,7 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
         finally
         {
             details.UnmountPreventionCalled = null;
+            (request, requestedOpen) = (outer, outerOpen);
         }
 
         if (!applied)
@@ -260,7 +277,9 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
 
         TState state = State;
         PopupLifecycleState lifecycle = CreateOpenState(state.Lifecycle, open, details.UnmountOnClosePrevented) with { OpenChange = relay };
-        Write(WithCommittedOpen(state, ApplyOpenChange(state, open, details), lifecycle, open, details));
+        TState applied = ReferenceEquals(recordedRequest, details) ? state : ApplyOpenChange(state, open, details);
+        recordedRequest = null;
+        Write(WithCommittedOpen(state, applied, lifecycle, open, details));
     }
 
     // TRN-ALG-01's mirrored status (ADR 04 §2): the popup's `transitions` handle reports each change once.
@@ -530,6 +549,31 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
 
     /// <summary>Asks the root for a render-batch boundary that no part's render will bring.</summary>
     protected void RequestBoundary() => BoundaryRequested?.Invoke();
+
+    // FLT-FOC-10's and MNU-STA-03's notes of 2026-12-17. Base UI's setOpen calls the consumer, then writes the reason with
+    // the open state, and React commits both together. An `Open` the page binds reaches the root inside the consumer step,
+    // as an open state on its own: the popup closed without its close event, and opened as if not from the keyboard.
+    /// <summary>
+    /// Applies the family's fields of the request in progress to a write in which the page's own <c>Open</c> carries the
+    /// request out, so the open state and what the request records reach the parts together.
+    /// </summary>
+    /// <param name="state">The current record.</param>
+    /// <param name="next">The open lifecycle the write applies.</param>
+    /// <returns>The record with the request's fields; <paramref name="state"/> when the write does not carry out a request.</returns>
+    private protected TState RecordRequest(TState state, in PopupLifecycleState next)
+    {
+        if (!RecordsBoundRequests || request is not { } details || details.IsCanceled || ReferenceEquals(recordedRequest, details)
+            || next.EffectiveOpen != requestedOpen || state.Lifecycle.EffectiveOpen == requestedOpen)
+        {
+            return state;
+        }
+
+        recordedRequest = details;
+        return ApplyOpenChange(state, requestedOpen, details);
+    }
+
+    /// <summary>Keeps the request in progress out of the writes that follow: the consumer step declines it.</summary>
+    private protected void DropRequest() => request = null;
 
     // ADR 04 Amendments 2026-12-03 (the final review of the same day): the seeding writes the first open state without a
     // write, so the count starts at that state's parity here.

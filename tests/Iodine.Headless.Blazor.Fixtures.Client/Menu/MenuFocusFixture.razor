@@ -13,7 +13,7 @@
                   data-initial-focus-calls="@string.Join(' ', initialCalls)" data-final-focus-calls="@string.Join(' ', finalCalls)">
     <button type="button" data-sync-button data-key-control @onclick="() => Sync++" @onkeydown="OnShift(() => Sync++)">Sync</button>
     <input data-testid="outside-before" aria-label="Outside before" />
-    <MenuRoot TPayload="NoPayload" @ref="root" OnOpenChange="RecordOpenChange" OnOpenChangeComplete="RecordOpenChangeComplete">
+    <MenuRoot TPayload="NoPayload" @ref="root" @attributes="BoundOpen" OnOpenChange="RecordOpenChange" OnOpenChangeComplete="RecordOpenChangeComplete">
         <MenuTrigger TPayload="NoPayload" @ref="trigger">Open</MenuTrigger>
         <MenuPortal>
             <MenuPositioner>

@@ -108,6 +108,9 @@ internal sealed class DialogStore<TPayload> : PopupStore<DialogStoreState<TPaylo
     /// <inheritdoc />
     public bool PortalKeepMounted { get; private set; }
 
+    /// <inheritdoc />
+    protected override bool RecordsBoundRequests => true;
+
     /// <summary>Gets the family's name in diagnostics for a mode.</summary>
     /// <param name="mode">The mode.</param>
     /// <returns><c>Dialog</c>, <c>AlertDialog</c> or <c>Drawer</c>.</returns>

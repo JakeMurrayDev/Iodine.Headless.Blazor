@@ -28,6 +28,9 @@ internal sealed class PopoverStore<TPayload> : PopupStore<PopoverStoreState<TPay
     {
     }
 
+    /// <inheritdoc />
+    protected override bool RecordsBoundRequests => true;
+
     // POP-STA-07 (PopoverStore.ts:114-119, 174-182).
     /// <summary>Derives the instant type an applied open change writes.</summary>
     /// <param name="open">The applied open state.</param>

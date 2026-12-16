@@ -30,7 +30,7 @@
     </style>
     <button type="button" data-sync-button data-key-control @onclick="() => Sync++" @onkeydown="OnShift(() => Sync++)">Sync</button>
     <input data-testid="outside-before" />
-    <DialogRoot TPayload="NoPayload" @ref="root" Modal="@Modal" OnOpenChange="RecordOpenChange" OnOpenChangeComplete="RecordOpenChangeComplete">
+    <DialogRoot TPayload="NoPayload" @ref="root" @attributes="BoundOpen" Modal="@Modal" OnOpenChange="RecordOpenChange" OnOpenChangeComplete="RecordOpenChangeComplete">
         <DialogTrigger @ref="trigger">Open</DialogTrigger>
         <DialogPortal>
             @if (Modal is null)

@@ -1,0 +1,47 @@
+@namespace Iodine.Headless.Blazor.Tests.Components
+@* One open popup of `Family` whose open state is this host's field, as `@bind-Open` on a page holds it. Its
+   `FinalFocusResolver` records the interaction type of each call in `Calls`. *@
+@switch (Family)
+{
+    case "popover":
+        <PopoverRoot TPayload="NoPayload" @bind-Open="open">
+            <PopoverTrigger TPayload="NoPayload">Open</PopoverTrigger>
+            <PopoverPortal><PopoverPositioner><PopoverPopup FinalFocusResolver="Record">Content</PopoverPopup></PopoverPositioner></PopoverPortal>
+        </PopoverRoot>
+        break;
+    case "menu":
+        <MenuRoot TPayload="NoPayload" @bind-Open="open">
+            <MenuTrigger TPayload="NoPayload">Open</MenuTrigger>
+            <MenuPortal><MenuPositioner><MenuPopup FinalFocusResolver="Record"><MenuItem>Rename</MenuItem></MenuPopup></MenuPositioner></MenuPortal>
+        </MenuRoot>
+        break;
+    case "drawer":
+        <DrawerRoot TPayload="NoPayload" @bind-Open="open">
+            <DrawerTrigger TPayload="NoPayload">Open</DrawerTrigger>
+            <DrawerPortal><DrawerViewport><DrawerPopup FinalFocusResolver="Record">Content</DrawerPopup></DrawerViewport></DrawerPortal>
+        </DrawerRoot>
+        break;
+    case "select":
+        <SelectRoot TValue="string" @bind-Open="open">
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectPortal><SelectPositioner><SelectPopup FinalFocusResolver="Record"><SelectItem Value="@("a")">A</SelectItem></SelectPopup></SelectPositioner></SelectPortal>
+        </SelectRoot>
+        break;
+}
+
+@code {
+    private bool open = true;
+
+    /// <summary>Gets or sets the family to render.</summary>
+    [Parameter]
+    public string Family { get; set; } = "";
+
+    /// <summary>Gets the interaction types the resolver received.</summary>
+    public List<InteractionType> Calls { get; } = [];
+
+    private FocusTargetValue? Record(InteractionType type)
+    {
+        Calls.Add(type);
+        return "elsewhere";
+    }
+}

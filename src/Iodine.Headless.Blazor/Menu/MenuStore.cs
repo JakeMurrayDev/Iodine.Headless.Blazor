@@ -60,6 +60,9 @@ internal sealed class MenuStore<TPayload> : PopupStore<MenuStoreState<TPayload>,
     /// <summary>Gets the parent the Portal's owner role follows: the one written by <see cref="SetPositionParent"/>, else <see cref="RootParent"/>.</summary>
     public MenuParent PositionParent => positionParent ?? rootParent;
 
+    /// <inheritdoc />
+    protected override bool RecordsBoundRequests => true;
+
     // MNU-STA-04 (MenuRoot.tsx:404, 422-437; isKeyboardOpen.ts).
     /// <summary>Derives the instant type an applied open change writes.</summary>
     /// <param name="parent">The menu's parent kind, or <see langword="null"/> for a top-level menu.</param>
@@ -296,6 +299,7 @@ internal sealed class MenuStore<TPayload> : PopupStore<MenuStoreState<TPayload>,
         {
             if (OpenState.IsControlled)
             {
+                DropRequest();
                 await OpenState.CommitAsync(open, OpenChanged);
             }
 
