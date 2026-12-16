@@ -60,6 +60,10 @@ internal sealed record ComboboxOptions : TwinOptions
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int InputAck { get; init; }
 
+    /// <summary>Gets the number of the last Enter C# ran, in an update that follows its renders; the keys pressed after it wait for that.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int KeyAck { get; init; }
+
     /// <summary>Gets when the root highlights the first item by itself, from which the arrows typed ahead of a query's items move on.</summary>
     /// <value><c>input-change</c>, <c>always</c>, or <see langword="null"/> when it does not and on handles other than the input.</value>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

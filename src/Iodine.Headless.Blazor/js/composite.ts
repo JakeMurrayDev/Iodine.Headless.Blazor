@@ -1451,6 +1451,7 @@ const listMoveFrom = Symbol('iodine.composite.list-move-from');
 const listKeyHold = Symbol('iodine.composite.list-key-hold');
 const typedListOpen = Symbol('iodine.composite.typed-list-open');
 const heldKeysKeep = Symbol('iodine.composite.held-keys-keep');
+const heldKeyQuery = Symbol('iodine.composite.held-key-query');
 const submenuArrival = Symbol('iodine.composite.submenu-arrival');
 
 // The Select audit's F1 (2026-12-01; ADR 04 Amendments 2026-12-01): a list handle publishes, on its element, the clear of
@@ -1467,6 +1468,7 @@ interface AttachedElement extends HTMLElement {
   [listKeyHold]?: (event: KeyboardEvent, replay: () => void) => boolean;
   [typedListOpen]?: (expected: boolean, highlightsFirst: boolean) => void;
   [heldKeysKeep]?: () => void;
+  [heldKeyQuery]?: (event: KeyboardEvent) => boolean;
   [submenuArrival]?: () => void;
   [listHighlightClear]?: (event: Event | undefined) => boolean;
 }
@@ -2439,6 +2441,16 @@ export function moveListHighlightFrom(element: Element | null | undefined, item:
 export function holdListKey(element: Element | null | undefined, event: KeyboardEvent, replay: () => void): boolean {
   const hold = (element as AttachedElement | null | undefined)?.[listKeyHold];
   return hold ? hold(event, replay) : false;
+}
+
+/**
+ * Tells whether the list still holds a keydown handed to it (`holdListKey`): it has neither run it nor dropped it.
+ * @param element The element with an attached reference list handle.
+ * @param event The keydown.
+ * @returns Whether the list holds it.
+ */
+export function isListKeyHeld(element: Element, event: KeyboardEvent): boolean {
+  return (element as AttachedElement)[heldKeyQuery]?.(event) === true;
 }
 
 /**
@@ -5122,6 +5134,7 @@ function attachList(
       delete element[listKeyHold];
       delete element[typedListOpen];
       delete element[heldKeysKeep];
+      delete element[heldKeyQuery];
       delete element[listHighlightClear];
       for (const [type, listener, capture] of listeners) {
         element.removeEventListener(type, listener, capture);
@@ -5185,6 +5198,7 @@ function attachList(
   };
   if (!isFloating) {
     element[listKeyHold] = (event, replay) => holdFollowedKey(state, handle, event, replay);
+    element[heldKeyQuery] = (event) => state.heldKeys.some((held) => held.event === event);
     element[heldKeysKeep] = () => {
       state.heldForEnter = state.heldKeys.length;
     };

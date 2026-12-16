@@ -21,7 +21,7 @@
 //   (KEY-07..10). The clear's: the press default; the chip removes': the press default and the `remove` point.
 // Transcribed from Base UI v1.9.0: combobox/input/ComboboxInput.tsx:212-430, combobox/root/AriaCombobox.tsx:681-707,
 // combobox/popup/ComboboxPopup.tsx:85-99, combobox/item/ComboboxItem.tsx:146-185, combobox/utils/parts.ts:46-58.
-import { expectListOpen, highlightListEdge, holdListKey, keepHeldKeys, MODIFIER_KEYS } from './composite';
+import { expectListOpen, highlightListEdge, holdListKey, isListKeyHeld, keepHeldKeys, MODIFIER_KEYS } from './composite';
 import { activeElement, closest, contains, getTarget, isHTMLElement, isMouseWithinBounds, isScrollableY, platform as runtimePlatform } from './dom';
 import { eventInfo } from './event-info';
 import { dropReferenceFocusOut, noteReferenceFocusOut } from './focus-manager';
@@ -85,6 +85,7 @@ export interface ComboboxOptions extends TwinOptions {
   value?: string | null;
   valueRevision?: number;
   inputAck?: number;
+  keyAck?: number;
   autoHighlight?: 'input-change' | 'always' | null;
   open?: boolean;
   mounted?: boolean;
@@ -249,6 +250,17 @@ export function submitImplicitly(input: HTMLInputElement): void {
 // mousedowns a chip's consumer handler vetoed in its own handle, which the Chips' key handling and press then skip.
 const baseHandlerPrevented = new WeakSet<Event>();
 
+// The keys the input or its list acts on, which wait behind an Enter: Left and Right move the caret of an input without a grid.
+function followsEnter(event: KeyboardEvent, input: Element): boolean {
+  if (event.ctrlKey || event.altKey || event.metaKey || event.isComposing || event.which === 229) {
+    return false;
+  }
+  if (event.key === 'Enter' || event.key === 'Escape') {
+    return !event.shiftKey;
+  }
+  return event.key === 'ArrowUp' || event.key === 'ArrowDown' || (event.key.startsWith('Arrow') && input.getAttribute('aria-haspopup') === 'grid');
+}
+
 function isStopVerdict(verdict: DecisionPolicy): boolean {
   return verdict === 'stop' || verdict === 'prevent-and-stop';
 }
@@ -295,12 +307,27 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // The arrows run again here, which end at the input: its consumer's handlers and Blazor's had the originals.
   const replayedKeys = new WeakSet<Event>();
 
+  // The second review of the fixes, 2026-12-16: an Enter chooses an item or closes the popup in its own commit in Base UI, and
+  // the next key meets the input as it left it. On Server the Enter waits here or in the list, then C# runs it a round trip
+  // later; an arrow pressed meanwhile ran before it, or moved over the list the Enter closes, and a later Enter chose the item
+  // it reached. So the keys after an Enter wait here, in order, until it has run and C# has acknowledged it (`keyAck`, sent
+  // after the renders it caused). A typed text ends the wait, as the keys after it are the new query's.
+  let behindEnter: { readonly key: KeptKey; readonly at: number }[] = [];
+  // The last Enter, until the next typed text.
+  let lastEnter: KeyboardEvent | null = null;
+  // The Enters C# heard of, and when the last one was sent.
+  let sentEnters = 0;
+  let sentEnterAt = 0;
+  let released: Event | null = null;
+
   const report = (text: string, typed: boolean, isComposing: boolean, event: Event, compositionEnd = false): void => {
     if (!isComposing) {
       seq += 1;
       openPending = typed && text.trim() !== '' && !options.readOnly && !options.disabled;
       openingSeq = seq;
       escaped = false;
+      lastEnter = null;
+      behindEnter = [];
       if (!channel.synchronous) {
         expectListOpen(element, openPending && !options.open, options.autoHighlight != null);
       }
@@ -374,6 +401,57 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     report(element.value, typed, composing, event);
   };
 
+  // The number of an Enter sent to C#, which acknowledges it; WebAssembly has run it once the report returns.
+  const numberEnter = (): number | undefined => {
+    if (channel.synchronous) {
+      return undefined;
+    }
+    sentEnters += 1;
+    sentEnterAt = performance.now();
+    return sentEnters;
+  };
+
+  // Whether the last Enter has still to run, here or in the list, or C# to answer it.
+  const awaitsEnter = (): boolean =>
+    lastEnter !== null &&
+    (heldEnters.some((held) => held.event === lastEnter) ||
+      isListKeyHeld(element, lastEnter) ||
+      ((options.keyAck ?? 0) < sentEnters && performance.now() - sentEnterAt < KEPT_KEYS_LIMIT_MS));
+
+  // Holds a key the input or its list acts on behind the last Enter, before any listener of the page hears it.
+  const holdBehindEnter = (event: KeyboardEvent): boolean => {
+    if (event === released || replayedKeys.has(event) || getTarget(event) !== element || !followsEnter(event, element)) {
+      return false;
+    }
+    if (!awaitsEnter()) {
+      // The keys behind an Enter that was dropped, as its open was declined, go with it.
+      behindEnter = [];
+      return false;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (behindEnter.length < MAX_KEPT_KEYS) {
+      behindEnter.push({ key: keptKeyOf(event), at: performance.now() });
+    }
+    return true;
+  };
+
+  // Runs the keys behind the last Enter as new keydowns once C# answered it, up to the next Enter that has to wait.
+  const releaseBehindEnter = (): void => {
+    while (behindEnter.length > 0 && !awaitsEnter()) {
+      const { key, at } = behindEnter.shift()!;
+      if (performance.now() - at >= KEPT_KEYS_LIMIT_MS) {
+        behindEnter = [];
+        return;
+      }
+      released = new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true, composed: true });
+      // A dispatched Enter does not submit the form, which the browser does for a pressed one that nothing prevented.
+      if (element.dispatchEvent(released) && key.key === 'Enter') {
+        submitImplicitly(element);
+      }
+    }
+  };
+
   const clickHighlighted = (event: KeyboardEvent): boolean => {
     const activeId = element.getAttribute('aria-activedescendant');
     const item = activeId ? doc.getElementById(activeId) : null;
@@ -385,7 +463,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     // ends the attribution, so a click that selected nothing leaves none for a later selection.
     channel.report('OnSelectionEvent', { event: eventInfo(event) });
     item.click();
-    channel.report('OnSelectionEvent', { event: null });
+    channel.report('OnSelectionEvent', { event: null, number: numberEnter() });
     return true;
   };
 
@@ -407,6 +485,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   let keyDownAtStart: KeyboardEvent | null = null;
   let mountedAtStart = false;
   const onKeyDownCapture = (event: KeyboardEvent): void => {
+    if (holdBehindEnter(event)) {
+      return;
+    }
     keyDownAtStart = event;
     mountedAtStart = isMounted();
   };
@@ -481,6 +562,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     if (event.which === 229 || (event.key === 'Enter' && escaped)) {
       return;
     }
+    if (event.key === 'Enter') {
+      lastEnter = event;
+    }
     const pending = !options.open && !options.inline && openPending && !channel.synchronous;
     if (event.key === 'Enter' && (options.inputAck ?? 0) < seq && (pending || (options.open && isListShown()))) {
       // The F6 follow-up: the query's items have not rendered yet; the Enter waits for C#'s acknowledgement. So does one
@@ -494,6 +578,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         const index = heldEnters.indexOf(held);
         if (index >= 0) {
           runEnters(heldEnters.splice(0, index + 1));
+          releaseBehindEnter();
         }
       }, KEPT_KEYS_LIMIT_MS);
       heldEnters.push(held);
@@ -508,6 +593,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         if (isListShown()) {
           replayEnter(event, submits);
         }
+        releaseBehindEnter();
       });
       return;
     }
@@ -520,7 +606,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       // the document, has no attach coming, so the Enter closes at once and stays the form's.
       const submits = !event.defaultPrevented;
       const listRendered = options.listId != null && doc.getElementById(options.listId) !== null;
-      if (!options.inline && listRendered && holdListKey(element, event, () => replayEnter(event, submits))) {
+      if (!options.inline && listRendered && holdEnterInList(event, submits)) {
         return;
       }
       enterOnOpenList(event);
@@ -534,7 +620,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
     if (!options.inline) {
       // Enter without a highlight closes with `none` and leaves the keydown to the form (FRM-07).
-      channel.report('OnEnterClose', { event: eventInfo(event) });
+      channel.report('OnEnterClose', { event: eventInfo(event), number: numberEnter() });
     }
     return false;
   };
@@ -546,6 +632,13 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       submitImplicitly(element);
     }
   };
+
+  // Keeps an Enter with the keys of a list that has not attached.
+  const holdEnterInList = (event: KeyboardEvent, submits: boolean): boolean =>
+    holdListKey(element, event, () => {
+      replayEnter(event, submits);
+      releaseBehindEnter();
+    });
 
   // The popup's list is shown, or the list is inline: the items a query filters are on the page.
   const isListShown = (): boolean => (options.inline === true || options.open === true) && options.listId != null && doc.getElementById(options.listId) !== null;
@@ -568,7 +661,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       if (ack !== null && held.seq < ack) {
         continue;
       }
-      if (!options.inline && isListShown() && holdListKey(element, event, () => replayEnter(event, submits))) {
+      if (!options.inline && isListShown() && holdEnterInList(event, submits)) {
         continue;
       }
       replayEnter(event, submits);
@@ -698,6 +791,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   const onFocusOut = (event: FocusEvent): void => {
     // C# opens the popup for a typed text although the focus has left meanwhile: the note closes it, as in Base UI.
     const opening = openPending && !channel.synchronous;
+    behindEnter = [];
     // An Escape can no longer reach this input before its next report (the independent review, 2026-12-01). An Enter typed
     // before the focus left chose its item first, as in Base UI, so the list still runs the keys it holds.
     if (heldEnters.length === 0) {
@@ -771,6 +865,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       if (navigationKeys.length > 0 || heldEnters.length > 0) {
         reconcileKeys();
       }
+      releaseBehindEnter();
     },
     dispose() {
       navigationKeys = [];
@@ -781,6 +876,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         }
       }
       heldEnters = [];
+      behindEnter = [];
       expandedObserver.disconnect();
       element.removeEventListener('focusout', onFocusOut);
       element.removeEventListener('focusin', onFocusIn);

@@ -51,6 +51,7 @@ public sealed class ComboboxTwinContractTests
             Value = "v",
             ValueRevision = 3,
             InputAck = 5,
+            KeyAck = 6,
             AutoHighlight = "always",
             Open = true,
             Mounted = true,
@@ -77,7 +78,7 @@ public sealed class ComboboxTwinContractTests
         Assert.IsType<DotNetObjectReference<ComboboxTwin>>(attach.Arguments[2]);
         JSRuntimeInvocation update = Assert.Single(handle.Invocations["update"]);
         Assert.Equal(
-            """{"part":"input","insidePopup":true,"inline":true,"disabled":true,"readOnly":true,"multiple":true,"hasValue":true,"virtualized":true,"chipsId":"c","listId":"l","popupId":"p","value":"v","valueRevision":3,"inputAck":5,"autoHighlight":"always","open":true,"mounted":true,"rtl":true,"inputId":"i","touchOpened":true,"chipIds":["a","b"],"index":2,"dismissId":"d","submitRevision":4,"submitFormElement":0,"decidesKeyDown":true,"decidesPress":true,"focusOnAttach":true}""",
+            """{"part":"input","insidePopup":true,"inline":true,"disabled":true,"readOnly":true,"multiple":true,"hasValue":true,"virtualized":true,"chipsId":"c","listId":"l","popupId":"p","value":"v","valueRevision":3,"inputAck":5,"keyAck":6,"autoHighlight":"always","open":true,"mounted":true,"rtl":true,"inputId":"i","touchOpened":true,"chipIds":["a","b"],"index":2,"dismissId":"d","submitRevision":4,"submitFormElement":0,"decidesKeyDown":true,"decidesPress":true,"focusOnAttach":true}""",
             update.Arguments[0]);
         Assert.Single(handle.Invocations["dispose"]);
     }
@@ -99,7 +100,8 @@ public sealed class ComboboxTwinContractTests
         twin.OpenCanceled += snapshot => received.Add($"cancel:{snapshot.Type}");
         twin.DismissPressed += snapshot => received.Add($"dismiss:{snapshot.Type}");
         twin.SelectionEventReported += snapshot => received.Add($"selection:{snapshot?.Key}");
-        twin.EnterCloseRequested += snapshot => received.Add($"enter:{snapshot.Key}");
+        twin.EnterCloseRequested += (snapshot, number) => received.Add($"enter:{snapshot.Key}:{number}");
+        twin.EnterRan += number => received.Add($"ran:{number}");
         twin.InputPressed += snapshot => received.Add($"press:{snapshot.Type}");
         twin.OpenRequested += snapshot => received.Add($"open:{snapshot.Key}");
         twin.ItemLinkPressed += href => received.Add($"link:{href ?? "end"}");
@@ -114,7 +116,9 @@ public sealed class ComboboxTwinContractTests
         twin.OnCancelOpen(KeyJson);
         twin.OnDismiss(KeyJson);
         twin.OnSelectionEvent($$"""{"event":{{KeyJson}}}""");
+        twin.OnSelectionEvent("""{"event":null,"number":3}""");
         twin.OnEnterClose($$"""{"event":{{KeyJson}}}""");
+        twin.OnEnterClose($$"""{"event":{{KeyJson}},"number":4}""");
         twin.OnInputPress(KeyJson);
         twin.OnOpenRequest(KeyJson);
         twin.OnItemLinkPress("""{"href":"#a"}""");
@@ -122,7 +126,7 @@ public sealed class ComboboxTwinContractTests
         twin.OnKeyHandled(KeyJson);
         twin.OnBlur(KeyJson);
 
-        Assert.Equal(["input:ab:True:False:0:False", "input:abc:True:False:7:True", "clear:-1:Escape:False", "clear:-1:Escape:True", "remove:2", "cancel:keydown", "dismiss:keydown", "selection:Escape", "enter:Escape", "press:keydown", "open:Escape", "link:#a", "link:end", "key:Escape", "blur:keydown"], received);
+        Assert.Equal(["input:ab:True:False:0:False", "input:abc:True:False:7:True", "clear:-1:Escape:False", "clear:-1:Escape:True", "remove:2", "cancel:keydown", "dismiss:keydown", "selection:Escape", "selection:", "ran:3", "enter:Escape:0", "enter:Escape:4", "press:keydown", "open:Escape", "link:#a", "link:end", "key:Escape", "blur:keydown"], received);
     }
 
     // ADR 04 Amendments 2026-11-11 (the Chip's consumer handlers, option (a) settled by the orchestrator 2026-11-11): a Chip with

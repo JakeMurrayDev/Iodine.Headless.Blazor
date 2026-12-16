@@ -93,6 +93,31 @@
     </AutocompleteRoot>
 }
 
+<ComboboxRoot TValue="string" Multiple="true" Items="s_names" OnValuesChange="@(change => Ran(string.Join('+', change.Value)))" OnOpenChange="@(change => Opened("chips", change.Value))">
+    <ComboboxChips class="sc-row">
+        <ComboboxValue TValue="string">
+            <ValuesContent Context="chosen">
+                @foreach (string city in chosen)
+                {
+                    <ComboboxChip @key="city" aria-label="@city">@city</ComboboxChip>
+                }
+                <ComboboxInput id="chips" aria-label="Chips" />
+            </ValuesContent>
+        </ComboboxValue>
+    </ComboboxChips>
+    <ComboboxPortal>
+        <ComboboxPositioner class="sc-hides-empty">
+            <ComboboxPopup class="sc sc-popup">
+                <ComboboxList>
+                    <ItemContent Context="item">
+                        <ComboboxItem @key="item.Value" Value="item.Value" class="sc-item">@item.Value</ComboboxItem>
+                    </ItemContent>
+                </ComboboxList>
+            </ComboboxPopup>
+        </ComboboxPositioner>
+    </ComboboxPortal>
+</ComboboxRoot>
+
 <Menubar class="sc-row">
     <MenuRoot TPayload="NoPayload" OnOpenChange="@(change => Opened("file", change.Value))">
         <MenuTrigger id="file">File</MenuTrigger>

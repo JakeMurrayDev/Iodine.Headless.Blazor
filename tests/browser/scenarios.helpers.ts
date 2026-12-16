@@ -16,6 +16,15 @@ export interface Scenario {
 /** The Server circuit's one-way delays every scenario runs under, in milliseconds; WebAssembly runs the first alone. */
 export const scenarioDelays = [0, 100] as const;
 
+/**
+ * The red check's tag (decision record 11) for a title of the suite, by what rc.2 (`f94dd56f`) did with it: one it passed is
+ * coverage in the modes it passed, and one it failed proves the change.
+ * @param same Whether rc.2 passed the title on every mode that runs it, or the one mode on which it did.
+ */
+export function sameOnRc2(same: boolean | RenderMode): { tag?: string } {
+  return same === false ? {} : { tag: same === true ? '@coverage' : `@coverage-${same}` };
+}
+
 declare global {
   interface Window {
     scenarioListeners: { counts: Record<string, number> };

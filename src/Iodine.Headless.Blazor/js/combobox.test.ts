@@ -1930,7 +1930,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
   // The review of the fixes, 2026-12-16: an arrow typed after a query had two owners, the list's hold and the input's, and ran
   // twice; and the open that typing asks for was unknown to the list, so an arrow asked for it again.
   describe('whose list is still on its way', () => {
-    function typed(extra: Partial<ComboboxOptions> = {}): { harness: ListHarness; input: HTMLInputElement; clicks: string[]; show: (ack: number) => void } {
+    function typed(extra: Partial<ComboboxOptions> = {}): { harness: ListHarness; handle: TwinHandle; fake: FakeTwin; input: HTMLInputElement; clicks: string[]; show: (ack: number) => void } {
       let hold = true;
       const harness = createListHarness({
         reference: 'input',
@@ -1942,7 +1942,8 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       });
       cleanups.push(() => harness.dispose());
       harness.popup.answering = false;
-      const handle = createAttach(desktop)(harness.reference, options({ open: false, ...extra }), createFakeTwin().twin);
+      const fake = createFakeTwin();
+      const handle = createAttach(desktop)(harness.reference, options({ open: false, ...extra }), fake.twin);
       handles.push(handle);
       const clicks: string[] = [];
       const recordClick = (event: MouseEvent): void => {
@@ -1956,7 +1957,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         hold = false;
         handle.update(options({ open: true, mounted: true, listId, inputAck: ack, ...extra }));
       };
-      return { harness, input: harness.reference as HTMLInputElement, clicks, show };
+      return { harness, handle, fake, input: harness.reference as HTMLInputElement, clicks, show };
     }
 
     it.each([
@@ -2096,6 +2097,68 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect([enter.defaultPrevented, clicks, harness.activeIndex]).toEqual([false, [], null]);
     });
 
+    // The second review of the fixes, 2026-12-16: the Enter waited for C#'s answer to the query and the arrows for the open, each
+    // in a queue of its own, so an arrow pressed after the Enter ran before it and the Enter chose the item it reached.
+    describe.each([
+      ['C# answers the query before the list attaches', true],
+      ['the list attaches before C# answers the query', false],
+    ])('and %s', (_, answerFirst) => {
+      const arrive = ({ harness, show }: ReturnType<typeof typed>): void => {
+        harness.setItems(['apple', 'pineapple']);
+        harness.showList();
+        if (answerFirst) {
+          show(1);
+          harness.setOpen(true);
+        } else {
+          show(0);
+          harness.setOpen(true);
+          show(1);
+        }
+      };
+
+      it('port: the arrow and the Enter after an Enter wait until C# has run it, then open the list again', () => {
+        const list = typed();
+        const { harness, input, clicks, fake } = list;
+        typeInto(input, 'p');
+        const keys = [keyDown(input, 'Enter'), keyDown(input, 'ArrowDown'), keyDown(input, 'Enter')];
+        arrive(list);
+        expect([keys.map((event) => event.defaultPrevented), fake.reported('OnEnterClose').length, harness.activeIndex, clicks]).toEqual([[true, true, true], 1, null, []]);
+
+        // C# closes the popup and acknowledges the Enter; its arrow asks for the open, and its Enter waits for that list.
+        harness.popup.answering = false;
+        harness.setOpen(false);
+        const asked = harness.popup.changes.length;
+        list.handle.update(options({ open: false, inputAck: 1, keyAck: 1 }));
+        expect([harness.popup.changes.slice(asked).map((change) => change.open), clicks, fake.reported('OnEnterClose').length]).toEqual([[true], [], 1]);
+      });
+
+      it('port: an Escape after an Enter that chooses an item waits for it', () => {
+        const list = typed();
+        const { input, clicks, fake } = list;
+        typeInto(input, 'p');
+        const keys = [keyDown(input, 'ArrowDown'), keyDown(input, 'Enter'), keyDown(input, 'Escape')];
+        arrive(list);
+        expect([keys.map((event) => event.defaultPrevented), clicks, fake.reported('OnClear').length]).toEqual([[true, true, true], ['apple'], 0]);
+
+        list.harness.setOpen(false);
+        list.handle.update(options({ open: false, hasValue: true, inputAck: 1, keyAck: 1 }));
+        expect([clicks, fake.reported('OnClear').length]).toEqual([['apple'], 1]);
+      });
+
+      it('port: a typed text, or leaving the input, drops the arrow after an Enter', () => {
+        for (const ends of [(input: HTMLInputElement) => typeInto(input, 'pi'), (input: HTMLInputElement) => input.blur()]) {
+          const list = typed();
+          typeInto(list.input, 'p');
+          keyDown(list.input, 'Enter');
+          keyDown(list.input, 'ArrowDown');
+          ends(list.input);
+          arrive(list);
+          list.handle.update(options({ open: true, mounted: true, listId: `${list.harness.popup.token}-floating`, inputAck: 2, keyAck: 1 }));
+          expect([list.harness.activeIndex, list.clicks]).toEqual([null, []]);
+        }
+      });
+    });
+
     it('port: an Enter typed before the next query chooses none of that query\'s items', () => {
       const { harness, input, clicks, show } = typed();
       typeInto(input, 'b');
@@ -2124,6 +2187,23 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       show(2);
       expect(clicks).toEqual(['apple']);
     });
+  });
+
+  // The same order on a list that shows: the arrow moved over the list the Enter closes, and the next Enter chose its item.
+  it.each([
+    ['waits on Server until C# answers it', false],
+    ['runs at once on WebAssembly', true],
+  ])('port: an arrow after an Enter on the open list %s', (_, synchronous) => {
+    const { harness, handle, listId, clicks } = setupList(['apple', 'banana'], {}, synchronous);
+    const input = harness.reference;
+    keyDown(input, 'ArrowDown');
+    keyDown(input, 'Enter');
+    const arrow = keyDown(input, 'ArrowDown');
+    expect([clicks, arrow.defaultPrevented, harness.activeIndex]).toEqual([['apple'], true, synchronous ? 1 : 0]);
+
+    // A root of several values keeps its popup open.
+    handle.update(options({ open: true, mounted: true, multiple: true, listId, keyAck: 1 }));
+    expect([harness.activeIndex, clicks]).toEqual([1, ['apple']]);
   });
 
   // Issue 271's rule: a key never waits for the circuit when no report is on its way.

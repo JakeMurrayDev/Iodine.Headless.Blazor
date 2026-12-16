@@ -262,6 +262,52 @@ public sealed class ComboboxInputTests : IDisposable
         Assert.DoesNotContain(test.Snap(test.ComboboxHandle, "update").Skip(updates), update => update.Arguments[0] is string json && json.Contains("\"value\":\"a\"", StringComparison.Ordinal));
     }
 
+    // The second review of the fixes, 2026-12-16: the module holds the keys pressed after an Enter until C# has run it, so the
+    // answer must not come before the close or the selection.
+    [Fact(DisplayName = "port: an Enter that closes the popup is acknowledged with the closed popup, also while the consumer's handler runs")]
+    [Trait("Requirement", "CMB-KEY-05")]
+    public async Task An_enter_that_closes_the_popup_is_acknowledged_with_the_closed_popup()
+    {
+        TaskCompletionSource gate = new();
+        IRenderedComponent<ComboboxHarness> cut = test.Context.Render<ComboboxHarness>(p => p.Add(x => x.RootParameters, new Dictionary<string, object?>
+        {
+            ["Items"] = (IReadOnlyList<string>)["apple", "banana"],
+            ["DefaultOpen"] = true,
+            ["OnOpenChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<bool>>(this, (ValueChangeEventArgs<bool> _) => gate.Task),
+        }));
+        await test.EchoAsync(cut);
+        ComboboxTwin twin = test.TwinOf(ComboboxTwin.InputPart);
+
+        Assert.DoesNotContain("\"keyAck\"", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
+
+        await cut.InvokeAsync(() => twin.OnEnterClose($$"""{"event":{{ComboboxTestContext.Key("Enter")}},"number":1}"""));
+        Assert.Contains("\"keyAck\":1", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
+        Assert.Contains("\"open\":false", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
+        await cut.InvokeAsync(gate.SetResult);
+    }
+
+    [Fact(DisplayName = "port: an Enter that chooses an item is acknowledged with its last report, after the selection")]
+    [Trait("Requirement", "CMB-KEY-04")]
+    public async Task An_enter_that_chooses_an_item_is_acknowledged_after_the_selection()
+    {
+        IRenderedComponent<ComboboxHarness> cut = test.Context.Render<ComboboxHarness>(p => p.Add(x => x.RootParameters, new Dictionary<string, object?>
+        {
+            ["Items"] = (IReadOnlyList<string>)["apple", "banana"],
+            ["DefaultOpen"] = true,
+        }));
+        await test.EchoAsync(cut);
+        ComboboxTwin twin = test.TwinOf(ComboboxTwin.InputPart);
+
+        await cut.InvokeAsync(() => twin.OnSelectionEvent($$"""{"event":{{ComboboxTestContext.Key("Enter")}}}"""));
+        await cut.InvokeAsync(() => cut.FindAll("[role=option]")[1].Click());
+        Assert.DoesNotContain("\"keyAck\"", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
+
+        await cut.InvokeAsync(() => twin.OnSelectionEvent("""{"event":null,"number":1}"""));
+        Assert.Contains("\"keyAck\":1", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
+        Assert.Contains("\"hasValue\":true", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
+        Assert.Contains("\"open\":false", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
+    }
+
     // The independent review of the Autocomplete audit's F3 (2026-12-01): the Escape a module reports while a typed open is in
     // flight is decided after that typed change's handler, so a consumer callback awaiting inside it cannot let the Escape clear
     // the text before the open lands.

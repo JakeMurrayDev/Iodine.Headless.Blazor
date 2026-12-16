@@ -95,6 +95,9 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
 
     private int sentInputAck;
 
+    // The number of the last Enter that ran (ComboboxOptions.KeyAck).
+    private int keyAck;
+
     private bool syncAfterItems;
 
     // The bound on that wait (the independent review of the F6 follow-up): a List that has not rendered the items by then no
@@ -217,7 +220,8 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         // ADR 04 Amendments 2026-11-03 (6): a committed text reaches the module's writer without a render of the input.
         store.InputValueCommitted += OnInputValueCommitted;
         store.ItemsRendered += OnItemsRendered;
-        twin.EnterCloseRequested += snapshot => ConsumerTasks.Observe(services.InvokeAsync, () => Store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.None, snapshot)), services.DispatchException);
+        twin.EnterCloseRequested += (snapshot, number) => ConsumerTasks.Observe(services.InvokeAsync, () => CloseByEnterAsync(snapshot, number), services.DispatchException);
+        twin.EnterRan += AcknowledgeEnter;
         twin.DismissPressed += snapshot => ConsumerTasks.Observe(
             services.InvokeAsync,
             () => Store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.ClosePress, snapshot, new EventTrigger(Store.State.ElementIds.StartDismiss, null))),
@@ -511,6 +515,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             Value = sentValue,
             ValueRevision = sentValueRevision,
             InputAck = sentInputAck,
+            KeyAck = keyAck,
             AutoHighlight = root.AutoHighlight switch
             {
                 ComboboxAutoHighlightMode.InputChange => "input-change",
@@ -700,6 +705,29 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         }
 
         await root.ClearByEscapeAsync(request.Event);
+    }
+
+    private async Task CloseByEnterAsync(EventSnapshot snapshot, int number)
+    {
+        try
+        {
+            await Store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.None, snapshot));
+        }
+        finally
+        {
+            AcknowledgeEnter(number);
+        }
+    }
+
+    // The acknowledgement follows a render of its own, so the module has the updates of the renders the Enter caused before it:
+    // the keys pressed after the Enter run then, on the state it left.
+    private void AcknowledgeEnter(int number)
+    {
+        if (number > keyAck && !disposed)
+        {
+            keyAck = number;
+            services.RequestRender();
+        }
     }
 
     private void OnInputValueCommitted()

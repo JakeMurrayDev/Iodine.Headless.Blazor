@@ -33,7 +33,11 @@ internal sealed record ComboboxRequest(int Index, EventSnapshot Event, bool Pend
 // CMB-KEY-04 (parts.ts:46-58: the selection is attributed to the keydown) and the close without a highlight (FRM-07).
 /// <summary>The payload of a keydown the module handled.</summary>
 /// <param name="Event">The snapshot of the keydown, or <see langword="null"/> when a selection's attribution ends.</param>
-internal sealed record ComboboxKeyReport(EventSnapshot? Event);
+/// <param name="Number">
+/// The number of the Enter whose last report this is, which C# acknowledges once it ran it; <c>0</c> on WebAssembly, where it
+/// has run when the report returns, and on the first report of an Enter that chooses an item.
+/// </param>
+internal sealed record ComboboxKeyReport(EventSnapshot? Event, int Number = 0);
 
 // CMB-PTR-05 (AriaCombobox.tsx:885-892): a press inside an `<a href>` is the link's; a `#` link also closes the popup.
 /// <summary>The payload of a press inside a link of an item: before its click is dispatched, and after it.</summary>
