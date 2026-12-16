@@ -3635,6 +3635,65 @@ describe('list navigation rows without a Base UI title (port)', () => {
       expect(waits()).toBe(true);
     });
 
+    // A popup kept mounted is on the page beside its trigger, where the browser's Tab would go next.
+    it('port: a Tab that takes the open back passes the controls of the popup itself', () => {
+      const { harness } = pending({ mountsWhileClosed: true });
+      harness.forceMount();
+      harness.applyOrder();
+      const next = document.createElement('button');
+      harness.reference.after(menu(harness), next);
+      menu(harness).append(document.createElement('button'));
+      fireClick(harness.reference);
+      keyDown(harness.reference, 'Tab');
+      expect(document.activeElement).toBe(next);
+      next.remove();
+    });
+
+    // Shift+Tab on the popup that shows before its open brings the focus back to the trigger, which opens a bar's menu again.
+    it('port: a Shift+Tab that takes the open back is a close request of its task, so the trigger\'s focus reopen is a collapsed one', () => {
+      const { harness } = pending({ mountsWhileClosed: true });
+      harness.forceMount();
+      harness.applyOrder();
+      harness.popup.attachTrigger(harness.reference, { trigger: { focus: {} } });
+      keyDown(harness.reference, 'ArrowDown');
+      menu(harness).focus();
+      keyDown(menu(harness), 'Tab', { shiftKey: true });
+      expect(document.activeElement).toBe(harness.reference);
+      expect(getSession(harness.popup.token)!.dataRef.current[COLLAPSED_REOPEN_KEY]).toBeDefined();
+    });
+
+    // The Tab keeps the focus from the open it took back, and from no other.
+    it.each(['that open closed', 'the focus went on', 'the wait is over'])('port: an open list takes the focus again after a Tab took an earlier open back, once %s', async (when) => {
+      const { harness, commit } = pending({ focusItemOnOpen: true });
+      const next = document.createElement('button');
+      const other = document.createElement('button');
+      harness.reference.after(next, other);
+      fireClick(harness.reference);
+      keyDown(harness.reference, 'Tab');
+      expect(document.activeElement).toBe(next);
+      if (when === 'that open closed') {
+        commit();
+        await settle();
+        harness.setOpen(false);
+        await settle();
+      } else if (when === 'the focus went on') {
+        other.focus();
+      } else {
+        const now = performance.now();
+        vi.spyOn(performance, 'now').mockImplementation(() => now + 5_001);
+      }
+      try {
+        commit();
+        await waitFor(() => {
+          expect(document.activeElement).toBe(harness.item(0));
+        });
+      } finally {
+        vi.restoreAllMocks();
+        next.remove();
+        other.remove();
+      }
+    });
+
     // The second review of the fixes, 2026-12-16: an application can refuse one open and allow the next.
     it.each(open)('port: after %s act on the closed trigger once C# declined that open, and the rest wait for the one they ask for', async (_, request) => {
       for (const keys of [['ArrowDown', 'ArrowDown', 'Enter'], ['Enter', 'ArrowDown', 'Enter']]) {
