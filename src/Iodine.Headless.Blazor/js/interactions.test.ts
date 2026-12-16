@@ -519,6 +519,37 @@ describe('useFocus', () => {
     expect(delayed.popup.open).toBe(true);
   });
 
+  // FLT-A11Y-06 (useFocus.ts:23,90-91,142-147). The flags are constants of the module, so it is imported again over a mock.
+  it('port: on a Mac\'s WebKit a focus with no origin opens after a key and not after a press, but for a text field', async () => {
+    vi.resetModules();
+    vi.doMock('./platform', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('./platform')>();
+      const { platform } = actual;
+      return { ...actual, platform: { ...platform, engine: { ...platform.engine, webkit: true }, os: { ...platform.os, mac: true } } };
+    });
+    const { createPopupHarness: createWebKitHarness } = await import('./test-support/interactions-harness');
+    vi.doUnmock('./platform');
+
+    const opensAfter = async (input: 'key' | 'press', tag: 'button' | 'input') => {
+      const popup = createWebKitHarness();
+      harnesses.push(popup);
+      popup.attachSession();
+      const reference = element(tag);
+      popup.attachTrigger(reference, { trigger: { focus: {} } });
+      popup.setReference(reference);
+      document.body.dispatchEvent(input === 'key' ? new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }) : new Event('pointerdown', { bubbles: true }));
+      reference.focus();
+      const { open } = popup;
+      reference.blur();
+      await vi.advanceTimersByTimeAsync(0);
+      return open;
+    };
+
+    expect(await opensAfter('key', 'button')).toBe(true);
+    expect(await opensAfter('press', 'button')).toBe(false);
+    expect(await opensAfter('press', 'input')).toBe(true);
+  });
+
   // Issue 372 (design point 10l-1 (a), chosen by the user 2026-11-26): React batches a close and the reopen of the same
   // task into no change, so FloatingFocusManager's initial focus does not run again; the open of such a reopen is marked.
   it('port: a focus open requested in the task of its session\'s close request is marked a collapsed reopen; a later task\'s is not', async () => {

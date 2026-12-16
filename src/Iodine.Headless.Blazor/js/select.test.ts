@@ -28,6 +28,7 @@ afterEach(() => {
   for (const handle of handles.splice(0)) {
     handle.dispose();
   }
+  vi.unstubAllGlobals();
   document.body.replaceChildren();
   vi.useRealTimers();
 });
@@ -581,6 +582,37 @@ describe('select module: aligned placement (port titles)', () => {
     handle.update(JSON.stringify(options), [trigger, popup]);
     expect(fallbacks()).toBe(1);
     expect(fake.reports.some((report) => report.method === 'OnPlaced')).toBe(true);
+  });
+
+  // SEL-POS-04 (SelectPopup.tsx's `isPinchZoomed`): WebKit alone reports rects of the pinched page.
+  it.each([
+    { webkit: true, scale: 2, fallbacks: 1 },
+    { webkit: true, scale: 1, fallbacks: 0 },
+    { webkit: false, scale: 2, fallbacks: 0 },
+  ])('port: a pinch-zoomed page falls back on WebKit alone (webkit=$webkit, scale=$scale)', async ({ webkit, scale, fallbacks }) => {
+    vi.resetModules();
+    vi.doMock('./platform', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('./platform')>();
+      return { ...actual, platform: { ...actual.platform, engine: { ...actual.platform.engine, webkit } } };
+    });
+    const module = await import('./select');
+    vi.doUnmock('./platform');
+    vi.stubGlobal('visualViewport', { scale });
+    Object.defineProperty(document.documentElement, 'clientHeight', { value: 800, configurable: true });
+    Object.defineProperty(document.documentElement, 'clientWidth', { value: 1000, configurable: true });
+    const trigger = document.createElement('button');
+    const positioner = document.createElement('div');
+    const popup = document.createElement('div');
+    positioner.append(popup);
+    document.body.append(trigger, positioner);
+    trigger.getBoundingClientRect = () => new DOMRect(100, 200, 160, 40);
+    positioner.getBoundingClientRect = () => new DOMRect(110, 240, 180, 120);
+
+    const fake = createFakeTwin();
+    const options = { part: POSITIONER_PART, open: true, mounted: true, alignItemWithTrigger: true, trigger: 0, popup: 1 };
+    handles.push(module.attach(positioner, JSON.stringify(options), fake.twin, [trigger, popup]));
+
+    expect(fake.reports.filter((report) => report.method === 'OnAlignedChange')).toHaveLength(fallbacks);
   });
 });
 
