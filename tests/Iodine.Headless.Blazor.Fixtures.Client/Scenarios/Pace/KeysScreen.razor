@@ -19,7 +19,8 @@
             <MenuPositioner>
                 <MenuPopup class="sc sc-popup">
                     <MenuItem class="sc-item" @onclick="@(() => Ran("one"))">One</MenuItem>
-                    <MenuItem class="sc-item" @onclick="@(() => Ran("two"))">Two</MenuItem>
+                    @* An application's item that opens a dialog of its own says so, as a submenu's trigger does. *@
+                    <MenuItem class="sc-item" aria-haspopup="dialog" aria-expanded="false" @onclick="@(() => Ran("two"))">Two</MenuItem>
                     <MenuSubmenuRoot>
                         <MenuSubmenuTrigger class="sc-item">More</MenuSubmenuTrigger>
                         <MenuPortal>

@@ -3310,13 +3310,10 @@ describe('list navigation rows without a Base UI title (port)', () => {
 
     // C# attaches the handles of an open's parts one after another: the submenu's trigger comes after the list it is in.
     it.each(['Enter', 'ArrowRight'])('port: a held %s on a submenu trigger waits, with the keys after it, until the trigger listens', async (opener) => {
-      const outer = app({ items: ['one', 'two', 'more'], list: { focusItemOnOpen: true, loopFocus: true } });
+      const outer = app({ items: ['one', 'two', 'more'], list: { focusItemOnOpen: true, loopFocus: true }, itemRegistration: (index) => ({ submenuTrigger: index === 2 }) });
       outer.reference.focus();
       outer.popup.setOpen(true, 'none');
       const trigger = outer.showList().querySelectorAll<HTMLElement>('[data-list-item]')[2]!;
-      for (const [name, value] of Object.entries({ role: 'menuitem', 'aria-haspopup': 'menu', 'aria-expanded': 'false' })) {
-        trigger.setAttribute(name, value);
-      }
       const ran: string[] = [];
       document.body.addEventListener('keydown', (event) => {
         if (event.target !== outer.reference) {
@@ -3344,6 +3341,30 @@ describe('list navigation rows without a Base UI title (port)', () => {
       await waitFor(() => {
         expect(ran.filter((key) => !key.endsWith('more'))).toEqual(['Enter deeper']);
       });
+    });
+
+    // The second review of the fixes, 2026-12-16: an application's own item with a submenu trigger's attributes, one that opens
+    // a dialog, was taken for one that has not attached, so its keys were held and dropped.
+    it.each([true, false])('port: an item that says it opens a popup of the application keeps its keys (WebAssembly: %s)', async (synchronous) => {
+      const harness = app({
+        items: ['one', 'two', 'Settings'],
+        synchronous,
+        list: { focusItemOnOpen: true, loopFocus: true },
+        itemAttributes: (index) => (index === 2 ? { role: 'menuitem', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' } : {}) as Record<string, string>,
+      });
+      harness.reference.focus();
+      harness.setOpen(true);
+      await settle();
+      keyDown(document.activeElement!, 'ArrowUp');
+      await waitFor(() => {
+        expect(document.activeElement).toBe(harness.item(2));
+      });
+      const heard: string[] = [];
+      harness.item(2).addEventListener('keydown', (event) => heard.push(event.key));
+      for (const key of ['Enter', ' ', 'ArrowUp']) {
+        keyDown(harness.item(2), key);
+      }
+      expect([heard, harness.activeIndex]).toEqual([['Enter', ' ', 'ArrowUp'], 1]);
     });
 
     // Base UI's focus moves in the frame after the open too, and a key in that frame starts at the top of the list there.
@@ -3417,7 +3438,7 @@ describe('list navigation rows without a Base UI title (port)', () => {
     });
 
     it('port: the keys after one on a submenu trigger run nothing when the trigger never listens', async () => {
-      const outer = app({ items: ['one', 'two', 'more'], list: { focusItemOnOpen: true, loopFocus: true } });
+      const outer = app({ items: ['one', 'two', 'more'], list: { focusItemOnOpen: true, loopFocus: true }, itemRegistration: (index) => ({ submenuTrigger: index === 2 }) });
       outer.reference.focus();
       outer.setOpen(true);
       await settle();
@@ -3426,9 +3447,6 @@ describe('list navigation rows without a Base UI title (port)', () => {
         expect(document.activeElement?.textContent).toBe('more');
       });
       const trigger = document.activeElement!;
-      for (const [name, value] of Object.entries({ role: 'menuitem', 'aria-haspopup': 'menu', 'aria-expanded': 'false' })) {
-        trigger.setAttribute(name, value);
-      }
       const ran: string[] = [];
       document.body.addEventListener('keydown', (event) => ran.push(event.key));
       vi.useFakeTimers();

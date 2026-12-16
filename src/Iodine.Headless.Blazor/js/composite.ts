@@ -1184,6 +1184,8 @@ export interface CompositeItemRegistration {
   delegateButton?: boolean | undefined;
   /** Whether a delegated button item is declared a native `<button>`; absent for `false`. */
   buttonNative?: boolean | undefined;
+  /** Whether the item opens a submenu, with a list handle of its own that attaches after this list's; absent for `false`. */
+  submenuTrigger?: boolean | undefined;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1533,6 +1535,7 @@ interface AttachedItem {
   omitTabIndex: boolean;
   delegateButton: boolean;
   buttonNative: boolean;
+  submenuTrigger: boolean;
   label: string | null | undefined;
   textId: string | null;
   index: number | null;
@@ -1966,6 +1969,7 @@ function attachGroup(
           omitTabIndex: registration.omitTabIndex ?? false,
           delegateButton: registration.delegateButton ?? false,
           buttonNative: registration.buttonNative ?? false,
+          submenuTrigger: registration.submenuTrigger ?? false,
           label: registeredLabel(registration.label),
           textId: registration.textId ?? null,
           index: registration.index ?? null,
@@ -2580,6 +2584,8 @@ interface ListFloating {
   awaitsOrder(): boolean;
   /** Whether the list hands the key to the composite around it, a bar's arrow along the bar. */
   relays(event: KeyboardEvent): boolean;
+  /** Whether C# registered the item as the trigger of a submenu. */
+  opensSubmenu(item: Element): boolean;
 }
 
 /** A reference or trigger handle's half of a list. */
@@ -4018,14 +4024,13 @@ function leaveHeldKeys(state: ListState): void {
 }
 
 // C# attaches the handles of an open's parts one after another, the list's before those of the submenu triggers in it. A key
-// that opens the submenu reached nothing there, and the next ones ran on the parent menu.
-const SUBMENU_TRIGGER = '[role="menuitem"][aria-haspopup][aria-expanded]:not([data-base-ui-click-trigger])';
-
+// that opens the submenu reached nothing there, and the next ones ran on the parent menu. C# names the triggers: an item of
+// the application can carry their attributes too.
 // The submenu trigger a key is about to open, when it does not listen yet.
 function silentSubmenuTrigger(state: ListState, event: KeyboardEvent): AttachedElement | null {
   const item: AttachedElement | null | undefined = elementsOf(state)[state.activeIndex ?? -1];
   const opens = event.key === 'Enter' || event.key === ' ' || event.key.startsWith('Arrow');
-  return opens && item?.matches(SUBMENU_TRIGGER) && !item[listKeyHold] ? item : null;
+  return opens && item && !item[listKeyHold] && state.floating?.opensSubmenu(item) ? item : null;
 }
 
 // Holds the list's keys until that trigger listens, then goes on with them.
@@ -4737,6 +4742,7 @@ function attachList(
           omitTabIndex: registration.omitTabIndex ?? false,
           delegateButton: registration.delegateButton ?? false,
           buttonNative: registration.buttonNative ?? false,
+          submenuTrigger: registration.submenuTrigger ?? false,
           label: registeredLabel(registration.label),
           textId: registration.textId ?? null,
           index: registration.index ?? null,
@@ -4791,6 +4797,7 @@ function attachList(
         options.reportItems === true && handle.list().mountsWhileClosed === true && options.orderApplied !== true && registry.elements.length > 0,
       relays: (event) =>
         handle.list().relayElement != null && event.key.startsWith('Arrow') && !isMainOrientationKey(event.key, orientationOf(handle.list())),
+      opensSubmenu: (item) => itemsByElement.get(item)?.submenuTrigger === true,
     };
     // CMP-EVT-03 (E2): the ids in index order on each publication that changed them, when asked.
     registry.subscribe(() => {
