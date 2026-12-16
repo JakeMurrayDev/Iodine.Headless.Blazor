@@ -81,9 +81,9 @@ export const test = base.extend<TestOptions & TestFixtures, WorkerFixtures>({
   mode: ['server', { option: true }],
 
   crossBrowserExclusion: [
-    async ({ browserName }, use, testInfo) => {
+    async ({ browserName, mode }, use, testInfo) => {
       const [file, ...path] = testInfo.titlePath;
-      const reason = exclusionReason(browserName, file!, path);
+      const reason = exclusionReason(browserName, mode, file!, path);
       testInfo.skip(reason !== undefined, `cross-browser: ${reason}`);
       await use();
     },

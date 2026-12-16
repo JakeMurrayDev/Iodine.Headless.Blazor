@@ -34,6 +34,23 @@ const MODAL_OPEN = [
   'overlays: drawer open',
 ];
 
+/** The states in which a popup has focus guards around it. */
+const GUARDED = [
+  'fields: select open',
+  'lists: grouped select open',
+  'lists: multiple select open',
+  'lists: combobox with its input in the popup open',
+  'lists: autocomplete grid open',
+  'menus: menubar menu open',
+  'menus: menu and submenu open',
+  'menus: filterable menu open',
+  'menus: filterable menu empty',
+  'overlays: non-modal dialog open',
+  'overlays: popover open',
+  'toasts: viewport focused',
+  ...MODAL_OPEN,
+];
+
 /**
  * The accepted findings: the whole list, each on the narrowest rule and elements, in the states that show it. Everything
  * else axe reports fails the test. An entry that stops occurring fails too.
@@ -65,6 +82,7 @@ const ACCEPTED: readonly AcceptedFinding[] = [
   },
   {
     rule: 'aria-hidden-focus',
+    on: ['chromium', 'firefox'],
     selector: 'span[data-base-ui-focus-guard]',
     states: ['disclosure: navigation menu open'],
     reason:
@@ -94,26 +112,37 @@ const ACCEPTED: readonly AcceptedFinding[] = [
       'A high-priority toast is read from a copy with the alert role, so the toast itself is hidden to be read once (toast/root/ToastRoot.tsx:469). ' +
       'The focus shows it in the same step: the copy goes and the toast is exposed (accessibility.behavior.spec.ts has the title).',
   },
+  {
+    rule: 'aria-command-name',
+    on: ['webkit'],
+    selector: 'span[data-base-ui-focus-guard][role="button"]',
+    states: ['disclosure: navigation menu open', ...GUARDED],
+    reason:
+      'On WebKit the focus guards are buttons without a name instead of hidden elements, because VoiceOver moves the focus only to what it can reach (utils/FocusGuard.tsx). ' +
+      'They pass the focus on as everywhere.',
+  },
+  {
+    rule: 'aria-required-children',
+    on: ['webkit'],
+    selector: '[role="menubar"], [role="menu"]',
+    states: ['menus: menubar menu open', 'menus: menu and submenu open'],
+    reason: 'The same buttons: two of them stand beside the open menu\'s trigger, inside the menubar or the parent menu, which may own menu items alone.',
+  },
+  {
+    rule: 'aria-hidden-focus',
+    outcome: 'incomplete',
+    on: ['webkit'],
+    selector: 'span[data-base-ui-focus-guard][role="button"][aria-hidden="true"]',
+    states: ['overlays: nested dialog open'],
+    reason: 'The same buttons of the outer dialog, which is hidden while the inner one is open. axe asks whether the focus can reach them: the inner dialog keeps Tab inside.',
+  },
   // What axe leaves to a person.
   {
     rule: 'aria-hidden-focus',
     outcome: 'incomplete',
+    on: ['chromium', 'firefox'],
     selector: 'span[data-base-ui-focus-guard]',
-    states: [
-      'fields: select open',
-      'lists: grouped select open',
-      'lists: multiple select open',
-      'lists: combobox with its input in the popup open',
-      'lists: autocomplete grid open',
-      'menus: menubar menu open',
-      'menus: menu and submenu open',
-      'menus: filterable menu open',
-      'menus: filterable menu empty',
-      'overlays: non-modal dialog open',
-      'overlays: popover open',
-      'toasts: viewport focused',
-      ...MODAL_OPEN,
-    ],
+    states: GUARDED,
     reason: 'The focus guards of the entry above. With something of the role dialog, or a modal popup, on the page, axe asks whether the focus can reach them: it can, and they pass it on.',
   },
   {

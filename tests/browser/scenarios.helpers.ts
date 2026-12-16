@@ -79,7 +79,7 @@ export async function openScenario(
   const problems: string[] = [];
   page.on('pageerror', (error) => problems.push(`pageerror: ${error.message}`));
   page.on('console', (message) => {
-    if (message.type() === 'error' || message.type() === 'warning') {
+    if ((message.type() === 'error' || message.type() === 'warning') && !PLAYWRIGHT_LAYOUT_WARNING.test(message.text())) {
       problems.push(`console.${message.type()}: ${message.text()}`);
     }
   });
@@ -95,6 +95,9 @@ export async function openScenario(
   }
   return { container: page.locator(Fixture.container(name)), mode, problems };
 }
+
+/** Firefox's warning about a layout before the page has loaded, when the script that forced it is Playwright's own, not the page's. */
+const PLAYWRIGHT_LAYOUT_WARNING = /^\[JavaScript Warning: "Layout was forced before the page was fully loaded\..*\{file: "debugger eval code"/s;
 
 /**
  * Waits until no more browser halves of the parts attach, which starts after the page shows them and takes two round trips

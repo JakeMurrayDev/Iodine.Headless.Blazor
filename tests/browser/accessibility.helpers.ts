@@ -13,6 +13,8 @@ const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-prac
 export interface AcceptedFinding {
   /** The axe rule. */
   readonly rule: string;
+  /** The engines that show it, where the library renders something else on one of them; every engine when omitted. */
+  readonly on?: readonly ('chromium' | 'firefox' | 'webkit')[];
   /** What axe said: a failure, the default, or that a person must decide (`incomplete`). An entry accepts one, never both. */
   readonly outcome?: 'violation' | 'incomplete';
   /** Every element the finding is on matches this selector. */
@@ -54,7 +56,8 @@ export async function expectNoFindings(page: Page, state: string, accepted: read
   // A run that checked nothing would pass as well: axe always passes `document-title` and `html-has-lang` on a real page.
   expect(passes.map((rule) => rule.id), `${state}: axe ran`).toEqual(expect.arrayContaining(['document-title', 'html-has-lang']));
 
-  const entries = accepted.filter((entry) => entry.states === 'any' || entry.states.includes(state));
+  const engine = page.context().browser()!.browserType().name() as 'chromium' | 'firefox' | 'webkit';
+  const entries = accepted.filter((entry) => (entry.on?.includes(engine) ?? true) && (entry.states === 'any' || entry.states.includes(state)));
   const unused = new Set(entries.filter((entry) => entry.states !== 'any'));
   const findings: string[] = [];
   for (const [outcome, rules] of [['violation', violations], ['incomplete', incomplete]] as const) {

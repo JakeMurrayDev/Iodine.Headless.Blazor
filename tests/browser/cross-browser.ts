@@ -16,6 +16,8 @@ type Engine = 'firefox' | 'webkit';
 /** Titles that do not run on an engine. A title is its last words, or its describes and itself joined with ` › `. */
 export interface Exclusion {
   on: readonly Engine[];
+  /** The render mode it is about; both when absent. A title runs wherever it passes. */
+  mode?: RenderMode;
   /**
    * - `devtools`: the title drives Chromium through its DevTools protocol, which the other engines do not have.
    * - `engine`: the engine itself behaves otherwise, and the library follows it as Base UI does. The reason says what a user sees.
@@ -29,6 +31,7 @@ export interface Exclusion {
 /** The specs of the suite: the files whose behaviour the engine decides. `cross-browser.spec.ts` holds the titles of its own. */
 export const SUITE: readonly string[] = [
   'cross-browser.spec.ts',
+  'accessibility.spec.ts',
   'accordion.spec.ts',
   'autocomplete.spec.ts',
   'autocomplete.form.spec.ts',
@@ -63,6 +66,7 @@ export const SUITE: readonly string[] = [
   'otp-field.root.spec.ts',
   'popover.spec.ts',
   'positioning.spec.ts',
+  'scenarios.data.spec.ts',
   'scroll-area.dom.spec.ts',
   'scroll-area.root.spec.ts',
   'scroll-area.scrollbar.spec.ts',
@@ -81,6 +85,120 @@ export const SUITE: readonly string[] = [
   'toast.root.spec.ts',
   'toast.viewport.spec.ts',
   'tooltip.spec.ts',
+];
+
+/**
+ * The specs that stay on Chromium, with the reason of each group. A new spec goes into `SUITE` or into a group here
+ * (`.github/scripts/cross-browser.test.mjs`). `IODINE_CROSS_BROWSER=all` runs them too.
+ */
+export const OMITTED: readonly { reason: string; files: readonly string[] }[] = [
+  {
+    reason:
+      "A family that runs on code the suite drives through another one: Dialog's, Popover's and Tooltip's popups, Menu's root and Menubar, Select's and Combobox's lists, NumberField's input, the composite keys of Menubar and Accordion, Checkbox's hidden input.",
+    files: [
+      'alert-dialog.spec.ts',
+      'checkbox-group.spec.ts',
+      'combobox.form.spec.ts',
+      'combobox.live-regions.spec.ts',
+      'combobox.root-c.spec.ts',
+      'combobox.root-d.spec.ts',
+      'combobox.suites.spec.ts',
+      'combobox.virtualize.spec.ts',
+      'menu.filter-items.spec.ts',
+      'menu.filter-submenu.spec.ts',
+      'menu.others.spec.ts',
+      'menu.parts.spec.ts',
+      'menu.popups.spec.ts',
+      'menu.spec.ts',
+      'number-field.form-c.spec.ts',
+      'number-field.hold-c.spec.ts',
+      'number-field.input-a.spec.ts',
+      'number-field.veto.spec.ts',
+      'preview-card.spec.ts',
+      'radio-group.spec.ts',
+      'radio.spec.ts',
+      'scroll-area.parts.spec.ts',
+      'select.spec.ts',
+      'tabs.spec.ts',
+      'toast.positioner.spec.ts',
+      'toggle-group.spec.ts',
+      'toolbar.spec.ts',
+    ],
+  },
+  {
+    reason: 'A part that renders attributes on a native element and has no focus, pointer or layout code of its own.',
+    files: [
+      'avatar.spec.ts',
+      'button-behavior.spec.ts',
+      'button.spec.ts',
+      'field.spec.ts',
+      'fieldset.spec.ts',
+      'input.spec.ts',
+      'meter.spec.ts',
+      'progress.spec.ts',
+      'separator.spec.ts',
+      'toggle.spec.ts',
+    ],
+  },
+  {
+    reason: "A mechanism on a test-only host, which the suite's families run through their own parts.",
+    files: [
+      'composite-list-rows.spec.ts',
+      'composite-list.spec.ts',
+      'composite.spec.ts',
+      'dom.spec.ts',
+      'list-values.spec.ts',
+      'popup.spec.ts',
+      'portal.spec.ts',
+      'scroll-area.probes.spec.ts',
+    ],
+  },
+  {
+    reason: "The port's own plumbing between C# and JavaScript, or the test harness itself: no browser decides it.",
+    files: [
+      'harness.spec.ts',
+      'part-id-scope.spec.ts',
+      'rendering.spec.ts',
+      'smoke.spec.ts',
+      'twin-module-cache.spec.ts',
+      'twin-reattach.spec.ts',
+    ],
+  },
+  {
+    reason: "Figures of time, messages or memory, which are recorded for Chromium; the Server's relaxed timings among them.",
+    files: [
+      'autocomplete.relaxations.spec.ts',
+      'composite-list-figures.spec.ts',
+      'context-menu.relaxations.spec.ts',
+      'drawer.relaxations.spec.ts',
+      'menu-figures.spec.ts',
+      'menubar.relaxations.spec.ts',
+      'otp-field.relaxations.spec.ts',
+      'popover.relaxations.spec.ts',
+      'scroll-area.relaxations.spec.ts',
+      'slider.relaxations.spec.ts',
+      'soak.spec.ts',
+      'toast.relaxations.spec.ts',
+    ],
+  },
+  {
+    reason: "The names and states Chromium computes for assistive technology, read through its DevTools protocol.",
+    files: ['accessibility.behavior.spec.ts', 'accessibility.tree.spec.ts'],
+  },
+  {
+    reason: 'Titles of the published Release host, which the cross-browser jobs do not publish.',
+    files: ['menu.production.spec.ts', 'select.production.spec.ts', 'tabs.production.spec.ts'],
+  },
+  {
+    reason:
+      'Typing against a slow circuit, each sequence at several delays: about ten worker minutes for each engine, eight of them on Server. They guard the order of C#\'s answers, which no engine changes, and passed on Firefox and WebKit on 2026-12-16.',
+    files: ['number-field.latency.spec.ts', 'otp-field.latency.spec.ts'],
+  },
+  {
+    reason:
+      'Whole pages of the families above. scenarios.data.spec.ts is the one of them that types, filters and moves the focus between popups; the others read the DevTools protocol or Chromium\'s console.',
+    files: ['scenarios.lifecycle.spec.ts', 'scenarios.overlays.spec.ts', 'scenarios.settings.spec.ts'],
+  },
 ];
 
 export const EXCLUSIONS: readonly Exclusion[] = [
@@ -224,6 +342,25 @@ export const EXCLUSIONS: readonly Exclusion[] = [
         "port: 'popup' restores focus to the popup itself when the focused element is removed",
         'true: restores focus to nearest tabbable element if currently focused element is removed',
       ],
+    },
+  },
+  {
+    on: ['firefox'],
+    mode: 'server',
+    kind: 'engine',
+    reason:
+      'As above, for an element a press removes. On Server it leaves the page a round trip after the press has focused it. On WebAssembly it is gone before, and the press focuses the popup under it.',
+    titles: {
+      'popover.spec.ts': ['moves focus to the popup when a focused child is removed on pointerdown and outside press still dismisses'],
+    },
+  },
+  {
+    on: ['webkit'],
+    mode: 'wasm',
+    kind: 'engine',
+    reason:
+      'As above, for an element a press removes. On WebAssembly it is gone within the `pointerdown`, and WebKit then focuses nothing. On Server it is still there for the `mousedown`, which focuses the popup instead of a button.',
+    titles: {
       'popover.spec.ts': ['moves focus to the popup when a focused child is removed on pointerdown and outside press still dismisses'],
     },
   },
@@ -385,6 +522,7 @@ export const EXCLUSIONS: readonly Exclusion[] = [
   },
   {
     on: ['webkit'],
+    mode: 'wasm',
     kind: 'harness',
     reason:
       "A dispatched touch is no press to WebKit, so a script's focus after it stays `:focus-visible`: the bar opens the tapped trigger's menu by focus, as after a key, and such a menu locks the page whatever its width.",
@@ -415,15 +553,19 @@ export const EXCLUSIONS: readonly Exclusion[] = [
 /**
  * Why a title does not run on an engine, or `undefined` when it does.
  * @param engine The project's browser.
+ * @param mode The project's render mode.
  * @param file The spec's file name.
  * @param path The title's describes and the title itself.
  */
-export function exclusionReason(engine: string, file: string, path: readonly string[]): string | undefined {
+export function exclusionReason(engine: string, mode: RenderMode, file: string, path: readonly string[]): string | undefined {
   if (process.env.IODINE_CROSS_BROWSER === 'all') {
     return undefined;
   }
   const full = ` › ${path.join(' › ')}`;
-  return EXCLUSIONS.find(({ on, titles }) => (on as readonly string[]).includes(engine) && titles[file]?.some((title) => full.endsWith(` › ${title}`)))?.reason;
+  return EXCLUSIONS.find((exclusion) =>
+    (exclusion.on as readonly string[]).includes(engine) &&
+    (exclusion.mode ?? mode) === mode &&
+    exclusion.titles[file]?.some((title) => full.endsWith(` › ${title}`)))?.reason;
 }
 
 const warmup = /wasm-warmup\.setup\.ts/;

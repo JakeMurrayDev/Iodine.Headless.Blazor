@@ -1,10 +1,10 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { EXCLUSIONS, SUITE } from '../../tests/browser/cross-browser.ts';
+import { describe, expect, it, vi } from 'vitest';
+import { EXCLUSIONS, exclusionReason, OMITTED, SUITE } from '../../tests/browser/cross-browser.ts';
 
 // The cross-browser projects (tests/browser/cross-browser.ts) stay out of every job that did not ask for them, and the
 // suite's two lists name only what exists: a renamed spec or title would otherwise drop out of the suite, or keep an
@@ -51,6 +51,28 @@ describe('the cross-browser suite', () => {
           .map((title) => `${file} › ${title}`)));
     expect(stale).toEqual([]);
   }, 60_000);
+
+  it('puts every spec in the suite or in one group of the specs left out, each group with its reason', () => {
+    const specs = readdirSync('tests/browser').filter((file) => file.endsWith('.spec.ts')).sort();
+    expect([...SUITE, ...OMITTED.flatMap(({ files }) => files)].sort()).toEqual(specs);
+    for (const { reason } of OMITTED) expect(reason.length).toBeGreaterThan(30);
+  });
+
+  it('excludes a title in the render mode its entry names, and in both when it names none', () => {
+    const at = (mode, engine = 'webkit', request) => {
+      vi.stubEnv('IODINE_CROSS_BROWSER', request ?? 'suite');
+      const perMode = EXCLUSIONS.find((exclusion) => exclusion.mode === mode && exclusion.on.includes(engine));
+      const [[file, [title]]] = Object.entries(perMode.titles);
+      const reasons = ['server', 'wasm'].map((each) => exclusionReason(engine, each, file, ['a describe', title]));
+      vi.unstubAllEnvs();
+      return reasons;
+    };
+    expect(at('wasm')).toEqual([undefined, expect.any(String)]);
+    expect(at('wasm', 'webkit', 'all')).toEqual([undefined, undefined]);
+    const both = EXCLUSIONS.find((exclusion) => !exclusion.mode && exclusion.on.includes('firefox'));
+    const [[file, [title]]] = Object.entries(both.titles);
+    expect(['server', 'wasm'].map((mode) => exclusionReason('firefox', mode, file, [title]))).toEqual([both.reason, both.reason]);
+  });
 
   it('gives every exclusion an engine, a kind and a reason', () => {
     for (const { on, kind, reason, titles } of EXCLUSIONS) {

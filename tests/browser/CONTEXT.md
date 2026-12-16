@@ -120,16 +120,18 @@ L4 is proven on Chromium. A risk-based part of it also runs on Playwright's Fire
 
 | Command | Runs |
 |---|---|
-| `IODINE_CROSS_BROWSER=suite npx playwright test --project=webkit-server` | the suite, as CI does: the spec files of `SUITE`, less the titles of `EXCLUSIONS` |
+| `IODINE_CROSS_BROWSER=suite npx playwright test --project=webkit-server` | the suite, as CI does: the spec files of `SUITE`, less the titles of `EXCLUSIONS`. A run whose specs are none of `SUITE` fails with "No tests found", in CI too |
 | `IODINE_CROSS_BROWSER=all npx playwright test --project=firefox-server tabs` | any spec, nothing excluded: to measure a file, a new browser version or an old reason again |
 
-- `cross-browser.ts` is the one place that decides both lists. A title that does not run on an engine is named there under a reason (`devtools`, `engine` or `harness`), and the report shows it as skipped with that reason. Never a retry, a longer timeout or a skip in the spec. `.github/scripts/cross-browser.test.mjs` fails on a file or a title that no longer exists.
+- `cross-browser.ts` is the one place that decides the lists. A new spec file goes into `SUITE` when an engine decides its behaviour, else into the group of `OMITTED` whose reason holds for it. A title that does not run on an engine is named in `EXCLUSIONS` under a reason (`devtools`, `engine` or `harness`), and the report shows it as skipped with that reason. An entry with a `mode` is about that render mode alone: a title is not excluded where it passes. Never a retry, a longer timeout or a skip in the spec. `.github/scripts/cross-browser.test.mjs` fails on a file or a title that no longer exists, and on a spec in neither list.
+- `throttleCpu` skips its title on Firefox and WebKit, where nothing slows a page, with the same `cross-browser: ` prefix. The nightly summary counts both per project.
 - Before adding an exclusion: reproduce the failure on a plain page or in the pinned Base UI source's engine branches. A difference the library causes is fixed in `src/`, red first, not excluded.
 - `cross-browser.spec.ts` holds the titles that no family's spec has: transitions to their end, device pixel ratios, a transformed and scrolled container, a 320 px viewport, a phone's touch, a composition's keys, Safari's plain Tab and the iOS scroll lock. It runs on Chromium too.
 - `helpers/engine.ts` fills:
   - WebKit: `movementX` and `movementY`, always 0 under Playwright, without which the library takes every hover for a list scrolling under a resting pointer;
-  - WebKit on macOS: <kbd>Tab</kbd> is pressed as <kbd>Option+Tab</kbd>, the key that reaches buttons in Safari's default settings;
+  - WebKit on macOS: <kbd>Tab</kbd> is pressed as <kbd>Option+Tab</kbd>, the key that reaches buttons in Safari's default settings. So the <kbd>Tab</kbd> titles stand for a user who presses <kbd>Option+Tab</kbd>, or who turned on "Press Tab to highlight each item on a webpage". With the defaults a plain <kbd>Tab</kbd> skips buttons and links, and only `cross-browser.spec.ts` has a title for it;
   - Firefox: `clipboardData` of a constructed `ClipboardEvent`;
-  - both: the `Touch` and `TouchEvent` constructors, and a DevTools session that knows `Input.dispatchTouchEvent` alone and dispatches its touches in the page. Those touches are untrusted: a tap focuses what a finger would, but they scroll and pan nothing, so a title that needs the browser's own pan stays excluded.
+  - both: the `Touch` and `TouchEvent` constructors, and a DevTools session that knows `Input.dispatchTouchEvent` alone and dispatches its touches in the page. Those touches are untrusted: a tap focuses what a finger would, but they scroll and pan nothing, so a title that needs the browser's own pan stays excluded, and the touch titles that run say nothing about the browser's own gestures.
+- `accessibility.spec.ts` runs on both engines. WebKit's findings about the focus guards are in its table of accepted ones, under `on: ['webkit']`: there the guards are buttons without a name, for VoiceOver, as in Base UI.
 - WebKit here is Playwright's build, not Safari: no iPhone, iPad, VoiceOver, on-screen keyboard or Safari setting is covered by it.
 - On macOS, Firefox may not start under a terminal without access to other apps' data; `CFFIXED_USER_HOME=<an empty folder>` gives it a home of its own.
