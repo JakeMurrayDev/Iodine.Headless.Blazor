@@ -623,6 +623,11 @@ export function attach(
     }
     // Without a `beforeinput` the text is a script's or the browser's autofill's: it is the whole new text, whatever C# holds.
     const edit = selection && describeEdit(text, next, selectionOf().end, selection, LONG_DELETION_RE.test((event as InputEvent).inputType ?? ''));
+    // React's onChange does not fire for an `input` that leaves the text as it was, which Firefox sends after `compositionend`
+    // with the text its last `input` had. Under an unanswered step a character typed over itself does change C#'s text.
+    if (next === text && !(edit?.insert && answered < revision)) {
+      return;
+    }
     const reported = edit ? unsteppedText(edit, selection, next) : next;
     placed = null;
     text = next;

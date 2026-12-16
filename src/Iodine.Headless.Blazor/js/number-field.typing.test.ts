@@ -86,6 +86,50 @@ describe('number-field module: the edit in a report (NUM-EVT-15)', () => {
     expect(changes(fake)[0]).not.toHaveProperty('edit');
   });
 
+  it("port: Firefox's input event after compositionend reports nothing more", () => {
+    const { input, fake } = mount('1');
+    for (const text of ['2', '3']) {
+      input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      edit(input, text, 'insertCompositionText');
+      input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: text }));
+      input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText' }));
+    }
+    expect(changes(fake).map(({ text }) => text)).toEqual(['12', '123']);
+  });
+
+  it("port: the same event with a beforeinput of its own reports nothing more either", () => {
+    const { input, fake } = mount('1');
+    edit(input, '2', 'insertCompositionText');
+    input.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, inputType: 'insertCompositionText' }));
+    input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '2' }));
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText' }));
+    expect(changes(fake).map(({ text }) => text)).toEqual(['12']);
+  });
+
+  it('port: a text committed in one step, with no input during the composition, is reported once', { tags: ['coverage'] }, () => {
+    const { input, fake } = mount('1');
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    input.value = '12';
+    input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '2' }));
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText' }));
+    expect(changes(fake).map(({ text }) => text)).toEqual(['12']);
+  });
+
+  it('port: a character typed over itself is an edit only while a step is unanswered', () => {
+    const { input, fake, update } = mount('5');
+    input.setSelectionRange(0, 1);
+    edit(input, '5');
+    expect(changes(fake)).toEqual([]);
+    key(input, 'ArrowUp');
+    input.setSelectionRange(0, 1);
+    edit(input, '5');
+    expect(changes(fake)).toMatchObject([{ text: '5', edit: { before: '5', insert: '5', tail: 0, removed: null } }]);
+    update('5', 2);
+    input.setSelectionRange(0, 1);
+    edit(input, '5');
+    expect(changes(fake)).toHaveLength(1);
+  });
+
   it('port: a paste describes its splice', () => {
     const { input, fake } = mount('123');
     input.setSelectionRange(1, 2);

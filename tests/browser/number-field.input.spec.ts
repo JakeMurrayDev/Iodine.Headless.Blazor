@@ -223,3 +223,48 @@ test('port: under a 150 ms one-way delay a typed number stays as typed, and its 
     await context.close();
   }
 });
+
+// NUM-EVT-15 (the browser review of 2026-12-16): React's onChange fires once for a composed text, whatever `input` follows.
+const gotoComposition = async (page: Page, mode: RenderMode) => {
+  await page.goto(`/${mode}/number-field-latency?value=1`, { waitUntil: 'commit' });
+  const fixture = page.locator(Fixture.interactive('number-field-latency'));
+  await expect(fixture).toHaveAttribute('data-attached', 'true');
+  const input = fixture.getByTestId('input');
+  await input.focus();
+  return { fixture, input };
+};
+
+// Firefox sends the composition's last `input` after `compositionend`. Playwright composes text with events of its own in
+// Chromium alone, so the title dispatches Firefox's order in every engine.
+test('port: a composed text is reported once when an input event follows compositionend', async ({ page, mode }) => {
+  const { fixture, input } = await gotoComposition(page, mode);
+
+  for (const digit of ['2', '3']) {
+    await input.evaluate((element, data) => {
+      const field = element as HTMLInputElement;
+      const typed = { bubbles: true, inputType: 'insertCompositionText', data };
+      field.setSelectionRange(field.value.length, field.value.length);
+      field.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      field.dispatchEvent(new InputEvent('beforeinput', { ...typed, cancelable: true }));
+      field.value += data;
+      field.dispatchEvent(new InputEvent('input', { ...typed, isComposing: true }));
+      field.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data }));
+      field.dispatchEvent(new InputEvent('input', typed));
+    }, digit);
+  }
+  await page.getByTestId('after').focus();
+
+  await expect(fixture).toHaveAttribute('data-commits', '123/input-blur');
+  await expect(fixture).toHaveAttribute('data-changes', '12/input-change 123/input-change');
+});
+
+// Playwright's Firefox fills a field with a composition that has no `input` in it, then one `input` after `compositionend`.
+test('port: a text an input method commits in one step is reported once', { tag: '@coverage' }, async ({ page, mode }) => {
+  const { fixture, input } = await gotoComposition(page, mode);
+
+  await input.fill('12');
+  await page.getByTestId('after').focus();
+
+  await expect(fixture).toHaveAttribute('data-commits', '12/input-blur');
+  await expect(fixture).toHaveAttribute('data-changes', '12/input-change');
+});
