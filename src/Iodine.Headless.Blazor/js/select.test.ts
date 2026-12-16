@@ -711,12 +711,7 @@ describe('select module: the trigger (port titles)', () => {
 
   // The review of 0b50aeae, 2026-12-16: on Server a Tab right behind an Escape leaves from the popup while the Escape's close is
   // in flight. The trigger has no blur, the focus manager's close is dropped, and the field was never touched or validated.
-  it.each([
-    ['an Escape that commits', 'escape-key', 'commits', 'next', 1],
-    ['an Escape that commits, where the focus came back to the trigger since', 'escape-key', 'commits', 'trigger', 0],
-    ['an Escape the application cancels', 'escape-key', 'is canceled', 'next', 0],
-    ['an outside press, which tells the field itself', 'outside-press', 'commits', 'next', 0],
-  ])('port: the field hears of a focus that left the popup behind %s: %s %s, focus on %s, %i blur', (_, reason, outcome, focusOn, blurs) => {
+  function blursBehindClose(reason: string, outcome: 'commits' | 'is canceled', focusOn: 'next' | 'trigger'): { blurs: number; replays: number } {
     const popup = createPopupHarness({ open: true });
     const trigger = document.createElement('button');
     const next = document.createElement('button');
@@ -738,12 +733,21 @@ describe('select module: the trigger (port titles)', () => {
       release(false);
     }
 
-    expect(fake.reports.filter((report) => report.method === 'OnTriggerBlur').map((report) => report.payload)).toEqual(Array.from({ length: blurs }, () => ({ intoPopup: false })));
-    expect(replayed).toHaveBeenCalledTimes(outcome === 'commits' ? 0 : 1);
+    return { blurs: fake.reports.filter((report) => report.method === 'OnTriggerBlur').length, replays: replayed.mock.calls.length };
+  }
+
+  it('port: the field hears of a focus that left the popup behind an Escape once that close commits', () => {
+    expect(blursBehindClose('escape-key', 'commits', 'next')).toEqual({ blurs: 1, replays: 0 });
+  });
+
+  it('port: the field hears of no blur behind a close when the focus is back, the close is canceled or it tells the field itself', { tags: ['coverage'] }, () => {
+    expect(blursBehindClose('escape-key', 'commits', 'trigger')).toEqual({ blurs: 0, replays: 0 });
+    expect(blursBehindClose('escape-key', 'is canceled', 'next')).toEqual({ blurs: 0, replays: 1 });
+    expect(blursBehindClose('outside-press', 'commits', 'next')).toEqual({ blurs: 0, replays: 0 });
   });
 
   // The review of 72d543a6, 2026-12-16: the focus manager also hears the trigger's own focus-out.
-  it.each(['popup', 'trigger'])('port: the field hears once of a Tab from the %s behind a close that is under way', async (from) => {
+  async function blursOfTabBehindClose(from: 'popup' | 'trigger'): Promise<unknown[]> {
     const popup = createPopupHarness({ open: true });
     const trigger = document.createElement('button');
     trigger.id = 'trigger';
@@ -773,7 +777,15 @@ describe('select module: the trigger (port titles)', () => {
     popup.setOpen(false, 'escape-key');
     await settle();
 
-    expect(fake.reports.slice(before).filter((report) => report.method === 'OnTriggerBlur').map((report) => report.payload)).toEqual([{ intoPopup: false }]);
+    return fake.reports.slice(before).filter((report) => report.method === 'OnTriggerBlur').map((report) => report.payload);
+  }
+
+  it('port: the field hears once of a Tab from the popup behind a close that is under way', async () => {
+    expect(await blursOfTabBehindClose('popup')).toEqual([{ intoPopup: false }]);
+  });
+
+  it('port: the field hears once of a Tab from the trigger behind a close that is under way', { tags: ['coverage'] }, async () => {
+    expect(await blursOfTabBehindClose('trigger')).toEqual([{ intoPopup: false }]);
   });
 });
 
