@@ -573,8 +573,9 @@ test.describe('<NavigationMenu.Root /> pointer-events lock', () => {
   });
 
   // NAV-PTR-12. The title above ends with the second of two moves, which a fast page gets before the switch's commit; a hand
-  // keeps moving. The polygon that trigger 1's leave started closes at the first move after the commit.
-  test('port: moving on over the trigger a hover switch from the popup opened keeps its pointer-events lock', async ({ page, mode }) => {
+  // keeps moving. The polygon that trigger 1's leave started closes at the first move after the commit. This title passes
+  // without the fix in every browser (ten runs each); the one that fails without it is in js/interactions.test.ts.
+  test('port: moving on over the trigger a hover switch from the popup opened keeps its pointer-events lock', { tag: '@coverage' }, async ({ page, mode }) => {
     await gotoMenu(page, mode, { topLink: true });
     await hoverOpen(page, 1);
     await hoverElement(page, page.getByTestId('positioner'));
