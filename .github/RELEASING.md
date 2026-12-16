@@ -15,7 +15,6 @@ Settings of the repository, which no file holds ([ADR 20](../docs/decisions/20-s
 - Protect `main`: require a pull request and the check `gate`.
 - Add a ruleset for tags `v*` that only the owner may create, move or delete.
 - Turn on private vulnerability reporting (Settings, Advanced Security). `SECURITY.md` sends reporters there.
-- Accept ADR 20 or change it, set its status, and correct the count of accepted decision records in `README.md` (after `.github/stable-wording.patch` is applied, which has that line as context).
 
 ## 1. Before the tag
 
@@ -25,7 +24,7 @@ Settings of the repository, which no file holds ([ADR 20](../docs/decisions/20-s
 |---|---|---|
 | 1 | Every other pull request of the release is merged. | `git log v<previous>..origin/main` holds what the release notes say, nothing more |
 | 2 | The public API baseline is moved: every line of `PublicAPI.Unshipped.txt` goes to `PublicAPI.Shipped.txt` (stable versions only; `src/Iodine.Headless.Blazor/CONTEXT.md` has the rule). | `PublicAPI.Unshipped.txt` holds only its `#nullable enable` line; the build is green |
-| 3 | The release notes `RELEASE_NOTES/<version>.md` are final, and the READMEs and the site say nothing the published package contradicts. For 1.0.0, fill in or remove every `TODO` of the notes, run `git apply .github/stable-wording.patch` (it takes "release candidate" and `--prerelease` out of the READMEs and the quick start) and delete the patch. Until the publish, `main` then gives an install command that does not work yet. The README inside the package and the site of the tag are built from the tagged commit, so a correction after the tag needs a new version or a manual `pages` run. | The notes name the version, the breaking changes since the previous one and the known limitations. The two searches below the table print nothing, and `node site/snippets/check.mjs` passes |
+| 3 | The release notes `RELEASE_NOTES/<version>.md` are final, and the READMEs and the site say nothing the published package contradicts. For 1.0.0, fill in or remove every `TODO` of the notes, run `git apply .github/stable-wording.patch` (it takes "release candidate" and `--prerelease` out of the READMEs and the quick start) and delete the patch. After that, accept ADR 20 or change it, set its status, and correct the count of accepted decision records in `README.md`. Until the publish, `main` then gives an install command that does not work yet. The README inside the package and the site of the tag are built from the tagged commit, so a correction after the tag needs a new version or a manual `pages` run. | The notes name the version, the breaking changes since the previous one and the known limitations. The two searches below the table print nothing, and `node site/snippets/check.mjs` passes |
 
 The searches of step 3, on the merged `main`; the second one is for a stable version:
 
@@ -37,7 +36,7 @@ grep -n TODO "RELEASE_NOTES/$VERSION.md"
 grep -rniE "release candidate|--prerelease" README.md src/Iodine.Headless.Blazor/README.md site/content/overview/quick-start.md
 ```
 
-Merge all of this some days before the tag, and let two scheduled nights of `nightly.yml` and `cross-browser.yml` run on `main`. GitHub starts a workflow only once its file is on `main`, so `cross-browser.yml` has its first run ever after that merge, and a failure found on the release's own commit starts section 1.2 over.
+Merge the release's pull requests some days before the tag, and let two scheduled nights of `nightly.yml` and `cross-browser.yml` run on `main`. GitHub starts a workflow only once its file is on `main`, so `cross-browser.yml` has its first run ever after that merge, and a failure found on the release's own commit starts section 1.2 over.
 
 ### 1.2 The commit
 

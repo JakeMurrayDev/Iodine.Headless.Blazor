@@ -281,7 +281,9 @@ jobs:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    # 90, not 45 (ADR 11 Amendments 2026-12-16): the 1.0.0 readiness work adds 732 browser titles per render mode, which take
+    # 38 to 48 minutes here. It bounds the job alone; no test waits longer.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:

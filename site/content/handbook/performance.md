@@ -23,7 +23,7 @@ When a parent renders and nothing a part receives has changed, the part skips th
 - content that reads a field, a property, a parameter or a loop variable;
 - a part with `ClassValue`, `StyleValue` or `RenderFunction`.
 
-The skip also ends once for every part when a setting of any root changes, such as `Disabled` or `Orientation`, or when the culture does. Changing a value or opening a popup doesn't count as a setting. An app that switches settings often gains less from the skip.
+The skip also ends once for every part when the culture or the reading direction changes, or a setting such as `Disabled` of a Select, Combobox, menu, navigation menu or Field. Changing a value or opening a popup doesn't count as a setting.
 
 Style states with the `data-*` attributes instead of `ClassValue` where you can. The attributes are written without your code running. [Content that reads static data](/handbook/csharp#content-that-reads-static-data) describes the one case where the skip gives a stale result, and how to turn it off.
 
