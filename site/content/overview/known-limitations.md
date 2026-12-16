@@ -102,6 +102,7 @@ With Auto, a first visit runs on the server, so all of this applies to it.
 ## Popups and animations
 
 - **An element stays where the portal was declared.** It has `display: contents`, so it takes no space, but it counts for selectors such as `:last-child` and `* + *`.
+- **A `Select` with an input, a link or a button before its options** can open from the keyboard with the focus on that element or on the highlighted option. It varies from one opening to the next. In a menu with `KeepMounted`, the focus always goes to that element, as in Base UI. Put such elements after the list.
 - **JavaScript animation libraries aren't integrated.** CSS transitions and animations are detected. For anything else, keep the popup mounted yourself and tell the Root when you are done: see [Manual unmounting](/handbook/animation#manual-unmounting).
 - **`SliderThumbAlignment.Edge` behaves as `SliderThumbAlignment.EdgeClientOnly`.** Base UI places the thumbs with an inline script in the server's HTML; the port has no inline scripts, so the thumbs appear once the component is interactive.
 
