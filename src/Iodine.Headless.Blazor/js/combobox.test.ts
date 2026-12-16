@@ -215,11 +215,7 @@ describe('the input', () => {
   // The reviews of the fixes, 2026-12-16: the text an Enter chose arrives after a select-all pressed behind it. The write dropped
   // the selection, so the next letter went to the end of the text and the second choice was lost. A selection from before the
   // Enter ends with its text, as in Base UI: kept, it let the next key wipe the choice.
-  it.each([
-    ['behind the Enter', ['Enter', 'a'], true],
-    ['before the Enter', ['a', 'Enter'], false],
-    ['behind an Enter C# has answered', ['Enter', 'ack', 'a'], false],
-  ] as const)('port: the text an Enter chose is selected only when a select-all came %s', (_, keys, selected) => {
+  const textOfEnter = (keys: readonly string[]): [string, boolean] => {
     const { input, handle } = setupInput('Bern');
     handle.update(options({ open: true, value: 'Bern' }));
     input.focus();
@@ -236,7 +232,18 @@ describe('the input', () => {
       }
     }
     handle.update(options({ value: 'Bergen', valueRevision: 1, keyAck: 1 }));
-    expect([input.value, input.selectionStart === 0 && input.selectionEnd === 6]).toEqual(['Bergen', selected]);
+    return [input.value, input.selectionStart === 0 && input.selectionEnd === 6];
+  };
+
+  it('port: the text an Enter chose stays selected after a select-all behind the Enter', () => {
+    expect(textOfEnter(['Enter', 'a'])).toEqual(['Bergen', true]);
+  });
+
+  it.each([
+    ['before the Enter', ['a', 'Enter']],
+    ['behind an Enter C# has answered', ['Enter', 'ack', 'a']],
+  ] as const)('port: the text an Enter chose is not selected after a select-all %s', { tags: ['coverage'] }, (_, keys) => {
+    expect(textOfEnter(keys)).toEqual(['Bergen', false]);
   });
 
   // The Combobox audit's F4 and the Autocomplete audit's F1 (2026-12-01; NumberField's rule, ADR 04 Amendments 2026-11-03
