@@ -837,6 +837,8 @@ test.describe('<Menu.Popup />', () => {
     await page.keyboard.press('Enter');
 
     await expect(item(page, 'One')).toHaveAttribute('data-highlighted', '');
+    // The open focuses the item a frame after it highlights it, as Base UI's `enqueueFocus` does.
+    await expect(item(page, 'One')).toBeFocused();
     await page.getByRole('link', { name: 'Profile' }).focus();
     await expect(item(page, 'One')).toHaveAttribute('data-highlighted', '');
 
@@ -853,6 +855,7 @@ test.describe('<Menu.Popup />', () => {
     await page.keyboard.press('ArrowUp');
 
     await expect(item(page, 'Three')).toHaveAttribute('data-highlighted', '');
+    await expect(item(page, 'Three')).toBeFocused();
     await page.getByRole('link', { name: 'Profile' }).focus();
     await expect(item(page, 'Three')).toHaveAttribute('data-highlighted', '');
 

@@ -15,7 +15,8 @@ for (const { family, fixture: name } of [
 
     for (const calls of ['keyboard', 'keyboard keyboard']) {
       await page.getByRole('button', { name: 'Open', exact: true }).click();
-      await expect(page.getByText('Close', { exact: true })).toBeVisible();
+      // The focus is inside once the focus manager runs; a popup closed before that leaves it on the trigger (docs/_qa-notes.md).
+      await expect(page.locator('[role=dialog], [role=menu]').filter({ hasText: 'Close' }).and(page.locator(':focus-within'))).toBeVisible();
       await settle(fixture);
       await page.keyboard.press('Escape');
 
