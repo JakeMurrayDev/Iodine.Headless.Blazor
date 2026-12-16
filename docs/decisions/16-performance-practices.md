@@ -237,6 +237,10 @@ Every L1 and L2 test and every allocation budget passes under either setting, so
 
 *The evidence.* `Rendering/StaticContentSkipTests` (L2), alone in a collection without parallelization because the switch is process-wide: a Button and the three roots whose content reads a static property render the new text when their parent renders with the switch off, and keep the old text with it on. Red first: the switch-off title failed against a skip that ignored the switch, at the Button, and at each root when that root alone ignored it; the switch-on title failed with the skip forced off.
 
+**2026-12-16, the Select budget's value change is measured with no garbage collection in it (rule 7; settled by the 1.0.0 readiness work, not by the owner, who may overturn it).** `SelectAllocationBudgetTests` at 300 `enum` items failed in about a third of its runs, 592 bytes over what its pin and tolerance allow. The pin, the tolerance and the library are unchanged.
+- *The cause.* A value change that follows a garbage collection allocates 880 bytes more, on 1.0.0-rc.2 (f94dd56f) too. A change allocates 3.6 MB, so a collection falls in about every other one of the five samples. The samples between them can each carry another disturbance, and then the least of the five is 880 bytes too high. On rc.2 the collections fell on other samples, so it passed there 24 of 24.
+- *The evidence.* With `GC.TryStartNoGCRegion` around the five samples, each version gives one figure: 3,646,920 bytes on rc.2 (6 of 6 runs) and 3,646,928 now (14 of 14), against the pin of 3,646,960. The class then passed 30 of 30.
+
 **2026-12-16, rule 11 skips only what cannot have changed (settled by the 1.0.0 readiness work, not by the owner, who may overturn it).** The skip of 2026-12-12 stays on by default, with the same switch. Six conditions now end it:
 - (a) an object that can change in place counts as changed whenever a part receives it, as in Blazor's `ChangeDetection` (`ParameterChange`); so does a struct that holds a reference (`RuntimeHelpers.IsReferenceOrContainsReferences`);
 - (b) a render the part asks for itself is never skipped;
