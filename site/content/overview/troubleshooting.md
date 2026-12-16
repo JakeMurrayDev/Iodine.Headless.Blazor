@@ -55,6 +55,10 @@ On Blazor Server, a very long text in a form control exceeds the size of a messa
 
 A popup is rendered at the end of the `<body>`. Give your app's root element [its own stacking context](/overview/quick-start#portals). A CSS isolation file (`.razor.css`) doesn't reach a part, because the part renders the element, not your component: use a global stylesheet, or `::deep` below an element of your own. `::deep` doesn't reach a portaled popup, which is outside that element.
 
+### An automated browser test clicks too early
+
+A component's script loads after the page becomes interactive. On Blazor Server that takes a few round trips. A test that acts before then can find that a click or a key did nothing: [Keys and clicks that come early](/overview/known-limitations#keys-and-clicks-that-come-early) lists which. Wait for the effect of the first action, and repeat the action if nothing happened.
+
 ## Compiler messages
 
 ### The type of component cannot be inferred

@@ -138,6 +138,7 @@ These are limits of how Blazor listens for events, not of the components:
 - In Safari, opening a `Select` by clicking its `FieldLabel` highlights the first option, as if the list had been opened from the keyboard.
 - In Firefox, pressing the mouse in a `ComboboxInput`, dragging to an option and releasing doesn't select it. A click does.
 - In Safari, an accessibility checker such as axe-core reports unnamed buttons inside an open popup. They are Base UI's focus guards, which VoiceOver needs as buttons there.
+- In Safari, the elements inside a `ScrollArea` inherit its `--scroll-area-overflow-*` variables. Set them to `0px` on a nested element that must not read them.
 - In iOS 26 and later, Safari needs [a global style](/overview/quick-start#ios-26-safari) for backdrops to cover the page.
 - Dragging a `NumberFieldScrubArea` doesn't lock the pointer in Safari or on touch screens, so a long drag can reach the edge of the screen.
 - In Safari, a text field inside a closing popup loses focus as soon as the close starts, so keys typed during the closing animation are lost.
