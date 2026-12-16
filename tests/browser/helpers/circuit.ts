@@ -1,4 +1,4 @@
-import type { Locator, Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import type { RenderMode } from './test';
 
 const textOf = (message: string | Buffer): string => (typeof message === 'string' ? message : message.toString('latin1'));
@@ -480,4 +480,56 @@ export async function letFilteredListLand(mode: RenderMode, hold: CircuitHold, h
   }
   await hold.opened();
   await hold.releaseUntil(async () => (await hidden.count()) === 0, (text) => text.includes('JS.RenderBatch'));
+}
+
+/** A connection of the page to the Server circuit that a test can drop (`droppingCircuit`). */
+export interface DroppingCircuit {
+  /** From now on loses what the page sends (`report`) or what the server does (`answer`), until the connection is back. */
+  lose(what: 'report' | 'answer'): void;
+  /** Closes the connection and waits for the circuit's next one, as a person does who sees the dialog. */
+  drop(): Promise<void>;
+}
+
+/**
+ * `delayCircuit` with a connection that can be dropped. A drop takes the messages under way with it; Blazor sends the render
+ * batches again, and neither the page's reports nor the server's JavaScript calls. Call it before the page's first navigation.
+ */
+export async function droppingCircuit(page: Page, delay: number): Promise<DroppingCircuit> {
+  let sockets = 0;
+  let lost: 'report' | 'answer' | null = null;
+  let close = (): void => {};
+  await page.routeWebSocket(/_blazor/, (socket) => {
+    const server = socket.connectToServer();
+    const own = ++sockets;
+    const passes = (what: 'report' | 'answer') => own === sockets && lost !== what;
+    if (own > 1) {
+      lost = null;
+    }
+    close = () => {
+      void socket.close({ code: 1006 }).catch(() => socket.close());
+      void server.close();
+    };
+    // What is lost is lost when it is sent, whenever it would have arrived.
+    socket.onMessage((message) => {
+      if (passes('report')) {
+        setTimeout(() => server.send(message), delay);
+      }
+    });
+    server.onMessage((message) => {
+      if (passes('answer')) {
+        setTimeout(() => socket.send(message), delay);
+      }
+    });
+  });
+  return {
+    lose(what) {
+      lost = what;
+    },
+    async drop() {
+      const before = sockets;
+      close();
+      await expect.poll(() => sockets, { timeout: 15_000 }).toBeGreaterThan(before);
+      await expect(page.locator('#components-reconnect-modal')).toBeHidden({ timeout: 15_000 });
+    },
+  };
 }

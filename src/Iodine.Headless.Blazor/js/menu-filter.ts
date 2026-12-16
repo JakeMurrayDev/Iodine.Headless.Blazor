@@ -23,7 +23,7 @@ import {
   skipListNavigation,
 } from './composite';
 import { eventInfo } from './event-info';
-import { getSession, isVirtualPointerEvent } from './interactions';
+import { getCommittedOpen, isVirtualPointerEvent } from './interactions';
 import { platform } from './platform';
 import {
   createTwinChannel,
@@ -645,8 +645,10 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
         return;
       }
       const wasOpen = options.open === true;
+      const wasKeyboardOpen = options.keyboardOpen === true;
       options = parseOptions<MenuFilterOptions>(optionsJson);
-      if (!wasOpen && options.open === true) {
+      // FilterDropdownRoot.tsx:60-68: both follow a change of the keyboard open too, as when a key moves an open menu to another trigger.
+      if (options.open === true && (!wasOpen || (options.keyboardOpen === true) !== wasKeyboardOpen)) {
         focusVisible = input.ownerDocument.activeElement === input || options.keyboardOpen === true;
         keyboardModality = options.keyboardOpen === true;
       }
@@ -878,9 +880,9 @@ function attachTrigger(trigger: HTMLElement, initial: MenuFilterOptions, channel
 
   const onKeyDown = (event: KeyboardEvent): void => {
     const owner = options.menuKey ? owners.get(options.menuKey) : undefined;
-    // MNU-ANI-09's note of 2026-12-17: the session hears of a close with the commit. The trigger's own options follow its
-    // render, a round trip later on Server, and the Input ignores a key relayed until then.
-    const isOpen = options.open === true && (!options.menuKey || getSession(options.menuKey)?.open !== false);
+    // MNU-KEY-28's note of 2026-12-17: every trigger of the menu reads the same open state, and it changes with the commit.
+    // This trigger's own options follow its render, a round trip later on Server, and an inactive trigger has no render.
+    const isOpen = getCommittedOpen(options.menuKey) ?? options.open === true;
     if (!isOpen || options.inBar === true || owner === undefined) {
       return;
     }

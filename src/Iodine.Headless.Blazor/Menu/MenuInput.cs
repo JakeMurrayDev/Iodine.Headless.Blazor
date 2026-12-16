@@ -211,7 +211,7 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
     // the popup was drawn, and the keys and the text typed until then met an input that had the old state.
     private void OnRootChanged()
     {
-        _ = InvokeAsync(SendOptionsAsync);
+        InvokeObserved(SendOptionsAsync);
         RequestRender();
     }
 
@@ -257,7 +257,7 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
             if (change.Seq > inputAck)
             {
                 inputAck = change.Seq;
-                _ = InvokeAsync(SendOptionsAsync);
+                InvokeObserved(SendOptionsAsync);
             }
         }
     }

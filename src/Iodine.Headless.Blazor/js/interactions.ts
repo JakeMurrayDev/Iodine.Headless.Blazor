@@ -1097,6 +1097,16 @@ export function getSession(token: string): InteractionSession | undefined {
 }
 
 /**
+ * Returns the open state C# last committed for a popup, which reaches its session ahead of the parts' own updates.
+ * @param token The session token.
+ * @returns The open state, or `undefined` until the session's own handle has attached, when nothing but the parts know it.
+ */
+export function getCommittedOpen(token: string | null | undefined): boolean | undefined {
+  const record = token ? sessions.get(token) : undefined;
+  return record?.channel ? record.open : undefined;
+}
+
+/**
  * Names the element the next relayed `focus-out` close without a trigger carries as its trigger element, such as a
  * popup trigger's focus guard, which the guard's own close names; a canceled close clears it.
  * @param session The session.

@@ -1,5 +1,5 @@
 import type { Locator } from '@playwright/test';
-import { test, expect, delayCircuit, stallModule, type Page, type RenderMode } from './helpers';
+import { test, expect, delayCircuit, droppingCircuit, stallModule, type Page, type RenderMode } from './helpers';
 
 // NumberField under a slow circuit (the release-readiness work of 2026-12-16, scenario findings 5, 7 and 8; NUM-KEY-01,
 // NUM-EVT-15): what a person types while C# still answers the step before it, or before the module attached, ends where the
@@ -390,53 +390,6 @@ for (const delay of [0, 100, 400]) {
 
 // R2-3 of that round: a connection that drops takes the messages under way with it, and Blazor sends none of them again, so a
 // submit waited for an answer that never came, until the next edit. The page says nothing but that the dialog closed.
-interface Circuit {
-  /** From now on loses what the page sends (`report`) or what the server does (`answer`), until the connection is back. */
-  lose(what: 'report' | 'answer'): void;
-  /** Closes the connection and waits for the circuit's next one, as a person does who sees the dialog. */
-  drop(): Promise<void>;
-}
-
-async function droppingCircuit(page: Page, delay: number): Promise<Circuit> {
-  let sockets = 0;
-  let lost: 'report' | 'answer' | null = null;
-  let close = (): void => {};
-  await page.routeWebSocket(/_blazor/, (socket) => {
-    const server = socket.connectToServer();
-    const own = ++sockets;
-    const passes = (what: 'report' | 'answer') => own === sockets && lost !== what;
-    if (own > 1) {
-      lost = null;
-    }
-    close = () => {
-      void socket.close({ code: 1006 }).catch(() => socket.close());
-      void server.close();
-    };
-    // What is lost is lost when it is sent, whenever it would have arrived.
-    socket.onMessage((message) => {
-      if (passes('report')) {
-        setTimeout(() => server.send(message), delay);
-      }
-    });
-    server.onMessage((message) => {
-      if (passes('answer')) {
-        setTimeout(() => socket.send(message), delay);
-      }
-    });
-  });
-  return {
-    lose(what) {
-      lost = what;
-    },
-    async drop() {
-      const before = sockets;
-      close();
-      await expect.poll(() => sockets, { timeout: 15_000 }).toBeGreaterThan(before);
-      await expect(page.locator('#components-reconnect-modal')).toBeHidden({ timeout: 15_000 });
-    },
-  };
-}
-
 for (const delay of [0, 100, 400]) {
   for (const [kinds, field] of [['nn', 'a number'], ['on', 'a code']] as const) {
     const [first, start, last] = kinds === 'nn' ? (['first', '7', '8'] as const) : (['first-0', '12345', '6'] as const);

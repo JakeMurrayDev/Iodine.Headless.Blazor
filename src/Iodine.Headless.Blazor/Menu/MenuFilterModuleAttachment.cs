@@ -8,14 +8,17 @@ namespace Iodine.Headless.Blazor;
 // 1 (a)): one MenuFilterTwin per part, attached after the render that created the part's element and after the portal's
 // move; an unchanged options record sends nothing (ADR 16 rule 7); a render during the pending first attach awaits it, then
 // sends its own options when they differ; a part that leaves while its attach is in flight gets TwinBase's no-op handle
-// (issue 132).
+// (issue 132). A connection that drops takes a call under way with it, and Blazor sends the render again but not the call, so
+// a render on Server sends options again whose early update has no answer yet (the release-readiness work of 2026-12-17).
 /// <summary>Attaches a filter part's <c>menu-filter</c> handle and sends its options when they changed.</summary>
 internal sealed class MenuFilterModuleAttachment : IAsyncDisposable
 {
     private readonly TaskCompletionSource attached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly bool repeatsUnanswered;
     private TwinHandle<MenuFilterOptions>? handle;
     private MenuFilterOptions? sent;
     private Task? attaching;
+    private Task? early;
     private bool disposed;
 
     /// <summary>Initializes a new instance of the <see cref="MenuFilterModuleAttachment"/> class.</summary>
@@ -23,6 +26,7 @@ internal sealed class MenuFilterModuleAttachment : IAsyncDisposable
     public MenuFilterModuleAttachment(IJSRuntime jsRuntime)
     {
         Twin = new MenuFilterTwin(jsRuntime);
+        repeatsUnanswered = TwinModuleCache.IsShared(jsRuntime);
     }
 
     /// <summary>Gets the part's twin, whose reports the part subscribes to.</summary>
@@ -60,8 +64,9 @@ internal sealed class MenuFilterModuleAttachment : IAsyncDisposable
             await attaching;
         }
 
-        if (handle is not null && options != sent)
+        if (handle is not null && (options != sent || early is { IsCompleted: false }))
         {
+            early = null;
             sent = options;
             await handle.UpdateAsync(options);
         }
@@ -75,7 +80,9 @@ internal sealed class MenuFilterModuleAttachment : IAsyncDisposable
         if (!disposed && handle is not null && options != sent)
         {
             sent = options;
-            await handle.UpdateAsync(options);
+            Task update = handle.UpdateAsync(options).AsTask();
+            early = repeatsUnanswered ? update : null;
+            await update;
         }
     }
 
