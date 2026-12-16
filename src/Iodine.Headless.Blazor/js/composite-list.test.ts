@@ -3714,25 +3714,91 @@ describe('list navigation rows without a Base UI title (port)', () => {
       }
     });
 
-    it.each(open)('port: after %s run on no later open once Escape or Tab was pressed or the focus left', { tags: ['coverage'] }, async (_, request) => {
-      for (const end of ['Escape', 'Tab', 'blur']) {
-        const { harness, chosen, commit } = pending();
+    it.each(open)('port: after %s run on no later open once Escape was pressed', { tags: ['coverage'] }, async (_, request) => {
+      const { harness, chosen, commit } = pending();
+      request(harness);
+      ['ArrowDown', 'Enter', 'Escape'].forEach((key) => keyDown(harness.reference, key));
+      commit();
+      await waitFor(() => {
+        expect(harness.floating).not.toBeNull();
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(chosen).toEqual([]);
+    });
+
+    // The third review of the fixes, 2026-12-16: the Enter came before the Tab, so in Base UI its item had run by then. The
+    // choice was lost whenever the connection was slower than the keys.
+    describe.each(['Tab', 'Shift+Tab', 'a press elsewhere'])('and %s leaves', (leaving) => {
+      it.each(open)('port: after %s run the item their Enter chose, and the focus stays where the user took it', async (_, request) => {
+        const { harness, chosen, commit } = pending({ focusItemOnOpen: true });
+        const next = document.createElement('button');
+        harness.reference.after(next);
         request(harness);
         keyDown(harness.reference, 'ArrowDown');
         keyDown(harness.reference, 'Enter');
-        if (end === 'blur') {
-          harness.reference.blur();
+        // An arrow after the Enter chooses nothing any more.
+        keyDown(harness.reference, 'ArrowDown');
+        const asked = harness.openRequests.length;
+        if (leaving === 'a press elsewhere') {
+          next.focus();
         } else {
-          keyDown(harness.reference, end);
+          expect(keyDown(harness.reference, 'Tab', { shiftKey: leaving === 'Shift+Tab' }).defaultPrevented).toBe(true);
         }
-        commit();
-        await waitFor(() => {
-          expect(harness.floating).not.toBeNull();
-        });
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        expect([end, chosen]).toEqual([end, []]);
-      }
+        // The close waits for the item: asked for now, it would end the list before the Enter ran.
+        expect(harness.openRequests.length).toBe(asked);
+        expect(document.activeElement).toBe(leaving === 'Shift+Tab' ? harness.reference : next);
+        const moved: Array<string | null> = [];
+        const onFocusIn = (event: FocusEvent): void => void moved.push((event.target as HTMLElement).id || null);
+        document.addEventListener('focusin', onFocusIn);
+        try {
+          commit();
+          await waitFor(() => {
+            expect(chosen).toEqual(['item-1']);
+          });
+          await settle();
+          await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+          if (leaving !== 'Shift+Tab') {
+            expect([document.activeElement, moved]).toEqual([next, []]);
+          }
+          if (leaving !== 'a press elsewhere') {
+            expect(harness.openRequests.slice(asked).map(({ open: opens, reason }) => [opens, reason])).toEqual([[false, 'focus-out']]);
+          }
+        } finally {
+          document.removeEventListener('focusin', onFocusIn);
+          next.remove();
+        }
+      });
     });
+  });
+
+  // The same in a submenu, whose trigger is an item of the open parent menu: the focus on the next control would close that menu.
+  it('port: a Tab after the Enter held for a submenu leaves the focus in its parent menu until the item has run', async () => {
+    let hold = true;
+    const harness = app({ list: { nested: true, focusItemOnOpen: true }, session: { onOpenChange: (open, details) => (hold && open ? details.cancel() : undefined) } });
+    harness.popup.answering = false;
+    const next = document.createElement('button');
+    harness.reference.after(next);
+    const chosen: string[] = [];
+    const choose = (event: KeyboardEvent): void => {
+      if (event.key === 'Enter' && event.target !== harness.reference) {
+        chosen.push((event.target as HTMLElement).id);
+      }
+    };
+    document.body.addEventListener('keydown', choose);
+    try {
+      harness.reference.focus();
+      fireClick(harness.reference);
+      ['ArrowDown', 'Enter'].forEach((key) => keyDown(harness.reference, key));
+      expect([keyDown(harness.reference, 'Tab').defaultPrevented, document.activeElement]).toEqual([true, harness.reference]);
+      hold = false;
+      harness.setOpen(true, 'trigger-press');
+      await waitFor(() => {
+        expect(chosen).toHaveLength(1);
+      });
+    } finally {
+      document.body.removeEventListener('keydown', choose);
+      next.remove();
+    }
   });
 
   // A list opened by a pointer gets its highlight from C#, in the update that applies its order: the focus follows a frame

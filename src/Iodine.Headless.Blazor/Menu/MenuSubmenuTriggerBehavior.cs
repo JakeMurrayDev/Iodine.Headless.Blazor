@@ -135,12 +135,14 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
     /// <summary>Gets a value indicating whether the submenu is open.</summary>
     public bool Open => trigger?.IsOpenedByTrigger ?? false;
 
+    // ADR 06 §2's marker waits, as MenuTriggerBehavior's. A filterable submenu's `menu-filter` handle attaches last: it tells a
+    // mouse press from a tap.
     /// <summary>Gets a task that completes when the trigger's handles are attached.</summary>
-    public Task TwinsAttached => Task.WhenAll(button.TwinAttached, interactions.TwinAttached, reference.TwinAttached);
-
-    // ADR 06 §2's marker waits, as MenuTriggerBehavior's: the last handle to attach, which tells a mouse press from a tap.
-    /// <summary>Gets a task that completes when a filterable submenu's trigger has its <c>menu-filter</c> handle, or at once for a plain submenu.</summary>
-    public Task FilterAttached => submenu?.Filter is null ? Task.CompletedTask : filterAttachedSignal.Task;
+    public Task TwinsAttached => Task.WhenAll(
+        button.TwinAttached,
+        interactions.TwinAttached,
+        reference.TwinAttached,
+        submenu?.Filter is null ? Task.CompletedTask : filterAttachedSignal.Task);
 
     /// <summary>Attaches the handles after the render, in their pinned order.</summary>
     /// <param name="enabled">Whether the part rendered its element.</param>

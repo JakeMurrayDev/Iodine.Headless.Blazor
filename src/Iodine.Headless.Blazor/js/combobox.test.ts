@@ -212,6 +212,23 @@ describe('the input', () => {
     expect(input.value).toBe('');
   });
 
+  // The third review of the fixes, 2026-12-16: the text an Enter chose arrives after a select-all pressed behind it. The write
+  // dropped the selection, so the next letter went to the end of the text and the second choice was lost.
+  it('port: a committed value keeps the whole text selected, and no smaller selection', () => {
+    const { input, handle } = setupInput('b');
+    input.focus();
+    input.select();
+    handle.update(options({ value: 'Berlin', valueRevision: 1 }));
+    expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(['Berlin', 0, 6]);
+    input.setSelectionRange(1, 3);
+    handle.update(options({ value: 'Bergen', valueRevision: 2 }));
+    expect([input.value, input.selectionStart === 0 && input.selectionEnd === 6]).toEqual(['Bergen', false]);
+    input.setSelectionRange(0, 0);
+    handle.update(options({ value: '', valueRevision: 3 }));
+    handle.update(options({ value: 'Lima', valueRevision: 4 }));
+    expect([input.value, input.selectionStart === 0 && input.selectionEnd === 4]).toEqual(['Lima', false]);
+  });
+
   // The Combobox audit's F4 and the Autocomplete audit's F1 (2026-12-01; NumberField's rule, ADR 04 Amendments 2026-11-03
   // (7)): every typed report is numbered, and C# acknowledges with each committed value the last report it had processed.
   // A value C# committed before it processed the newest report is stale against that typing (a transformed controlled text,
@@ -2100,6 +2117,22 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       });
     }
 
+    // The third review of the fixes, 2026-12-16: the same with the arrow pressed on the closed input, whose Enter the list
+    // itself holds. Leaving dropped it.
+    it('port: leaving the input before the open an arrow asked for runs the Enter that chose an item before it', async () => {
+      const { harness, input, clicks, show } = typed();
+      const next = document.createElement('button');
+      document.body.append(next);
+      ['ArrowDown', 'ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      next.focus();
+      harness.showList();
+      show(0);
+      harness.setOpen(true, 'list-navigation');
+      await vi.waitFor(() => expect(clicks).toEqual(['apple']));
+      expect(document.activeElement).toBe(next);
+      next.remove();
+    });
+
     it('port: an Escape typed before the query\'s open closes it, so the keys after it choose nothing', { tags: ['coverage'] }, () => {
       const { harness, input, clicks, show } = typed({ autoHighlight: 'input-change' });
       typeInto(input, 'p');
@@ -2226,6 +2259,34 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       it('port: left before C# has answered, a Combobox, which resets its text as it closes, drops the letter typed after an Enter', { tags: ['coverage'] }, () => {
         const { input, clicks, activeIndex } = leftEarly(null);
         expect([input.value, clicks, activeIndex]).toEqual(['p', [], null]);
+      });
+
+      // The third review of the fixes, 2026-12-16: the letters after an Enter wait, and an edit that cannot wait ran before them,
+      // so `x`, ArrowLeft, `y` gave `xy` at the wrong place and a select-all left the letters out.
+      it.each([
+        ['an arrow that moves the caret', (input: HTMLInputElement) => void keyDown(input, 'ArrowLeft')],
+        ['a shortcut', (input: HTMLInputElement) => void input.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true }))],
+        ['an input method', (input: HTMLInputElement) => void input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Process', keyCode: 229, which: 229, bubbles: true, cancelable: true } as KeyboardEventInit))],
+        ['a paste by the pointer', (input: HTMLInputElement) => void input.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', bubbles: true, cancelable: true }))],
+      ])('port: the letters that wait behind an Enter are in an Autocomplete\'s text before %s edits it', (name, edit) => {
+        const { input } = typed({ selection: 'none' });
+        typeInto(input, 'p');
+        ['Enter', 'x', 'y'].forEach((key) => keyDown(input, key));
+        expect([name, input.value]).toEqual([name, 'p']);
+        edit(input);
+        expect([name, input.value]).toEqual([name, 'pxy']);
+      });
+
+      it('port: a modifier alone keeps the letters behind an Enter waiting, and a Combobox keeps them from any edit', { tags: ['coverage'] }, () => {
+        const list = typed({ selection: 'none' });
+        typeInto(list.input, 'p');
+        ['Enter', 'x', 'Shift'].forEach((key) => keyDown(list.input, key));
+        expect(list.input.value).toBe('p');
+        const single = typed();
+        single.input.focus();
+        typeInto(single.input, 'p');
+        ['Enter', 'x', 'ArrowLeft'].forEach((key) => keyDown(single.input, key));
+        expect(single.input.value).toBe('p');
       });
 
       it('port: a pasted text, or leaving the input, drops the arrow after an Enter', { tags: ['coverage'] }, () => {

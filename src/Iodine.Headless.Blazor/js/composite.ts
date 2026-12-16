@@ -31,10 +31,12 @@ import {
   expectTypedOpen,
   getSession,
   isDialogSession,
+  hasMovedOn,
   isOpenTakenBack,
   isTypeableElement,
   isVirtualClick,
   isVirtualPointerEvent,
+  LIST_MOVED_ON_KEY,
   LIST_OPEN_FOCUS_KEY,
   noteCloseRequest,
   noteListFloating,
@@ -43,6 +45,7 @@ import {
   releaseSession,
   requestListOpen,
   type InteractionSession,
+  type ListMovedOn,
   type ListOpenFocus,
   type SessionOpenChangeDetails,
 } from './interactions';
@@ -2665,9 +2668,7 @@ interface ListState {
   heldOpen: boolean;
   /** The bound on the held keys' wait (HELD_KEYS_LIMIT_MS), running while any key is held; `null` otherwise. */
   heldTimer: ReturnType<typeof setTimeout> | null;
-  /** Where a Tab took the focus while the list's open awaited C#, and when: that open takes no focus from there. */
-  movedOn: { readonly to: Element; readonly at: number } | null;
-  /** How many of the held keys an Enter in the input followed (`keepHeldKeys`): it chose an item, so leaving the input keeps them. */
+  /** How many of the held keys the last Enter, or Space on an item, ends: it runs an item, so leaving the list keeps them. */
   heldForEnter: number;
   /** Whether the keys held for a typed open start at the first item, which the list highlights by itself. */
   heldFromFirst: boolean;
@@ -3061,10 +3062,10 @@ function clearOpenFocus(session: InteractionSession): void {
   delete session.dataRef.current[LIST_OPEN_FOCUS_KEY];
 }
 
-// Whether the focus still is where a Tab took it while the open awaited C#.
-function hasMovedOn(state: ListState, item: Element): boolean {
-  const { movedOn } = state;
-  return movedOn !== null && performance.now() - movedOn.at < HELD_KEYS_LIMIT_MS && activeElement(ownerDocument(item)) === movedOn.to;
+// Where the user took the focus while the list's open awaited C#: neither the list nor its focus manager takes it from there.
+function noteMovedOn(session: InteractionSession, to: Element): void {
+  const mark: ListMovedOn = { to, until: performance.now() + HELD_KEYS_LIMIT_MS };
+  session.dataRef.current[LIST_MOVED_ON_KEY] = mark;
 }
 
 // useListNavigation.ts:330-371 `focusItem`: the queued focus of CMP-ALG-23/ALG-31 and the scroll of CMP-STA-34.
@@ -3077,7 +3078,7 @@ function focusItem(state: ListState, handle: ListHandle): void {
       // nothing more.
       const shouldFocus = (): boolean => {
         state.focusWaits = false;
-        if (!hasMovedOn(state, item)) {
+        if (!hasMovedOn(handle.session)) {
           focusAndMark(state, handle, item);
         }
         return false;
@@ -3394,7 +3395,6 @@ function createListState(session: InteractionSession, list: CompositeListOptions
     heldKeys: [],
     heldOpen: session.open,
     heldTimer: null,
-    movedOn: null,
     heldForEnter: 0,
     heldFromFirst: false,
     heldForText: false,
@@ -3412,7 +3412,7 @@ function createListState(session: InteractionSession, list: CompositeListOptions
         dropHeldKeys(state);
       }
       if (!details.open) {
-        state.movedOn = null;
+        delete session.dataRef.current[LIST_MOVED_ON_KEY];
         state.heldForText = false;
       }
       const handle = currentHandle(state);
@@ -3663,6 +3663,10 @@ function typeaheadFocusOut(state: ListState, handle: ListHandle, event: FocusEve
   // taken it, and later a focus that goes nowhere is the page around a modal popup turning inert.
   if (!state.heldOpen || openingTriggerOf(handle.session) !== null || (next !== null && floating)) {
     leaveHeldKeys(state);
+    if (state.heldKeys.length > 0 && next !== null) {
+      // The keys up to an Enter still run, and the list they run in takes no focus from where the user is now.
+      noteMovedOn(handle.session, next);
+    }
   }
   if (handle.list().typeahead) {
     endTypeaheadSearch(state);
@@ -4270,20 +4274,39 @@ function leaveOpeningList(state: ListState, handle: ListHandle, event: KeyboardE
   if (!isHTMLElement(trigger)) {
     return false;
   }
-  dropHeldKeys(state);
-  noteCloseRequest(handle.session);
-  requestOpen(handle, false, 'focus-out', event, null);
+  const close = (): void => {
+    noteCloseRequest(handle.session);
+    requestOpen(handle, false, 'focus-out', event, null);
+  };
+  leaveHeldKeys(state);
+  const last = state.heldKeys.at(-1);
+  if (last) {
+    // An Enter before the Tab runs its item first, as in Base UI; a list its item leaves open closes behind it.
+    last.followers.push(close);
+    if (event.shiftKey || handle.list().nested) {
+      // The close returns the focus to the trigger. Taking it there now would close a Select before its item ran, and taking it
+      // out of the parent menu would close that one, and the submenu with it.
+      stopEvent(event);
+      return true;
+    }
+  } else {
+    close();
+  }
   const popup = state.floating?.element ?? handle.session.floatingElement;
   const order = tabbable(ownerDocument(trigger).body);
   const next = event.shiftKey ? trigger : order.slice(order.indexOf(trigger) + 1).find((element) => !element.hasAttribute(FOCUS_GUARD) && !contains(popup, element));
   if (next === undefined) {
     // The last control of the page: the browser's Tab goes on from the trigger.
-    trigger.focus();
+    if (!last) {
+      trigger.focus();
+    }
     return false;
   }
   stopEvent(event);
   next.focus();
-  state.movedOn = event.shiftKey ? null : { to: next, at: performance.now() };
+  if (!event.shiftKey) {
+    noteMovedOn(handle.session, next);
+  }
   return true;
 }
 
@@ -4372,6 +4395,9 @@ function holdPressedKey(state: ListState, handle: ListHandle, event: KeyboardEve
     preventSpaceClick(handle.element);
   }
   pushHeldKey(state, { handle, event, run: (held) => (state.heldOpen ? replayOnHighlight(state, held) : replayOn(handle.element, state, held)), followers: [], typeahead });
+  if (activates && !typeahead) {
+    state.heldForEnter = state.heldKeys.length;
+  }
   if (trigger !== null) {
     holdForTrigger(state, handle.session, trigger);
   }
@@ -4614,8 +4640,9 @@ function itemFocus(state: ListState, handle: ListHandle, event: FocusEvent): voi
 
 function itemClick(state: ListState, handle: ListHandle, event: MouseEvent): void {
   const item = itemOfEvent(state, event);
-  // Safari; skipped under virtual focus, which keeps the real focus on the reference.
-  if (item && handle.list().virtual !== true) {
+  // Safari; skipped under virtual focus, which keeps the real focus on the reference, and for an item whose Enter came before
+  // a Tab that has moved on.
+  if (item && handle.list().virtual !== true && !hasMovedOn(handle.session)) {
     item.focus({ preventScroll: true });
   }
 }

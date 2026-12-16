@@ -19,6 +19,7 @@ import {
   getNodeChildren,
   hasDroppedCloseBefore,
   hasListFloating,
+  hasMovedOn,
   isSessionCloseInFlight,
   isVirtualClick,
   isVirtualPointerEvent,
@@ -1608,6 +1609,10 @@ export function attach(
       if (listFocus !== undefined && listFocus !== closedOpenFocus) {
         return;
       }
+      // The same, where the user had moved on before the open came: its list focuses nothing either (2026-12-16).
+      if (session !== null && hasMovedOn(session)) {
+        return;
+      }
 
       let focusableElements: FocusableElement[] | null = null;
       const getDefaultFocusElement = () => {
@@ -1640,7 +1645,7 @@ export function attach(
       const preventScroll = elToFocus === floatingFocusElement;
       const shouldFocus = (element: FocusableElement = elToFocus): boolean => {
         // A popup that closed before this runs (tabbing out of a kept-mounted popup) does not pull focus back.
-        if (!open || disposed) {
+        if (!open || disposed || (session !== null && hasMovedOn(session))) {
           return false;
         }
 

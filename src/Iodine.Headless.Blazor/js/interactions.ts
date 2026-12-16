@@ -640,6 +640,28 @@ export interface SessionData {
 export const LIST_OPEN_FOCUS_KEY = 'iodine.composite.openFocus';
 
 /**
+ * The key of the session data slot where the `composite` module marks where the user took the focus while the list's open
+ * awaited C#, with a Tab or a press elsewhere (2026-12-16). That open takes no focus from there.
+ */
+export const LIST_MOVED_ON_KEY = 'iodine.composite.movedOn';
+
+/** The mark of {@link LIST_MOVED_ON_KEY}: the element that has the focus, and how long the mark counts. */
+export interface ListMovedOn {
+  readonly to: Element;
+  readonly until: number;
+}
+
+/**
+ * Tells whether the focus still is where the user took it while the list's open awaited C#.
+ * @param session The session of the list's popup.
+ * @returns Whether the open leaves the focus alone.
+ */
+export function hasMovedOn(session: InteractionSession): boolean {
+  const mark = session.dataRef.current[LIST_MOVED_ON_KEY] as ListMovedOn | undefined;
+  return mark !== undefined && performance.now() < mark.until && activeElement(ownerDocument(mark.to)) === mark.to;
+}
+
+/**
  * The key of the session data slot where this module marks a collapsed reopen: an open requested in the same task as a
  * close request of the same session, which React's batching would collapse into no change at all (issue 372, design point
  * 10l-1 (a), chosen by the user 2026-11-26). A focus manager reads it at the initial focus of the open whose recorded open

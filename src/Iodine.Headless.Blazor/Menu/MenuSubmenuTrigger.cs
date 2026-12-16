@@ -146,9 +146,6 @@ public sealed partial class MenuSubmenuTrigger : PartBase<MenuSubmenuTriggerStat
     /// <summary>Gets a task that completes when the trigger's handles are attached.</summary>
     internal Task TwinsAttached => behavior?.TwinsAttached ?? Task.CompletedTask;
 
-    /// <summary>Gets a task that completes when a filterable submenu's trigger has its <c>menu-filter</c> handle.</summary>
-    internal Task FilterAttached => behavior?.FilterAttached ?? Task.CompletedTask;
-
     /// <inheritdoc />
     protected override void OnInitialized()
     {

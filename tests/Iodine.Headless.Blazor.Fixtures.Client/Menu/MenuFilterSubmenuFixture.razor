@@ -411,8 +411,7 @@
         await Task.WhenAll(
             root.SessionAttached,
             needsParts ? Task.WhenAll(input!.FilterAttached, list!.FilterAttached) : waitsForPopup ? popup!.TwinAttached : Task.CompletedTask,
-            submenuTrigger?.TwinsAttached ?? Task.CompletedTask,
-            submenuTrigger?.FilterAttached ?? Task.CompletedTask);
+            submenuTrigger?.TwinsAttached ?? Task.CompletedTask);
         attached = true;
         StateHasChanged();
     }

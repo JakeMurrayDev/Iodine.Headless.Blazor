@@ -59,10 +59,11 @@ Keys pressed while a list is still opening wait for it, for up to five seconds. 
 | Open a `Select` or `Menu` again while it is closing. | The keys go to the list that is closing, as in Base UI, and the old value stays. A short closing animation makes this rare. |
 | Press <kbd>Escape</kbd> before a list has appeared. | The list doesn't open, and the keys before <kbd>Escape</kbd> choose nothing. In a submenu, the whole menu closes. |
 | Press <kbd>Tab</kbd> right after the arrow key that opens a `Combobox`. | The focus moves on, but the list opens and stays open until <kbd>Escape</kbd> or a press outside. |
+| Press <kbd>Tab</kbd> right after the <kbd>Enter</kbd> that chooses an item of a submenu. | The item runs, and the focus returns to the menu's button instead of moving on. |
 | Open, close and open a submenu without a pause. | The next keys act on the parent menu, and can choose one of its items. |
 | Type a letter right after the <kbd>Enter</kbd> that closes a `Combobox` without a choice. | The letter joins the old text, so the next choice can find no item. |
 | Move the focus from your own code while a list opens. | The list still opens and takes the focus. |
-| Close a `Select`, or a `Combobox` with chips, with <kbd>Escape</kbd> and choose again, all without a pause. | In rare cases another item is chosen. The field shows the chosen item. |
+| Close a `Menu`, a `Select` or a `Combobox` with chips with <kbd>Escape</kbd> and choose again, or switch between the menus of a `Menubar`, all without a pause. | In rare cases another item is chosen or run. A field shows the item it chose. |
 
 Some interactions send many small updates. Blazor Server stops sending render batches once 10 are waiting for the browser's acknowledgement, and one press on a slider makes ten. A render of your own caused by the same press then waits for another round trip. Raising the limit removes that wait, at the cost of some server memory for each slow connection:
 

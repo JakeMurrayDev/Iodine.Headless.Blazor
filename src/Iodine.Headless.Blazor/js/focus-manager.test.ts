@@ -4074,6 +4074,37 @@ describe('FloatingFocusManager', () => {
       expect(document.activeElement).toBe(listed.reference);
     });
 
+    // The third review of the fixes, 2026-12-16: a Tab pressed while the open awaited C# took the focus to the next control, and
+    // the popup took it from there as it opened, so the letters typed next were lost.
+    it.each(['before the arm', 'before the focus it asked for runs'])('port: an open the user moved on from %s takes no initial focus, unless the focus moved again', async (when) => {
+      for (const movedAgain of [false, true]) {
+        const left = markedList();
+        const next = element('button', 'next');
+        const other = element('button', 'other');
+        document.body.append(next, other);
+        left.reference.focus();
+        const move = () => {
+          next.focus();
+          left.data['iodine.composite.movedOn'] = { to: next, until: performance.now() + 5_000 };
+          if (movedAgain) {
+            other.focus();
+          }
+        };
+        if (when === 'before the arm') {
+          move();
+          left.attachLate();
+        } else {
+          // A popup that closes when the focus leaves its trigger holds its focus for that close instead.
+          left.attachLate({ closeOnFocusOut: false });
+          await Promise.resolve();
+          move();
+        }
+        await settle();
+        expect([movedAgain, document.activeElement]).toEqual([movedAgain, movedAgain ? left.one : next]);
+        [left.floating, left.reference, next, other].forEach((node) => node.remove());
+      }
+    });
+
     it('port: an arm with no open-focus mark takes the initial focus', { tags: ['coverage'] }, async () => {
       const plain = markedList();
       plain.reference.focus();

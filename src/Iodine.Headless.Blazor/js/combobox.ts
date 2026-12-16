@@ -426,7 +426,13 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     if (releasing || replayedKeys.has(event) || getTarget(event) !== element || !awaitsEnter()) {
       return false;
     }
-    if (keptKindOf(event) !== 'keep' && !(event.key.startsWith('Arrow') && element.getAttribute('aria-haspopup') === 'grid')) {
+    const kind = keptKindOf(event);
+    if (kind !== 'keep' && !(event.key.startsWith('Arrow') && element.getAttribute('aria-haspopup') === 'grid')) {
+      // A shortcut, an input method's key or an arrow that moves the caret acts on the text at once, so the letters before it
+      // have to be there. A modifier alone does nothing yet, and a Tab's focus-out writes them.
+      if (kind === 'pass' && (event.isComposing || event.which === 229 || !PASSING_KEYS.has(event.key))) {
+        writeBehindEnter();
+      }
       return false;
     }
     event.preventDefault();
@@ -436,6 +442,18 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
     waitBehindEnter();
     return true;
+  };
+
+  // Writes the letters that wait behind an Enter as if none had waited, where the text is the value (Autocomplete). Elsewhere
+  // they are the next query, which would undo the choice the Enter makes.
+  const writeBehindEnter = (): void => {
+    if (releasing || behindEnter.length === 0 || options.selection !== 'none') {
+      return;
+    }
+    const keys = behindEnter;
+    dropBehindEnter();
+    lastEnter = null;
+    keys.filter(({ key }) => key !== 'Enter').forEach((key) => runKeyDefault(element, key));
   };
 
   const waitBehindEnter = (): void => {
@@ -645,9 +663,19 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
   };
 
+  // The list holds an Enter until it can run it. The Enter comes before whatever takes the focus from the input next, a Tab
+  // or a press elsewhere, so it still runs then.
+  const holdEnter = (event: KeyboardEvent, replay: (open: boolean) => void): boolean => {
+    const held = holdListKey(element, event, replay);
+    if (held) {
+      keepHeldKeys(element);
+    }
+    return held;
+  };
+
   // Keeps an Enter with the keys of a list that has not attached.
   const holdEnterInList = (event: KeyboardEvent, submits: boolean): boolean =>
-    holdListKey(element, event, () => {
+    holdEnter(event, () => {
       replayEnter(event, submits);
       releaseBehindEnter();
     });
@@ -655,7 +683,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // Keeps an Enter for an open that awaits C#. Where C# declines it, the Enter is the closed input's. The list hears of the open
   // ahead of this input when it is still on the page from the last one.
   const holdEnterForOpen = (event: KeyboardEvent, submits: boolean): boolean =>
-    holdListKey(element, event, (open) => {
+    holdEnter(event, (open) => {
       if (!open && submits) {
         submitImplicitly(element);
       } else if (open && isListRendered()) {
@@ -819,16 +847,12 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // manages this input.
   const onFocusOut = (event: FocusEvent): void => {
     // C# opens the popup for a typed text although the focus has left meanwhile: the note closes it, as in Base UI.
-    const keys = behindEnter;
+    writeBehindEnter();
     dropBehindEnter();
-    if (options.selection === 'none') {
-      // The letters that wait behind an Enter are the value's: they are written as if none had waited.
-      keys.filter(({ key }) => key !== 'Enter').forEach((key) => runKeyDefault(element, key));
-    }
     const opening = openPending && !channel.synchronous;
     // An Escape can no longer reach this input before its next report (the independent review, 2026-12-01). An Enter typed
     // before the focus left chose its item first, as in Base UI, so the list still runs the keys it holds.
-    if (heldEnters.length === 0) {
+    if (heldEnters.length === 0 && (lastEnter === null || !isListKeyHeld(element, lastEnter))) {
       openPending = false;
       expectListOpen(element, false);
     }
@@ -850,6 +874,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   element.addEventListener('focusin', onFocusIn);
   element.addEventListener('compositionstart', onCompositionStart);
   element.addEventListener('compositionend', onCompositionEnd);
+  // A paste or a drop by the pointer, which no key announces.
+  element.addEventListener('beforeinput', writeBehindEnter);
   element.addEventListener('input', onInput);
   element.addEventListener('keydown', onKeyDown);
   doc.addEventListener('keydown', onKeyDownCapture, true);
@@ -894,7 +920,12 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         // During a composition the input keeps the composing text; its end reports the text, which supersedes this value.
         const next = composing ? null : resolveCommittedValue(seq, options.inputAck ?? 0, options.value, element.value);
         if (next !== null) {
+          // The text an Enter chose can come after a select-all: typing over it still replaces all of it.
+          const selectsAll = activeElement(doc) === element && element.selectionStart === 0 && element.selectionEnd === element.value.length && element.value !== '';
           element.value = next;
+          if (selectsAll) {
+            element.select();
+          }
           // React's tracker follows the write, so the text the composition ended on can be typed or pasted anew.
           compositionText = null;
         }
@@ -919,6 +950,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       element.removeEventListener('focusin', onFocusIn);
       element.removeEventListener('compositionstart', onCompositionStart);
       element.removeEventListener('compositionend', onCompositionEnd);
+      element.removeEventListener('beforeinput', writeBehindEnter);
       element.removeEventListener('input', onInput);
       element.removeEventListener('keydown', onKeyDown);
       doc.removeEventListener('keydown', onKeyDownCapture, true);

@@ -83,6 +83,17 @@ const rows: [List, string, Ending, string[]][] = [
   // The arrow asks the closed list for an open the application allows.
   ['combobox-refuses', 'b ArrowDown ArrowDown Enter', { ran: 'Berlin', text: 'Berlin' }, LATE],
   ['menu-refuses', 'Enter ArrowDown Enter', { ran: 'one' }, LATE],
+  // A Tab after the Enter that chooses: the item runs first. A modal list that has not gone yet leaves the focus on the page.
+  ['menu', 'Enter ArrowDown Enter Tab', { ran: 'two', focus: null }, LATE],
+  ['menu', 'Enter ArrowDown Enter Shift+Tab', { ran: 'two', focus: null }, LATE],
+  ['select', 'Enter ArrowDown Enter Tab', { ran: 'Lima', focus: null }, LATE],
+  ['select', 'Enter ArrowDown Enter Shift+Tab', { ran: 'Lima', focus: null }, LATE],
+  ['select-several', 'Enter p Enter Tab', { ran: 'Bern+Paris', focus: null }, LATE],
+  ['file', 'Enter ArrowDown Enter Tab', { ran: 'open', focus: null }, LATE],
+  ['combobox', 'ArrowDown Enter Tab', { ran: 'Berlin', text: 'Berlin', focus: 'autocomplete' }, LATE],
+  ['combobox', 'b ArrowDown Enter Tab', { ran: 'Berlin', text: 'Berlin', focus: 'autocomplete' }, LATE],
+  // The text the Enter chose comes after the select-all, and the letters replace all of it.
+  ['combobox-auto', 'b Enter ControlOrMeta+a p a Enter', { ran: 'Berlin Paris', text: 'Paris' }, LATE],
 ];
 
 // Past 300 ms a submenu's item runs some fifteen one-way delays after the first key, later than an assertion waits.
@@ -126,3 +137,53 @@ for (const { delay, pace } of [
     }
   });
 }
+
+// What a person types next must not depend on the connection either.
+test.describe('behind an Enter, 100 ms one way', () => {
+  test.beforeEach(({ mode }) => test.skip(mode === 'wasm', 'no circuit'));
+
+  for (const [list, keys, next] of [
+    ['select', 'Enter ArrowDown Enter Tab', 'menu-div'],
+    ['select-several', 'Enter p Enter Tab', 'chips'],
+    ['menu', 'Enter ArrowDown Enter Tab', 'select'],
+  ] as const) {
+    test(`the list that opens late leaves the focus on the control a Tab reached: ${list}: ${keys}`, async ({ page, mode }) => {
+      const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay: 100 });
+      await popupScripts(page);
+      await page.locator(`#${list}`).focus();
+      for (const key of keys.split(' ')) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(120);
+      }
+      await expect(page.locator(`#${next}`)).toBeFocused();
+      const moves = await page.evaluateHandle(() => {
+        const seen: string[] = [];
+        document.addEventListener('focusin', (event) => seen.push((event.target as Element).id));
+        return seen;
+      });
+      await expect(page.getByLabel('Ran', { exact: true })).not.toHaveText('');
+      await expect(page.locator('.sc-popup:visible')).toHaveCount(0);
+      expect(await moves.jsonValue()).toEqual([]);
+      await expect(page.locator(`#${next}`)).toBeFocused();
+      await expectNoProblems(page, scenario);
+    });
+  }
+
+  for (const [keys, text] of [
+    ['b Enter x ArrowLeft y', 'byx'],
+    ['b Enter x ControlOrMeta+a y', 'y'],
+    ['b e Enter x Shift+ArrowLeft y', 'bey'],
+  ] as const) {
+    test(`an edit meets the letters typed before it: autocomplete: ${keys}`, sameOnRc2(true), async ({ page, mode }) => {
+      const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay: 100 });
+      await popupScripts(page);
+      await page.locator('#autocomplete').focus();
+      for (const key of keys.split(' ')) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(120);
+      }
+      await expect(page.locator('#autocomplete')).toHaveValue(text);
+      await expectNoProblems(page, scenario);
+    });
+  }
+});
