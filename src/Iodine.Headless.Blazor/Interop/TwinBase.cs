@@ -590,7 +590,9 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
 
     private Task<IJSObjectReference?> ImportAsync()
     {
-        if (module is null)
+        // The release-readiness work of 2026-12-17: a failed import is not kept here either. A connection that drops while the
+        // page loads loses the answer, and the next attach after the interop's time limit then imports again.
+        if (module is null or { IsFaulted: true } or { IsCanceled: true })
         {
             // Issue 90: the runtime reports itself to the page at its first import (development warnings only).
             RuntimePageMarker.MarkOnce(jsRuntime);

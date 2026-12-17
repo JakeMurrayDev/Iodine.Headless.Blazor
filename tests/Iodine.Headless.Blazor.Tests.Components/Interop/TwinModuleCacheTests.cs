@@ -64,6 +64,24 @@ public sealed class TwinModuleCacheTests
         Assert.Equal(["import", "import", "attach", "attach"], runtime.Calls);
     }
 
+    // The release-readiness work of 2026-12-17: the twin kept its failed import, so a part that stays on the page (a root, a
+    // trigger, a kept-mounted popup) never got its module when the connection dropped while the page loaded, not even once the
+    // user was back.
+    [Theory(DisplayName = "port: a twin whose import was lost with the connection, or failed, imports again at its next attach")]
+    [Trait("Requirement", "ADR04-import-per-runtime")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_twin_imports_again_after_its_import_failed(bool timedOut)
+    {
+        RecordingRuntime runtime = new() { FailedImports = 1, ImportTimesOut = timedOut };
+        await using TestTwin twin = new(runtime);
+
+        await Assert.ThrowsAnyAsync<Exception>(async () => await twin.AttachAsync("base-ui-1", new TestTwinOptions()));
+        await twin.AttachAsync("base-ui-1", new TestTwinOptions());
+
+        Assert.Equal(["import", "import", "attach"], runtime.Calls);
+    }
+
     // PR 434's verifier, 2026-11-29: pins design point 10-179b (a)'s per-waiter shape; red when a shared task replaces the
     // per-waiter completions.
     [Fact(DisplayName = "port: twins that ask while the import is pending each get a completion of their own, resumed inline in the order they asked")]
@@ -222,6 +240,9 @@ public sealed class TwinModuleCacheTests
 
         public int FailedImports { get; set; }
 
+        /// <summary>Whether a failed import is one whose answer never came, which the interop's time limit cancels.</summary>
+        public bool ImportTimesOut { get; init; }
+
         public int ModuleDisposals { get; private set; }
 
         public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => InvokeAsync<TValue>(identifier, CancellationToken.None, args);
@@ -232,7 +253,7 @@ public sealed class TwinModuleCacheTests
             if (identifier == "import" && FailedImports > 0)
             {
                 FailedImports--;
-                return ValueTask.FromException<TValue>(new JSException("Iodine: the module failed to load."));
+                return ValueTask.FromException<TValue>(ImportTimesOut ? new TaskCanceledException("The interop call timed out.") : new JSException("Iodine: the module failed to load."));
             }
 
             return identifier switch
