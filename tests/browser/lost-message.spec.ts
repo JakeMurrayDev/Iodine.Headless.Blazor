@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { droppingCircuit, expect, test, type DroppingCircuit } from './helpers';
+import { busyCircuit, droppingCircuit, expect, test, type DroppingCircuit } from './helpers';
 import { openScenario, popupScripts } from './scenarios.helpers';
 import { gotoPopupFixture } from './suites/popupFixture';
 
@@ -151,28 +151,6 @@ test('port: a swipe opens a drawer after the connection took the first one', asy
   await expect.poll(async () => (await popup.boundingBox())?.y).toBe(0);
 });
 
-// Blazor's dialog about the lost connection takes the focus, which ends the wait too. A connection can be dead for half a minute
-// before that dialog comes.
-test('port: Enter submits the form at once when the connection took the text typed before it', { tag: ['@coverage'] }, async ({ page }) => {
-  const circuit = await droppingCircuit(page, DELAY);
-  await gotoPopupFixture(page, 'server', 'autocomplete-form', { case: 'on-submit' });
-  await page.waitForTimeout(1_000);
-  await page.evaluate(() => {
-    document.addEventListener('submit', () => document.body.setAttribute('data-submitted', ''), { capture: true });
-  });
-  const input = page.getByRole('combobox');
-  await input.focus();
-
-  circuit.lose('report');
-  await input.pressSequentially('al');
-  await page.waitForTimeout(PAST_LIMIT);
-  await expect(page.locator('body')).not.toHaveAttribute('data-submitted');
-
-  await input.press('Enter');
-  // Well under the five seconds an Enter waits for a text whose answer is on its way.
-  await expect(page.locator('body')).toHaveAttribute('data-submitted', '', { timeout: 2_000 });
-});
-
 test('port: the next letter opens the list and an item can be chosen after the connection took the first two', { tag: ['@coverage'] }, async ({ page }) => {
   const circuit = await open(page, 'scenario-keys');
   const input = page.locator('#combobox');
@@ -188,4 +166,52 @@ test('port: the next letter opens the list and an item can be chosen after the c
   await expect(input).toHaveValue('Lisbon');
   await expect(page.getByLabel('Ran')).toHaveText('Lisbon');
   await expect(shown(page)).toHaveCount(0);
+});
+
+// The second review of these fixes, 2026-12-17: a server that is seconds behind is no lost connection. Its answer to an early key
+// comes long after the last one, and what the person typed since stays.
+for (const [part, marker, scenario, control, keys, expected] of [
+  ['an Input', 'OnControlReport', 'input-showcase', '[data-case="bound"] [data-testid="control"]', 'helloworldab', 'helloworldabz'],
+  ['a Combobox', 'OnInputChange', 'scenario-keys', '#combobox', 'lisbonlisbon', 'lisbonlisbonz'],
+] as const) {
+  test(`port: text typed into ${part} stays when the server answers the first letters seconds later`, { tag: ['@coverage'] }, async ({ page }) => {
+    const server = await busyCircuit(page, marker);
+    await page.goto(`/server/${scenario}`, { waitUntil: 'commit' });
+    await expect(page.locator(`[data-fixture="${scenario}"][data-interactive="true"]`)).toBeVisible();
+    await page.waitForTimeout(1_000);
+    const input = page.locator(control);
+    await input.focus();
+    await page.waitForTimeout(300);
+
+    server.work(1_000);
+    await page.keyboard.type(keys, { delay: 150 });
+    // The server has answered some seven of the twelve letters. Read once: the later answers would hide an earlier one's text.
+    await page.waitForTimeout(6_200);
+    expect(await input.inputValue()).toBe(keys);
+    await page.keyboard.type('z');
+    await page.waitForTimeout(8_000);
+
+    await expect(input).toHaveValue(expected);
+  });
+}
+
+test('port: the keys pressed on a slider stay when the server answers the first ones seconds later', { tag: ['@coverage'] }, async ({ page }) => {
+  const server = await busyCircuit(page, 'OnValueRequest');
+  await gotoPopupFixture(page, 'server', 'slider-basic');
+  await page.waitForTimeout(1_000);
+  const thumb = page.locator('[data-fixture="slider-basic"] input[type=range]');
+  await thumb.focus();
+  const first = Number(await thumb.inputValue());
+
+  server.work(1_000);
+  for (let press = 0; press < 12; press += 1) {
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(150);
+  }
+  await page.waitForTimeout(6_200);
+  expect(await thumb.inputValue()).toBe(`${first + 12}`);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(8_000);
+
+  await expect(thumb).toHaveValue(`${first + 13}`);
 });

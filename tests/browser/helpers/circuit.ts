@@ -56,6 +56,35 @@ export async function delayCircuitMessages(page: Page, oneWayMs: number, marker:
   });
 }
 
+/** A server that can be made busy (`busyCircuit`). */
+export interface BusyCircuit {
+  /** From now on the server works `ms` on every report that matches. */
+  work(ms: number): void;
+}
+
+/**
+ * A server that works for a while on each of the page's messages that contain `marker`, one after the other, as a busy server
+ * does: what comes behind one waits its turn, so it falls further behind with every key. Call it before the page's first
+ * navigation.
+ */
+export async function busyCircuit(page: Page, marker: string): Promise<BusyCircuit> {
+  let each = 0;
+  await page.routeWebSocket(/_blazor/, (socket) => {
+    const server = socket.connectToServer();
+    let free = 0;
+    socket.onMessage((message) => {
+      free = Math.max(free, Date.now()) + (textOf(message).includes(marker) ? each : 0);
+      setTimeout(() => server.send(message), free - Date.now());
+    });
+    server.onMessage((message) => socket.send(message));
+  });
+  return {
+    work(ms) {
+      each = ms;
+    },
+  };
+}
+
 /** A hold on some of the page's reports to the Server circuit (`holdReports`). */
 export interface ReportHold {
   /** The number of reports held so far. */
