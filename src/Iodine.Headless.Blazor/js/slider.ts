@@ -8,7 +8,7 @@ import { eventInfo } from './event-info';
 import type { EventInfo } from './event-info';
 import { matchesFocusVisible } from './interactions';
 import { createFrameSlot } from './transitions';
-import { ANSWER_LIMIT_MS, attachTarget, createTwinChannel, disposeOnLost, parseOptions, resolveReference } from './twin';
+import { attachTarget, createTwinChannel, disposeOnLost, parseOptions, resolveReference } from './twin';
 import type { AttachTarget, DotNetTwin, TwinCaptures, TwinHandle, TwinOptions, TwinReferences } from './twin';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -530,8 +530,6 @@ export function attach(
   let values: number[] = options.values.slice();
   // ADR 04 Amendments 2026-11-18 (the revision rule): the revision of the module's last act.
   let actRevision = options.revision;
-  // The page's time of the last act.
-  let actedAt = 0;
   // F1 of the slider audit (2026-12-01): the revision of the last update whose values the module applied, sent with each
   // request as the value it was computed on, so C# can drop a request computed on the optimistic value of one it refused.
   let appliedRevision = options.revision;
@@ -848,7 +846,6 @@ export function attach(
   // may answer inside it.
   function act(next: number[], reason: SliderReason, thumbIndex: number, event: Event | undefined, replay: (() => void) | null, swapFrom: number | null = null): number {
     actRevision += 1;
-    actedAt = performance.now();
     const revision = actRevision;
     pending.set(revision, { base: appliedRevision, swapFrom, replay });
     // A twin that answers nothing (a lost circuit) leaves its acts unanswered; the oldest are let go, far more than a round
@@ -1462,15 +1459,14 @@ export function attach(
       appliedRevision = Math.max(appliedRevision, next.revision);
       actRevision = Math.max(actRevision, next.revision);
       rolledBackAt = Math.max(rolledBackAt, next.revision);
-    } else if (next.revision >= actRevision || performance.now() - actedAt >= ANSWER_LIMIT_MS) {
-      // ADR 04 Amendments 2026-11-18: an update older than the last act keeps the module's values. One that comes five seconds
-      // after that act does not: the act was lost with the connection, and C# never reaches its revision (2026-12-17).
+    } else if (next.revision >= actRevision) {
+      // ADR 04 Amendments 2026-11-18: an update older than the last act keeps the module's values.
       values = next.values.slice();
       // F2 of the slider audit: the gesture's collision baseline is the live values, as Base UI's `useValueAsRef(values)`
       // re-reads them on every render, so a value C# applied mid-gesture (a grown range, a reset) is the next move's base.
       latestValues = values;
       appliedRevision = next.revision;
-      actRevision = Math.max(actRevision, next.revision);
+      actRevision = next.revision;
     }
 
     // The update answers every act up to its revision. A `stale` answer (F1) is C#'s drop of an act computed on a value it

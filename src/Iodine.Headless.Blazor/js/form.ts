@@ -8,7 +8,6 @@ import { activeElement, closest, getTarget, ownerDocument, ownerWindow } from '.
 import { decide } from './decide';
 import { eventInfo, type EventInfo } from './event-info';
 import {
-  ANSWER_LIMIT_MS,
   createTwinChannel,
   disposeOnLost,
   parseOptions,
@@ -694,12 +693,6 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
   let enterTimer: ReturnType<typeof setTimeout> | undefined;
   // ADR 04 Amendments 2026-11-18 decision 6 (widened to this module 2026-12-01): the revision of the last `input` report.
   let inputRevision = 0;
-  // The page's time of the last input report.
-  let inputReportedAt = 0;
-  const nextInputRevision = (): number => {
-    inputReportedAt = performance.now();
-    return ++inputRevision;
-  };
   const checkable = isCheckable(element);
 
   function report(type: FormControlReport['type'], event: Event | undefined, extra?: Partial<FormControlReport>): void {
@@ -745,8 +738,7 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
       // a value older than the module's last input report is C#'s answer to an earlier keystroke, so it is not written over
       // the keys typed since; their own reports bring the value C# settles on. A rollback is such an answer too (amended
       // 2026-12-16): a consumer that normalizes the text answers every key with one.
-      // Five seconds after the last report nothing answers it any more: it was lost with the connection (2026-12-17).
-      const current = (next.valueRevision ?? 0) >= inputRevision || performance.now() - inputReportedAt >= ANSWER_LIMIT_MS;
+      const current = (next.valueRevision ?? 0) >= inputRevision;
       if (!keepLiveValue && current && next.value != null && valueOf(element) !== next.value) {
         setConsumerValue(next.value);
       }
@@ -777,7 +769,7 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
       return;
     }
     tracked = current;
-    report('input', event, { revision: nextInputRevision() });
+    report('input', event, { revision: ++inputRevision });
   }
 
   function onBlur(event: Event): void {
@@ -971,7 +963,7 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
   // After the autofocus, whose focus `reportFocusIfActive` reports below.
   element.addEventListener('focus', onFocus);
   if (editedBeforeAttach) {
-    report('input', undefined, { revision: nextInputRevision() });
+    report('input', undefined, { revision: ++inputRevision });
   }
   if (reports && !options.disabled) {
     reportFocusIfActive();
@@ -989,7 +981,7 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
         const current = valueOf(element);
         if (current !== tracked) {
           tracked = current;
-          report('input', undefined, { revision: nextInputRevision() });
+          report('input', undefined, { revision: ++inputRevision });
         }
       } else {
         listen(options.reportEvents !== false);

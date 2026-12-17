@@ -426,27 +426,19 @@ describe('control', () => {
     expect(element.value).toBe('reset');
   });
 
-  // The review of the lost answers, 2026-12-17: C# never reaches the revision of a letter that was lost with the connection, so
-  // the input took no value of the consumer's any more until the next letter.
-  it('port: writes the controlled value again five seconds after an input report that was lost with the connection', () => {
-    vi.useFakeTimers({ toFake: ['performance'] });
-    try {
-      const element = input('<input id="control" value="" />');
-      const { handle } = attachControl(element, { controlled: true, value: '' });
-      type(element, 'a');
-      type(element, 'ab');
-      handle.update(controlJson({ controlled: true, value: 'a', valueRevision: 1 }));
-      vi.advanceTimersByTime(4_999);
-      handle.update(controlJson({ controlled: true, value: 'early', valueRevision: 1 }));
-      expect(element.value).toBe('ab');
+  // The second review of the lost answers, 2026-12-17: a server that is seconds behind answers an early letter long after the last
+  // one. No wait, however long, makes that answer newer than what the person typed.
+  it('port: a controlled value older than the last input is not written however late it comes', { tags: ['coverage'] }, () => {
+    vi.useFakeTimers();
+    const element = input('<input id="control" value="" />');
+    const { handle } = attachControl(element, { controlled: true, value: '' });
 
-      vi.advanceTimersByTime(1);
-      handle.update(controlJson({ controlled: true, value: '', valueRevision: 1 }));
+    type(element, 'a');
+    type(element, 'ab');
+    vi.advanceTimersByTime(60_000);
+    handle.update(controlJson({ controlled: true, value: 'a', valueRevision: 1 }));
 
-      expect(element.value).toBe('');
-    } finally {
-      vi.useRealTimers();
-    }
+    expect(element.value).toBe('ab');
   });
 
   // FFI-FRM-30 (audit F7): the default value follows every controlled value the module applies, as React's attribute sync
