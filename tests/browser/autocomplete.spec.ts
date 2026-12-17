@@ -138,8 +138,6 @@ test.describe('<Autocomplete.Root />', () => {
     await expect(options(page).first()).toHaveAttribute('data-highlighted', '');
   });
 
-  // The Autocomplete audit's F4 (2026-12-01; AUT-STA-05, AUT-STA-12): a typed query that keeps banana first emits no
-  // highlight (AriaCombobox.tsx:1213-1227), so the completion the Backspace cleared stays cleared.
   // The review of the release-readiness work, 2026-12-17: on Server the close that the Backspace asked for took the keys typed for
   // the next letter's popup with it, and a kept-mounted list got its highlight a round trip after it opened. Each Enter chose nothing.
   for (const { what, keys, gap, query } of [
@@ -164,6 +162,8 @@ test.describe('<Autocomplete.Root />', () => {
     });
   }
 
+  // The Autocomplete audit's F4 (2026-12-01; AUT-STA-05, AUT-STA-12): a typed query that keeps banana first emits no
+  // highlight (AriaCombobox.tsx:1213-1227), so the completion the Backspace cleared stays cleared.
   test('port: mode="both" with autoHighlight lets a Backspace shorten a completed match', async ({ page, mode }) => {
     const fixture = await goto(page, mode, { mode: 'both', autoHighlight: 'true' });
     await typeText(page, 'b');

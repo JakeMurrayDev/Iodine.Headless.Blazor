@@ -314,6 +314,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   let releasing = false;
   // Whether the last text was typed (autofill and a spelling correction highlight nothing), and the user's highlights before it.
   let lastTyped = false;
+  // Whether Escape was pressed after the last text: the open that text asked for is not what an Enter waits for then.
+  let escapedSinceText = false;
   // Whether the page showed the popup open by the last update that said so: an `aria-expanded` of `false` is a close from there.
   let shownExpanded = false;
   let actsAtText = 0;
@@ -326,6 +328,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       escaped = false;
       lastEnter = null;
       lastTyped = typed;
+      escapedSinceText = false;
       actsAtText = listHighlightActs(element);
       // A text no key typed (a paste, an input method's) is there already, so the keys before it have nothing to act on.
       if (!releasing) {
@@ -557,6 +560,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       element.scrollLeft = event.key === 'Home' ? 0 : rtl ? -scrollAmount : scrollAmount;
       return;
     }
+    if (event.key === 'Escape') {
+      escapedSinceText = true;
+    }
     if (event.key === 'Escape' && !(event === keyDownAtStart ? mountedAtStart : isMounted()) && openPending && !options.inline && element.value !== '') {
       // The Autocomplete audit's F3 (2026-12-01): on Server the typed open has not arrived; in Base UI it opened in the
       // change's handler, so this Escape closes the popup and keeps the text (CMB-DIS-02), and goes no further. C# closes the
@@ -607,15 +613,17 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     if (event.which === 229 || (event.key === 'Enter' && escaped)) {
       return;
     }
-    if (event.key === 'Enter' && shownExpanded && !options.inline && element.getAttribute('aria-expanded') === 'false') {
-      // The page shows the popup closed ahead of this input's update, so the Enter is the closed input's, and the form's.
+    // The page shows the popup closed ahead of this input's update, so the Enter is the closed input's, and the form's: unless a
+    // text typed since has its own open on the way. (A closed <textarea> has no `aria-expanded`.)
+    const shownClosed = shownExpanded && !options.inline && element.getAttribute('aria-expanded') !== 'true';
+    if (event.key === 'Enter' && shownClosed && !(openPending && !escapedSinceText)) {
       return;
     }
     if (event.key === 'Enter') {
       lastEnter = event;
       selectedBehindEnter = false;
     }
-    const pending = !options.open && !options.inline && openPending && !channel.synchronous;
+    const pending = (!options.open || shownClosed) && !options.inline && openPending && !channel.synchronous;
     if (event.key === 'Enter' && (options.inputAck ?? 0) < seq && (pending || (options.open && isListShown()))) {
       // The F6 follow-up: the query's items have not rendered yet; the Enter waits for C#'s acknowledgement. So does one
       // pressed before the open the query asked for, which Base UI's Enter finds open.
@@ -924,7 +932,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         } else if (wasOpen) {
           // The close of an earlier text (a Backspace that emptied the input), with the next letter already typed: C# has that
           // letter's open still to decide, and the keys after the letter are its popup's (the review of 2026-12-17).
-          expectListOpen(element, true, options.autoHighlight != null);
+          expectListOpen(element, true, options.autoHighlight != null, true);
         }
       } else if (isMounted() && (options.inputAck ?? 0) >= openingSeq) {
         // Not before the page shows the popup: the update can come ahead of the batch that does. Nor before C# answered the

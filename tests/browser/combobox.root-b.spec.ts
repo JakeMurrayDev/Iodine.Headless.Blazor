@@ -926,6 +926,28 @@ test.describe('<Combobox.Root />', () => {
       await expect(page.getByRole('listbox')).toHaveCount(0);
     });
 
+    // The third review, 2026-12-17: the letter's own popup was on its way while the page still told of the one Escape closed.
+    test('port: Enter after an Escape and a letter chooses an item of the letter\'s popup, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      const box = await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, form: true, animations: '1' });
+      const field = page.getByRole('combobox');
+      await field.focus();
+      await page.keyboard.press('l');
+      await expect(page.getByRole('option')).toHaveCount(5);
+      await page.waitForTimeout(400);
+      for (const key of ['Escape', 'l', 'Enter']) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(75);
+      }
+
+      // The letter joins the text that the close clears a round trip later (Server), or comes after the clear.
+      await expect(field).toHaveValue(/^(Oslo|Lille)$/);
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      expect(await box.getAttribute('data-submits')).toBeNull();
+    });
+
     test('highlights the first matching item after IME composition', async ({ page, mode }) => {
       await gotoRoot(page, mode, { items: 'apple|banana|cherry', autoHighlight: true, openOnInputClick: false });
 

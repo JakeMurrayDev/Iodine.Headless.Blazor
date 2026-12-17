@@ -2246,10 +2246,93 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         show(1);
         harness.setOpen(true);
         typeInto(input, 'pi');
+        keyDown(input, 'Escape');
         input.setAttribute('aria-expanded', 'false');
         expect([keyDown(input, 'Enter').defaultPrevented, clicks]).toEqual([held, []]);
       });
     }
+
+    // Within the round trip between the page's close and the input's update, a letter typed since asks for an open of its own.
+    it.each([
+      ['a Backspace that emptied the input', 'before', 'Enter', ['apple']],
+      ['a Backspace that emptied the input', 'after', 'ArrowDown and Enter', ['pineapple']],
+      ['an Escape', 'before', 'Enter', ['apple']],
+      ['an Escape', 'after', 'ArrowDown and Enter', ['pineapple']],
+    ])('port: after %s, a letter typed %s the page shows the popup closed keeps %s for its own popup', (how, when, keys, chosen) => {
+      const { harness, handle, input, clicks, show } = typed({ autoHighlight: 'input-change' });
+      typeInto(input, 'b');
+      harness.setItems(['banana']);
+      harness.showList();
+      input.setAttribute('aria-expanded', 'true');
+      show(1);
+      harness.setOpen(true);
+      let ack = 1;
+      if (how === 'an Escape') {
+        keyDown(input, 'Escape');
+      } else {
+        typeInto(input, '');
+        ack = 2;
+      }
+      if (when === 'before') {
+        typeInto(input, 'p');
+      }
+      harness.popup.answering = false;
+      harness.setOpen(false);
+      input.setAttribute('aria-expanded', 'false');
+      if (when === 'after') {
+        typeInto(input, 'p');
+      }
+      const prevented = keys.split(' and ').map((key) => keyDown(input, key).defaultPrevented);
+      handle.update(options({ open: false, inputAck: ack, autoHighlight: 'input-change' }));
+      harness.setItems(['apple', 'pineapple']);
+      harness.showList();
+      input.setAttribute('aria-expanded', 'true');
+      show(ack + 1);
+      harness.setOpen(true);
+      expect([prevented.includes(false), clicks]).toEqual([false, chosen]);
+    });
+
+    it('port: the arrow typed behind a wrong letter, a Backspace and the right letter survives both the first popup and its close', () => {
+      const { harness, handle, input, clicks, show } = typed({ autoHighlight: 'input-change' });
+      typeInto(input, 'b');
+      typeInto(input, '');
+      typeInto(input, 'p');
+      keyDown(input, 'ArrowDown');
+      keyDown(input, 'Enter');
+      harness.setItems(['banana']);
+      harness.showList();
+      show(1);
+      harness.setOpen(true);
+      harness.popup.answering = false;
+      harness.setOpen(false);
+      handle.update(options({ open: false, inputAck: 2, autoHighlight: 'input-change' }));
+      expect(clicks).toEqual([]);
+
+      harness.setItems(['apple', 'pineapple']);
+      harness.showList();
+      show(3);
+      harness.setOpen(true);
+      expect(clicks).toEqual(['pineapple']);
+    });
+
+    // A controlled `Open` that stays false answers the arrow's open with a close of a popup that never opened.
+    it('port: an Enter behind the arrow whose open the application left closed is the form\'s', async () => {
+      const { harness, input } = typed({ autoHighlight: 'input-change' });
+      const form = document.createElement('form');
+      let submits = 0;
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        submits += 1;
+      });
+      input.before(form);
+      form.append(input, Object.assign(document.createElement('button'), { type: 'submit' }));
+      input.focus();
+      keyDown(input, 'ArrowDown');
+      keyDown(input, 'Enter');
+      harness.setOpen(false);
+      await Promise.resolve();
+      expect(submits).toBe(1);
+    });
 
     for (const [does, enters, chosen] of [
       ['runs the arrow and the Enter that chose an item before it', true, ['pineapple']],

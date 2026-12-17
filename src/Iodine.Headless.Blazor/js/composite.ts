@@ -1475,7 +1475,7 @@ interface AttachedElement extends HTMLElement {
   [listItemHighlight]?: (item: Element, event: Event | undefined) => boolean;
   [listMoveFrom]?: (item: Element, event: KeyboardEvent) => boolean;
   [listKeyHold]?: (event: KeyboardEvent, replay: (open: boolean) => void) => boolean;
-  [typedListOpen]?: (expected: boolean | 'answered' | 'declined', highlightsFirst: boolean) => void;
+  [typedListOpen]?: (expected: boolean | 'answered' | 'declined', highlightsFirst: boolean, again: boolean) => void;
   [heldKeysKeep]?: () => void;
   [heldKeyQuery]?: (event: KeyboardEvent) => boolean;
   [submenuArrival]?: () => void;
@@ -2479,9 +2479,10 @@ export function isListKeyHeld(element: Element, event: KeyboardEvent): boolean {
  * @param element The input with an attached reference list handle.
  * @param expected Whether the open is on its way, or C#'s answer to the text: `'answered'` with it, `'declined'` without.
  * @param highlightsFirst Whether the list then opens with its first item highlighted, which the held keys move on from.
+ * @param again Whether the list may have heard of this open already: the keys it holds for it stay.
  */
-export function expectListOpen(element: Element, expected: boolean | 'answered' | 'declined', highlightsFirst = false): void {
-  (element as AttachedElement)[typedListOpen]?.(expected, highlightsFirst);
+export function expectListOpen(element: Element, expected: boolean | 'answered' | 'declined', highlightsFirst = false, again = false): void {
+  (element as AttachedElement)[typedListOpen]?.(expected, highlightsFirst, again);
 }
 
 /**
@@ -3447,7 +3448,12 @@ function createListState(session: InteractionSession, list: CompositeListOptions
       // The held keys belong to the open state they were pressed under. A close that comes while C# has a typed text still to
       // answer is an earlier text's, and the keys are for the open that text asks for (the review of 2026-12-17).
       if (details.open !== state.heldOpen && !(state.heldForText && !details.open)) {
-        dropHeldKeys(state);
+        if (!details.open && !session.open) {
+          // A controlled `Open` the application left closed: no popup closed, the open was refused, as by a cancel.
+          queueMicrotask(() => state.onOpenDeclined());
+        } else {
+          dropHeldKeys(state);
+        }
       }
       const handle = currentHandle(state);
       if (!handle) {
@@ -5327,13 +5333,15 @@ function attachList(
     element[heldKeysKeep] = () => {
       state.heldForEnter = state.heldKeys.length;
     };
-    element[typedListOpen] = (expected, highlightsFirst) => {
+    element[typedListOpen] = (expected, highlightsFirst, again) => {
+      const awaited = again && state.heldForText;
       state.heldForText = expected === true;
       if (expected === 'answered') {
         replayHeldKeys(state, session);
         return;
       }
-      if (expected !== 'declined') {
+      // The close of an earlier text tells of the same open again: the keys held for it stay.
+      if (expected !== 'declined' && !(expected === true && awaited)) {
         dropHeldKeys(state);
       }
       state.heldFromFirst = expected === true && highlightsFirst;
