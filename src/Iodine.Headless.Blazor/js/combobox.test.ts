@@ -2654,3 +2654,131 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
   });
 });
 
+
+// The review of the lost answers, 2026-12-17: the report of a typed text that was lost with the connection is never
+// acknowledged. After five seconds the input goes by what C# last said, so nothing waits for that acknowledgement any more.
+describe('port: a typed text lost with the connection', () => {
+  let cleanup = (): void => {};
+  afterEach(() => cleanup());
+
+  function setupLost() {
+    vi.useFakeTimers();
+    let declines = true;
+    const form = document.createElement('form');
+    document.body.append(form);
+    let submits = 0;
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      submits += 1;
+    });
+    const harness = createListHarness({
+      reference: 'input',
+      floatingRole: 'listbox',
+      items: ['apple', 'banana'],
+      itemAttributes: () => ({ role: 'option' }),
+      list: { virtual: true, focusItemOnOpen: false },
+      container: form,
+      session: { onOpenChange: (open, details) => (declines && open ? details.cancel() : undefined) },
+    });
+    harness.popup.answering = false;
+    const fake = createFakeTwin();
+    const input = harness.reference as HTMLInputElement;
+    const handle = createAttach(desktop)(input, options({ open: false }), fake.twin);
+    const clicks: string[] = [];
+    const recordClick = (event: MouseEvent): void => void clicks.push((event.target as Element).textContent ?? '');
+    document.addEventListener('click', recordClick);
+    cleanup = (): void => {
+      vi.useRealTimers();
+      document.removeEventListener('click', recordClick);
+      handle.dispose();
+      harness.dispose();
+      form.remove();
+    };
+    input.focus();
+    const key = (name: string): KeyboardEvent => {
+      const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, composed: true });
+      input.dispatchEvent(event);
+      return event;
+    };
+    return {
+      harness,
+      handle,
+      input,
+      clicks,
+      key,
+      listId: `${harness.popup.token}-floating`,
+      submits: () => submits,
+      type(text: string): void {
+        input.value = text;
+        input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+      },
+      accept(): void {
+        declines = false;
+      },
+    };
+  }
+
+  it('port: an Enter five seconds after a lost text is the form\'s at once', { tags: ['coverage'] }, () => {
+    const lost = setupLost();
+    lost.type('p');
+    vi.advanceTimersByTime(5_000);
+
+    expect([lost.key('Enter').defaultPrevented, lost.key('Enter').defaultPrevented]).toEqual([false, false]);
+    expect(lost.submits()).toBe(0);
+  });
+
+  it('port: an Enter held for a lost text runs on nothing, and the next one is the form\'s', { tags: ['coverage'] }, () => {
+    const lost = setupLost();
+    lost.type('p');
+    vi.advanceTimersByTime(1_000);
+    lost.key('Enter');
+    vi.advanceTimersByTime(10_000);
+
+    expect(lost.submits()).toBe(0);
+    expect(lost.clicks).toEqual([]);
+    expect(lost.key('Enter').defaultPrevented).toBe(false);
+  });
+
+  it('port: the list opened after a lost text takes its keys at once', () => {
+    const lost = setupLost();
+    lost.type('p');
+    vi.advanceTimersByTime(5_000);
+    lost.accept();
+    lost.key('ArrowDown');
+    lost.key('ArrowDown');
+    lost.harness.setOpen(true, 'list-navigation');
+    lost.handle.update(options({ open: true, mounted: true, listId: lost.listId, inputAck: 0 }));
+    vi.advanceTimersByTime(100);
+
+    lost.key('Enter');
+
+    expect(lost.clicks).toHaveLength(1);
+  });
+
+  it('port: a value C# commits after a lost text is written to the input', () => {
+    const lost = setupLost();
+    lost.type('p');
+    lost.handle.update(options({ open: false, value: 'apple', valueRevision: 1, inputAck: 0 }));
+    expect(lost.input.value).toBe('p');
+
+    vi.advanceTimersByTime(5_000);
+    lost.handle.update(options({ open: false, value: 'banana', valueRevision: 2, inputAck: 0 }));
+
+    expect(lost.input.value).toBe('banana');
+  });
+
+  it('port: a text C# acknowledged is not counted as lost five seconds later', { tags: ['coverage'] }, () => {
+    const answered = setupLost();
+    answered.type('p');
+    answered.accept();
+    answered.harness.setOpen(true, 'input-change');
+    answered.handle.update(options({ open: true, mounted: true, listId: answered.listId, inputAck: 1 }));
+    vi.advanceTimersByTime(100);
+    answered.key('ArrowDown');
+    vi.advanceTimersByTime(10_000);
+
+    answered.key('Enter');
+
+    expect(answered.clicks).toEqual(['apple']);
+  });
+});
