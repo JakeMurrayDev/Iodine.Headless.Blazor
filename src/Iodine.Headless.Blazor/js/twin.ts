@@ -116,6 +116,12 @@ function answersSynchronously(twin: DotNetTwin): boolean {
 }
 
 /**
+ * How long a module waits for C#'s answer before the request counts as lost with the connection, in milliseconds: the bound of
+ * the keys a list holds. Blazor sends nothing again after a reconnect, so an answer that never comes must not be waited for.
+ */
+export const ANSWER_LIMIT_MS = 5_000;
+
+/**
  * Creates a module's channel to its twin.
  * @param twin The twin's `DotNetObjectReference` received with `attach`.
  * @returns The channel; its synchronous-invoke detection is cached for the channel's lifetime.

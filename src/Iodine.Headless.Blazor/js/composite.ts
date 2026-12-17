@@ -2705,7 +2705,7 @@ interface ListState {
   readonly descendantTargets: Set<Element>;
   readonly typeahead: TypeaheadState;
   readonly onOpenChange: (details: SessionOpenChangeDetails) => void;
-  readonly onOpenDeclined: () => void;
+  readonly onOpenDeclined: (lost?: boolean) => void;
   /** The element the highlight was last written on, for an item change's comparison (itemsChangeHighlight). */
   highlightedItem: HTMLElement | null;
   /**
@@ -3472,12 +3472,15 @@ function createListState(session: InteractionSession, list: CompositeListOptions
     },
     // The second review of the fixes, 2026-12-16: an application can refuse one open and allow the next. The keys pressed for
     // the refused one act on the closed trigger or input, as they do in Base UI.
-    onOpenDeclined: () => {
+    // Not for an open lost with the connection: seconds later they would open the list and choose an item unseen.
+    onOpenDeclined: (lost = false) => {
       if (state.heldOpen) {
         const held = state.heldKeys;
         dropHeldKeys(state);
         state.heldOpen = false;
-        runKeys(state, session, held, false);
+        if (!lost) {
+          runKeys(state, session, held, false);
+        }
       }
     },
   };

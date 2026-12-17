@@ -11,6 +11,7 @@ import {
   armMenuRelease,
   attach,
   createEventEmitter,
+  expectTypedOpen,
   getNodeAncestors,
   getNodeChildren,
   getSession,
@@ -23,6 +24,8 @@ import {
   noteCloseRequest,
   noteDroppedClose,
   noteInitialFocusArmed,
+  OPEN_DECLINED_EVENT,
+  openingTriggerOf,
   requestListOpen,
   resetInteractionsForTest,
   subscribeCloseSettled,
@@ -5506,6 +5509,103 @@ describe('port: a trigger request in flight (Server)', () => {
     press(button);
 
     expect(presses(popup)).toEqual([true, true]);
+  });
+
+  // The release-readiness work of 2026-12-17: a request that was lost with the connection gets no answer. After five seconds
+  // the page goes by the committed state again, as after a canceled request.
+  it('port: a press lost with the connection counts as declined after five seconds, so the next press opens the popup', async () => {
+    const held = { commit: false };
+    const popup = harness(held);
+    popup.attachSession();
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    const session = getSession(popup.token)!;
+    const declined = vi.fn();
+    session.events.on(OPEN_DECLINED_EVENT, declined);
+
+    press(button);
+    await vi.advanceTimersByTimeAsync(4_900);
+    expect(declined).not.toHaveBeenCalled();
+    expect(openingTriggerOf(session)).toBe(button);
+
+    await vi.advanceTimersByTimeAsync(200);
+    expect(declined).toHaveBeenCalledTimes(1);
+    expect(openingTriggerOf(session)).toBeNull();
+    expect(session.dataRef.current.openEvent).toBeUndefined();
+    held.commit = true;
+    press(button);
+    expect(presses(popup)).toEqual([true, true]);
+    expect(popup.open).toBe(true);
+  });
+
+  it('port: a list\'s open and a typed text\'s open lost with the connection are declined after five seconds', async () => {
+    const popup = harness({ commit: false });
+    popup.attachSession();
+    const input = element('input');
+    popup.attachTrigger(input);
+    const session = getSession(popup.token)!;
+    const declined = vi.fn();
+    session.events.on(OPEN_DECLINED_EVENT, declined);
+
+    requestListOpen(session, input, { synchronous: false }, () => {});
+    expect(openingTriggerOf(session)).toBe(input);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(declined).toHaveBeenCalledTimes(1);
+    expect(openingTriggerOf(session)).toBeNull();
+
+    expectTypedOpen(session, input);
+    expect(openingTriggerOf(session)).toBe(input);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(declined).toHaveBeenCalledTimes(2);
+    expect(openingTriggerOf(session)).toBeNull();
+  });
+
+  it('port: a close lost with the connection is asked for again by an Escape after five seconds', async () => {
+    const popup = harness({ open: true, deferred: true });
+    popup.attachSession({ session: { dismiss: {} } });
+    popup.attachFloating(element('div'));
+    const escape = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+
+    escape();
+    escape();
+    expect(popup.requests).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(5_000);
+    escape();
+    expect(popup.requests.map((request) => request.payload.reason)).toEqual(['escape-key', 'escape-key']);
+  });
+
+  it('port: a module\'s claim of a close lost with the connection ends after five seconds and tells the module', async () => {
+    const popup = harness({ open: true });
+    popup.attachSession();
+    const session = getSession(popup.token)!;
+    const lost = vi.fn();
+
+    expect(claimSessionClose(session, 'focus-out', lost)).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(4_900);
+    expect(claimSessionClose(session)).toBeNull();
+    expect(lost).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(200);
+    expect(lost).toHaveBeenCalledTimes(1);
+    expect(claimSessionClose(session)).not.toBeNull();
+  });
+
+  it('port: a request C# answered is not declined five seconds later', { tags: ['coverage'] }, async () => {
+    const popup = harness();
+    popup.attachSession();
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    const session = getSession(popup.token)!;
+    const declined = vi.fn();
+    session.events.on('opendeclined', declined);
+
+    press(button);
+    await vi.advanceTimersByTimeAsync(6_000);
+
+    expect(popup.open).toBe(true);
+    expect(session.dataRef.current.openEvent?.type).toBe('click');
+    expect(declined).not.toHaveBeenCalled();
   });
 
   // NAV-PTR-05, NAV-PTR-07 (ADR 04 Amendments 2026-12-02): NavigationMenu's `toggle: isActiveItem` (`toggleActive`) is read

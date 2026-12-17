@@ -3827,6 +3827,31 @@ describe('list navigation rows without a Base UI title (port)', () => {
       }
     });
 
+    // The release-readiness work of 2026-12-17: an open lost with the connection counts as declined after five seconds. The keys
+    // pressed meanwhile would open the list then and choose an item of it, seconds after the last one.
+    it.each(open)('port: after %s run on nothing once that open was lost with the connection, and the next open takes its own keys', async (_, request) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { harness, chosen, commit } = pending();
+      try {
+        request(harness);
+        keyDown(harness.reference, 'ArrowDown');
+        await vi.advanceTimersByTimeAsync(4_000);
+        keyDown(harness.reference, 'Enter');
+        const asked = harness.popup.changes.length;
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(harness.popup.changes.length).toBe(asked);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      request(harness);
+      keyDown(harness.reference, 'Enter');
+      commit();
+      await waitFor(() => {
+        expect(chosen).toEqual(['item-0']);
+      });
+    });
+
     it.each(open)('port: after %s run on no later open once Escape was pressed', { tags: ['coverage'] }, async (_, request) => {
       const { harness, chosen, commit } = pending();
       request(harness);

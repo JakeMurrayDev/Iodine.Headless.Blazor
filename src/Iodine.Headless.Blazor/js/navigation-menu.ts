@@ -52,6 +52,7 @@ import {
   type FrameSlot,
 } from './transitions';
 import {
+  ANSWER_LIMIT_MS,
   createTwinChannel,
   disposeOnLost,
   parseOptions,
@@ -315,8 +316,8 @@ interface Menu {
   /** The close reason seen while mounted, for focus return. */
   closeReason: string | null;
   // ADR 04 Amendments 2026-10-28, 2026-10-29.
-  /** Whether a `focus-out` report is in flight: sent and not yet answered. */
-  closeInFlight: boolean;
+  /** The page's time of the `focus-out` report C# has not answered yet, or `null`; past `ANSWER_LIMIT_MS` it counts as lost. */
+  closeSentAt: number | null;
   /** Whether the inline Viewport reported `viewportInert` set and no clear has followed. */
   inertReported: boolean;
   invalidate(): void;
@@ -526,6 +527,10 @@ function controlledPopup(trigger: Element): Element | null {
   return id ? trigger.ownerDocument.getElementById(id) : null;
 }
 
+function isCloseInFlight(menu: MenuState): boolean {
+  return menu.closeSentAt !== null && performance.now() - menu.closeSentAt < ANSWER_LIMIT_MS;
+}
+
 // NavigationMenuTrigger.tsx:694-708: every Trigger's blur reads the Root's one `popupElement`. Until the Popup's handle
 // attaches (a round trip or two after the open's render on Server), it is the Popup the active Trigger's `aria-controls`
 // names (NAV-ARIA-02), whichever Trigger asks; an inactive Trigger names none (PR 217's run 42847434971).
@@ -572,7 +577,7 @@ function getMenu(root: HTMLElement): MenuState {
     prevTrigger: null,
     closingPopup: null,
     closeReason: null,
-    closeInFlight: false,
+    closeSentAt: null,
     inertReported: false,
     answered: 0,
     passQueued: false,
@@ -1209,8 +1214,8 @@ function attachTrigger(element: HTMLElement, initial: NavigationMenuOptions, men
   };
 
   const reportFocusOut = (event: FocusEvent) => {
-    if (!menu.closeInFlight) {
-      menu.closeInFlight = true;
+    if (!isCloseInFlight(menu)) {
+      menu.closeSentAt = performance.now();
       channel.report(FOCUS_OUT_REPORT, { event: eventInfo(event) });
     }
   };
@@ -1368,7 +1373,7 @@ function attachRoot(initial: NavigationMenuOptions, menu: MenuState): TwinHandle
     const answered = options.answered ?? 0;
     if (answered !== menu.answered) {
       menu.answered = answered;
-      menu.closeInFlight = false;
+      menu.closeSentAt = null;
     }
     const nextMounted = options.mounted === true;
     if (mounted && !nextMounted) {
@@ -1422,11 +1427,11 @@ function attachLink(element: HTMLElement, menu: MenuState, channel: TwinChannel)
   let disposed = false;
   const onFocusOut = (event: FocusEvent) => {
     const popup = sharedPopup(menu);
-    if (event.target !== element || popup === null || menu.closeInFlight) {
+    if (event.target !== element || popup === null || isCloseInFlight(menu)) {
       return;
     }
     if (isOutsideMenuEvent(menu, element, event.relatedTarget as Element | null, popup)) {
-      menu.closeInFlight = true;
+      menu.closeSentAt = performance.now();
       channel.report(FOCUS_OUT_REPORT, { event: eventInfo(event) });
     }
   };

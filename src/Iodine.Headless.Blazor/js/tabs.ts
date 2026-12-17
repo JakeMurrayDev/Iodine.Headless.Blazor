@@ -28,6 +28,7 @@ import {
 import { decide } from './decide';
 import { eventInfo } from './event-info';
 import {
+  ANSWER_LIMIT_MS,
   createTwinChannel,
   disposeOnLost,
   parseOptions,
@@ -448,6 +449,8 @@ interface PendingActivation {
   from: HTMLElement | null;
   to: HTMLElement;
   direction: ActivationDirection;
+  /** The page's time of the gesture. */
+  at: number;
 }
 
 function attachList(element: TabsElement, initialOptions: TabsOptions, twinReference: DotNetTwin): TwinHandle {
@@ -470,8 +473,12 @@ function attachList(element: TabsElement, initialOptions: TabsOptions, twinRefer
   // The Tab a gesture compares against (TabsTab.tsx:131-151 reads React's committed `active`, already the last activation's):
   // on Server the Tab of the last activation C# has not answered yet, else the Tab marked active. A second activation inside
   // the round trip therefore counts the first one's Tab as active, and its direction starts there (audit F4).
-  const effectiveActive = (): HTMLElement | null =>
-    !twin.synchronous && pendings.length > 0 ? pendings[pendings.length - 1]!.to : findActiveTab(element);
+  // An activation lost with the connection gets no answer (the release-readiness work of 2026-12-17): past the bound the
+  // marker counts again, where no later click chose that Tab before.
+  const effectiveActive = (): HTMLElement | null => {
+    const last = twin.synchronous ? undefined : pendings.at(-1);
+    return last !== undefined && performance.now() - last.at < ANSWER_LIMIT_MS ? last.to : findActiveTab(element);
+  };
 
   const forget = (record: PendingActivation) => {
     const index = pendings.indexOf(record);
@@ -484,7 +491,7 @@ function attachList(element: TabsElement, initialOptions: TabsOptions, twinRefer
   // activation is reported and C# runs them a round trip later.
   const activate = (tab: HTMLElement, event: Event) => {
     const from = effectiveActive();
-    const record: PendingActivation = { from, to: tab, direction: computeActivationDirection(from, tab, options.orientation) };
+    const record: PendingActivation = { from, to: tab, direction: computeActivationDirection(from, tab, options.orientation), at: performance.now() };
     if (twin.synchronous) {
       pendings = [record];
       twinReference.invokeMethod<void>('OnSelecting', JSON.stringify({ tabId: tab.id, direction: record.direction }));

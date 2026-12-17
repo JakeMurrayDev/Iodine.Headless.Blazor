@@ -321,6 +321,31 @@ describe('the activation', () => {
     expect(fake.reported<{ tabId: string }>('OnSelect').map((s) => s.tabId)).toEqual(['tab-1', 'tab-1']);
   });
 
+  // The release-readiness work of 2026-12-17: a click lost with the connection gets no answer, and its Tab counted as the
+  // active one for good, so no later click chose it.
+  it('port: on Server a tab whose click was lost with the connection can be chosen again after five seconds', () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    try {
+      const { list, tabs } = renderTabs();
+      const fake = createHeldTwin();
+      attachList(list, fake.twin);
+
+      click(tabs[1]!);
+      vi.advanceTimersByTime(4_900);
+      click(tabs[1]!);
+      expect(fake.reported('OnSelect')).toHaveLength(1);
+
+      vi.advanceTimersByTime(200);
+      click(tabs[1]!);
+      expect(fake.reported<{ tabId: string; direction: string }>('OnSelect').map((s) => [s.tabId, s.direction])).toEqual([
+        ['tab-1', 'right'],
+        ['tab-1', 'right'],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('port: a click on the active tab or a disabled tab asks nothing', () => {
     const { list, tabs } = renderTabs(3, 0, { disabled: [1] });
     const sync = createSyncTwin();

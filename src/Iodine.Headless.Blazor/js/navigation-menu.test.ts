@@ -1418,6 +1418,25 @@ describe('focus-out', () => {
     trigger.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
     expect(rendered.twin.reported(FOCUS_OUT_REPORT)).toHaveLength(2);
   });
+
+  // The release-readiness work of 2026-12-17: Blazor sends nothing again after a reconnect.
+  it('port: a focus-out close lost with the connection is asked for again by a blur after five seconds', async () => {
+    const rendered = renderMenu({ open: 'item-1' });
+    await settle();
+    const trigger = rendered.item('item-1').trigger;
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1_000);
+    const blur = () => trigger.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+
+    blur();
+    now.mockReturnValue(5_900);
+    blur();
+    expect(rendered.twin.reported(FOCUS_OUT_REPORT)).toHaveLength(1);
+
+    now.mockReturnValue(6_000);
+    blur();
+    expect(rendered.twin.reported(FOCUS_OUT_REPORT)).toHaveLength(2);
+    now.mockRestore();
+  });
 });
 
 describe('focus return', () => {

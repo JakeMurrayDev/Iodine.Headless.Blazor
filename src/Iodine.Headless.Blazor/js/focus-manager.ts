@@ -1260,7 +1260,10 @@ export function attach(
       return;
     }
     // One close request in flight per session: another module's close (the dismiss handle's outside press) is in flight.
-    const release = session === null ? () => {} : claimSessionClose(session);
+    const release = session === null ? () => {} : claimSessionClose(session, 'focus-out', () => {
+      closeRequested = false;
+      releaseSessionClose = null;
+    });
     if (release === null) {
       // The final review of 2026-12-03: sent once the close in flight settles canceled, as Base UI runs it after that one.
       noteDroppedClose(session!, () => requestClose(snapshot, fromPopup), fromPopup);

@@ -159,6 +159,7 @@ export const OMITTED: readonly { reason: string; files: readonly string[] }[] = 
     reason: "The port's own plumbing between C# and JavaScript, or the test harness itself: no browser decides it.",
     files: [
       'harness.spec.ts',
+      'lost-message.spec.ts',
       'part-id-scope.spec.ts',
       'rendering.spec.ts',
       'smoke.spec.ts',

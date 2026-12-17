@@ -24,6 +24,7 @@ import { takeEarlyPress } from './early-press';
 import { eventInfo, type EventInfo } from './event-info';
 import { cancelFrame, requestFrame } from './transitions';
 import {
+  ANSWER_LIMIT_MS,
   attachTarget,
   createTwinChannel,
   disposeWithCircuit,
@@ -835,6 +836,8 @@ interface SessionRecord extends InteractionSession {
   typedOpen: Element | null;
   /** The trigger request in flight, the session's effective open state (`effectiveOpen`), or `null`. */
   inFlight: InFlightRequest | null;
+  /** The bound on the wait for C#'s answer to the session's last request (`awaitAnswer`), or `null` while none is awaited. */
+  answerTimer: ReturnType<typeof setTimeout> | null;
   /** The `ran` number last applied. */
   ran: number;
   /** The number of the request the collapsed-reopen mark names while that request is unanswered, else 0. */
@@ -968,6 +971,7 @@ function createSessionRecord(token: string): SessionRecord {
     listOpen: null,
     typedOpen: null,
     inFlight: null,
+    answerTimer: null,
     ran: 0,
     collapsedReopenRequest: 0,
     outsidePressEnabled: true,
@@ -1088,6 +1092,7 @@ export function releaseSession(session: InteractionSession): void {
   if (record.references <= 0 && sessions.get(record.token) === record) {
     sessions.delete(record.token);
     record.positionListeners.clear();
+    stopAwaitingAnswer(record);
     // Issue 367: a bar menu's unarmed window ends with its session.
     endUnarmedBarOpen(record);
   }
@@ -1310,6 +1315,10 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   if (claim !== null && record.closeInFlight === null) {
     settleEndedClaim(record, claim);
   }
+  // Another request can still wait for its own answer.
+  if (!awaitsAnswer(record)) {
+    stopAwaitingAnswer(record);
+  }
   // Last, as a key the list held can ask for an open of its own.
   if (declined) {
     record.events.emit(OPEN_DECLINED_EVENT);
@@ -1381,6 +1390,58 @@ function forgetRequest(record: SessionRecord, number: number): void {
   }
 }
 
+// The release-readiness work of 2026-12-17: Blazor sends nothing again after a connection that dropped and came back, and the
+// page hears of neither the request nor the answer that was lost with it. What waited for that answer waited for ever: the
+// trigger held every key for a list that never came, and the popup took no close. 1.0.0-rc.2 had the second alone.
+function awaitsAnswer(record: SessionRecord): boolean {
+  return [record.inFlight, record.pressOpen, record.listOpen, record.typedOpen, record.pendingAnchor, record.closeInFlight, record.closeAwaitingAnswer].some((waits) => waits !== null);
+}
+
+/** Starts the bound on the wait for C#'s answer, at each request and for what C# decides alone (a typed text's open). */
+function awaitAnswer(record: SessionRecord): void {
+  stopAwaitingAnswer(record);
+  record.answerTimer = setTimeout(() => {
+    record.answerTimer = null;
+    forgetUnanswered(record);
+  }, ANSWER_LIMIT_MS);
+}
+
+function stopAwaitingAnswer(record: SessionRecord): void {
+  if (record.answerTimer !== null) {
+    clearTimeout(record.answerTimer);
+    record.answerTimer = null;
+  }
+}
+
+// Ends every wait of the session as C#'s answer to a canceled request does, so the committed state counts again. An answer
+// that was only slow still applies when it comes.
+function forgetUnanswered(record: SessionRecord): void {
+  const declined = record.pressOpen !== null || record.listOpen !== null || record.typedOpen !== null;
+  if (record.inFlight !== null) {
+    forgetRequest(record, record.inFlight.number);
+  }
+  if (record.pendingAnchor !== null) {
+    record.pendingAnchor = null;
+    record.pendingAnchorMark = null;
+    notifyPositionListeners(record);
+  }
+  record.typedOpen = null;
+  setPressOpen(record, null);
+  setListOpen(record, null);
+  rollBackOptimisticOpenEvent(record);
+  rearmDismiss(record);
+  const claim = record.closeInFlight ?? record.closeAwaitingAnswer;
+  if (claim !== null) {
+    record.closeInFlight = null;
+    record.closeAwaitingAnswer = null;
+    claim.onLost?.();
+    notifyCloseSettled(record, 'unknown');
+  }
+  if (declined) {
+    record.events.emit(OPEN_DECLINED_EVENT, true);
+  }
+}
+
 /**
  * The session's effective open state (ADR 04 Amendments 2026-12-01): the state a trigger request in flight asks for, else
  * the committed one. Base UI's trigger handlers read the store right after an earlier `setOpen` applied; the port's
@@ -1433,6 +1494,10 @@ function beginRequest(record: SessionRecord, channel: HandleChannel, open: boole
   requestCounter += 1;
   const number = requestCounter;
   record.inFlight = { open, reason, event, trigger, number };
+  // WebAssembly cannot lose an answer, however long the consumer's callback takes.
+  if (!channel.synchronous) {
+    awaitAnswer(record);
+  }
   const mark = event === undefined ? undefined : pressRequests.get(event);
   if (mark !== undefined && mark.record === record) {
     mark.number = number;
@@ -1712,14 +1777,17 @@ interface CloseClaim {
   readonly reason: string;
   /** The store's result once the request's invocation answered: whether it applied the close. */
   applied?: boolean;
+  /** Called when no answer came within `ANSWER_LIMIT_MS`. */
+  readonly onLost: (() => void) | undefined;
 }
 
-function claimClose(record: SessionRecord, byRequest: boolean, reason: string): CloseClaim | null {
+function claimClose(record: SessionRecord, byRequest: boolean, reason: string, onLost?: () => void): CloseClaim | null {
   if (record.closeInFlight !== null) {
     return null;
   }
-  const claim: CloseClaim = { byRequest, reason };
+  const claim: CloseClaim = { byRequest, reason, onLost };
   record.closeInFlight = claim;
+  awaitAnswer(record);
   return claim;
 }
 
@@ -1759,12 +1827,13 @@ function outcomeOf(applied: boolean | undefined): CloseOutcome {
  * update whose relay revision or answered counter moved clears the claim.
  * @param session The session.
  * @param reason The reason the close is asked for.
+ * @param onLost Called when C# has not answered in time, as after a connection that dropped; the claim is released then.
  * @returns The release to call once C# answered the request, canceled or not (with `true` when the answer says it closed the
  * popup), or `null` while a close is in flight.
  */
-export function claimSessionClose(session: InteractionSession, reason = 'focus-out'): ((committed?: boolean) => void) | null {
+export function claimSessionClose(session: InteractionSession, reason = 'focus-out', onLost?: () => void): ((committed?: boolean) => void) | null {
   const record = session as SessionRecord;
-  const claim = claimClose(record, false, reason);
+  const claim = claimClose(record, false, reason, onLost);
   if (claim === null) {
     return null;
   }
@@ -2366,7 +2435,7 @@ function isOpenForDismissal(record: SessionRecord): boolean {
   return record.open || record.listOpen !== null || (record.pressOpen !== null && record.pending === record.pressOpen);
 }
 
-/** The session event of an open a press or a list's key asked for that C# answered without opening. */
+/** The session event of an open a press or a list's key asked for that C# answered without opening, or, with `true`, never answered. */
 export const OPEN_DECLINED_EVENT = 'opendeclined';
 
 // The review of the scenario suite, 2026-12-16: in Base UI the next key after the opening press or arrow key meets the open
@@ -2419,6 +2488,8 @@ export function requestListOpen(session: InteractionSession, trigger: Element, c
   send();
   if (channel.synchronous) {
     setListOpen(record, null);
+  } else if (record.listOpen !== null) {
+    awaitAnswer(record);
   }
 }
 
@@ -2433,6 +2504,9 @@ export function expectTypedOpen(session: InteractionSession, input: Element | nu
   const record = session as SessionRecord;
   const ends = input === null && record.typedOpen !== null;
   record.typedOpen = record.open ? null : input;
+  if (record.typedOpen !== null) {
+    awaitAnswer(record);
+  }
   record.openTakenBack &&= input === null;
   if (ends) {
     record.events.emit(OPEN_DECLINED_EVENT);
