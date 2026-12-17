@@ -86,6 +86,9 @@ internal sealed class NavigationMenuModule : IAsyncDisposable
                 handle = null;
                 sent = null;
                 await previous.DisposeAsync();
+
+                // A newer render may have attached the new element meanwhile.
+                continue;
             }
 
             if (handle is null)

@@ -25,6 +25,7 @@ public sealed class AttachInFlightOrderTests
     [InlineData("toast")]
     [InlineData("scroll-area")]
     [InlineData("menu-filter")]
+    [InlineData("portal")]
     [Trait("Requirement", "ADR04-attach-after-render")]
     [Trait("Requirement", "PSH-PTR-05")]
     public async Task A_part_ends_on_the_last_renders_options(string module)
@@ -59,6 +60,7 @@ public sealed class AttachInFlightOrderTests
     [InlineData("toast")]
     [InlineData("scroll-area")]
     [InlineData("menu-filter")]
+    [InlineData("portal")]
     [Trait("Requirement", "ADR04-attach-after-render")]
     [Trait("Requirement", "PSH-PTR-05")]
     public async Task A_part_that_changes_back_ends_on_the_last_renders_options(string module)
@@ -99,6 +101,54 @@ public sealed class AttachInFlightOrderTests
         }
     }
 
+    [Fact(DisplayName = "port: a navigation menu part whose element is replaced ends on the last render's options, also when an older render waited for the old handle's release")]
+    [Trait("Requirement", "ADR04-attach-after-render")]
+    [Trait("Requirement", "NAV-STA-12")]
+    public async Task A_replaced_element_ends_on_the_last_renders_options()
+    {
+        HeldRuntime runtime = new();
+        await using NavigationMenuModule module = new(runtime);
+        ElementReference second = new("second");
+        TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        runtime.Release();
+        runtime.HoldDisposals(released.Task);
+        Task[] calls = await Dispatcher.CreateDefault().InvokeAsync(async () =>
+        {
+            await module.SyncAsync(s_element, new NavigationMenuOptions { Mounted = false }, s_root);
+            Task older = module.SyncAsync(second, new NavigationMenuOptions { Mounted = false }, s_root);
+            await module.SyncAsync(second, new NavigationMenuOptions { Mounted = true }, s_root);
+            return new[] { older };
+        });
+
+        released.SetResult();
+        await Task.WhenAll(calls).WaitAsync(s_bound, TestContext.Current.CancellationToken);
+
+        Assert.Empty(runtime.Updates);
+    }
+
+    // The request to submit the form names the hidden input by a reference.
+    [Fact(DisplayName = "port: the options a combobox part sends after its attach carry the elements they name")]
+    [Trait("Requirement", "ADR04-attach-after-render")]
+    [Trait("Requirement", "CMB-KEY-04")]
+    public async Task Options_sent_after_the_attach_carry_their_own_references()
+    {
+        HeldRuntime runtime = new();
+        await using ComboboxTwin twin = new(runtime);
+        ComboboxHandleSync<ComboboxTwin, ComboboxOptions> sync = new();
+        TwinReferences hidden = new();
+        hidden.Add(s_root);
+        Task[] calls = await Dispatcher.CreateDefault().InvokeAsync(() => new[]
+        {
+            sync.SyncAsync(twin, s_element, new ComboboxOptions { Part = ComboboxTwin.InputPart }),
+            sync.SyncAsync(twin, s_element, new ComboboxOptions { Part = ComboboxTwin.InputPart, SubmitRevision = 1, SubmitFormElement = 0 }, hidden),
+        });
+
+        runtime.Release();
+        await Task.WhenAll(calls).WaitAsync(s_bound, TestContext.Current.CancellationToken);
+
+        Assert.Equal([1], runtime.UpdateReferences);
+    }
+
     // The renders call in order while the attach is held.
     private static void EndAll(HeldRuntime runtime, Part part, bool[] renders)
     {
@@ -136,6 +186,9 @@ public sealed class AttachInFlightOrderTests
                 case "toast":
                     ToastPartHandle toast = new(runtime, handsOverStyle: false);
                     return new Part(on => toast.SyncAsync(s_element, new ToastOptions { Hovering = on }, []), "\"hovering\":true", () => Disposed(toast.Dispose));
+                case "portal":
+                    PopupPortalBehavior portal = new(runtime, () => { });
+                    return new Part(on => portal.OnAfterRenderAsync(s_element, new PortalContainerValue(on ? "#on" : "#off")), "\"containerSelector\":\"#on\"", portal.DisposeAsync);
                 case "scroll-area":
                     ScrollAreaHandle scroll = new(runtime, handsOverStyle: false);
                     return new Part(on => scroll.SyncAsync(s_element, new ScrollAreaOptions { Rtl = on }, s_root), "\"rtl\":true", () => Disposed(scroll.Dispose));
@@ -223,6 +276,8 @@ public sealed class AttachInFlightOrderTests
     {
         private readonly TaskCompletionSource attach = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly List<string> updates = [];
+        private readonly List<int> updateReferences = [];
+        private Task disposed = Task.CompletedTask;
 
         public IReadOnlyList<string> Updates
         {
@@ -235,7 +290,23 @@ public sealed class AttachInFlightOrderTests
             }
         }
 
+        /// <summary>Gets the number of elements each update carried.</summary>
+        public IReadOnlyList<int> UpdateReferences
+        {
+            get
+            {
+                lock (updates)
+                {
+                    return [.. updateReferences];
+                }
+            }
+        }
+
         public void Release() => attach.SetResult();
+
+        /// <summary>Holds the release of every handle until <paramref name="released"/> completes.</summary>
+        /// <param name="released">The task.</param>
+        public void HoldDisposals(Task released) => disposed = released;
 
         public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => InvokeAsync<TValue>(identifier, CancellationToken.None, args);
 
@@ -247,10 +318,13 @@ public sealed class AttachInFlightOrderTests
                     return ValueTask.FromResult((TValue)(object)this);
                 case "attach":
                     return new ValueTask<TValue>(attach.Task.ContinueWith(_ => (TValue)(object)this, TaskScheduler.Default));
+                case "dispose":
+                    return new ValueTask<TValue>(disposed.ContinueWith(_ => default(TValue)!, TaskScheduler.Default));
                 case "update":
                     lock (updates)
                     {
                         updates.Add((string)args![0]!);
+                        updateReferences.Add(args is [_, object[] references, ..] ? references.Length : 0);
                     }
 
                     break;
