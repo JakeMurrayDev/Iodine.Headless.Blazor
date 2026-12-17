@@ -662,13 +662,7 @@ public sealed partial class ToastRoot<TData> : PartBase<ToastRootState>
             return;
         }
 
-        TransitionsOptions options = new()
-        {
-            Open = Current.TransitionStatus != TransitionStatus.Ending,
-            Mounted = true,
-            Status = initialStatus,
-            OpenRevision = openRevision,
-        };
+        TransitionsOptions options = TransitionOptions();
         if (transitionsHandle is null)
         {
             if (transitionsAttaching is null)
@@ -689,6 +683,9 @@ public sealed partial class ToastRoot<TData> : PartBase<ToastRootState>
             {
                 return;
             }
+
+            // The renders that wait for one attach resume in no set order, so each sends what the toast is now.
+            options = TransitionOptions();
         }
 
         if (options.Open != transitionsSent?.Open || options.OpenRevision != transitionsSent?.OpenRevision)
@@ -697,6 +694,14 @@ public sealed partial class ToastRoot<TData> : PartBase<ToastRootState>
             await transitionsHandle.UpdateAsync(options);
         }
     }
+
+    private TransitionsOptions TransitionOptions() => new()
+    {
+        Open = Current.TransitionStatus != TransitionStatus.Ending,
+        Mounted = true,
+        Status = initialStatus,
+        OpenRevision = openRevision,
+    };
 
     private async Task AttachTransitionsAsync(ElementReference target, TransitionsOptions options)
     {

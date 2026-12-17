@@ -162,6 +162,7 @@ The twins: the C# half of each JavaScript module (ADR 04 §3). Internal to the l
 
 - No `ConfigureAwait(false)` in `Interop/`: every caller is on the renderer, and the twins' handle bookkeeping and ordered sends rely on resuming there (ADR 04 Amendments 2026-12-01, the audit's F9; `TwinContextTests`). A `ConfigureAwaitOptions.SuppressThrowing` keeps `ContinueOnCapturedContext`. One exception (2026-12-01, the integration of the audit branches): the tail await of `TwinHandle.SendAsync`, after the `update` is issued on the caller's context, whose continuation runs only the catch filters; capturing the context there allocated on every send on Server (ADR 04 Amendments 2026-12-01, "the tail await").
 - `PopupModuleAttachment` follows its part's element: a render that brings another element re-attaches and disposes the old handle, and a failed attach is reported to the render that started it, the next render attaching again (ADR 04 Amendments 2026-12-01, the audit's F11; `PopupModuleReattachTests`).
+- The renders that wait for one attach resume in no set order (newest first on WebAssembly). An attachment either builds its options after the wait or numbers its renders and drops an older one's (ADR 04 Amendments 2026-12-17; `AttachInFlightOrderTests`).
 - A twin's `[JSInvokable]` callback does one state change per message and is never called per frame.
 - A new options record or payload is listed in `IodineJsonContext` and has an L2 twin contract test.
 - `OnDecide` runs synchronous consumer handlers only; nothing awaits inside a decision (ADR 04 §3).

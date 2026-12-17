@@ -7,8 +7,8 @@ namespace Iodine.Headless.Blazor;
 // The SelectModuleAttachment shape for the `menu-filter` module (ADR 04 §1's `menu-filter` row, M5 track 12's design point
 // 1 (a)): one MenuFilterTwin per part, attached after the render that created the part's element and after the portal's
 // move; an unchanged options record sends nothing (ADR 16 rule 7); a render during the pending first attach awaits it, then
-// sends its own options when they differ; a part that leaves while its attach is in flight gets TwinBase's no-op handle
-// (issue 132). A connection that drops takes a call under way with it, and Blazor sends the render again but not the call, so
+// sends its own options when they differ and no newer render's are in place; a part that leaves while its attach is in
+// flight gets TwinBase's no-op handle (issue 132). A connection that drops takes a call under way with it, and Blazor sends the render again but not the call, so
 // a render on Server sends an early update again that opens or closes the menu, that puts another text in place of the typed one,
 // or that follows one without an answer yet (the release-readiness work of 2026-12-17). Other early updates, one for each letter
 // typed, go once.
@@ -19,6 +19,8 @@ internal sealed class MenuFilterModuleAttachment : IAsyncDisposable
     private readonly bool repeatsUnanswered;
     private TwinHandle<MenuFilterOptions>? handle;
     private MenuFilterOptions? sent;
+    private int calls;
+    private int sentCall;
     private Task? attaching;
     private Task? early;
     private bool repeats;
@@ -61,12 +63,20 @@ internal sealed class MenuFilterModuleAttachment : IAsyncDisposable
             return;
         }
 
+        int call = ++calls;
         if (handle is null)
         {
-            attaching ??= AttachAsync(element, options);
+            attaching ??= AttachAsync(element, options, call);
             await attaching;
         }
 
+        // The renders that wait for one attach resume in no set order.
+        if (call < sentCall)
+        {
+            return;
+        }
+
+        sentCall = call;
         if (handle is not null && (options != sent || repeats))
         {
             repeats = false;
@@ -80,7 +90,13 @@ internal sealed class MenuFilterModuleAttachment : IAsyncDisposable
     /// <returns>A task that completes when the update was sent, or at once.</returns>
     public async Task UpdateIfAttachedAsync(MenuFilterOptions options)
     {
-        if (!disposed && handle is not null && options != sent)
+        if (disposed || handle is null)
+        {
+            return;
+        }
+
+        sentCall = ++calls;
+        if (options != sent)
         {
             repeats = repeatsUnanswered && (repeats || options.Open != sent?.Open || options.ValueRevision != sent?.ValueRevision || early is { IsCompleted: false });
             sent = options;
@@ -89,9 +105,10 @@ internal sealed class MenuFilterModuleAttachment : IAsyncDisposable
         }
     }
 
-    private async Task AttachAsync(ElementReference element, MenuFilterOptions options)
+    private async Task AttachAsync(ElementReference element, MenuFilterOptions options, int call)
     {
         sent = options;
+        sentCall = call;
         handle = await Twin.AttachAsync(element, options);
         attaching = null;
         attached.TrySetResult();

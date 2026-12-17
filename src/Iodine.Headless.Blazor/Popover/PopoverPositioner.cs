@@ -280,9 +280,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
     {
         PopoverRootContext root = RootContext!;
         root.SetPositionerElement(Enabled ? Element : null);
-        bool isOpen = open!.Value;
-        string? triggerId = activeTriggerId!.Value;
-        if (!isOpen)
+        if (!open!.Value)
         {
             root.ClearTriggerChangeWhenClosed();
         }
@@ -290,7 +288,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
         // The three handles start in the same render; the positioning one awaits the portal's move inside its behavior.
         SetFloatingOptions();
         Task floatingSync = floating!.AfterRenderAsync(Enabled, Element, Id);
-        Task moduleSync = SyncPopupModuleAsync(isOpen, triggerId);
+        Task moduleSync = SyncPopupModuleAsync();
         await positioner!.AfterRenderAsync(Element, Id);
         await floatingSync;
         await moduleSync;
@@ -386,7 +384,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
 
     // POP-STR-13, POP-PTR-19 (PopoverPositioner.tsx:98-105): the backdrop and the lock while modal is true and the popover
     // was not opened by hover; a touch open locks only a popover that spans the viewport (the module's width test).
-    private async Task SyncPopupModuleAsync(bool isOpen, string? triggerId)
+    private async Task SyncPopupModuleAsync()
     {
         if (Element is not { } element)
         {
@@ -394,6 +392,9 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
         }
 
         await PopupPortalContext.WhenMoved(Portal);
+
+        // Read after the wait, whose renders resume in no set order: an older one must not bring the state it rendered.
+        bool isOpen = open!.Value;
         bool trueModalNonHover = modal!.Value == PopoverModalKind.Modal && !hoverOpened!.Value;
         await module!.SyncAsync(element, new PopupOptions
         {
@@ -403,7 +404,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
                 Cutout = mounted!.Value && trueModalNonHover,
                 ScrollLock = isOpen && trueModalNonHover,
                 TouchOpen = openMethod!.Value == InteractionType.Touch,
-                ActiveTriggerId = triggerId,
+                ActiveTriggerId = activeTriggerId!.Value,
             },
         });
     }

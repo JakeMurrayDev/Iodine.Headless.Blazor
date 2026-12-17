@@ -7,14 +7,16 @@ namespace Iodine.Headless.Blazor;
 // ADR 04 Amendments 2026-11-03 (4): every part that owns a `navigation-menu` handle attaches it after the render that
 // created its element (and, under a portal, after the portal's move), with the Root's element as the first reference, so
 // the module joins the part to its menu (the PopupModuleAttachment shape: an unchanged options record sends nothing, ADR 16
-// rule 7; a render during the pending first attach awaits it; a part that leaves while it attaches gets TwinBase's no-op
-// handle, issue 132).
+// rule 7; a render during the pending first attach awaits it, and the newest render's element and options win, whatever
+// order the waiting renders resume in; a part that leaves while it attaches gets TwinBase's no-op handle, issue 132).
 /// <summary>Attaches one part's <c>navigation-menu</c> handle and sends its option changes.</summary>
 internal sealed class NavigationMenuModule : IAsyncDisposable
 {
     private readonly TaskCompletionSource attached = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private TwinHandle<NavigationMenuOptions>? handle;
     private NavigationMenuOptions? sent;
+    private int calls;
+    private int sentCall;
     private Task? attaching;
     private bool disposed;
 
@@ -60,6 +62,7 @@ internal sealed class NavigationMenuModule : IAsyncDisposable
             options = options with { RootRef = 0 };
         }
 
+        int call = ++calls;
         while (!disposed)
         {
             if (attaching is { IsCompleted: false } pending)
@@ -69,6 +72,12 @@ internal sealed class NavigationMenuModule : IAsyncDisposable
                 continue;
             }
 
+            if (call < sentCall)
+            {
+                return;
+            }
+
+            sentCall = call;
             if (handle is not null && !string.Equals(handle.Key, element.Id, StringComparison.Ordinal))
             {
                 // The part's element was replaced (a Content that mounts again): the module lets go of the old one

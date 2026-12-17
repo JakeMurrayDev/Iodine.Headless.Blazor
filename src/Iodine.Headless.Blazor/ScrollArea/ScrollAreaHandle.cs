@@ -20,6 +20,8 @@ internal sealed class ScrollAreaHandle
     private ElementReference? attachedElement;
     private ScrollAreaOptions? sentOptions;
     private ElementReference? sentRoot;
+    private int calls;
+    private int sentCall;
     private bool frozen;
     private string? frozenStyle;
     private string? renderedStyle;
@@ -81,6 +83,7 @@ internal sealed class ScrollAreaHandle
             return;
         }
 
+        int call = ++calls;
         if (!Nullable.Equals(element, attachedElement))
         {
             TwinHandle<ScrollAreaOptions>? released = handle;
@@ -124,6 +127,7 @@ internal sealed class ScrollAreaHandle
 
                 sentOptions = options;
                 sentRoot = root;
+                sentCall = call;
                 attaching = AttachAsync(target, options, references);
             }
 
@@ -134,6 +138,13 @@ internal sealed class ScrollAreaHandle
             }
         }
 
+        // The renders that wait for one attach resume in no set order: the newest one's options win.
+        if (call < sentCall)
+        {
+            return;
+        }
+
+        sentCall = call;
         if (options != sentOptions || !Nullable.Equals(root, sentRoot))
         {
             sentOptions = options;

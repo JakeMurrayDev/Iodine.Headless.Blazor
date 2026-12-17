@@ -152,9 +152,7 @@ internal sealed class MenuPositionerBehavior : IAsyncDisposable
         MenuRootContext menu = root!;
         menu.SetPositionerElement(element);
         menu.SetPositionerRegistered(element is not null);
-        bool isOpen = open!.Value;
-        string? triggerId = activeTriggerId!.Value;
-        if (!isOpen)
+        if (!open!.Value)
         {
             menu.ClearTriggerChangeWhenClosed();
         }
@@ -167,7 +165,7 @@ internal sealed class MenuPositionerBehavior : IAsyncDisposable
         // The three handles start in the same render; the positioning one awaits the portal's move inside its behavior.
         SetFloatingOptions();
         Task floatingSync = floating!.AfterRenderAsync(element is not null, element, null);
-        Task moduleSync = SyncPopupModuleAsync(isOpen, triggerId);
+        Task moduleSync = SyncPopupModuleAsync();
         await positioner.AfterRenderAsync(element, null);
         await floatingSync;
         await moduleSync;
@@ -364,7 +362,7 @@ internal sealed class MenuPositionerBehavior : IAsyncDisposable
     // MenuPositioner.tsx:245-283: the internal backdrop's cut-out (the trigger at top level, the bar's content element in a
     // bar) and the scroll lock (a modal non-hover open, or a modal bar's; a touch open only at viewport width - 20 px or
     // more, the module's width test).
-    private async Task SyncPopupModuleAsync(bool isOpen, string? triggerId)
+    private async Task SyncPopupModuleAsync()
     {
         if (element is not { } target)
         {
@@ -372,6 +370,9 @@ internal sealed class MenuPositionerBehavior : IAsyncDisposable
         }
 
         await PopupPortalContext.WhenMoved(portalNode);
+
+        // Read after the wait, whose renders resume in no set order: an older one must not bring the state it rendered.
+        bool isOpen = open!.Value;
         MenuParentKind? kind = Kind;
         bool menubarModal = kind == MenuParentKind.Menubar && root!.Parent.Context!.Modal;
         bool popupModal = modal!.Value && !hoverOpened!.Value;
@@ -386,7 +387,7 @@ internal sealed class MenuPositionerBehavior : IAsyncDisposable
                 CutoutElementId = backdropRendered && kind == MenuParentKind.Menubar ? root!.Parent.Context!.CutoutElementId : null,
                 ScrollLock = isOpen && (menubarModal || popupModal),
                 TouchOpen = openMethod!.Value == InteractionType.Touch,
-                ActiveTriggerId = triggerId,
+                ActiveTriggerId = activeTriggerId!.Value,
             },
         });
     }
