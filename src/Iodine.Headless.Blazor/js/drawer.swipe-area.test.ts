@@ -542,6 +542,44 @@ describe('drawer module: the swipe area (DrawerSwipeArea.test.tsx)', () => {
       expect(opens(lost)).toEqual([true]);
     });
 
+    it('port: the open after a lost one is asked for while the finger moves, as any other', () => {
+      const lost = swipeArea();
+      swipe(lost);
+      vi.advanceTimersByTime(5_000);
+
+      pointer('pointerdown', lost.area, 200, 0);
+      pointer('pointermove', lost.area, 190, 0, 200);
+      pointer('pointermove', lost.area, 155, 0, 200);
+
+      expect(opens(lost)).toEqual([true, true]);
+    });
+
+    it('port: a swipe that took a lost open over and ends after the five seconds asks at its release', () => {
+      const lost = swipeArea();
+      swipe(lost);
+      vi.advanceTimersByTime(4_900);
+      pointer('pointerdown', lost.area, 200, 0);
+      pointer('pointermove', lost.area, 190, 0, 200);
+      pointer('pointermove', lost.area, 155, 0, 200);
+      vi.advanceTimersByTime(200);
+
+      pointer('pointerup', lost.area, 155, 0, 400);
+
+      expect(opens(lost)).toEqual([true, true]);
+    });
+
+    it('port: a drawer whose close by a short swipe was lost returns to its place', () => {
+      const lost = swipeArea();
+      swipe(lost);
+      lost.opened({ answeredOpen: 1 });
+      expect(opens(lost)).toEqual([true, false]);
+      expect(lost.popup.style.getPropertyValue('--drawer-swipe-movement-x')).not.toBe('');
+
+      vi.advanceTimersByTime(5_000);
+
+      expect(lost.popup.style.getPropertyValue('--drawer-swipe-movement-x')).toBe('');
+    });
+
     it('port: an answer that comes after five seconds still judges the release', { tags: ['coverage'] }, () => {
       const late = swipeArea();
       swipe(late);

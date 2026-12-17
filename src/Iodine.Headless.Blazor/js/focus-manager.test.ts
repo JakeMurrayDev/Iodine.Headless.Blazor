@@ -3656,6 +3656,26 @@ describe('FloatingFocusManager', () => {
       }
     });
 
+    it('port: an initial focus held for a close that was lost moves into the popup when the focus is on the page itself', async () => {
+      vi.useFakeTimers();
+      try {
+        const app = sessionApp();
+        app.reference.focus();
+        attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
+        expect(claimSessionClose(getSession(app.popup.token)!)).not.toBeNull();
+        app.reference.blur();
+        await vi.advanceTimersByTimeAsync(50);
+        expect(document.activeElement).toBe(document.body);
+
+        await vi.advanceTimersByTimeAsync(5_100);
+        await vi.advanceTimersByTimeAsync(50);
+
+        expect(document.activeElement).toBe(app.one);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('port: a focus-out close that was lost with the connection is asked for again by the next focus-out', async () => {
       vi.useFakeTimers();
       try {

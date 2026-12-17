@@ -713,4 +713,23 @@ describe('drawer module: a dismissal lost with the connection', () => {
     expect(again.popup.hasAttribute('data-swipe-dismiss')).toBe(true);
     expect(again.fake.reported('OnDismissRequest')).toHaveLength(2);
   });
+
+  it('port: the drag under way when the five seconds end goes on, and a drawer that left waits for nothing', { tags: ['coverage'] }, () => {
+    const { popup, handle } = mount();
+    drag(popup, 120);
+    vi.advanceTimersByTime(3_000);
+    pointer('pointerdown', popup, { clientX: 10, clientY: 10 });
+    pointer('pointermove', popup, { clientX: 10, clientY: 10 });
+    pointer('pointermove', popup, { clientX: 10, clientY: 50 });
+    vi.advanceTimersByTime(3_000);
+    pointer('pointermove', popup, { clientX: 10, clientY: 60 });
+    expect(popup.style.getPropertyValue('--drawer-swipe-movement-y')).toBe('50px');
+
+    handle.dispose();
+    const left = mount();
+    const before = vi.getTimerCount();
+    drag(left.popup, 120);
+    left.handle.dispose();
+    expect(vi.getTimerCount()).toBeLessThanOrEqual(before);
+  });
 });

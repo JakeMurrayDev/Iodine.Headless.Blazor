@@ -5634,6 +5634,16 @@ describe('port: a trigger request in flight (Server)', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('port: the five seconds of a close end when C# answers it', { tags: ['coverage'] }, () => {
+    const popup = harness({ open: true });
+    popup.attachSession();
+    const settle = claimSessionClose(getSession(popup.token)!)!;
+
+    settle(false);
+
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('port: an update that answers nothing does not put off the five seconds of a lost press', async () => {
     const popup = harness({ commit: false });
     popup.answering = false;

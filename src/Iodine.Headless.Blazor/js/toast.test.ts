@@ -39,11 +39,11 @@ interface AttachedRoot {
   reports(): ToastReport[];
 }
 
-function attachRoot(overrides: Partial<ToastOptions> = {}, element: HTMLElement = document.createElement('div')): AttachedRoot {
+function attachRoot(overrides: Partial<ToastOptions> = {}, element: HTMLElement = document.createElement('div'), synchronous = false): AttachedRoot {
   if (!element.isConnected) {
     document.body.append(element);
   }
-  const fake = createFakeTwin();
+  const fake = createFakeTwin({ synchronous });
   const handle = attach(element, options({ part: 'root', directions: ['down', 'right'], lifecycle: 0, ...overrides }), fake.twin);
   handles.push(handle);
   return { element, fake, handle, reports: () => fake.reported<ToastReport>('OnReport') };
@@ -1055,6 +1055,19 @@ describe('toast module: a dismissal lost with the connection', () => {
       expect(root.element.style.transform).toBe('');
       expect(root.element.hasAttribute('data-swipe-direction')).toBe(false);
       expect(releases(root).map((release) => release.dismiss)).toEqual([true, false]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('port: a dismissed toast is not moved back on WebAssembly, where no answer is lost', { tags: ['coverage'] }, () => {
+    vi.useFakeTimers();
+    try {
+      const root = attachRoot({ directions: ['right'] }, undefined, true);
+      simulateSwipe(root.element, 100, 100, 160, 100);
+      vi.advanceTimersByTime(6_000);
+
+      expect(root.element.style.transform).not.toBe('');
     } finally {
       vi.useRealTimers();
     }
