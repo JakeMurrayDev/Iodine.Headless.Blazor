@@ -353,15 +353,18 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
   };
 
-  // The last text was lost with the connection, so no list of its items comes. The keys typed for that list are dropped, as a
-  // choice or a submission seconds later would meet a page nobody sees; the next ones act on what the page shows.
+  // The last text was lost with the connection, so no list of its items comes. The keys typed for that list are dropped, those
+  // behind its Enter too, as a choice or a submission seconds later would meet a page nobody sees; the next ones act on what
+  // the page shows. Only the letters and the deletions behind that Enter are still written: they are the person's text.
   const forgetText = (): void => {
     stopTextWatch = null;
     forgottenSeq = seq;
     openPending = false;
     heldEnters = [];
     expectListOpen(element, false);
-    releaseBehindEnter();
+    const keys = behindEnter;
+    behindEnter = [];
+    keys.filter(isTextEdit).forEach((key) => runKeyDefault(element, key));
   };
 
   // AriaCombobox.tsx:681-707: a typed change resets the list's scroll before paint, unless the list is virtualized.
@@ -710,16 +713,22 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     });
 
   // Keeps an Enter for an open that awaits C#. Where C# declines it, the Enter is the closed input's. The list hears of the open
-  // ahead of this input when it is still on the page from the last one.
-  const holdEnterForOpen = (event: KeyboardEvent, submits: boolean): boolean =>
-    holdEnter(event, (open) => {
+  // ahead of this input when it is still on the page from the last one. A list that opens before C# has answered the text (an arrow
+  // key asked for it after the focus had left and come back) can show the items of the text before, so the Enter waits on for
+  // that answer, and goes with the text if the connection lost it.
+  const holdEnterForOpen = (event: KeyboardEvent, submits: boolean): boolean => {
+    const after = seq;
+    return holdEnter(event, (open) => {
       if (!open && submits) {
         submitImplicitly(element);
+      } else if (open && answeredSeq() < after) {
+        heldEnters.push({ event, submits, seq: after, pending: false, pointed: element.getAttribute('aria-activedescendant') });
       } else if (open && isListRendered()) {
         replayEnter(event, submits);
       }
       releaseBehindEnter();
     });
+  };
 
   const isListRendered = (): boolean => options.listId != null && doc.getElementById(options.listId) !== null;
 
@@ -967,7 +976,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       if (revision !== lastRevision && options.value != null) {
         lastRevision = revision;
         // During a composition the input keeps the composing text; its end reports the text, which supersedes this value.
-        const next = composing ? null : resolveCommittedValue(seq, options.inputAck ?? 0, options.value, element.value);
+        const next = composing ? null : resolveCommittedValue(seq, answeredSeq(), options.value, element.value);
         if (next !== null) {
           // The text an Enter chose comes a round trip later. Selected behind that Enter, it stays selected, so typing replaces
           // it; a selection from before the Enter ends with it, as in Base UI.
@@ -1255,6 +1264,11 @@ function editText(field: HTMLElement, inputType: 'insertText' | 'deleteContentBa
   }
   field.setRangeText(data ?? '', from, to, 'end');
   field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType, data }));
+}
+
+// Whether a kept key edits a field's text.
+function isTextEdit({ key }: KeptKey): boolean {
+  return key === 'Backspace' || key === 'Delete' || Array.from(key).length === 1;
 }
 
 // The default action of a kept key that its keydown left alone: a character, Backspace and Delete edit a text field, Home

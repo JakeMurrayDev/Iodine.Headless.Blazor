@@ -173,6 +173,69 @@ test('port: the next letter opens the list and an item can be chosen after the c
   await expect(shown(page)).toHaveCount(0);
 });
 
+// The third review of these fixes, 2026-12-17. Where the page has a reconnect dialog, the dialog takes the focus and gives it back;
+// Blazor's own display leaves it where it is. Either way the keys typed behind a lost text must not choose from the list of another.
+for (const [display, keys, popups] of [
+  ['a dialog', ['ArrowDown', 'ArrowDown', 'Enter'], 1],
+  ['no dialog', ['ArrowDown', 'Enter', 'ArrowDown', 'Enter'], 0],
+] as const) {
+  test(`port: the keys behind a text that was lost choose nothing, and the item chosen next shows, on a page that reconnects with ${display}`, async ({ page }) => {
+    const circuit = await open(page, 'scenario-keys');
+    if (display === 'no dialog') {
+      await page.evaluate(() => document.getElementById('components-reconnect-modal')!.remove());
+    }
+    const input = page.locator('#combobox');
+    await input.focus();
+
+    circuit.lose('report');
+    await input.pressSequentially('li');
+    await page.waitForTimeout(700);
+    await circuit.drop();
+    await expect(input).toBeFocused();
+    await page.waitForTimeout(300);
+    for (const key of keys) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(50);
+    }
+    await page.waitForTimeout(PAST_QUESTION + PAST_NEXT_QUESTION);
+    await expect(page.getByLabel('Ran')).toHaveText('');
+    await expect(shown(page)).toHaveCount(popups);
+    await expect(input).toHaveValue('li');
+
+    if (popups === 0) {
+      await page.keyboard.press('ArrowDown');
+    }
+    await shown(page).getByRole('option', { name: 'Paris' }).click();
+    await expect(page.getByLabel('Ran')).toHaveText('Paris');
+    await expect(input).toHaveValue('Paris');
+  });
+}
+
+test('port: a dialog stays open for a person who came back to it after a lost Escape and a press beside it', async ({ page }) => {
+  const circuit = await droppingCircuit(page, DELAY);
+  await gotoPopupFixture(page, 'server', 'dialog-root', { triggers: 'contained' });
+  await page.waitForTimeout(800);
+  await page.evaluate(() => document.getElementById('components-reconnect-modal')!.remove());
+  const dialog = page.getByRole('dialog');
+  await page.getByTestId('trigger').click();
+  await expect(dialog).toBeVisible();
+  await page.waitForTimeout(1_000);
+
+  circuit.lose('report');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  await page.mouse.click(900, 650);
+  await page.waitForTimeout(400);
+  await circuit.drop();
+  await page.waitForTimeout(1_000);
+  await dialog.click({ force: true });
+  await page.waitForTimeout(PAST_QUESTION + PAST_NEXT_QUESTION);
+  await expect(dialog).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});
+
 // The second review of these fixes, 2026-12-17: a server that is seconds behind is no lost connection. Its answer to an early key
 // comes long after the last one, and what the person typed since stays.
 for (const [part, marker, scenario, control, keys, expected] of [

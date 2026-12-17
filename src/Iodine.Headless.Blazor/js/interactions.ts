@@ -1720,7 +1720,15 @@ function requestOpenChange(
     // Dropped: the caller does not disarm for a request it did not send. PR 400's verifier nit: nor is a dropped close a
     // close request of the task, so an open after it is no collapsed reopen. The final review of 2026-12-03: Base UI runs
     // this close after the first one; if C# cancels that one, this one is sent then.
-    record.droppedCloses.push({ at: performance.now(), replay: () => void requestOpenChange(record, channel, open, reason, event, trigger, extra) });
+    // A close known to be lost settles seconds later: a press outside is not sent then if the focus has come back since.
+    const cameBack = (): boolean =>
+      record.closeLost && reason === 'outside-press' && contains(record.floatingElement, activeElement(ownerDocument(record.floatingElement)));
+    const replay = (): void => {
+      if (!cameBack()) {
+        requestOpenChange(record, channel, open, reason, event, trigger, extra);
+      }
+    };
+    record.droppedCloses.push({ at: performance.now(), replay });
     return false;
   }
   // ADR 04 Amendments 2026-12-01: numbered before the collapsed-reopen mark, which remembers the number, and in flight

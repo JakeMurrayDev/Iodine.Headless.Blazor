@@ -1826,6 +1826,20 @@ describe('useDismiss', () => {
         expect(reasons()).toEqual(['outside-press', 'trigger-press']);
       });
 
+      it('port: a press outside that left the focus in the popup is sent once C# answers the Escape before it canceled', { tags: ['coverage'] }, async () => {
+        const { popup, floating, outside, closes } = render('escape-key');
+        const field = document.createElement('input');
+        floating.append(field);
+        field.focus();
+
+        keyDown(document.body);
+        press(outside);
+        expect(closes()).toEqual(['escape-key']);
+        popup.runRequests();
+        await settle();
+        expect(closes()).toEqual(['escape-key', 'outside-press']);
+      });
+
       it('port: a close dropped while a trigger\'s close is in flight is sent once C# answers that close canceled', async () => {
         const { popup, reference, outside, closes, reasons } = render('trigger-press');
 
@@ -5621,6 +5635,53 @@ describe('port: a trigger request in flight (Server)', () => {
         expect([state, popup.requests.length, popup.changes.length, popup.open]).toEqual([state, state === 'down' ? 2 : 1, 1, false]);
         popup.dispose();
       }
+    });
+
+    // The third review, 2026-12-17: the person pressed beside the popup, came back to it and worked on; it closed seconds later.
+    it.each([
+      ['is sent once the loss is known', false, ['escape-key', 'outside-press']],
+      ['is not sent when the focus is back in the popup', true, ['escape-key']],
+    ])('port: a press outside dropped behind a close that was lost %s', async (_, back, reasons) => {
+      const popup = harness({ open: true });
+      popup.attachSession({ session: { dismiss: { outsidePress: true } } });
+      const floating = element('div');
+      const field = document.createElement('input');
+      floating.append(field);
+      popup.attachFloating(floating);
+      const outside = element('button');
+      field.focus();
+      popup.line.set('down');
+      escape();
+      outside.focus();
+      outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, composed: true, pointerType: 'mouse', buttons: 1 }));
+      if (back) {
+        field.focus();
+      }
+      popup.line.set('up');
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect([popup.requests.map((request) => (request.payload as { reason: string }).reason), popup.open]).toEqual([reasons, back]);
+    });
+
+    it('port: an Escape dropped behind a close that was lost is sent once the loss is known, with the focus in the popup', async () => {
+      const popup = harness({ open: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const floating = element('div');
+      const field = document.createElement('input');
+      floating.append(field);
+      popup.attachFloating(floating);
+      field.focus();
+      const session = getSession(popup.token)!;
+      const fake = createFakeTwin();
+      const channel = createTwinChannel(fake.twin);
+      fake.line.set('down');
+      claimSessionClose(session, 'focus-out');
+      awaitSessionAnswer(session, channel, channel.report('OnFocusOutClose', {}));
+      escape();
+      fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect([popup.changes.map((change) => change.details.reason), popup.open]).toEqual([['escape-key'], false]);
     });
 
     it('port: a module\'s claim of a close ends once the close is known to be lost and tells the module, and not before', async () => {

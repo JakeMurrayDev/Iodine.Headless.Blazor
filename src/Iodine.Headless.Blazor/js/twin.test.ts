@@ -92,6 +92,23 @@ describe('whenUnanswered and whenAnswering', () => {
     expect([unanswered.mock.calls.length, fake.questions.length]).toEqual([1, 5]);
   });
 
+  // The third review, 2026-12-17: a page left offline asked every two seconds for as long as it stayed open.
+  it('port: after a minute without an answer the questions come every half minute, and every two seconds again after one', async () => {
+    const { fake, unanswered, send } = watched();
+    send();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fake.questions).toHaveLength(1);
+    fake.line.set('down');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fake.questions).toHaveLength(31);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect([fake.questions.length, unanswered.mock.calls.length]).toEqual([51, 0]);
+
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect([fake.questions.length, unanswered.mock.calls.length]).toEqual([52, 0]);
+  });
+
   it('port: a message a slow server has not taken yet is waited for, however long it takes', async () => {
     const { fake, unanswered, send } = watched();
     fake.line.set('slow');

@@ -75,7 +75,7 @@ export interface TwinChannel {
   report(methodName: string, payload: unknown, again?: boolean): Delivery;
   /**
    * Calls `callback` once, when C#'s answer to a message can no longer come. `ASK_AFTER_MS` from now, and every `ASK_AGAIN_MS`
-   * then, the channel asks C# a question. The connection keeps its messages in order, so an answered question proves that a
+   * then (more rarely after a minute without an answer), the channel asks C# a question. The connection keeps its messages in order, so an answered question proves that a
    * message sent before it and not received was lost. A server that is only slow answers neither, and the wait goes on. A
    * message C# received, whose answer is still missing after `ANSWERED_QUESTIONS` further questions, had its answer lost.
    * WebAssembly loses nothing: there the callback never runs.
@@ -161,8 +161,14 @@ export function deliveryOf(call: Promise<unknown>): Delivery {
 /** How long a module waits for C#'s answer before it asks whether the message was lost, in milliseconds. */
 const ASK_AFTER_MS = 5_000;
 
-/** The time between two questions, in milliseconds: after a reconnect a part waits that long at most. */
+/** The time between two questions, in milliseconds: once the first is due, a part waits that long at most after a reconnect. */
 const ASK_AGAIN_MS = 2_000;
+
+/** The questions asked at that pace: a minute's. After a minute without an answer the next ones come less often. */
+const QUICK_QUESTIONS = 30;
+
+/** The time between two later questions, in milliseconds. */
+const ASK_RARELY_MS = 30_000;
 
 /** The questions, each asked after the last answer, that C# answers after it received a message before its answer counts as lost. */
 const ANSWERED_QUESTIONS = 6;
@@ -202,15 +208,18 @@ export function createTwinChannel(twin: DotNetTwin): TwinChannel {
   // it has at once. A twin disposed meanwhile refuses the question, which answers it as well.
   function askRepeatedly(settled: () => void, question: string, ask: () => (answer?: unknown) => boolean | 'ask again'): () => void {
     let ended = false;
+    let unanswered = 0;
     const stop = (): void => {
       ended = true;
       clearTimeout(timer);
     };
     const next = (): void => {
       clearTimeout(timer);
-      timer = setTimeout(next, ASK_AGAIN_MS);
+      unanswered += 1;
+      timer = setTimeout(next, unanswered < QUICK_QUESTIONS ? ASK_AGAIN_MS : ASK_RARELY_MS);
       const settles = ask();
       const hear = (answer?: unknown): void => {
+        unanswered = 0;
         const outcome = ended ? false : settles(answer);
         if (outcome === true) {
           stop();

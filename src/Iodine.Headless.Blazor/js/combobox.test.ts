@@ -1977,6 +1977,52 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
     }
   });
 
+  // The third review of the lost answers, 2026-12-17: what waited behind that Enter ran by itself seconds later, and chose an item
+  // or submitted the form; and the input kept the lost text when an item was chosen long after.
+  it('port: the keys behind an Enter whose query was lost with the connection go with it, and the letters are still written', async () => {
+    vi.useFakeTimers();
+    try {
+      const { harness, clicks, fake } = setupList(['apple', 'banana']);
+      const input = harness.reference as HTMLInputElement;
+      fake.line.set('down');
+      typeInto(input, 'b');
+      ['ArrowDown', 'Enter', 'ArrowDown', 'Enter', 'a', 'Home', 'n', 'x', 'Backspace', 'Enter'].forEach((key) => keyDown(input, key));
+      expect(input.value).toBe('b');
+      const highlighted = harness.activeIndex;
+      fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect([clicks, fake.reported('OnEnterClose'), input.value, harness.activeIndex]).toEqual([[], [], 'ban', highlighted]);
+      expect((fake.reported('OnInputChange').at(-1) as { text: string }).text).toBe('ban');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('port: a value committed after the text was lost with the connection is written, and one before the loss is known is not', async () => {
+    vi.useFakeTimers();
+    try {
+      const { harness, handle, listId, fake } = setupList(['apple', 'banana']);
+      const input = harness.reference as HTMLInputElement;
+      fake.line.set('down');
+      typeInto(input, 'b');
+      handle.update(options({ open: true, mounted: true, listId, value: 'early', valueRevision: 1 }));
+      expect(input.value).toBe('b');
+      fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(input.value).toBe('b');
+
+      handle.update(options({ open: false, listId, value: 'apple', valueRevision: 2 }));
+      expect(input.value).toBe('apple');
+
+      typeInto(input, 'applet');
+      handle.update(options({ open: false, listId, value: 'apple', valueRevision: 3 }));
+      expect(input.value).toBe('applet');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   // The consumer's onKeyDown runs once for a held Enter: on Server through `OnKeyHandled` (the stopped key never reaches
   // Blazor), on WebAssembly in the `navigate` point at the press; its replay asks nothing again.
   it('port: a held Enter reaches the consumer\'s keydown handler exactly once on each mode', () => {
@@ -2450,6 +2496,65 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    // The third review, 2026-12-17: the template's reconnect dialog takes the focus and gives it back, so an arrow key then asks
+    // for the list by itself. A text that was lost leaves that list unfiltered, and the Enter chose from it.
+    it.each([
+      ['was lost with the connection chooses nothing', 'down', []],
+      ['is answered later chooses from its items', 'slow', ['apple']],
+    ] as const)('port: an Enter pressed behind an arrow that opened the list, after the focus left and came back, when the text %s', async (_, state, chosen) => {
+      vi.useFakeTimers();
+      try {
+        const { harness, fake, input, clicks, show } = typed();
+        const dialog = document.createElement('button');
+        document.body.append(dialog);
+        fake.line.set(state);
+        typeInto(input, 'p');
+        dialog.focus();
+        input.focus();
+        ['ArrowDown', 'ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+        expect(harness.openRequests).toHaveLength(1);
+
+        harness.showList();
+        input.setAttribute('aria-expanded', 'true');
+        show(0);
+        harness.setOpen(true);
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(clicks).toEqual([]);
+
+        fake.line.set('up');
+        await vi.advanceTimersByTimeAsync(0);
+        if (state === 'slow') {
+          show(1);
+        }
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(clicks).toEqual(chosen);
+        keyDown(input, 'Enter');
+        expect(clicks).toEqual(['apple', ...chosen]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // The list on the page hears of the open before the input hears of C#'s answer, which came with it.
+    it('port: an Enter held for a list an arrow opened keeps to the item the arrows reached when the text is answered with the open', () => {
+      const { harness, input, clicks, allowOpen, show } = typed({ autoHighlight: 'input-change' });
+      const dialog = document.createElement('button');
+      document.body.append(dialog);
+      typeInto(input, 'p');
+      dialog.focus();
+      input.focus();
+      ['ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      harness.setItems(['apple', 'pineapple']);
+      harness.showList();
+      input.setAttribute('aria-expanded', 'true');
+      allowOpen();
+      harness.setOpen(true);
+      const reached = harness.activeIndex;
+      show(1);
+
+      expect([reached, clicks]).toEqual([1, ['pineapple']]);
     });
 
     for (const [does, enters, chosen] of [
