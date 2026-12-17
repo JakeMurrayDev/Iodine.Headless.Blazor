@@ -14,6 +14,8 @@ internal sealed class RecordingRuntime : IJSRuntime
 {
     private readonly List<(string? Module, TaskCompletionSource Answer)> unanswered = [];
     private readonly HashSet<string> imported = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, bool> lostCalls = new(StringComparer.Ordinal);
+
     private int inFlight;
     private int answered;
 
@@ -25,6 +27,12 @@ internal sealed class RecordingRuntime : IJSRuntime
 
     /// <summary>Gets the gate the held calls wait for.</summary>
     public TaskCompletionSource Gate { get; } = new();
+
+    /// <summary>
+    /// Gets or sets the identifier whose first call for each module, and each element of an attach, is lost with the connection:
+    /// the interop cancels it once its time limit has passed.
+    /// </summary>
+    public string? Lost { get; set; }
 
     /// <summary>Gets or sets a value indicating whether the circuit is gone: every call fails as the framework fails it.</summary>
     public bool Disconnected { get; set; }
@@ -73,8 +81,17 @@ internal sealed class RecordingRuntime : IJSRuntime
     private async ValueTask<TValue> Answer<TValue>(string identifier, object?[]? args)
     {
         string? path = string.Equals(identifier, "import", StringComparison.Ordinal) ? (string)args![0]! : null;
+        LoseFirst(identifier, path);
         await BeforeAsync(identifier, path?[(path.LastIndexOf('/') + 1)..]);
         return path is null ? default! : (TValue)(object)new Module(this, path);
+    }
+
+    private void LoseFirst(string identifier, string? call)
+    {
+        if (string.Equals(identifier, Lost, StringComparison.Ordinal) && lostCalls.TryAdd(call ?? string.Empty, true))
+        {
+            throw new TaskCanceledException("The interop call timed out.");
+        }
     }
 
     private Task BeforeAsync(string identifier, string? module = null)
@@ -150,6 +167,7 @@ internal sealed class RecordingRuntime : IJSRuntime
                 runtime.AttachedAfterRemoval.Enqueue(path);
             }
 
+            runtime.LoseFirst(identifier, $"{path} {named}");
             await runtime.BeforeAsync(typeof(TValue) == typeof(IJSObjectReference) ? "attach" : identifier);
             if (gone)
             {

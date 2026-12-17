@@ -67,19 +67,35 @@ public sealed class TwinModuleCacheTests
     // The release-readiness work of 2026-12-17: the twin kept its failed import, so a part that stays on the page (a root, a
     // trigger, a kept-mounted popup) never got its module when the connection dropped while the page loaded, not even once the
     // user was back.
-    [Theory(DisplayName = "port: a twin whose import was lost with the connection, or failed, imports again at its next attach")]
+    [Fact(DisplayName = "port: a twin whose import failed imports again at its next attach")]
     [Trait("Requirement", "ADR04-import-per-runtime")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task A_twin_imports_again_after_its_import_failed(bool timedOut)
+    public async Task A_twin_imports_again_after_its_import_failed()
     {
-        RecordingRuntime runtime = new() { FailedImports = 1, ImportTimesOut = timedOut };
+        RecordingRuntime runtime = new() { FailedImports = 1 };
         await using TestTwin twin = new(runtime);
 
-        await Assert.ThrowsAnyAsync<Exception>(async () => await twin.AttachAsync("base-ui-1", new TestTwinOptions()));
+        await Assert.ThrowsAsync<JSException>(async () => await twin.AttachAsync("base-ui-1", new TestTwinOptions()));
         await twin.AttachAsync("base-ui-1", new TestTwinOptions());
 
         Assert.Equal(["import", "import", "attach"], runtime.Calls);
+    }
+
+    // The interop cancels a call whose answer does not come within its time limit.
+    [Fact(DisplayName = "port: an import that was lost with the connection is made again within its attach, and not for ever")]
+    [Trait("Requirement", "ADR04-import-per-runtime")]
+    public async Task A_lost_import_is_made_again_within_its_attach()
+    {
+        RecordingRuntime runtime = new() { FailedImports = 2, ImportTimesOut = true };
+        await using TestTwin twin = new(runtime);
+
+        await twin.AttachAsync("base-ui-1", new TestTwinOptions());
+
+        Assert.Equal(["import", "import", "import", "attach"], runtime.Calls);
+
+        RecordingRuntime gone = new() { FailedImports = int.MaxValue, ImportTimesOut = true };
+        await using TestTwin alone = new(gone);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await alone.AttachAsync("base-ui-1", new TestTwinOptions()));
+        Assert.InRange(gone.Calls.Count, 5, 20);
     }
 
     // PR 434's verifier, 2026-11-29: pins design point 10-179b (a)'s per-waiter shape; red when a shared task replaces the

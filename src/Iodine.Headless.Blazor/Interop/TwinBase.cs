@@ -24,6 +24,10 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     // twin.ts's resolveElement. On Server the message carries the script's stack after it.
     private const string ElementGone = "Iodine: no element for ";
 
+    // The circuit of a page that does not come back is disposed after three minutes by default, and its twins with it; this ends
+    // the loop where every import is cancelled at once, as by a test's runtime.
+    private const int MaxLostImports = 10;
+
     private readonly IJSRuntime jsRuntime;
     private readonly string modulePath;
     private readonly JsonTypeInfo<TOptions> optionsTypeInfo;
@@ -111,7 +115,11 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     {
         if (!disposed)
         {
-            await ImportAsync();
+            Task<IJSObjectReference?> import = ImportAsync();
+            if (!import.IsCompletedSuccessfully)
+            {
+                await AnsweredAsync(import);
+            }
         }
     }
 
@@ -536,7 +544,9 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     // one. The script cannot tell which, so development warnings name the id. A site that attaches again catches the exception.
     private async Task<IJSObjectReference?> AttachCoreAsync<TTarget>(TTarget elementOrId, TOptions options, object[]? references, string?[]? captures, bool throwsWhenGone)
     {
-        IJSObjectReference? imported = await ImportAsync();
+        // The awaited method is entered only when there is something to wait for, as its task is an allocation.
+        Task<IJSObjectReference?> import = ImportAsync();
+        IJSObjectReference? imported = import.IsCompletedSuccessfully ? import.Result : await AnsweredAsync(import);
         if (imported is null || disposed)
         {
             return null;
@@ -588,10 +598,29 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         }
     }
 
+    // The review of the lost answers, 2026-12-17 (ADR 04 Amendments of that day): a connection that drops while a module loads takes
+    // the import or its answer with it, and the interop cancels the call once its time limit has passed. Many parts keep their
+    // attach and never ask again, so the import is made again here, for all of them: it has no effect of its own, unlike an
+    // attach, which may have arrived although its answer did not. What changed meanwhile the parts send after their attach, as
+    // for any attach in flight.
+    private async Task<IJSObjectReference?> AnsweredAsync(Task<IJSObjectReference?> import)
+    {
+        for (int lost = 0; ; lost++)
+        {
+            try
+            {
+                return await import;
+            }
+            catch (OperationCanceledException) when (!disposed && lost < MaxLostImports)
+            {
+                import = ImportAsync();
+            }
+        }
+    }
+
     private Task<IJSObjectReference?> ImportAsync()
     {
-        // The release-readiness work of 2026-12-17: a failed import is not kept here either. A connection that drops while the
-        // page loads loses the answer, and the next attach after the interop's time limit then imports again.
+        // The release-readiness work of 2026-12-17: a failed import is not kept here either, so the next attach imports again.
         if (module is null or { IsFaulted: true } or { IsCanceled: true })
         {
             // Issue 90: the runtime reports itself to the page at its first import (development warnings only).

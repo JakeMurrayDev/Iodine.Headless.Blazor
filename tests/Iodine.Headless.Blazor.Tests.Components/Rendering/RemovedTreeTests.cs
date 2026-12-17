@@ -107,6 +107,36 @@ public sealed class RemovedTreeTests
         Assert.Empty(log.Failures);
     }
 
+    // The review of the lost answers, 2026-12-17: Blazor sends no call again after a connection that dropped, and cancels it once
+    // its time limit has passed. Most parts kept the lost attach, and the parts of a popup that wait for one another never came
+    // to theirs. A lost attach itself is still not sent again (`docs/_qa-notes.md`).
+    [Fact(DisplayName = "port: every part whose script was lost with the connection attaches all the same")]
+    [Trait("Requirement", "ADR04-import-per-runtime")]
+    public async Task Every_part_attaches_after_its_script_was_lost()
+    {
+        ConcurrentBag<string> problems = [];
+        await Parallel.ForEachAsync(s_mounts.Keys, Xunit.TestContext.Current.CancellationToken, async (mount, _) =>
+        {
+            string[] expected = await AttachedAsync(new RecordingRuntime());
+            string[] attached = await AttachedAsync(new RecordingRuntime { Lost = "import" });
+            if (!expected.SequenceEqual(attached, StringComparer.Ordinal))
+            {
+                problems.Add($"{mount}: {string.Join(", ", attached)} instead of {string.Join(", ", expected)}");
+            }
+
+            async Task<string[]> AttachedAsync(RecordingRuntime runtime)
+            {
+                await using BunitContext context = Context(runtime, new Instances(), new FailureLog());
+                IRenderedComponent<RemovableTree> cut = Mount(context, mount);
+                await SettleAsync(cut, runtime);
+
+                return [.. runtime.Behaviors.Live.Order(StringComparer.Ordinal)];
+            }
+        });
+
+        Assert.True(problems.IsEmpty, $"{problems.Count} trees:\n{string.Join('\n', problems.Order(StringComparer.Ordinal))}");
+    }
+
     // An image the browser has cached reports its status from inside the attach, so the part renders its element, and is about to
     // attach that element's transition, while the answer is still on its way.
     [Fact(DisplayName = "port: an image removed between its status and the answer to its attach leaves nothing behind")]
