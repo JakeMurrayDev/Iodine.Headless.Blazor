@@ -2779,11 +2779,11 @@ function isEventWithinOwnElements(record: SessionRecord, event: Event): boolean 
   return isEventTargetWithin(event, record.floatingElement) || isEventTargetWithin(event, record.domReferenceElement);
 }
 
-// Whether the focus is in the popup, on its anchor (a Combobox's input) or in an open popup inside it.
+// Whether the focus is in the popup, on one of its triggers (a Combobox's input is one) or in an open popup inside it.
 function holdsFocus(record: SessionRecord): boolean {
   const active = activeElement(ownerDocument(record.floatingElement));
   const children = getNodeChildren(record.tree.nodesRef.current, record.token).map((node) => node.context?.elements?.floating ?? null);
-  return [record.floatingElement, record.domReferenceElement, ...children].some((element) => contains(element, active));
+  return [record.floatingElement, ...children].some((element) => contains(element, active)) || record.triggerElements.hasMatchingElement((trigger) => contains(trigger, active));
 }
 
 // FLT-KEY-01, FLT-KEY-02, FLT-EVT-05; ADR 04 Amendments 2026-10-27 and 2026-11-24 (issue 251).

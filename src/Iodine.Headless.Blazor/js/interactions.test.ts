@@ -5641,15 +5641,14 @@ describe('port: a trigger request in flight (Server)', () => {
     for (const [what, to, reasons] of [
       ['is sent once the loss is known', null, ['escape-key', 'outside-press']],
       ['is not sent when the focus is back in the popup', 'popup', ['escape-key']],
-      ['is not sent when the focus is back on its anchor', 'anchor', ['escape-key']],
+      ['is not sent when the focus is back on a trigger, as on a Combobox\'s input', 'trigger', ['escape-key']],
       ['is not sent when the focus is in a popup inside it', 'inner', ['escape-key']],
     ] as const) {
       it(`port: a press outside dropped behind a close that was lost ${what}`, { tags: to ? ['coverage'] : [] }, async () => {
         const popup = harness({ open: true });
         popup.attachSession({ session: { dismiss: { outsidePress: true } } });
-        const anchor = element('input');
-        popup.attachTrigger(anchor);
-        popup.setReference(anchor);
+        const trigger = element('input');
+        popup.attachTrigger(trigger);
         const floating = element('div');
         const field = document.createElement('input');
         floating.append(field);
@@ -5667,7 +5666,7 @@ describe('port: a trigger request in flight (Server)', () => {
         innerFloating.append(innerField);
         inner.attachFloating(innerFloating);
         if (to !== null) {
-          ({ popup: field, anchor, inner: innerField })[to].focus();
+          ({ popup: field, trigger, inner: innerField })[to].focus();
         }
         popup.line.set('up');
         await vi.advanceTimersByTimeAsync(10_000);
