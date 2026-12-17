@@ -121,7 +121,8 @@ test.describe('ScrollArea.Scrollbar', () => {
       await page.getByTestId('mount-root').evaluate((element) => (element as HTMLElement).click());
 
       await expect(page.getByTestId('scrollbar-vertical')).toHaveAttribute('data-hovering');
-      expect(await page.evaluate(() => (window as unknown as { viewportHoveredAtAttach: boolean }).viewportHoveredAtAttach)).toBe(true);
+      // Firefox can send the resting mouse's pointer event to the new root before the viewport's handle attaches.
+      await expect.poll(() => page.evaluate(() => (window as unknown as { viewportHoveredAtAttach?: boolean }).viewportHoveredAtAttach)).toBe(true);
     });
 
     testWithTouch('does not enter hover state for touch pointers', async ({ touchPage: page, mode }) => {

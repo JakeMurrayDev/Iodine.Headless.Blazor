@@ -28,6 +28,7 @@ import {
   normalizeScrollOffset,
   ownerDocument,
   ownerWindow,
+  PART_OPEN_SELECTOR,
   SCROLL_EDGE_TOLERANCE_PX,
   styleWriter,
   type StyleLayer,
@@ -37,6 +38,7 @@ import { eventInfo } from './event-info';
 import { isVirtualClick, onFocusLeftBehindClose } from './interactions';
 import { platform } from './platform';
 import { setAligned } from './positioning';
+import { observeOpenInput } from './transitions';
 import {
   createTwinChannel,
   disposeOnLost,
@@ -146,6 +148,8 @@ const positioners = new Set<PositionerState>();
 const listHandle = Symbol('iodine.select.list');
 const arrowHandle = Symbol('iodine.select.arrow');
 const triggerHandle = Symbol('iodine.select.trigger');
+// The pointer type of the last press on a trigger while its popup was closed, `''` for a key: how the next open is made.
+const lastPress = new WeakMap<Element, string>();
 
 interface SelectElement extends HTMLElement {
   [positionerHandle]?: PositionerState;
@@ -320,10 +324,37 @@ function writeLayer(layer: StyleLayer, declarations: ReadonlyArray<readonly [str
 
 function attachPositioner(element: SelectElement, initial: SelectOptions, twinReference: DotNetTwin, initialReferences: TwinReferences, initialCaptures: TwinCaptures): TwinHandle {
   const twin: TwinChannel = createTwinChannel(twinReference);
-  let options = initial;
   let references = initialReferences;
   let captures = initialCaptures;
   let disposed = false;
+
+  // SEL-POS-07's port note of 2026-12-17: the popup stays mounted after its first open, and on Server C#'s options of the
+  // next open arrive a round trip after the render that shows it. The open, the mount and the exit's start are read from
+  // that render, as the `positioning` module reads them, so the popup is placed before it is painted.
+  let received = initial;
+  // Whether a render has shown the popup open: C#'s options alone tell the state before the first.
+  let everShown = false;
+  const asShown = (): SelectOptions => {
+    const open = element.matches(PART_OPEN_SELECTOR);
+    everShown ||= open;
+    if (!everShown) {
+      return received;
+    }
+    // Until C# says how this open was made, its trigger's last press does.
+    const trigger = open && !received.open ? resolveReference<Element>(references, received.trigger, captures) : null;
+    const press = trigger ? lastPress.get(trigger) : undefined;
+    return {
+      ...received,
+      open,
+      mounted: !element.hidden,
+      ending: Boolean(received.ending) && !open,
+      touchOpened: press === undefined ? Boolean(received.touchOpened) : press === 'touch',
+    };
+  };
+  let options = asShown();
+  // The texts of a placement made before C#'s options of its open: other texts in those place the popup again.
+  const textsOf = (from: SelectOptions) => JSON.stringify([from.selectedTextId ?? null, from.firstTextId ?? null, Boolean(from.hasSelectedValue)]);
+  let textsAhead: string | null = null;
 
   const resolve = (index: number | null | undefined): HTMLElement | null => {
     const found = resolveReference<Element>(references, index, captures);
@@ -528,6 +559,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       popupLayer?.remove('height');
     }
     placementKey = key;
+    textsAhead = received.open ? null : textsOf(options);
     initialPlaced = true;
     placedItems = items();
     popupLayer?.remove('--transform-origin');
@@ -648,6 +680,11 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
 
   const stopAligned = () => {
     if (!alignedSent) {
+      // The `positioning` handle may keep the Positioner hidden for the placement C# expected when it rendered it. Options of
+      // a closed popup tell nothing of it: they can come after the render that opened it.
+      if (options.mounted) {
+        setAligned(element, false);
+      }
       writeLayout(false);
       return;
     }
@@ -776,6 +813,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       return;
     }
     wasOpen = open;
+    textsAhead = null;
     if (gateTimer !== null) {
       clearTimeout(gateTimer);
       gateTimer = null;
@@ -938,16 +976,32 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
     syncResize();
   };
 
+  const stopObserving = observeOpenInput(element, PART_OPEN_SELECTOR, () => {
+    const next = asShown();
+    if (next.open !== options.open || next.mounted !== options.mounted) {
+      options = next;
+      state.options = next;
+      sync();
+    }
+  });
+
   let previousItemsRevision = options.itemsRevision ?? 0;
   const handle: TwinHandle = {
     update(nextJson, nextReferences, nextCaptures) {
       if (disposed) {
         return;
       }
-      options = parseOptions<SelectOptions>(nextJson);
+      received = parseOptions<SelectOptions>(nextJson);
       references = nextReferences;
       captures = nextCaptures;
+      options = asShown();
       state.options = options;
+      if (received.open && textsAhead !== null) {
+        if (textsOf(received) !== textsAhead) {
+          placementKey = null;
+        }
+        textsAhead = null;
+      }
       // SEL-POS-13: the item map changed while open and aligned: cleared heights before the next placement.
       const itemsRevision = options.itemsRevision ?? 0;
       if (itemsRevision !== previousItemsRevision) {
@@ -981,6 +1035,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
         cancelAnimationFrame(arrowFrame);
       }
       clearHoldTimer();
+      stopObserving();
       element.removeEventListener('pointerover', onPointerOver);
       element.removeEventListener('pointerdown', onPointerDown);
       element.removeEventListener('pointermove', onPointerMove);
@@ -1222,6 +1277,17 @@ function attachTrigger(element: SelectElement, initial: SelectOptions, twinRefer
     twin.report('OnTriggerBlur', { intoPopup: contains(positionerElement(), related) });
   };
 
+  // SEL-POS-03: the presses C# reads an open's method from (PSH-ALG-19), for the Positioner's handle. A press that closes
+  // the popup is none.
+  const onPress = (event: PointerEvent | KeyboardEvent) => {
+    const type = 'key' in event ? (event.key === 'Enter' || event.key === ' ' ? 'keyboard' : null) : event.pointerType || (platform.os.ios ? 'touch' : '');
+    if (type !== null && element.getAttribute('aria-expanded') !== 'true') {
+      lastPress.set(element, type);
+    }
+  };
+
+  element.addEventListener('pointerdown', onPress);
+  element.addEventListener('keydown', onPress);
   element.addEventListener('mousedown', onMouseDown);
   element.addEventListener('blur', onBlur);
   // SEL-FRM-03: the field hears of a focus that went from the popup to the page behind a close, unless it came back since.
@@ -1251,6 +1317,8 @@ function attachTrigger(element: SelectElement, initial: SelectOptions, twinRefer
       }
       disposed = true;
       stop();
+      element.removeEventListener('pointerdown', onPress);
+      element.removeEventListener('keydown', onPress);
       element.removeEventListener('mousedown', onMouseDown);
       element.removeEventListener('blur', onBlur);
       stopHearingFocusLeft();

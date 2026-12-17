@@ -305,6 +305,9 @@ test.describe('<Autocomplete.Root />', () => {
     await expect(input(page)).toHaveValue('');
     await expect.poll(() => recorded(fixture, 'data-value-changes')).toContain(':escape-key');
     expect(await page.evaluate(() => (window as unknown as { escapes: number }).escapes)).toBe(0);
+    // On Server the input hears that nothing is left to clear in a message after the render that shows it; until then each
+    // closed Escape stays the input's (CMB-KEY-05, §9).
+    await settle(fixture);
 
     await input(page).press('Escape');
     await expect.poll(() => page.evaluate(() => (window as unknown as { escapes: number }).escapes)).toBe(1);

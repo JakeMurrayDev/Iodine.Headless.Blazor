@@ -7,6 +7,7 @@ import { styleWriter } from './dom';
 import { attach as attachFocusManager } from './focus-manager';
 import { claimSessionClose, getSession, noteDroppedClose } from './interactions';
 import { attach, FIRST_PLACEMENT_WAIT_MS, getArrowVisibility, getTargetScrollTop, POSITIONER_PART, SCROLL_ARROW_PART, TRIGGER_PART } from './select';
+import { setAligned } from './positioning';
 import type { TwinHandle } from './twin';
 import { createFakeTwin } from './test-support/fake-twin';
 import { createPopupHarness } from './test-support/interactions-harness';
@@ -380,6 +381,81 @@ describe('select module: aligned placement (port titles)', () => {
     const update = (next: Record<string, unknown>) => handle.update(JSON.stringify({ ...options, ...next }), [trigger, popup]);
     return { positioner, popup, placements, update };
   }
+
+  // The 1.0.0 readiness work, 2026-12-17: the `positioning` handle waits, hidden, where C# rendered the popup as placed over
+  // its trigger (positioning.test.ts). Options of the closed popup can come after the render that opened it.
+  it('port: tells the Positioner when an open is not placed over the trigger, and nothing while the popup is closed', () => {
+    vi.mocked(setAligned).mockClear();
+    const { positioner, update } = alignedPlacement([], { open: false, mounted: false });
+    expect(vi.mocked(setAligned)).not.toHaveBeenCalled();
+    update({ open: true, mounted: true, touchOpened: true });
+    expect(vi.mocked(setAligned).mock.calls).toEqual([[positioner, false]]);
+  });
+
+  // The 1.0.0 readiness work, 2026-12-17: on Server C#'s options of a reopen come a round trip after the render that shows it,
+  // and the popup stood against its trigger until then.
+  describe('port: a popup that stayed mounted and opens again', () => {
+    const closed = { open: false, mounted: false };
+
+    /** Opens, closes and shows the popup again as C#'s renders do, with C#'s options of the open still to come. */
+    async function reopened(press?: () => void) {
+      const placement = alignedPlacement(['Item 0', 'Item 1']);
+      const { positioner, update } = placement;
+      const trigger = document.querySelector('button')!;
+      handles.push(attach(trigger, JSON.stringify({ part: TRIGGER_PART, open: false }), createFakeTwin().twin, []));
+      const render = async (open: boolean) => {
+        positioner.toggleAttribute('data-open', open);
+        positioner.hidden = !open;
+        await Promise.resolve();
+      };
+      await render(true);
+      await render(false);
+      update(closed);
+      expect([placement.placements(), positioner.style.left]).toEqual([1, '']);
+      press?.();
+      await render(true);
+      return { ...placement, trigger, render };
+    }
+
+    it('is placed when the page shows it, and C#\'s options of the open then change nothing', async () => {
+      const { positioner, placements, update } = await reopened();
+      expect([placements(), positioner.style.left]).toEqual([2, '100px']);
+
+      // Options of the closed popup can come after the render that opened it.
+      update({ ...closed, itemsRevision: 1 });
+      update({ itemsRevision: 1 });
+      expect([placements(), positioner.style.left]).toEqual([2, '100px']);
+    });
+
+    it('is placed again when C#\'s options of the open name another text', async () => {
+      const { placements, update } = await reopened();
+      update({ selectedTextId: 'text-b' });
+      expect(placements()).toBe(3);
+      update({ selectedTextId: 'text-c' });
+      expect(placements()).toBe(3);
+    });
+
+    it('is left against its trigger for C# to decide when a touch opened it, and not after a key', async () => {
+      const touch = () => document.querySelector('button')!.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'touch' }));
+      const byTouch = await reopened(touch);
+      expect([byTouch.placements(), byTouch.positioner.style.left]).toEqual([1, '']);
+      byTouch.update({ touchOpened: true });
+      expect(byTouch.placements()).toBe(1);
+
+      document.body.replaceChildren();
+      const byKey = await reopened(() => {
+        touch();
+        document.querySelector('button')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      });
+      expect(byKey.placements()).toBe(2);
+    });
+
+    it('lets its placement go when the page hides it, ahead of C#\'s options of the close', async () => {
+      const { positioner, render } = await reopened();
+      await render(false);
+      expect(positioner.style.left).toBe('');
+    });
+  });
 
   it('keeps the placement when the item map changes while open, clearing only the heights (SEL-POS-13)', () => {
     const { positioner, placements, update } = alignedPlacement();
