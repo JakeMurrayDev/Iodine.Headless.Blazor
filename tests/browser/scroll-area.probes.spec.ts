@@ -184,8 +184,8 @@ test.describe('ScrollArea probes', () => {
       return now;
     };
     // The initial focus goes to the popup's first tabbable, which is the viewport or Close depending on whether the
-    // overflow was measured by then; either way it is inside. It waits for js/focus-manager.js, the last script a first
-    // open loads, so the popup and its thumb can show before it.
+    // overflow was measured by then; either way it is inside. It waits for js/focus-manager.js, one of the last scripts a
+    // first open loads, so the popup and its thumb can show before it.
     await expect.poll(async () => (await settledFocus()).inside).toBe(true);
     const forward: Array<string | null> = [];
     for (let i = 0; i < 4; i++) {

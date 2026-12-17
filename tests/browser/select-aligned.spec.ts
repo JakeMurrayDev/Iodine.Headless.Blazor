@@ -349,8 +349,8 @@ test.describe('Select.Popup', () => {
     expect(placements.map((shown) => shown.length)).toEqual([1, 1, 1]);
   });
 
-  // The review of 2026-12-17 of that fix: both stood in the wrong place, for the whole of the open. 1.0.0-rc.2 has the first
-  // on Server too, where the popup stood off by the page's scroll (`@coverage-wasm`).
+  // The review of 2026-12-17 of that fix: both stood in the wrong place, for the whole of the open. 1.0.0-rc.2 fails the first
+  // on Server for another reason (`@coverage-wasm`): there an Enter within a round trip of the close opened nothing.
   test('port: a popup open from the first render stands over its trigger on the next open of a scrolled page, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
     if (mode === 'server') {
       await delayCircuit(page, 50);

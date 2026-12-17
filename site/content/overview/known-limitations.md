@@ -1,10 +1,10 @@
 ---
 title: Known limitations
 subtitle: What behaves differently from Base UI, or depends on how your app is hosted.
-description: The known limitations of Iodine Headless Blazor - static rendering, prerendering, Blazor Server latency, events, shadow DOM, globalization, browsers and hosting - each with its consequence and a workaround.
+description: The known limitations of Iodine Headless Blazor - static rendering, prerendering, Blazor Server latency, events, shadow DOM, globalization, browsers and hosting - each with its consequence and, where there is one, a workaround.
 ---
 
-The components aim to behave as Base UI v1.9.0's do. This page lists where they can't, and what Blazor's hosting models add. Each entry says what you notice and what to do about it. If you meet a difference that isn't listed here or on the component's page, [report it](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues).
+The components aim to behave as Base UI v1.9.0's do. This page lists where they can't, and what Blazor's hosting models add. Each entry says what you notice, and what to do about it where you can do something. If you meet a difference that isn't listed here or on the component's page, [report it](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues).
 
 ## Static server rendering
 
@@ -41,6 +41,7 @@ On Blazor Server your C# runs at the other end of a network connection. The libr
 | A typed character that a controlled `Input` rejects shows for a round trip, then disappears. | Accept the text and show a validation message instead, or use `type`, `maxlength` and `pattern`. |
 | A digit typed right after a step in a `NumberField`, or after another edit in an `OtpField` whose value you control, first appears after the old number or in the old slot. The answer puts it in place a round trip later. The browser's undo doesn't take such a digit back. | Host the server near your users, or use WebAssembly. |
 | If the connection drops for a moment while someone types, a digit of an `OtpField` can be missing. The page shows the gap. Other edits made in that time are sent again. | Nothing for most apps: the person types the digit again. |
+| If the connection drops for a moment, a press or a key made just then can be lost, and the same part may ignore the next ones for up to five seconds. A popup that was opening just then can stay open and answer nothing, or not open again. | Nothing for most apps: the person presses again. If a popup stays stuck, the page has to be loaded again. |
 | `AutoSubmit` submits the library's `Form`, or an `EditForm`, with the code C# has by then. A key typed right behind the last digit can change it. A plain form always sends the completed code. | Read the code in `OnValueComplete`. |
 | A form submitted within a round trip of a press on a `NumberField`'s increment or decrement button sends the number from before the press. | Nothing for most apps: it takes a submit within a fraction of a second. |
 | When you cancel a checkbox, switch or radio change, or don't apply it, what the user sees never changes, but the hidden form input keeps the rejected value for about two round trips. A form submitted in that window sends it. | Check the value again when you handle the form, as with any input. |
@@ -73,7 +74,7 @@ Keys pressed while a list is still opening wait for it, for up to five seconds. 
 | Delete the last letter of a `Combobox` or an `Autocomplete` with `AutoHighlight` and press an arrow key or <kbd>Enter</kbd> at once. | The key can start from the wrong item or from none, so another item is chosen, or the form is submitted without a choice. The field shows the item it chose. |
 | Type a letter right after the <kbd>Enter</kbd> that chooses an item of an `Autocomplete`, then press <kbd>Tab</kbd> or click elsewhere. | The letter joins the text you typed, and the chosen text is lost. |
 | Move the focus from your own code while a list opens. | The list still opens and takes the focus. |
-| Close a `Menu`, a `Select` or a `Combobox` with chips with <kbd>Escape</kbd> and choose again, or switch between the menus of a `Menubar`, all without a pause. | In rare cases another item is chosen or run. A field shows the item it chose. |
+| Close a `Menu`, a `Select` or a `Combobox` with chips with <kbd>Escape</kbd> and choose again, or switch between the menus of a `Menubar`, all without a pause. | Another item can be chosen or run. A field shows the item it chose; a menu doesn't show which command ran. |
 
 Some interactions send many small updates. Blazor Server stops sending render batches once 10 are waiting for the browser's acknowledgement, and one press on a slider makes ten. A render of your own caused by the same press then waits for another round trip. Raising the limit removes that wait, at the cost of some server memory for each slow connection:
 

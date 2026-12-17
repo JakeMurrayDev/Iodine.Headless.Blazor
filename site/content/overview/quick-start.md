@@ -219,7 +219,7 @@ Two files describe this documentation for AI assistants: [llms.txt](/llms.txt) l
 
 ## Before you ship
 
-[Known limitations](/overview/known-limitations) lists what differs from Base UI and what Blazor's hosting models impose, each with its workaround. [Troubleshooting](/overview/troubleshooting) explains the library's error messages, and [Support policy](/overview/support-policy) says what stays stable through 1.x.
+[Known limitations](/overview/known-limitations) lists what differs from Base UI and what Blazor's hosting models impose, with workarounds. [Troubleshooting](/overview/troubleshooting) explains the library's error messages, and [Support policy](/overview/support-policy) says what stays stable through 1.x.
 
 ## Next steps
 
