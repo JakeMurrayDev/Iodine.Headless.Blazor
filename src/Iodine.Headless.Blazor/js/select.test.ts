@@ -451,7 +451,7 @@ describe('select module: aligned placement (port titles)', () => {
     });
 
     // The review of 2026-12-17: a popup whose exit had just ended was measured while still hidden, and stood with no height.
-    it('is placed after the other observers of that render have shown the popup', { tags: ['coverage'] }, async () => {
+    it('is placed after the other observers of that render have shown the popup', async () => {
       const { popup, positioner, trigger, render, update } = await reopened();
       await render(false);
       update(closed);
@@ -471,7 +471,7 @@ describe('select module: aligned placement (port titles)', () => {
       expect(measured).not.toContain(true);
     });
 
-    it('is not taken for a touch open after a press on the trigger of the open popup', { tags: ['coverage'] }, async () => {
+    it('is not taken for a touch open after a press on the trigger of the open popup', async () => {
       const { positioner, trigger, placements, render, update } = await reopened();
       trigger.setAttribute('aria-expanded', 'true');
       trigger.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'touch' }));
@@ -482,7 +482,7 @@ describe('select module: aligned placement (port titles)', () => {
       expect([placements(), positioner.style.left]).toEqual([3, '100px']);
     });
 
-    it('lets its placement go when the page hides it, ahead of C#\'s options of the close', async () => {
+    it('lets its placement go when the page hides it, ahead of C#\'s options of the close', { tags: ['coverage'] }, async () => {
       const { positioner, render } = await reopened();
       await render(false);
       expect(positioner.style.left).toBe('');

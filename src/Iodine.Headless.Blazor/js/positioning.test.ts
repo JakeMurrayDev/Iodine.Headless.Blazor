@@ -1397,7 +1397,7 @@ describe('positioning module: setAligned', () => {
 
   // The review of 2026-12-17: the pass that runs when Select asks measures at `position: absolute` and left it there, so the
   // popup stood off by the page's scroll.
-  it('port: a Positioner told aligned while its first pass runs stays position: fixed', { tags: ['coverage'] }, async () => {
+  it('port: a Positioner told aligned while its first pass runs stays position: fixed', async () => {
     stubViewport();
     const { positioner } = setup();
     setAligned(positioner, true);
