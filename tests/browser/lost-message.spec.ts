@@ -1,11 +1,12 @@
 import type { Locator, Page } from '@playwright/test';
 import { droppingCircuit, expect, test, type DroppingCircuit } from './helpers';
 import { openScenario, popupScripts } from './scenarios.helpers';
+import { gotoPopupFixture } from './suites/popupFixture';
 
 // The release-readiness work of 2026-12-17. A connection that drops takes the message under way with it, and Blazor sends
 // neither it nor its answer again after the reconnect. A part that waits for that answer must not wait for ever: after five
 // seconds it goes by what the page shows, and the same press works. WebAssembly has no connection to lose. `@coverage`: passes on
-// 1.0.0-rc.2, where an arrow key asked again at once; the build before this fix failed every title.
+// 1.0.0-rc.2, where an arrow key asked again at once; the build before this fix failed every title of the first four groups.
 test.skip(({ mode }) => mode === 'wasm', 'WebAssembly has no circuit to lose.');
 
 /** The circuit's delay each way. */
@@ -118,4 +119,73 @@ test('port: a click chooses a tab after the connection took the first one', asyn
 
   await tab.click();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
+});
+
+// The review of these titles, 2026-12-17: the open a swipe asks for and the text a person types are lost the same way.
+test('port: a swipe opens a drawer after the connection took the first one', async ({ page }) => {
+  const circuit = await droppingCircuit(page, DELAY);
+  await gotoPopupFixture(page, 'server', 'drawer-swipe-area', { parts: true });
+  await page.waitForTimeout(1_000);
+  const popup = page.getByTestId('popup');
+  const swipe = async (): Promise<void> => {
+    await page.mouse.move(20, 250);
+    await page.mouse.down();
+    for (let y = 240; y >= 40; y -= 20) {
+      await page.mouse.move(20, y);
+    }
+    // A release without speed waits for the drawer's size, so for the answer.
+    for (let y = 38; y >= 30; y -= 2) {
+      await page.waitForTimeout(100);
+      await page.mouse.move(20, y);
+    }
+    await page.mouse.up();
+  };
+
+  await loseOne(page, circuit, swipe);
+  await expect(popup).toHaveCount(0);
+
+  await swipe();
+  await expect(popup).toBeVisible();
+  await expect(popup).not.toHaveAttribute('data-swiping');
+  // The lost swipe's place is not the new one's.
+  await expect.poll(async () => (await popup.boundingBox())?.y).toBe(0);
+});
+
+// Blazor's dialog about the lost connection takes the focus, which ends the wait too. A connection can be dead for half a minute
+// before that dialog comes.
+test('port: Enter submits the form at once when the connection took the text typed before it', { tag: ['@coverage'] }, async ({ page }) => {
+  const circuit = await droppingCircuit(page, DELAY);
+  await gotoPopupFixture(page, 'server', 'autocomplete-form', { case: 'on-submit' });
+  await page.waitForTimeout(1_000);
+  await page.evaluate(() => {
+    document.addEventListener('submit', () => document.body.setAttribute('data-submitted', ''), { capture: true });
+  });
+  const input = page.getByRole('combobox');
+  await input.focus();
+
+  circuit.lose('report');
+  await input.pressSequentially('al');
+  await page.waitForTimeout(PAST_LIMIT);
+  await expect(page.locator('body')).not.toHaveAttribute('data-submitted');
+
+  await input.press('Enter');
+  // Well under the five seconds an Enter waits for a text whose answer is on its way.
+  await expect(page.locator('body')).toHaveAttribute('data-submitted', '', { timeout: 2_000 });
+});
+
+test('port: the next letter opens the list and an item can be chosen after the connection took the first two', { tag: ['@coverage'] }, async ({ page }) => {
+  const circuit = await open(page, 'scenario-keys');
+  const input = page.locator('#combobox');
+  await input.focus();
+
+  await loseOne(page, circuit, () => input.pressSequentially('li'));
+  await expect(shown(page)).toHaveCount(0);
+
+  await input.pressSequentially('s');
+  await expect(shown(page).getByRole('option')).toHaveText(['Lisbon']);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(input).toHaveValue('Lisbon');
+  await expect(page.getByLabel('Ran')).toHaveText('Lisbon');
+  await expect(shown(page)).toHaveCount(0);
 });
