@@ -1037,3 +1037,42 @@ describe('the viewport', () => {
     expect(document.activeElement).toBe(outside);
   });
 });
+
+// The review of the lost answers, 2026-12-17: a toast whose dismissal was lost with the connection stayed where the finger
+// had let it go.
+describe('toast module: a dismissal lost with the connection', () => {
+  it('port: the toast returns to its place five seconds after a dismissal lost with the connection', () => {
+    vi.useFakeTimers();
+    try {
+      const root = attachRoot({ directions: ['right'] });
+      simulateSwipe(root.element, 100, 100, 160, 100);
+      expect(root.element.style.transform).not.toBe('');
+      vi.advanceTimersByTime(4_999);
+      expect(root.element.style.transform).not.toBe('');
+
+      vi.advanceTimersByTime(1);
+
+      expect(root.element.style.transform).toBe('');
+      expect(root.element.hasAttribute('data-swipe-direction')).toBe(false);
+      expect(releases(root).map((release) => release.dismiss)).toEqual([true, false]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('port: a toast that closes is not moved back five seconds later', { tags: ['coverage'] }, () => {
+    vi.useFakeTimers();
+    try {
+      const root = attachRoot({ directions: ['right'] });
+      simulateSwipe(root.element, 100, 100, 160, 100);
+      root.element.setAttribute('data-ending-style', '');
+      root.handle.dispose();
+      vi.advanceTimersByTime(6_000);
+
+      expect(releases(root).map((release) => release.dismiss)).toEqual([true]);
+      expect(root.element.getAttribute('data-swipe-direction')).toBe('right');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

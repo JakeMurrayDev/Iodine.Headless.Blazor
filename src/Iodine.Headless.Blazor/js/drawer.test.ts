@@ -3,7 +3,7 @@
 // Backdrop half of PTR-16), driven through the `swipe` tracker. Base UI's titles for these rows are browser titles
 // (DrawerViewport.test.tsx, DrawerRoot.test.tsx) and run at L4 in tests/browser/drawer.spec.ts; these port titles pin
 // the module's own contract: its writes, its reports and its `dismiss` decision point.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { attach, type DrawerOptions } from './drawer';
 import { styleWriter } from './dom';
 import type { TwinHandle } from './twin';
@@ -672,5 +672,45 @@ describe('drawer module: the Viewport touch path', () => {
     const stray = touch('touchmove', popup, [{ clientX: 10, clientY: 130 }]);
     expect(stray.defaultPrevented).toBe(false);
     expect(fake.reported('OnDismissRequest')).toEqual([]);
+  });
+});
+
+// The review of the lost answers, 2026-12-17: a dismissing release that was lost with the connection left the open drawer
+// where the finger had let it go, out of sight, until a second swipe.
+describe('drawer module: a dismissal lost with the connection', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('port: the drawer returns to its place five seconds after a dismissal lost with the connection', () => {
+    const { popup, fake } = mount();
+    drag(popup, 120);
+    expect(popup.hasAttribute('data-swipe-dismiss')).toBe(true);
+    vi.advanceTimersByTime(4_999);
+    expect(popup.hasAttribute('data-swipe-dismiss')).toBe(true);
+
+    vi.advanceTimersByTime(1);
+
+    expect(popup.hasAttribute('data-swipe-dismiss')).toBe(false);
+    expect(fake.reported('OnDismissRequest')).toHaveLength(1);
+  });
+
+  it('port: a dismissal C# answered, and one another drag followed, are not rolled back five seconds later', { tags: ['coverage'] }, () => {
+    const answered = mount();
+    drag(answered.popup, 120);
+    answered.update({ open: false, answeredDismiss: 1 });
+    vi.advanceTimersByTime(6_000);
+    expect(answered.popup.hasAttribute('data-swipe-dismiss')).toBe(true);
+
+    const again = mount();
+    drag(again.popup, 120);
+    vi.advanceTimersByTime(3_000);
+    drag(again.popup, 120);
+    vi.advanceTimersByTime(3_000);
+    expect(again.popup.hasAttribute('data-swipe-dismiss')).toBe(true);
+    expect(again.fake.reported('OnDismissRequest')).toHaveLength(2);
   });
 });

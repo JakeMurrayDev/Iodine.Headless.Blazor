@@ -843,3 +843,29 @@ describe('slider module', () => {
     }
   });
 });
+
+// The review of the lost answers, 2026-12-17: C# never reaches the revision of an act that was lost with the connection, so
+// every value it set afterwards counted as older than that act.
+describe('slider module: an act lost with the connection', () => {
+  it('port: a value C# sets five seconds after a lost act is shown, and the next act starts from it', () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    try {
+      const { inputs, update, fake } = mount();
+      const before = Number(inputs[0]!.value);
+      key(inputs[0]!, 'ArrowRight');
+      update({ values: [80], revision: 0 });
+      expect(inputs[0]!.value).toBe(String(before + 1));
+
+      vi.advanceTimersByTime(5_000);
+      update({ values: [60], revision: 0 });
+      expect(inputs[0]!.value).toBe('60');
+
+      key(inputs[0]!, 'ArrowRight');
+      const requests = fake.reported<Request>('OnValueRequest');
+      expect(requests.map((request) => request.revision)).toEqual([1, 2]);
+      expect(inputs[0]!.value).toBe('61');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

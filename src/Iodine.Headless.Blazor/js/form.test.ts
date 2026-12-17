@@ -426,6 +426,29 @@ describe('control', () => {
     expect(element.value).toBe('reset');
   });
 
+  // The review of the lost answers, 2026-12-17: C# never reaches the revision of a letter that was lost with the connection, so
+  // the input took no value of the consumer's any more until the next letter.
+  it('port: writes the controlled value again five seconds after an input report that was lost with the connection', () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    try {
+      const element = input('<input id="control" value="" />');
+      const { handle } = attachControl(element, { controlled: true, value: '' });
+      type(element, 'a');
+      type(element, 'ab');
+      handle.update(controlJson({ controlled: true, value: 'a', valueRevision: 1 }));
+      vi.advanceTimersByTime(4_999);
+      handle.update(controlJson({ controlled: true, value: 'early', valueRevision: 1 }));
+      expect(element.value).toBe('ab');
+
+      vi.advanceTimersByTime(1);
+      handle.update(controlJson({ controlled: true, value: '', valueRevision: 1 }));
+
+      expect(element.value).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   // FFI-FRM-30 (audit F7): the default value follows every controlled value the module applies, as React's attribute sync
   // does, so a native reset leaves the consumer's value in place.
   it('keeps the default value equal to the controlled value it applies, so a native reset changes nothing', () => {

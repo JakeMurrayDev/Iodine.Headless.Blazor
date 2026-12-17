@@ -2,7 +2,7 @@
 // (DRW-PTR-25…31), the open movement of DRW-ALG-04 on the Popup, Backdrop and Provider, the outside-press gate and its
 // release guard (DRW-DIS-02). C# answers an open request by rendering the drawer open and sending the Popup and Backdrop in
 // an update, which the tests do by hand.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { attach, drawerVisualState, type DrawerOptions } from './drawer';
 import { attach as attachInteractions, getSession } from './interactions';
 import type { TwinHandle } from './twin';
@@ -488,6 +488,70 @@ describe('drawer module: the swipe area (DrawerSwipeArea.test.tsx)', () => {
     expect(movementX(popup)).toBeCloseTo(50);
     expect(popup.hasAttribute('data-swiping')).toBe(true);
     pointer('pointerup', area, 150, 0);
+  });
+
+  // The review of the lost answers, 2026-12-17: a swipe whose open was lost with the connection was taken over by every later
+  // one, so none asked again. The take-over lasts five seconds from the request; from then on a swipe asks anew.
+  describe('an open lost with the connection', () => {
+    const swipe = (target: Area, to = 155): void => {
+      pointer('pointerdown', target.area, 200, 0);
+      pointer('pointermove', target.area, 190, 0, 200);
+      pointer('pointermove', target.area, to, 0, 200);
+      pointer('pointerup', target.area, to, 0, 400);
+    };
+    const opens = (target: Area) => target.requests().map((request) => request.open);
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('port: a swipe asks again five seconds after an open lost with the connection', () => {
+      const lost = swipeArea();
+      swipe(lost);
+      vi.advanceTimersByTime(5_000);
+
+      swipe(lost);
+
+      expect(opens(lost)).toEqual([true, true]);
+    });
+
+    it('port: swipes that follow each other after a lost open do not put off the next request', () => {
+      const lost = swipeArea();
+      for (let count = 0; count < 4; count += 1) {
+        swipe(lost);
+        vi.advanceTimersByTime(2_000);
+      }
+
+      expect(opens(lost)).toEqual([true, true]);
+    });
+
+    it('port: a drawer opened after a lost swipe is not held at the release position of that swipe', async () => {
+      const lost = swipeArea();
+      swipe(lost);
+      vi.advanceTimersByTime(5_000);
+
+      lost.popup.setAttribute('data-open', '');
+      await Promise.resolve();
+      lost.opened({ answeredOpen: 0 });
+
+      expect(lost.popup.style.getPropertyValue('--drawer-swipe-movement-x')).toBe('');
+      expect(lost.popup.hasAttribute('data-swiping')).toBe(false);
+      expect(opens(lost)).toEqual([true]);
+    });
+
+    it('port: an answer that comes after five seconds still judges the release', { tags: ['coverage'] }, () => {
+      const late = swipeArea();
+      swipe(late);
+      vi.advanceTimersByTime(6_000);
+
+      late.opened({ answeredOpen: 1 });
+
+      // 45 px of the 100 px popup fall short of half of it.
+      expect(opens(late)).toEqual([true, false]);
+    });
   });
 });
 

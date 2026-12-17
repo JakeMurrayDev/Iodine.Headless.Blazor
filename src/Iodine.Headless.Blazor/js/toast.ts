@@ -33,6 +33,7 @@ import {
   type SwipeDirection,
 } from './swipe';
 import {
+  ANSWER_LIMIT_MS,
   attachTarget,
   createTwinChannel,
   disposeOnLost,
@@ -738,6 +739,7 @@ function attachRoot(root: HTMLElement, initial: ToastOptions, channel: TwinChann
   // The release freeze (the M6 plan's decision 19 (a)): a dismissing release keeps the drag styles until the
   // `transitions` module writes data-ending-style, so the exit transition starts from the drag position.
   let frozen = false;
+  let freezeLimit: ReturnType<typeof setTimeout> | undefined;
   let endingObserver: MutationObserver | null = null;
 
   // The measurement's last report, per lifecycle (TST-ANI-02).
@@ -784,6 +786,7 @@ function attachRoot(root: HTMLElement, initial: ToastOptions, channel: TwinChann
   }
 
   function stopFreeze(): void {
+    clearTimeout(freezeLimit);
     frozen = false;
     endingObserver?.disconnect();
     endingObserver = null;
@@ -865,6 +868,13 @@ function attachRoot(root: HTMLElement, initial: ToastOptions, channel: TwinChann
       writeDrag();
       watchEnding();
       report('release', { direction: dismiss, dismiss: true });
+      // A dismissal lost with the connection gets no answer (ADR 04 Amendments 2026-12-17): the toast returns to its place.
+      if (frozen && !channel.synchronous) {
+        freezeLimit = setTimeout(() => {
+          stopFreeze();
+          snapBack();
+        }, ANSWER_LIMIT_MS);
+      }
     } else {
       snapBack();
     }
