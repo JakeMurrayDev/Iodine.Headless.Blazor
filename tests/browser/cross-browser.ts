@@ -65,6 +65,7 @@ export const SUITE: readonly string[] = [
   'otp-field.input.spec.ts',
   'otp-field.root.spec.ts',
   'popover.spec.ts',
+  'popup-attach-order.spec.ts',
   'popup.bound-open.spec.ts',
   'positioning.spec.ts',
   'scenarios.data.spec.ts',
