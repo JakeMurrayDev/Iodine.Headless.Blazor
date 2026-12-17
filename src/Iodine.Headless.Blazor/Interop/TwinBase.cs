@@ -141,7 +141,7 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
             return;
         }
 
-        IJSObjectReference? imported = await ImportAsync();
+        IJSObjectReference? imported = await AnsweredAsync(ImportAsync());
         if (imported is null || disposed)
         {
             return;
@@ -177,7 +177,7 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
             return;
         }
 
-        IJSObjectReference? imported = await ImportAsync();
+        IJSObjectReference? imported = await AnsweredAsync(ImportAsync());
         if (imported is null || disposed)
         {
             return;

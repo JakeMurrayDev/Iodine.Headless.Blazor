@@ -464,6 +464,56 @@ public sealed class FocusManagerBehaviorTests : IDisposable
     }
 #pragma warning restore BL0016
 
+    // The second review of the lost answers, 2026-12-17: the attach imports the module again after its import was lost, with the
+    // options it had. A call of another export gave up at the lost import, so what changed meanwhile never reached the module.
+#pragma warning disable BL0016
+    [Fact(DisplayName = "port: options that changed while the import was lost with the connection reach the module after the attach")]
+    [Trait("Requirement", "ADR04-import-per-runtime")]
+    public async Task Options_changed_during_a_lost_import_reach_the_module()
+    {
+        LostImportRuntime runtime = new();
+        await using FocusManagerBehavior behavior = new(runtime, static work => work(), static _ => Task.FromResult(false), static _ => Task.CompletedTask);
+        behavior.SetInputs(new FocusManagerInputs { Open = true });
+        Task attach = behavior.AfterRenderAsync(new ElementReference("popup"), null);
+        behavior.SetInputs(new FocusManagerInputs { ReturnFocus = new FocusTargetValue(new ElementReference("final-target")) });
+
+        runtime.LoseImport();
+
+        await attach.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+        await behavior.AfterRenderAsync(new ElementReference("popup"), null);
+        Assert.Equal("attach", runtime.Sent.First().Identifier);
+        Assert.Contains(runtime.Sent, static call => call.Options.Contains("\"returnFocusElement\":0", StringComparison.Ordinal));
+    }
+
+    // Loses the first import: the interop cancels it once its time limit has passed.
+    private sealed class LostImportRuntime : IJSRuntime, IJSObjectReference
+    {
+        private readonly TaskCompletionSource<IJSObjectReference> lost = new();
+        private int imports;
+
+        public System.Collections.Concurrent.ConcurrentQueue<(string Identifier, string Options)> Sent { get; } = new();
+
+        public void LoseImport() => lost.SetCanceled(CancellationToken.None);
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => Answer<TValue>(identifier, args);
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => Answer<TValue>(identifier, args);
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+        private async ValueTask<TValue> Answer<TValue>(string identifier, object?[]? args)
+        {
+            if (string.Equals(identifier, "import", StringComparison.Ordinal))
+            {
+                return ++imports == 1 ? (TValue)await lost.Task : (TValue)(object)this;
+            }
+
+            Sent.Enqueue((identifier, string.Join(' ', args?.OfType<string>() ?? [])));
+            return string.Equals(identifier, "attach", StringComparison.Ordinal) ? (TValue)(object)this : default!;
+        }
+    }
+#pragma warning restore BL0016
+
     private async Task<IRenderedComponent<TestFocusManaged>> RenderAttachedAsync(Func<EventSnapshot, Task<bool>>? onFocusOutClose = null)
     {
         IRenderedComponent<TestFocusManaged> managed = test.Context.Render<TestFocusManaged>(p => p.Add(x => x.OnFocusOutClose, onFocusOutClose));
