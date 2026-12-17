@@ -126,6 +126,27 @@ public sealed class AttachInFlightOrderTests
         Assert.Empty(runtime.Updates);
     }
 
+    [Fact(DisplayName = "port: a portal that returns to its first container as the attach completes stays there")]
+    [Trait("Requirement", "ADR04-attach-after-render")]
+    [Trait("Requirement", "FLT-API-13")]
+    public async Task A_portal_that_returns_to_its_first_container_stays_there()
+    {
+        HeldRuntime runtime = new();
+        await using PopupPortalBehavior portal = new(runtime, () => { });
+        NewestFirstContext context = new();
+        Task[] calls = context.Run(() => new[] { SyncAsync("#first"), SyncAsync("#second") });
+        runtime.Release();
+        context.RunUntil(portal.Context.Moved);
+        Assert.False(calls[1].IsCompleted);
+
+        Task last = context.Run(() => SyncAsync("#first"));
+        context.RunUntil(Task.WhenAll([.. calls, last]));
+
+        Assert.Empty(runtime.Updates);
+
+        Task SyncAsync(string container) => portal.OnAfterRenderAsync(s_element, new PortalContainerValue(container));
+    }
+
     // The request to submit the form names the hidden input by a reference.
     [Fact(DisplayName = "port: the options a combobox part sends after its attach carry the elements they name")]
     [Trait("Requirement", "ADR04-attach-after-render")]

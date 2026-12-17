@@ -99,7 +99,9 @@ internal sealed class PopupPortalBehavior : IAsyncDisposable
         ElementReference? enclosing = container is null ? Enclosing?.Node : null;
         if (handle is not null && attachedNode is { } attached && SameElement(attached, node.Value) && SameInputs(container, enclosing))
         {
-            // ADR 16 rule 7: nothing the module reads changed, so nothing is built or sent, and no async work starts.
+            // ADR 16 rule 7: nothing the module reads changed, so nothing is built or sent, and no async work starts. The
+            // render counts as the newest, so one that still waits for the attach sends nothing over it.
+            sentCall = ++calls;
             return Task.CompletedTask;
         }
 
