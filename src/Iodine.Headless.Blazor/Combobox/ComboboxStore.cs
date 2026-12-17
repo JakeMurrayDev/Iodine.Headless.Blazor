@@ -1567,6 +1567,14 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             details.AllowPropagation();
         }
 
+        // AriaCombobox.tsx:994-1040: a selection that changed while the popup was closed is indexed in that change's commit. The
+        // boundary comes a round trip after it on Server, so behind an open the user asked for meanwhile: the list then opened
+        // with a value the user had deleted highlighted, and Enter chose it again (2026-12-17).
+        if (open && !IsOpen)
+        {
+            SyncSelectedIndex();
+        }
+
         bool applied = await base.RequestOpenAsync(open, details);
 
         // The independent review of the audit's F1 (2026-12-01): an autofill still waiting for the items when the user opens or

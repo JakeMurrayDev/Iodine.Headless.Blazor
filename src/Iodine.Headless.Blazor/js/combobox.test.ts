@@ -1986,14 +1986,14 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       const input = harness.reference as HTMLInputElement;
       fake.line.set('down');
       typeInto(input, 'b');
-      ['ArrowDown', 'Enter', 'ArrowDown', 'Enter', 'a', 'Home', 'n', 'x', 'Backspace', 'Enter'].forEach((key) => keyDown(input, key));
+      ['ArrowDown', 'Enter', 'ArrowDown', 'Enter', 'a', 'Home', 'n', 'End', 'x', 'y', 'Backspace', 'Enter'].forEach((key) => keyDown(input, key));
       expect(input.value).toBe('b');
       const highlighted = harness.activeIndex;
       fake.line.set('up');
       await vi.advanceTimersByTimeAsync(60_000);
 
-      expect([clicks, fake.reported('OnEnterClose'), input.value, harness.activeIndex]).toEqual([[], [], 'ban', highlighted]);
-      expect((fake.reported('OnInputChange').at(-1) as { text: string }).text).toBe('ban');
+      expect([clicks, fake.reported('OnEnterClose'), input.value, harness.activeIndex]).toEqual([[], [], 'nbax', highlighted]);
+      expect((fake.reported('OnInputChange').at(-1) as { text: string }).text).toBe('nbax');
     } finally {
       vi.useRealTimers();
     }

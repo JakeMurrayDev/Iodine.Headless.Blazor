@@ -909,6 +909,31 @@ test.describe('<Combobox.Root />', () => {
       await expect(field).toHaveValue('Oslo');
     });
 
+    // The fourth review of the lost messages, 2026-12-17. On Server the arrow reached C# behind the Backspace, the list opened on the
+    // item whose text was just deleted, and the Enter chose it again (CMB-STA-25).
+    test('port: Backspace over the chosen text, ArrowDown and Enter choose the first item and not the deleted one, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon' });
+      const field = page.getByRole('combobox');
+      await field.focus();
+      await page.keyboard.press('ArrowDown');
+      await page.getByRole('option', { name: 'Lima' }).click();
+      await expect(field).toHaveValue('Lima');
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      await page.waitForTimeout(500);
+
+      await field.selectText();
+      for (const key of ['Backspace', 'ArrowDown', 'Enter']) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(60);
+      }
+
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      await expect(field).toHaveValue('Bern');
+    });
+
     // The fix above held an Enter for the items of the query while the page showed the popup closed already.
     test('port: Enter after an Escape that closed the popup submits the form, 50 ms each way', { tag: '@coverage' }, async ({ page, mode }) => {
       if (mode === 'server') {

@@ -5638,13 +5638,18 @@ describe('port: a trigger request in flight (Server)', () => {
     });
 
     // The third review, 2026-12-17: the person pressed beside the popup, came back to it and worked on; it closed seconds later.
-    for (const [what, back, reasons] of [
-      ['is sent once the loss is known', false, ['escape-key', 'outside-press']],
-      ['is not sent when the focus is back in the popup', true, ['escape-key']],
+    for (const [what, to, reasons] of [
+      ['is sent once the loss is known', null, ['escape-key', 'outside-press']],
+      ['is not sent when the focus is back in the popup', 'popup', ['escape-key']],
+      ['is not sent when the focus is back on its anchor', 'anchor', ['escape-key']],
+      ['is not sent when the focus is in a popup inside it', 'inner', ['escape-key']],
     ] as const) {
-      it(`port: a press outside dropped behind a close that was lost ${what}`, { tags: back ? ['coverage'] : [] }, async () => {
+      it(`port: a press outside dropped behind a close that was lost ${what}`, { tags: to ? ['coverage'] : [] }, async () => {
         const popup = harness({ open: true });
         popup.attachSession({ session: { dismiss: { outsidePress: true } } });
+        const anchor = element('input');
+        popup.attachTrigger(anchor);
+        popup.setReference(anchor);
         const floating = element('div');
         const field = document.createElement('input');
         floating.append(field);
@@ -5655,13 +5660,19 @@ describe('port: a trigger request in flight (Server)', () => {
         escape();
         outside.focus();
         outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, composed: true, pointerType: 'mouse', buttons: 1 }));
-        if (back) {
-          field.focus();
+        const inner = harness({ open: true });
+        inner.attachSession({ session: { parentToken: popup.token } });
+        const innerFloating = element('div');
+        const innerField = document.createElement('input');
+        innerFloating.append(innerField);
+        inner.attachFloating(innerFloating);
+        if (to !== null) {
+          ({ popup: field, anchor, inner: innerField })[to].focus();
         }
         popup.line.set('up');
         await vi.advanceTimersByTimeAsync(10_000);
 
-        expect([popup.requests.map((request) => (request.payload as { reason: string }).reason), popup.open]).toEqual([reasons, back]);
+        expect([popup.requests.map((request) => (request.payload as { reason: string }).reason), popup.open]).toEqual([reasons, to !== null]);
       });
     }
 

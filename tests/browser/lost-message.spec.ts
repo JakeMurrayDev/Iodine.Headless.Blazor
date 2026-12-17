@@ -211,6 +211,29 @@ for (const [display, keys, popups] of [
   });
 }
 
+test('port: a list stays open for a person who came back to its input after a lost Escape and a press beside it', { tag: ['@coverage'] }, async ({ page }) => {
+  const circuit = await open(page, 'scenario-keys');
+  const input = page.locator('#combobox');
+  await input.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(shown(page)).toBeVisible();
+  await page.waitForTimeout(800);
+
+  circuit.lose('report');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  await page.mouse.click(1_200, 700);
+  await page.waitForTimeout(300);
+  await circuit.drop();
+  await page.waitForTimeout(400);
+  await input.focus();
+  await input.pressSequentially('li');
+  await page.waitForTimeout(PAST_QUESTION + PAST_NEXT_QUESTION);
+
+  await expect(shown(page).getByRole('option')).toHaveText(['Berlin', 'Lima', 'Lisbon']);
+  await expect(input).toHaveValue('li');
+});
+
 test('port: a dialog stays open for a person who came back to it after a lost Escape and a press beside it', async ({ page }) => {
   const circuit = await droppingCircuit(page, DELAY);
   await gotoPopupFixture(page, 'server', 'dialog-root', { triggers: 'contained' });

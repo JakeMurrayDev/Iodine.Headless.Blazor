@@ -168,7 +168,7 @@ const ASK_AGAIN_MS = 2_000;
 const QUICK_QUESTIONS = 30;
 
 /** The time between two later questions, in milliseconds. */
-const ASK_RARELY_MS = 30_000;
+const ASK_RARELY_MS = 10_000;
 
 /** The questions, each asked after the last answer, that C# answers after it received a message before its answer counts as lost. */
 const ANSWERED_QUESTIONS = 6;
@@ -226,6 +226,10 @@ export function createTwinChannel(twin: DotNetTwin): TwinChannel {
           settled();
         } else if (outcome === 'ask again') {
           next();
+        } else if (!ended) {
+          // C# answers again, so the next question is not a rare one.
+          clearTimeout(timer);
+          timer = setTimeout(next, ASK_AGAIN_MS);
         }
       };
       twin.invokeMethodAsync<unknown>(question).then(hear, () => hear());

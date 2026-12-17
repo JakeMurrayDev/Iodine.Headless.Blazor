@@ -123,6 +123,31 @@ public sealed class AutocompleteItemsRenderTests : IDisposable
         Assert.Contains("\"selectedIndex\":2", test.LastListNavigationOptions(), StringComparison.Ordinal);
     }
 
+    // AriaCombobox.tsx:994-1040, found by the fourth review of the lost messages, 2026-12-17: on Server an arrow key reached C# behind
+    // the Backspace that deleted the chosen text, before the boundary of that change. The list opened on the deleted item, and Enter
+    // chose it again.
+    [Fact(DisplayName = "port: an open that comes right behind the cleared text starts from no item")]
+    [Trait("Requirement", "CMB-STA-25")]
+    public async Task An_open_that_comes_right_behind_the_cleared_text_starts_from_no_item()
+    {
+        IRenderedComponent<ComboboxHarness> cut = Render(test, open: true);
+        ComboboxStore<string> store = cut.Instance.Root!.Store;
+        cut.Find("[data-testid=item-Lisbon]").Click();
+        await cut.InvokeAsync(store.AtBatchBoundaryAsync);
+        int? chosen = store.State.SelectedIndex;
+        (bool Open, int? Selected) atOnce = default;
+
+        await ActAsync(cut, async () =>
+        {
+            await store.HandleInputChangeAsync(string.Empty, typed: true, composing: false, EventSnapshot.CreatePlaceholder(), seq: 1);
+            await store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.ListNavigation, EventSnapshot.CreatePlaceholder()));
+            atOnce = (store.State.Lifecycle.Open, store.State.SelectedIndex);
+        });
+
+        Assert.Equal(((int?)2, true, (int?)null), (chosen, atOnce.Open, atOnce.Selected));
+        Assert.DoesNotContain("\"selectedIndex\":2", test.LastListNavigationOptions(), StringComparison.Ordinal);
+    }
+
     // The held runtime is a test double, not interop: the analyzer reads its members as JS interop calls.
 #pragma warning disable BL0016
     [Fact(DisplayName = "port: on Server a typed change's items that come while the list attaches reach it before the input's acknowledgement")]

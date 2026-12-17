@@ -355,7 +355,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
 
   // The last text was lost with the connection, so no list of its items comes. The keys typed for that list are dropped, those
   // behind its Enter too, as a choice or a submission seconds later would meet a page nobody sees; the next ones act on what
-  // the page shows. Only the letters and the deletions behind that Enter are still written: they are the person's text.
+  // the page shows. Only the text typed behind that Enter is still written, with the caret's moves: it is the person's.
   const forgetText = (): void => {
     stopTextWatch = null;
     forgottenSeq = seq;
@@ -364,7 +364,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     expectListOpen(element, false);
     const keys = behindEnter;
     behindEnter = [];
-    keys.filter(isTextEdit).forEach((key) => runKeyDefault(element, key));
+    writeKeys(keys);
   };
 
   // AriaCombobox.tsx:681-707: a typed change resets the list's scroll before paint, unless the list is virtualized.
@@ -489,8 +489,11 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     const keys = behindEnter;
     behindEnter = [];
     lastEnter = null;
-    keys.filter(({ key }) => key !== 'Enter').forEach((key) => runKeyDefault(element, key));
+    writeKeys(keys);
   };
+
+  // Edits the text and moves the caret as the keys would have; an arrow up or down and Escape do neither.
+  const writeKeys = (keys: readonly KeptKey[]): void => keys.filter(({ key }) => key !== 'Enter').forEach((key) => runKeyDefault(element, key));
 
   // Runs the keys behind the last Enter as new keydowns once C# answered it, up to the next Enter that has to wait.
   const releaseBehindEnter = (): void => {
@@ -1264,11 +1267,6 @@ function editText(field: HTMLElement, inputType: 'insertText' | 'deleteContentBa
   }
   field.setRangeText(data ?? '', from, to, 'end');
   field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType, data }));
-}
-
-// Whether a kept key edits a field's text.
-function isTextEdit({ key }: KeptKey): boolean {
-  return key === 'Backspace' || key === 'Delete' || Array.from(key).length === 1;
 }
 
 // The default action of a kept key that its keydown left alone: a character, Backspace and Delete edit a text field, Home

@@ -1721,10 +1721,8 @@ function requestOpenChange(
     // close request of the task, so an open after it is no collapsed reopen. The final review of 2026-12-03: Base UI runs
     // this close after the first one; if C# cancels that one, this one is sent then.
     // A close known to be lost settles seconds later: a press outside is not sent then if the focus has come back since.
-    const cameBack = (): boolean =>
-      record.closeLost && reason === 'outside-press' && contains(record.floatingElement, activeElement(ownerDocument(record.floatingElement)));
     const replay = (): void => {
-      if (!cameBack()) {
+      if (!(record.closeLost && reason === 'outside-press' && holdsFocus(record))) {
         requestOpenChange(record, channel, open, reason, event, trigger, extra);
       }
     };
@@ -2779,6 +2777,13 @@ function hasBlockingChild(record: SessionRecord, bubbleKey: '__escapeKeyBubbles'
 // useDismiss.ts:180-185.
 function isEventWithinOwnElements(record: SessionRecord, event: Event): boolean {
   return isEventTargetWithin(event, record.floatingElement) || isEventTargetWithin(event, record.domReferenceElement);
+}
+
+// Whether the focus is in the popup, on its anchor (a Combobox's input) or in an open popup inside it.
+function holdsFocus(record: SessionRecord): boolean {
+  const active = activeElement(ownerDocument(record.floatingElement));
+  const children = getNodeChildren(record.tree.nodesRef.current, record.token).map((node) => node.context?.elements?.floating ?? null);
+  return [record.floatingElement, record.domReferenceElement, ...children].some((element) => contains(element, active));
 }
 
 // FLT-KEY-01, FLT-KEY-02, FLT-EVT-05; ADR 04 Amendments 2026-10-27 and 2026-11-24 (issue 251).
