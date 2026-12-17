@@ -24,6 +24,7 @@ import {
   noteCloseRequest,
   noteDroppedClose,
   noteInitialFocusArmed,
+  isSessionCloseInFlight,
   OPEN_DECLINED_EVENT,
   openingTriggerOf,
   requestListOpen,
@@ -5606,6 +5607,81 @@ describe('port: a trigger request in flight (Server)', () => {
     expect(popup.open).toBe(true);
     expect(session.dataRef.current.openEvent?.type).toBe('click');
     expect(declined).not.toHaveBeenCalled();
+  });
+
+  it('port: the five seconds end with the answer, with the session, and never start on WebAssembly', { tags: ['coverage'] }, () => {
+    const answered = harness();
+    answered.attachSession();
+    const button = element('button');
+    answered.attachTrigger(button, { trigger: { click: {} } });
+    press(button);
+    expect([answered.open, vi.getTimerCount()]).toEqual([true, 0]);
+
+    const left = harness({ commit: false });
+    const session = left.attachSession();
+    const other = element('button');
+    const trigger = left.attachTrigger(other, { trigger: { click: {} } });
+    press(other);
+    trigger.dispose();
+    session.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+
+    const synchronous = harness({ synchronous: true, commit: false });
+    synchronous.attachSession();
+    const wasm = element('button');
+    synchronous.attachTrigger(wasm, { trigger: { click: {} } });
+    press(wasm);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('port: an update that answers nothing does not put off the five seconds of a lost press', async () => {
+    const popup = harness({ commit: false });
+    popup.answering = false;
+    popup.attachSession();
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    const declined = vi.fn();
+    getSession(popup.token)!.events.on(OPEN_DECLINED_EVENT, declined);
+
+    press(button);
+    await vi.advanceTimersByTimeAsync(3_000);
+    popup.updateSession({});
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(declined).toHaveBeenCalledTimes(1);
+  });
+
+  it('port: a popup whose move to another trigger was lost goes back to the trigger it is open for', async () => {
+    const popup = harness({ open: true, deferred: true });
+    popup.attachSession();
+    const [first, second] = [element('button'), element('button')];
+    const hover = { trigger: { hover: { mouseOnly: false, move: false, delay: 0 } } };
+    popup.attachTrigger(first, hover);
+    popup.attachTrigger(second, hover);
+    popup.setReference(first);
+    const session = getSession(popup.token)!;
+
+    second.dispatchEvent(new MouseEvent('mouseenter', { relatedTarget: first }));
+    await vi.advanceTimersByTimeAsync(10);
+    expect(session.domReferenceElement).toBe(second);
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(session.domReferenceElement).toBe(first);
+  });
+
+  it('port: a close that ended without its own answer counts as lost after five seconds', async () => {
+    const popup = harness({ open: true, deferred: true });
+    popup.attachSession({ session: { dismiss: {} } });
+    popup.attachFloating(element('div'));
+    const session = getSession(popup.token)!;
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    // The answered counter moves before the store runs; the answer itself is lost.
+    popup.updateSession({ session: { dismiss: {}, answered: 1 } });
+    expect(isSessionCloseInFlight(session)).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(isSessionCloseInFlight(session)).toBe(false);
   });
 
   // NAV-PTR-05, NAV-PTR-07 (ADR 04 Amendments 2026-12-02): NavigationMenu's `toggle: isActiveItem` (`toggleActive`) is read

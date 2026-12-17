@@ -3616,6 +3616,69 @@ describe('FloatingFocusManager', () => {
       expect(document.activeElement).toBe(app.outside);
     });
 
+    // The review of the lost answers, 2026-12-17: the close counts as lost after five seconds, and the initial focus held for it
+    // took the focus out of the field the person had pressed meanwhile.
+    it('port: an initial focus held for a close that was lost leaves the focus on the control pressed outside', { tags: ['coverage'] }, async () => {
+      vi.useFakeTimers();
+      try {
+        const app = sessionApp();
+        app.reference.focus();
+        attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
+        expect(claimSessionClose(getSession(app.popup.token)!)).not.toBeNull();
+        await Promise.all([browserFocusMove(app.reference, app.outside), vi.advanceTimersByTimeAsync(50)]);
+        await vi.advanceTimersByTimeAsync(50);
+
+        await vi.advanceTimersByTimeAsync(5_100);
+        await vi.advanceTimersByTimeAsync(50);
+
+        expect(document.activeElement).toBe(app.outside);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('port: an initial focus held for a close that was lost moves into the popup when the focus has stayed on the trigger', async () => {
+      vi.useFakeTimers();
+      try {
+        const app = sessionApp();
+        app.reference.focus();
+        attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
+        expect(claimSessionClose(getSession(app.popup.token)!)).not.toBeNull();
+        await vi.advanceTimersByTimeAsync(50);
+        expect(document.activeElement).toBe(app.reference);
+
+        await vi.advanceTimersByTimeAsync(5_100);
+        await vi.advanceTimersByTimeAsync(50);
+
+        expect(document.activeElement).toBe(app.one);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('port: a focus-out close that was lost with the connection is asked for again by the next focus-out', async () => {
+      vi.useFakeTimers();
+      try {
+        const app = sessionApp();
+        app.reference.focus();
+        const manager = attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
+        await vi.advanceTimersByTimeAsync(50);
+        expect(document.activeElement).toBe(app.one);
+        await Promise.all([browserFocusMove(app.one, app.outside), vi.advanceTimersByTimeAsync(50)]);
+        await vi.advanceTimersByTimeAsync(50);
+        expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(1);
+
+        await vi.advanceTimersByTimeAsync(5_100);
+        app.one.focus();
+        await Promise.all([browserFocusMove(app.one, app.outside), vi.advanceTimersByTimeAsync(50)]);
+        await vi.advanceTimersByTimeAsync(50);
+
+        expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     // The final review: the focus manager's own focus-out close, dropped for another close's claim (a trigger guard's), came
     // before the frame in Base UI (the microtask after the focusout); a canceled guard close leaves it to close the popup,
     // and the frame then skips the closed popup. It is sent at the canceled answer, and the frame stays held for it.

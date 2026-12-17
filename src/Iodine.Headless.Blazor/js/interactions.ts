@@ -860,6 +860,8 @@ interface SessionRecord extends InteractionSession {
   changeListeners: Set<() => void>;
   /** Called once a claimed close in flight is no longer, after its answer's state is applied (`subscribeCloseSettled`). */
   closeSettledListeners: Set<() => void>;
+  /** Whether the listeners above run for a close that was lost with the connection. */
+  closeLost: boolean;
   /** The elements the session's attached list floating handles listen on (`noteListFloating`). */
   listFloatings: Set<Element>;
   /** Called when the session's first list floating handle attaches (`subscribeListFloating`). */
@@ -984,6 +986,7 @@ function createSessionRecord(token: string): SessionRecord {
     nodeView: undefined,
     changeListeners: new Set(),
     closeSettledListeners: new Set(),
+    closeLost: false,
     listFloatings: new Set(),
     listFloatingListeners: new Set(),
     droppedCloses: [],
@@ -1435,7 +1438,9 @@ function forgetUnanswered(record: SessionRecord): void {
     record.closeInFlight = null;
     record.closeAwaitingAnswer = null;
     claim.onLost?.();
+    record.closeLost = true;
     notifyCloseSettled(record, 'unknown');
+    record.closeLost = false;
   }
   if (declined) {
     record.events.emit(OPEN_DECLINED_EVENT, true);
@@ -1876,6 +1881,9 @@ function notifyCloseSettled(record: SessionRecord, outcome: CloseOutcome): void 
     record.openTakenBack = false;
   }
   record.closeSettles += 1;
+  if (!awaitsAnswer(record)) {
+    stopAwaitingAnswer(record);
+  }
   notifyCloseSettledListeners(record);
   let sentNothing = false;
   while (record.closeInFlight === null && record.droppedCloses.length > 0) {
@@ -1962,6 +1970,16 @@ export function hasDroppedCloseBefore(session: InteractionSession, at: number): 
 export function isSessionCloseInFlight(session: InteractionSession): boolean {
   const record = session as SessionRecord;
   return record.closeInFlight !== null || record.closeAwaitingAnswer !== null;
+}
+
+/**
+ * Determines whether the listeners of `subscribeCloseSettled` run because a close counts as lost (no answer within
+ * `ANSWER_LIMIT_MS`), so whoever asked for it may have left the popup seconds ago.
+ * @param session The session.
+ * @returns `true` while those listeners run.
+ */
+export function isSessionCloseLost(session: InteractionSession): boolean {
+  return (session as SessionRecord).closeLost;
 }
 
 /**

@@ -21,6 +21,7 @@ import {
   hasListFloating,
   hasMovedOn,
   isSessionCloseInFlight,
+  isSessionCloseLost,
   isVirtualClick,
   isVirtualPointerEvent,
   LIST_KEPT_KEYS_KEY,
@@ -1708,6 +1709,10 @@ export function attach(
             heldAt = performance.now();
             heldInitialFocus = () => {
               if (activeElement(doc) !== activeAtFrame) {
+                return;
+              }
+              // A close that counts as lost was meant to leave the popup: where it took the focus elsewhere, that stands.
+              if (session !== null && isSessionCloseLost(session) && activeAtFrame !== previouslyFocusedElement && activeAtFrame !== doc.body) {
                 return;
               }
               // Base UI's frame picks its default with the list's props applied (a tab stop the list writes); a focus held
