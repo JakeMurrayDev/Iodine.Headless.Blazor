@@ -1353,7 +1353,8 @@ export function attach(
       try {
         return read();
       } finally {
-        if (!isPositioned && !alignedActive) {
+        // Told aligned while this pass ran: its layer is `fixed` too (`render`).
+        if (!isPositioned || alignedActive) {
           positionerLayer.set('position', 'fixed');
         }
       }

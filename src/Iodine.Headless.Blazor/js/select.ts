@@ -976,13 +976,17 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
     syncResize();
   };
 
+  // A popup whose exit ended just before the reopen is still `hidden`: its `transitions` handle shows it in an observer of its
+  // own, which can run after this one. The placement measures it, so it waits for the observers of the same render.
   const stopObserving = observeOpenInput(element, PART_OPEN_SELECTOR, () => {
-    const next = asShown();
-    if (next.open !== options.open || next.mounted !== options.mounted) {
-      options = next;
-      state.options = next;
-      sync();
-    }
+    queueMicrotask(() => {
+      const next = asShown();
+      if (!disposed && (next.open !== options.open || next.mounted !== options.mounted)) {
+        options = next;
+        state.options = next;
+        sync();
+      }
+    });
   });
 
   let previousItemsRevision = options.itemsRevision ?? 0;

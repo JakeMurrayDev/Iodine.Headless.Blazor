@@ -406,7 +406,7 @@ describe('select module: aligned placement (port titles)', () => {
       const render = async (open: boolean) => {
         positioner.toggleAttribute('data-open', open);
         positioner.hidden = !open;
-        await Promise.resolve();
+        await new Promise((resolve) => setTimeout(resolve, 0));
       };
       await render(true);
       await render(false);
@@ -448,6 +448,38 @@ describe('select module: aligned placement (port titles)', () => {
         document.querySelector('button')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
       });
       expect(byKey.placements()).toBe(2);
+    });
+
+    // The review of 2026-12-17: a popup whose exit had just ended was measured while still hidden, and stood with no height.
+    it('is placed after the other observers of that render have shown the popup', { tags: ['coverage'] }, async () => {
+      const { popup, positioner, trigger, render, update } = await reopened();
+      await render(false);
+      update(closed);
+      popup.hidden = true;
+      const measured: unknown[] = [];
+      trigger.getBoundingClientRect = () => {
+        measured.push(popup.hidden);
+        return new DOMRect(100, 200, 160, 40);
+      };
+      const transitions = new MutationObserver(() => {
+        popup.hidden = false;
+      });
+      transitions.observe(positioner, { attributes: true });
+      await render(true);
+      transitions.disconnect();
+      expect(measured.length).toBeGreaterThan(0);
+      expect(measured).not.toContain(true);
+    });
+
+    it('is not taken for a touch open after a press on the trigger of the open popup', { tags: ['coverage'] }, async () => {
+      const { positioner, trigger, placements, render, update } = await reopened();
+      trigger.setAttribute('aria-expanded', 'true');
+      trigger.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'touch' }));
+      trigger.setAttribute('aria-expanded', 'false');
+      await render(false);
+      update(closed);
+      await render(true);
+      expect([placements(), positioner.style.left]).toEqual([3, '100px']);
     });
 
     it('lets its placement go when the page hides it, ahead of C#\'s options of the close', async () => {

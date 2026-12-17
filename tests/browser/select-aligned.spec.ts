@@ -349,6 +349,53 @@ test.describe('Select.Popup', () => {
     expect(placements.map((shown) => shown.length)).toEqual([1, 1, 1]);
   });
 
+  // The review of 2026-12-17 of that fix: both stood in the wrong place, for the whole of the open.
+  test('port: a popup open from the first render stands over its trigger on the next open of a scrolled page, 50 ms each way', { tag: '@coverage' }, async ({ page, mode }) => {
+    if (mode === 'server') {
+      await delayCircuit(page, 50);
+    }
+    await gotoPopupFixture(page, mode, 'select-aligned-layout', { case: 'reopen', defaultOpen: true, tall: true });
+    await expect(positionerOf(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(positionerOf(page)).toBeHidden();
+    await page.evaluate(() => scrollTo(0, 150));
+
+    for (const open of [() => triggerOf(page).click(), () => page.keyboard.press('Enter')]) {
+      await open();
+      await expect(positionerOf(page)).toHaveCSS('opacity', '1');
+      await expect.poll(async () => Math.abs((await centerY(page, 'value')) - (await centerY(page, 'first-item-text')))).toBeLessThan(1);
+      expect(await page.evaluate(() => scrollY)).toBe(150);
+      await page.keyboard.press('Escape');
+      await expect(positionerOf(page)).toBeHidden();
+    }
+  });
+
+  test('port: a popup opened again as its exit ends stands over its trigger with its height, 50 ms each way', { tag: '@coverage' }, async ({ page, mode }) => {
+    if (mode === 'server') {
+      await delayCircuit(page, 50);
+    }
+    await gotoPopupFixture(page, mode, 'select-aligned-layout', { case: 'reopen', exit: true, animations: '1' });
+    const positioner = positionerOf(page);
+    for (const gap of [200, 230, 260, 290, 320]) {
+      await triggerOf(page).focus();
+      await page.keyboard.press('Enter');
+      await expect(positioner).toBeVisible();
+      await page.waitForTimeout(250);
+      await page.keyboard.press('Escape');
+      await expect(positioner).not.toHaveAttribute('data-open');
+      // From the exit's start: on Server the next open's render comes a round trip after its key.
+      await page.waitForTimeout(gap);
+      // At once where the trigger is: `click()` would first wait for the fading popup to leave it.
+      const trigger = (await triggerOf(page).boundingBox())!;
+      await page.mouse.click(trigger.x + 5, trigger.y + 5);
+      await expect(positioner).toHaveAttribute('data-open', '');
+      await expect.poll(() => positioner.evaluate((element) => element.getBoundingClientRect().height), `height, ${gap} ms after the exit began`).toBe(100);
+      await expect.poll(async () => Math.abs((await centerY(page, 'value')) - (await centerY(page, 'first-item-text')))).toBeLessThan(1);
+      await page.keyboard.press('Escape');
+      await expect(positioner).toBeHidden();
+    }
+  });
+
   test.describe('rtl alignment', () => {
     // SEL-POS-07, SEL-POS-17 (SelectPopup.test.tsx:743-760).
     test('aligns the selected item with the trigger inline end on first open in the docs-style rtl layout', async ({ page, mode }) => {

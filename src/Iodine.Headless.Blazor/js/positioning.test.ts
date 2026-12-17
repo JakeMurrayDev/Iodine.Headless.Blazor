@@ -1395,6 +1395,16 @@ describe('positioning module: setAligned', () => {
     expect(positioner.style.opacity).toBe('');
   });
 
+  // The review of 2026-12-17: the pass that runs when Select asks measures at `position: absolute` and left it there, so the
+  // popup stood off by the page's scroll.
+  it('port: a Positioner told aligned while its first pass runs stays position: fixed', { tags: ['coverage'] }, async () => {
+    stubViewport();
+    const { positioner } = setup();
+    setAligned(positioner, true);
+    await settle();
+    expect(positioner.style.position).toBe('fixed');
+  });
+
   // The 1.0.0 readiness work, 2026-12-17: on Server the two handles attach in messages of their own, and a frame between
   // them showed the popup under its trigger before Select's handle placed it over it.
   describe('port: a Positioner C# rendered as placed over its trigger', () => {
