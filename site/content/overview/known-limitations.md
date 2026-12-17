@@ -41,7 +41,7 @@ On Blazor Server your C# runs at the other end of a network connection. The libr
 | A typed character that a controlled `Input` rejects shows for a round trip, then disappears. | Accept the text and show a validation message instead, or use `type`, `maxlength` and `pattern`. |
 | A digit typed right after a step in a `NumberField`, or after another edit in an `OtpField` whose value you control, first appears after the old number or in the old slot. The answer puts it in place a round trip later. The browser's undo doesn't take such a digit back. | Host the server near your users, or use WebAssembly. |
 | If the connection drops for a moment while someone types, a digit of an `OtpField` can be missing. The page shows the gap. Other edits made in that time are sent again. | Nothing for most apps: the person types the digit again. |
-| If the connection drops for a moment, a press or a key made just then can be lost, and the same part may ignore the next ones for up to five seconds. A field can show text that the app never received, until the next key. A popup that was opening just then can stay open and answer nothing, or not open again. | Nothing for most apps: the person presses again. If a popup stays stuck, the page has to be loaded again. |
+| If the connection drops for a moment, a press or a key made just then can be lost, and the same part may ignore the next ones until a few seconds after the connection is back. A field can show text that the app never received, until the next key. A popup that was opening just then can stay open and answer nothing, or not open again. | Nothing for most apps: the person presses again. If a popup stays stuck, the page has to be loaded again. |
 | `AutoSubmit` submits the library's `Form`, or an `EditForm`, with the code C# has by then. A key typed right behind the last digit can change it. A plain form always sends the completed code. | Read the code in `OnValueComplete`. |
 | A form submitted within a round trip of a press on a `NumberField`'s increment or decrement button sends the number from before the press. | Nothing for most apps: it takes a submit within a fraction of a second. |
 | When you cancel a checkbox, switch or radio change, or don't apply it, what the user sees never changes, but the hidden form input keeps the rejected value for about two round trips. A form submitted in that window sends it. | Check the value again when you handle the form, as with any input. |
@@ -51,7 +51,7 @@ On Blazor Server your C# runs at the other end of a network connection. The libr
 
 ### Keys and clicks that come early
 
-Keys pressed while a list is still opening wait for it, for up to five seconds. They then act on the list in the order they were pressed. A press on the trigger of a popup waits in the same way until the trigger's script has loaded. Some early input is still lost or acts on something else. Most of it needs a connection with a delay of about 100 ms each way and someone who presses keys without a pause.
+Keys pressed while a list is still opening wait for it, and then act on the list in the order they were pressed. If the connection lost the press that opens the list, the keys after it do nothing. A press on the trigger of a popup waits in the same way until the trigger's script has loaded. Some early input is still lost or acts on something else. Most of it needs a connection with a delay of about 100 ms each way and someone who presses keys without a pause.
 
 | What you do | What happens |
 |---|---|
