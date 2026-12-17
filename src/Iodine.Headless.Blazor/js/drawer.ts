@@ -56,7 +56,6 @@ import {
 } from './swipe';
 import { forceEnding } from './transitions';
 import {
-  ANSWER_LIMIT_MS,
   attachTarget,
   createTwinChannel,
   disposeOnLost,
@@ -724,12 +723,11 @@ function attachSwipeArea(
   // 10-2872 (a), and its other side, the audit of 2026-12-01, F2): it closes only when the displacement falls short of the
   // threshold of the popup the answer rendered, or, with no popup to find, when it did not commit on the fallback.
   let deferredClose: { request: number; event: PointerEvent | TouchEvent; displacement?: number; commit?: boolean } | null = null;
-  // Blazor sends nothing again after a connection that dropped, so an open C# has not answered in time counts as lost (ADR 04
-  // Amendments 2026-12-17): the next gesture asks anew, and the popup is not held for it. An answer that was only slow is
-  // still judged.
-  let openSentAt = 0;
-  let holdLimit: ReturnType<typeof setTimeout> | null = null;
-  const awaitsOpen = (): boolean => openRequests > (options.answeredOpen ?? 0) && performance.now() - openSentAt < ANSWER_LIMIT_MS;
+  // Blazor sends nothing again after a connection that dropped, so an open can be lost with it (ADR 04 Amendments 2026-12-17):
+  // the next gesture asks anew, and the popup is not held for it.
+  let lostOpen = 0;
+  let stopOpenWatch: (() => void) | null = null;
+  const awaitsOpen = (): boolean => openRequests > Math.max(options.answeredOpen ?? 0, lostOpen);
   // That judgment once the answer said the drawer opened, until the popup has a box.
   let judging: { displacement: number; event: PointerEvent | TouchEvent; commit: boolean } | null = null;
   // The wait for that popup's first box, and the popup it observes.
@@ -907,18 +905,7 @@ function attachSwipeArea(
   };
 
   // F7: the release's hold ends; the popup goes to rest (open), or the close it waited for has been answered.
-  const stopHoldLimit = () => {
-    if (holdLimit !== null) {
-      clearTimeout(holdLimit);
-      holdLimit = null;
-    }
-  };
-  const limitHold = () => {
-    stopHoldLimit();
-    holdLimit = setTimeout(releaseHold, ANSWER_LIMIT_MS - (performance.now() - openSentAt));
-  };
   const releaseHold = () => {
-    stopHoldLimit();
     if (hold === null) {
       return;
     }
@@ -936,7 +923,6 @@ function attachSwipeArea(
     if (hold !== null) {
       hold = 'closing';
       holdCloseRequest = openRequests;
-      limitHold();
       stopWatching();
       movedPopupBand?.remove('transition');
       movedPopup?.removeAttribute(SWIPING);
@@ -1006,8 +992,13 @@ function attachSwipeArea(
       watchForPopup();
     }
     openRequests += 1;
-    openSentAt = performance.now();
-    twin.report('OnOpenRequest', { request: openRequests, open, event: eventInfo(event) });
+    const request = openRequests;
+    const delivery = twin.report('OnOpenRequest', { request, open, event: eventInfo(event) });
+    stopOpenWatch?.();
+    stopOpenWatch = twin.whenUnanswered(delivery, () => {
+      lostOpen = request;
+      releaseHold();
+    });
   };
 
   const resetInteraction = () => {
@@ -1055,7 +1046,6 @@ function attachSwipeArea(
       // release has closed the drawer already, and this gesture opens it again. A held popup is this gesture's to move.
       openedBySwipe = deferredClose !== null && awaitsOpen();
       deferredClose = null;
-      stopHoldLimit();
       if (hold !== null) {
         hold = null;
         closedOffset = null;
@@ -1118,9 +1108,6 @@ function attachSwipeArea(
         }
         finish();
         hold = 'pending';
-        if (openPending) {
-          limitHold();
-        }
         deltaX = details.deltaX;
         deltaY = details.deltaY;
         watchForPopup();
@@ -1213,10 +1200,12 @@ function attachSwipeArea(
         applySwipeMovement();
       }
       const answered = options.answeredOpen ?? 0;
+      if (answered >= openRequests) {
+        stopOpenWatch?.();
+      }
       if (deferredClose && answered >= deferredClose.request) {
         const { event, displacement, commit } = deferredClose;
         deferredClose = null;
-        stopHoldLimit();
         if (displacement !== undefined) {
           judging = { displacement, event, commit: commit ?? false };
         } else if (options.open) {
@@ -1258,7 +1247,7 @@ function attachSwipeArea(
       }
       disposed = true;
       cancelJudging();
-      stopHoldLimit();
+      stopOpenWatch?.();
       stopWatching();
       area?.removeEventListener('pointerdown', onPointerDown);
       area?.removeEventListener('pointermove', onPointerMove);
@@ -2340,7 +2329,7 @@ function attachViewport(
   // The numbered dismiss request still unanswered, or 0.
   let pendingDismiss = 0;
   let dismissCount = 0;
-  let dismissLimit: ReturnType<typeof setTimeout> | undefined;
+  let stopDismissWatch: (() => void) | null = null;
 
   // Slice 3: the snap point request still unanswered on Blazor Server, shown until C# answers it (the revision rule).
   let pendingSnap: { request: number; index: number | null } | null = null;
@@ -2574,6 +2563,7 @@ function attachViewport(
 
   const rollBack = () => {
     pendingDismiss = 0;
+    stopDismissWatch?.();
     tracker.reset();
     clearSwipeRelease();
     // DRW-PTR-15: the snap point the release closed from comes back, with reason `swipe` and the release.
@@ -2842,15 +2832,16 @@ function attachViewport(
       dismissCount += 1;
       pendingDismiss = dismissCount;
       if (!twin.lastDecisionWasSynchronous) {
-        twin.report('OnDismissRequest', { request: dismissCount, event: eventInfo(event) });
+        const request = dismissCount;
+        const delivery = twin.report('OnDismissRequest', { request, event: eventInfo(event) });
         // A dismissal lost with the connection gets no answer (ADR 04 Amendments 2026-12-17): the drawer, still open, returns to
         // its place, as after a canceled one. Another drag meanwhile decides for itself.
-        const request = dismissCount;
-        dismissLimit = setTimeout(() => {
+        stopDismissWatch?.();
+        stopDismissWatch = twin.whenUnanswered(delivery, () => {
           if (pendingDismiss === request && options.open && !swiping) {
             rollBack();
           }
-        }, ANSWER_LIMIT_MS);
+        });
       }
     },
   });
@@ -3096,6 +3087,7 @@ function attachViewport(
           rollBack();
         } else {
           pendingDismiss = 0;
+          stopDismissWatch?.();
           closedFrom = null;
         }
       }
@@ -3119,7 +3111,7 @@ function attachViewport(
         return;
       }
       disposed = true;
-      clearTimeout(dismissLimit);
+      stopDismissWatch?.();
       viewport?.removeEventListener('pointerdown', onPointerDown);
       viewport?.removeEventListener('pointermove', onPointerMove);
       viewport?.removeEventListener('pointerup', onPointerEnd);

@@ -1,7 +1,7 @@
 export { test, expect, type RenderMode, type Page } from './test';
 export { DEVELOPMENT_HOST, PRODUCTION_HOST, expectProduction, productionTest } from './production';
 export { Fixture, fixtureUrl, gotoFixture, stallModule, type ModuleStall } from './navigation';
-export { busyCircuit, delayCircuit, delayCircuitMessages, droppingCircuit, exitCompletion, gateCircuit, holdCircuit, holdReports, letFilteredListLand, watchCircuit, type BusyCircuit, type CircuitGate, type CircuitHold, type CircuitWatch, type DroppingCircuit, type ReportHold } from './circuit';
+export { busyCircuit, delayCircuit, delayCircuitMessages, droppingCircuit, exitCompletion, gateCircuit, holdCircuit, holdReports, letFilteredListLand, stallingCircuit, watchCircuit, type BusyCircuit, type CircuitGate, type CircuitHold, type CircuitWatch, type DroppingCircuit, type ReportHold, type StallingCircuit } from './circuit';
 export { CEILING_DELAY, expectWithinLegs, legsCeiling, legsFloor } from './legs';
 export { throttleCpu } from './cpu';
 export { writeClipboard } from './clipboard';

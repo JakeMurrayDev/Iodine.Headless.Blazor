@@ -529,15 +529,33 @@ describe('typeahead before the list attaches (port)', () => {
 
   // The review of 2026-12-01: an order report that is lost, or answered late, does not leave the closed typeahead dead: after
   // the bound the held keys run as they would without waiting.
-  it('port: the keys a closed list holds for its order run once the bound of five seconds has passed', () => {
+  it('port: the keys a closed list holds for its order run once the bound of five seconds has passed', async () => {
     const harness = menu({ items: ['car', 'cat', 'dog'], reportItems: true, list: { typeahead: { resetMs: 750, skip: 'attribute' }, mountsWhileClosed: true } });
     harness.reference.focus();
     keyDown(harness.reference, 'c');
     harness.forceMount();
-    vi.advanceTimersByTime(4_999);
+    await vi.advanceTimersByTimeAsync(4_900);
     expect(harness.matches).toEqual([]);
 
-    vi.advanceTimersByTime(1);
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(harness.matches.map((match) => match.index)).toEqual([0]);
+  });
+
+  // The second review of the lost answers, 2026-12-17: the order of a server that is seconds behind still comes.
+  it('port: the keys a closed list holds for its order wait past the five seconds for a server that is seconds behind', async () => {
+    const harness = menu({ items: ['car', 'cat', 'dog'], reportItems: true, list: { typeahead: { resetMs: 750, skip: 'attribute' }, mountsWhileClosed: true } });
+    harness.reference.focus();
+    harness.popup.line.set('slow');
+    keyDown(harness.reference, 'c');
+    harness.forceMount();
+    await vi.advanceTimersByTimeAsync(12_000);
+
+    // A match reported meanwhile would arrive now.
+    harness.popup.line.set('up');
+    expect(harness.matches).toEqual([]);
+    harness.applyOrder();
+    await vi.advanceTimersByTimeAsync(0);
 
     expect(harness.matches.map((match) => match.index)).toEqual([0]);
   });

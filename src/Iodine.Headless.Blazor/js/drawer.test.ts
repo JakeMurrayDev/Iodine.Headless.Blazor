@@ -685,43 +685,60 @@ describe('drawer module: a dismissal lost with the connection', () => {
     vi.useRealTimers();
   });
 
-  it('port: the drawer returns to its place five seconds after a dismissal lost with the connection', () => {
+  it('port: the drawer returns to its place once its dismissal is known to be lost with the connection', async () => {
     const { popup, fake } = mount();
+    fake.line.set('down');
     drag(popup, 120);
-    expect(popup.hasAttribute('data-swipe-dismiss')).toBe(true);
-    vi.advanceTimersByTime(4_999);
+    await vi.advanceTimersByTimeAsync(12_000);
     expect(popup.hasAttribute('data-swipe-dismiss')).toBe(true);
 
-    vi.advanceTimersByTime(1);
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(3_000);
 
     expect(popup.hasAttribute('data-swipe-dismiss')).toBe(false);
     expect(fake.reported('OnDismissRequest')).toHaveLength(1);
   });
 
-  it('port: a dismissal C# answered, and one another drag followed, are not rolled back five seconds later', { tags: ['coverage'] }, () => {
+  it('port: the drawer stays where the release left it while a slow server has not taken the dismissal', { tags: ['coverage'] }, async () => {
+    const { popup, fake, update } = mount();
+    fake.line.set('slow');
+    drag(popup, 120);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(popup.hasAttribute('data-swipe-dismiss')).toBe(true);
+
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(popup.hasAttribute('data-swipe-dismiss')).toBe(true);
+    update({ open: false, answeredDismiss: 1 });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('port: a dismissal C# answered, and one another drag followed, are not rolled back later', { tags: ['coverage'] }, async () => {
     const answered = mount();
     drag(answered.popup, 120);
     answered.update({ open: false, answeredDismiss: 1 });
-    vi.advanceTimersByTime(6_000);
+    await vi.advanceTimersByTimeAsync(6_000);
     expect(answered.popup.hasAttribute('data-swipe-dismiss')).toBe(true);
 
     const again = mount();
     drag(again.popup, 120);
-    vi.advanceTimersByTime(3_000);
+    await vi.advanceTimersByTimeAsync(3_000);
     drag(again.popup, 120);
-    vi.advanceTimersByTime(3_000);
+    await vi.advanceTimersByTimeAsync(3_000);
     expect(again.popup.hasAttribute('data-swipe-dismiss')).toBe(true);
     expect(again.fake.reported('OnDismissRequest')).toHaveLength(2);
   });
 
-  it('port: the drag under way when the five seconds end goes on, and a drawer that left waits for nothing', { tags: ['coverage'] }, () => {
-    const { popup, handle } = mount();
+  it('port: the drag under way when a dismissal is known to be lost goes on, and a drawer that left waits for nothing', { tags: ['coverage'] }, async () => {
+    const { popup, handle, fake } = mount();
+    fake.line.set('down');
     drag(popup, 120);
-    vi.advanceTimersByTime(3_000);
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(3_000);
     pointer('pointerdown', popup, { clientX: 10, clientY: 10 });
     pointer('pointermove', popup, { clientX: 10, clientY: 10 });
     pointer('pointermove', popup, { clientX: 10, clientY: 50 });
-    vi.advanceTimersByTime(3_000);
+    await vi.advanceTimersByTimeAsync(3_000);
     pointer('pointermove', popup, { clientX: 10, clientY: 60 });
     expect(popup.style.getPropertyValue('--drawer-swipe-movement-y')).toBe('50px');
 

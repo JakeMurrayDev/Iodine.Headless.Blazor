@@ -26,10 +26,10 @@ import {
 } from './focus-manager';
 import { attach as attachComposite, LIST_OPEN_REQUEST_REPORT, type CompositeOptions } from './composite';
 import { attach as attachPortal, getPortalState } from './portal';
-import { claimSessionClose, getSession, resetInteractionsForTest } from './interactions';
+import { awaitSessionAnswer, claimSessionClose, getSession, resetInteractionsForTest } from './interactions';
 import { createPopupHarness, type PopupHarness } from './test-support/interactions-harness';
 import { resetFrameScheduler } from './transitions';
-import type { TwinHandle } from './twin';
+import { createTwinChannel, type TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
 
 // utils/visuallyHidden.ts, as React writes it onto `element.style` (unitless numbers become px).
@@ -3616,7 +3616,18 @@ describe('FloatingFocusManager', () => {
       expect(document.activeElement).toBe(app.outside);
     });
 
-    // The review of the lost answers, 2026-12-17: the close counts as lost after five seconds, and the initial focus held for it
+    // A close another module asked for, which the connection loses; the next question is answered.
+    const loseClose = (token: string): void => {
+      const session = getSession(token)!;
+      const fake = createFakeTwin();
+      const channel = createTwinChannel(fake.twin);
+      expect(claimSessionClose(session)).not.toBeNull();
+      fake.line.set('down');
+      awaitSessionAnswer(session, channel, channel.report('OnClose', {}));
+      fake.line.set('up');
+    };
+
+    // The review of the lost answers, 2026-12-17: the close counts as lost once that is known, and the initial focus held for it
     // took the focus out of the field the person had pressed meanwhile.
     it('port: an initial focus held for a close that was lost leaves the focus on the control pressed outside', { tags: ['coverage'] }, async () => {
       vi.useFakeTimers();
@@ -3624,7 +3635,7 @@ describe('FloatingFocusManager', () => {
         const app = sessionApp();
         app.reference.focus();
         attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
-        expect(claimSessionClose(getSession(app.popup.token)!)).not.toBeNull();
+        loseClose(app.popup.token);
         await Promise.all([browserFocusMove(app.reference, app.outside), vi.advanceTimersByTimeAsync(50)]);
         await vi.advanceTimersByTimeAsync(50);
 
@@ -3643,7 +3654,7 @@ describe('FloatingFocusManager', () => {
         const app = sessionApp();
         app.reference.focus();
         attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
-        expect(claimSessionClose(getSession(app.popup.token)!)).not.toBeNull();
+        loseClose(app.popup.token);
         await vi.advanceTimersByTimeAsync(50);
         expect(document.activeElement).toBe(app.reference);
 
@@ -3662,7 +3673,7 @@ describe('FloatingFocusManager', () => {
         const app = sessionApp();
         app.reference.focus();
         attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
-        expect(claimSessionClose(getSession(app.popup.token)!)).not.toBeNull();
+        loseClose(app.popup.token);
         app.reference.blur();
         await vi.advanceTimersByTimeAsync(50);
         expect(document.activeElement).toBe(document.body);
@@ -3684,16 +3695,47 @@ describe('FloatingFocusManager', () => {
         const manager = attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
         await vi.advanceTimersByTimeAsync(50);
         expect(document.activeElement).toBe(app.one);
+        manager.fake.line.set('down');
         await Promise.all([browserFocusMove(app.one, app.outside), vi.advanceTimersByTimeAsync(50)]);
         await vi.advanceTimersByTimeAsync(50);
         expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(1);
 
+        manager.fake.line.set('up');
         await vi.advanceTimersByTimeAsync(5_100);
         app.one.focus();
         await Promise.all([browserFocusMove(app.one, app.outside), vi.advanceTimersByTimeAsync(50)]);
         await vi.advanceTimersByTimeAsync(50);
 
         expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // The second review of the lost answers, 2026-12-17: a Tab out of the popup behind a lost Escape left it open, and its field
+    // counted as focused. Seconds have passed by then, so a focus that came back keeps the popup.
+    it.each([
+      ['is sent once the loss is known', false, 1],
+      ['is not sent when the focus is back in the popup', true, 0],
+    ])('port: a focus-out close dropped behind a close that was lost %s', async (_, back, sent) => {
+      vi.useFakeTimers();
+      try {
+        const app = sessionApp();
+        app.reference.focus();
+        const manager = attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
+        await vi.advanceTimersByTimeAsync(50);
+        expect(document.activeElement).toBe(app.one);
+        loseClose(app.popup.token);
+        await Promise.all([browserFocusMove(app.one, app.outside), vi.advanceTimersByTimeAsync(50)]);
+        if (back) {
+          app.one.focus();
+        }
+        await vi.advanceTimersByTimeAsync(4_000);
+        expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(0);
+
+        await vi.advanceTimersByTimeAsync(2_000);
+
+        expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(sent);
       } finally {
         vi.useRealTimers();
       }

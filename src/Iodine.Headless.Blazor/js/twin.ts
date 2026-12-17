@@ -70,8 +70,30 @@ export interface TwinChannel {
    * later reports send nothing, `decide` returns the fallback, and the `onLost` callbacks run once. Only Blazor's own
    * sentences count. Any other rejection (a failure of the twin's handler) is reported as an uncaught error
    * (`reportError`) and leaves the channel live, unless the delivery is sent `again`: the first one reported it.
+   * @returns What is known of the payload's arrival, for `whenUnanswered`.
    */
-  report(methodName: string, payload: unknown, again?: boolean): void;
+  report(methodName: string, payload: unknown, again?: boolean): Delivery;
+  /**
+   * Calls `callback` once, when C#'s answer to a message can no longer come. `ASK_AFTER_MS` from now, and every `ASK_AGAIN_MS`
+   * then, the channel asks C# a question. The connection keeps its messages in order, so an answered question proves that a
+   * message sent before it and not received was lost. A server that is only slow answers neither, and the wait goes on. A
+   * message C# received, whose answer is still missing after `ANSWERED_QUESTIONS` further questions, had its answer lost.
+   * WebAssembly loses nothing: there the callback never runs.
+   * @param delivery The message.
+   * @param callback Called at most once.
+   * @param running The name of a method of the twin that tells whether C# still runs such a message, for a method whose call
+   * settles only when it has run.
+   * @returns Ends the watch; to be called when the answer came.
+   */
+  whenUnanswered(delivery: Delivery, callback: () => void, running?: string): () => void;
+  /**
+   * Calls `callback` once, when C# answers the questions asked `ASK_AFTER_MS` from now: the bound of a wait that has gone wrong,
+   * such as the one for a list no render shows. A server that is seconds behind does not end it. The answer of one that has
+   * just caught up comes ahead of what its renders still send, so `QUESTIONS_IN_A_ROW` are asked, each after the last answer.
+   * @param callback Called at most once.
+   * @returns Ends the wait.
+   */
+  whenAnswering(callback: () => void): () => void;
   /**
    * Registers a callback that runs once when the channel learns its twin is gone, so the module can dispose the orphaned
    * handle; it runs at once when the channel is already lost.
@@ -115,11 +137,38 @@ function answersSynchronously(twin: DotNetTwin): boolean {
   }
 }
 
+/** What is known of a message a module sent to its twin. */
+export interface Delivery {
+  /** Whether C# took the message: its call settled, with a result or an error. */
+  received: boolean;
+}
+
 /**
- * How long a module waits for C#'s answer before the request counts as lost with the connection, in milliseconds: the bound of
- * the keys a list holds. Blazor sends nothing again after a reconnect, so an answer that never comes must not be waited for.
+ * Notes when C# takes a message.
+ * @param call The message's call, as `invokeMethodAsync` returned it: a promise derived from it settles after the call of a
+ * later message that came in the same packet.
+ * @returns The message's delivery.
  */
-export const ANSWER_LIMIT_MS = 5_000;
+export function deliveryOf(call: Promise<unknown>): Delivery {
+  const delivery: Delivery = { received: false };
+  const receive = () => {
+    delivery.received = true;
+  };
+  call.then(receive, receive);
+  return delivery;
+}
+
+/** How long a module waits for C#'s answer before it asks whether the message was lost, in milliseconds. */
+const ASK_AFTER_MS = 5_000;
+
+/** The time between two questions, in milliseconds: after a reconnect a part waits that long at most. */
+const ASK_AGAIN_MS = 2_000;
+
+/** The questions, each asked after the last answer, that C# answers after it received a message before its answer counts as lost. */
+const ANSWERED_QUESTIONS = 6;
+
+/** The round trips that show a server is not behind (`TwinChannel.whenAnswering`): a render, its acknowledgement and an attach. */
+const QUESTIONS_IN_A_ROW = 4;
 
 /**
  * Creates a module's channel to its twin.
@@ -148,6 +197,34 @@ export function createTwinChannel(twin: DotNetTwin): TwinChannel {
     return (synchronous ??= answersSynchronously(twin));
   }
 
+  // Asks C# the same question again and again, as a question can be lost too, until the answer to one of them settles what
+  // `ask`, called with each, waits to know; `'ask again'` asks the next at once. A server that catches up answers the questions
+  // it has at once. A twin disposed meanwhile refuses the question, which answers it as well.
+  function askRepeatedly(settled: () => void, question: string, ask: () => (answer?: unknown) => boolean | 'ask again'): () => void {
+    let ended = false;
+    const stop = (): void => {
+      ended = true;
+      clearTimeout(timer);
+    };
+    const next = (): void => {
+      clearTimeout(timer);
+      timer = setTimeout(next, ASK_AGAIN_MS);
+      const settles = ask();
+      const hear = (answer?: unknown): void => {
+        const outcome = ended ? false : settles(answer);
+        if (outcome === true) {
+          stop();
+          settled();
+        } else if (outcome === 'ask again') {
+          next();
+        }
+      };
+      twin.invokeMethodAsync<unknown>(question).then(hear, () => hear());
+    };
+    let timer = setTimeout(next, ASK_AFTER_MS);
+    return stop;
+  }
+
   return {
     decide(point, event, fallback) {
       if (lost || !supportsSynchronousInvoke()) {
@@ -165,14 +242,53 @@ export function createTwinChannel(twin: DotNetTwin): TwinChannel {
     },
     report(methodName, payload, again = false) {
       if (lost) {
-        return;
+        return { received: true };
       }
-      twin.invokeMethodAsync<void>(methodName, JSON.stringify(payload)).catch((error: unknown) => {
+      const call = twin.invokeMethodAsync<void>(methodName, JSON.stringify(payload));
+      const delivery = deliveryOf(call);
+      call.catch((error: unknown) => {
         if (isLostTwin(error)) {
           markLost();
         } else if (!again) {
           reportFailure(error);
         }
+      });
+      return delivery;
+    },
+    // Blazor sends nothing again after a connection that dropped and came back, and tells the page of neither the message nor
+    // the answer that was lost with it. Time alone can't tell: a server seconds behind looks the same until it answers.
+    whenUnanswered(delivery, callback, running) {
+      if (lost || supportsSynchronousInvoke()) {
+        return () => {};
+      }
+      let answeredSince = 0;
+      return askRepeatedly(callback, running ?? 'Ping', () => {
+        const receivedBefore = delivery.received;
+        const asked = answeredSince;
+        return (answer) => {
+          if (running !== undefined && answer === true) {
+            return false;
+          }
+          answeredSince += receivedBefore && asked === answeredSince ? 1 : 0;
+          return !delivery.received || answeredSince >= ANSWERED_QUESTIONS;
+        };
+      });
+    },
+    whenAnswering(callback) {
+      if (supportsSynchronousInvoke()) {
+        const timer = setTimeout(callback, ASK_AFTER_MS);
+        return () => clearTimeout(timer);
+      }
+      let answers = 0;
+      return askRepeatedly(callback, 'Ping', () => {
+        const asked = answers;
+        return () => {
+          if (asked !== answers) {
+            return false;
+          }
+          answers += 1;
+          return answers >= QUESTIONS_IN_A_ROW || 'ask again';
+        };
       });
     },
     onLost(callback) {

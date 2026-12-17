@@ -28,8 +28,8 @@ import {
 import { decide } from './decide';
 import { eventInfo } from './event-info';
 import {
-  ANSWER_LIMIT_MS,
   createTwinChannel,
+  deliveryOf,
   disposeOnLost,
   parseOptions,
   resolveElement,
@@ -449,8 +449,6 @@ interface PendingActivation {
   from: HTMLElement | null;
   to: HTMLElement;
   direction: ActivationDirection;
-  /** The page's time of the gesture. */
-  at: number;
 }
 
 function attachList(element: TabsElement, initialOptions: TabsOptions, twinReference: DotNetTwin): TwinHandle {
@@ -473,12 +471,7 @@ function attachList(element: TabsElement, initialOptions: TabsOptions, twinRefer
   // The Tab a gesture compares against (TabsTab.tsx:131-151 reads React's committed `active`, already the last activation's):
   // on Server the Tab of the last activation C# has not answered yet, else the Tab marked active. A second activation inside
   // the round trip therefore counts the first one's Tab as active, and its direction starts there (audit F4).
-  // An activation lost with the connection gets no answer (the release-readiness work of 2026-12-17): past the bound the
-  // marker counts again, where no later click chose that Tab before.
-  const effectiveActive = (): HTMLElement | null => {
-    const last = twin.synchronous ? undefined : pendings.at(-1);
-    return last !== undefined && performance.now() - last.at < ANSWER_LIMIT_MS ? last.to : findActiveTab(element);
-  };
+  const effectiveActive = (): HTMLElement | null => (twin.synchronous ? undefined : pendings.at(-1)?.to) ?? findActiveTab(element);
 
   const forget = (record: PendingActivation) => {
     const index = pendings.indexOf(record);
@@ -491,7 +484,7 @@ function attachList(element: TabsElement, initialOptions: TabsOptions, twinRefer
   // activation is reported and C# runs them a round trip later.
   const activate = (tab: HTMLElement, event: Event) => {
     const from = effectiveActive();
-    const record: PendingActivation = { from, to: tab, direction: computeActivationDirection(from, tab, options.orientation), at: performance.now() };
+    const record: PendingActivation = { from, to: tab, direction: computeActivationDirection(from, tab, options.orientation) };
     if (twin.synchronous) {
       pendings = [record];
       twinReference.invokeMethod<void>('OnSelecting', JSON.stringify({ tabId: tab.id, direction: record.direction }));
@@ -506,14 +499,17 @@ function attachList(element: TabsElement, initialOptions: TabsOptions, twinRefer
     // C#'s answer resolves once the activation ran: committed (its batch came first and took the direction), canceled, vetoed
     // or a no-op. A batch that arrived in the same task as the answer is taken first, so it still finds its activation.
     const settle = () => {
+      stopWatch();
       if (!disposed && observer.takeRecords().length > 0) {
         onBatch();
       }
       forget(record);
     };
-    twinReference
-      .invokeMethodAsync<void>('OnSelect', JSON.stringify({ tabId: tab.id, direction: record.direction, event: eventInfo(event) }))
-      .then(settle, settle);
+    const call = twinReference.invokeMethodAsync<void>('OnSelect', JSON.stringify({ tabId: tab.id, direction: record.direction, event: eventInfo(event) }));
+    // An activation lost with the connection gets no answer (the release-readiness work of 2026-12-17): the marker counts again
+    // then, where no later click chose that Tab before.
+    const stopWatch = twin.whenUnanswered(deliveryOf(call), () => forget(record), 'IsSelecting');
+    call.then(settle, settle);
   };
 
   // TAB-PTR-01..04, TAB-PTR-09: an enabled Tab's click activates it unless it is active; a secondary or middle click is

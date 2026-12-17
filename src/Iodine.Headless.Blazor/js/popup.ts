@@ -27,7 +27,7 @@
 import { cutoutPolygon, getCssDimensions, isShadowRoot, observeBackdropInsertions, ownerDocument, ownerWindow, stopCompositeKeyAt, styleWriter, type Dimensions, type StyleLayer, isPartOpen, OVERRIDDEN_MARKER } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
 import { getTabbableNearElement, isOutsideEvent } from './focus-manager';
-import { acquireSession, claimSessionClose, getSession, nameRelayTrigger, releaseSession, type InteractionSession } from './interactions';
+import { acquireSession, awaitSessionAnswer, claimSessionClose, getSession, nameRelayTrigger, releaseSession, type InteractionSession } from './interactions';
 import { platform } from './platform';
 import { readPlacement } from './positioning';
 import { acquireScrollLock } from './scroll-lock';
@@ -1073,7 +1073,10 @@ function attachTrigger(trigger: HTMLElement, initial: PopupOptions, channel: Twi
       releaseClaim = claimSessionClose(session);
     }
     sent += 1;
-    channel.report(GUARD_REPORT, { guard: name, event: eventInfo(event) } satisfies PopupGuardFocus);
+    const delivery = channel.report(GUARD_REPORT, { guard: name, event: eventInfo(event) } satisfies PopupGuardFocus);
+    if (session) {
+      awaitSessionAnswer(session, channel, delivery);
+    }
   };
 
   const onBefore = (event: FocusEvent): void => closeAndFocus(event, event.currentTarget as HTMLElement, 'before', -1);

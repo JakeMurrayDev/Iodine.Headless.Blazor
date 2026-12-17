@@ -85,6 +85,51 @@ export async function busyCircuit(page: Page, marker: string): Promise<BusyCircu
   };
 }
 
+/** A server that can be made to stall (`stallingCircuit`). */
+export interface StallingCircuit {
+  /** From now on the server takes nothing for `ms`, then everything that came in meanwhile, in its order. */
+  stall(ms: number): void;
+  /** Waits until `ms` after the last stall began. */
+  at(ms: number): Promise<void>;
+}
+
+/**
+ * A server that stops for a while, as one does that collects garbage or waits for a thread: the connection stays, nothing is
+ * lost, and every message is only late. Call it before the page's first navigation.
+ */
+export async function stallingCircuit(page: Page): Promise<StallingCircuit> {
+  let began = 0;
+  let until = 0;
+  await page.routeWebSocket(/_blazor/, (socket) => {
+    const server = socket.connectToServer();
+    let waiting: (string | Buffer)[] = [];
+    socket.onMessage((message) => {
+      if (waiting.length === 0 && Date.now() >= until) {
+        server.send(message);
+        return;
+      }
+      waiting.push(message);
+      if (waiting.length === 1) {
+        setTimeout(() => {
+          const all = waiting;
+          waiting = [];
+          all.forEach((late) => server.send(late));
+        }, until - Date.now());
+      }
+    });
+    server.onMessage((message) => socket.send(message));
+  });
+  return {
+    stall(ms) {
+      began = Date.now();
+      until = began + ms;
+    },
+    async at(ms) {
+      await page.waitForTimeout(Math.max(0, began + ms - Date.now()));
+    },
+  };
+}
+
 /** A hold on some of the page's reports to the Server circuit (`holdReports`). */
 export interface ReportHold {
   /** The number of reports held so far. */

@@ -12,6 +12,7 @@ import { activeElement, closest, contains, getTarget, isElementVisible, isHTMLEl
 import { eventInfo, type EventInfo } from './event-info';
 import {
   acquireSession,
+  awaitSessionAnswer,
   claimSessionClose,
   COLLAPSED_REOPEN_KEY,
   type CollapsedReopen,
@@ -732,9 +733,8 @@ const TYPEABLE_SELECTOR =
   "input:not([type='hidden']):not([disabled]),[contenteditable]:not([contenteditable='false']),textarea:not([disabled])";
 
 // ADR 04 Amendments 2026-12-05: a list floating handle that never attaches (an attach lost or failed) must not keep the
-// initial focus out of the popup for ever, as the `composite` module bounds the keys it holds for an unattached list
-// (HELD_KEYS_LIMIT_MS): past this bound, counted from the held frame, the initial focus runs as it would have without the
-// wait.
+// initial focus out of the popup for ever, as the `composite` module bounds the keys it holds for an unattached list: past
+// this bound, counted from the held frame, the initial focus runs as it would have without the wait.
 /** The longest the initial focus waits for the popup's list floating handle, in milliseconds. */
 const LIST_WAIT_LIMIT_MS = 5_000;
 
@@ -1267,12 +1267,18 @@ export function attach(
     });
     if (release === null) {
       // The final review of 2026-12-03: sent once the close in flight settles canceled, as Base UI runs it after that one.
-      noteDroppedClose(session!, () => requestClose(snapshot, fromPopup), fromPopup);
+      // A close known to be lost settles seconds later: a focus that came back meanwhile keeps the popup open.
+      const leftForGood = (): boolean =>
+        !isSessionCloseLost(session!) || isUnrelatedTarget(activeElement(ownerDocument(popup)), domReferenceElement(), floatingElement(), portalNode(floatingElement()));
+      noteDroppedClose(session!, () => leftForGood() && requestClose(snapshot, fromPopup), fromPopup);
       return;
     }
     releaseSessionClose = release;
     closeRequested = true;
-    twin.report(FOCUS_OUT_CLOSE_REPORT, { event: snapshot, interactionType: lastInteractionType } satisfies FocusOutCloseRequest);
+    const delivery = twin.report(FOCUS_OUT_CLOSE_REPORT, { event: snapshot, interactionType: lastInteractionType } satisfies FocusOutCloseRequest);
+    if (session !== null) {
+      awaitSessionAnswer(session, twin, delivery);
+    }
   };
 
   // The browser fires `focusout` with the body as the active element and focuses the related target after the microtask

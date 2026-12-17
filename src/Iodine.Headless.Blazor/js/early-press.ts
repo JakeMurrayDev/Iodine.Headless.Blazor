@@ -6,7 +6,7 @@
 // user's gives it up, as they have moved on; so does a focus that moves to another control before the trigger takes it,
 // which the popup would take back; so does the trigger's own handling of the press, once it listens, and so does time. Kept on `globalThis` (`Symbol.for`), as the initializer is a bundle of its own.
 
-/** The bound on a press's wait, as on the keys a list holds (composite.ts, HELD_KEYS_LIMIT_MS). */
+/** The bound on a press's wait. A trigger that comes later than that opens nothing: the person has moved on. */
 const EARLY_PRESS_LIMIT_MS = 5_000;
 
 const pressKey = Symbol.for('iodine.earlyPress');

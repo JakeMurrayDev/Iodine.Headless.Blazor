@@ -33,13 +33,13 @@ import {
   type SwipeDirection,
 } from './swipe';
 import {
-  ANSWER_LIMIT_MS,
   attachTarget,
   createTwinChannel,
   disposeOnLost,
   parseOptions,
   resolveReference,
   type AttachTarget,
+  type Delivery,
   type DotNetTwin,
   type TwinCaptures,
   type TwinChannel,
@@ -739,7 +739,7 @@ function attachRoot(root: HTMLElement, initial: ToastOptions, channel: TwinChann
   // The release freeze (the M6 plan's decision 19 (a)): a dismissing release keeps the drag styles until the
   // `transitions` module writes data-ending-style, so the exit transition starts from the drag position.
   let frozen = false;
-  let freezeLimit: ReturnType<typeof setTimeout> | undefined;
+  let stopFreezeWatch: (() => void) | null = null;
   let endingObserver: MutationObserver | null = null;
 
   // The measurement's last report, per lifecycle (TST-ANI-02).
@@ -758,9 +758,9 @@ function attachRoot(root: HTMLElement, initial: ToastOptions, channel: TwinChann
     writeStack(root, heldStack);
   }
 
-  function report(kind: ToastRootReportKind, extra?: Partial<ToastReport>): void {
+  function report(kind: ToastRootReportKind, extra?: Partial<ToastReport>): Delivery {
     revision++;
-    channel.report(REPORT_METHOD, { revision, kind, ...extra } satisfies ToastReport);
+    return channel.report(REPORT_METHOD, { revision, kind, ...extra } satisfies ToastReport);
   }
 
   // TST-DOM-13, TST-DOM-14 (getDragStyles, ToastRoot.tsx:445-459).
@@ -786,7 +786,8 @@ function attachRoot(root: HTMLElement, initial: ToastOptions, channel: TwinChann
   }
 
   function stopFreeze(): void {
-    clearTimeout(freezeLimit);
+    stopFreezeWatch?.();
+    stopFreezeWatch = null;
     frozen = false;
     endingObserver?.disconnect();
     endingObserver = null;
@@ -867,13 +868,13 @@ function attachRoot(root: HTMLElement, initial: ToastOptions, channel: TwinChann
       frozen = true;
       writeDrag();
       watchEnding();
-      report('release', { direction: dismiss, dismiss: true });
+      const delivery = report('release', { direction: dismiss, dismiss: true });
       // A dismissal lost with the connection gets no answer (ADR 04 Amendments 2026-12-17): the toast returns to its place.
-      if (frozen && !channel.synchronous) {
-        freezeLimit = setTimeout(() => {
+      if (frozen) {
+        stopFreezeWatch = channel.whenUnanswered(delivery, () => {
           stopFreeze();
           snapBack();
-        }, ANSWER_LIMIT_MS);
+        });
       }
     } else {
       snapBack();

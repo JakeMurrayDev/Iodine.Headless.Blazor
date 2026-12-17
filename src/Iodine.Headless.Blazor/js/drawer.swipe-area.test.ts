@@ -491,15 +491,26 @@ describe('drawer module: the swipe area (DrawerSwipeArea.test.tsx)', () => {
   });
 
   // The review of the lost answers, 2026-12-17: a swipe whose open was lost with the connection was taken over by every later
-  // one, so none asked again. The take-over lasts five seconds from the request; from then on a swipe asks anew.
+  // one, so none asked again. The take-over lasts until the open is known to be lost; from then on a swipe asks anew.
   describe('an open lost with the connection', () => {
-    const swipe = (target: Area, to = 155): void => {
+    const start = (target: Area, to = 155): void => {
       pointer('pointerdown', target.area, 200, 0);
       pointer('pointermove', target.area, 190, 0, 200);
       pointer('pointermove', target.area, to, 0, 200);
+    };
+    const swipe = (target: Area, to = 155): void => {
+      start(target, to);
       pointer('pointerup', target.area, to, 0, 400);
     };
     const opens = (target: Area) => target.requests().map((request) => request.open);
+    /** An area whose first swipe was lost; C# answers the next question, five seconds after it. */
+    const lostSwipe = (): Area => {
+      const target = swipeArea();
+      target.fake.line.set('down');
+      swipe(target);
+      target.fake.line.set('up');
+      return target;
+    };
 
     beforeEach(() => {
       vi.useFakeTimers();
@@ -508,30 +519,44 @@ describe('drawer module: the swipe area (DrawerSwipeArea.test.tsx)', () => {
       vi.useRealTimers();
     });
 
-    it('port: a swipe asks again five seconds after an open lost with the connection', () => {
-      const lost = swipeArea();
-      swipe(lost);
-      vi.advanceTimersByTime(5_000);
+    it('port: a swipe asks again once the open before it is known to be lost', async () => {
+      const lost = lostSwipe();
+      await vi.advanceTimersByTimeAsync(5_000);
 
       swipe(lost);
 
       expect(opens(lost)).toEqual([true, true]);
     });
 
-    it('port: swipes that follow each other after a lost open do not put off the next request', () => {
-      const lost = swipeArea();
-      for (let count = 0; count < 4; count += 1) {
+    it('port: swipes that follow each other after a lost open do not put off the next request', async () => {
+      const lost = lostSwipe();
+      for (let count = 0; count < 3; count += 1) {
+        await vi.advanceTimersByTimeAsync(2_000);
         swipe(lost);
-        vi.advanceTimersByTime(2_000);
       }
 
       expect(opens(lost)).toEqual([true, true]);
     });
 
+    it('port: a swipe takes over the open a slow server has not taken yet, however long it takes, and its answer judges the release', { tags: ['coverage'] }, async () => {
+      const slow = swipeArea();
+      slow.fake.line.set('slow');
+      swipe(slow);
+      await vi.advanceTimersByTimeAsync(12_000);
+      swipe(slow);
+      expect(opens(slow)).toEqual([true]);
+
+      slow.fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(0);
+      slow.opened({ answeredOpen: 1 });
+
+      // 45 px of the 100 px popup fall short of half of it.
+      expect(opens(slow)).toEqual([true, false]);
+    });
+
     it('port: a drawer opened after a lost swipe is not held at the release position of that swipe', async () => {
-      const lost = swipeArea();
-      swipe(lost);
-      vi.advanceTimersByTime(5_000);
+      const lost = lostSwipe();
+      await vi.advanceTimersByTimeAsync(5_000);
 
       lost.popup.setAttribute('data-open', '');
       await Promise.resolve();
@@ -542,53 +567,50 @@ describe('drawer module: the swipe area (DrawerSwipeArea.test.tsx)', () => {
       expect(opens(lost)).toEqual([true]);
     });
 
-    it('port: the open after a lost one is asked for while the finger moves, as any other', () => {
-      const lost = swipeArea();
-      swipe(lost);
-      vi.advanceTimersByTime(5_000);
+    it('port: the open after a lost one is asked for while the finger moves, as any other', async () => {
+      const lost = lostSwipe();
+      await vi.advanceTimersByTimeAsync(5_000);
 
-      pointer('pointerdown', lost.area, 200, 0);
-      pointer('pointermove', lost.area, 190, 0, 200);
-      pointer('pointermove', lost.area, 155, 0, 200);
+      start(lost);
 
       expect(opens(lost)).toEqual([true, true]);
     });
 
-    it('port: a swipe that took a lost open over and ends after the five seconds asks at its release', () => {
-      const lost = swipeArea();
-      swipe(lost);
-      vi.advanceTimersByTime(4_900);
-      pointer('pointerdown', lost.area, 200, 0);
-      pointer('pointermove', lost.area, 190, 0, 200);
-      pointer('pointermove', lost.area, 155, 0, 200);
-      vi.advanceTimersByTime(200);
+    it('port: a swipe that took a lost open over and ends after that is known asks at its release', async () => {
+      const lost = lostSwipe();
+      await vi.advanceTimersByTimeAsync(4_900);
+      start(lost);
+      await vi.advanceTimersByTimeAsync(200);
 
       pointer('pointerup', lost.area, 155, 0, 400);
 
       expect(opens(lost)).toEqual([true, true]);
     });
 
-    it('port: a drawer whose close by a short swipe was lost returns to its place', () => {
+    it('port: a drawer whose close by a short swipe was lost returns to its place', async () => {
       const lost = swipeArea();
       swipe(lost);
+      lost.fake.line.set('down');
       lost.opened({ answeredOpen: 1 });
       expect(opens(lost)).toEqual([true, false]);
+      await vi.advanceTimersByTimeAsync(12_000);
       expect(lost.popup.style.getPropertyValue('--drawer-swipe-movement-x')).not.toBe('');
 
-      vi.advanceTimersByTime(5_000);
+      lost.fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(3_000);
 
       expect(lost.popup.style.getPropertyValue('--drawer-swipe-movement-x')).toBe('');
     });
 
-    it('port: an answer that comes after five seconds still judges the release', { tags: ['coverage'] }, () => {
-      const late = swipeArea();
-      swipe(late);
-      vi.advanceTimersByTime(6_000);
+    it('port: an open C# answered, and an area that left, are asked about no more', { tags: ['coverage'] }, () => {
+      const answered = swipeArea();
+      swipe(answered, 100);
+      answered.opened({ answeredOpen: 1 });
+      const left = swipeArea();
+      swipe(left);
+      left.handle.dispose();
 
-      late.opened({ answeredOpen: 1 });
-
-      // 45 px of the 100 px popup fall short of half of it.
-      expect(opens(late)).toEqual([true, false]);
+      expect(vi.getTimerCount()).toBe(0);
     });
   });
 });

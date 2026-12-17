@@ -3754,6 +3754,9 @@ describe('list navigation rows without a Base UI title (port)', () => {
       const next = document.createElement('button');
       const other = document.createElement('button');
       harness.reference.after(next, other);
+      if (when === 'the wait is over') {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      }
       fireClick(harness.reference);
       keyDown(harness.reference, 'Tab');
       expect(document.activeElement).toBe(next);
@@ -3765,8 +3768,8 @@ describe('list navigation rows without a Base UI title (port)', () => {
       } else if (when === 'the focus went on') {
         other.focus();
       } else {
-        const now = performance.now();
-        vi.spyOn(performance, 'now').mockImplementation(() => now + 5_001);
+        await vi.advanceTimersByTimeAsync(10_000);
+        vi.useRealTimers();
       }
       try {
         commit();
@@ -3774,10 +3777,31 @@ describe('list navigation rows without a Base UI title (port)', () => {
           expect(document.activeElement).toBe(harness.item(0));
         });
       } finally {
-        vi.restoreAllMocks();
         next.remove();
         other.remove();
       }
+    });
+
+    // The second review of the lost answers, 2026-12-17: the five seconds ran from the Tab, and the list that opened after them
+    // took the focus out of the field the user was in.
+    it('port: an open a server seconds behind answers late takes no focus from where a Tab took it', async () => {
+      const { harness, commit } = pending({ focusItemOnOpen: true });
+      const next = document.createElement('button');
+      harness.reference.after(next);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        harness.popup.line.set('slow');
+        fireClick(harness.reference);
+        keyDown(harness.reference, 'Tab');
+        await vi.advanceTimersByTimeAsync(12_000);
+        harness.popup.line.set('up');
+        commit();
+        await vi.advanceTimersByTimeAsync(1_000);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(document.activeElement).toBe(next);
+      next.remove();
     });
 
     // The review of 18967aed, 2026-12-16: C#'s close reaches the list before the batch that closes the popup, and a focus manager
@@ -3827,17 +3851,19 @@ describe('list navigation rows without a Base UI title (port)', () => {
       }
     });
 
-    // The release-readiness work of 2026-12-17: an open lost with the connection counts as declined after five seconds. The keys
+    // The release-readiness work of 2026-12-17: an open lost with the connection counts as declined once that is known. The keys
     // pressed meanwhile would open the list then and choose an item of it, seconds after the last one.
     it.each(open)('port: after %s run on nothing once that open was lost with the connection, and the next open takes its own keys', async (_, request) => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
       const { harness, chosen, commit } = pending();
       try {
+        harness.popup.line.set('down');
         request(harness);
         keyDown(harness.reference, 'ArrowDown');
         await vi.advanceTimersByTimeAsync(4_000);
         keyDown(harness.reference, 'Enter');
         const asked = harness.popup.changes.length;
+        harness.popup.line.set('up');
         await vi.advanceTimersByTimeAsync(1_000);
         expect(harness.popup.changes.length).toBe(asked);
       } finally {
@@ -3850,6 +3876,54 @@ describe('list navigation rows without a Base UI title (port)', () => {
       await waitFor(() => {
         expect(chosen).toEqual(['item-0']);
       });
+    });
+
+    // The second review of the lost answers: a server that is seconds behind is no lost connection. The keys were dropped after
+    // five seconds, while an Enter another module held still ran, on the list's first item.
+    it.each(open)('port: after %s run on the list however long a slow server takes to open it', async (_, request) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { harness, chosen, commit } = pending();
+      try {
+        harness.popup.line.set('slow');
+        request(harness);
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(harness.reference, key));
+        await vi.advanceTimersByTimeAsync(23_000);
+        harness.popup.line.set('up');
+        await vi.advanceTimersByTimeAsync(0);
+        commit();
+      } finally {
+        vi.useRealTimers();
+      }
+      await waitFor(() => {
+        expect(chosen).toEqual(['item-1']);
+      });
+    });
+
+    // The bound on a list that never attaches starts again with the open: a server that took most of it to open the list still
+    // needs the round trips of the attach.
+    it('port: wait for the list to attach as long after a late open as after an early one', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        let hold = true;
+        let attaches = false;
+        const harness = app({ attaches: () => attaches, session: { onOpenChange: (opens, details) => (hold && opens ? details.cancel() : undefined) } });
+        harness.popup.answering = false;
+        harness.reference.focus();
+        fireClick(harness.reference);
+        keyDown(harness.reference, 'ArrowDown');
+        await vi.advanceTimersByTimeAsync(4_000);
+        hold = false;
+        harness.setOpen(true, 'trigger-press');
+        await vi.advanceTimersByTimeAsync(3_000);
+
+        attaches = true;
+        harness.forceMount();
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        expect(harness.activeIndex).toBe(1);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it.each(open)('port: after %s run on no later open once Escape was pressed', { tags: ['coverage'] }, async (_, request) => {

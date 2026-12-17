@@ -7,6 +7,7 @@
 import { attach, type InteractionsOptions, type OpenChangeRelay } from '../interactions';
 import type { EventInfo } from '../event-info';
 import type { DecisionPolicy, DotNetTwin, TwinHandle } from '../twin';
+import { createFakeLine, type FakeLine } from './fake-twin';
 
 /** The details C# hands the consumer's `OnOpenChange`, reduced to what the tests read and call. */
 export interface HarnessChangeDetails {
@@ -69,6 +70,8 @@ export interface PopupHarness {
   readonly open: boolean;
   readonly revision: number;
   readonly activeTriggerId: string | null;
+  /** The connection every handle's twin shares; a request is recorded as it is sent, whatever becomes of it. */
+  readonly line: FakeLine;
   /** Every request any handle reported, in order. */
   readonly requests: HarnessRequest[];
   /** Every `OnOpenChange` call: the open value and the details. */
@@ -133,6 +136,7 @@ export function createPopupHarness(options: HarnessOptions = {}): PopupHarness {
   const decisions: { point: string; event: EventInfo }[] = [];
   const pressings: Record<string, unknown>[] = [];
   const handles: TwinHandle[] = [];
+  const line = createFakeLine();
   let open = options.open ?? false;
   let revision = 0;
   let activeTriggerId: string | null = null;
@@ -301,37 +305,45 @@ export function createPopupHarness(options: HarnessOptions = {}): PopupHarness {
       }
     },
     invokeMethodAsync<T>(methodName: string, ...args: unknown[]): Promise<T> {
+      if (args.length === 0) {
+        return line.send(() => true as T);
+      }
       const payload = JSON.parse(args[0] as string) as Record<string, unknown>;
       requests.push({ method: methodName, payload });
-      if (options.reject === true) {
-        return Promise.reject(new Error('The circuit is gone.'));
-      }
-      if (methodName === 'OnRequest') {
-        // ADR 04 Amendments 2026-12-04: the invocation settles once C# ran the request, with the store's result (whether the
-        // change was applied); a request the harness records without running (`commit: false`) settles with none.
-        const run = () => {
-          const change = commit(payload, channel);
-          return (options.commit === false ? undefined : options.ignore !== true && !change.isCanceled) as T;
-        };
-        if (options.deferred === true) {
-          return new Promise<T>((resolve) => {
-            deferredRequests.push(() => resolve(run()));
-          });
-        }
-        return Promise.resolve(run());
-      } else if (methodName === 'OnPress') {
-        if (options.onTriggerClick?.(payload.event as EventInfo) !== false) {
-          commit({ ...payload, reason: (payload.reason as string | undefined) ?? 'trigger-press' });
-        } else if (answering) {
-          // C# answers a press the consumer vetoed (InteractionsTriggerBehavior.AnswerRunAsync).
-          answered += 1;
-          runRequest(payload);
-          sendSession();
-        }
-      }
-      return Promise.resolve(undefined as T);
+      return line.send(() => arrive<T>(channel, methodName, payload) as T);
     },
   });
+
+  // What C# does with a request that reached it: its answer, or the call that waits for one.
+  const arrive = <T>(channel: 'session' | 'trigger' | 'floating', methodName: string, payload: Record<string, unknown>): T | Promise<T> => {
+    if (options.reject === true) {
+      return Promise.reject(new Error('The circuit is gone.'));
+    }
+    if (methodName === 'OnRequest') {
+      // ADR 04 Amendments 2026-12-04: the invocation settles once C# ran the request, with the store's result (whether the
+      // change was applied); a request the harness records without running (`commit: false`) settles with none.
+      const run = () => {
+        const change = commit(payload, channel);
+        return (options.commit === false ? undefined : options.ignore !== true && !change.isCanceled) as T;
+      };
+      if (options.deferred === true) {
+        return new Promise<T>((resolve) => {
+          deferredRequests.push(() => resolve(run()));
+        });
+      }
+      return run();
+    } else if (methodName === 'OnPress') {
+      if (options.onTriggerClick?.(payload.event as EventInfo) !== false) {
+        commit({ ...payload, reason: (payload.reason as string | undefined) ?? 'trigger-press' });
+      } else if (answering) {
+        // C# answers a press the consumer vetoed (InteractionsTriggerBehavior.AnswerRunAsync).
+        answered += 1;
+        runRequest(payload);
+        sendSession();
+      }
+    }
+    return undefined as T;
+  };
 
   const track = (handle: TwinHandle): TwinHandle => {
     handles.push(handle);
@@ -348,6 +360,7 @@ export function createPopupHarness(options: HarnessOptions = {}): PopupHarness {
 
   return {
     token,
+    line,
     get open() {
       return open;
     },

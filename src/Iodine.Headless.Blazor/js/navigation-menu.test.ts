@@ -1420,22 +1420,29 @@ describe('focus-out', () => {
   });
 
   // The release-readiness work of 2026-12-17: Blazor sends nothing again after a reconnect.
-  it('port: a focus-out close lost with the connection is asked for again by a blur after five seconds', async () => {
-    const rendered = renderMenu({ open: 'item-1' });
-    await settle();
-    const trigger = rendered.item('item-1').trigger;
-    const now = vi.spyOn(performance, 'now').mockReturnValue(1_000);
-    const blur = () => trigger.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+  it('port: a focus-out close lost with the connection is asked for again by a later blur, and one that is only slow is not', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      for (const [state, asked] of [['down', 2], ['slow', 1]] as const) {
+        const rendered = renderMenu({ open: 'item-1' });
+        await vi.advanceTimersByTimeAsync(100);
+        const trigger = rendered.item('item-1').trigger;
+        const blur = () => trigger.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
 
-    blur();
-    now.mockReturnValue(5_900);
-    blur();
-    expect(rendered.twin.reported(FOCUS_OUT_REPORT)).toHaveLength(1);
+        rendered.twin.line.set(state);
+        blur();
+        await vi.advanceTimersByTimeAsync(12_000);
+        blur();
+        expect([state, rendered.twin.reported(FOCUS_OUT_REPORT).length]).toEqual([state, 1]);
 
-    now.mockReturnValue(6_000);
-    blur();
-    expect(rendered.twin.reported(FOCUS_OUT_REPORT)).toHaveLength(2);
-    now.mockRestore();
+        rendered.twin.line.set('up');
+        await vi.advanceTimersByTimeAsync(3_000);
+        blur();
+        expect([state, rendered.twin.reported(FOCUS_OUT_REPORT).length]).toEqual([state, asked]);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

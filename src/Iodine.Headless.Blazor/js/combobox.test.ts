@@ -1292,7 +1292,7 @@ describe('an Enter before the popup list attaches (port)', () => {
     resetFrameScheduler();
   });
 
-  function setupList(closed: { session: NonNullable<ListHarnessOptions['session']> } | null = null): { harness: ListHarness; input: TwinHandle; form: HTMLFormElement; fake: FakeTwin; clicks: string[]; submits: () => number } {
+  function setupList(closed: { session: NonNullable<ListHarnessOptions['session']> } | null = null, attaches = true): { harness: ListHarness; input: TwinHandle; form: HTMLFormElement; fake: FakeTwin; clicks: string[]; submits: () => number } {
     const form = document.createElement('form');
     const submit = document.createElement('button');
     submit.type = 'submit';
@@ -1303,7 +1303,7 @@ describe('an Enter before the popup list attaches (port)', () => {
       event.preventDefault();
       submitted += 1;
     });
-    const harness = createListHarness({ reference: 'input', floatingRole: 'listbox', items: ['one', 'two'], list: { virtual: true, focusItemOnOpen: false }, container: form, ...closed });
+    const harness = createListHarness({ reference: 'input', floatingRole: 'listbox', items: ['one', 'two'], list: { virtual: true, focusItemOnOpen: false }, container: form, attaches: () => attaches, ...closed });
     const fake = createFakeTwin();
     // The input names its list, as C# renders the List part's id; the open's render shows it before its handle attaches.
     const input = createAttach(desktop)(harness.reference, options(closed ? { open: false } : { open: true, listId: `${harness.popup.token}-floating` }), fake.twin);
@@ -1403,18 +1403,18 @@ describe('an Enter before the popup list attaches (port)', () => {
 
   // The review of 2026-12-01: an attach that never comes (a lost one) does not hold the Enter for ever. After the bound the
   // held keys run as they would have on the unattached list: the Enter closes and submits the form.
-  it('port: a held Enter whose list never attaches closes and submits the form once the bound of five seconds has passed', () => {
+  it('port: a held Enter whose list never attaches closes and submits the form once the bound of five seconds has passed', async () => {
     vi.useFakeTimers();
     try {
-      const { harness, fake, submits } = setupList();
+      const { harness, fake, submits } = setupList(null, false);
       harness.reference.focus();
       harness.popup.setOpen(true, 'none');
       harness.showList();
       const enter = keyDown(harness.reference, 'Enter');
-      vi.advanceTimersByTime(4_999);
+      await vi.advanceTimersByTimeAsync(4_999);
       expect([enter.defaultPrevented, fake.reported('OnEnterClose').length, submits()]).toEqual([true, 0, 0]);
 
-      vi.advanceTimersByTime(1);
+      await vi.advanceTimersByTimeAsync(1);
 
       expect([fake.reported('OnEnterClose').length, submits()]).toEqual([1, 1]);
     } finally {
@@ -1808,15 +1808,15 @@ describe('keys typed before the popup input takes the focus (port)', () => {
     expect([field.value, seen.length]).toEqual(['cabd', 6]);
   });
 
-  it('port: kept keys wait at most five seconds for the input; then they run on the trigger, as without the keeping', () => {
+  it('port: kept keys wait at most five seconds for the input; then they run on the trigger, as without the keeping', async () => {
     vi.useFakeTimers();
     const { trigger, seen } = setup();
     press(trigger);
     const kept = key(trigger, 'z');
-    vi.advanceTimersByTime(4_999);
+    await vi.advanceTimersByTimeAsync(4_999);
     expect([kept.defaultPrevented, seen]).toEqual([true, []]);
 
-    vi.advanceTimersByTime(1);
+    await vi.advanceTimersByTimeAsync(1);
 
     expect(seen).toEqual(['trigger:z']);
   });
@@ -1930,24 +1930,48 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
     expect(clicks).toEqual(['apple']);
   });
 
-  it('port: each Enter held for a query waits five seconds from its own press at most, then runs as it would have at once', () => {
+  // The second review of the lost answers, 2026-12-17: an Enter waited five seconds at most and then chose from the items of the
+  // query before. A server that is seconds behind still answers the query.
+  it('port: an Enter held for a query waits for its items however long a slow server takes', async () => {
     vi.useFakeTimers();
     try {
-      const { harness, fake } = setupList(['apple', 'banana']);
+      const { harness, handle, listId, clicks, fake } = setupList(['apple', 'banana', 'pineapple']);
       const input = harness.reference as HTMLInputElement;
-      typeInto(input, 'a');
-      const first = keyDown(input, 'Enter');
-      vi.advanceTimersByTime(3_000);
-      typeInto(input, 'ab');
+      fake.line.set('slow');
+      typeInto(input, 'p');
+      keyDown(input, 'ArrowDown');
+      keyDown(input, 'ArrowDown');
+      const enter = keyDown(input, 'Enter');
+      await vi.advanceTimersByTimeAsync(23_000);
+      expect([enter.defaultPrevented, clicks, fake.reported('OnEnterClose')]).toEqual([true, [], []]);
+
+      fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(0);
+      harness.setItems(['apple', 'pineapple']);
+      handle.update(options({ open: true, mounted: true, listId, inputAck: 1, value: 'p', valueRevision: 1 }));
+
+      expect(clicks).toEqual(['pineapple']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('port: an Enter held for a query that was lost with the connection chooses nothing, and the next one acts on the list shown', async () => {
+    vi.useFakeTimers();
+    try {
+      const { harness, clicks, fake } = setupList(['apple', 'banana']);
+      const input = harness.reference as HTMLInputElement;
+      fake.line.set('down');
+      typeInto(input, 'b');
+      keyDown(input, 'ArrowDown');
       keyDown(input, 'Enter');
-      vi.advanceTimersByTime(1_999);
-      expect([first.defaultPrevented, fake.reported('OnEnterClose').length]).toEqual([true, 0]);
+      fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect([clicks, fake.reported('OnEnterClose')]).toEqual([[], []]);
 
-      vi.advanceTimersByTime(1);
-      const afterFirst = fake.reported('OnEnterClose').length;
-      vi.advanceTimersByTime(3_000);
+      keyDown(input, 'Enter');
 
-      expect([afterFirst, fake.reported('OnEnterClose').length]).toEqual([1, 2]);
+      expect(clicks).toEqual(['apple']);
     } finally {
       vi.useRealTimers();
     }
@@ -1980,7 +2004,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
   // The review of the fixes, 2026-12-16: an arrow typed after a query had two owners, the list's hold and the input's, and ran
   // twice; and the open that typing asks for was unknown to the list, so an arrow asked for it again.
   describe('whose list is still on its way', () => {
-    function typed(extra: Partial<ComboboxOptions> = {}): { harness: ListHarness; handle: TwinHandle; fake: FakeTwin; input: HTMLInputElement; clicks: string[]; allowOpen: () => void; show: (ack: number) => void } {
+    function typed(extra: Partial<ComboboxOptions> = {}, attaches = (): boolean => true): { harness: ListHarness; handle: TwinHandle; fake: FakeTwin; input: HTMLInputElement; clicks: string[]; allowOpen: () => void; show: (ack: number) => void } {
       let hold = true;
       const harness = createListHarness({
         reference: 'input',
@@ -1988,6 +2012,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         items: ['apple', 'banana', 'pineapple'],
         itemAttributes: () => ({ role: 'option' }),
         list: { virtual: true, focusItemOnOpen: false },
+        attaches,
         session: { onOpenChange: (open, details) => (hold && open ? details.cancel() : undefined) },
       });
       cleanups.push(() => harness.dispose());
@@ -2350,6 +2375,83 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect(submits).toBe(1);
     });
 
+    // The second review of the lost answers, 2026-12-17: after five seconds the arrows were dropped and the Enter was not, so it
+    // chose the first item of a list that opened late, or submitted the form.
+    it('port: the arrows and Enter typed behind a letter choose their item however long a slow server takes to open its list', async () => {
+      vi.useFakeTimers();
+      try {
+        const { harness, fake, input, clicks, show } = typed({ autoHighlight: 'input-change' });
+        fake.line.set('slow');
+        typeInto(input, 'p');
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+        await vi.advanceTimersByTimeAsync(23_000);
+
+        fake.line.set('up');
+        await vi.advanceTimersByTimeAsync(0);
+        harness.setItems(['apple', 'pineapple']);
+        harness.showList();
+        input.setAttribute('aria-expanded', 'true');
+        show(1);
+        harness.setOpen(true);
+        await vi.advanceTimersByTimeAsync(100);
+
+        expect(clicks).toEqual(['pineapple']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('port: the arrows typed behind a letter wait for a list that attaches seconds after a late answer', async () => {
+      vi.useFakeTimers();
+      try {
+        let attaches = false;
+        const { harness, input, allowOpen, show } = typed({}, () => attaches);
+        typeInto(input, 'p');
+        keyDown(input, 'ArrowDown');
+        keyDown(input, 'ArrowDown');
+        await vi.advanceTimersByTimeAsync(10_000);
+        allowOpen();
+        harness.setOpen(true);
+        await vi.advanceTimersByTimeAsync(4_500);
+        show(1);
+        await vi.advanceTimersByTimeAsync(2_000);
+
+        attaches = true;
+        harness.forceMount();
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        expect(harness.activeIndex).toBe(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('port: the arrows and Enter typed behind a letter that was lost with the connection are dropped together, and the next Enter is the form\'s', async () => {
+      vi.useFakeTimers();
+      try {
+        const { harness, fake, input, clicks } = typed({ autoHighlight: 'input-change' });
+        const form = document.createElement('form');
+        let submits = 0;
+        form.addEventListener('submit', (event) => {
+          event.preventDefault();
+          submits += 1;
+        });
+        input.before(form);
+        form.append(input, Object.assign(document.createElement('button'), { type: 'submit' }));
+        input.focus();
+        fake.line.set('down');
+        typeInto(input, 'p');
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+        fake.line.set('up');
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect([submits, clicks, harness.openRequests, input.value]).toEqual([0, [], [], 'p']);
+
+        expect(keyDown(input, 'Enter').defaultPrevented).toBe(false);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     for (const [does, enters, chosen] of [
       ['runs the arrow and the Enter that chose an item before it', true, ['pineapple']],
       ['drops an arrow with no Enter after it', false, []],
@@ -2641,7 +2743,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
     expect(arrowBehindEnter(true)).toEqual([['apple'], true, 1]);
   });
 
-  it('port: an Enter C# never answers holds the keys after it five seconds at most, and no typed letter is lost', () => {
+  it('port: an Enter C# never answers holds the keys after it five seconds at most, and no typed letter is lost', async () => {
     vi.useFakeTimers();
     try {
       const { harness, clicks } = setupList(['apple', 'banana'], {}, false);
@@ -2649,10 +2751,35 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       keyDown(input, 'ArrowDown');
       keyDown(input, 'Enter');
       keyDown(input, 'x');
-      vi.advanceTimersByTime(4_900);
+      await vi.advanceTimersByTimeAsync(4_900);
       expect([clicks, input.value]).toEqual([['apple'], '']);
-      vi.advanceTimersByTime(200);
+      await vi.advanceTimersByTimeAsync(200);
       expect([clicks, input.value]).toEqual([['apple'], 'x']);
+      // The next keys wait for nothing.
+      expect([keyDown(input, 'ArrowDown').defaultPrevented, harness.activeIndex, vi.getTimerCount()]).toEqual([true, 1, 1]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // The second review of the lost answers, 2026-12-17: past five seconds the keys behind the Enter ran on the list it closes, and
+  // the second Enter chose an item of that list.
+  it('port: the keys behind an Enter wait however long a slow server takes to answer it', async () => {
+    vi.useFakeTimers();
+    try {
+      const { harness, handle, clicks, fake } = setupList(['apple', 'banana'], {}, false);
+      const input = harness.reference as HTMLInputElement;
+      fake.line.set('slow');
+      ['ArrowDown', 'Enter', 'ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(clicks).toEqual(['apple']);
+
+      fake.line.set('up');
+      harness.setOpen(false);
+      handle.update(options({ open: false, mounted: false, keyAck: 1 }));
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect(clicks).toEqual(['apple']);
     } finally {
       vi.useRealTimers();
     }

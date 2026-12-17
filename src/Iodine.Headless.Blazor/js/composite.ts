@@ -2683,8 +2683,10 @@ interface ListState {
   heldKeys: HeldKey[];
   /** The open state the held keys were pressed under: a change of it drops them. */
   heldOpen: boolean;
-  /** The bound on the held keys' wait (HELD_KEYS_LIMIT_MS), running while any key is held; `null` otherwise. */
-  heldTimer: ReturnType<typeof setTimeout> | null;
+  /** Ends the bound on the held keys' wait (`boundHeldKeys`), running while any key is held; `null` otherwise. */
+  heldBound: (() => void) | null;
+  /** Ends the bound on the mark of where the user took the focus (`noteMovedOn`); `null` without one. */
+  movedOnBound: (() => void) | null;
   /** How many of the held keys the last Enter, or Space on an item, ends: it runs an item, so leaving the list keeps them. */
   heldForEnter: number;
   /** Whether the keys held for a typed open start at the first item, which the list highlights by itself. */
@@ -3083,9 +3085,20 @@ function clearOpenFocus(session: InteractionSession): void {
 }
 
 // Where the user took the focus while the list's open awaited C#: neither the list nor its focus manager takes it from there.
-function noteMovedOn(session: InteractionSession, to: Element): void {
-  const mark: ListMovedOn = { to, until: performance.now() + HELD_KEYS_LIMIT_MS };
-  session.dataRef.current[LIST_MOVED_ON_KEY] = mark;
+// The mark outlasts a server that is seconds behind, and the attaches that follow the open once it answers again.
+function noteMovedOn(state: ListState, handle: ListHandle, to: Element): void {
+  const data = handle.session.dataRef.current;
+  const mark: ListMovedOn = { to };
+  data[LIST_MOVED_ON_KEY] = mark;
+  state.movedOnBound?.();
+  state.movedOnBound = handle.channel.whenAnswering(() => {
+    state.movedOnBound = handle.channel.whenAnswering(() => {
+      state.movedOnBound = null;
+      if (data[LIST_MOVED_ON_KEY] === mark) {
+        delete data[LIST_MOVED_ON_KEY];
+      }
+    });
+  });
 }
 
 // useListNavigation.ts:330-371 `focusItem`: the queued focus of CMP-ALG-23/ALG-31 and the scroll of CMP-STA-34.
@@ -3432,7 +3445,8 @@ function createListState(session: InteractionSession, list: CompositeListOptions
     focusLeft: false,
     heldKeys: [],
     heldOpen: session.open,
-    heldTimer: null,
+    heldBound: null,
+    movedOnBound: null,
     heldForEnter: 0,
     heldFromFirst: false,
     heldForText: false,
@@ -3467,6 +3481,7 @@ function createListState(session: InteractionSession, list: CompositeListOptions
       }
       // The keys pressed while the open awaited C#: a list that was mounted all along is ready with the session's update.
       if (details.open && state.heldKeys.length > 0) {
+        boundHeldKeys(state, handle);
         queueMicrotask(() => replayHeldKeys(state, handle.session));
       }
     },
@@ -3487,7 +3502,7 @@ function createListState(session: InteractionSession, list: CompositeListOptions
   session.events.on('openchange', state.onOpenChange);
   session.events.on(OPEN_DECLINED_EVENT, state.onOpenDeclined);
   (session.dataRef.current as ListData)[LIST_STATE] = state;
-  session.dataRef.current[LIST_KEPT_KEYS_KEY] = ((to, close) => closeBehindKeptKeys(state, session, to, close)) satisfies CloseBehindKeptKeys;
+  session.dataRef.current[LIST_KEPT_KEYS_KEY] = ((to, close) => closeBehindKeptKeys(state, to, close)) satisfies CloseBehindKeptKeys;
   return state;
 }
 
@@ -3499,6 +3514,7 @@ function releaseListState(state: ListState, session: InteractionSession): void {
   session.events.off(OPEN_DECLINED_EVENT, state.onOpenDeclined);
   state.focusFrame.cancel();
   state.waitFrame.cancel();
+  state.movedOnBound?.();
   dropHeldKeys(state);
   dropStaleMoves(state);
   if (state.typeahead.timer !== null) {
@@ -3712,7 +3728,7 @@ function typeaheadFocusOut(state: ListState, handle: ListHandle, event: FocusEve
     if (handle.list().virtual === true || next === null) {
       // An input's popup closes by its focus manager, which hears of every focus that leaves the input.
       leaveHeldKeys(state);
-    } else if (!closeBehindKeptKeys(state, handle.session, next, () => requestFocusOutClose(handle, event))) {
+    } else if (!closeBehindKeptKeys(state, next, () => requestFocusOutClose(handle, event))) {
       dropHeldKeys(state);
     }
   }
@@ -3757,7 +3773,7 @@ function requestOpen(handle: ListHandle, open: boolean, reason: 'list-navigation
     event: eventInfo(event),
     triggerId: trigger?.id || null,
   };
-  const send = (): void => handle.channel.report(LIST_OPEN_REQUEST_REPORT, payload);
+  const send = () => handle.channel.report(LIST_OPEN_REQUEST_REPORT, payload);
   if (open && trigger !== null) {
     requestListOpen(handle.session, trigger, handle.channel, send);
   } else {
@@ -4011,13 +4027,6 @@ const MAX_HELD_KEYS = 64;
 const FOCUS_GUARD = 'data-base-ui-focus-guard';
 const PORTAL = 'data-base-ui-portal';
 
-// The review of 2026-12-01: an attach or an order report that never comes (lost, or a list no render shows) must not hold
-// the keys for ever. Past this bound, counted from the first key held, the held keys run as they would have without the
-// hold: against the list as it is. ADR 01 measures the attach at up to 1,246 ms at 150 ms one way; the bound leaves room
-// for slower circuits and ends only a wait that has gone wrong.
-/** The longest the held keys wait for their list, in milliseconds. */
-const HELD_KEYS_LIMIT_MS = 5_000;
-
 // Keys pressed alone to modify the next one: they neither join the held keys nor drop them (Shift before a capital).
 const MODIFIER_ONLY_KEYS: ReadonlySet<string> = new Set([...MODIFIER_KEYS, 'AltGraph', 'CapsLock', 'Dead']);
 
@@ -4098,10 +4107,8 @@ function dropsHeldKeys(event: KeyboardEvent, list: CompositeListOptions): boolea
 function dropHeldKeys(state: ListState): void {
   state.heldKeys = [];
   state.heldForEnter = 0;
-  if (state.heldTimer !== null) {
-    clearTimeout(state.heldTimer);
-    state.heldTimer = null;
-  }
+  state.heldBound?.();
+  state.heldBound = null;
   if (state.heldForTrigger !== null) {
     delete state.heldForTrigger[submenuArrival];
     state.heldForTrigger = null;
@@ -4119,7 +4126,7 @@ function leaveHeldKeys(state: ListState): void {
 
 // The focus left a list that still has to run an Enter pressed before: in Base UI the item ran first, and then the list closed.
 // The list closes behind that key, once, whoever asks, and takes no focus from where the person is.
-function closeBehindKeptKeys(state: ListState, session: InteractionSession, to: Element | null, close: () => void): boolean {
+function closeBehindKeptKeys(state: ListState, to: Element | null, close: () => void): boolean {
   if (state.heldForEnter === 0) {
     return false;
   }
@@ -4130,7 +4137,7 @@ function closeBehindKeptKeys(state: ListState, session: InteractionSession, to: 
     last.followers.push(() => close());
   }
   if (to !== null) {
-    noteMovedOn(session, to);
+    noteMovedOn(state, last.handle, to);
   }
   return true;
 }
@@ -4160,14 +4167,27 @@ function holdForTrigger(state: ListState, session: InteractionSession, trigger: 
 // Holds one more key; the first starts the bound on the wait.
 function pushHeldKey(state: ListState, key: HeldKey): void {
   state.heldKeys.push(key);
-  if (state.heldTimer === null) {
-    const session = key.handle.session;
-    state.heldTimer = setTimeout(() => {
-      state.heldTimer = null;
-      runHeldKeys(state, session, true);
-    }, HELD_KEYS_LIMIT_MS);
-    awaitsShow(state, session);
+  if (state.heldBound === null) {
+    boundHeldKeys(state, key.handle);
+    awaitsShow(state, key.handle.session);
   }
+}
+
+// The review of 2026-12-01: an attach or an order report that never comes (lost, or a list no render shows) must not hold
+// the keys for ever. Past the bound of five seconds, counted from the first key held or from the open when it came later, the
+// held keys run as they would have without the hold: against the list as it is. ADR 01 measures the attach at up to 1,246 ms
+// at 150 ms one way; the bound ends only a wait that has gone wrong, so a server that is seconds behind puts it off (the second
+// review of the lost answers, 2026-12-17). An open that awaits C# has a bound of its own: the keys wait as long as it does.
+function boundHeldKeys(state: ListState, handle: ListHandle): void {
+  state.heldBound?.();
+  state.heldBound = handle.channel.whenAnswering(() => {
+    state.heldBound = null;
+    if (state.heldForText || (state.heldOpen && openingTriggerOf(handle.session) !== null)) {
+      boundHeldKeys(state, handle);
+    } else {
+      runHeldKeys(state, handle.session, true);
+    }
+  });
 }
 
 // Whether the page still has the list as its last close left it: the batch of the open takes a Positioner's `hidden` and
@@ -4347,7 +4367,7 @@ function leaveOpeningList(state: ListState, handle: ListHandle, event: KeyboardE
     return false;
   }
   const close = (): void => requestFocusOutClose(handle, event);
-  const waits = closeBehindKeptKeys(state, handle.session, null, close);
+  const waits = closeBehindKeptKeys(state, null, close);
   if (!waits) {
     dropHeldKeys(state);
     close();
@@ -4370,7 +4390,7 @@ function leaveOpeningList(state: ListState, handle: ListHandle, event: KeyboardE
   stopEvent(event);
   next.focus();
   if (!event.shiftKey) {
-    noteMovedOn(handle.session, next);
+    noteMovedOn(state, handle, next);
   }
   return true;
 }
@@ -5340,7 +5360,10 @@ function attachList(
       const awaited = again && state.heldForText;
       state.heldForText = expected === true;
       if (expected === 'answered') {
-        replayHeldKeys(state, session);
+        if (state.heldKeys.length > 0) {
+          boundHeldKeys(state, handle);
+          replayHeldKeys(state, session);
+        }
         return;
       }
       // The close of an earlier text tells of the same open again: the keys held for it stay.

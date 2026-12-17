@@ -81,6 +81,8 @@ export interface ListHarnessOptions {
   session?: HarnessOptions;
   /** Where the elements go; the document's body by default. */
   container?: HTMLElement;
+  /** `false` while no render of C# attaches the list's handle, as when its attach was lost. */
+  attaches?: () => boolean;
   /** Runs while the reference is on the page and no handle has attached yet, as on Server before the first answer. */
   beforeAttach?: (reference: HTMLElement) => void;
 }
@@ -253,8 +255,14 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
       throw new Error(`Unexpected synchronous call to ${methodName}`);
     },
     invokeMethodAsync<T>(methodName: string, ...args: unknown[]): Promise<T> {
-      record(methodName, JSON.parse(args[0] as string) as Record<string, unknown>);
-      return Promise.resolve(undefined as T);
+      if (args.length === 0) {
+        return popup.line.send(() => true as T);
+      }
+      const payload = JSON.parse(args[0] as string) as Record<string, unknown>;
+      return popup.line.send(() => {
+        record(methodName, payload);
+        return undefined as T;
+      });
     },
   };
 
@@ -312,6 +320,9 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
 
   // C#'s render after a commit: the popup mounts with the open, unmounts with the close (unless kept mounted).
   const render = (): void => {
+    if (options.attaches?.() === false) {
+      return;
+    }
     const shouldMount = popup.open || options.keepMounted === true || forceMounted;
     if (shouldMount && !mounted) {
       mounted = true;

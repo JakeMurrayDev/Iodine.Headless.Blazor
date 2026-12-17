@@ -6,12 +6,12 @@
 // nodes.test.ts, utils/event.test.ts, hooks/useFloating.test.tsx (FLT-STR-03), and the hook tests named per block.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  awaitSessionAnswer,
   claimSessionClose,
   acquireSession,
   armMenuRelease,
   attach,
   createEventEmitter,
-  expectTypedOpen,
   getNodeAncestors,
   getNodeChildren,
   getSession,
@@ -22,6 +22,7 @@ import {
   clearSessionOpenEvent,
   COLLAPSED_REOPEN_KEY,
   noteCloseRequest,
+  expectTypedOpen,
   noteDroppedClose,
   noteInitialFocusArmed,
   isSessionCloseInFlight,
@@ -37,6 +38,7 @@ import {
 } from './interactions';
 import { recordEarlyPresses } from './early-press';
 import { resetFrameScheduler } from './transitions';
+import { createTwinChannel } from './twin';
 import { createFakeTwin } from './test-support/fake-twin';
 import { createPopupHarness, type HarnessChangeDetails, type PopupHarness } from './test-support/interactions-harness';
 
@@ -3541,9 +3543,9 @@ describe('useDismiss', () => {
         outer.attachFloating(outerFloating);
         const inner = harness({ commit: false });
         inner.attachSession({ session: { dismiss: {}, parentToken: outer.token } });
-        const channel = { synchronous: false };
+        const channel = createTwinChannel(createFakeTwin().twin);
 
-        requestListOpen(getSession(inner.token)!, element('button'), channel, () => undefined);
+        requestListOpen(getSession(inner.token)!, element('button'), channel, () => channel.report('OnListOpen', {}));
         if (!opens) {
           inner.updateSession({ session: { answered: 1 } });
         }
@@ -3563,7 +3565,9 @@ describe('useDismiss', () => {
       const inner = harness({ synchronous: true });
       inner.attachSession({ session: { dismiss: {}, parentToken: outer.token } });
 
-      requestListOpen(getSession(inner.token)!, element('button'), { synchronous: true }, () => undefined);
+      const channel = createTwinChannel(createFakeTwin({ synchronous: true }).twin);
+
+      requestListOpen(getSession(inner.token)!, element('button'), channel, () => channel.report('OnListOpen', {}));
       keyDown(outerFloating);
 
       expect([outer.open, inner.requests]).toEqual([false, []]);
@@ -5512,186 +5516,233 @@ describe('port: a trigger request in flight (Server)', () => {
     expect(presses(popup)).toEqual([true, true]);
   });
 
-  // The release-readiness work of 2026-12-17: a request that was lost with the connection gets no answer. After five seconds
-  // the page goes by the committed state again, as after a canceled request.
-  it('port: a press lost with the connection counts as declined after five seconds, so the next press opens the popup', async () => {
-    const held = { commit: false };
-    const popup = harness(held);
-    popup.attachSession();
-    const button = element('button');
-    popup.attachTrigger(button, { trigger: { click: {} } });
-    const session = getSession(popup.token)!;
-    const declined = vi.fn();
-    session.events.on(OPEN_DECLINED_EVENT, declined);
-
-    press(button);
-    await vi.advanceTimersByTimeAsync(4_900);
-    expect(declined).not.toHaveBeenCalled();
-    expect(openingTriggerOf(session)).toBe(button);
-
-    await vi.advanceTimersByTimeAsync(200);
-    expect(declined).toHaveBeenCalledTimes(1);
-    expect(openingTriggerOf(session)).toBeNull();
-    expect(session.dataRef.current.openEvent).toBeUndefined();
-    held.commit = true;
-    press(button);
-    expect(presses(popup)).toEqual([true, true]);
-    expect(popup.open).toBe(true);
-  });
-
-  it('port: a list\'s open and a typed text\'s open lost with the connection are declined after five seconds', async () => {
-    const popup = harness({ commit: false });
-    popup.attachSession();
-    const input = element('input');
-    popup.attachTrigger(input);
-    const session = getSession(popup.token)!;
-    const declined = vi.fn();
-    session.events.on(OPEN_DECLINED_EVENT, declined);
-
-    requestListOpen(session, input, { synchronous: false }, () => {});
-    expect(openingTriggerOf(session)).toBe(input);
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(declined).toHaveBeenCalledTimes(1);
-    expect(openingTriggerOf(session)).toBeNull();
-
-    expectTypedOpen(session, input);
-    expect(openingTriggerOf(session)).toBe(input);
-    await vi.advanceTimersByTimeAsync(5_000);
-    expect(declined).toHaveBeenCalledTimes(2);
-    expect(openingTriggerOf(session)).toBeNull();
-  });
-
-  it('port: a close lost with the connection is asked for again by an Escape after five seconds', async () => {
-    const popup = harness({ open: true, deferred: true });
-    popup.attachSession({ session: { dismiss: {} } });
-    popup.attachFloating(element('div'));
+  // The release-readiness work of 2026-12-17: a request that was lost with the connection gets no answer. Once C# answers a
+  // question sent after it, the page goes by the committed state again, as after a canceled request. Until then the request may
+  // still arrive: a server seconds behind opens the popup late, and the page must treat it as opening all the while.
+  describe('a request lost with the connection, and one a slow server has not taken yet', () => {
     const escape = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    const pressed = () => {
+      const popup = harness({ channelAnswers: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const button = element('button');
+      popup.attachTrigger(button, { trigger: { click: {} } });
+      const session = getSession(popup.token)!;
+      const declined = vi.fn();
+      session.events.on(OPEN_DECLINED_EVENT, declined);
+      return { popup, button, session, declined };
+    };
 
-    escape();
-    escape();
-    expect(popup.requests).toHaveLength(1);
+    it('port: a lost press counts as declined once C# answers a later question, so the next press opens the popup', async () => {
+      const { popup, button, session, declined } = pressed();
+      popup.line.set('down');
+      press(button);
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect([declined.mock.calls.length, openingTriggerOf(session)]).toEqual([0, button]);
 
-    await vi.advanceTimersByTimeAsync(5_000);
-    escape();
-    expect(popup.requests.map((request) => request.payload.reason)).toEqual(['escape-key', 'escape-key']);
-  });
+      popup.line.set('up');
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect([declined.mock.calls.length, openingTriggerOf(session), session.dataRef.current.openEvent]).toEqual([1, null, undefined]);
 
-  it('port: a module\'s claim of a close lost with the connection ends after five seconds and tells the module', async () => {
-    const popup = harness({ open: true });
-    popup.attachSession();
-    const session = getSession(popup.token)!;
-    const lost = vi.fn();
+      press(button);
+      expect([presses(popup), popup.open]).toEqual([[true, true], true]);
+    });
 
-    expect(claimSessionClose(session, 'focus-out', lost)).not.toBeNull();
-    await vi.advanceTimersByTimeAsync(4_900);
-    expect(claimSessionClose(session)).toBeNull();
-    expect(lost).not.toHaveBeenCalled();
+    it('port: a press a slow server takes half a minute later is no lost one: an Escape meanwhile closes the popup it opens', async () => {
+      const { popup, button, session, declined } = pressed();
+      popup.line.set('slow');
+      press(button);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect([declined.mock.calls.length, openingTriggerOf(session)]).toEqual([0, button]);
 
-    await vi.advanceTimersByTimeAsync(200);
-    expect(lost).toHaveBeenCalledTimes(1);
-    expect(claimSessionClose(session)).not.toBeNull();
-  });
+      escape();
+      popup.line.set('up');
+      await vi.advanceTimersByTimeAsync(0);
 
-  it('port: a request C# answered is not declined five seconds later', { tags: ['coverage'] }, async () => {
-    const popup = harness();
-    popup.attachSession();
-    const button = element('button');
-    popup.attachTrigger(button, { trigger: { click: {} } });
-    const session = getSession(popup.token)!;
-    const declined = vi.fn();
-    session.events.on('opendeclined', declined);
+      expect([popup.changes.map((change) => change.open), popup.open, declined.mock.calls.length]).toEqual([[true, false], false, 0]);
+    });
 
-    press(button);
-    await vi.advanceTimersByTimeAsync(6_000);
+    it('port: a list\'s open lost with the connection is declined, and one a slow server has not taken yet is not', async () => {
+      for (const state of ['down', 'slow'] as const) {
+        const popup = harness({ commit: false });
+        popup.attachSession();
+        const input = element('input');
+        popup.attachTrigger(input);
+        const session = getSession(popup.token)!;
+        const fake = createFakeTwin();
+        const channel = createTwinChannel(fake.twin);
+        fake.line.set(state);
 
-    expect(popup.open).toBe(true);
-    expect(session.dataRef.current.openEvent?.type).toBe('click');
-    expect(declined).not.toHaveBeenCalled();
-  });
+        requestListOpen(session, input, channel, () => channel.report('OnListOpen', {}));
+        await vi.advanceTimersByTimeAsync(14_000);
+        expect(openingTriggerOf(session)).toBe(input);
 
-  it('port: the five seconds end with the answer, with the session, and never start on WebAssembly', { tags: ['coverage'] }, () => {
-    const answered = harness();
-    answered.attachSession();
-    const button = element('button');
-    answered.attachTrigger(button, { trigger: { click: {} } });
-    press(button);
-    expect([answered.open, vi.getTimerCount()]).toEqual([true, 0]);
+        fake.line.set('up');
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect([state, openingTriggerOf(session)]).toEqual([state, state === 'down' ? null : input]);
+        popup.dispose();
+      }
+    });
 
-    const left = harness({ commit: false });
-    const session = left.attachSession();
-    const other = element('button');
-    const trigger = left.attachTrigger(other, { trigger: { click: {} } });
-    press(other);
-    trigger.dispose();
-    session.dispose();
-    expect(vi.getTimerCount()).toBe(0);
+    // The keys held for a typed text's open go on waiting for it: an arrow's own request before it was lost, the text was not.
+    it('port: a lost open of a list does not decline the open a typed text has asked for since', async () => {
+      const popup = harness({ commit: false });
+      popup.attachSession();
+      const input = element('input');
+      popup.attachTrigger(input);
+      const session = getSession(popup.token)!;
+      const declined = vi.fn();
+      session.events.on(OPEN_DECLINED_EVENT, declined);
+      const fake = createFakeTwin();
+      const channel = createTwinChannel(fake.twin);
 
-    const synchronous = harness({ synchronous: true, commit: false });
-    synchronous.attachSession();
-    const wasm = element('button');
-    synchronous.attachTrigger(wasm, { trigger: { click: {} } });
-    press(wasm);
-    expect(vi.getTimerCount()).toBe(0);
-  });
+      fake.line.set('down');
+      requestListOpen(session, input, channel, () => channel.report('OnListOpen', {}));
+      fake.line.set('up');
+      expectTypedOpen(session, input);
+      await vi.advanceTimersByTimeAsync(20_000);
 
-  it('port: the five seconds of a close end when C# answers it', { tags: ['coverage'] }, () => {
-    const popup = harness({ open: true });
-    popup.attachSession();
-    const settle = claimSessionClose(getSession(popup.token)!)!;
+      expect([declined.mock.calls.length, openingTriggerOf(session)]).toEqual([0, input]);
+    });
 
-    settle(false);
+    it('port: a close lost with the connection is asked for again by a later Escape, and a slow one is not asked for twice', async () => {
+      for (const state of ['down', 'slow'] as const) {
+        const popup = harness({ open: true });
+        popup.attachSession({ session: { dismiss: {} } });
+        popup.attachFloating(element('div'));
+        popup.line.set(state);
+        escape();
+        await vi.advanceTimersByTimeAsync(14_000);
+        escape();
+        expect(popup.requests).toHaveLength(1);
 
-    expect(vi.getTimerCount()).toBe(0);
-  });
+        popup.line.set('up');
+        await vi.advanceTimersByTimeAsync(1_000);
+        escape();
+        expect([state, popup.requests.length, popup.changes.length, popup.open]).toEqual([state, state === 'down' ? 2 : 1, 1, false]);
+        popup.dispose();
+      }
+    });
 
-  it('port: an update that answers nothing does not put off the five seconds of a lost press', async () => {
-    const popup = harness({ commit: false });
-    popup.answering = false;
-    popup.attachSession();
-    const button = element('button');
-    popup.attachTrigger(button, { trigger: { click: {} } });
-    const declined = vi.fn();
-    getSession(popup.token)!.events.on(OPEN_DECLINED_EVENT, declined);
+    it('port: a module\'s claim of a close ends once the close is known to be lost and tells the module, and not before', async () => {
+      const popup = harness({ open: true });
+      popup.attachSession();
+      const session = getSession(popup.token)!;
+      const lost = vi.fn();
+      const fake = createFakeTwin();
+      const channel = createTwinChannel(fake.twin);
+      fake.line.set('down');
 
-    press(button);
-    await vi.advanceTimersByTimeAsync(3_000);
-    popup.updateSession({});
-    await vi.advanceTimersByTimeAsync(2_000);
+      expect(claimSessionClose(session, 'focus-out', lost)).not.toBeNull();
+      awaitSessionAnswer(session, channel, channel.report('OnFocusOutClose', {}));
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect([claimSessionClose(session), lost.mock.calls.length]).toEqual([null, 0]);
 
-    expect(declined).toHaveBeenCalledTimes(1);
-  });
+      fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(lost).toHaveBeenCalledTimes(1);
+      expect(claimSessionClose(session)).not.toBeNull();
+    });
 
-  it('port: a popup whose move to another trigger was lost goes back to the trigger it is open for', async () => {
-    const popup = harness({ open: true, deferred: true });
-    popup.attachSession();
-    const [first, second] = [element('button'), element('button')];
-    const hover = { trigger: { hover: { mouseOnly: false, move: false, delay: 0 } } };
-    popup.attachTrigger(first, hover);
-    popup.attachTrigger(second, hover);
-    popup.setReference(first);
-    const session = getSession(popup.token)!;
+    it('port: a request C# answered is not declined later', { tags: ['coverage'] }, async () => {
+      const popup = harness();
+      popup.attachSession();
+      const button = element('button');
+      popup.attachTrigger(button, { trigger: { click: {} } });
+      const session = getSession(popup.token)!;
+      const declined = vi.fn();
+      session.events.on('opendeclined', declined);
 
-    second.dispatchEvent(new MouseEvent('mouseenter', { relatedTarget: first }));
-    await vi.advanceTimersByTimeAsync(10);
-    expect(session.domReferenceElement).toBe(second);
-    await vi.advanceTimersByTimeAsync(5_000);
+      press(button);
+      await vi.advanceTimersByTimeAsync(60_000);
 
-    expect(session.domReferenceElement).toBe(first);
-  });
+      expect(popup.open).toBe(true);
+      expect(session.dataRef.current.openEvent?.type).toBe('click');
+      expect(declined).not.toHaveBeenCalled();
+    });
 
-  it('port: a close that ended without its own answer counts as lost after five seconds', async () => {
-    const popup = harness({ open: true, deferred: true });
-    popup.attachSession({ session: { dismiss: {} } });
-    popup.attachFloating(element('div'));
-    const session = getSession(popup.token)!;
-    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    // The answered counter moves before the store runs; the answer itself is lost.
-    popup.updateSession({ session: { dismiss: {}, answered: 1 } });
-    expect(isSessionCloseInFlight(session)).toBe(true);
+    it('port: the wait for an answer ends with the answer, with the session, and never starts on WebAssembly', { tags: ['coverage'] }, () => {
+      const answered = harness();
+      answered.attachSession();
+      const button = element('button');
+      answered.attachTrigger(button, { trigger: { click: {} } });
+      press(button);
+      expect([answered.open, vi.getTimerCount()]).toEqual([true, 0]);
 
-    await vi.advanceTimersByTimeAsync(5_000);
+      const left = harness({ commit: false });
+      const session = left.attachSession();
+      const other = element('button');
+      const trigger = left.attachTrigger(other, { trigger: { click: {} } });
+      press(other);
+      trigger.dispose();
+      session.dispose();
+      expect(vi.getTimerCount()).toBe(0);
 
-    expect(isSessionCloseInFlight(session)).toBe(false);
+      const synchronous = harness({ synchronous: true, commit: false });
+      synchronous.attachSession();
+      const wasm = element('button');
+      synchronous.attachTrigger(wasm, { trigger: { click: {} } });
+      press(wasm);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('port: the wait for a close ends when C# answers it', { tags: ['coverage'] }, () => {
+      const popup = harness({ open: true });
+      popup.attachSession();
+      const settle = claimSessionClose(getSession(popup.token)!)!;
+
+      settle(false);
+
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('port: an update that answers nothing does not put off the end of a lost press', async () => {
+      const { popup, button, declined } = pressed();
+      popup.line.set('down');
+      press(button);
+      popup.line.set('up');
+      await vi.advanceTimersByTimeAsync(3_000);
+      popup.updateSession({});
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      expect(declined).toHaveBeenCalledTimes(1);
+    });
+
+    it('port: a popup whose move to another trigger was lost goes back to the trigger it is open for', async () => {
+      const popup = harness({ open: true });
+      popup.attachSession();
+      const [first, second] = [element('button'), element('button')];
+      const hover = { trigger: { hover: { mouseOnly: false, move: false, delay: 0 } } };
+      popup.attachTrigger(first, hover);
+      popup.attachTrigger(second, hover);
+      popup.setReference(first);
+      const session = getSession(popup.token)!;
+      popup.line.set('down');
+
+      second.dispatchEvent(new MouseEvent('mouseenter', { relatedTarget: first }));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(session.domReferenceElement).toBe(second);
+      popup.line.set('up');
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(session.domReferenceElement).toBe(first);
+    });
+
+    it('port: a close C# took whose answer was lost ends after further questions', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      popup.attachFloating(element('div'));
+      const session = getSession(popup.token)!;
+      popup.line.set('down');
+      escape();
+      popup.line.set('up');
+      // The answered counter moves before the store runs; the answer itself is lost.
+      popup.updateSession({ session: { dismiss: {}, answered: 1 } });
+      expect(isSessionCloseInFlight(session)).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(15_000);
+
+      expect(isSessionCloseInFlight(session)).toBe(false);
+    });
   });
 
   // NAV-PTR-05, NAV-PTR-07 (ADR 04 Amendments 2026-12-02): NavigationMenu's `toggle: isActiveItem` (`toggleActive`) is read

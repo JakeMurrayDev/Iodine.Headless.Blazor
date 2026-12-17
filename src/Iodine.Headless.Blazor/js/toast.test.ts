@@ -1041,16 +1041,17 @@ describe('the viewport', () => {
 // The review of the lost answers, 2026-12-17: a toast whose dismissal was lost with the connection stayed where the finger
 // had let it go.
 describe('toast module: a dismissal lost with the connection', () => {
-  it('port: the toast returns to its place five seconds after a dismissal lost with the connection', () => {
+  it('port: the toast returns to its place once its dismissal is known to be lost with the connection', async () => {
     vi.useFakeTimers();
     try {
       const root = attachRoot({ directions: ['right'] });
+      root.fake.line.set('down');
       simulateSwipe(root.element, 100, 100, 160, 100);
-      expect(root.element.style.transform).not.toBe('');
-      vi.advanceTimersByTime(4_999);
+      await vi.advanceTimersByTimeAsync(12_000);
       expect(root.element.style.transform).not.toBe('');
 
-      vi.advanceTimersByTime(1);
+      root.fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(3_000);
 
       expect(root.element.style.transform).toBe('');
       expect(root.element.hasAttribute('data-swipe-direction')).toBe(false);
@@ -1060,12 +1061,29 @@ describe('toast module: a dismissal lost with the connection', () => {
     }
   });
 
-  it('port: a dismissed toast is not moved back on WebAssembly, where no answer is lost', { tags: ['coverage'] }, () => {
+  it('port: the toast stays where the release left it while a slow server has not taken the dismissal', { tags: ['coverage'] }, async () => {
+    vi.useFakeTimers();
+    try {
+      const root = attachRoot({ directions: ['right'] });
+      root.fake.line.set('slow');
+      simulateSwipe(root.element, 100, 100, 160, 100);
+      await vi.advanceTimersByTimeAsync(30_000);
+      root.fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(root.element.style.transform).not.toBe('');
+      expect(releases(root).map((release) => release.dismiss)).toEqual([true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('port: a dismissed toast is not moved back on WebAssembly, where no answer is lost', { tags: ['coverage'] }, async () => {
     vi.useFakeTimers();
     try {
       const root = attachRoot({ directions: ['right'] }, undefined, true);
       simulateSwipe(root.element, 100, 100, 160, 100);
-      vi.advanceTimersByTime(6_000);
+      await vi.advanceTimersByTimeAsync(60_000);
 
       expect(root.element.style.transform).not.toBe('');
     } finally {
@@ -1073,14 +1091,14 @@ describe('toast module: a dismissal lost with the connection', () => {
     }
   });
 
-  it('port: a toast that closes is not moved back five seconds later', { tags: ['coverage'] }, () => {
+  it('port: a toast that closes is not moved back later', { tags: ['coverage'] }, async () => {
     vi.useFakeTimers();
     try {
       const root = attachRoot({ directions: ['right'] });
       simulateSwipe(root.element, 100, 100, 160, 100);
       root.element.setAttribute('data-ending-style', '');
       root.handle.dispose();
-      vi.advanceTimersByTime(6_000);
+      await vi.advanceTimersByTimeAsync(60_000);
 
       expect(releases(root).map((release) => release.dismiss)).toEqual([true]);
       expect(root.element.getAttribute('data-swipe-direction')).toBe('right');

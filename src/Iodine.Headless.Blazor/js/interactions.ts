@@ -24,9 +24,10 @@ import { takeEarlyPress } from './early-press';
 import { eventInfo, type EventInfo } from './event-info';
 import { cancelFrame, requestFrame } from './transitions';
 import {
-  ANSWER_LIMIT_MS,
   attachTarget,
   createTwinChannel,
+  type Delivery,
+  deliveryOf,
   disposeWithCircuit,
   type AttachTarget,
   parseOptions,
@@ -652,10 +653,9 @@ export const LIST_QUEUED_FOCUS_KEY = 'iodine.composite.queuedFocus';
  */
 export const LIST_MOVED_ON_KEY = 'iodine.composite.movedOn';
 
-/** The mark of {@link LIST_MOVED_ON_KEY}: the element that has the focus, and how long the mark counts. */
+/** The mark of {@link LIST_MOVED_ON_KEY}: the element that has the focus. */
 export interface ListMovedOn {
   readonly to: Element;
-  readonly until: number;
   /** Whether that open has closed: the next one takes the focus again. */
   closed?: boolean;
 }
@@ -667,7 +667,7 @@ export interface ListMovedOn {
  */
 export function hasMovedOn(session: InteractionSession): boolean {
   const mark = session.dataRef.current[LIST_MOVED_ON_KEY] as ListMovedOn | undefined;
-  return mark !== undefined && performance.now() < mark.until && activeElement(ownerDocument(mark.to)) === mark.to;
+  return mark !== undefined && activeElement(ownerDocument(mark.to)) === mark.to;
 }
 
 /** The key of the session data slot where the `composite` module takes a close that has to wait for keys (2026-12-16). */
@@ -836,8 +836,8 @@ interface SessionRecord extends InteractionSession {
   typedOpen: Element | null;
   /** The trigger request in flight, the session's effective open state (`effectiveOpen`), or `null`. */
   inFlight: InFlightRequest | null;
-  /** The bound on the wait for C#'s answer to the session's last request (`awaitAnswer`), or `null` while none is awaited. */
-  answerTimer: ReturnType<typeof setTimeout> | null;
+  /** Ends the watch over the session's last request (`awaitAnswer`), or `null` while none is awaited. */
+  stopWatch: (() => void) | null;
   /** The `ran` number last applied. */
   ran: number;
   /** The number of the request the collapsed-reopen mark names while that request is unanswered, else 0. */
@@ -973,7 +973,7 @@ function createSessionRecord(token: string): SessionRecord {
     listOpen: null,
     typedOpen: null,
     inFlight: null,
-    answerTimer: null,
+    stopWatch: null,
     ran: 0,
     collapsedReopenRequest: 0,
     outsidePressEnabled: true,
@@ -1397,29 +1397,39 @@ function forgetRequest(record: SessionRecord, number: number): void {
 // page hears of neither the request nor the answer that was lost with it. What waited for that answer waited for ever: the
 // trigger held every key for a list that never came, and the popup took no close. 1.0.0-rc.2 had the second alone.
 function awaitsAnswer(record: SessionRecord): boolean {
-  return [record.inFlight, record.pressOpen, record.listOpen, record.typedOpen, record.pendingAnchor, record.closeInFlight, record.closeAwaitingAnswer].some((waits) => waits !== null);
+  return [record.inFlight, record.pressOpen, record.listOpen, record.pendingAnchor, record.closeInFlight, record.closeAwaitingAnswer].some((waits) => waits !== null);
 }
 
-/** Starts the bound on the wait for C#'s answer, at each request and for what C# decides alone (a typed text's open). */
-function awaitAnswer(record: SessionRecord): void {
+/** Watches over the session's request just sent, until C# answers it or it turns out to be lost (`TwinChannel.whenUnanswered`). */
+function awaitAnswer(record: SessionRecord, channel: TwinChannel, delivery: Delivery): void {
   stopAwaitingAnswer(record);
-  record.answerTimer = setTimeout(() => {
-    record.answerTimer = null;
-    forgetUnanswered(record);
-  }, ANSWER_LIMIT_MS);
-}
-
-function stopAwaitingAnswer(record: SessionRecord): void {
-  if (record.answerTimer !== null) {
-    clearTimeout(record.answerTimer);
-    record.answerTimer = null;
+  if (awaitsAnswer(record)) {
+    record.stopWatch = channel.whenUnanswered(delivery, () => {
+      record.stopWatch = null;
+      forgetUnanswered(record);
+    });
   }
 }
 
-// Ends every wait of the session as C#'s answer to a canceled request does, so the committed state counts again. An answer
-// that was only slow still applies when it comes.
+/**
+ * Watches over a close a module asked for on its own twin, after it claimed it (`claimSessionClose`).
+ * @param session The session.
+ * @param channel The module's channel.
+ * @param delivery The request just sent.
+ */
+export function awaitSessionAnswer(session: InteractionSession, channel: TwinChannel, delivery: Delivery): void {
+  awaitAnswer(session as SessionRecord, channel, delivery);
+}
+
+function stopAwaitingAnswer(record: SessionRecord): void {
+  record.stopWatch?.();
+  record.stopWatch = null;
+}
+
+// Ends every wait of the session as C#'s answer to a canceled request does, so the committed state counts again. The open a
+// typed text asks for is the input's to watch.
 function forgetUnanswered(record: SessionRecord): void {
-  const declined = record.pressOpen !== null || record.listOpen !== null || record.typedOpen !== null;
+  const declined = record.typedOpen === null && (record.pressOpen !== null || record.listOpen !== null);
   if (record.inFlight !== null) {
     forgetRequest(record, record.inFlight.number);
   }
@@ -1428,7 +1438,6 @@ function forgetUnanswered(record: SessionRecord): void {
     record.pendingAnchorMark = null;
     notifyPositionListeners(record);
   }
-  record.typedOpen = null;
   setPressOpen(record, null);
   setListOpen(record, null);
   rollBackOptimisticOpenEvent(record);
@@ -1439,7 +1448,7 @@ function forgetUnanswered(record: SessionRecord): void {
     record.closeAwaitingAnswer = null;
     claim.onLost?.();
     record.closeLost = true;
-    notifyCloseSettled(record, 'unknown');
+    notifyCloseSettled(record, 'canceled');
     record.closeLost = false;
   }
   if (declined) {
@@ -1499,10 +1508,6 @@ function beginRequest(record: SessionRecord, channel: HandleChannel, open: boole
   requestCounter += 1;
   const number = requestCounter;
   record.inFlight = { open, reason, event, trigger, number };
-  // WebAssembly cannot lose an answer, however long the consumer's callback takes.
-  if (!channel.synchronous) {
-    awaitAnswer(record);
-  }
   const mark = event === undefined ? undefined : pressRequests.get(event);
   if (mark !== undefined && mark.record === record) {
     mark.number = number;
@@ -1734,20 +1739,25 @@ function requestOpenChange(
     ...(number === 0 ? {} : { request: number }),
   };
   record.openTakenBack = !open;
+  const send = () => {
+    const call = channel.request(payload);
+    awaitAnswer(record, channel, deliveryOf(call));
+    return call;
+  };
   if (open) {
     record.pending = { open, reason, event };
     // ADR 04 Amendments 2026-10-28 (design point 13.4 (1) of M4 track 6, settled by the orchestrator 2026-10-28; ADR 01's
     // hand-off row): an open naming another trigger while open makes that trigger the session's reference at once, as
     // Base UI's store does inside `setOpen`, until C# answers the request (the boundary of a close in flight above).
     if (!trigger || !record.open || trigger === record.domReferenceElement) {
-      void channel.request(payload).catch(() => forgetRequest(record, number));
+      void send().catch(() => forgetRequest(record, number));
       return true;
     }
     const anchor = {};
     record.pendingAnchor = trigger;
     record.pendingAnchorMark = anchor;
     notifyPositionListeners(record);
-    void channel.request(payload).catch(() => forgetRequest(record, number)).finally(() => {
+    void send().catch(() => forgetRequest(record, number)).finally(() => {
       if (record.pendingAnchorMark === anchor) {
         const reference = record.domReferenceElement;
         record.pendingAnchor = null;
@@ -1761,7 +1771,7 @@ function requestOpenChange(
   }
   noteCloseRequest(record);
   record.pending = { open, reason, event };
-  void channel.request(payload).then(
+  void send().then(
     (applied) => answerClose(record, claim!, applied),
     () => {
       forgetRequest(record, number);
@@ -1782,7 +1792,7 @@ interface CloseClaim {
   readonly reason: string;
   /** The store's result once the request's invocation answered: whether it applied the close. */
   applied?: boolean;
-  /** Called when no answer came within `ANSWER_LIMIT_MS`. */
+  /** Called when the answer can no longer come (`awaitAnswer`). */
   readonly onLost: (() => void) | undefined;
 }
 
@@ -1792,7 +1802,6 @@ function claimClose(record: SessionRecord, byRequest: boolean, reason: string, o
   }
   const claim: CloseClaim = { byRequest, reason, onLost };
   record.closeInFlight = claim;
-  awaitAnswer(record);
   return claim;
 }
 
@@ -1828,11 +1837,12 @@ function outcomeOf(applied: boolean | undefined): CloseOutcome {
 /**
  * Claims the session's one close request in flight (design point 13.9 of M4 track 6, widened to the session by ADR 04
  * Amendments 2026-10-29, gap 14): a module that sends a close through its own twin (the focus manager's focus-out) claims
- * it before the report, so the session's handles send no second close while C# has not answered the first. A session
+ * it before the report, so the session's handles send no second close while C# has not answered the first, and hands the
+ * report to `awaitSessionAnswer` after it. A session
  * update whose relay revision or answered counter moved clears the claim.
  * @param session The session.
  * @param reason The reason the close is asked for.
- * @param onLost Called when C# has not answered in time, as after a connection that dropped; the claim is released then.
+ * @param onLost Called when the report or its answer was lost with the connection; the claim is released then.
  * @returns The release to call once C# answered the request, canceled or not (with `true` when the answer says it closed the
  * popup), or `null` while a close is in flight.
  */
@@ -1973,8 +1983,8 @@ export function isSessionCloseInFlight(session: InteractionSession): boolean {
 }
 
 /**
- * Determines whether the listeners of `subscribeCloseSettled` run because a close counts as lost (no answer within
- * `ANSWER_LIMIT_MS`), so whoever asked for it may have left the popup seconds ago.
+ * Determines whether the listeners of `subscribeCloseSettled` run because a close was lost with the connection, so whoever
+ * asked for it may have left the popup seconds ago.
  * @param session The session.
  * @returns `true` while those listeners run.
  */
@@ -2499,15 +2509,15 @@ export function isOpenTakenBack(session: InteractionSession): boolean {
  * @param channel The handle's channel; WebAssembly's answers inside `send`.
  * @param send Sends the request.
  */
-export function requestListOpen(session: InteractionSession, trigger: Element, channel: Pick<HandleChannel, 'synchronous'>, send: () => void): void {
+export function requestListOpen(session: InteractionSession, trigger: Element, channel: TwinChannel, send: () => Delivery): void {
   const record = session as SessionRecord;
   record.openTakenBack = false;
   setListOpen(record, record.open ? null : trigger);
-  send();
+  const delivery = send();
   if (channel.synchronous) {
     setListOpen(record, null);
   } else if (record.listOpen !== null) {
-    awaitAnswer(record);
+    awaitAnswer(record, channel, delivery);
   }
 }
 
@@ -2522,9 +2532,6 @@ export function expectTypedOpen(session: InteractionSession, input: Element | nu
   const record = session as SessionRecord;
   const ends = input === null && record.typedOpen !== null;
   record.typedOpen = record.open ? null : input;
-  if (record.typedOpen !== null) {
-    awaitAnswer(record);
-  }
   record.openTakenBack &&= input === null;
   if (ends) {
     record.events.emit(OPEN_DECLINED_EVENT);
@@ -3793,7 +3800,9 @@ function createClickController(context: HandleContext): Controller {
       return;
     }
     decide(channel, PRESS_POINT, event, 'run');
-    void channel.invoke('OnPress', { ...payload, event: eventInfo(event) }).catch(() => forgetRequest(record, number));
+    const call = channel.invoke('OnPress', { ...payload, event: eventInfo(event) });
+    awaitAnswer(record, channel, deliveryOf(call));
+    void call.catch(() => forgetRequest(record, number));
   };
 
   // FLT-PTR-04: a touch open waits `touchOpenDelay`; a close never waits.
