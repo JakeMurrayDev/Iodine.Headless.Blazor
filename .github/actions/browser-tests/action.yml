@@ -2,7 +2,7 @@ name: Browser tests
 description: One shard of one L4 Playwright project against the fixture host (ADR 06 section 2, ADR 11 sections 1 to 4).
 inputs:
   project:
-    description: The Playwright project, server or wasm.
+    description: The Playwright project, server or wasm, or a cross-browser one (firefox-server, firefox-wasm, webkit-server, webkit-wasm).
     required: true
   shard:
     description: The shard index, 1-based.
@@ -18,32 +18,45 @@ inputs:
     description: How many times each test runs (the nightly flake hunt uses 3).
     required: false
     default: "1"
+  release:
+    description: '"true" runs every title but the `@development` ones on the published Release host alone (ADR 06 Amendments 2026-12-16).'
+    required: false
+    default: "false"
 runs:
   using: composite
   steps:
     - uses: ./.github/actions/setup
       with:
         playwright: "true"
+        playwright-browser: ${{ startsWith(inputs.project, 'firefox-') && 'firefox' || startsWith(inputs.project, 'webkit-') && 'webkit' || 'chromium' }}
     - name: Build the fixture host
+      if: inputs.release != 'true' # Playwright publishes the Release host itself
       shell: bash
       run: dotnet build tests/Iodine.Headless.Blazor.Fixtures -c Debug
     - name: Test (browser)
       # The wasm project depends on wasm-warmup, which Playwright runs first in the same invocation. A shard of a scoped
-      # run may hold no test at all, which is not a failure. Retries stay 0 and --fail-on-flaky-tests guards the gate (ADR 11 section 4).
+      # run may hold no test at all, which is not a failure; a shard of a full run without a test is one. Retries stay 0 and
+      # --fail-on-flaky-tests guards the gate (ADR 11 section 4).
+      # IODINE_CROSS_BROWSER adds the Firefox and WebKit projects to the config; without it the config has server and wasm alone.
+      # Their suite is a part of the specs, so a scoped run of theirs without a test named specs outside it, and fails.
       shell: bash
       env:
+        IODINE_CROSS_BROWSER: ${{ (startsWith(inputs.project, 'firefox-') || startsWith(inputs.project, 'webkit-')) && 'suite' || '' }}
         PROJECT: ${{ inputs.project }}
         SHARD: ${{ inputs.shard }}
         SHARDS: ${{ inputs.shards }}
         SPECS: ${{ inputs.specs }}
         REPEAT_EACH: ${{ inputs.repeat-each }}
+        IODINE_FIXTURE_RELEASE: ${{ inputs.release == 'true' && '1' || '' }}
       run: |
-        args=("--project=$PROJECT" "--shard=$SHARD/$SHARDS" --fail-on-flaky-tests --pass-with-no-tests "--repeat-each=$REPEAT_EACH")
+        args=("--project=$PROJECT" "--shard=$SHARD/$SHARDS" --fail-on-flaky-tests "--repeat-each=$REPEAT_EACH")
         read -ra spec_files <<< "$SPECS"
+        if [ "${#spec_files[@]}" -gt 0 ] && [ -z "$IODINE_CROSS_BROWSER" ]; then args+=(--pass-with-no-tests); fi
         npx playwright test "${args[@]}" "${spec_files[@]}"
     - uses: actions/upload-artifact@v6
       if: always()
       with:
-        name: blob-report-${{ inputs.project }}-${{ inputs.shard }}
+        # A Release run has the same projects and titles, so its reports stay out of the merged one.
+        name: ${{ inputs.release == 'true' && 'release-' || '' }}blob-report-${{ inputs.project }}-${{ inputs.shard }}
         path: blob-report
         retention-days: 7

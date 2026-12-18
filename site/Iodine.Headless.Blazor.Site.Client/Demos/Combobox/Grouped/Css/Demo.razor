@@ -1,8 +1,9 @@
 <ComboboxRoot TValue="Produce" ItemGroups="@s_groups" ItemToStringLabel="@(static produce => produce.Label)">
     <div class="Combobox-Field">
-        <label class="Combobox-Label" for="combobox-grouped-input">Select produce</label>
+        @* An open list hides the rest of the page from screen readers, the label with it: aria-labelledby keeps the input's name. *@
+        <label class="Combobox-Label" id="combobox-grouped-label" for="combobox-grouped-input">Select produce</label>
         <ComboboxInputGroup class="Combobox-InputGroup">
-            <ComboboxInput placeholder="e.g. Mango" id="combobox-grouped-input" class="Combobox-Input" />
+            <ComboboxInput placeholder="e.g. Mango" id="combobox-grouped-input" aria-labelledby="combobox-grouped-label" class="Combobox-Input" />
             <div class="Combobox-ActionButtons">
                 <ComboboxClear class="Combobox-Clear" aria-label="Clear selection">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="round" style="display: block"><path d="m4.5 4.5 7 7m-7 0 7-7" /></svg>

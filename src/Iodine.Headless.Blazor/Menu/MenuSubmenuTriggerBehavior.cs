@@ -1,5 +1,6 @@
 using Iodine.Headless.Blazor.Interop;
 using Iodine.Headless.Blazor.Rendering;
+using Iodine.Headless.Blazor.Utilities;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.Logging;
@@ -46,6 +47,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
     private CompositeItemBehavior? item;
     private MenuRootContext<NoPayload>? submenu;
     private MenuFilterModuleAttachment? submenuModule;
+    private LazySignal filterAttachedSignal;
     private ElementReference? submenuElement;
     private MenuSubscription? parentSubscription;
     private MenuSelection<bool>? parentDisabled;
@@ -55,6 +57,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
     private IReadOnlyDictionary<string, object>? openAttributes;
     private IReadOnlyDictionary<string, object>? openAttributesSource;
     private bool registeredOpen;
+    private bool registeredDisabled;
     private bool registeredTabStop;
     private bool registeredFilteredOut;
     private MenuFilterItemSlot? filterSlot;
@@ -132,8 +135,14 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
     /// <summary>Gets a value indicating whether the submenu is open.</summary>
     public bool Open => trigger?.IsOpenedByTrigger ?? false;
 
+    // ADR 06 §2's marker waits, as MenuTriggerBehavior's. A filterable submenu's `menu-filter` handle attaches last: it tells a
+    // mouse press from a tap.
     /// <summary>Gets a task that completes when the trigger's handles are attached.</summary>
-    public Task TwinsAttached => Task.WhenAll(button.TwinAttached, interactions.TwinAttached, reference.TwinAttached);
+    public Task TwinsAttached => Task.WhenAll(
+        button.TwinAttached,
+        interactions.TwinAttached,
+        reference.TwinAttached,
+        submenu?.Filter is null ? Task.CompletedTask : filterAttachedSignal.Task);
 
     /// <summary>Attaches the handles after the render, in their pinned order.</summary>
     /// <param name="enabled">Whether the part rendered its element.</param>
@@ -158,6 +167,13 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
         await interactionsSync;
         await referenceSync;
         await itemSync;
+
+        // The part can go while the browser answers: what follows would attach a behavior nothing disposes, to no element.
+        if (disposed)
+        {
+            return;
+        }
+
         await SyncSubmenuModuleAsync(element);
     }
 
@@ -177,11 +193,11 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
         button.Dispose();
         reference.Dispose();
         item?.Dispose();
-        await interactions.DisposeAsync();
-        if (submenuModule is not null)
-        {
-            await submenuModule.DisposeAsync();
-        }
+        // Both at once: a twin that waited its turn would attach to an element that is gone once its module answers.
+        ValueTask interactionsDisposed = interactions.DisposeAsync();
+        ValueTask submenuDisposed = submenuModule?.DisposeAsync() ?? ValueTask.CompletedTask;
+        await interactionsDisposed;
+        await submenuDisposed;
     }
 
     /// <summary>Checks the part's placement and subscribes to both menus, once.</summary>
@@ -394,6 +410,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
         }
 
         registeredOpen = Open;
+        registeredDisabled = Disabled;
         registeredTabStop = TabStopWhileOpen;
         IReadOnlyDictionary<string, object>? registered = consumerAttributes;
         if (registeredTabStop)
@@ -411,7 +428,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
             registered = openAttributes;
         }
 
-        item!.SetRegistration(id, registered, Disabled, focusableWhenDisabled: true, label: parameters.Item.Label);
+        item!.SetRegistration(id, registered, Disabled, focusableWhenDisabled: true, label: parameters.Item.Label, submenuTrigger: true);
     }
 
     private void OnFilterChanged()
@@ -435,7 +452,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
 
     private void OnTriggerChanged()
     {
-        if (item is not null && (Open != registeredOpen || FilteredOut != registeredFilteredOut))
+        if (item is not null && (Open != registeredOpen || Disabled != registeredDisabled || FilteredOut != registeredFilteredOut))
         {
             Register();
         }
@@ -479,5 +496,6 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
             Orientation = menu.Orientation == Orientation.Horizontal ? "horizontal" : "vertical",
             ParentOrientation = parent?.Orientation == Orientation.Horizontal ? "horizontal" : "vertical",
         });
+        filterAttachedSignal.Complete();
     }
 }

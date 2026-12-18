@@ -1,0 +1,11 @@
+<DialogRoot TPayload="NoPayload" DefaultOpen="true">
+    <DialogTrigger TPayload="NoPayload">Open</DialogTrigger>
+    <DialogPortal>
+        <DialogBackdrop />
+        <DialogViewport><DialogPopup><DialogTitle>Title</DialogTitle><DialogDescription>Text</DialogDescription><DialogClose>Close</DialogClose></DialogPopup></DialogViewport>
+    </DialogPortal>
+</DialogRoot>
+<DialogRoot TPayload="NoPayload">
+    <DialogTrigger TPayload="NoPayload">Closed</DialogTrigger>
+    <DialogPortal KeepMounted="true"><DialogBackdrop /><DialogPopup>Kept mounted</DialogPopup></DialogPortal>
+</DialogRoot>

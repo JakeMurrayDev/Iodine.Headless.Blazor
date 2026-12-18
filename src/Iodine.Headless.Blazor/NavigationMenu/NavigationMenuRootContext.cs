@@ -332,6 +332,7 @@ internal sealed class NavigationMenuRootContext<TValue> : NavigationMenuRootCont
 internal abstract class NavigationMenuItemContext
 {
     private readonly List<Action> listeners = [];
+    private object? trigger;
 
     /// <summary>Initializes a new instance of the <see cref="NavigationMenuItemContext"/> class.</summary>
     /// <param name="root">The root's context.</param>
@@ -371,14 +372,24 @@ internal abstract class NavigationMenuItemContext
     /// <param name="listener">The listener.</param>
     public void RemoveListener(Action listener) => listeners.Remove(listener);
 
-    /// <summary>Records the id of the Item's trigger.</summary>
-    /// <param name="triggerId">The id, or <see langword="null"/> when the trigger leaves.</param>
-    public void SetTriggerId(string? triggerId)
+    /// <summary>Records the Item's trigger and its id.</summary>
+    /// <param name="trigger">The trigger part.</param>
+    /// <param name="triggerId">The id it renders.</param>
+    public void SetTrigger(object trigger, string? triggerId)
     {
-        if (!string.Equals(TriggerId, triggerId, StringComparison.Ordinal))
+        this.trigger = trigger;
+        ApplyTriggerId(triggerId);
+    }
+
+    // A trigger that is replaced in one render batch is disposed after the one that replaced it has registered.
+    /// <summary>Forgets a trigger that leaves, unless another has taken its place.</summary>
+    /// <param name="trigger">The trigger part.</param>
+    public void ReleaseTrigger(object trigger)
+    {
+        if (ReferenceEquals(this.trigger, trigger))
         {
-            TriggerId = triggerId;
-            Root.TriggerChanged();
+            this.trigger = null;
+            ApplyTriggerId(null);
         }
     }
 
@@ -413,6 +424,15 @@ internal abstract class NavigationMenuItemContext
     /// <summary>Computes whether the Item is the active one against the root's value.</summary>
     /// <returns><see langword="true"/> when the root's value is the Item's.</returns>
     protected abstract bool ComputeActive();
+
+    private void ApplyTriggerId(string? triggerId)
+    {
+        if (!string.Equals(TriggerId, triggerId, StringComparison.Ordinal))
+        {
+            TriggerId = triggerId;
+            Root.TriggerChanged();
+        }
+    }
 }
 
 // NAV-API-11, NAV-STA-10; navigation-menu/item/NavigationMenuItem.tsx:21-22. ADR 08 Amendments 2026-10-26 (the Accordion

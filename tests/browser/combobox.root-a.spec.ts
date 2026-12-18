@@ -322,6 +322,44 @@ test.describe('<Combobox.Root />', () => {
     await expect(page.getByTestId('group')).not.toHaveAttribute('aria-hidden', 'true');
   });
 
+  // Not a Base UI title (the accessibility work of 2026-12-15). A press makes the trigger the floating root's DOM reference for
+  // that press only (ComboboxTrigger.tsx:196-199): the open puts the input back (useFloatingRootContext.ts:54-72), so the input,
+  // which the press focuses, stays exposed while everything else outside the popup is hidden (CMB-ARIA-15, CMB-PTR-02).
+  for (const layout of ['group', 'hide-trigger'] as const) {
+    test(`port: does not aria-hide the focused input when the trigger opens the popup (${layout})`, async ({ page, mode }) => {
+      const fixture = await gotoRoot(page, mode, { case: layout, items: 'apple|banana' });
+
+      await page.getByRole('button', { name: 'Open' }).click();
+      await expect(page.getByRole('listbox')).toBeVisible();
+      await settle(fixture);
+
+      // A role query skips what `aria-hidden` hides.
+      await expect(page.getByRole('combobox')).toBeFocused();
+      await expect(page.getByRole('button', { name: 'Open' })).toHaveCount(0);
+
+      // The trigger's next press still toggles the popup closed.
+      await clickThrough(page, page.getByText('Open', { exact: true }));
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      await expect(page.getByRole('combobox')).toBeFocused();
+    });
+  }
+
+  // Not a Base UI title (the accessibility review of 2026-12-16). Only a mousedown makes the trigger the reference
+  // (ComboboxTrigger.tsx:196-199), so a click without one meets the input as the reference and keeps the popup open
+  // (useClick.ts:100-105).
+  test('port: keeps the popup open when a script clicks the trigger', async ({ page, mode }) => {
+    const fixture = await gotoRoot(page, mode, { case: 'group', items: 'apple|banana' });
+    await page.getByRole('button', { name: 'Open' }).click();
+    await expect(page.getByRole('listbox')).toBeVisible();
+    await settle(fixture);
+
+    await page.getByText('Open', { exact: true }).evaluate((element) => (element.closest('button') as HTMLButtonElement).click());
+    await settle(fixture);
+
+    await expect(page.getByRole('listbox')).toBeVisible();
+    await expect(page.getByRole('combobox')).toBeFocused();
+  });
+
   test('dismisses the popup when clicking a plain wrapper around the input', async ({ page, mode }) => {
     await gotoRoot(page, mode, { case: 'wrapper', items: 'apple|banana' });
 
@@ -337,7 +375,13 @@ test.describe('<Combobox.Root />', () => {
     const fixture = await gotoRoot(page, mode, { case: 'portalled', defaultOpen: true, portalled: 'content' });
     await expect(page.getByRole('listbox')).toBeVisible();
 
-    await clickThrough(page, page.getByText('Portalled content'));
+    // The open popup lies over the content in the fixture's layout, so a press at its place lands on the popup (or, in WebKit,
+    // on an option). Beside the popup the press reaches the content itself.
+    const portalled = page.getByText('Portalled content');
+    await portalled.evaluate((element) => {
+      element.style.cssText = 'position: fixed; bottom: 0; left: 0';
+    });
+    await portalled.click();
     await settle(fixture);
 
     await expect(page.getByRole('listbox')).toBeVisible();

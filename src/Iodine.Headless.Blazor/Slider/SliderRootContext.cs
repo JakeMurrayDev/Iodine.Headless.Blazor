@@ -17,6 +17,9 @@ internal sealed class SliderRootContext
     private readonly List<SliderIndicatorEntry> indicators = [];
     private readonly Action syncRequested;
 
+    /// <summary>Occurs when a thumb joined or left; the label sends its focus target again.</summary>
+    public event Action? ThumbsChanged;
+
     /// <summary>Initializes a new instance of the <see cref="SliderRootContext"/> class.</summary>
     /// <param name="initial">The store's first record.</param>
     /// <param name="thumbList">The registry of the thumbs, or <see langword="null"/> when none is kept.</param>
@@ -95,6 +98,7 @@ internal sealed class SliderRootContext
     public void AddThumb(SliderThumbEntry entry)
     {
         thumbs.Add(entry);
+        ThumbsChanged?.Invoke();
         RequestSync();
     }
 
@@ -104,6 +108,7 @@ internal sealed class SliderRootContext
     {
         if (thumbs.Remove(entry))
         {
+            ThumbsChanged?.Invoke();
             RequestSync();
         }
     }

@@ -1,0 +1,10 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+
+@* The routes of an application whose whole body is interactive, as the template's Routes component with a global render
+   mode: the host renders it in place of its own Routes for the addresses under /scenario-app/{mode}. *@
+<Router AppAssembly="typeof(ScenarioRoutes).Assembly">
+    <Found Context="routeData">
+        <RouteView RouteData="routeData" DefaultLayout="typeof(ScenarioAppLayout)" />
+        <FocusOnNavigate RouteData="routeData" Selector="h1" />
+    </Found>
+</Router>

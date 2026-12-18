@@ -599,6 +599,9 @@ internal sealed class CheckableFieldBehavior : IDisposable, IFieldControlSource,
             twin.ControlReported += reported;
         }
 
+        // The control can go while the browser answers, which clears the field: each wait below ends the method then.
+        FormTwin attached = twin;
+
         // Compared before constructing, so an unchanged render allocates no options record.
         bool rootChanged = sentRootOptions?.Control is not { } sentRoot
             || sentRoot.Disabled != EffectiveDisabled
@@ -615,13 +618,13 @@ internal sealed class CheckableFieldBehavior : IDisposable, IFieldControlSource,
             sentRootOptions = rootOptions;
             if (root is { } rootElement)
             {
-                rootHandle = await twin.AttachAsync(rootElement, rootOptions).ConfigureAwait(true);
+                rootHandle = await attached.AttachAsync(rootElement, rootOptions).ConfigureAwait(true);
             }
             else
             {
                 try
                 {
-                    rootHandle = await twin.AttachAsync(rootId, rootOptions).ConfigureAwait(true);
+                    rootHandle = await attached.AttachOrThrowAsync(rootId, rootOptions).ConfigureAwait(true);
                 }
                 catch (JSException)
                 {
@@ -639,7 +642,7 @@ internal sealed class CheckableFieldBehavior : IDisposable, IFieldControlSource,
 
         // The hidden input is always attached: it hands focus to the root (CHK-FOC-03), and inside a field it is the
         // validation input; it looks for its native label while the fallback is in play (CHK-ARIA-07).
-        if (input is not { } inputElement)
+        if (disposed || input is not { } inputElement)
         {
             return;
         }
@@ -648,7 +651,12 @@ internal sealed class CheckableFieldBehavior : IDisposable, IFieldControlSource,
         {
             FormOptions inputOptions = InputOptions();
             sentInputOptions = inputOptions;
-            inputHandle = await twin.AttachAsync(inputElement, inputOptions).ConfigureAwait(true);
+            inputHandle = await attached.AttachAsync(inputElement, inputOptions).ConfigureAwait(true);
+            if (disposed)
+            {
+                return;
+            }
+
             attachedSource.TrySetResult();
 
             // A submission's native state reaches the validation input by the input's id (SetSink). An input that renders

@@ -75,6 +75,25 @@ public sealed class TooltipStoreTests
         Assert.Equal(reason, store.State.LastOpenChangeReason);
     }
 
+    // On Server a removal that follows the focus reaches C# before the open's first boundary, which waits for the browser.
+    [Fact(DisplayName = "port: closes when the trigger that opened it unregisters before the open's first boundary")]
+    [Trait("Requirement", "TIP-DIS-05")]
+    [Trait("Requirement", "PSH-STA-23")]
+    public async Task Closes_when_the_trigger_that_opened_it_unregisters_before_the_first_boundary()
+    {
+        TooltipStore<NoPayload> store = Store();
+        PopupTriggerElement trigger = new(new object());
+        store.RegisterTrigger("trigger", trigger);
+        await store.RequestAsync(new OpenChangeRequest(true, new OpenChangeEventDetails(EventReason.TriggerFocus, trigger: new EventTrigger("trigger", null)), false, null));
+        Assert.True(store.IsOpen);
+
+        store.UnregisterTrigger("trigger", trigger, disposing: true);
+        await store.AtBatchBoundaryAsync();
+
+        Assert.False(store.IsOpen);
+        Assert.Equal(EventReason.None, store.State.LastOpenChangeReason);
+    }
+
     [Theory(DisplayName = "port: a close or open with an unmapped reason keeps the stale instant type")]
     [InlineData(false, EventReason.OutsidePress)]
     [InlineData(false, EventReason.TriggerFocus)]

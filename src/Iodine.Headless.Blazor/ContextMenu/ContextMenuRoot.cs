@@ -240,20 +240,11 @@ public sealed class ContextMenuRoot : ComponentBase, IAsyncDisposable
             context.ElementsChanged -= OnElementsChanged;
         }
 
-        if (handle is not null)
-        {
-            await handle.DisposeAsync();
-        }
-
-        if (twin is not null)
-        {
-            await twin.DisposeAsync();
-        }
-
-        if (behavior is not null)
-        {
-            await behavior.DisposeAsync();
-        }
+        // Both at once, and the twin releases its handle: a twin that waited its turn would attach to an element that is gone once its module answers.
+        ValueTask twinDisposed = twin?.DisposeAsync() ?? ValueTask.CompletedTask;
+        ValueTask behaviorDisposed = behavior?.DisposeAsync() ?? ValueTask.CompletedTask;
+        await twinDisposed;
+        await behaviorDisposed;
     }
 
     // MNU-API-12 (actionsRef.close).

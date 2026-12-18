@@ -1,6 +1,6 @@
 import { type Locator } from '@playwright/test';
 import { delayCircuit, expect, focusWhenExpanded, holdCircuit, isScrollLocked, pressWhenShown, stallModule, test, throttleCpu, waitForPositioned, type Page, type RenderMode } from './helpers';
-import { center, clickThrough, fire, holdClock, moveTo, positionerOf, parkPointer, pressCharacter, recorded, runClockUntil, touchTest, withClock } from './menu.helpers';
+import { center, clickThrough, crossTo, fire, holdClock, moveTo, positionerOf, parkPointer, pressCharacter, recorded, runClockUntil, touchTest, withClock } from './menu.helpers';
 import { gotoPopupFixture, openChanges, settle, type PopupFixtureOptions } from './suites/popupFixture';
 
 // MenuRoot.test.tsx's L4 titles (M5 track 6, issue 172; docs/components/menu.md) on `menu-root`, titles verbatim, every
@@ -618,9 +618,11 @@ test.describe('<Menu.Root />', () => {
 
       test.describe('focus guards', () => {
         test('closes the menu and moves focus to the next element when tabbing forward from the open menu', async ({ page, mode }) => {
-          await render(page, mode, { ...base, inputs: true, modal: false });
+          const fixture = await render(page, mode, { ...base, inputs: true, modal: false });
           await trigger(page).click();
           await expect(popup(page)).toBeVisible();
+          // The page's first popup loads the scripts that handle Tab.
+          await expect(fixture).toHaveAttribute('data-popup-attached', 'true');
 
           await page.getByTestId('item-1').focus();
           await page.keyboard.press('Tab');
@@ -630,9 +632,11 @@ test.describe('<Menu.Root />', () => {
         });
 
         test('closes the menu and moves focus to the trigger when shift-tabbing from the open menu', async ({ page, mode }) => {
-          await render(page, mode, { ...base, inputs: true });
+          const fixture = await render(page, mode, { ...base, inputs: true });
           await trigger(page).click();
           await expect(popup(page)).toBeVisible();
+          // The page's first popup loads the scripts that handle Tab.
+          await expect(fixture).toHaveAttribute('data-popup-attached', 'true');
 
           await page.getByTestId('item-1').focus();
           await page.keyboard.press('Shift+Tab');
@@ -874,7 +878,7 @@ test.describe('<Menu.Root />', () => {
           await expect(submenu(page)).toBeVisible();
 
           // A real sweep from the trigger item into the submenu, through the safe polygon.
-          await moveTo(page, submenu(page));
+          await crossTo(page, submenu(page));
           await settle(page.locator('[data-fixture="menu-root"]'));
 
           await expect(popup(page)).toBeVisible();
@@ -890,7 +894,7 @@ test.describe('<Menu.Root />', () => {
           await moveTo(page, item(page, 'Item 4'));
           await expect(submenu(page)).toBeVisible();
 
-          await moveTo(page, item(page, 'Item 4.3'));
+          await crossTo(page, item(page, 'Item 4.3'));
           await expect(page.getByTestId('nested-submenu')).toBeVisible();
 
           // As Base UI (MenuRoot.test.tsx:2347): fired, since the safe polygon's `pointer-events: none` stops a real pointer here.

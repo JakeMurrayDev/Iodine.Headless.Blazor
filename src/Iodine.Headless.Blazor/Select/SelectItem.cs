@@ -192,6 +192,7 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
     private string? textId;
     private string? registeredId;
     private int selectedVersion = -1;
+    private int selectedEquality;
     private bool selectedValue;
     private EventCallback<MouseEventArgs> consumerClick;
 
@@ -411,6 +412,7 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        FollowDisabled();
         if (button is not null)
         {
             button.AddAttributes(attributes, Id, composite: true);
@@ -464,17 +466,39 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
     private static EventCallback<MouseEventArgs> ConsumerHandler(IReadOnlyDictionary<string, object>? attributes) =>
         attributes is not null && attributes.TryGetValue("onclick", out object? handler) && handler is EventCallback<MouseEventArgs> callback ? callback : default;
 
-    // SEL-STA-03 through the value counter: computed once per value change.
+    // SEL-STA-03 through the counters of the value and of the comparer: computed once per change.
     private bool IsSelected(SelectStoreState state)
     {
-        if (state.ValueVersion == selectedVersion || registration is null)
+        if ((state.ValueVersion == selectedVersion && state.EqualityVersion == selectedEquality) || registration is null)
         {
             return selectedValue;
         }
 
         selectedVersion = state.ValueVersion;
+        selectedEquality = state.EqualityVersion;
         selectedValue = store!.IsSelected(registration.Slot);
         return selectedValue;
+    }
+
+    // The root's and its field's disabled state can reach the item by its subscription alone, with no parameter set (a
+    // consumer's own component between them, which Blazor does not render again): the button and the registration the module
+    // reads follow it at that render, whose after-render sends them.
+    private void FollowDisabled()
+    {
+        bool disabled = EffectiveDisabled;
+        if (registration!.Disabled == disabled)
+        {
+            return;
+        }
+
+        registration.Disabled = disabled;
+        if (button is not null)
+        {
+            button.Disabled = disabled;
+        }
+
+        item?.SetRegistration(Id, AdditionalAttributes, disabled, focusableWhenDisabled: true, label: Label, textId: textId, delegateButton: button is null, buttonNative: NativeButton);
+        item?.SetConsumerAttributes(disabled ? null : AdditionalAttributes);
     }
 
     private void OnTextChanged(string? next)

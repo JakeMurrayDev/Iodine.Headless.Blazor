@@ -283,6 +283,15 @@ internal sealed record InteractionsClickOptions
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ToggleActive { get; init; }
 
+    // CMB-PTR-02, CMB-POS-01 (ComboboxTrigger.tsx:196-199), the accessibility work of 2026-12-15 and its review of 2026-12-16.
+    /// <summary>Gets a value indicating whether a mousedown makes its trigger the session's reference for that press, before its toggle is decided.</summary>
+    /// <value>
+    /// <see langword="true"/> for a combobox's trigger, whose popup's reference is the input; the default
+    /// <see langword="false"/> is not sent.
+    /// </value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TakesReference { get; init; }
+
     /// <summary>Gets a value indicating whether strictly mouse-like presses are ignored.</summary>
     /// <value><see langword="true"/> to ignore them; the default <see langword="false"/> is not sent.</value>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

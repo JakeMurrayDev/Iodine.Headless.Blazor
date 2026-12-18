@@ -68,6 +68,27 @@ describe('listing tests', () => {
   });
 });
 
+// ADR 11 Amendments 2026-12-16: the check ran every title of each file that gained one, 3,470 of them for 732 added.
+describe('the list of titles Playwright runs against the base', () => {
+  const spec = (title) => ({ title, tags: [], tests: [] });
+  const listing = JSON.stringify({
+    suites: [
+      { title: 'tabs.spec.ts', file: 'tabs.spec.ts', specs: [spec('top level'), spec('old')], suites: [{ title: 'indicator', specs: [spec('moves > back'), spec('odd \u203a title'), spec('stays ')] }] },
+      { title: 'menu.spec.ts', file: 'menu.spec.ts', specs: [spec('top level')] },
+    ],
+  });
+
+  it('holds the added titles and no other title of their files', () => {
+    const lines = redCheck.playwrightTestList(listing, ['tests/browser/tabs.spec.ts::top level', 'tests/browser/tabs.spec.ts::indicator > moves > back']);
+    expect(lines).toEqual(['tabs.spec.ts \u203a top level', 'tabs.spec.ts \u203a indicator \u203a moves > back']);
+  });
+
+  it('runs the whole group of a title Playwright could not read back from a line', () => {
+    expect(redCheck.playwrightTestList(listing, ['tests/browser/tabs.spec.ts::indicator > odd \u203a title'])).toEqual(['tabs.spec.ts \u203a indicator']);
+    expect(redCheck.playwrightTestList(listing, ['tests/browser/tabs.spec.ts::indicator > stays '])).toEqual(['tabs.spec.ts \u203a indicator']);
+  });
+});
+
 describe('Playwright output lists a test once per project', () => {
   const project = (projectName, status) => ({ projectName, results: [{ status }], status: 'skipped' });
 

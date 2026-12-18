@@ -10,7 +10,7 @@ description: An unstyled, accessible Blazor autocomplete component that renders 
 
 - **Avoid when selection state is needed**: use [Combobox](/components/combobox) instead of Autocomplete if the selection should be remembered and the input value cannot be custom. Unlike Combobox, Autocomplete's input can contain free-form text, as its suggestions only _optionally_ autocomplete the text.
 - **Can be used for filterable command pickers**: the input can filter command items that perform an action when clicked, rendered inside the popup.
-- **Form controls must have an accessible name**: give it one with a `<label>` element or the [Field](/components/field) component.
+- **Form controls must have an accessible name**: label `AutocompleteInput` with a [`FieldLabel`](/components/field), or give a visible `<label>` an `id` and point the input's `aria-labelledby` at it. A separate `<label for>` alone is not enough: while the list is open, the rest of the page is hidden from screen readers, and Chromium then drops the label from the input's name.
 - **Closing animations**: the popup stays rendered until its closing animation finishes.
 
 ## Anatomy
@@ -47,7 +47,11 @@ Assemble the parts:
                         <AutocompleteGroupLabel />
                     </AutocompleteGroup>
 
-                    <AutocompleteCollection />
+                    <AutocompleteCollection>
+                        <ItemContent Context="item">
+                            <AutocompleteItem Value="item" />
+                        </ItemContent>
+                    </AutocompleteCollection>
                 </AutocompleteList>
             </AutocompletePopup>
         </AutocompletePositioner>
@@ -138,7 +142,7 @@ Display items in a grid layout: set `Grid="true"` on the root and wrap each row 
 
 ### Virtualized
 
-Efficiently handle large datasets with Blazor's `Virtualize` component. Set `Virtualized="true"` on the root, filter the items yourself and pass the result to the root's `FilteredItems` and to `Virtualize`. An item outside the rendered window has no element, so reveal a keyboard highlight from `OnItemHighlighted` with `Virtualize.ScrollToItemAsync`. An item without an `Index` takes its position among the filtered items.
+Efficiently handle large datasets with Blazor's `Virtualize` component. Set `Virtualized="true"` on the root, filter the items yourself and pass the result to the root's `FilteredItems` and to `Virtualize`. An item outside the rendered window has no element, so reveal a keyboard highlight from `OnItemHighlighted` with `Virtualize.ScrollToItemAsync`. An item without an `Index` takes its position among the filtered items. Only a window of the items is in the page, so give each one `aria-setsize` (the number of filtered items) and `aria-posinset` (its position, from 1), or a screen reader counts only the rendered ones.
 
 <demo name="autocomplete/virtualized"></demo>
 
@@ -238,6 +242,7 @@ Matches items against a query with the culture's search collation, ignoring case
 </AutocompleteRoot>
 
 @code {
+    private static readonly string[] tags = ["feature", "fix", "docs"];
     private static readonly AutocompleteFilter<string> s_filter = AutocompleteFilter.Create<string>();
 }
 ```

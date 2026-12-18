@@ -380,7 +380,7 @@ test.describe('<Collapsible.Trigger />', () => {
 });
 
 test.describe('<Collapsible.Panel />', () => {
-  test('warns when hiddenUntilFound overrides keepMounted={false}', async ({ page, mode }) => {
+  test('warns when hiddenUntilFound overrides keepMounted={false}', { tag: '@development' }, async ({ page, mode }) => {
     const fixture = await gotoCollapsible(page, mode, 'collapsible-hidden-until-found');
     const { content } = collapsibleCase(fixture, 'keep-mounted-false');
 
@@ -540,7 +540,7 @@ test.describe('<Collapsible.Panel />', () => {
       await expect(panel).toHaveCount(0, { timeout: 5_000 });
     });
 
-    test('preserves inline alignment styles while measuring an opening panel', async ({ page, mode }) => {
+    test('preserves inline alignment styles while measuring an opening panel', { tag: '@development' }, async ({ page, mode }) => {
       const fixture = await gotoCollapsible(page, mode, 'collapsible-css-transition');
       const { container, trigger, panel } = collapsibleCase(fixture, 'mixed');
 

@@ -723,6 +723,11 @@ function attachSwipeArea(
   // 10-2872 (a), and its other side, the audit of 2026-12-01, F2): it closes only when the displacement falls short of the
   // threshold of the popup the answer rendered, or, with no popup to find, when it did not commit on the fallback.
   let deferredClose: { request: number; event: PointerEvent | TouchEvent; displacement?: number; commit?: boolean } | null = null;
+  // Blazor sends nothing again after a connection that dropped, so an open can be lost with it (ADR 04 Amendments 2026-12-17):
+  // the next gesture asks anew, and the popup is not held for it.
+  let lostOpen = 0;
+  let stopOpenWatch: (() => void) | null = null;
+  const awaitsOpen = (): boolean => openRequests > Math.max(options.answeredOpen ?? 0, lostOpen);
   // That judgment once the answer said the drawer opened, until the popup has a box.
   let judging: { displacement: number; event: PointerEvent | TouchEvent; commit: boolean } | null = null;
   // The wait for that popup's first box, and the popup it observes.
@@ -987,7 +992,13 @@ function attachSwipeArea(
       watchForPopup();
     }
     openRequests += 1;
-    twin.report('OnOpenRequest', { request: openRequests, open, event: eventInfo(event) });
+    const request = openRequests;
+    const delivery = twin.report('OnOpenRequest', { request, open, event: eventInfo(event) });
+    stopOpenWatch?.();
+    stopOpenWatch = twin.whenUnanswered(delivery, () => {
+      lostOpen = request;
+      releaseHold();
+    });
   };
 
   const resetInteraction = () => {
@@ -1033,7 +1044,7 @@ function attachSwipeArea(
       // DRW-PTR-28 on Blazor Server (the audit of 2026-12-01, F10): a gesture that starts while the last one's open is
       // unanswered takes that open over, so its answer asks for no close in the middle of this gesture; Base UI's last
       // release has closed the drawer already, and this gesture opens it again. A held popup is this gesture's to move.
-      openedBySwipe = deferredClose !== null;
+      openedBySwipe = deferredClose !== null && awaitsOpen();
       deferredClose = null;
       if (hold !== null) {
         hold = null;
@@ -1080,20 +1091,30 @@ function attachSwipeArea(
       const towardOpen = details.direction === openDirection() && !options.disabled;
       const commit = towardOpen && (displacement >= threshold() || velocity >= VELOCITY_THRESHOLD);
       // An open asked for in this gesture and not answered yet is not asked for again.
-      const openPending = openedBySwipe && openRequests > (options.answeredOpen ?? 0);
+      const openPending = openedBySwipe && awaitsOpen();
       // DRW-PTR-30 on Blazor Server (design point 10-2872 (a), chosen by the user 2026-11-30): the popup this gesture's
       // open renders arrives a round trip later, so a release before it has no size to halve. A release toward the open
       // whose verdict rests on the threshold alone, committing or not (the audit of 2026-12-01, F2), waits for C#'s answer
       // and is judged against the rendered popup then, as Base UI's release always sees it; meanwhile the popup is held at
       // the release's position once it renders (F7).
+      // The answer may also have come during the gesture, a moment before the popup has a layout box: that release waits for
+      // the box alone.
       const sizeUnknown = !popup || popupSize(popup) === null;
-      if (towardOpen && openPending && sizeUnknown && velocity < VELOCITY_THRESHOLD) {
-        deferredClose = { request: openRequests, event: details.event, displacement, commit };
+      const answeredOpen = openedBySwipe && !openPending && options.open;
+      if (towardOpen && (openPending || answeredOpen) && sizeUnknown && velocity < VELOCITY_THRESHOLD) {
+        const release = { event: details.event, displacement, commit };
+        if (openPending) {
+          deferredClose = { request: openRequests, ...release };
+        }
         finish();
         hold = 'pending';
         deltaX = details.deltaX;
         deltaY = details.deltaY;
         watchForPopup();
+        if (answeredOpen) {
+          judging = release;
+          judgeRelease();
+        }
         return false;
       }
       if (commit) {
@@ -1179,6 +1200,9 @@ function attachSwipeArea(
         applySwipeMovement();
       }
       const answered = options.answeredOpen ?? 0;
+      if (answered >= openRequests) {
+        stopOpenWatch?.();
+      }
       if (deferredClose && answered >= deferredClose.request) {
         const { event, displacement, commit } = deferredClose;
         deferredClose = null;
@@ -1223,6 +1247,7 @@ function attachSwipeArea(
       }
       disposed = true;
       cancelJudging();
+      stopOpenWatch?.();
       stopWatching();
       area?.removeEventListener('pointerdown', onPointerDown);
       area?.removeEventListener('pointermove', onPointerMove);
@@ -2304,6 +2329,7 @@ function attachViewport(
   // The numbered dismiss request still unanswered, or 0.
   let pendingDismiss = 0;
   let dismissCount = 0;
+  let stopDismissWatch: (() => void) | null = null;
 
   // Slice 3: the snap point request still unanswered on Blazor Server, shown until C# answers it (the revision rule).
   let pendingSnap: { request: number; index: number | null } | null = null;
@@ -2537,6 +2563,7 @@ function attachViewport(
 
   const rollBack = () => {
     pendingDismiss = 0;
+    stopDismissWatch?.();
     tracker.reset();
     clearSwipeRelease();
     // DRW-PTR-15: the snap point the release closed from comes back, with reason `swipe` and the release.
@@ -2805,7 +2832,16 @@ function attachViewport(
       dismissCount += 1;
       pendingDismiss = dismissCount;
       if (!twin.lastDecisionWasSynchronous) {
-        twin.report('OnDismissRequest', { request: dismissCount, event: eventInfo(event) });
+        const request = dismissCount;
+        const delivery = twin.report('OnDismissRequest', { request, event: eventInfo(event) });
+        // A dismissal lost with the connection gets no answer (ADR 04 Amendments 2026-12-17): the drawer, still open, returns to
+        // its place, as after a canceled one. Another drag meanwhile decides for itself.
+        stopDismissWatch?.();
+        stopDismissWatch = twin.whenUnanswered(delivery, () => {
+          if (pendingDismiss === request && options.open && !swiping) {
+            rollBack();
+          }
+        });
       }
     },
   });
@@ -3051,6 +3087,7 @@ function attachViewport(
           rollBack();
         } else {
           pendingDismiss = 0;
+          stopDismissWatch?.();
           closedFrom = null;
         }
       }
@@ -3074,6 +3111,7 @@ function attachViewport(
         return;
       }
       disposed = true;
+      stopDismissWatch?.();
       viewport?.removeEventListener('pointerdown', onPointerDown);
       viewport?.removeEventListener('pointermove', onPointerMove);
       viewport?.removeEventListener('pointerup', onPointerEnd);

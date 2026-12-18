@@ -6,6 +6,7 @@
 // nodes.test.ts, utils/event.test.ts, hooks/useFloating.test.tsx (FLT-STR-03), and the hook tests named per block.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  awaitSessionAnswer,
   claimSessionClose,
   acquireSession,
   armMenuRelease,
@@ -21,8 +22,13 @@ import {
   clearSessionOpenEvent,
   COLLAPSED_REOPEN_KEY,
   noteCloseRequest,
+  expectTypedOpen,
   noteDroppedClose,
   noteInitialFocusArmed,
+  isSessionCloseInFlight,
+  OPEN_DECLINED_EVENT,
+  openingTriggerOf,
+  requestListOpen,
   resetInteractionsForTest,
   subscribeCloseSettled,
   type CollapsedReopen,
@@ -30,7 +36,9 @@ import {
   type SessionNode,
   type SessionOpenChangeDetails,
 } from './interactions';
+import { recordEarlyPresses } from './early-press';
 import { resetFrameScheduler } from './transitions';
+import { createTwinChannel } from './twin';
 import { createFakeTwin } from './test-support/fake-twin';
 import { createPopupHarness, type HarnessChangeDetails, type PopupHarness } from './test-support/interactions-harness';
 
@@ -515,6 +523,37 @@ describe('useFocus', () => {
     expect(delayed.popup.open).toBe(false);
     await vi.advanceTimersByTimeAsync(100);
     expect(delayed.popup.open).toBe(true);
+  });
+
+  // FLT-A11Y-06 (useFocus.ts:23,90-91,142-147). The flags are constants of the module, so it is imported again over a mock.
+  it('port: on a Mac\'s WebKit a focus with no origin opens after a key and not after a press, but for a text field', { tags: ['coverage'] }, async () => {
+    vi.resetModules();
+    vi.doMock('./platform', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('./platform')>();
+      const { platform } = actual;
+      return { ...actual, platform: { ...platform, engine: { ...platform.engine, webkit: true }, os: { ...platform.os, mac: true } } };
+    });
+    const { createPopupHarness: createWebKitHarness } = await import('./test-support/interactions-harness');
+    vi.doUnmock('./platform');
+
+    const opensAfter = async (input: 'key' | 'press', tag: 'button' | 'input') => {
+      const popup = createWebKitHarness();
+      harnesses.push(popup);
+      popup.attachSession();
+      const reference = element(tag);
+      popup.attachTrigger(reference, { trigger: { focus: {} } });
+      popup.setReference(reference);
+      document.body.dispatchEvent(input === 'key' ? new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }) : new Event('pointerdown', { bubbles: true }));
+      reference.focus();
+      const { open } = popup;
+      reference.blur();
+      await vi.advanceTimersByTimeAsync(0);
+      return open;
+    };
+
+    expect(await opensAfter('key', 'button')).toBe(true);
+    expect(await opensAfter('press', 'button')).toBe(false);
+    expect(await opensAfter('press', 'input')).toBe(true);
   });
 
   // Issue 372 (design point 10l-1 (a), chosen by the user 2026-11-26): React batches a close and the reopen of the same
@@ -1103,6 +1142,132 @@ describe.each([false, true])('useClick (synchronous: %s)', (synchronous) => {
     expect(menuOpenEvent()).toBeUndefined();
   });
 
+  describe('port: a press made before the trigger attaches', () => {
+    function Early(props: { initialOpen?: boolean } = {}) {
+      vi.useFakeTimers();
+      recordEarlyPresses();
+      const popup = harness({ synchronous, open: props.initialOpen ?? false });
+      popup.attachSession();
+      const reference = element('button');
+      reference.setAttribute('data-base-ui-click-trigger', '');
+      const attachTrigger = () => {
+        popup.attachTrigger(reference, { trigger: { click: {} } });
+        popup.setReference(reference);
+        vi.advanceTimersByTime(0);
+      };
+      return { popup, reference, attachTrigger };
+    }
+
+    it('port: opens the popup as the trigger attaches, once', () => {
+      const { popup, reference, attachTrigger } = Early();
+
+      click(reference);
+      expect(popup.open).toBe(false);
+      attachTrigger();
+
+      expect(popup.changes.map((change) => [change.open, change.details.reason])).toEqual([[true, 'trigger-press']]);
+      vi.advanceTimersByTime(1_000);
+      click(reference);
+      expect(popup.open).toBe(false);
+    });
+
+    it('port: is given up for the later input of the user, and for a wait of more than five seconds', { tags: ['coverage'] }, () => {
+      const pressed = Early();
+      click(pressed.reference);
+      pressed.reference.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      pressed.attachTrigger();
+      expect(pressed.popup.changes).toEqual([]);
+
+      const moved = Early();
+      click(moved.reference);
+      document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      moved.attachTrigger();
+      expect(moved.popup.changes).toEqual([]);
+
+      const waited = Early();
+      click(waited.reference);
+      vi.advanceTimersByTime(5_001);
+      waited.attachTrigger();
+      expect(waited.popup.changes).toEqual([]);
+    });
+
+    // The review of the scenario suite, 2026-12-16: the replay opened the popup and took the focus from where the page had put it.
+    it('port: is given up when the focus moves elsewhere before the trigger attaches, not when it moves to the trigger', () => {
+      const moved = Early();
+      click(moved.reference);
+      element('input').focus();
+      moved.attachTrigger();
+      expect(moved.popup.changes).toEqual([]);
+
+      const pressed = Early();
+      click(pressed.reference);
+      pressed.reference.focus();
+      pressed.attachTrigger();
+      expect(pressed.popup.changes).toHaveLength(1);
+    });
+
+    // Blazor's FocusOnNavigate focuses the new page's heading a round trip after the render on Server, after the user's press.
+    it("port: is kept when the focus moves to an element outside the tab order, as a navigation moves it to the page's heading", () => {
+      const { popup, reference, attachTrigger } = Early();
+      const heading = element('h1');
+      heading.tabIndex = -1;
+      click(reference);
+      heading.focus();
+      attachTrigger();
+      expect([document.activeElement, popup.changes.length]).toEqual([heading, 1]);
+    });
+
+    it('port: is kept for five seconds at most, taken or not', { tags: ['coverage'] }, () => {
+      const kept = () => (globalThis as unknown as Record<symbol, unknown>)[Symbol.for('iodine.earlyPress')];
+      const { reference, attachTrigger } = Early();
+      click(reference);
+      expect(kept()).toBeDefined();
+      attachTrigger();
+      vi.advanceTimersByTime(5_000);
+      expect(kept()).toBeUndefined();
+    });
+
+    // Blazor dispatched the press long ago, so C# takes the verdict of the consumer's onclick from that dispatch.
+    it('port: the replayed press says that its event is over', () => {
+      const { popup, reference, attachTrigger } = Early();
+      click(reference);
+      attachTrigger();
+
+      const presses = synchronous ? popup.pressings : popup.requests.filter((request) => request.method === 'OnPress').map((request) => request.payload);
+      expect(presses).toEqual([expect.objectContaining({ open: true, deferred: true })]);
+    });
+
+    // The consumer's own handler for the press can open the popup in the task between the trigger's attach and the replay.
+    it('port: asks for nothing when the popup opened after the trigger attached', { tags: ['coverage'] }, () => {
+      const { popup, reference } = Early();
+      click(reference);
+      popup.attachTrigger(reference, { trigger: { click: {} } });
+      popup.setReference(reference);
+      popup.setOpen(true, 'none');
+      const changes = popup.changes.length;
+      vi.advanceTimersByTime(0);
+
+      expect([popup.open, popup.changes.length]).toEqual([true, changes]);
+    });
+
+    it('port: leaves alone a popup that opened meanwhile, and a press its trigger already handled', { tags: ['coverage'] }, () => {
+      const open = Early({ initialOpen: true });
+      click(open.reference);
+      open.attachTrigger();
+      expect(open.popup.open).toBe(true);
+
+      const handled = Early();
+      handled.attachTrigger();
+      click(handled.reference);
+      click(handled.reference);
+      expect(handled.popup.open).toBe(false);
+      const changes = handled.popup.changes.length;
+      handled.popup.dispose();
+      handled.attachTrigger();
+      expect(handled.popup.changes).toHaveLength(changes);
+    });
+  });
+
   it('stickIfOpen false closes a hover-opened popup on first click', () => {
     const { popup, reference } = App({ click: { stickIfOpen: false } });
 
@@ -1659,6 +1824,20 @@ describe('useDismiss', () => {
         await settle();
         expect(popup.open).toBe(false);
         expect(reasons()).toEqual(['outside-press', 'trigger-press']);
+      });
+
+      it('port: a press outside that left the focus in the popup is sent once C# answers the Escape before it canceled', { tags: ['coverage'] }, async () => {
+        const { popup, floating, outside, closes } = render('escape-key');
+        const field = document.createElement('input');
+        floating.append(field);
+        field.focus();
+
+        keyDown(document.body);
+        press(outside);
+        expect(closes()).toEqual(['escape-key']);
+        popup.runRequests();
+        await settle();
+        expect(closes()).toEqual(['escape-key', 'outside-press']);
       });
 
       it('port: a close dropped while a trigger\'s close is in flight is sent once C# answers that close canceled', async () => {
@@ -3368,6 +3547,48 @@ describe('useDismiss', () => {
       parent.dispose();
     });
 
+    // The scenario suite, 2026-12-15: a Select in a dialog on Server, opened with ArrowDown, then Escape. The list showed
+    // and its session had not heard of it, so the key closed the dialog with the form in it.
+    it('port: on Server an Escape while the open a list asked for on an arrow key awaits C# is that popup\'s, and once C# answers that nothing opened it is the parent\'s', () => {
+      for (const opens of [true, false]) {
+        const outer = harness({ open: true });
+        outer.attachSession({ session: { dismiss: {} } });
+        const outerFloating = element('div');
+        outer.attachFloating(outerFloating);
+        const inner = harness({ commit: false });
+        inner.attachSession({ session: { dismiss: {}, parentToken: outer.token } });
+        const channel = createTwinChannel(createFakeTwin().twin);
+
+        requestListOpen(getSession(inner.token)!, element('button'), channel, () => channel.report('OnListOpen', {}));
+        if (!opens) {
+          inner.updateSession({ session: { answered: 1 } });
+        }
+        keyDown(outerFloating);
+
+        expect([opens, outer.open, inner.requests.map((request) => request.payload.reason)]).toEqual([opens, opens, opens ? ['escape-key'] : []]);
+        inner.dispose();
+        outer.dispose();
+      }
+    });
+
+    it('port: on WebAssembly C# answers a list\'s open inside the key, so a declined one leaves the next Escape to the parent', () => {
+      const outer = harness({ open: true, synchronous: true });
+      outer.attachSession({ session: { dismiss: {} } });
+      const outerFloating = element('div');
+      outer.attachFloating(outerFloating);
+      const inner = harness({ synchronous: true });
+      inner.attachSession({ session: { dismiss: {}, parentToken: outer.token } });
+
+      const channel = createTwinChannel(createFakeTwin({ synchronous: true }).twin);
+
+      requestListOpen(getSession(inner.token)!, element('button'), channel, () => channel.report('OnListOpen', {}));
+      keyDown(outerFloating);
+
+      expect([outer.open, inner.requests]).toEqual([false, []]);
+      inner.dispose();
+      outer.dispose();
+    });
+
     // ADR 04 Amendments 2026-11-11 (menu.others.spec.ts:205 on Server): the dialog's session was open at the Escape, but
     // its node joins the forest with its floating element's handle, which attached later; the menu found no open child.
     it('port: an open nested popup whose floating element\'s handle has not attached yet blocks its parent\'s Escape, under the parent token its root sent', async () => {
@@ -4602,6 +4823,44 @@ describe('useHoverReferenceInteraction', () => {
       expect([list.style.pointerEvents, second.style.pointerEvents, floating.style.pointerEvents]).toEqual(['none', 'auto', 'auto']);
     });
 
+    // NAV-PTR-12: the polygon the first trigger's leave started still tracks the pointer when it comes back from the popup to
+    // another trigger, and closes itself at the first move after the switch's commit. Base UI's hover state is the Trigger's,
+    // so that close releases no lock but the first trigger's own.
+    it('port: a move after a hover switch from the popup keeps the new trigger\'s lock when the polygon of the trigger left before closes', async () => {
+      const popup = harness();
+      popup.attachSession();
+      const hover: HoverTestOptions = { safePolygon: true, blockPointerEvents: true, blockPointerEventsOnEnter: true, pointerEventsScopeSelector: 'ul', move: false };
+      const list = document.createElement('ul');
+      document.body.append(list);
+      const first = element('button', 'polygon-first');
+      const second = element('button', 'polygon-second');
+      list.append(first, second);
+      popup.attachTrigger(first, { trigger: { hover } });
+      popup.attachTrigger(second, { trigger: { hover } });
+      const floating = element('div');
+      popup.attachFloating(floating, { floating: { hover: {} } });
+      getSession(popup.token)!.dataRef.current.floatingContext = { placement: 'bottom', elements: { domReference: first, floating } } as never;
+      first.getBoundingClientRect = () => hoverRect(0, 0, 60, 20);
+      second.getBoundingClientRect = () => hoverRect(70, 0, 60, 20);
+      floating.getBoundingClientRect = () => hoverRect(0, 22, 120, 60);
+
+      hoverMouse(first, 'mouseenter', { clientX: 10, clientY: 10 });
+      expect(popup.open).toBe(true);
+      hoverMouse(first, 'mouseleave', { clientX: 10, clientY: 21, relatedTarget: floating });
+      hoverMouse(floating, 'mouseenter', { clientX: 10, clientY: 30, relatedTarget: first });
+      hoverMouse(floating, 'mousemove', { clientX: 10, clientY: 30 });
+      expect(list.style.pointerEvents).toBe('');
+
+      hoverMouse(floating, 'mouseleave', { clientX: 80, clientY: 10, relatedTarget: second });
+      hoverMouse(second, 'mouseenter', { clientX: 80, clientY: 10, relatedTarget: floating });
+      await Promise.resolve();
+      expect([list.style.pointerEvents, second.style.pointerEvents]).toEqual(['none', 'auto']);
+      hoverMouse(second, 'mousemove', { clientX: 85, clientY: 12 });
+      hoverMouse(second, 'mousemove', { clientX: 90, clientY: 12 });
+
+      expect([list.style.pointerEvents, second.style.pointerEvents, floating.style.pointerEvents]).toEqual(['none', 'auto', 'auto']);
+    });
+
     // NavigationMenuTrigger.tsx:488-501 (the effect's cleanup; M5 track 2): NAV-EDGE-10, NavigationMenuTrigger.test.tsx
     // "releases the pointer-events lock on the list when the open trigger unmounts".
     it('port: the unmount of the trigger that applied the lock releases it, and another trigger\'s unmount does not', () => {
@@ -5077,6 +5336,30 @@ describe('port: a trigger request in flight (Server)', () => {
     expect(popup.open).toBe(false);
   });
 
+  // FLT-FOC-04 (useFocus.ts:185-233): Base UI's anchor is the trigger from the focus's `setOpen`, so a blur whose 0 ms end
+  // finds the focus back on the trigger keeps the popup open.
+  it('port: a focus that leaves the trigger and is back before the blur ends, while its open awaits the commit, requests no close', async () => {
+    const held = { commit: false };
+    const popup = harness(held);
+    popup.attachSession();
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { focus: {} } });
+    const other = element('button');
+
+    button.focus();
+    other.focus();
+    button.focus();
+    await vi.advanceTimersByTimeAsync(10);
+
+    expect(document.activeElement).toBe(button);
+    expect(summary(popup).filter(([, open]) => open === false)).toEqual([]);
+
+    // Control: a focus that stays away closes it.
+    other.focus();
+    await vi.advanceTimersByTimeAsync(10);
+    expect(summary(popup).filter(([, open]) => open === false)).toEqual([['OnRequest', false, 'trigger-focus']]);
+  });
+
   // FLT-PTR-16 (useHoverReferenceInteraction.ts:454-456): after Base UI's open a move over the open trigger returns early.
   it('port: a move over the trigger while its hover open awaits the commit requests no second open', async () => {
     const held = { commit: false };
@@ -5090,6 +5373,87 @@ describe('port: a trigger request in flight (Server)', () => {
 
     expect(summary(popup)).toEqual([['OnRequest', true, 'trigger-hover']]);
   });
+
+  // MBR-PTR-02, MNU-STA-05 (MenuTrigger.tsx:197-213): a bar trigger presses on `click` while it is the trigger of its open
+  // menu and on `mousedown` otherwise, and C#'s option says which a round trip after the change. A tap sends its
+  // compatibility `mousemove`, which focuses the trigger of an open bar, its `mousedown` and its `click` in one task.
+  function barTrigger(options: { commit: boolean }, event: 'click' | 'mousedown', open = false) {
+    const popup = harness(options);
+    popup.attachSession();
+    const trigger = element('button');
+    popup.attachTrigger(trigger, { trigger: { focus: {}, click: { event, mouseDownAction: 'open', stickIfOpen: false } } });
+    if (open) {
+      popup.setReference(trigger);
+      popup.setOpen(true, 'trigger-press', trigger.id, 'mousedown');
+    }
+    const tap = async () => {
+      hoverPointer(trigger, 'pointerdown', 'touch');
+      hoverMouse(trigger, 'mousedown');
+      hoverMouse(trigger, 'click');
+      await vi.advanceTimersByTimeAsync(50);
+    };
+    return { popup, trigger, tap };
+  }
+
+  it("port: a tap on a bar trigger while its menu's focus open awaits the commit asks for the close with the click, not the mousedown", async () => {
+    const { popup, trigger, tap } = barTrigger({ commit: false }, 'mousedown');
+    trigger.focus();
+    expect(summary(popup)).toEqual([['OnRequest', true, 'trigger-focus']]);
+
+    await tap();
+
+    expect(summary(popup)).toEqual([
+      ['OnRequest', true, 'trigger-focus'],
+      ['OnPress', false, 'trigger-press'],
+    ]);
+    expect((popup.requests[1]?.payload.event as { type: string }).type).toBe('click');
+  });
+
+  it('port: a tap on a bar trigger while the close of its menu awaits the commit opens it again', async () => {
+    const held = { commit: true };
+    const { popup, trigger, tap } = barTrigger(held, 'click', true);
+    held.commit = false;
+    hoverMouse(trigger, 'click');
+    expect(summary(popup)).toEqual([['OnPress', false, 'trigger-press']]);
+
+    await tap();
+
+    expect(summary(popup)).toEqual([
+      ['OnPress', false, 'trigger-press'],
+      ['OnPress', true, 'trigger-press'],
+    ]);
+  });
+
+  // MBR-PTR-01 (MenuTrigger.tsx:209-213): the mousedown that moves a shared menu to a second bar trigger is an opening one for
+  // that trigger, so the click after it is ignored.
+  for (const commit of [true, false]) {
+    it(`port: a press on a second bar trigger of the open menu moves the menu there and its click keeps it open, commit ${commit ? 'at once' : 'awaited'}`, { tags: ['coverage'] }, async () => {
+      const held = { commit: true };
+      const { popup } = barTrigger(held, 'click', true);
+      const second = element('button');
+      popup.attachTrigger(second, { trigger: { focus: {}, click: { event: 'mousedown', mouseDownAction: 'open', stickIfOpen: false } } });
+      held.commit = commit;
+
+      hoverPointer(second, 'pointerdown', 'mouse');
+      hoverMouse(second, 'mousedown');
+      await vi.advanceTimersByTimeAsync(50);
+      hoverMouse(second, 'click');
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(summary(popup)).toEqual([['OnPress', true, 'trigger-press']]);
+      expect(popup.requests[0]?.payload.triggerId).toBe(second.id);
+
+      // The suppression is one click's: the next press on the trigger closes its menu.
+      held.commit = true;
+      popup.setReference(second);
+      popup.setOpen(true, 'trigger-press', second.id, 'mousedown');
+      hoverPointer(second, 'pointerdown', 'mouse');
+      hoverMouse(second, 'mousedown');
+      hoverMouse(second, 'click');
+      await vi.advanceTimersByTimeAsync(50);
+      expect(summary(popup).at(-1)).toEqual(['OnPress', false, 'trigger-press']);
+    });
+  }
 
   // TIP-PTR-18 (TooltipTrigger.tsx:177-184): the tooltip is open by hover, so a nested trigger closes it.
   it('port: a nested trigger entered while the hover open awaits the commit closes the tooltip with trigger-hover', async () => {
@@ -5166,6 +5530,294 @@ describe('port: a trigger request in flight (Server)', () => {
     expect(presses(popup)).toEqual([true, true]);
   });
 
+  // The release-readiness work of 2026-12-17: a request that was lost with the connection gets no answer. Once C# answers a
+  // question sent after it, the page goes by the committed state again, as after a canceled request. Until then the request may
+  // still arrive: a server seconds behind opens the popup late, and the page must treat it as opening all the while.
+  describe('a request lost with the connection, and one a slow server has not taken yet', () => {
+    const escape = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    const pressed = () => {
+      const popup = harness({ channelAnswers: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const button = element('button');
+      popup.attachTrigger(button, { trigger: { click: {} } });
+      const session = getSession(popup.token)!;
+      const declined = vi.fn();
+      session.events.on(OPEN_DECLINED_EVENT, declined);
+      return { popup, button, session, declined };
+    };
+
+    it('port: a lost press counts as declined once C# answers a later question, so the next press opens the popup', async () => {
+      const { popup, button, session, declined } = pressed();
+      popup.line.set('down');
+      press(button);
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect([declined.mock.calls.length, openingTriggerOf(session)]).toEqual([0, button]);
+
+      popup.line.set('up');
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect([declined.mock.calls.length, openingTriggerOf(session), session.dataRef.current.openEvent]).toEqual([1, null, undefined]);
+
+      press(button);
+      expect([presses(popup), popup.open]).toEqual([[true, true], true]);
+    });
+
+    it('port: a press a slow server takes half a minute later is no lost one: an Escape meanwhile closes the popup it opens', async () => {
+      const { popup, button, session, declined } = pressed();
+      popup.line.set('slow');
+      press(button);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect([declined.mock.calls.length, openingTriggerOf(session)]).toEqual([0, button]);
+
+      escape();
+      popup.line.set('up');
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect([popup.changes.map((change) => change.open), popup.open, declined.mock.calls.length]).toEqual([[true, false], false, 0]);
+    });
+
+    it('port: a list\'s open lost with the connection is declined, and one a slow server has not taken yet is not', async () => {
+      for (const state of ['down', 'slow'] as const) {
+        const popup = harness({ commit: false });
+        popup.attachSession();
+        const input = element('input');
+        popup.attachTrigger(input);
+        const session = getSession(popup.token)!;
+        const fake = createFakeTwin();
+        const channel = createTwinChannel(fake.twin);
+        fake.line.set(state);
+
+        requestListOpen(session, input, channel, () => channel.report('OnListOpen', {}));
+        await vi.advanceTimersByTimeAsync(14_000);
+        expect(openingTriggerOf(session)).toBe(input);
+
+        fake.line.set('up');
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect([state, openingTriggerOf(session)]).toEqual([state, state === 'down' ? null : input]);
+        popup.dispose();
+      }
+    });
+
+    // The keys held for a typed text's open go on waiting for it: an arrow's own request before it was lost, the text was not.
+    it('port: a lost open of a list does not decline the open a typed text has asked for since', async () => {
+      const popup = harness({ commit: false });
+      popup.attachSession();
+      const input = element('input');
+      popup.attachTrigger(input);
+      const session = getSession(popup.token)!;
+      const declined = vi.fn();
+      session.events.on(OPEN_DECLINED_EVENT, declined);
+      const fake = createFakeTwin();
+      const channel = createTwinChannel(fake.twin);
+
+      fake.line.set('down');
+      requestListOpen(session, input, channel, () => channel.report('OnListOpen', {}));
+      fake.line.set('up');
+      expectTypedOpen(session, input);
+      await vi.advanceTimersByTimeAsync(20_000);
+
+      expect([declined.mock.calls.length, openingTriggerOf(session)]).toEqual([0, input]);
+    });
+
+    it('port: a close lost with the connection is asked for again by a later Escape, and a slow one is not asked for twice', async () => {
+      for (const state of ['down', 'slow'] as const) {
+        const popup = harness({ open: true });
+        popup.attachSession({ session: { dismiss: {} } });
+        popup.attachFloating(element('div'));
+        popup.line.set(state);
+        escape();
+        await vi.advanceTimersByTimeAsync(14_000);
+        escape();
+        expect(popup.requests).toHaveLength(1);
+
+        popup.line.set('up');
+        await vi.advanceTimersByTimeAsync(1_000);
+        escape();
+        expect([state, popup.requests.length, popup.changes.length, popup.open]).toEqual([state, state === 'down' ? 2 : 1, 1, false]);
+        popup.dispose();
+      }
+    });
+
+    // The third review, 2026-12-17: the person pressed beside the popup, came back to it and worked on; it closed seconds later.
+    for (const [what, to, reasons] of [
+      ['is sent once the loss is known', null, ['escape-key', 'outside-press']],
+      ['is not sent when the focus is back in the popup', 'popup', ['escape-key']],
+      ['is not sent when the focus is back on a trigger, as on a Combobox\'s input', 'trigger', ['escape-key']],
+      ['is not sent when the focus is in a popup inside it', 'inner', ['escape-key']],
+    ] as const) {
+      it(`port: a press outside dropped behind a close that was lost ${what}`, { tags: to ? ['coverage'] : [] }, async () => {
+        const popup = harness({ open: true });
+        popup.attachSession({ session: { dismiss: { outsidePress: true } } });
+        const trigger = element('input');
+        popup.attachTrigger(trigger);
+        const floating = element('div');
+        const field = document.createElement('input');
+        floating.append(field);
+        popup.attachFloating(floating);
+        const outside = element('button');
+        field.focus();
+        popup.line.set('down');
+        escape();
+        outside.focus();
+        outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, composed: true, pointerType: 'mouse', buttons: 1 }));
+        const inner = harness({ open: true });
+        inner.attachSession({ session: { parentToken: popup.token } });
+        const innerFloating = element('div');
+        const innerField = document.createElement('input');
+        innerFloating.append(innerField);
+        inner.attachFloating(innerFloating);
+        if (to !== null) {
+          ({ popup: field, trigger, inner: innerField })[to].focus();
+        }
+        popup.line.set('up');
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect([popup.requests.map((request) => (request.payload as { reason: string }).reason), popup.open]).toEqual([reasons, to !== null]);
+      });
+    }
+
+    it('port: an Escape dropped behind a close that was lost is sent once the loss is known, with the focus in the popup', async () => {
+      const popup = harness({ open: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const floating = element('div');
+      const field = document.createElement('input');
+      floating.append(field);
+      popup.attachFloating(floating);
+      field.focus();
+      const session = getSession(popup.token)!;
+      const fake = createFakeTwin();
+      const channel = createTwinChannel(fake.twin);
+      fake.line.set('down');
+      claimSessionClose(session, 'focus-out');
+      awaitSessionAnswer(session, channel, channel.report('OnFocusOutClose', {}));
+      escape();
+      fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect([popup.changes.map((change) => change.details.reason), popup.open]).toEqual([['escape-key'], false]);
+    });
+
+    it('port: a module\'s claim of a close ends once the close is known to be lost and tells the module, and not before', async () => {
+      const popup = harness({ open: true });
+      popup.attachSession();
+      const session = getSession(popup.token)!;
+      const lost = vi.fn();
+      const fake = createFakeTwin();
+      const channel = createTwinChannel(fake.twin);
+      fake.line.set('down');
+
+      expect(claimSessionClose(session, 'focus-out', lost)).not.toBeNull();
+      awaitSessionAnswer(session, channel, channel.report('OnFocusOutClose', {}));
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect([claimSessionClose(session), lost.mock.calls.length]).toEqual([null, 0]);
+
+      fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(lost).toHaveBeenCalledTimes(1);
+      expect(claimSessionClose(session)).not.toBeNull();
+    });
+
+    it('port: a request C# answered is not declined later', { tags: ['coverage'] }, async () => {
+      const popup = harness();
+      popup.attachSession();
+      const button = element('button');
+      popup.attachTrigger(button, { trigger: { click: {} } });
+      const session = getSession(popup.token)!;
+      const declined = vi.fn();
+      session.events.on('opendeclined', declined);
+
+      press(button);
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(popup.open).toBe(true);
+      expect(session.dataRef.current.openEvent?.type).toBe('click');
+      expect(declined).not.toHaveBeenCalled();
+    });
+
+    it('port: the wait for an answer ends with the answer, with the session, and never starts on WebAssembly', { tags: ['coverage'] }, () => {
+      const answered = harness();
+      answered.attachSession();
+      const button = element('button');
+      answered.attachTrigger(button, { trigger: { click: {} } });
+      press(button);
+      expect([answered.open, vi.getTimerCount()]).toEqual([true, 0]);
+
+      const left = harness({ commit: false });
+      const session = left.attachSession();
+      const other = element('button');
+      const trigger = left.attachTrigger(other, { trigger: { click: {} } });
+      press(other);
+      trigger.dispose();
+      session.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+
+      const synchronous = harness({ synchronous: true, commit: false });
+      synchronous.attachSession();
+      const wasm = element('button');
+      synchronous.attachTrigger(wasm, { trigger: { click: {} } });
+      press(wasm);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('port: the wait for a close ends when C# answers it', { tags: ['coverage'] }, () => {
+      const popup = harness({ open: true });
+      popup.attachSession();
+      const settle = claimSessionClose(getSession(popup.token)!)!;
+
+      settle(false);
+
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('port: an update that answers nothing does not put off the end of a lost press', async () => {
+      const { popup, button, declined } = pressed();
+      popup.line.set('down');
+      press(button);
+      popup.line.set('up');
+      await vi.advanceTimersByTimeAsync(3_000);
+      popup.updateSession({});
+      await vi.advanceTimersByTimeAsync(2_000);
+
+      expect(declined).toHaveBeenCalledTimes(1);
+    });
+
+    it('port: a popup whose move to another trigger was lost goes back to the trigger it is open for', async () => {
+      const popup = harness({ open: true });
+      popup.attachSession();
+      const [first, second] = [element('button'), element('button')];
+      const hover = { trigger: { hover: { mouseOnly: false, move: false, delay: 0 } } };
+      popup.attachTrigger(first, hover);
+      popup.attachTrigger(second, hover);
+      popup.setReference(first);
+      const session = getSession(popup.token)!;
+      popup.line.set('down');
+
+      second.dispatchEvent(new MouseEvent('mouseenter', { relatedTarget: first }));
+      await vi.advanceTimersByTimeAsync(10);
+      expect(session.domReferenceElement).toBe(second);
+      popup.line.set('up');
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      expect(session.domReferenceElement).toBe(first);
+    });
+
+    it('port: a close C# took whose answer was lost ends after further questions', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      popup.attachFloating(element('div'));
+      const session = getSession(popup.token)!;
+      popup.line.set('down');
+      escape();
+      popup.line.set('up');
+      // The answered counter moves before the store runs; the answer itself is lost.
+      popup.updateSession({ session: { dismiss: {}, answered: 1 } });
+      expect(isSessionCloseInFlight(session)).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(15_000);
+
+      expect(isSessionCloseInFlight(session)).toBe(false);
+    });
+  });
+
   // NAV-PTR-05, NAV-PTR-07 (ADR 04 Amendments 2026-12-02): NavigationMenu's `toggle: isActiveItem` (`toggleActive`) is read
   // in the browser. Two triggers of one session, as a navigation menu's, with its click role.
   const toggleActiveClick = { toggleActive: true, patientClick: true };
@@ -5214,6 +5866,45 @@ describe('port: a trigger request in flight (Server)', () => {
 
     press(second);
     expect(popup.open).toBe(false);
+  });
+
+  // ComboboxTrigger.tsx:196-199 (CMB-PTR-02): the press makes the trigger the floating root's reference before useClick reads
+  // it, so it closes a popup whose reference is another element (the input), which an ordinary trigger's press keeps open.
+  it('port: with takesReference, a press closes an open popup whose reference is another element', () => {
+    const pressWith = (click: { event: 'mousedown'; takesReference?: boolean }) => {
+      const popup = harness({ open: true });
+      popup.attachSession();
+      const input = element('input');
+      const button = element('button');
+      popup.attachTrigger(input, { trigger: {} });
+      popup.attachTrigger(button, { trigger: { click } });
+      popup.setReference(input);
+      hoverPointer(button, 'pointerdown', 'mouse');
+      hoverMouse(button, 'mousedown');
+      hoverMouse(button, 'click');
+      vi.advanceTimersToNextFrame();
+      return presses(popup);
+    };
+
+    expect(pressWith({ event: 'mousedown' })).toEqual([true]);
+    expect(pressWith({ event: 'mousedown', takesReference: true })).toEqual([false]);
+  });
+
+  // The press takes the reference on its mousedown, so a click without one (a script's `click()`, a key on the trigger) meets
+  // the input as the reference and leaves the popup open, as a click on any inactive trigger does (useClick.ts:100-105).
+  it('port: with takesReference, a click without a mousedown keeps an open popup whose reference is another element', { tags: ['coverage'] }, () => {
+    const popup = harness({ open: true });
+    popup.attachSession();
+    const input = element('input');
+    const button = element('button');
+    popup.attachTrigger(input, { trigger: {} });
+    popup.attachTrigger(button, { trigger: { click: { event: 'mousedown', takesReference: true } } });
+    popup.setReference(input);
+
+    button.click();
+
+    expect(presses(popup)).toEqual([true]);
+    expect(popup.open).toBe(true);
   });
 
   // Two answers that reach the session in one update: the earlier one, a canceled reopen's, must still remove its mark.

@@ -1,5 +1,7 @@
+using Iodine.Headless.Blazor.Rendering;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Iodine.Headless.Blazor;
 
@@ -17,6 +19,9 @@ public sealed class CspProvider : ComponentBase
     private readonly CspProviderContext context = new();
     private RenderFragment? cascadedContent;
     private RenderFragment? cascade;
+
+    [Inject]
+    private IServiceProvider Services { get; set; } = null!;
 
     /// <summary>Gets or sets the nonce placed on the inline <c>style</c> and <c>script</c> elements the components render.</summary>
     /// <value>
@@ -42,8 +47,12 @@ public sealed class CspProvider : ComponentBase
     /// <inheritdoc />
     protected override void OnParametersSet()
     {
-        // The readers subscribed to the fixed cascade re-render now, in the batch that applies the new values.
-        context.Set(Nonce, DisableStyleElements);
+        // The parts that render a style element read the values while they render, so each renders at its next parameter set.
+        // Optional: the provider works in an app without the library's services, which then renders no part to tell.
+        if (context.Set(Nonce, DisableStyleElements))
+        {
+            Services.GetService<PartIdGenerator>()?.ConfigurationChanged();
+        }
 
         if (cascade is null || !ReferenceEquals(cascadedContent, ChildContent))
         {

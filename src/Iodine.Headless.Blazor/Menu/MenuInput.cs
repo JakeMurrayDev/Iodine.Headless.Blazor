@@ -95,7 +95,7 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
         MenuFilterRootContext current = RootContext?.Filter ?? throw MenuParts.MissingFilter("Input");
         filter = current;
         frozenValue = current.Query;
-        subscription = RootContext.Subscribe(RequestRender);
+        subscription = RootContext.Subscribe(OnRootChanged);
         open = subscription.Select(MenuSelectors.Open);
         keyboardOpen = subscription.Select(MenuSelectors.KeyboardOpen);
         filterSubscription = current.Subscribe(RequestRender);
@@ -206,9 +206,18 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
 
     private void RequestRender() => _ = InvokeAsync(StateHasChanged);
 
-    private Task SendInputAckAsync() => module?.UpdateIfAttachedAsync(Options()) ?? Task.CompletedTask;
+    // MNU-ANI-09's and FOC-14's notes of 2026-12-17: the menu's session sends its open state with the commit, ahead of the
+    // render's batch. The Input sends its own then too; sent after the render, it reached a Server page one round trip after
+    // the popup was drawn, and the keys and the text typed until then met an input that had the old state.
+    private void OnRootChanged()
+    {
+        InvokeObserved(SendOptionsAsync);
+        RequestRender();
+    }
 
-    // The Input's options, after each render and with the acknowledgement of an edit.
+    private Task SendOptionsAsync() => module?.UpdateIfAttachedAsync(Options()) ?? Task.CompletedTask;
+
+    // The Input's options: with a change of the open state, after each render and with the acknowledgement of an edit.
     private MenuFilterOptions Options() => new()
     {
         Part = MenuFilterTwin.InputPart,
@@ -248,7 +257,7 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
             if (change.Seq > inputAck)
             {
                 inputAck = change.Seq;
-                _ = InvokeAsync(SendInputAckAsync);
+                InvokeObserved(SendOptionsAsync);
             }
         }
     }

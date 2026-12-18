@@ -265,6 +265,9 @@ internal sealed class MenuFilterRootContext
     private string? flushedQuery;
     private Func<string, string, bool>? flushedMatch;
     private bool dirty;
+
+    // Whether the menu showed no item when the visible-set subscribers last heard of it; null until the first flush.
+    private bool? announcedEmpty;
     private CultureInfo? defaultCulture;
     private Func<string, string, bool>? defaultMatch;
     private readonly MenuSubscription rootSubscription;
@@ -272,6 +275,7 @@ internal sealed class MenuFilterRootContext
     private readonly MenuSelection<bool> mounted;
     private bool wasOpen;
     private string? closeQuery;
+    private bool resetPending;
     private string? ownedKey;
     private int inputs;
     private bool inputCheckPending;
@@ -279,6 +283,10 @@ internal sealed class MenuFilterRootContext
     private int pendingRequests;
     private Dictionary<string, MenuFilterItem>? itemsById;
     private long lookupSlots;
+
+    // The element is known after the render that mounts the input, which is after the nested menus took their parameters.
+    /// <summary>Occurs when <see cref="InputElement"/> changed.</summary>
+    public event Action? InputElementChanged;
 
     /// <summary>Initializes a new instance of the <see cref="MenuFilterRootContext"/> class.</summary>
     /// <param name="provider">The provider the root consumed.</param>
@@ -442,7 +450,14 @@ internal sealed class MenuFilterRootContext
     // MenuRoot.tsx:543 (M5 track 12): a submenu's nested close returns focus to this menu's input.
     /// <summary>Records the input's element.</summary>
     /// <param name="element">The element, or <see langword="null"/> when no input is rendered.</param>
-    public void SetInputElement(ElementReference? element) => InputElement = element;
+    public void SetInputElement(ElementReference? element)
+    {
+        if (!string.Equals(InputElement?.Id, element?.Id, StringComparison.Ordinal))
+        {
+            InputElement = element;
+            InputElementChanged?.Invoke();
+        }
+    }
 
     // MNU-API-59, EVT-14 (option (a), the orchestrator's 2026-11-12 grant): Base UI's router stops the Input's editing keys,
     // so a popup's consumer onkeydown never hears them (useMenuFilterKeyDown.ts:138-140). The Input reports each such key
@@ -608,19 +623,32 @@ internal sealed class MenuFilterRootContext
     /// <returns>A task that completes when the request ran.</returns>
     public async Task RequestQueryAsync(string value, EventReason reason, EventSnapshot? snapshot)
     {
-        if (reason is EventReason.InputChange or EventReason.InputClear)
+        bool isEdit = reason is EventReason.InputChange or EventReason.InputClear;
+        if (isEdit)
         {
             inputText = value;
         }
 
-        pendingRequests++;
-        try
+        // MNU-STA-21's note of 2026-12-17 (FilterDropdownInput.tsx:45-53): on Server an edit typed before the close reached
+        // the browser arrives after the close has reset the query; it is dropped, and the revision below writes the closing
+        // query back over it.
+        if (!isEdit || open.Value)
         {
-            await provider.RequestValueAsync(value, reason, snapshot);
-        }
-        finally
-        {
-            pendingRequests--;
+            pendingRequests++;
+            try
+            {
+                await provider.RequestValueAsync(value, reason, snapshot);
+            }
+            finally
+            {
+                pendingRequests--;
+            }
+
+            // MNU-EVT-18's note of 2026-12-17: the consumer closed the menu inside the request, ahead of the query's commit.
+            if (isEdit && !open.Value && provider.Value.Length > 0)
+            {
+                CloseQuery();
+            }
         }
 
         // A canceled or rewritten request moves the revision only now, after the parts heard the provider: they hear it again.
@@ -706,7 +734,6 @@ internal sealed class MenuFilterRootContext
         dirty = false;
         flushedQuery = query;
         flushedMatch = match;
-        bool wasEmpty = Engine.IsEmpty;
         Engine.PublishItems();
         // MNU-STA-19 (useListNavigation.ts:403-409): Base UI's list resets the highlight on every close, while the list
         // mirror can keep the last item's id when the popup unmounts before the module reports the close; until an opening's
@@ -720,7 +747,13 @@ internal sealed class MenuFilterRootContext
         }
 
         ApplyHighlight(PendingHighlight);
-        if (Engine.IsEmpty != wasEmpty)
+        // MNU-STA-23: the registry counts an item as it registers, so the state before this flush already has the new items; what
+        // the subscribers last heard does not. The first flush announces nothing: an Empty reads the state once it is ready.
+        if (announcedEmpty is null)
+        {
+            announcedEmpty = Engine.IsEmpty;
+        }
+        else if (Engine.IsEmpty != announcedEmpty)
         {
             Notify();
         }
@@ -737,15 +770,7 @@ internal sealed class MenuFilterRootContext
         wasOpen = isOpen;
         if (closed && provider.Value.Length > 0)
         {
-            closeQuery = provider.Value;
-
-            // The sweep of 2026-12-02 (ADR 05 Amendments 2026-12-02): the reset's query request, the consumer's
-            // OnValueChange among it, fails into the provider instead of a discarded task.
-            Task reset = ResetOnCloseAsync();
-            if (provider.Owner is { } owner)
-            {
-                ConsumerTasks.Observe(reset, owner);
-            }
+            CloseQuery();
         }
         else if ((isOpen || !mounted.Value) && closeQuery is not null)
         {
@@ -773,10 +798,29 @@ internal sealed class MenuFilterRootContext
         }
     }
 
+    private void CloseQuery()
+    {
+        closeQuery = provider.Value;
+        if (resetPending)
+        {
+            return;
+        }
+
+        // The sweep of 2026-12-02 (ADR 05 Amendments 2026-12-02): the reset's query request, the consumer's
+        // OnValueChange among it, fails into the provider instead of a discarded task.
+        resetPending = true;
+        Task reset = ResetOnCloseAsync();
+        if (provider.Owner is { } owner)
+        {
+            ConsumerTasks.Observe(reset, owner);
+        }
+    }
+
     private async Task ResetOnCloseAsync()
     {
         // After the close's own commit, not inside the store's notification.
         await Task.Yield();
+        resetPending = false;
         await provider.RequestValueAsync("", EventReason.PopupClose, null);
         Track();
         Flush();
@@ -826,6 +870,7 @@ internal sealed class MenuFilterRootContext
 
     private void Notify()
     {
+        announcedEmpty = Engine.IsEmpty;
         for (int i = 0; i < subscribers.Count; i++)
         {
             subscribers[i]();

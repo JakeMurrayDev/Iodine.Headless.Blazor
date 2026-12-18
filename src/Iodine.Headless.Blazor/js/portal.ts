@@ -31,6 +31,7 @@ import { disableFocusInside, enableFocusInside, getNextTabbable, getPreviousTabb
 import { platform } from './platform';
 import {
   applyConsumerStyle,
+  disposeWithCircuit,
   parseOptions,
   registerDocument,
   registerShadowRoot,
@@ -158,7 +159,7 @@ export function resolveContainer(options: PortalOptions, references: TwinReferen
  * consumer's style, and keeps both until `update` changes them or `dispose` restores the node.
  * @param elementOrId The portal node, its id, or `null` when Blazor could not revive it (inside a shadow root).
  * @param optionsJson The `PortalOptions` JSON.
- * @param _twinReference The twin; the portal reports nothing to it yet.
+ * @param twinReference The twin; the portal reports nothing to it yet, and leaves with its circuit.
  * @param references The container's reference, when the options name one.
  * @param captures The capture ids of the node and of the references, which find them inside a shadow root.
  * @returns The handle with `update(optionsJson, references)` and `dispose()`; the live handle when the node is already attached.
@@ -166,7 +167,7 @@ export function resolveContainer(options: PortalOptions, references: TwinReferen
 export function attach(
   elementOrId: Element | string | null,
   optionsJson: string,
-  _twinReference: DotNetTwin,
+  twinReference: DotNetTwin,
   references?: TwinReferences,
   captures?: TwinCaptures,
 ): TwinHandle {
@@ -363,5 +364,5 @@ export function attach(
     },
   };
   node[attachedHandle] = handle;
-  return handle;
+  return disposeWithCircuit(twinReference, handle);
 }

@@ -212,8 +212,10 @@ public sealed partial class PreviewCardBackdrop : PartBase<PreviewCardBackdropSt
     private async Task AttachAsync(TransitionsTwin twin, PreviewCardStoreView current)
     {
         await twin.PrepareAsync();
-        if (disposed || transitions != twin)
+        if (disposed || transitions != twin || (Element is null && Id is null))
         {
+            // `Enabled` can take the element while the module loads; the render that brings one back attaches it.
+            attaching = null;
             return;
         }
 

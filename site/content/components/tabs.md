@@ -13,10 +13,10 @@ Assemble the parts:
 ```razor title="Anatomy"
 <TabsRoot TValue="string">
     <TabsList>
-        <TabsTab />
+        <TabsTab Value="@("overview")" />
         <TabsIndicator />
     </TabsList>
-    <TabsPanel />
+    <TabsPanel Value="@("overview")" />
 </TabsRoot>
 ```
 

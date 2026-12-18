@@ -290,6 +290,7 @@ describe('no L4', () => {
     const result = run([
       'tests/Iodine.Headless.Blazor.Tests/Store/StoreTests.cs',
       'tests/Iodine.Headless.Blazor.Tests.Components/Rendering/RenderPipelineTests.cs',
+      'tests/Iodine.Headless.Blazor.Tests.SourceCompatibility/Consumer/TabsConsumer.razor',
       'tests/Iodine.Headless.Blazor.Tests.Generators/PartState/PartStateGeneratorTests.cs',
     ]);
     expect(result).toMatchObject({ docs: false, code: true, l4: 'none', runL4: false });
@@ -326,9 +327,21 @@ describe('no L4', () => {
     expect(run(['docs/guides/base-ui-to-iodine.md'])).toMatchObject({ docs: true, code: false, site: true });
     expect(run(['Directory.Packages.props']).site).toBe(true);
     expect(run(['src/Iodine.Headless.Blazor/Tabs/TabsRoot.cs']).site).toBe(true);
+    expect(run(['README.md']).site).toBe(true);
     expect(run(['docs/components/tabs.md']).site).toBe(false);
     expect(run(['samples/README.md']).site).toBe(false);
     expect(run(['tests/browser/tabs.spec.ts']).site).toBe(false);
+  });
+
+  it('the consumers job runs for what the package is made from and for its own tests, and for nothing else', () => {
+    expect(run(['tests/consumers/run.mjs', 'tests/consumers/apps/Web/Program.cs'])).toMatchObject({ code: true, consumers: true, l4: 'none', runL4: false });
+    for (const path of ['src/Iodine.Headless.Blazor/Tabs/TabsRoot.cs', 'src/Iodine.Headless.Blazor.Generators/PartStateGenerator.cs', 'Directory.Build.props', 'global.json', '.node-version', 'LICENSE', 'docs/guides/base-ui-to-iodine.md', '.github/scripts/assert-package.mjs', '.github/actions/setup/action.yml', '.github/workflows/ci.yml']) {
+      expect(run([path]).consumers, path).toBe(true);
+    }
+    for (const path of ['docs/components/tabs.md', 'samples/README.md', 'site/content/index.md', 'tests/browser/tabs.spec.ts']) {
+      expect(run([path]).consumers, path).toBe(false);
+    }
+    expect(run([], { event: 'push' }).consumers).toBe(true);
   });
 
   it('documents and a family change together run docs-lint and the family\'s specs', () => {
@@ -532,6 +545,7 @@ describe('workflow outputs', () => {
         'docs=false',
         'code=true',
         'site=true',
+        'consumers=true',
         'l4=scoped',
         'run-l4=true',
         'families=tabs',

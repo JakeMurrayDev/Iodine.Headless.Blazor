@@ -26,7 +26,8 @@ namespace Iodine.Headless.Blazor;
 //   during the first attach awaits that attach instead of attaching again.
 // - The options are built only for an attach or when their inputs changed (the container, the enclosing node it resolves
 //   to, the lite flag, the consumer's style; ADR 16 rule 7, the Collapsible precedent), so a render that changes nothing
-//   builds nothing and sends nothing, and the container crosses through TwinReferences, its one boxing site.
+//   builds nothing and sends nothing, and the container crosses through TwinReferences, its one boxing site. The renders
+//   that wait for one attach resume in no set order, so the newest one's container wins (ADR 04 Amendments 2026-12-17).
 /// <summary>Renders a portal's wrapper, guards and owner, and moves its node through the <c>portal</c> module.</summary>
 internal sealed class PopupPortalBehavior : IAsyncDisposable
 {
@@ -39,6 +40,8 @@ internal sealed class PopupPortalBehavior : IAsyncDisposable
     private TwinHandle<PortalOptions>? handle;
     private Task? attaching;
     private int generation;
+    private int calls;
+    private int sentCall;
     private ElementReference? attachedNode;
     private bool built;
     private PortalContainerValue? builtContainer;
@@ -96,7 +99,9 @@ internal sealed class PopupPortalBehavior : IAsyncDisposable
         ElementReference? enclosing = container is null ? Enclosing?.Node : null;
         if (handle is not null && attachedNode is { } attached && SameElement(attached, node.Value) && SameInputs(container, enclosing))
         {
-            // ADR 16 rule 7: nothing the module reads changed, so nothing is built or sent, and no async work starts.
+            // ADR 16 rule 7: nothing the module reads changed, so nothing is built or sent, and no async work starts. The
+            // render counts as the newest, so one that still waits for the attach sends nothing over it.
+            sentCall = ++calls;
             return Task.CompletedTask;
         }
 
@@ -265,6 +270,7 @@ internal sealed class PopupPortalBehavior : IAsyncDisposable
 
     private async Task SyncNodeAsync(ElementReference node, PortalContainerValue? container, ElementReference? enclosing)
     {
+        int call = ++calls;
         if (attachedNode is { } attached && !SameElement(attached, node))
         {
             // Issue 381: reset before the old handle's disposal round trip. A render during it attaches the new node and
@@ -280,6 +286,7 @@ internal sealed class PopupPortalBehavior : IAsyncDisposable
             if (attaching is null)
             {
                 (PortalOptions options, TwinReferences? references) = Build(container, enclosing);
+                sentCall = call;
                 attaching = AttachAsync(node, options, references);
             }
 
@@ -292,10 +299,14 @@ internal sealed class PopupPortalBehavior : IAsyncDisposable
             }
         }
 
-        if (handle is not null && !SameInputs(container, enclosing))
+        if (handle is not null && call >= sentCall)
         {
-            (PortalOptions options, TwinReferences? references) = Build(container, enclosing);
-            await handle.UpdateAsync(options, references);
+            sentCall = call;
+            if (!SameInputs(container, enclosing))
+            {
+                (PortalOptions options, TwinReferences? references) = Build(container, enclosing);
+                await handle.UpdateAsync(options, references);
+            }
         }
 
         if (!guardsBefore && RendersGuards)
@@ -312,7 +323,7 @@ internal sealed class PopupPortalBehavior : IAsyncDisposable
         TwinHandle<PortalOptions> attached;
         try
         {
-            attached = await twin.AttachAsync(node, options, references);
+            attached = await twin.AttachOrThrowAsync(node, options, references);
         }
         catch (JSException)
         {

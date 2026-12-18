@@ -4,9 +4,13 @@
 // `role="option"`, the arrows), with the geometry stubbed as Base UI's test stubs it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { styleWriter } from './dom';
+import { attach as attachFocusManager } from './focus-manager';
+import { claimSessionClose, getSession, noteDroppedClose } from './interactions';
 import { attach, FIRST_PLACEMENT_WAIT_MS, getArrowVisibility, getTargetScrollTop, POSITIONER_PART, SCROLL_ARROW_PART, TRIGGER_PART } from './select';
+import { setAligned } from './positioning';
 import type { TwinHandle } from './twin';
 import { createFakeTwin } from './test-support/fake-twin';
+import { createPopupHarness } from './test-support/interactions-harness';
 
 // The `positioning` handle of the positioner is not attached here: `setAligned` answers as a live handle would, running
 // the aligned pass at once.
@@ -28,6 +32,7 @@ afterEach(() => {
   for (const handle of handles.splice(0)) {
     handle.dispose();
   }
+  vi.unstubAllGlobals();
   document.body.replaceChildren();
   vi.useRealTimers();
 });
@@ -377,6 +382,113 @@ describe('select module: aligned placement (port titles)', () => {
     return { positioner, popup, placements, update };
   }
 
+  // The 1.0.0 readiness work, 2026-12-17: the `positioning` handle waits, hidden, where C# rendered the popup as placed over
+  // its trigger (positioning.test.ts). Options of the closed popup can come after the render that opened it.
+  it('port: tells the Positioner when an open is not placed over the trigger, and nothing while the popup is closed', () => {
+    vi.mocked(setAligned).mockClear();
+    const { positioner, update } = alignedPlacement([], { open: false, mounted: false });
+    expect(vi.mocked(setAligned)).not.toHaveBeenCalled();
+    update({ open: true, mounted: true, touchOpened: true });
+    expect(vi.mocked(setAligned).mock.calls).toEqual([[positioner, false]]);
+  });
+
+  // The 1.0.0 readiness work, 2026-12-17: on Server C#'s options of a reopen come a round trip after the render that shows it,
+  // and the popup stood against its trigger until then.
+  describe('port: a popup that stayed mounted and opens again', () => {
+    const closed = { open: false, mounted: false };
+
+    /** Opens, closes and shows the popup again as C#'s renders do, with C#'s options of the open still to come. */
+    async function reopened(press?: () => void) {
+      const placement = alignedPlacement(['Item 0', 'Item 1']);
+      const { positioner, update } = placement;
+      const trigger = document.querySelector('button')!;
+      handles.push(attach(trigger, JSON.stringify({ part: TRIGGER_PART, open: false }), createFakeTwin().twin, []));
+      const render = async (open: boolean) => {
+        positioner.toggleAttribute('data-open', open);
+        positioner.hidden = !open;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      };
+      await render(true);
+      await render(false);
+      update(closed);
+      expect([placement.placements(), positioner.style.left]).toEqual([1, '']);
+      press?.();
+      await render(true);
+      return { ...placement, trigger, render };
+    }
+
+    it('is placed when the page shows it, and C#\'s options of the open then change nothing', async () => {
+      const { positioner, placements, update } = await reopened();
+      expect([placements(), positioner.style.left]).toEqual([2, '100px']);
+
+      // Options of the closed popup can come after the render that opened it.
+      update({ ...closed, itemsRevision: 1 });
+      update({ itemsRevision: 1 });
+      expect([placements(), positioner.style.left]).toEqual([2, '100px']);
+    });
+
+    it('is placed again when C#\'s options of the open name another text', async () => {
+      const { placements, update } = await reopened();
+      update({ selectedTextId: 'text-b' });
+      expect(placements()).toBe(3);
+      update({ selectedTextId: 'text-c' });
+      expect(placements()).toBe(3);
+    });
+
+    it('is left against its trigger for C# to decide when a touch opened it, and not after a key', async () => {
+      const touch = () => document.querySelector('button')!.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'touch' }));
+      const byTouch = await reopened(touch);
+      expect([byTouch.placements(), byTouch.positioner.style.left]).toEqual([1, '']);
+      byTouch.update({ touchOpened: true });
+      expect(byTouch.placements()).toBe(1);
+
+      document.body.replaceChildren();
+      const byKey = await reopened(() => {
+        touch();
+        document.querySelector('button')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      });
+      expect(byKey.placements()).toBe(2);
+    });
+
+    // The review of 2026-12-17: a popup whose exit had just ended was measured while still hidden, and stood with no height.
+    it('is placed after the other observers of that render have shown the popup', async () => {
+      const { popup, positioner, trigger, render, update } = await reopened();
+      await render(false);
+      update(closed);
+      popup.hidden = true;
+      const measured: unknown[] = [];
+      trigger.getBoundingClientRect = () => {
+        measured.push(popup.hidden);
+        return new DOMRect(100, 200, 160, 40);
+      };
+      const transitions = new MutationObserver(() => {
+        popup.hidden = false;
+      });
+      transitions.observe(positioner, { attributes: true });
+      await render(true);
+      transitions.disconnect();
+      expect(measured.length).toBeGreaterThan(0);
+      expect(measured).not.toContain(true);
+    });
+
+    it('is not taken for a touch open after a press on the trigger of the open popup', async () => {
+      const { positioner, trigger, placements, render, update } = await reopened();
+      trigger.setAttribute('aria-expanded', 'true');
+      trigger.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerType: 'touch' }));
+      trigger.setAttribute('aria-expanded', 'false');
+      await render(false);
+      update(closed);
+      await render(true);
+      expect([placements(), positioner.style.left]).toEqual([3, '100px']);
+    });
+
+    it('lets its placement go when the page hides it, ahead of C#\'s options of the close', { tags: ['coverage'] }, async () => {
+      const { positioner, render } = await reopened();
+      await render(false);
+      expect(positioner.style.left).toBe('');
+    });
+  });
+
   it('keeps the placement when the item map changes while open, clearing only the heights (SEL-POS-13)', () => {
     const { positioner, placements, update } = alignedPlacement();
     expect(placements()).toBe(1);
@@ -582,6 +694,37 @@ describe('select module: aligned placement (port titles)', () => {
     expect(fallbacks()).toBe(1);
     expect(fake.reports.some((report) => report.method === 'OnPlaced')).toBe(true);
   });
+
+  // SEL-POS-04 (SelectPopup.tsx's `isPinchZoomed`): WebKit alone reports rects of the pinched page.
+  it.each([
+    { webkit: true, scale: 2, fallbacks: 1 },
+    { webkit: true, scale: 1, fallbacks: 0 },
+    { webkit: false, scale: 2, fallbacks: 0 },
+  ])('port: a pinch-zoomed page falls back on WebKit alone (webkit=$webkit, scale=$scale)', { tags: ['coverage'] }, async ({ webkit, scale, fallbacks }) => {
+    vi.resetModules();
+    vi.doMock('./platform', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('./platform')>();
+      return { ...actual, platform: { ...actual.platform, engine: { ...actual.platform.engine, webkit } } };
+    });
+    const module = await import('./select');
+    vi.doUnmock('./platform');
+    vi.stubGlobal('visualViewport', { scale });
+    Object.defineProperty(document.documentElement, 'clientHeight', { value: 800, configurable: true });
+    Object.defineProperty(document.documentElement, 'clientWidth', { value: 1000, configurable: true });
+    const trigger = document.createElement('button');
+    const positioner = document.createElement('div');
+    const popup = document.createElement('div');
+    positioner.append(popup);
+    document.body.append(trigger, positioner);
+    trigger.getBoundingClientRect = () => new DOMRect(100, 200, 160, 40);
+    positioner.getBoundingClientRect = () => new DOMRect(110, 240, 180, 120);
+
+    const fake = createFakeTwin();
+    const options = { part: POSITIONER_PART, open: true, mounted: true, alignItemWithTrigger: true, trigger: 0, popup: 1 };
+    handles.push(module.attach(positioner, JSON.stringify(options), fake.twin, [trigger, popup]));
+
+    expect(fake.reports.filter((report) => report.method === 'OnAlignedChange')).toHaveLength(fallbacks);
+  });
 });
 
 describe('select module: attach order (port titles)', () => {
@@ -672,6 +815,85 @@ describe('select module: the trigger (port titles)', () => {
     label.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 300, clientY: 300 }));
 
     expect(fake.reports.filter((report) => report.method === 'OnCancelOpen')).toEqual([]);
+  });
+
+  // The review of 0b50aeae, 2026-12-16: on Server a Tab right behind an Escape leaves from the popup while the Escape's close is
+  // in flight. The trigger has no blur, the focus manager's close is dropped, and the field was never touched or validated.
+  function blursBehindClose(reason: string, outcome: 'commits' | 'is canceled', focusOn: 'next' | 'trigger'): { blurs: number; replays: number } {
+    const popup = createPopupHarness({ open: true });
+    const trigger = document.createElement('button');
+    const next = document.createElement('button');
+    document.body.append(trigger, next);
+    popup.attachSession();
+    popup.attachTrigger(trigger);
+    popup.setReference(trigger);
+    const fake = createFakeTwin();
+    handles.push(attach(trigger, JSON.stringify({ part: TRIGGER_PART, open: true }), fake.twin, []));
+    const session = getSession(popup.token)!;
+    const release = claimSessionClose(session, reason)!;
+
+    const replayed = vi.fn();
+    noteDroppedClose(session, replayed, true);
+    (focusOn === 'next' ? next : trigger).focus();
+    if (outcome === 'commits') {
+      popup.setOpen(false, reason);
+    } else {
+      release(false);
+    }
+
+    return { blurs: fake.reports.filter((report) => report.method === 'OnTriggerBlur').length, replays: replayed.mock.calls.length };
+  }
+
+  it('port: the field hears of a focus that left the popup behind an Escape once that close commits', () => {
+    expect(blursBehindClose('escape-key', 'commits', 'next')).toEqual({ blurs: 1, replays: 0 });
+  });
+
+  it('port: the field hears of no blur behind a close when the focus is back, the close is canceled or it tells the field itself', { tags: ['coverage'] }, () => {
+    expect(blursBehindClose('escape-key', 'commits', 'trigger')).toEqual({ blurs: 0, replays: 0 });
+    expect(blursBehindClose('escape-key', 'is canceled', 'next')).toEqual({ blurs: 0, replays: 1 });
+    expect(blursBehindClose('outside-press', 'commits', 'next')).toEqual({ blurs: 0, replays: 0 });
+  });
+
+  // The review of 72d543a6, 2026-12-16: the focus manager also hears the trigger's own focus-out.
+  async function blursOfTabBehindClose(from: 'popup' | 'trigger'): Promise<unknown[]> {
+    const popup = createPopupHarness({ open: true });
+    const trigger = document.createElement('button');
+    trigger.id = 'trigger';
+    const next = document.createElement('button');
+    const floating = document.createElement('div');
+    floating.setAttribute('data-open', '');
+    floating.tabIndex = -1;
+    document.body.append(trigger, next, floating);
+    popup.attachSession();
+    popup.attachTrigger(trigger);
+    popup.setReference(trigger);
+    popup.attachFloating(floating);
+    const fake = createFakeTwin();
+    handles.push(attach(trigger, JSON.stringify({ part: TRIGGER_PART, open: true, positioner: 0 }), fake.twin, [floating]));
+    trigger.focus();
+    handles.push(attachFocusManager(floating, JSON.stringify({ modal: false, sessionToken: popup.token, domReferenceId: 'trigger', treatPopupAsFloatingElement: true }), createFakeTwin().twin));
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
+    await settle();
+    (from === 'popup' ? floating : trigger).focus();
+    await settle();
+    const before = fake.reports.length;
+
+    claimSessionClose(getSession(popup.token)!, 'escape-key');
+    next.focus();
+    await settle();
+    floating.removeAttribute('data-open');
+    popup.setOpen(false, 'escape-key');
+    await settle();
+
+    return fake.reports.slice(before).filter((report) => report.method === 'OnTriggerBlur').map((report) => report.payload);
+  }
+
+  it('port: the field hears once of a Tab from the popup behind a close that is under way', async () => {
+    expect(await blursOfTabBehindClose('popup')).toEqual([{ intoPopup: false }]);
+  });
+
+  it('port: the field hears once of a Tab from the trigger behind a close that is under way', { tags: ['coverage'] }, async () => {
+    expect(await blursOfTabBehindClose('trigger')).toEqual([{ intoPopup: false }]);
   });
 });
 

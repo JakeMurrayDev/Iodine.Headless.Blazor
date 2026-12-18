@@ -159,9 +159,8 @@ public sealed class NumberFieldInputTests : IDisposable
 
     private async Task FocusAndBlurAsync(IRenderedComponent<NumberFieldRoot> cut)
     {
-        int revision = JsonDocument.Parse(test.NumberFieldOptions[^1]).RootElement.GetProperty("revision").GetInt32();
         await test.FocusAsync(cut);
-        await test.BlurAsync(cut, test.Text, revision);
+        await test.BlurAsync(cut, test.Text);
     }
 
     private IRenderedComponent<NumberFieldRoot> Render(double? value)

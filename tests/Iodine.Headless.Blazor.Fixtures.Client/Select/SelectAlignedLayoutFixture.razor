@@ -15,7 +15,8 @@
     - `rtl` (404-464) and `rtl-no-text` (466-520): the right-to-left mirror, the second with no value (a placeholder) and
       items holding their text directly;
     - `transform` (196-229): an open root whose popup carries an inline transform, scale and translate;
-    - `reopen` (522-612): the grouped list of the 'keeps item text aligned' title, an uncontrolled root;
+    - `reopen` (522-612): the grouped list of the 'keeps item text aligned' title, an uncontrolled root; `?defaultOpen=true`
+      opens it from the first render, `?tall=true` lets the page scroll, `?exit=true` fades the popup out in 300 ms;
     - `docs-rtl` and `docs-rtl-anchor` (614-788): the docs-style RTL layout with its stylesheet, a controlled root; the second
       anchors the positioner to the wrapper (`rtl-anchor`).
     Every case but `zoom`, `reopen` and the docs ones is open from the first render (`Open` true, no callback).
@@ -119,14 +120,21 @@
             </div>
             break;
         case "reopen":
-            <div style="margin-left: 100px; min-height: 600px; padding-top: 96px">
-                <SelectRoot TValue="string" @ref="root">
+            @if (QueryFlag("exit") == true)
+            {
+                <style>
+                    .exit { transition: opacity 300ms; }
+                    .exit[data-ending-style] { opacity: 0; }
+                </style>
+            }
+            <div style="margin-left: 100px; min-height: @(QueryFlag("tall") == true ? "1600px" : "600px"); padding-top: @(QueryFlag("tall") == true ? "296px" : "96px")">
+                <SelectRoot TValue="string" @ref="root" DefaultOpen="@(QueryFlag("defaultOpen") == true)">
                     <SelectTrigger @ref="trigger" data-testid="trigger" style="box-sizing: border-box; width: 176px; height: 40px; display: flex; align-items: center; justify-content: flex-start; padding-inline-start: 14px">
                         <SelectValue TValue="string" data-testid="value"><Placeholder>Select produce</Placeholder></SelectValue>
                     </SelectTrigger>
                     <SelectPortal>
                         <SelectPositioner @ref="positioner" data-testid="positioner">
-                            <SelectPopup style="width: 220px; max-height: none">
+                            <SelectPopup class="@(QueryFlag("exit") == true ? "exit" : null)" style="width: 220px; max-height: none">
                                 <SelectList style="padding-block: 4px; overflow-y: auto">
                                     <SelectGroup>
                                         <SelectGroupLabel style="padding: 8px 16px 4px 30px; font-size: 11px; line-height: 16px">Fruits</SelectGroupLabel>

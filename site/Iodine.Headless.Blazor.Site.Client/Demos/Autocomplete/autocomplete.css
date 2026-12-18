@@ -46,7 +46,7 @@
   }
 
   &::placeholder {
-    color: #a39cae;
+    color: #6b6377;
   }
 
   @media (hover: hover) {
@@ -66,7 +66,7 @@
 
   /* Nesting cannot reach into ::placeholder (& never stands for a pseudo-element), so the dark colour sits here. */
   [data-theme='dark'] &::placeholder {
-    color: #6b6377;
+    color: #a39cae;
   }
 }
 

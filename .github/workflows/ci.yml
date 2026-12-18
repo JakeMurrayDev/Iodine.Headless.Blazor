@@ -38,6 +38,7 @@ jobs:
       docs: ${{ steps.classify.outputs.docs }}
       code: ${{ steps.classify.outputs.code }}
       site: ${{ steps.classify.outputs.site }}
+      consumers: ${{ steps.classify.outputs.consumers }}
       l4: ${{ steps.classify.outputs.l4 }}
       run-l4: ${{ steps.classify.outputs.run-l4 }}
       specs: ${{ steps.classify.outputs.specs }}
@@ -111,11 +112,13 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     env:
-      # L1, L2 and the generator tests. The fixture host is not built here (ADR 09 section 3); the browser jobs build it.
+      # L1, L2, the generator tests and the consumer-source tests (the 1.x contract baselines). The fixture host is not built
+      # here (ADR 09 section 3); the browser jobs build it.
       TEST_PROJECTS: >-
         tests/Iodine.Headless.Blazor.Tests
         tests/Iodine.Headless.Blazor.Tests.Components
         tests/Iodine.Headless.Blazor.Tests.Generators
+        tests/Iodine.Headless.Blazor.Tests.SourceCompatibility
     steps:
       - uses: actions/checkout@v7
         with:
@@ -177,6 +180,8 @@ jobs:
           playwright: "true"
       - name: Publish the site host
         run: dotnet publish site/Iodine.Headless.Blazor.Site -c Release -o artifacts/site-host
+      - name: Compile the documentation's code blocks
+        run: node site/snippets/check.mjs Release
       - name: Export the site
         working-directory: artifacts/site-host
         run: dotnet Iodine.Headless.Blazor.Site.dll --export "$GITHUB_WORKSPACE/artifacts/site" --base-path /Iodine.Headless.Blazor/
@@ -190,8 +195,8 @@ jobs:
           retention-days: 7
 
   # L4 (ADR 06 section 2, ADR 11 sections 1 and 2): one job per render mode against the fixture host that Playwright's
-  # webServer starts with `dotnet run`. browser-server is a two-shard matrix on pull requests and four shards on main;
-  # browser-wasm has four shards on both (ADR 11 Amendments 2026-11-04, issue 158). A scoped run passes the spec files
+  # webServer starts with `dotnet run`. browser-server has eight shards and browser-wasm six, on pull requests and on main
+  # (ADR 11 Amendments 2026-11-04, issue 158, and 2026-12-16). A scoped run passes the spec files
   # of the changed families; a full run passes none. The steps live in .github/actions/browser-tests.
   browser-server:
     needs: changes
@@ -201,7 +206,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'push' && '[1,2,3,4]' || '[1,2]') }}
+        # Eight (ADR 11 Amendments 2026-12-16): the titles that wait on a slow circuit lie side by side in the file order, so
+        # at four shards one of them reached the 30 minutes.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -210,10 +217,10 @@ jobs:
         with:
           project: server
           shard: ${{ matrix.shard }}
-          shards: ${{ github.event_name == 'push' && 4 || 2 }}
+          shards: 8
           specs: ${{ needs.changes.outputs.specs }}
 
-  # Four shards on pull requests too: a worker's trace volume grows with the square of its test count, and at two shards
+  # As many shards on pull requests as on main: a worker's trace volume grows with the square of its test count, and at two shards
   # the gate's WebAssembly contexts ran out of disk at their close (ADR 11 Amendments 2026-11-04, issue 158).
   browser-wasm:
     needs: changes
@@ -224,7 +231,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -238,7 +245,7 @@ jobs:
         with:
           project: wasm
           shard: ${{ matrix.shard }}
-          shards: 4
+          shards: 6
           specs: ${{ needs.changes.outputs.specs }}
       - uses: ./.github/actions/disk-sampler
         if: always()
@@ -274,7 +281,9 @@ jobs:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    # 90, not 45 (ADR 11 Amendments 2026-12-16): the 1.0.0 readiness work adds 732 browser titles per render mode, which take
+    # 38 to 48 minutes here. It bounds the job alone; no test waits longer.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:
@@ -333,19 +342,60 @@ jobs:
           path: src/Iodine.Headless.Blazor/wwwroot
           retention-days: 30
 
+  # The package as a consumer installs it (ADR 10 and ADR 11 Amendments 2026-12-15): clean applications outside the solution
+  # restore the .nupkg, never the project, and run each hosting model the README documents. On main they take the pack job's
+  # artifact, so what is tested is what release.yml publishes; a pull request packs its own, asserts it as `pack` does, and runs
+  # the quick set.
+  consumers:
+    needs: [changes, pack]
+    if: ${{ !failure() && !cancelled() && (github.event_name == 'push' || needs.changes.outputs.consumers == 'true') }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # MinVer, for a pull request's own pack
+      - uses: ./.github/actions/setup
+        with:
+          playwright: "true"
+      - uses: actions/download-artifact@v7
+        if: github.event_name == 'push'
+        with:
+          name: packages
+          path: artifacts/packages
+      - name: Run the consumer applications against the package of this run
+        if: github.event_name == 'push'
+        run: node tests/consumers/run.mjs --package artifacts/packages
+      - name: Pack this tree, and assert the package content
+        if: github.event_name != 'push'
+        run: |
+          dotnet pack src/Iodine.Headless.Blazor -c Release -o artifacts/packages -p:IncludeSymbols=true -p:SymbolPackageFormat=snupkg
+          node .github/scripts/assert-package.mjs artifacts/packages/*.nupkg --inputs src/Iodine.Headless.Blazor/obj/Release/net11.0/iodine-js.inputs.json
+      - name: Run the quick set of consumer applications
+        if: github.event_name != 'push'
+        run: node tests/consumers/run.mjs --quick --package artifacts/packages
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: consumers-results
+          path: artifacts/consumers/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
   # The one required check: the jobs ADR 11 lists (docs-lint, build-and-test, browser-server, browser-wasm, red-check) and site
-  # report here, and a job skipped by its `if` counts as passed. Matrix jobs have one check per shard, which a branch
+  # report here, and a pull request's job skipped by its `if` counts as passed. Matrix jobs have one check per shard, which a branch
   # protection rule would have to name one by one; this job does not.
   gate:
-    needs: [changes, docs-lint, build-and-test, site, browser-server, browser-wasm, browser-report, red-check, pack]
+    needs: [changes, docs-lint, build-and-test, site, browser-server, browser-wasm, browser-report, red-check, pack, consumers]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
-      - name: Fail if a job failed or was cancelled
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      - uses: actions/checkout@v7
+      - name: Require that every job passed, and that none was skipped by mistake
+        # .github/scripts/gate.mjs: a failed or cancelled job; on a push, any skipped job but red-check; a selection
+        # `changes` did not make. `node` is the runner image's own.
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: |
-          echo "$NEEDS"
-          exit 1
+          EVENT: ${{ github.event_name }}
+        run: node .github/scripts/gate.mjs

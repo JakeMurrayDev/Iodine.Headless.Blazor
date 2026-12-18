@@ -10,6 +10,7 @@ import {
   clearListHighlight,
   highlightListEdge,
   highlightListItem,
+  expectListOpen,
   holdListKey,
   LEAVE_POINT,
   LIST_HIGHLIGHT_REPORT,
@@ -22,8 +23,9 @@ import {
   type CompositeOptions,
 } from './composite';
 import { stopCompositeKeyAt } from './dom';
-import { enqueueFocus, resetFocusManagerState } from './focus-manager';
-import { attach as attachInteractions, COLLAPSED_REOPEN_KEY, type CollapsedReopen, getSession, resetInteractionsForTest } from './interactions';
+import { recordEarlyPresses } from './early-press';
+import { attach as attachFocusManager, enqueueFocus, resetFocusManagerState } from './focus-manager';
+import { attach as attachInteractions, COLLAPSED_REOPEN_KEY, type CollapsedReopen, getSession, hasMovedOn, resetInteractionsForTest } from './interactions';
 import { resetFrameScheduler } from './transitions';
 import type { DotNetTwin, TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
@@ -167,6 +169,20 @@ describe('useListNavigation', () => {
     expect(highlighted(cleared.item(0))).toBe(false);
   });
 
+  // The scenario suite's review, 2026-12-16: a Select's open can reach the module before its selected index and the batch that
+  // shows the list. Base UI's effect reads the index the open was committed with.
+  it('port: a selected index that arrives while a kept-mounted list waits to show keeps the highlight when it shows', async () => {
+    const harness = app({ keepMounted: true });
+    let visible = false;
+    menu(harness).checkVisibility = () => visible;
+    keyDown(harness.reference, 'ArrowDown');
+    harness.update({ selectedIndex: 2 });
+    visible = true;
+    menu(harness).setAttribute('data-open', '');
+    await settle();
+    expect([harness.activeIndex, document.activeElement]).toEqual([2, harness.item(2)]);
+  });
+
   // CMP-ALG-24's dated note: the wait ends with the batch that shows the list, read from the attributes of the list and its
   // ancestors (a closed Positioner's `hidden`), however many frames later, and not after a count of frames.
   it('port: a kept-mounted list hidden by an ancestor focuses its first item when it shows, however many frames later, and a close ends that wait', async () => {
@@ -236,6 +252,92 @@ describe('useListNavigation', () => {
 
     harness.setOpen(false);
     expect(slot()).toBeUndefined();
+  });
+
+  // The release-readiness work, 2026-12-17: between the highlight and the frame that focuses its item, the popup's focus
+  // manager attached and queued the first focusable element instead; the page keeps one queued focus. Base UI's open ends
+  // with the focus it queued last: the item of a list that mounts with the open, the initial focus of a popup whose list
+  // was there before, and a custom target (DP 10-433 (a), chosen by the user 2026-11-30).
+  const opens: [string, string[]][] = [
+    ['mounts with the open', []],
+    ['was mounted before', ['coverage']],
+    ['mounts with the open of a popup with a target of its own', ['coverage']],
+  ];
+  for (const [list, tags] of opens) {
+    it(`port: a focus manager that attaches before the open focus runs, where the list ${list}`, { tags }, async () => {
+      const harness = app({ keepMounted: list === 'was mounted before' });
+      harness.reference.focus();
+      keyDown(harness.reference, 'ArrowDown');
+      for (let turn = 0; turn < 20 && !highlighted(harness.item(0)); turn += 1) {
+        await Promise.resolve();
+      }
+      expect(highlighted(harness.item(0))).toBe(true);
+      expect(document.activeElement).toBe(harness.reference);
+
+      const link = document.createElement('button');
+      link.id = 'link';
+      menu(harness).prepend(link);
+      menu(harness).setAttribute('data-open', '');
+      const custom = list.endsWith('its own') ? { initialFocusId: 'link' } : {};
+      const manager = attachFocusManager(
+        menu(harness),
+        JSON.stringify({ treatPopupAsFloatingElement: true, modal: false, sessionToken: harness.popup.token, ...custom }),
+        createFakeTwin().twin,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 60));
+
+      expect(document.activeElement).toBe(list === 'mounts with the open' ? harness.item(0) : link);
+      expect(getSession(harness.popup.token)!.dataRef.current['iodine.composite.queuedFocus']).toBeUndefined();
+      manager.dispose();
+    });
+  }
+
+  it('port: a focus manager that attaches before the open focus runs, where the items came behind the list that mounted with the open', async () => {
+    const harness = app({ items: [] });
+    harness.reference.focus();
+    keyDown(harness.reference, 'ArrowDown');
+    await Promise.resolve();
+    // The session hears the open a second time.
+    harness.setOpen(true);
+    harness.setItems(['one', 'two']);
+    await vi.waitFor(() => expect(highlighted(harness.item(0))).toBe(true), { interval: 1 });
+    expect(document.activeElement).toBe(harness.reference);
+
+    const link = document.createElement('button');
+    menu(harness).prepend(link);
+    menu(harness).setAttribute('data-open', '');
+    const manager = attachFocusManager(
+      menu(harness),
+      JSON.stringify({ treatPopupAsFloatingElement: true, modal: false, sessionToken: harness.popup.token }),
+      createFakeTwin().twin,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    expect(document.activeElement).toBe(harness.item(0));
+    manager.dispose();
+  });
+
+  // The review of the fix above: its mark outlived a focus that never ran, and the next open took it for its own.
+  it.each(['a close', 'a pointer that leaves the item', 'its frame'])('port: %s takes the mark of the waiting open focus away', { tags: ['coverage'] }, async (what) => {
+    const harness = app();
+    const data = getSession(harness.popup.token)!.dataRef.current;
+    const run = holdFrames();
+    keyDown(harness.reference, 'ArrowDown');
+    await settle();
+    const item = harness.item(0);
+    expect(highlighted(item)).toBe(true);
+    expect(document.activeElement).not.toBe(item);
+    if (what === 'a close') {
+      harness.setOpen(false);
+    } else if (what === 'its frame') {
+      run();
+    } else {
+      item.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+      item.dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+      expect(highlighted(item)).toBe(false);
+    }
+    expect(data['iodine.composite.queuedFocus']).toBeUndefined();
+    run();
   });
 
   // Issue 433: a controlled consumer's close reaches the session as its next render's state, without an `openchange`
@@ -1902,6 +2004,34 @@ function horizontalMenu(): MenuSpec {
 }
 
 describe('useListNavigation (nested)', () => {
+  // CMP-FOC-08. The scenario suite, 2026-12-15: a menu in a dialog opened a second dialog; while the menu still animated out,
+  // that dialog closed, and the menu's unmount put the focus on the outer dialog instead of leaving it to its trigger.
+  it('port: a list that unmounts under the pointer focuses the popup around it, and no dialog, which Base UI keeps out of the popup tree', async () => {
+    for (const dialog of [false, true]) {
+      const outer = createPopupHarness({ open: true });
+      outer.attachSession({ session: { dismiss: dialog ? { singleTouch: true } : {} } });
+      const around = document.createElement('div');
+      around.tabIndex = -1;
+      document.body.append(around);
+      outer.attachFloating(around);
+      const harness = app({ container: around });
+      harness.popup.updateSession({ session: { parentToken: outer.token } });
+      click(harness.reference);
+      await flushMicrotasks();
+      mouseMove(harness.item(1));
+      (document.activeElement as HTMLElement).blur();
+
+      harness.setOpen(false);
+      await flushMicrotasks();
+
+      expect(harness.floating).toBeNull();
+      expect([dialog, document.activeElement === around, document.activeElement === document.body]).toEqual([dialog, !dialog, dialog]);
+      harness.dispose();
+      outer.dispose();
+      around.remove();
+    }
+  });
+
   // Issue 457 (MBR §16 Q4; fixed red first, chosen by the user 2026-11-30): useListNavigation.ts:570-582 closes on the close
   // key and focuses the return element in the same keydown, as the Shift+Tab path does (:771-792). A bar trigger's focus
   // open then reopens the menu in that task, which React batches into no change (issue 372), so the reopen is marked.
@@ -2104,7 +2234,7 @@ describe.each([false, true])('list keyboard relay (port, synchronous: %s)', (syn
     return keys;
   }
 
-  function menubar(): Bar {
+  function menubar(direction: 'ltr' | 'rtl' = 'ltr'): Bar {
     barIds += 1;
     const root = document.createElement('div');
     root.setAttribute('role', 'menubar');
@@ -2126,7 +2256,7 @@ describe.each([false, true])('list keyboard relay (port, synchronous: %s)', (syn
       stopEventPropagation: true,
       highlightItemOnHover: false,
       modifierKeys: [],
-      direction: 'ltr',
+      direction,
       items: items.map((element) => ({ id: element.id, tabIndex: null })),
       selectOnNavigation: false,
       reportFocusLeave: false,
@@ -2202,6 +2332,60 @@ describe.each([false, true])('list keyboard relay (port, synchronous: %s)', (syn
     expect(bar.items[0]!.getAttribute('tabindex')).toBe('0');
     await flushMicrotasks();
     expect(document.activeElement).toBe(bar.items[0]);
+  });
+
+  // The reviews of the fixes, 2026-12-16: the keys after it ran on the menu the focus had left, or nowhere when the arrow closes
+  // its own menu first, as the one towards the previous menu does.
+  it.each([
+    ['ArrowRight', 'ltr', 2],
+    ['ArrowLeft', 'ltr', 0],
+    ['ArrowLeft', 'rtl', 2],
+    ['ArrowRight', 'rtl', 0],
+  ] as const)('port: the keys held after an %s the menu relays to its %s bar go to the next menu\'s trigger', async (arrow, direction, to) => {
+    const bar = menubar(direction);
+    const list = { focusItemOnOpen: true, nested: true, parentOrientation: 'horizontal' as const, rtl: direction === 'rtl' };
+    // The close the arrow asks for comes a round trip later, so the menu is still open as the trigger takes the focus.
+    const session = { onOpenChange: (opens: boolean, details: { cancel(): void }) => (opens ? undefined : details.cancel()) };
+    const edit = createListHarness({ synchronous, reference: bar.items[1]!, items: ['Undo', 'Redo'], list, floatingList: { relayElement: 0 }, references: [bar.root], session });
+    const next = createListHarness({ synchronous, reference: bar.items[to]!, items: ['Zoom'], list, session: { onOpenChange: (_, details) => details.cancel() } });
+    cleanups.push(() => edit.dispose(), () => next.dispose());
+    bar.items[1]!.focus();
+    edit.popup.setOpen(true, 'none');
+    const heard: string[] = [];
+    const listener = (event: KeyboardEvent) => heard.push(`${event.key} ${(event.target as HTMLElement).textContent}`);
+    edit.showList().addEventListener('keydown', listener);
+    for (const key of [arrow, 'ArrowDown', 'Enter']) {
+      keyDown(bar.items[1]!, key);
+    }
+    bar.items[to]!.addEventListener('keydown', listener, true);
+
+    edit.setOpen(true);
+    const name = bar.items[to]!.textContent;
+    await vi.waitFor(() => {
+      expect(heard).toEqual([`${arrow} Undo`, `ArrowDown ${name}`, `Enter ${name}`]);
+    });
+    // The focus the open had queued for its first item does not follow it there.
+    await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    expect(document.activeElement).toBe(bar.items[to]);
+  });
+
+  // The second review of the fixes, 2026-12-16: the list kept the arrow for an open that the Escape had taken back, and the keys
+  // after it ran the old menu's command.
+  it('port: an arrow after the Escape that takes an open back goes to the bar, while that open or its list still arrives', { tags: ['coverage'] }, async () => {
+    const bar = menubar();
+    const list = { focusItemOnOpen: true, nested: true, parentOrientation: 'horizontal' as const };
+    const edit = createListHarness({ synchronous, reference: bar.items[1]!, items: ['Undo', 'Redo'], list, floatingList: { relayElement: 0 }, references: [bar.root], session: { deferred: true } });
+    cleanups.push(() => edit.dispose());
+    edit.popup.updateSession({ session: { dismiss: {} } });
+    bar.items[1]!.focus();
+    edit.popup.setOpen(true, 'none');
+    edit.showList();
+    keyDown(bar.items[1]!, 'Escape');
+    keyDown(bar.items[1]!, 'ArrowRight');
+    // C# runs the close before the list's handle attaches.
+    edit.popup.runRequests();
+    await flushMicrotasks();
+    expect(document.activeElement).toBe(bar.items[2]);
   });
 
   // MNU-KEY-20 with MNU-KEY-21 (the Dialog audit's F1 follow-up, 2026-12-01): MenuRoot.tsx:692-699 relays a keydown only
@@ -2930,6 +3114,927 @@ describe('list navigation rows without a Base UI title (port)', () => {
     expect(harness.highlights.at(-1)).toMatchObject({ index: 2, revision: 2 });
   });
 
+  // The scenario suite, 2026-12-15: a submenu trigger's blur has C# clear the parent menu's highlight, so on Server the clear
+  // reached the module after the user was back on the trigger, and the next ArrowUp started from the end of the menu.
+  it('port: a cleared highlight C# sent before the focus came back to the item loses to it', async () => {
+    const harness = app();
+    keyDown(harness.reference, 'ArrowDown');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(harness.item(0));
+    });
+    keyDown(menu(harness), 'ArrowDown');
+    const seen = (harness.highlights.at(-1) as { act?: number }).act ?? 0;
+    const submenuItem = document.createElement('button');
+    document.body.append(submenuItem);
+    submenuItem.focus();
+    harness.item(1).focus();
+
+    harness.update({ highlight: { index: null, revision: 1, act: seen } } as never);
+
+    expect(highlighted(harness.item(1))).toBe(true);
+    // C# hears of the return, so a clear it sends from then on is the newer one.
+    const latest = (harness.highlights.at(-1) as { act?: number }).act ?? 0;
+    harness.update({ highlight: { index: null, revision: 2, act: latest } } as never);
+    expect(highlighted(harness.item(1))).toBe(false);
+    submenuItem.remove();
+  });
+
+  // The scenario suite, 2026-12-16: the page's first menu closes on its item while `focus-manager.js` is still on its way, so
+  // only the list has seen where the focus came from. Base UI's manager records it in the commit that opens the menu.
+  it('port: a dialog opened by an item of a menu whose focus manager never attached returns focus to the trigger', async () => {
+    const harness = app();
+    harness.reference.focus();
+    keyDown(harness.reference, 'ArrowDown');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(harness.item(0));
+    });
+    harness.setOpen(false);
+    await settle();
+    expect(document.activeElement).toBe(document.body);
+
+    const dialog = document.createElement('div');
+    dialog.setAttribute('data-open', '');
+    dialog.append(document.createElement('button'));
+    document.body.append(dialog);
+    const manager = attachFocusManager(dialog, JSON.stringify({ treatPopupAsFloatingElement: true, openInteractionType: null }), createFakeTwin().twin);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(dialog.firstElementChild);
+    });
+    manager.dispose();
+    await settle();
+
+    expect(document.activeElement).toBe(harness.reference);
+  });
+
+  // The scenario suite, 2026-12-15: C# learns the items' order, and with it the selected item's index, from the list that just
+  // showed, so on Server the index reaches the module a round trip later, behind the first keys typed into the list.
+  it('port: a selected index C# sent before a newer user highlight moves nothing, and one sent after it moves the highlight', async () => {
+    const harness = app({ items: ['UTC', 'Manila', 'Denver', 'Detroit'], list: { typeahead: { resetMs: 750 } } });
+    keyDown(harness.reference, 'ArrowDown');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(harness.item(0));
+    });
+    keyDown(menu(harness), 'd');
+    expect(document.activeElement).toBe(harness.item(2));
+
+    harness.update({ selectedIndex: 0 });
+    expect(document.activeElement).toBe(harness.item(2));
+    expect(harness.highlights.at(-1)).toMatchObject({ index: 2 });
+    // The word goes on where it was.
+    keyDown(menu(harness), 'e');
+    keyDown(menu(harness), 't');
+    expect(document.activeElement).toBe(harness.item(3));
+
+    const latest = (harness.highlights.at(-1) as { act?: number }).act ?? 0;
+    harness.update({ selectedIndex: 1, selectedIndexAct: latest });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(harness.item(1));
+    });
+  });
+
+  // The review of the scenario suite, 2026-12-16: a Select's list shows a round trip before its selected index on Server. A key
+  // pressed meanwhile moved from the top of the list, and Enter then chose an item the user never saw highlighted.
+  describe('the keys pressed in an open list whose first order the family has not applied', () => {
+    const cities = ['Bergen', 'Berlin', 'Bern', 'Lima', 'Manila'];
+    const select = async (): Promise<{ harness: ListHarness; chosen: number[] }> => {
+      const harness = app({ items: cities, reportItems: true, floatingRole: 'listbox', itemAttributes: () => ({ role: 'option' }), list: { mountsWhileClosed: true, typeahead: { resetMs: 750 } } });
+      keyDown(harness.reference, 'ArrowDown');
+      await waitFor(() => {
+        expect(document.activeElement).toBe(harness.item(0));
+      });
+      const chosen: number[] = [];
+      cities.forEach((_, index) => {
+        const item = harness.item(index);
+        // The item's own `button` handle, which hears the key before the list does.
+        item.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' && event.target === item) {
+            item.click();
+          }
+        });
+        item.addEventListener('click', () => chosen.push(index));
+      });
+      return { harness, chosen };
+    };
+    const applySelected = (harness: ListHarness): void => {
+      harness.update({ selectedIndex: 2 });
+      harness.applyOrder();
+    };
+
+    it.each([
+      ['ArrowDown and Enter', ['ArrowDown', 'Enter'], 3],
+      ['Enter alone', ['Enter'], 2],
+      ['ArrowUp twice and Enter', ['ArrowUp', 'ArrowUp', 'Enter'], 0],
+      ['a typed character and Enter', ['m', 'Enter'], 4],
+    ])('port: %s choose from the selected item, not from the top of the list', async (_, keys, expected) => {
+      const { harness, chosen } = await select();
+      const pressed = keys.map((key) => keyDown(document.activeElement!, key));
+      expect([pressed.every((event) => event.defaultPrevented), chosen]).toEqual([true, []]);
+
+      applySelected(harness);
+      await waitFor(() => {
+        expect(chosen).toEqual([expected]);
+      });
+      expect(document.activeElement).toBe(harness.item(expected));
+    });
+
+    it('port: run at once when the order is applied, and a close drops the ones that wait', async () => {
+      const applied = await select();
+      applySelected(applied.harness);
+      await waitFor(() => {
+        expect(document.activeElement).toBe(applied.harness.item(2));
+      });
+      keyDown(document.activeElement!, 'ArrowDown');
+      expect(document.activeElement).toBe(applied.harness.item(3));
+      applied.harness.dispose();
+
+      const closed = await select();
+      keyDown(document.activeElement!, 'ArrowDown');
+      keyDown(document.activeElement!, 'Enter');
+      closed.harness.popup.setOpen(false, 'none');
+      closed.harness.popup.setOpen(true, 'none');
+      applySelected(closed.harness);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(closed.chosen).toEqual([]);
+    });
+  });
+
+  // The review of the scenario suite, 2026-12-16: on Server the first open of a menu takes several round trips, so a person's
+  // next Enter still meets the trigger. It closed the menu again, where Base UI's goes to the item the open highlighted.
+  it.each([
+    ['Enter', ['Enter'], 0],
+    ['ArrowDown and Enter', ['ArrowDown', 'Enter'], 1],
+    ['ArrowDown and Space', ['ArrowDown', ' '], 1],
+  ])('port: %s on the trigger of an open list that has not attached reach its item, not the trigger', async (_, keys, expected) => {
+    const harness = app({ list: { focusItemOnOpen: true } });
+    const pressed = vi.fn();
+    harness.reference.addEventListener('keydown', (event) => pressed((event as KeyboardEvent).key));
+    harness.reference.focus();
+    harness.popup.setOpen(true, 'none');
+    const list = harness.showList();
+    const chosen: string[] = [];
+    list.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        chosen.push((event.target as HTMLElement).id);
+      }
+    });
+
+    const events = keys.map((key) => keyDown(harness.reference, key));
+    expect([events.every((event) => event.defaultPrevented), pressed.mock.calls.flat().includes(keys.at(-1)), chosen]).toEqual([true, false, []]);
+
+    harness.setOpen(true);
+    await waitFor(() => {
+      expect(chosen).toEqual([harness.item(expected).id]);
+    });
+    // Attached, the trigger has its keys back.
+    expect(keyDown(harness.reference, 'Enter').defaultPrevented).toBe(false);
+  });
+
+  // The browser's own Space click comes with the keyup; only the held Space's is prevented.
+  it('port: a Space held on a native button trigger makes no click of its own when it is released', async () => {
+    const harness = app({ list: { focusItemOnOpen: true } });
+    harness.reference.focus();
+    harness.popup.setOpen(true, 'none');
+    harness.showList();
+    const release = (key: string): boolean => {
+      const event = new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true });
+      harness.reference.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    expect(harness.reference.tagName).toBe('BUTTON');
+    keyDown(harness.reference, 'ArrowDown');
+    keyDown(harness.reference, ' ');
+    expect([release('ArrowDown'), release(' '), release(' ')]).toEqual([false, true, false]);
+  });
+
+  // The review of the fixes, 2026-12-16: a trigger that is no native button presses itself on the keyup its `button` handle hears.
+  it('port: a Space held on a trigger that is no native button presses it no second time when it is released', () => {
+    const trigger = document.createElement('div');
+    trigger.tabIndex = 0;
+    document.body.append(trigger);
+    const harness = app({ reference: trigger, list: { focusItemOnOpen: true } });
+    harness.reference.focus();
+    harness.popup.setOpen(true, 'none');
+    harness.showList();
+    keyDown(trigger, ' ');
+    const release = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true });
+    trigger.dispatchEvent(release);
+    expect(release.defaultPrevented).toBe(true);
+  });
+
+  // The review of the scenario suite, 2026-12-16: the first keys after the one that opens the list come inside the request's
+  // round trip, while the session is still closed. An arrow key asked for the open again and Enter took it back.
+  describe('the keys pressed on a trigger whose open awaits C#', () => {
+    const pending = (list: ListHarnessOptions['list'] = {}): { harness: ListHarness; chosen: string[]; commit: () => void } => {
+      let hold = true;
+      const harness = app({ list, session: { onOpenChange: (open, details) => (hold && open ? details.cancel() : undefined) } });
+      // The request's commit has not arrived yet, so C# has not answered it either.
+      harness.popup.answering = false;
+      const chosen: string[] = [];
+      const choose = (event: KeyboardEvent): void => {
+        if (event.key === 'Enter' && event.target !== harness.reference) {
+          chosen.push((event.target as HTMLElement).getAttribute('data-testid') ?? (event.target as HTMLElement).id);
+          document.body.removeEventListener('keydown', choose);
+        }
+      };
+      document.body.addEventListener('keydown', choose);
+      harness.reference.focus();
+      const commit = (): void => {
+        hold = false;
+        harness.setOpen(true, 'trigger-press');
+      };
+      return { harness, chosen, commit };
+    };
+    const open: Array<[string, (harness: ListHarness) => void]> = [
+      ['a press', (harness) => fireClick(harness.reference)],
+      ['an arrow key', (harness) => void keyDown(harness.reference, 'ArrowDown')],
+    ];
+
+    it.each(open)('port: after %s run on the list that opens, from its initial highlight', async (_, request) => {
+      const { harness, chosen, commit } = pending();
+      request(harness);
+      const asked = harness.popup.changes.length;
+      const keys = [keyDown(harness.reference, 'ArrowDown'), keyDown(harness.reference, 'Enter')];
+      expect([keys.map((event) => event.defaultPrevented), harness.popup.changes.length, chosen]).toEqual([[true, true], asked, []]);
+
+      commit();
+      await waitFor(() => {
+        expect(chosen).toEqual(['item-1']);
+      });
+    });
+
+    // The second review of the fixes, 2026-12-16: the trigger of a Select of several values has no typeahead until its list opens.
+    // The letter was lost, and the Enter after it took the chosen item out of the value.
+    it.each(open)('port: a letter pressed after %s waits for the open list\'s typeahead where the closed trigger has none', async (_, request) => {
+      const { harness, chosen, commit } = pending();
+      request(harness);
+      const keys = [keyDown(harness.reference, 't'), keyDown(harness.reference, 'Enter')];
+      expect(keys.map((event) => event.defaultPrevented)).toEqual([true, true]);
+
+      harness.update({ typeahead: { resetMs: 750 } });
+      commit();
+      await waitFor(() => {
+        expect(chosen).toEqual(['item-1']);
+      });
+    });
+
+    // Every open of a Select after its first: the popup shows and takes the focus a round trip before the session is open.
+    it.each(open)('port: after %s run on a list kept mounted too, pressed on the popup that shows before its open arrives', async (_, request) => {
+      const { harness, chosen, commit } = pending({ mountsWhileClosed: true });
+      harness.forceMount();
+      harness.applyOrder();
+      request(harness);
+      // C# says that it ran the request when it has, and the popup's open follows with its render.
+      harness.popup.updateSession({ session: { ran: Number.MAX_SAFE_INTEGER } });
+      menu(harness).focus();
+      const keys = [keyDown(menu(harness), 'ArrowDown'), keyDown(menu(harness), 'Enter')];
+      expect([keys.map((event) => event.defaultPrevented), chosen]).toEqual([[true, true], []]);
+
+      commit();
+      await waitFor(() => {
+        expect(chosen).toEqual(['item-1']);
+      });
+    });
+
+    // The review of the fixes, 2026-12-16: the keys after the one that opened the submenu ran on the parent menu's items.
+    it.each([
+      ['Enter', ['ArrowUp', 'Enter', 'ArrowDown', 'Enter'], 'deeper'],
+      ['ArrowRight', ['ArrowUp', 'ArrowRight', 'ArrowDown', 'Enter'], 'deeper'],
+      ['Enter, with a typed character after it,', ['ArrowUp', 'Enter', 'l', 'Enter'], 'last'],
+    ])('port: a held %s that opens a submenu leaves the keys after it to the submenu', async (_, keys, expected) => {
+      const typeahead = { resetMs: 750 };
+      const outer = app({ items: ['one', 'two', 'more'], list: { focusItemOnOpen: true, loopFocus: true, typeahead } });
+      outer.reference.focus();
+      outer.popup.setOpen(true, 'none');
+      const trigger = outer.showList().querySelectorAll<HTMLElement>('[data-list-item]')[2]!;
+      let hold = true;
+      const inner = app({
+        items: ['deep', 'deeper', 'last'],
+        reference: trigger,
+        list: { focusItemOnOpen: true, nested: true, parentOrientation: 'vertical', typeahead },
+        session: { onOpenChange: (opens, details) => (hold && opens ? details.cancel() : undefined) },
+      });
+      inner.popup.answering = false;
+      const ran: string[] = [];
+      document.body.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && event.target !== outer.reference) {
+          ran.push((event.target as HTMLElement).textContent ?? '');
+        }
+      });
+      // The submenu trigger's own `button` handle.
+      trigger.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          fireClick(trigger);
+        }
+      });
+
+      for (const key of keys) {
+        keyDown(outer.reference, key);
+      }
+      outer.setOpen(true);
+      await settle();
+      const first = keys[1] === 'Enter' ? ['more'] : [];
+      expect(ran).toEqual(first);
+
+      hold = false;
+      inner.setOpen(true, 'trigger-press');
+      await waitFor(() => {
+        expect(ran).toEqual([...first, expected]);
+      });
+    });
+
+    // C# attaches the handles of an open's parts one after another: the submenu's trigger comes after the list it is in.
+    it.each(['Enter', 'ArrowRight'])('port: a held %s on a submenu trigger waits, with the keys after it, until the trigger listens', async (opener) => {
+      const outer = app({ items: ['one', 'two', 'more'], list: { focusItemOnOpen: true, loopFocus: true }, itemRegistration: (index) => ({ submenuTrigger: index === 2 }) });
+      outer.reference.focus();
+      outer.popup.setOpen(true, 'none');
+      const trigger = outer.showList().querySelectorAll<HTMLElement>('[data-list-item]')[2]!;
+      const ran: string[] = [];
+      document.body.addEventListener('keydown', (event) => {
+        if (event.target !== outer.reference) {
+          ran.push(`${event.key} ${(event.target as HTMLElement).textContent}`);
+        }
+      });
+      for (const key of ['ArrowUp', opener, 'ArrowDown']) {
+        keyDown(outer.reference, key);
+      }
+      outer.setOpen(true);
+      await settle();
+      // The list's own handle is here by now: this key comes after the held ones all the same.
+      keyDown(trigger, 'Enter');
+      await settle();
+      expect(ran).toEqual([]);
+      expect(outer.activeIndex).toBe(2);
+
+      // The submenu trigger's own `button` handle, which attaches before the list's.
+      trigger.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          fireClick(trigger);
+        }
+      });
+      app({ items: ['deep', 'deeper', 'last'], reference: trigger, list: { focusItemOnOpen: true, nested: true, parentOrientation: 'vertical' } });
+      await waitFor(() => {
+        expect(ran.filter((key) => !key.endsWith('more'))).toEqual(['Enter deeper']);
+      });
+    });
+
+    // The second review of the fixes, 2026-12-16: an application's own item with a submenu trigger's attributes, one that opens
+    // a dialog, was taken for one that has not attached, so its keys were held and dropped.
+    it.each([true, false])('port: an item that says it opens a popup of the application keeps its keys (WebAssembly: %s)', { tags: ['coverage'] }, async (synchronous) => {
+      const harness = app({
+        items: ['one', 'two', 'Settings'],
+        synchronous,
+        list: { focusItemOnOpen: true, loopFocus: true },
+        itemAttributes: (index) => (index === 2 ? { role: 'menuitem', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' } : {}) as Record<string, string>,
+      });
+      harness.reference.focus();
+      harness.setOpen(true);
+      await settle();
+      keyDown(document.activeElement!, 'ArrowUp');
+      await waitFor(() => {
+        expect(document.activeElement).toBe(harness.item(2));
+      });
+      const heard: string[] = [];
+      harness.item(2).addEventListener('keydown', (event) => heard.push(event.key));
+      for (const key of ['Enter', ' ', 'ArrowUp']) {
+        keyDown(harness.item(2), key);
+      }
+      expect([heard, harness.activeIndex]).toEqual([['Enter', ' ', 'ArrowUp'], 1]);
+    });
+
+    // A held Space can be held again on the submenu's trigger, after its keyup.
+    it('port: a Space held twice leaves the next Space of another button alone', { tags: ['coverage'] }, async () => {
+      const outer = app({ items: ['one', 'two', 'more'], list: { focusItemOnOpen: true, loopFocus: true } });
+      outer.reference.focus();
+      outer.popup.setOpen(true, 'none');
+      const trigger = outer.showList().querySelectorAll<HTMLElement>('[data-list-item]')[2]!;
+      const inner = app({
+        items: ['deep', 'deeper'],
+        reference: trigger,
+        list: { focusItemOnOpen: true, nested: true, parentOrientation: 'vertical' },
+        session: { onOpenChange: (opens, details) => (opens ? details.cancel() : undefined) },
+      });
+      inner.popup.answering = false;
+      trigger.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          fireClick(trigger);
+        }
+      });
+      const press = (element: Element, key: string): boolean => {
+        keyDown(element, key);
+        const release = new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true });
+        element.dispatchEvent(release);
+        return release.defaultPrevented;
+      };
+      for (const key of ['ArrowUp', 'Enter', ' ']) {
+        press(outer.reference, key);
+      }
+      outer.setOpen(true);
+      await settle();
+      const other = document.createElement('button');
+      document.body.append(other);
+      const prevented = press(other, ' ');
+      other.remove();
+      expect(prevented).toBe(false);
+    });
+
+    // Base UI's focus moves in the frame after the open too, and a key in that frame starts at the top of the list there.
+    it.each(['trigger', 'popup'])('port: a key pressed on the %s in the frame before the open list takes the focus goes on from its highlight', async (on) => {
+      const runFrames = holdFrames();
+      const harness = app({ items: ['one', 'two', 'three', 'four'], list: { focusItemOnOpen: true, selectedIndex: 2 } });
+      const pressed = on === 'trigger' ? harness.reference : harness.showList();
+      pressed.tabIndex = -1;
+      pressed.focus();
+      harness.setOpen(true);
+      await settle();
+      expect([harness.activeIndex, document.activeElement]).toEqual([2, pressed]);
+      keyDown(pressed, 'ArrowDown');
+      runFrames();
+      expect([harness.activeIndex, document.activeElement]).toEqual([3, harness.item(3)]);
+    });
+
+    it('port: a key pressed on the item that has the focus, in the frame before the highlighted one takes it, runs on the highlighted one', async () => {
+      const harness = app({ items: ['one', 'two', 'three'], list: { focusItemOnOpen: true, loopFocus: true } });
+      harness.reference.focus();
+      harness.popup.setOpen(true, 'none');
+      keyDown(harness.reference, 'ArrowUp');
+      const runFrames = holdFrames();
+      harness.setOpen(true);
+      await settle();
+      expect([harness.activeIndex, document.activeElement]).toEqual([2, harness.item(0)]);
+      const ran: (string | null)[] = [];
+      document.body.addEventListener('keydown', (event) => ran.push((event.target as Element).getAttribute('data-testid')));
+      keyDown(harness.item(0), 'Enter');
+      runFrames();
+      expect(ran).toEqual(['item-2']);
+    });
+
+    it('port: the keys pressed while an open list is not shown yet wait for it, in order', async () => {
+      const harness = app({ items: ['one', 'two', 'three', 'four'], keepMounted: true, list: { focusItemOnOpen: true, selectedIndex: 1 } });
+      // As C# renders a closed Positioner; jsdom has no `checkVisibility` that reads the ancestors.
+      menu(harness).hidden = true;
+      menu(harness).setAttribute('data-closed', '');
+      harness.item(3).checkVisibility = () => !menu(harness).hidden;
+      harness.item(2).checkVisibility = () => !menu(harness).hidden;
+      const ran: (string | null)[] = [];
+      document.body.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          ran.push((event.target as Element).textContent);
+        }
+      });
+      harness.reference.focus();
+      harness.setOpen(true);
+      keyDown(harness.reference, 'ArrowDown');
+      await settle();
+      keyDown(harness.reference, 'ArrowDown');
+      keyDown(harness.reference, 'Enter');
+      expect(ran).toEqual([]);
+      menu(harness).hidden = false;
+      menu(harness).removeAttribute('data-closed');
+      await settle();
+      expect(ran).toEqual(['four']);
+    });
+
+    // `checkVisibility` is false for an element without a box of its own.
+    it('port: a list styled `display: contents` counts as shown, so its keys run at once', { tags: ['coverage'] }, async () => {
+      const harness = app({ items: ['one', 'two', 'three'], list: { focusItemOnOpen: true, selectedIndex: 0 } });
+      harness.reference.focus();
+      harness.setOpen(true);
+      await waitFor(() => {
+        expect(document.activeElement).toBe(harness.item(0));
+      });
+      menu(harness).style.display = 'contents';
+      menu(harness).checkVisibility = () => false;
+      keyDown(harness.item(0), 'ArrowDown');
+      expect(harness.activeIndex).toBe(1);
+    });
+
+    it('port: the keys after one on a submenu trigger run nothing when the trigger never listens', async () => {
+      const outer = app({ items: ['one', 'two', 'more'], list: { focusItemOnOpen: true, loopFocus: true }, itemRegistration: (index) => ({ submenuTrigger: index === 2 }) });
+      outer.reference.focus();
+      outer.setOpen(true);
+      await settle();
+      keyDown(document.activeElement!, 'ArrowUp');
+      await waitFor(() => {
+        expect(document.activeElement?.textContent).toBe('more');
+      });
+      const trigger = document.activeElement!;
+      const ran: string[] = [];
+      document.body.addEventListener('keydown', (event) => ran.push(event.key));
+      vi.useFakeTimers();
+      try {
+        for (const key of ['Enter', 'ArrowDown', 'Enter']) {
+          keyDown(trigger, key);
+        }
+        vi.advanceTimersByTime(10_000);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(ran).toEqual([]);
+      expect(outer.activeIndex).toBe(2);
+    });
+
+    it('port: the keys held after the arrow that leaves a submenu run on the parent menu', async () => {
+      const outer = app({ items: ['one', 'two', 'more'], list: { focusItemOnOpen: true, loopFocus: true } });
+      outer.reference.focus();
+      outer.popup.setOpen(true, 'none');
+      const trigger = outer.showList().querySelectorAll<HTMLElement>('[data-list-item]')[2]!;
+      // The open's answer comes later, and the close's not at all: the submenu is still open when the last keys run.
+      let hold = true;
+      const inner = app({
+        items: ['deep', 'deeper'],
+        reference: trigger,
+        list: { focusItemOnOpen: true, nested: true, parentOrientation: 'vertical' },
+        session: { onOpenChange: (opens, details) => (hold || !opens ? details.cancel() : undefined) },
+      });
+      inner.popup.answering = false;
+      const ran: string[] = [];
+      document.body.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && event.target !== outer.reference) {
+          ran.push((event.target as HTMLElement).textContent ?? '');
+        }
+      });
+      for (const key of ['ArrowUp', 'ArrowRight', 'ArrowLeft', 'ArrowUp', 'Enter']) {
+        keyDown(outer.reference, key);
+      }
+      outer.setOpen(true);
+      await settle();
+      hold = false;
+      inner.setOpen(true, 'list-navigation');
+      await waitFor(() => {
+        expect(ran).toEqual(['two']);
+      });
+    });
+
+    // Base UI's Tab meets the open list: it closes it and moves on, and Shift+Tab closes it and stays on the trigger. The
+    // popup's focus guard is on the page beside the trigger before anything listens to it.
+    it.each(open)('port: after %s take the open back when they are Tab or Shift+Tab, and only Tab moves the focus on', async (_, request) => {
+      for (const shiftKey of [false, true]) {
+        const { harness, commit } = pending();
+        const next = document.createElement('button');
+        const guard = document.createElement('span');
+        guard.tabIndex = 0;
+        guard.setAttribute('data-base-ui-focus-guard', '');
+        harness.reference.after(guard, next);
+        request(harness);
+        const before = harness.openRequests.length;
+        keyDown(harness.reference, 'ArrowDown');
+        const tab = keyDown(harness.reference, 'Tab', { shiftKey });
+        expect([tab.defaultPrevented, harness.openRequests.slice(before).map(({ open: opens, reason }) => [opens, reason])]).toEqual([true, [[false, 'focus-out']]]);
+        const kept = shiftKey ? harness.reference : next;
+        expect(document.activeElement).toBe(kept);
+
+        // C# ran the open before it heard of the Tab.
+        commit();
+        await settle();
+        await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+        if (!shiftKey) {
+          expect(document.activeElement).toBe(next);
+        }
+        next.remove();
+        guard.remove();
+      }
+    });
+
+    it.each(['C# canceled that close', 'that close committed', 'a text asked for another', 'an arrow key asked for another', 'a press asked for another'])('port: an Escape that takes an open back lets the keys of a later open wait again, once %s', async (when) => {
+      let declines = (opens: boolean): boolean => opens || when === 'C# canceled that close';
+      const harness = app({ session: { deferred: true, onOpenChange: (opens, details) => (declines(opens) ? details.cancel() : undefined) } });
+      harness.popup.answering = false;
+      harness.popup.updateSession({ session: { dismiss: {} } });
+      const waits = (): boolean => holdListKey(harness.reference, new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }), () => {});
+      keyDown(harness.reference, 'ArrowDown');
+      expect(waits()).toBe(true);
+      keyDown(harness.reference, 'Escape');
+      expect(waits()).toBe(false);
+      if (when === 'a text asked for another') {
+        expectListOpen(harness.reference, true);
+      } else if (when === 'an arrow key asked for another') {
+        keyDown(harness.reference, 'ArrowDown');
+      } else if (when === 'a press asked for another') {
+        fireClick(harness.reference);
+      } else {
+        harness.popup.runRequests();
+        await settle();
+        declines = () => false;
+        harness.popup.setOpen(true, 'none');
+      }
+      expect(waits()).toBe(true);
+    });
+
+    // A popup kept mounted is on the page beside its trigger, where the browser's Tab would go next.
+    it('port: a Tab that takes the open back passes the controls of the popup itself', () => {
+      const { harness } = pending({ mountsWhileClosed: true });
+      harness.forceMount();
+      harness.applyOrder();
+      const next = document.createElement('button');
+      harness.reference.after(menu(harness), next);
+      menu(harness).append(document.createElement('button'));
+      fireClick(harness.reference);
+      keyDown(harness.reference, 'Tab');
+      expect(document.activeElement).toBe(next);
+      next.remove();
+    });
+
+    // Shift+Tab on the popup that shows before its open brings the focus back to the trigger, which opens a bar's menu again.
+    it('port: a Shift+Tab that takes the open back is a close request of its task, so the trigger\'s focus reopen is a collapsed one', () => {
+      const { harness } = pending({ mountsWhileClosed: true });
+      harness.forceMount();
+      harness.applyOrder();
+      harness.popup.attachTrigger(harness.reference, { trigger: { focus: {} } });
+      keyDown(harness.reference, 'ArrowDown');
+      menu(harness).focus();
+      keyDown(menu(harness), 'Tab', { shiftKey: true });
+      expect(document.activeElement).toBe(harness.reference);
+      expect(getSession(harness.popup.token)!.dataRef.current[COLLAPSED_REOPEN_KEY]).toBeDefined();
+    });
+
+    // The Tab keeps the focus from the open it took back, and from no other.
+    it.each(['that open closed', 'the focus went on', 'the wait is over'])('port: an open list takes the focus again after a Tab took an earlier open back, once %s', async (when) => {
+      const { harness, commit } = pending({ focusItemOnOpen: true });
+      const next = document.createElement('button');
+      const other = document.createElement('button');
+      harness.reference.after(next, other);
+      if (when === 'the wait is over') {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      }
+      fireClick(harness.reference);
+      keyDown(harness.reference, 'Tab');
+      expect(document.activeElement).toBe(next);
+      if (when === 'that open closed') {
+        commit();
+        await settle();
+        harness.setOpen(false);
+        await settle();
+      } else if (when === 'the focus went on') {
+        other.focus();
+      } else {
+        await vi.advanceTimersByTimeAsync(10_000);
+        vi.useRealTimers();
+      }
+      try {
+        commit();
+        await waitFor(() => {
+          expect(document.activeElement).toBe(harness.item(0));
+        });
+      } finally {
+        next.remove();
+        other.remove();
+      }
+    });
+
+    // The second review of the lost answers, 2026-12-17: the five seconds ran from the Tab, and the list that opened after them
+    // took the focus out of the field the user was in.
+    it('port: an open a server seconds behind answers late takes no focus from where a Tab took it', async () => {
+      const { harness, commit } = pending({ focusItemOnOpen: true });
+      const next = document.createElement('button');
+      harness.reference.after(next);
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        harness.popup.line.set('slow');
+        fireClick(harness.reference);
+        keyDown(harness.reference, 'Tab');
+        await vi.advanceTimersByTimeAsync(12_000);
+        harness.popup.line.set('up');
+        commit();
+        await vi.advanceTimersByTimeAsync(1_000);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(document.activeElement).toBe(next);
+      next.remove();
+    });
+
+    // The review of 18967aed, 2026-12-16: C#'s close reaches the list before the batch that closes the popup, and a focus manager
+    // that attached in between gave the popup the focus of the next field.
+    it.each(['the application hears of', 'a controlled parent applies'])('port: where the user went outlasts the close of that open, for its focus manager, and ends with the next open %s', async (how) => {
+      const { harness, commit } = pending({ focusItemOnOpen: true });
+      const next = document.createElement('button');
+      harness.reference.after(next);
+      fireClick(harness.reference);
+      keyDown(harness.reference, 'Tab');
+      const session = getSession(harness.popup.token)!;
+      commit();
+      await settle();
+      harness.setOpen(false);
+      expect([session.open, hasMovedOn(session)]).toEqual([false, true]);
+      await settle();
+      if (how === 'a controlled parent applies') {
+        // Issue 433: a second session handle plays the render of a change that raises no `openchange`. The popup mounts again.
+        const relay = { revision: harness.popup.revision, reason: 'none', eventKind: null, eventType: null, pointerType: null, triggerId: null };
+        const state = { open: true, activeTriggerId: harness.popup.activeTriggerId, mounted: true };
+        attachInteractions(null, JSON.stringify({ sessionToken: harness.popup.token, relay, session: state }), createFakeTwin().twin);
+        harness.forceMount();
+      } else {
+        commit();
+      }
+      expect([session.open, hasMovedOn(session)]).toEqual([true, false]);
+      next.remove();
+    });
+
+    // The second review of the fixes, 2026-12-16: an application can refuse one open and allow the next.
+    it.each(open)('port: after %s act on the closed trigger once C# declined that open, and the rest wait for the one they ask for', async (_, request) => {
+      for (const keys of [['ArrowDown', 'ArrowDown', 'Enter'], ['Enter', 'ArrowDown', 'Enter']]) {
+        const { harness, chosen, commit } = pending({ selectedIndex: 0 });
+        request(harness);
+        for (const key of keys) {
+          keyDown(harness.reference, key);
+        }
+        const asked = harness.popup.changes.length;
+        harness.popup.updateSession({ session: { answered: 1, ran: Number.MAX_SAFE_INTEGER } });
+        expect([keys, harness.popup.changes.slice(asked).map((change) => change.open), chosen]).toEqual([keys, [true], []]);
+
+        commit();
+        await waitFor(() => {
+          expect([keys, chosen]).toEqual([keys, ['item-1']]);
+        });
+        harness.dispose();
+      }
+    });
+
+    // The release-readiness work of 2026-12-17: an open lost with the connection counts as declined once that is known. The keys
+    // pressed meanwhile would open the list then and choose an item of it, seconds after the last one.
+    it.each(open)('port: after %s run on nothing once that open was lost with the connection, and the next open takes its own keys', async (_, request) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { harness, chosen, commit } = pending();
+      try {
+        harness.popup.line.set('down');
+        request(harness);
+        keyDown(harness.reference, 'ArrowDown');
+        await vi.advanceTimersByTimeAsync(4_000);
+        keyDown(harness.reference, 'Enter');
+        const asked = harness.popup.changes.length;
+        harness.popup.line.set('up');
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(harness.popup.changes.length).toBe(asked);
+      } finally {
+        vi.useRealTimers();
+      }
+
+      request(harness);
+      keyDown(harness.reference, 'Enter');
+      commit();
+      await waitFor(() => {
+        expect(chosen).toEqual(['item-0']);
+      });
+    });
+
+    // The second review of the lost answers: a server that is seconds behind is no lost connection. The keys were dropped after
+    // five seconds, while an Enter another module held still ran, on the list's first item.
+    it.each(open)('port: after %s run on the list however long a slow server takes to open it', async (_, request) => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { harness, chosen, commit } = pending();
+      try {
+        harness.popup.line.set('slow');
+        request(harness);
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(harness.reference, key));
+        await vi.advanceTimersByTimeAsync(23_000);
+        harness.popup.line.set('up');
+        await vi.advanceTimersByTimeAsync(0);
+        commit();
+      } finally {
+        vi.useRealTimers();
+      }
+      await waitFor(() => {
+        expect(chosen).toEqual(['item-1']);
+      });
+    });
+
+    // The bound on a list that never attaches starts again with the open: a server that took most of it to open the list still
+    // needs the round trips of the attach.
+    it('port: wait for the list to attach as long after a late open as after an early one', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        let hold = true;
+        let attaches = false;
+        const harness = app({ attaches: () => attaches, session: { onOpenChange: (opens, details) => (hold && opens ? details.cancel() : undefined) } });
+        harness.popup.answering = false;
+        harness.reference.focus();
+        fireClick(harness.reference);
+        keyDown(harness.reference, 'ArrowDown');
+        await vi.advanceTimersByTimeAsync(4_000);
+        hold = false;
+        harness.setOpen(true, 'trigger-press');
+        await vi.advanceTimersByTimeAsync(3_000);
+
+        attaches = true;
+        harness.forceMount();
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        expect(harness.activeIndex).toBe(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each(open)('port: after %s run on no later open once Escape was pressed', { tags: ['coverage'] }, async (_, request) => {
+      const { harness, chosen, commit } = pending();
+      request(harness);
+      ['ArrowDown', 'Enter', 'Escape'].forEach((key) => keyDown(harness.reference, key));
+      commit();
+      await waitFor(() => {
+        expect(harness.floating).not.toBeNull();
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(chosen).toEqual([]);
+    });
+
+    // The third review of the fixes, 2026-12-16: the Enter came before the Tab, so in Base UI its item had run by then. The
+    // choice was lost whenever the connection was slower than the keys.
+    describe.each(['Tab', 'Shift+Tab', 'a press elsewhere'])('and %s leaves', (leaving) => {
+      it.each(open)('port: after %s run the item their Enter chose, and the focus stays where the user took it', async (_, request) => {
+        const { harness, chosen, commit } = pending({ focusItemOnOpen: true });
+        const next = document.createElement('button');
+        harness.reference.after(next);
+        request(harness);
+        keyDown(harness.reference, 'ArrowDown');
+        keyDown(harness.reference, 'Enter');
+        // An arrow after the Enter chooses nothing any more.
+        keyDown(harness.reference, 'ArrowDown');
+        const asked = harness.openRequests.length;
+        if (leaving === 'a press elsewhere') {
+          next.focus();
+        } else {
+          expect(keyDown(harness.reference, 'Tab', { shiftKey: leaving === 'Shift+Tab' }).defaultPrevented).toBe(true);
+        }
+        // The close waits for the item: asked for now, it would end the list before the Enter ran.
+        expect(harness.openRequests.length).toBe(asked);
+        expect(document.activeElement).toBe(leaving === 'Shift+Tab' ? harness.reference : next);
+        const moved: Array<string | null> = [];
+        const onFocusIn = (event: FocusEvent): void => void moved.push((event.target as HTMLElement).id || null);
+        document.addEventListener('focusin', onFocusIn);
+        try {
+          commit();
+          await waitFor(() => {
+            expect(chosen).toEqual(['item-1']);
+          });
+          await settle();
+          await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+          if (leaving !== 'Shift+Tab') {
+            expect([document.activeElement, moved]).toEqual([next, []]);
+          }
+          expect(harness.openRequests.slice(asked).map(({ open: opens, reason }) => [opens, reason])).toEqual([[false, 'focus-out']]);
+        } finally {
+          document.removeEventListener('focusin', onFocusIn);
+          next.remove();
+        }
+      });
+    });
+  });
+
+  // The same in a submenu, whose trigger is an item of the open parent menu: the focus on the next control would close that menu.
+  it('port: a Tab after the Enter held for a submenu leaves the focus in its parent menu until the item has run', async () => {
+    let hold = true;
+    const harness = app({ list: { nested: true, focusItemOnOpen: true }, session: { onOpenChange: (open, details) => (hold && open ? details.cancel() : undefined) } });
+    harness.popup.answering = false;
+    const next = document.createElement('button');
+    harness.reference.after(next);
+    const chosen: string[] = [];
+    const choose = (event: KeyboardEvent): void => {
+      if (event.key === 'Enter' && event.target !== harness.reference) {
+        chosen.push((event.target as HTMLElement).id);
+      }
+    };
+    document.body.addEventListener('keydown', choose);
+    try {
+      harness.reference.focus();
+      fireClick(harness.reference);
+      ['ArrowDown', 'Enter'].forEach((key) => keyDown(harness.reference, key));
+      expect([keyDown(harness.reference, 'Tab').defaultPrevented, document.activeElement]).toEqual([true, harness.reference]);
+      hold = false;
+      harness.setOpen(true, 'trigger-press');
+      await waitFor(() => {
+        expect(chosen).toHaveLength(1);
+      });
+    } finally {
+      document.body.removeEventListener('keydown', choose);
+      next.remove();
+    }
+  });
+
+  // A list opened by a pointer gets its highlight from C#, in the update that applies its order: the focus follows a frame
+  // later, and an arrow key on a list without a focused item starts at the top.
+  it('port: a key held for a list starts at the highlight C# sent with its order, before the focus reached it', async () => {
+    const harness = app({ items: ['one', 'two', 'three', 'four'], reportItems: true, list: { mountsWhileClosed: true, focusItemOnOpen: false } });
+    harness.setOpen(true);
+    await settle();
+    menu(harness).focus();
+    expect(keyDown(menu(harness), 'ArrowDown').defaultPrevented).toBe(true);
+    const runFrames = holdFrames();
+
+    harness.update({ selectedIndex: 2, highlight: { index: 2, revision: 1 } });
+    harness.applyOrder();
+    expect(harness.activeIndex).toBe(3);
+    runFrames();
+    expect(document.activeElement).toBe(harness.item(3));
+  });
+
+  it('port: an input keeps the Enter pressed before its list attached', { tags: ['coverage'] }, () => {
+    const harness = app({ reference: 'input', floatingRole: 'listbox', list: { virtual: true, focusItemOnOpen: false } });
+    harness.reference.focus();
+    harness.popup.setOpen(true, 'none');
+    expect(keyDown(harness.reference, 'Enter').defaultPrevented).toBe(false);
+  });
+
   // Issue 271 (PR 348's verification): a list attached again starts a new list state, while C# keeps the highest act it
   // received from the earlier one; a request stamped with that act, made before C# saw the new list's act, still loses to it.
   it('port: a C# highlight request stamped before a re-attached list\'s first user highlight loses to it', async () => {
@@ -3090,6 +4195,24 @@ describe('list navigation rows without a Base UI title (port)', () => {
     await nextTask();
     expect([0, 1, 2].some((index) => highlighted(pointer.item(index)))).toBe(false);
     expect(pointer.highlights).toEqual([]);
+  });
+
+  // The scenario suite, 2026-12-15: the trigger's `interactions` handle replays a press made before it listened (early-press.ts).
+  it.each([
+    ['the keyboard', 0, 0],
+    ['a pointer', 1, null],
+  ])('port: a press %s made before the trigger attached opens with the highlight that press gives', async (_, detail, index) => {
+    recordEarlyPresses();
+    const harness = app({
+      beforeAttach(reference) {
+        reference.setAttribute('data-base-ui-click-trigger', '');
+        reference.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, detail }));
+      },
+    });
+    await opened(harness);
+    await nextTask();
+
+    expect([0, 1, 2].filter((item) => highlighted(harness.item(item)))).toEqual(index === null ? [] : [index]);
   });
 
   // The focus manager's `data-tabindex` stash (CMP-DOM-01's M4 note, FLT-DOM-18): while an item carries it, the
@@ -3531,6 +4654,89 @@ describe('highlightListEdge (port)', () => {
       [3, null, 'ArrowDown'],
       [4, null, 'ArrowDown'],
     ]);
+  });
+
+  // The release-readiness work, 2026-12-17: C# renders the filtered list, updates the handle for another reason, and sends
+  // the items' new indices only then. The first update drops the removed item and leaves the others at their old indices.
+  describe('an update that reaches the list between its items and their indices', () => {
+    function filteredList(): { harness: ListHarness; two: HTMLElement; before: number } {
+      const harness = app({
+        reference: 'input',
+        items: ['one', 'two', 'three'],
+        itemRegistration: (index) => ({ index }),
+        session: { open: true },
+        list: { virtual: true, itemCount: 3 },
+      });
+      harness.reference.focus();
+      const two = harness.item(1);
+      harness.item(0).remove();
+      return { harness, two, before: harness.reports.length };
+    }
+
+    it.each(['before', 'behind'])('port: a key pressed %s it keeps its item highlighted, and is reported once at the new index', async (order) => {
+      const { harness, two, before } = filteredList();
+      if (order === 'before') {
+        keyDown(harness.reference, 'ArrowDown');
+      }
+      harness.updateBeforeItems({ itemCount: 2 });
+      await nextTask();
+      if (order === 'behind') {
+        keyDown(harness.reference, 'ArrowDown');
+      }
+      await nextTask();
+      expect(descendantOf(harness.reference)).toBe(two.id);
+
+      harness.update({});
+      await nextTask();
+
+      expect(descendantOf(harness.reference)).toBe(two.id);
+      expect(highlighted(two)).toBe(true);
+      expect(movesSince(harness, before)).toEqual([[0, two.id, 'ArrowDown']]);
+    });
+
+    it('port: the removed item is gone once the new indices come, so the next key is reported at once', { tags: ['coverage'] }, async () => {
+      const { harness, two } = filteredList();
+      harness.updateBeforeItems({ itemCount: 2 });
+      harness.update({});
+      await nextTask();
+      const before = harness.reports.length;
+      keyDown(harness.reference, 'ArrowDown');
+      await nextTask();
+      keyDown(harness.reference, 'ArrowDown');
+      await nextTask();
+      expect(movesSince(harness, before)).toEqual([[0, two.id, 'ArrowDown'], [1, harness.item(2).id, 'ArrowDown']]);
+    });
+
+    it('port: a key pressed behind it is reported at once where the items have no index of their own', { tags: ['coverage'] }, async () => {
+      const harness = app({ reference: 'input', items: ['one', 'two', 'three'], session: { open: true }, list: { virtual: true } });
+      harness.reference.focus();
+      const two = harness.item(1);
+      harness.item(0).remove();
+      const before = harness.reports.length;
+      harness.updateBeforeItems({});
+      await nextTask();
+      keyDown(harness.reference, 'ArrowDown');
+      await nextTask();
+      expect(movesSince(harness, before)).toEqual([[0, two.id, 'ArrowDown']]);
+    });
+
+    it('port: a key pressed behind it is reported also when the items keep their indices', { tags: ['coverage'] }, async () => {
+      const harness = windowedList();
+      await waitFor(() => {
+        expect(descendantOf(harness.reference)).toBe(harness.item(2).id);
+      });
+      harness.item(0).remove();
+      const before = harness.reports.length;
+      harness.updateBeforeItems({});
+      await nextTask();
+      keyDown(harness.reference, 'ArrowDown');
+      await nextTask();
+
+      harness.update({});
+      await nextTask();
+
+      expect(movesSince(harness, before)).toEqual([[3, null, 'ArrowDown']]);
+    });
   });
 
   it('port: a highlight cleared behind moves waiting for the registry is reported after them', async () => {

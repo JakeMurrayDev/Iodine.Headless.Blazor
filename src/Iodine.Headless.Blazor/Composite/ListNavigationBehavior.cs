@@ -33,12 +33,13 @@ internal sealed class ListNavigationBehavior : IDisposable
 {
     private const string Vertical = "vertical";
 
-    private readonly Func<OpenChangeRequest, Task> requestOpenChange;
+    private readonly Func<OpenChangeRequest, Task<bool>> requestOpenChange;
     private readonly Func<Exception, Task> dispatchException;
     private readonly List<CompositeRootBehavior> handles = [];
     private CompositeListOptions? options;
     private CompositeHighlightRequest? highlightRequest;
     private int seenAct;
+    private int selectedIndexAct;
     private bool enabled = true;
     private bool loopFocus;
     private string? orientation = Vertical;
@@ -81,12 +82,12 @@ internal sealed class ListNavigationBehavior : IDisposable
     /// <summary>Initializes a new instance of the <see cref="ListNavigationBehavior"/> class.</summary>
     /// <param name="sessionToken">The token of the popup's interactions session, which every handle joins.</param>
     /// <param name="sessionReady">A task that completes when the session's handle is attached.</param>
-    /// <param name="requestOpenChange">Runs the family's open-change sequence for a request.</param>
+    /// <param name="requestOpenChange">Runs the family's open-change sequence for a request and returns whether the store applied it.</param>
     /// <param name="dispatchException">Routes an exception of a request that ran in a decision to the part.</param>
     public ListNavigationBehavior(
         string sessionToken,
         Task sessionReady,
-        Func<OpenChangeRequest, Task> requestOpenChange,
+        Func<OpenChangeRequest, Task<bool>> requestOpenChange,
         Func<Exception, Task> dispatchException)
     {
         SessionToken = sessionToken;
@@ -195,7 +196,21 @@ internal sealed class ListNavigationBehavior : IDisposable
 
     /// <summary>Gets or sets the index of the selected item, which the list opens on.</summary>
     /// <value>The index, or <see langword="null"/>, the default, when no item is selected.</value>
-    public int? SelectedIndex { get => selectedIndex; set => Set(ref selectedIndex, value); }
+    public int? SelectedIndex
+    {
+        get => selectedIndex;
+        set
+        {
+            if (selectedIndex != value)
+            {
+                selectedIndex = value;
+
+                // Decision 6's revision rule, as for a highlight request: an index older than the user's last highlight moves nothing.
+                selectedIndexAct = seenAct;
+                options = null;
+            }
+        }
+    }
 
     /// <summary>Gets or sets a value indicating whether the items are a grid.</summary>
     /// <value><see langword="true"/> for a grid; the default is <see langword="false"/>.</value>
@@ -363,7 +378,8 @@ internal sealed class ListNavigationBehavior : IDisposable
     // CMP-EVT-06, CMP-EVT-07, CMP-EVT-08 (Server, or a close the module asked for outside `leave`).
     /// <summary>Receives a handle's open or close request.</summary>
     /// <param name="request">The request.</param>
-    internal void OnOpenRequest(CompositeListOpenRequest request)
+    /// <param name="session">The popup's session, which answers a request that opened nothing.</param>
+    internal void OnOpenRequest(CompositeListOpenRequest request, InteractionsSessionBehavior? session)
     {
         if (disposed)
         {
@@ -371,7 +387,7 @@ internal sealed class ListNavigationBehavior : IDisposable
         }
 
         OpenChangeEventDetails details = new(ParseReason(request.Reason), request.Event, Trigger(request.TriggerId));
-        _ = ObserveAsync(requestOpenChange(new OpenChangeRequest(request.Open, details, false, null)));
+        _ = ObserveAsync(RequestAndAnswerAsync(new OpenChangeRequest(request.Open, details, false, null), session));
     }
 
     /// <summary>Receives a handle's typeahead match on the closed list.</summary>
@@ -538,6 +554,7 @@ internal sealed class ListNavigationBehavior : IDisposable
         DisabledIndices = disabledIndices,
         DeriveDisabledIndices = deriveDisabledIndices,
         SelectedIndex = selectedIndex,
+        SelectedIndexAct = selectedIndexAct,
         Grid = grid,
         KeepOpenOnCrossOrientationKey = keepOpenOnCrossOrientationKey,
         NestedReturnFocusElement = nestedReturnFocusElement,
@@ -548,6 +565,25 @@ internal sealed class ListNavigationBehavior : IDisposable
         ItemCount = itemCount,
         MountsWhileClosed = mountsWhileClosed,
     };
+
+    // FLT-KEY-02 (the scenario suite, 2026-12-15): the module counts the popup as open for Escape from an open request on. The
+    // commit's relay answers it; a request the store did not apply commits none and is answered here. The session's own state
+    // does not say which: a popup kept mounted tells it of the open a render later.
+    private async Task RequestAndAnswerAsync(OpenChangeRequest request, InteractionsSessionBehavior? session)
+    {
+        bool applied = false;
+        try
+        {
+            applied = await requestOpenChange(request);
+        }
+        finally
+        {
+            if (request.Open && !applied && session is not null)
+            {
+                await session.AnswerRunAsync(0, moveAnswered: true);
+            }
+        }
+    }
 
     private async Task ObserveAsync(Task task)
     {

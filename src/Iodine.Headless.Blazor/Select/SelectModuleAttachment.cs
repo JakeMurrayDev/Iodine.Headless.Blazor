@@ -159,15 +159,20 @@ internal sealed class SelectModuleAttachment : IAsyncDisposable
         if (disposed
             || handle is null
             || !string.Equals(attachedId, element.Id, StringComparison.Ordinal)
-            || call < sentCall
-            || (indexed == sent && Same(ids)))
+            || call < sentCall)
+        {
+            return;
+        }
+
+        // Equal options count as the call's own: an older render that still waits must not send over them.
+        sentCall = call;
+        if (indexed == sent && Same(ids))
         {
             return;
         }
 
         sent = indexed;
         sentReferences = ids;
-        sentCall = call;
         Updates++;
         await handle.UpdateAsync(indexed, references);
     }

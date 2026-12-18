@@ -1,7 +1,7 @@
 name: nightly
 
-# ADR 11 sections 1 and 4: the full L4 suite on main in both render modes, every test three times (four Server shards,
-# twelve WebAssembly shards: ADR 11 Amendments 2026-11-18 and 2026-12-05, issue 261), as the flake hunt. The gate runs with retries 0 and --fail-on-flaky-tests; here a test that fails once in three runs is a
+# ADR 11 sections 1 and 4: the full L4 suite on main in both render modes, every test three times (eight Server shards,
+# twelve WebAssembly shards: ADR 11 Amendments 2026-11-18, 2026-12-05 and 2026-12-16, issue 261), as the flake hunt. The gate runs with retries 0 and --fail-on-flaky-tests; here a test that fails once in three runs is a
 # failure, and the summary lists the failures, the flaky count (a guard: it stays 0) and the quarantine count.
 on:
   schedule:
@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,7 +39,7 @@ jobs:
         with:
           project: server
           shard: ${{ matrix.shard }}
-          shards: 4
+          shards: 8
           repeat-each: 3
       - uses: ./.github/actions/disk-sampler
         if: always()
@@ -78,6 +78,52 @@ jobs:
           stage: report
           job: ${{ github.job }} (${{ matrix.shard }})
 
+  # Every title once on the published Release host (ADR 06 and ADR 11 Amendments 2026-12-16): the package holds a Release
+  # build's JavaScript, trimmed to the exports C# calls, and the gate's suite runs on a Debug build that keeps them all.
+  browser-release:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [server, wasm]
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/browser-tests
+        with:
+          project: ${{ matrix.project }}
+          shard: ${{ matrix.shard }}
+          shards: 4
+          release: "true"
+
+  # ADR 05's trim and AOT rule at run time (ADR 11 Amendments 2026-12-16): the standalone application of tests/consumers,
+  # compiled ahead of time from this commit's package. The gate runs it interpreted and trimmed; the compiler needs a
+  # workload the SDK does not bring, and minutes.
+  consumers-aot:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # MinVer
+      - uses: ./.github/actions/setup
+        with:
+          playwright: "true"
+      - name: Install the WebAssembly build tools
+        run: dotnet workload install wasm-tools
+      - name: Pack, compile the standalone application ahead of time, and run the quick consumer tests
+        run: node tests/consumers/run.mjs --quick --aot
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: consumers-aot-results
+          path: artifacts/consumers/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
   report:
     needs: [browser-server, browser-wasm]
     if: always()
@@ -96,7 +142,7 @@ jobs:
           PLAYWRIGHT_JSON_OUTPUT_NAME: merged-report.json
         run: npx playwright merge-reports --reporter html,json ./all-blob-reports
       - name: Summarize
-        run: node .github/scripts/nightly-summary.mjs merged-report.json
+        run: node .github/scripts/nightly-summary.mjs merged-report.json --projects=server,wasm
       - uses: actions/upload-artifact@v6
         if: always()
         with:

@@ -50,11 +50,11 @@
   }
 
   &::placeholder {
-    color: #a39cae;
+    color: #6b6377;
   }
 
   [data-theme='dark'] &::placeholder {
-    color: #6b6377;
+    color: #a39cae;
   }
 
   &:focus {

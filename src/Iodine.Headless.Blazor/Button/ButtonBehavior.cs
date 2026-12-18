@@ -416,11 +416,20 @@ internal sealed class ButtonBehavior : IDisposable
     {
         if (!enabled)
         {
-            return handle is null ? Task.CompletedTask : DetachAsync();
+            handle = null;
+            sentOptions = null;
+            return twin?.KeepOnlyAsync(null).AsTask() ?? Task.CompletedTask;
         }
 
         if (handle is not null)
         {
+            // `Render` can give the part another element, and `Enabled` takes it and gives a new one back.
+            if (!string.Equals(handle.Key, element?.Id ?? id ?? lateId, StringComparison.Ordinal))
+            {
+                handle = null;
+                return AttachSlowAsync(element, id, composite);
+            }
+
             ButtonOptions? next = NextOptions(composite);
             if (next is null)
             {
@@ -516,16 +525,6 @@ internal sealed class ButtonBehavior : IDisposable
 
     private static bool IsKeyUp(string name) => string.Equals(name, "onkeyup", StringComparison.OrdinalIgnoreCase);
 
-    private async Task DetachAsync()
-    {
-        if (handle is { } released)
-        {
-            handle = null;
-            sentOptions = null;
-            await released.DisposeAsync();
-        }
-    }
-
     private async Task AttachSlowAsync(ElementReference? element, string? id, bool composite)
     {
         string? elementId = null;
@@ -541,12 +540,22 @@ internal sealed class ButtonBehavior : IDisposable
             }
         }
 
+        // Sent before the attach and awaited after it, so no render comes between the options and the attach that carries them.
         twin ??= CreateTwin();
+        ValueTask released = twin.KeepOnlyAsync(element?.Id ?? elementId);
         ButtonOptions options = Options(composite);
         sentOptions = options;
-        handle = elementId is null
+        TwinHandle<ButtonOptions> attached = elementId is null
             ? await twin.AttachAsync(element!.Value, options)
             : await twin.AttachAsync(elementId, options);
+
+        // Disposed meanwhile: the part has another element by now, or none.
+        if (!attached.IsDisposed)
+        {
+            handle = attached;
+        }
+
+        await released;
         attachedSignal.Complete();
     }
 

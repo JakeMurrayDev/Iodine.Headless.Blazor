@@ -1,5 +1,6 @@
-using Microsoft.AspNetCore.Components;
+using Iodine.Headless.Blazor.Rendering;
 using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Iodine.Headless.Blazor;
@@ -126,6 +127,12 @@ public sealed class ToastProvider<TData> : ComponentBase, IDisposable
     {
         store!.SyncProviderProps(ToastStore<TData>.ProviderTimeout(Timeout), Limit);
 
+        // ADR 16 rule 11: the app may have changed a toast's data in place before it rendered the provider.
+        if (cascade is not null && ParameterChange.InPlace<TData>() && typeof(TData) != typeof(NoPayload) && store.State.Toasts.Count > 0)
+        {
+            store.Data.Receive();
+        }
+
         ToastManager<TData>? next = Manager ?? Registered();
         if (!ReferenceEquals(next, outside))
         {
@@ -143,6 +150,9 @@ public sealed class ToastProvider<TData> : ComponentBase, IDisposable
 
     /// <inheritdoc />
     protected override void BuildRenderTree(RenderTreeBuilder builder) => builder.AddContent(0, cascade);
+
+    /// <inheritdoc />
+    protected override void OnAfterRender(bool firstRender) => store!.Data.AfterRender();
 
     /// <inheritdoc />
     public void Dispose()

@@ -1,0 +1,157 @@
+@* Lists and values the consumer keeps, changes in place and renders again. Every template captures nothing, so only the
+   root's parameter says that the data may have changed (ADR 16 rule 11). *@
+@switch (Family)
+{
+    case "Combobox":
+        <ComboboxRoot TValue="string" Items="names" DefaultOpen="true" DefaultInputValue="@Query">
+            <ComboboxInput aria-label="list" />
+            <ComboboxPortal><ComboboxPositioner><ComboboxPopup><ComboboxList TValue="string"><ItemContent Context="item"><ComboboxItem TValue="string" Value="item.Value" data-testid="item">@item.Value</ComboboxItem></ItemContent></ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal>
+        </ComboboxRoot>
+        break;
+    case "Autocomplete":
+        <AutocompleteRoot TValue="string" Items="names" DefaultOpen="true">
+            <AutocompleteInput aria-label="list" />
+            <AutocompletePortal><AutocompletePositioner><AutocompletePopup><AutocompleteList TValue="string"><ItemContent Context="item"><AutocompleteItem TValue="string" Value="item.Value" data-testid="item">@item.Value</AutocompleteItem></ItemContent></AutocompleteList></AutocompletePopup></AutocompletePositioner></AutocompletePortal>
+        </AutocompleteRoot>
+        break;
+    case "Combobox groups":
+        <ComboboxRoot TValue="string" ItemGroups="groups" DefaultOpen="true">
+            <ComboboxInput aria-label="list" />
+            <ComboboxPortal><ComboboxPositioner><ComboboxPopup><ComboboxList TValue="string"><GroupContent Context="group"><ComboboxGroup TValue="string" Items="group.Items"><ComboboxCollection TValue="string"><ItemContent Context="item"><ComboboxItem TValue="string" Value="item.Value" data-testid="item">@item.Value</ComboboxItem></ItemContent></ComboboxCollection></ComboboxGroup></GroupContent></ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal>
+        </ComboboxRoot>
+        break;
+    case "Combobox objects":
+        <ComboboxRoot TValue="Person" Items="people" ItemToStringLabel="@(static person => person.Name)" DefaultOpen="true">
+            <ComboboxInput aria-label="list" />
+            <ComboboxPortal><ComboboxPositioner><ComboboxPopup><ComboboxList TValue="Person"><ItemContent Context="item"><ComboboxItem TValue="Person" Value="item.Value" data-testid="item">@item.Value.Show()</ComboboxItem></ItemContent></ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal>
+        </ComboboxRoot>
+        break;
+    case "Combobox objects, capturing content":
+        <ComboboxRoot TValue="Person" Items="people" ItemToStringLabel="@(static person => person.Name)" DefaultOpen="true">
+            <ComboboxInput aria-label="list" />
+            <ComboboxPortal><ComboboxPositioner><ComboboxPopup><ComboboxList TValue="Person"><ItemContent Context="item"><ComboboxItem TValue="Person" Value="item.Value" data-testid="item" title="@Family">@item.Value.Show()</ComboboxItem></ItemContent></ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal>
+        </ComboboxRoot>
+        break;
+    case "Combobox structs":
+        <ComboboxRoot TValue="Option" Items="options" ItemToStringLabel="@(static option => option.Person.Name)" DefaultOpen="true">
+            <ComboboxInput aria-label="list" />
+            <ComboboxPortal><ComboboxPositioner><ComboboxPopup><ComboboxList TValue="Option"><ItemContent Context="item"><ComboboxItem TValue="Option" Value="item.Value" data-testid="item">@item.Value.Person.Name</ComboboxItem></ItemContent></ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal>
+        </ComboboxRoot>
+        break;
+    case "ComboboxValue struct":
+        <ComboboxRoot TValue="Option" Value="options[0]" ItemToStringLabel="@(static option => option.Person.Name)"><ComboboxTrigger><span data-testid="item"><ComboboxValue TValue="Option"><ValueContent Context="option">@option.Person.Name</ValueContent></ComboboxValue></span></ComboboxTrigger></ComboboxRoot>
+        break;
+    case "SelectValue struct":
+        <SelectRoot TValue="Option" Value="options[0]" ItemToStringLabel="@(static option => option.Person.Name)"><SelectTrigger><span data-testid="item"><SelectValue TValue="Option"><ValueContent Context="option">@option.Person.Name</ValueContent></SelectValue></span></SelectTrigger></SelectRoot>
+        break;
+    case "ComboboxValue template":
+        <ComboboxRoot TValue="Person" Value="people[0]" ItemToStringLabel="@(static person => person.Name)"><ComboboxTrigger><span data-testid="item"><ComboboxValue TValue="Person"><ValueContent Context="person">@person.Name</ValueContent></ComboboxValue></span></ComboboxTrigger></ComboboxRoot>
+        break;
+    case "ComboboxValue label":
+        <ComboboxRoot TValue="Person" Value="people[0]" ItemToStringLabel="@(static person => person.Name)"><ComboboxTrigger><span data-testid="item"><ComboboxValue TValue="Person" /></span></ComboboxTrigger></ComboboxRoot>
+        break;
+    case "ComboboxValue values":
+        <ComboboxRoot TValue="Person" Multiple="true" Values="people" ItemToStringLabel="@(static person => person.Name)"><ComboboxTrigger><span data-testid="item"><ComboboxValue TValue="Person"><ValuesContent Context="all">@string.Join(",", all.Select(static person => person.Name))</ValuesContent></ComboboxValue></span></ComboboxTrigger></ComboboxRoot>
+        break;
+    case "SelectValue template":
+        <SelectRoot TValue="Person" Value="people[0]" ItemToStringLabel="@(static person => person.Name)"><SelectTrigger><span data-testid="item"><SelectValue TValue="Person"><ValueContent Context="person">@person.Name</ValueContent></SelectValue></span></SelectTrigger></SelectRoot>
+        break;
+    case "SelectValue label":
+        <SelectRoot TValue="Person" Value="people[0]" ItemToStringLabel="@(static person => person.Name)"><SelectTrigger><span data-testid="item"><SelectValue TValue="Person" /></span></SelectTrigger></SelectRoot>
+        break;
+    case "SelectValue values":
+        <SelectRoot TValue="Person" Multiple="true" Values="people" ItemToStringLabel="@(static person => person.Name)"><SelectTrigger><span data-testid="item"><SelectValue TValue="Person"><ValuesContent Context="all">@string.Join(",", all.Select(static person => person.Name))</ValuesContent></SelectValue></span></SelectTrigger></SelectRoot>
+        break;
+    case "SelectValue items":
+        <SelectRoot TValue="string" Items="labels" Value="@("a")"><SelectTrigger><span data-testid="item"><SelectValue TValue="string" /></span></SelectTrigger></SelectRoot>
+        break;
+    case "Select rows":
+        <SelectRoot TValue="string" Multiple="true" Values="names" DefaultOpen="true"><SelectTrigger>open</SelectTrigger><SelectPortal><SelectPositioner><SelectPopup><SelectList><SelectItem TValue="string" Value="@("a")" data-testid="row">a</SelectItem><SelectItem TValue="string" Value="@("d")" data-testid="row">d</SelectItem></SelectList></SelectPopup></SelectPositioner></SelectPortal></SelectRoot>
+        break;
+    case "Combobox rows":
+        <ComboboxRoot TValue="string" Multiple="true" Values="names" DefaultOpen="true"><ComboboxInput aria-label="list" /><ComboboxPortal><ComboboxPositioner><ComboboxPopup><ComboboxList TValue="string"><ComboboxItem TValue="string" Value="@("a")" data-testid="row">a</ComboboxItem><ComboboxItem TValue="string" Value="@("d")" data-testid="row">d</ComboboxItem></ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal></ComboboxRoot>
+        break;
+    case "Toast data":
+        <ToastProvider TData="Person" Manager="toasts"><ToastPortal><ToastViewport TData="Person"><ToastsContent Context="all">@foreach (ToastObject<Person> toast in all)
+        {<ToastRoot TData="Person" Toast="toast"><span data-testid="item">@toast.Data!.Name</span></ToastRoot>}</ToastsContent></ToastViewport></ToastPortal></ToastProvider>
+        break;
+}
+
+@code {
+    private readonly ToastManager<Person> toasts = new();
+    private readonly Person message = new() { Name = "a" };
+
+    /// <inheritdoc />
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender && Family == "Toast data")
+        {
+            toasts.Add(new ToastObject<Person> { Data = message });
+        }
+    }
+
+    private readonly List<string> names = ["a", "b", "c"];
+    private readonly List<string> inner = ["a", "b", "c"];
+    private readonly List<ComboboxItemGroup<string>> groups;
+    /// <summary>Gets the first item.</summary>
+    public Person First => people[0];
+
+    private readonly List<Person> people = [new() { Name = "a" }, new() { Name = "b" }, new() { Name = "c" }];
+    private readonly List<Option> options;
+    private readonly List<LabeledValue<string>> labels = [new("a", "a")];
+
+    /// <summary>Initializes a new instance of the <see cref="ReceivedDataConsumer"/> class.</summary>
+    public ReceivedDataConsumer()
+    {
+        groups = [new("g", inner)];
+        options = [.. people.Select(static (person, index) => new Option(index, person))];
+    }
+
+    /// <summary>Gets or sets the family and the form of its data.</summary>
+    [Parameter]
+    public string Family { get; set; } = "";
+
+    /// <summary>Gets or sets the text the list is filtered by.</summary>
+    [Parameter]
+    public string Query { get; set; } = "";
+
+    /// <summary>Changes the data in place and renders.</summary>
+    /// <param name="change">The change to make.</param>
+    public void Mutate(string change)
+    {
+        switch (change)
+        {
+            case "add": names.Add("d"); inner.Add("d"); people.Add(new() { Name = "d" }); break;
+            case "remove": names.RemoveAt(0); inner.RemoveAt(0); people.RemoveAt(0); break;
+            case "clear": names.Clear(); inner.Clear(); people.Clear(); break;
+            case "replace": names[0] = "z"; inner[0] = "z"; people[0] = new() { Name = "z" }; labels[0] = new("a", "z"); break;
+            case "rename": people[0].Name = "z"; break;
+            case "toast": message.Name = "z"; break;
+        }
+
+        StateHasChanged();
+    }
+
+    /// <summary>A value whose object an app changes in place.</summary>
+    /// <param name="Id">The number of the option.</param>
+    /// <param name="Person">The object.</param>
+    public readonly record struct Option(int Id, Person Person);
+
+    /// <summary>An item an app changes in place.</summary>
+    public sealed class Person
+    {
+        /// <summary>Gets or sets the name the item shows.</summary>
+        public string Name { get; set; } = "";
+
+        /// <summary>Gets the number of times a row showed the item.</summary>
+        public int Shown { get; private set; }
+
+        /// <summary>Returns the name for a row, and counts the row's render.</summary>
+        /// <returns>The name.</returns>
+        public string Show()
+        {
+            Shown++;
+            return Name;
+        }
+    }
+}

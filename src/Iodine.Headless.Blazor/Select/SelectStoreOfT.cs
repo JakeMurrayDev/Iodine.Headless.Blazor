@@ -1,4 +1,5 @@
 using Iodine.Headless.Blazor.Interop;
+using Iodine.Headless.Blazor.Rendering;
 using Iodine.Headless.Blazor.Store;
 using Iodine.Headless.Blazor.Utilities;
 using Microsoft.AspNetCore.Components;
@@ -47,6 +48,9 @@ internal sealed class SelectStore<TValue> : SelectStore
     private int? closingIndex;
     private bool closingTextsChanged;
 
+    /// <summary>Occurs when the root received its labels or its label converter again.</summary>
+    public event Action? InputsApplied;
+
     /// <summary>Initializes a new instance of the <see cref="SelectStore{TValue}"/> class.</summary>
     /// <param name="floatingId">The generated id of the popup.</param>
     /// <param name="sessionToken">The session token the root drew.</param>
@@ -63,6 +67,9 @@ internal sealed class SelectStore<TValue> : SelectStore
 
     /// <summary>Gets the multiple-mode value's controlled-or-uncontrolled state.</summary>
     public Controlled<IReadOnlyList<TValue>> ValuesState { get; }
+
+    /// <summary>Gets the notification of the parts whose template reads the root's selection.</summary>
+    public ReceivedData Data { get; } = new();
 
     /// <summary>Gets or sets the consumer's single-mode change callback.</summary>
     public EventCallback<ValueChangeEventArgs<TValue>> OnValueChange { get; set; }
@@ -506,6 +513,9 @@ internal sealed class SelectStore<TValue> : SelectStore
 
     // A controlled value the root received, or a committed one: one write with the new counter, the selected flag and,
     // while closed, the selected index (SEL-EVT-06, SEL-STA-04).
+    /// <summary>Reports that the root received its labels or its label converter again, for the label a value part shows.</summary>
+    public void NotifyInputsApplied() => InputsApplied?.Invoke();
+
     /// <summary>Publishes a value that changed, its counter and what depends on it.</summary>
     public void ValueApplied()
     {

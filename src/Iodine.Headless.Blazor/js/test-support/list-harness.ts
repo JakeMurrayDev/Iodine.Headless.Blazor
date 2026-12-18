@@ -54,8 +54,8 @@ export interface ListHarnessOptions {
   slottedRows?: boolean;
   /** The registration fields C# sends for an item beyond its id; `element` is the rendered item, at `index` in the DOM. */
   itemRegistration?: (index: number, label: string, element: HTMLElement) => Partial<CompositeItemRegistration>;
-  /** The reference element: a button (the default) or an input. */
-  reference?: 'button' | 'input';
+  /** The reference element: a button (the default), an input, or an element on the page, such as a menu's item that opens a submenu. */
+  reference?: 'button' | 'input' | HTMLElement;
   /** The floating element's role; `menu` by default. */
   floatingRole?: string;
   /** Whether the popup stays mounted while closed, as Select's does. */
@@ -71,12 +71,20 @@ export interface ListHarnessOptions {
   navigateVerdict?: DecisionPolicy | ((event: EventInfo) => DecisionPolicy);
   /** Whether C# reports the items' order. */
   reportItems?: boolean;
+  /** List options only the floating handle gets, such as the bar it relays its keys to; their elements are `references`. */
+  floatingList?: Partial<CompositeListOptions>;
+  /** The elements the floating handle's options name by number. */
+  references?: Element[];
   /** Handle-level options merged into the reference handle's, such as a role. */
   referenceExtra?: Record<string, unknown>;
   /** The session harness's options (the consumer's `OnOpenChange`, the initial open state). */
   session?: HarnessOptions;
   /** Where the elements go; the document's body by default. */
   container?: HTMLElement;
+  /** `false` while no render of C# attaches the list's handle, as when its attach was lost. */
+  attaches?: () => boolean;
+  /** Runs while the reference is on the page and no handle has attached yet, as on Server before the first answer. */
+  beforeAttach?: (reference: HTMLElement) => void;
 }
 
 export interface ListHarness {
@@ -100,6 +108,8 @@ export interface ListHarness {
   item(index: number): HTMLElement;
   /** Sends every handle an `update` whose list options merge `list` (a re-render of the Root), with the registrations when they changed. */
   update(list: Partial<CompositeListOptions>): void;
+  /** As `update`, but for the registrations of changed items, which C# sends with a later render on Server. */
+  updateBeforeItems(list: Partial<CompositeListOptions>): void;
   /** Commits an open change C# started. */
   setOpen(open: boolean, reason?: string): void;
   /** Mounts the popup while it is closed and keeps it mounted, as Select's force-mount on the trigger's focus does. */
@@ -145,12 +155,18 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
   let forceMounted = false;
   let orderApplied = false;
 
-  const reference = document.createElement(options.reference ?? 'button');
-  reference.id = `${popup.token}-reference`;
+  const given = typeof options.reference === 'object' ? options.reference : null;
+  const reference = given ?? document.createElement(options.reference === 'input' ? 'input' : 'button');
+  if (given === null) {
+    reference.id = `${popup.token}-reference`;
+  }
   if (options.reference === 'input') {
     reference.setAttribute('role', 'combobox');
   }
-  container.appendChild(reference);
+  if (given === null) {
+    container.appendChild(reference);
+  }
+  options.beforeAttach?.(reference);
 
   const commonOptions = (): CompositeOptions =>
     ({
@@ -181,17 +197,18 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
   // C# sends the registrations with the attach and then only when they changed; an update that changes none sends the
   // options alone (the audit of 2026-12-01, Composite F3).
   let sentRegistrations: string | null = null;
-  const floatingOptions = (attaching = false): string => {
+  const floatingOptions = (attaching = false, withItems = true): string => {
     const items = registrations();
     const sent = JSON.stringify(items);
     const json: Record<string, unknown> = {
       ...commonOptions(),
+      list: { ...list, ...options.floatingList },
       floating: {},
       ...(options.reportItems ? { reportItems: true } : {}),
       ...(orderApplied ? { orderApplied: true } : {}),
     };
     delete json['items'];
-    if (attaching || sent !== sentRegistrations) {
+    if (withItems && (attaching || sent !== sentRegistrations)) {
       json['items'] = items;
       sentRegistrations = sent;
     }
@@ -238,8 +255,14 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
       throw new Error(`Unexpected synchronous call to ${methodName}`);
     },
     invokeMethodAsync<T>(methodName: string, ...args: unknown[]): Promise<T> {
-      record(methodName, JSON.parse(args[0] as string) as Record<string, unknown>);
-      return Promise.resolve(undefined as T);
+      if (args.length === 0) {
+        return popup.line.send(() => true as T);
+      }
+      const payload = JSON.parse(args[0] as string) as Record<string, unknown>;
+      return popup.line.send(() => {
+        record(methodName, payload);
+        return undefined as T;
+      });
     },
   };
 
@@ -297,13 +320,16 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
 
   // C#'s render after a commit: the popup mounts with the open, unmounts with the close (unless kept mounted).
   const render = (): void => {
+    if (options.attaches?.() === false) {
+      return;
+    }
     const shouldMount = popup.open || options.keepMounted === true || forceMounted;
     if (shouldMount && !mounted) {
       mounted = true;
       floating = shown ?? createList();
       shown = null;
       popup.attachFloating(floating);
-      floatingHandle = attach(floating, floatingOptions(true), twin);
+      floatingHandle = attach(floating, floatingOptions(true), twin, options.references);
     } else if (!shouldMount && mounted) {
       mounted = false;
       floatingHandle?.dispose();
@@ -351,6 +377,11 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
       list = { ...list, ...next };
       referenceHandle.update(referenceOptions());
       floatingHandle?.update(floatingOptions());
+    },
+    updateBeforeItems(next) {
+      list = { ...list, ...next };
+      referenceHandle.update(referenceOptions());
+      floatingHandle?.update(floatingOptions(false, false));
     },
     setOpen(open, reason = 'none') {
       popup.setOpen(open, reason);

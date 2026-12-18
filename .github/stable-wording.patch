@@ -1,0 +1,75 @@
+diff --git a/README.md b/README.md
+index ba2455cb..2ce1c3d3 100644
+--- a/README.md
++++ b/README.md
+@@ -12,9 +12,6 @@ An unofficial Blazor (C#) port of [MUI Base UI](https://base-ui.com/) v1.9.0: he
+ 
+ **Documentation:** <https://jakemurraydev.github.io/Iodine.Headless.Blazor/> (every component with live CSS and Tailwind demos, the handbook, and the API reference).
+ 
+-> [!NOTE]
+-> **Release candidate.** The versions on NuGet are release candidates of `1.0.0`, and the API may still change before it. Please report bugs, and any difference from Base UI v1.9.0's behaviour, in the [issue tracker](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues).
+-
+ All 38 component families of Base UI v1.9.0 are implemented and verified across four test layers (xUnit, bUnit, vitest, and Playwright on both Server and WebAssembly). The port is built documentation-first against 47 requirement documents (6,040 traceable requirements) and 19 accepted decision records; start at [docs/README.md](docs/README.md).
+ 
+ | | |
+@@ -32,10 +29,10 @@ All 38 component families of Base UI v1.9.0 are implemented and verified across
+ 
+ Consumers need the .NET 11 SDK (`11.0.100` or later).
+ 
+-1. Install the package. While only release candidates are on NuGet, add `--prerelease` (without it, `dotnet add package` looks for a stable version and finds none):
++1. Install the package:
+ 
+    ```bash
+-   dotnet add package Iodine.Headless.Blazor --prerelease
++   dotnet add package Iodine.Headless.Blazor
+    ```
+ 
+ 2. Register the services in `Program.cs`, in every project whose process renders the components:
+@@ -121,7 +118,7 @@ npm run test:browser                                          # L4 (Playwright)
+ 
+ ## Reporting problems
+ 
+-Bugs go to the [issue tracker](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues). For a security problem, follow [SECURITY.md](SECURITY.md) and do not describe it in a public issue.
++Bugs, and any difference from Base UI v1.9.0's behaviour, go to the [issue tracker](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues). For a security problem, follow [SECURITY.md](SECURITY.md) and do not describe it in a public issue.
+ 
+ ## Working in this repository
+ 
+diff --git a/site/content/overview/quick-start.md b/site/content/overview/quick-start.md
+index ae9196cd..eb1183d7 100644
+--- a/site/content/overview/quick-start.md
++++ b/site/content/overview/quick-start.md
+@@ -6,10 +6,10 @@ description: Install Iodine Headless Blazor, register its services and assemble
+ 
+ ## Install the package
+ 
+-Install the package from NuGet. It needs the .NET 11 SDK. While only release candidates are published, add `--prerelease`, or `dotnet add package` looks for a stable version and finds none.
++Install the package from NuGet. It needs the .NET 11 SDK.
+ 
+ ```bash
+-dotnet add package Iodine.Headless.Blazor --prerelease
++dotnet add package Iodine.Headless.Blazor
+ ```
+ 
+ All components are in this one package. The JavaScript the components use ships inside it as static web assets and loads on demand, so there is no `<script>` tag to add.
+diff --git a/src/Iodine.Headless.Blazor/README.md b/src/Iodine.Headless.Blazor/README.md
+index bf0a013f..57ad5d4e 100644
+--- a/src/Iodine.Headless.Blazor/README.md
++++ b/src/Iodine.Headless.Blazor/README.md
+@@ -6,14 +6,14 @@ Requires the .NET 11 SDK (`11.0.100` or later).
+ 
+ **Documentation, live demos and API reference:** <https://jakemurraydev.github.io/Iodine.Headless.Blazor/>
+ 
+-**Release candidate.** The versions on NuGet are release candidates of `1.0.0`, and the API may still change before it. Please report bugs, and any difference from Base UI v1.9.0's behaviour, in the [issue tracker](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues).
++Please report bugs, and any difference from Base UI v1.9.0's behaviour, in the [issue tracker](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues).
+ 
+ ## Get started
+ 
+-1. Install the package. While only release candidates are on NuGet, add `--prerelease`:
++1. Install the package:
+ 
+    ```bash
+-   dotnet add package Iodine.Headless.Blazor --prerelease
++   dotnet add package Iodine.Headless.Blazor
+    ```
+ 
+ 2. Register the services in `Program.cs`, in every project whose process renders the components:

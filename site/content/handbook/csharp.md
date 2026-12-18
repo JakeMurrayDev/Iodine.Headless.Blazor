@@ -129,10 +129,38 @@ The library is compiled with nullable reference types enabled, and its annotatio
 A part renders again when something it receives changes. When its parent renders and nothing changed, a part skips that render if its content captures nothing. Content that reads only literals and static members compiles to one cached delegate, the same on every render, so skipping it saves most of the cost of a parent render. Content that reads static data that changes keeps its last render instead:
 
 ```razor title="Tabs.razor"
-<TabsTab Value="@("overview")">@Resources.Overview</TabsTab>
+<TabsTab Value="@("overview")">@Inbox.Title</TabsTab>
 ```
 
-After a `CurrentUICulture` change, the tab above keeps its old label until it renders for another reason. Content that reads a field, a parameter or an injected service, such as an `IStringLocalizer`, captures its component, and a part always renders it again.
+After a change of the static property `Inbox.Title`, the tab above keeps its old label until it renders for another reason. A culture change is not such a case: when `CurrentCulture` or `CurrentUICulture` has changed, the next render reaches every part, so resource strings and formatted values follow it. Content that reads a field, a parameter or an injected service, such as an `IStringLocalizer`, captures its component, and a part always renders it again.
+
+The skip covers everything inside such content, your own components too. Blazor renders a component that has child content again whenever its parent renders, and a component can come to depend on that to show a service that changed:
+
+```razor title="Account.razor"
+<DialogPopup>
+    <UserCard>Signed in</UserCard>
+</DialogPopup>
+```
+
+The content of this popup reads nothing, so a render of the page stops at the popup and no longer reaches `UserCard`. A component that shows data that changes must subscribe to it and ask for its own render:
+
+```razor title="UserCard.razor"
+@implements IDisposable
+@inject UserSession Session
+
+<section>@Session.Name: @ChildContent</section>
+
+@code {
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    protected override void OnInitialized() => Session.Changed += OnChanged;
+
+    public void Dispose() => Session.Changed -= OnChanged;
+
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+}
+```
 
 To turn the skip off for the whole app, set the runtime switch in the project file:
 
@@ -142,7 +170,7 @@ To turn the skip off for the whole app, set the runtime switch in the project fi
 </ItemGroup>
 ```
 
-Or call `AppContext.SetSwitch("Iodine.Headless.Blazor.SkipStaticContentRenders", false)` at startup, before the first render.
+Or call `AppContext.SetSwitch("Iodine.Headless.Blazor.SkipStaticContentRenders", false)` at startup, before the first render. Every part that has content then renders with its parent. A part without content still skips a render in which nothing it receives changed: it has no content of yours that could be out of date.
 
 ## Other types
 

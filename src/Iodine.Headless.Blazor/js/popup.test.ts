@@ -11,6 +11,8 @@ const placementReads = vi.hoisted(() => ({ count: 0 }));
 const named = vi.hoisted(() => ({ calls: [] as { token: string; element: Element }[] }));
 // The session's one close in flight (`claimSessionClose`), claimed and released by the trigger guards' close.
 const claims = vi.hoisted(() => ({ claimed: 0, released: 0 }));
+// The reports handed to `awaitSessionAnswer`, which ends the claim of one the connection lost.
+const watched = vi.hoisted(() => [] as { token: string; delivery: { received: boolean } }[]);
 // The interactions session the Viewport reads its active trigger from (design point 13.13): one stub for every token.
 const session = vi.hoisted(() => ({
   token: 'session',
@@ -51,6 +53,7 @@ vi.mock('./interactions', () => ({
     session.references -= 1;
   },
   nameRelayTrigger: (target: { token: string }, element: Element) => named.calls.push({ token: target.token, element }),
+  awaitSessionAnswer: (target: { token: string }, _channel: unknown, delivery: { received: boolean }) => watched.push({ token: target.token, delivery }),
   claimSessionClose: () => {
     claims.claimed += 1;
     return () => {
@@ -1189,6 +1192,7 @@ describe('the trigger guards', () => {
     named.calls.length = 0;
     claims.claimed = 0;
     claims.released = 0;
+    watched.length = 0;
   });
 
   // The review of 2026-12-03 (ADR 04 Amendments 2026-12-03): Base UI's guard close commits in `flushSync`, before the
@@ -1249,6 +1253,18 @@ describe('the trigger guards', () => {
     const report = twin.reported<PopupGuardFocus>('OnGuardFocus').at(-1);
     expect(report?.guard).toBe('before');
     expect(report?.event.type).toBe('focusin');
+  });
+
+  it('port: the session watches over a guard\'s close in case the connection loses it', async () => {
+    const rendered = renderGuards();
+    const twin = createFakeTwin();
+    attachTo(rendered.trigger, triggerOptions, twin);
+    twin.line.set('down');
+
+    rendered.preGuard.focus();
+    await Promise.resolve();
+
+    expect(watched).toEqual([{ token: 'session', delivery: { received: false } }]);
   });
 
   it('port: on WebAssembly, the guard is handed over, the close commits inside the decision, then the tabbable after the trigger takes focus', () => {

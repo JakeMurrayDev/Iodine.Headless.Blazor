@@ -448,7 +448,8 @@ public sealed partial class FieldError : PartBase<FieldErrorState>
                 await released.DisposeAsync();
             }
 
-            if (element is null)
+            // The part can leave while the browser releases the replaced element.
+            if (element is null || disposed)
             {
                 return;
             }

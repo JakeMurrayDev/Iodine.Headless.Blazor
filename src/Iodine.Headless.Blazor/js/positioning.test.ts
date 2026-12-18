@@ -622,6 +622,22 @@ describe('positioning module: the anchor', () => {
     expect(third.style.getPropertyValue('position')).toBe('absolute');
   });
 
+  // The scenario suite, 2026-12-15: a row removed with the menu it opened, while the popup is still on the page.
+  it('port: runs no pass against a trigger that left the document with nothing in its place', async () => {
+    stubViewport();
+    const { trigger, positioner } = setup();
+    await settle();
+    const transform = positioner.style.transform;
+    const passes = spies.computePosition.mock.calls.length;
+
+    trigger.remove();
+    window.dispatchEvent(new Event('resize'));
+    await settle();
+
+    expect(spies.computePosition.mock.calls.slice(passes).map((call) => call[0])).toEqual([]);
+    expect(positioner.style.transform).toBe(transform);
+  });
+
   it('starts no positioning pass while the anchor does not resolve, and starts when it does (FLT-STA-09)', async () => {
     const { update } = setup({ triggerId: 'missing' });
     await settle();
@@ -1377,6 +1393,70 @@ describe('positioning module: setAligned', () => {
     await settle();
     expect(placed).toBeGreaterThan(0);
     expect(positioner.style.opacity).toBe('');
+  });
+
+  // The review of 2026-12-17: the pass that runs when Select asks measures at `position: absolute` and left it there, so the
+  // popup stood off by the page's scroll.
+  it('port: a Positioner told aligned while its first pass runs stays position: fixed', async () => {
+    stubViewport();
+    const { positioner } = setup();
+    setAligned(positioner, true);
+    await settle();
+    expect(positioner.style.position).toBe('fixed');
+  });
+
+  // The 1.0.0 readiness work, 2026-12-17: on Server the two handles attach in messages of their own, and a frame between
+  // them showed the popup under its trigger before Select's handle placed it over it.
+  describe('port: a Positioner C# rendered as placed over its trigger', () => {
+    /** The Positioner as C# renders it: `data-side="none"` with the open that Select places over the trigger. */
+    const rendered = () => {
+      stubViewport();
+      const trigger = document.createElement('button');
+      trigger.id = 'trigger';
+      stubRect(trigger, 100, 100, 72, 36);
+      const positioner = document.createElement('div');
+      positioner.setAttribute('role', 'presentation');
+      positioner.setAttribute('data-open', '');
+      positioner.setAttribute('data-side', 'none');
+      document.body.append(trigger, positioner);
+      handles.push(attach(positioner, JSON.stringify(options({ keepMounted: true })), createFakeTwin().twin));
+      return positioner;
+    };
+    const hidden = ({ style }: HTMLElement) => [style.opacity, style.pointerEvents, style.transform];
+
+    it('stays hidden after its pass until it is told aligned, and calls back then', async () => {
+      const positioner = rendered();
+      await settle();
+      expect(hidden(positioner)).toEqual(['0', 'none', '']);
+      expect(positioner.getAttribute('data-side')).toBe('none');
+
+      let passes = 0;
+      setAligned(positioner, true, () => passes++);
+      expect(passes).toBe(1);
+      expect(hidden(positioner)).toEqual(['', '', '']);
+    });
+
+    it('shows against its anchor once it is told not to', { tags: ['coverage'] }, async () => {
+      const positioner = rendered();
+      await settle();
+      setAligned(positioner, false);
+      expect(hidden(positioner)).toEqual(['', '', expect.stringMatching(/^translate\(/)]);
+      expect(positioner.getAttribute('data-side')).toBe('bottom');
+    });
+
+    it('waits no longer once the popup closed before it was told', async () => {
+      const positioner = rendered();
+      await settle();
+      expect(hidden(positioner)).toEqual(['0', 'none', '']);
+
+      positioner.removeAttribute('data-open');
+      positioner.hidden = true;
+      await settle();
+      positioner.hidden = false;
+      positioner.setAttribute('data-open', '');
+      await settle();
+      expect(hidden(positioner)).toEqual(['', '', expect.stringMatching(/^translate\(/)]);
+    });
   });
 
   // Issue 532: C# renders the pre-attach positioner style before JS attaches. When Select enters aligned mode via a

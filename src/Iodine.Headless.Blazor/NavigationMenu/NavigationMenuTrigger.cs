@@ -203,7 +203,7 @@ public sealed partial class NavigationMenuTrigger : PartBase<NavigationMenuTrigg
     /// <inheritdoc />
     protected override void OnParametersSet()
     {
-        item!.SetTriggerId(Id);
+        item!.SetTrigger(this, Id);
         button!.Native = NativeButton;
         button.Disabled = Disabled;
         button.SetConsumerAttributes(AdditionalAttributes);
@@ -245,7 +245,7 @@ public sealed partial class NavigationMenuTrigger : PartBase<NavigationMenuTrigg
         if (disposing)
         {
             item?.RemoveListener(itemChanged);
-            item?.SetTriggerId(null);
+            item?.ReleaseTrigger(this);
             button?.Dispose();
             composite?.Dispose();
             if (interactions is not null)

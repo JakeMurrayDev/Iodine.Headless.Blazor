@@ -117,6 +117,14 @@ internal sealed record CompositeListOptions
     /// <value>The index, or <see langword="null"/>, the default, when no item is selected.</value>
     public int? SelectedIndex { get; init; }
 
+    /// <summary>Gets the highest act (<see cref="CompositeListHighlight.Act"/>) C# had received when <see cref="SelectedIndex"/> last changed.</summary>
+    /// <value>
+    /// The act, by which the module leaves a highlight the user moved since alone; the default is 0, before any act, which is
+    /// not sent.
+    /// </value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int SelectedIndexAct { get; init; }
+
     /// <summary>Gets a value indicating whether the items are a grid, navigated in two dimensions.</summary>
     /// <value>
     /// <see langword="true"/> for a grid of two columns, or of the rows the items' <c>role="row"</c> ancestors form; the

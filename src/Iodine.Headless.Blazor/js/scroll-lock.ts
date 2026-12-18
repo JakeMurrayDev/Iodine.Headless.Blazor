@@ -13,6 +13,7 @@ import { isOverflowElement, ownerDocument, ownerWindow } from './dom';
 import { platform } from './platform';
 import { cancelFrame, requestFrame } from './transitions';
 import {
+  disposeWithCircuit,
   parseOptions,
   resolveElement,
   type DotNetTwin,
@@ -343,7 +344,7 @@ interface AttachedElement extends HTMLElement {
  * page-global lock on that element's document.
  * @param elementOrId The reference element, or its id.
  * @param optionsJson The `ScrollLockOptions` JSON.
- * @param _twinReference The twin; this module neither reports nor asks a decision point.
+ * @param twinReference The twin; this module neither reports nor asks a decision point, and its lock leaves with the circuit.
  * @param _references The references, which this module names none of.
  * @param captures The capture ids C# sends beside the element and the references, which find them inside a shadow root.
  * @returns The handle with `update(optionsJson)` and `dispose()`; the live handle when the element is already attached.
@@ -351,7 +352,7 @@ interface AttachedElement extends HTMLElement {
 export function attach(
   elementOrId: Element | string | null,
   optionsJson: string,
-  _twinReference: DotNetTwin,
+  twinReference: DotNetTwin,
   _references?: TwinReferences,
   captures?: TwinCaptures,
 ): TwinHandle {
@@ -395,5 +396,5 @@ export function attach(
     },
   };
   element[attachedHandle] = handle;
-  return handle;
+  return disposeWithCircuit(twinReference, handle);
 }

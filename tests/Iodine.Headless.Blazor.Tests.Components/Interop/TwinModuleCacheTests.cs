@@ -64,6 +64,40 @@ public sealed class TwinModuleCacheTests
         Assert.Equal(["import", "import", "attach", "attach"], runtime.Calls);
     }
 
+    // The release-readiness work of 2026-12-17: the twin kept its failed import, so a part that stays on the page (a root, a
+    // trigger, a kept-mounted popup) never got its module when the connection dropped while the page loaded, not even once the
+    // user was back.
+    [Fact(DisplayName = "port: a twin whose import failed imports again at its next attach")]
+    [Trait("Requirement", "ADR04-import-per-runtime")]
+    public async Task A_twin_imports_again_after_its_import_failed()
+    {
+        RecordingRuntime runtime = new() { FailedImports = 1 };
+        await using TestTwin twin = new(runtime);
+
+        await Assert.ThrowsAsync<JSException>(async () => await twin.AttachAsync("base-ui-1", new TestTwinOptions()));
+        await twin.AttachAsync("base-ui-1", new TestTwinOptions());
+
+        Assert.Equal(["import", "import", "attach"], runtime.Calls);
+    }
+
+    // The interop cancels a call whose answer does not come within its time limit.
+    [Fact(DisplayName = "port: an import that was lost with the connection is made again within its attach, and not for ever")]
+    [Trait("Requirement", "ADR04-import-per-runtime")]
+    public async Task A_lost_import_is_made_again_within_its_attach()
+    {
+        RecordingRuntime runtime = new() { FailedImports = 2, ImportTimesOut = true };
+        await using TestTwin twin = new(runtime);
+
+        await twin.AttachAsync("base-ui-1", new TestTwinOptions());
+
+        Assert.Equal(["import", "import", "import", "attach"], runtime.Calls);
+
+        RecordingRuntime gone = new() { FailedImports = int.MaxValue, ImportTimesOut = true };
+        await using TestTwin alone = new(gone);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await alone.AttachAsync("base-ui-1", new TestTwinOptions()));
+        Assert.InRange(gone.Calls.Count, 5, 20);
+    }
+
     // PR 434's verifier, 2026-11-29: pins design point 10-179b (a)'s per-waiter shape; red when a shared task replaces the
     // per-waiter completions.
     [Fact(DisplayName = "port: twins that ask while the import is pending each get a completion of their own, resumed inline in the order they asked")]
@@ -222,6 +256,9 @@ public sealed class TwinModuleCacheTests
 
         public int FailedImports { get; set; }
 
+        /// <summary>Whether a failed import is one whose answer never came, which the interop's time limit cancels.</summary>
+        public bool ImportTimesOut { get; init; }
+
         public int ModuleDisposals { get; private set; }
 
         public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => InvokeAsync<TValue>(identifier, CancellationToken.None, args);
@@ -232,7 +269,7 @@ public sealed class TwinModuleCacheTests
             if (identifier == "import" && FailedImports > 0)
             {
                 FailedImports--;
-                return ValueTask.FromException<TValue>(new JSException("Iodine: the module failed to load."));
+                return ValueTask.FromException<TValue>(ImportTimesOut ? new TaskCanceledException("The interop call timed out.") : new JSException("Iodine: the module failed to load."));
             }
 
             return identifier switch

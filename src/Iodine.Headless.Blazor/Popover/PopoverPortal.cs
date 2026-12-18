@@ -111,6 +111,7 @@ public sealed partial class PopoverPortal : PartBase<EmptyState>
     {
         portal!.Enclosing = EnclosingPortal;
         portal.NodeId = Id;
+        ReportSetting(portalContext.KeepMounted != KeepMounted);
         portalContext.KeepMounted = KeepMounted;
         consumerContent = ChildContent;
         ChildContent = portal.CascadeContent(cascadedContent);

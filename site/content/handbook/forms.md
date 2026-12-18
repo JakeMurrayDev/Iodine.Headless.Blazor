@@ -19,11 +19,11 @@ Use `FieldLabel` or a native `<label>` to label these controls:
 - [Input](/components/input)
 - [Number Field](/components/number-field)
 - [OTP Field](/components/otp-field)
-- [Autocomplete](/components/autocomplete)
-- [Combobox](/components/combobox) (input outside the popup)
 - [Checkbox](/components/checkbox)
 - [Radio](/components/radio-group)
 - [Switch](/components/switch)
+
+For an [Autocomplete](/components/autocomplete), or a [Combobox](/components/combobox) whose input is outside the popup, use `FieldLabel`, or give a visible `<label>` an `id` and point the input's `aria-labelledby` at it. A separate `<label for>` alone is not enough: while the list is open, the rest of the page is hidden from screen readers, and Chromium then drops the label from the input's name.
 
 A `FieldLabel` that encloses a `CheckboxRoot`, a `RadioRoot` or a `SwitchRoot` labels it implicitly:
 
@@ -242,7 +242,7 @@ To add your own validation logic, give `FieldRoot` a `Validate` function. It run
 `ValidationMode` sets when the field validates:
 
 - `ValidationMode.OnSubmit` (the default) validates every field when the enclosing `Form` is submitted, and again on every change after the first submission.
-- `ValidationMode.OnBlur` validates the field when focus leaves it.
+- `ValidationMode.OnBlur` validates the field when focus leaves it. A message that appears then can push down the button the user is about to click, and the click misses it. Keep room for the message in your layout.
 - `ValidationMode.OnChange` validates the field whenever its value changes, for example after each keypress in a text field, or when a checkbox is checked or unchecked.
 
 A field without its own mode uses the enclosing form's `ValidationMode`. `ValidationDebounceTime`, in milliseconds or as a `TimeSpan`, delays validation on change, for asynchronous checks or text fields that validate on every keypress.
@@ -290,6 +290,8 @@ Give the errors returned by validation on the server, after a submission, to the
 
 `Errors` takes a `FormErrors` instance, keyed by field name, whose values are an error message or an array of messages. Give the form a new instance to replace its errors: the form does not watch an instance for changes. As soon as a field's value changes, the field stops showing its error from `Errors`.
 
+A `FieldError` with a `Match` shows only while that check fails, so it doesn't show an error from the server. Give a field whose errors can come from the server a plain `<FieldError />` as well.
+
 ```razor title="Displaying errors returned by server-side validation"
 <Form Errors="errors" OnFormSubmit="SubmitAsync">
     <FieldRoot Name="promoCode">
@@ -320,7 +322,7 @@ On Blazor Server, `OnFormSubmit` already runs on the server, so it can validate 
 
 A validation library plugs into `Form` through a component placed inside it. The component receives the form as an `IFormValidationHost` cascading parameter and registers an `IFormValidator`. The form then calls it at the same points where a field runs its own `Validate`: on change or blur, as each field's `ValidationMode` says, when `ValidateAsync` is called, and on every submission. Unlike a field's own asynchronous check, a submission waits for every validator, and an error it reports blocks the submission.
 
-```razor title="A validator component for a model"
+```razor title="SignUpValidator.razor"
 @implements IFormValidator
 @implements IDisposable
 
@@ -458,6 +460,90 @@ Use `EditForm` in place of `Form`, as HTML does not nest forms. Its `OnValidSubm
     }
 }
 ```
+
+### Moving the focus to the first invalid control
+
+A `Form` moves the focus to its first invalid control when a submission fails, so a screen reader reads the control with its error. An `EditForm` leaves the focus on the submit button, and nothing announces the errors. In an interactive render mode, move the focus in `OnInvalidSubmit`, through the `Element` that every part exposes:
+
+```razor title="Focusing the first invalid control"
+<EditForm Model="server" OnInvalidSubmit="FocusFirstInvalidAsync">
+    <DataAnnotationsValidator />
+    <FieldRoot>
+        <FieldLabel>Server name</FieldLabel>
+        <FieldControl @ref="serverName" @bind-Value="server.ServerName" />
+        <FieldError />
+    </FieldRoot>
+    <FieldRoot>
+        <NumberFieldRoot @bind-Value="server.NumOfInstances">
+            <FieldLabel>Number of instances</FieldLabel>
+            <NumberFieldInput @ref="instances" />
+        </NumberFieldRoot>
+        <FieldError />
+    </FieldRoot>
+    <button type="submit">Launch server</button>
+</EditForm>
+
+@code {
+    private FieldControl? serverName;
+    private NumberFieldInput? instances;
+
+    private async Task FocusFirstInvalidAsync(EditContext context)
+    {
+        // Let the messages render first, so a screen reader reads them with the control.
+        await Task.Yield();
+
+        ElementReference? invalid =
+            !context.IsValid(context.Field(nameof(Server.ServerName))) ? serverName?.Element
+            : !context.IsValid(context.Field(nameof(Server.NumOfInstances))) ? instances?.Element
+            : null;
+        if (invalid is { } element)
+        {
+            await element.FocusAsync();
+        }
+    }
+}
+```
+
+### Forms in static pages
+
+A page without an interactive render mode can receive a form as well. Give the `EditForm` a `FormName`, take the model with `[SupplyParameterFromForm]`, and set each field's `Name` to the path of its value, which starts with the name of that parameter:
+
+```razor title="SignUpPage.razor"
+@page "/sign-up"
+@using System.ComponentModel.DataAnnotations
+
+<EditForm Model="SignUp" FormName="sign-up" OnValidSubmit="Save">
+    <DataAnnotationsValidator />
+    <FieldRoot Name="SignUp.Email">
+        <FieldLabel>Email</FieldLabel>
+        <FieldControl type="email" @bind-Value="SignUp!.Email" />
+        <FieldError />
+    </FieldRoot>
+    <Button type="submit">Sign up</Button>
+</EditForm>
+
+@code {
+    [SupplyParameterFromForm]
+    private SignUpModel? SignUp { get; set; }
+
+    protected override void OnInitialized() => SignUp ??= new();
+
+    private void Save()
+    {
+        // SignUp.Email holds what the user typed.
+    }
+
+    private sealed class SignUpModel
+    {
+        [Required(ErrorMessage = "Enter your email address.")]
+        public string? Email { get; set; }
+    }
+}
+```
+
+Without the `Name`, the field posts as `Email`, and Blazor leaves `SignUp.Email` empty. Only the controls that are native elements, `Input` and `FieldControl`, can be edited in a static page; the others post their initial value.
+
+The library's own `Form` renders a `<form>` without a name, so a Blazor page answers its post with 400. Post it to an endpoint of yours instead, such as one added with `app.MapPost`, through its `method` and `action` attributes.
 
 ## Managing field state yourself
 

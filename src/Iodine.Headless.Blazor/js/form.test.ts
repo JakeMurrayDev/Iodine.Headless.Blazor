@@ -426,6 +426,21 @@ describe('control', () => {
     expect(element.value).toBe('reset');
   });
 
+  // The second review of the lost answers, 2026-12-17: a server that is seconds behind answers an early letter long after the last
+  // one. No wait, however long, makes that answer newer than what the person typed.
+  it('port: a controlled value older than the last input is not written however late it comes', { tags: ['coverage'] }, () => {
+    vi.useFakeTimers();
+    const element = input('<input id="control" value="" />');
+    const { handle } = attachControl(element, { controlled: true, value: '' });
+
+    type(element, 'a');
+    type(element, 'ab');
+    vi.advanceTimersByTime(60_000);
+    handle.update(controlJson({ controlled: true, value: 'a', valueRevision: 1 }));
+
+    expect(element.value).toBe('ab');
+  });
+
   // FFI-FRM-30 (audit F7): the default value follows every controlled value the module applies, as React's attribute sync
   // does, so a native reset leaves the consumer's value in place.
   it('keeps the default value equal to the controlled value it applies, so a native reset changes nothing', () => {
@@ -442,16 +457,58 @@ describe('control', () => {
     expect(element.value).toBe('second');
   });
 
-  // A guard of FLD-API-15's revert under the revision rule: the base module wrote every value, so this passes there.
-  it('writes a rollback even when it is older than the last input', { tags: ['coverage'] }, () => {
+  // The review of the scenario suite, 2026-12-16: a consumer that stores the text in upper case answers every key with a value
+  // other than the typed one, which took the keys typed within its round trip out of the input.
+  it('port: an answer to an edit the consumer changed or refused waits for the keys typed since', () => {
     const element = input('<input id="control" value="" />');
     const { handle } = attachControl(element, { controlled: true, value: '' });
 
     type(element, 'a');
     type(element, 'ab');
-    handle.update(controlJson({ controlled: true, value: '', valueRevision: 1, rollback: true }));
+    handle.update(controlJson({ controlled: true, value: 'A', valueRevision: 1, rollback: true }));
+    expect(element.value).toBe('ab');
+    type(element, 'abc');
+    handle.update(controlJson({ controlled: true, value: 'AB', valueRevision: 2, rollback: true }));
+    expect(element.value).toBe('abc');
 
-    expect(element.value).toBe('');
+    handle.update(controlJson({ controlled: true, value: 'ABC', valueRevision: 3, rollback: true }));
+    expect(element.value).toBe('ABC');
+  });
+
+  // The review of the scenario suite, 2026-12-16: the answer comes a round trip after the key, under the next ones.
+  it.each([
+    ['in upper case', 'the fox', 4, 'THE FOX', 4],
+    ['without the typed letter', '12a34', 3, '1234', 2],
+    ['with characters put in before the caret', '1234567', 6, '123 456 7', 8],
+    ['without the text before the caret', 'abc1', 1, '1', 0],
+  ])('port: a value the consumer changed %s leaves the caret where the user has it', (_, typed, caret, value, expected) => {
+    const element = input('<input id="control" value="" />');
+    const { handle } = attachControl(element, { controlled: true, value: '' });
+    element.focus();
+
+    type(element, typed);
+    element.setSelectionRange(caret, caret);
+    handle.update(controlJson({ controlled: true, value, valueRevision: 1, rollback: true }));
+
+    expect([element.value, element.selectionStart, element.selectionEnd]).toEqual([value, expected, expected]);
+  });
+
+  // The review of the fixes, 2026-12-16: select all, then typing before the answer arrived, appended to the old text.
+  it.each<[string, string, [number, number, 'forward' | 'backward'], string, [number, number, string]]>([
+    ['all of it', 'abcde', [0, 5, 'forward'], 'ABCDE', [0, 5, 'forward']],
+    ['all of it, which the consumer lengthens', '1234567', [0, 7, 'forward'], '123 456 7', [0, 9, 'forward']],
+    ['its end, backwards', 'abcde', [3, 5, 'backward'], 'ABCDE', [3, 5, 'backward']],
+    ['its middle', 'abcde', [1, 3, 'forward'], 'ABCDE', [1, 3, 'forward']],
+  ])('port: a value the consumer changed keeps the selection when the user selected %s', (_, typed, [start, end, direction], value, expected) => {
+    const element = input('<input id="control" value="" />');
+    const { handle } = attachControl(element, { controlled: true, value: '' });
+    element.focus();
+
+    type(element, typed);
+    element.setSelectionRange(start, end, direction);
+    handle.update(controlJson({ controlled: true, value, valueRevision: 1, rollback: true }));
+
+    expect([element.value, element.selectionStart, element.selectionEnd, element.selectionDirection]).toEqual([value, ...expected]);
   });
 
   // The handover hands over the element's state: a value that differs at attach from the one C# rendered is the user's
@@ -671,6 +728,38 @@ describe('control', () => {
 
     expect(document.activeElement).toBe(element);
     expect(fake.reported<FormControlReport>('OnControlReport')).toEqual([expect.objectContaining({ type: 'focus' })]);
+  });
+
+  // FLD-FOC-01, ADR 04 Amendments 2026-12-16: the value of a long text would close a Server circuit's connection.
+  it('reports each focus without the value of the element, only when asked to', () => {
+    document.body.innerHTML = '<input id="control" value="a long text" /><button id="other"></button>';
+    const element = document.querySelector<HTMLInputElement>('#control')!;
+    const other = document.querySelector<HTMLButtonElement>('#other')!;
+    const { handle, fake } = attachControl(element, { defaultValue: 'a long text', reportFocus: true });
+    const focusReports = () => fake.reported<FormControlReport>('OnControlReport').filter((report) => report.type === 'focus');
+
+    element.focus();
+    other.focus();
+    element.focus();
+    expect(focusReports()).toHaveLength(2);
+    expect(focusReports()[0]).toMatchObject({ value: null, validity: null, event: { type: 'focus' } });
+
+    handle.update(controlJson({ defaultValue: 'a long text', reportFocus: false }));
+    other.focus();
+    element.focus();
+    expect(focusReports()).toHaveLength(2);
+  });
+
+  it('reports the focus of an autofocus control, or one focused before attach, once and without its value', () => {
+    for (const focusFirst of [false, true]) {
+      const element = input();
+      element.value = 'a long text';
+      if (focusFirst) element.focus();
+      const { fake } = attachControl(element, { defaultValue: 'a long text', autoFocus: true, reportFocus: true });
+
+      expect(document.activeElement).toBe(element);
+      expect(fake.reported<FormControlReport>('OnControlReport')).toEqual([expect.objectContaining({ type: 'focus', value: null })]);
+    }
   });
 
   it('does not take focus from another element for an autofocus control', () => {

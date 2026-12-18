@@ -1,5 +1,5 @@
 import { type Locator, type Route } from '@playwright/test';
-import { delayCircuit, expect, Fixture, fixtureUrl, focusWhenExpanded, holdCircuit, isScrollLocked, pointOf, pressWhenOpened, pressWhenShown, readDiagnostics, stallModule, test, testWithTouch, throttleCpu, touchDrag, type Page, type RenderMode } from './helpers';
+import { delayCircuit, expect, Fixture, fixtureUrl, focusWhenExpanded, holdCircuit, isScrollLocked, pointOf, pressWhenOpened, pressWhenShown, readDiagnostics, stallModule, test, testWithTouch, throttleCpu, touchDrag, waitForPositioned, type Page, type RenderMode } from './helpers';
 import { finishSwitchTransitions, recordSwitchTransitions, switchTransitions } from './helpers/switchTransitions';
 import { detachedTriggersConformanceTests } from './suites/detachedTriggersConformanceTests';
 import { popupConformanceTests } from './suites/popupConformanceTests';
@@ -81,7 +81,7 @@ test.describe('<Popover.Popup /> initial focus on an element the popup renders',
     expect((await fixture.getAttribute('data-initial-focus-calls'))?.split(' ')).toEqual(['mouse', 'mouse']);
   });
 
-  test('port: an InitialFocus value naming an element the popup renders is not captured yet: the default target takes focus and a development warning names InitialFocusResolver', async ({ page, mode }) => {
+  test('port: an InitialFocus value naming an element the popup renders is not captured yet: the default target takes focus and a development warning names InitialFocusResolver', { tag: '@development' }, async ({ page, mode }) => {
     const fixture = await gotoPopupFixture(page, mode, 'popover-focus', { popupInputs: true, initialFocus: 'value-ref' });
 
     await page.getByRole('button', { name: 'Open', exact: true }).click();
@@ -225,7 +225,7 @@ test.describe('attach order', () => {
   const inside = (page: Page) => () => page.getByRole('dialog').evaluate((element) => element.contains(document.activeElement));
 
   for (const module of ['button', 'interactions']) {
-    test(`port: with js/${module}.js stalled the trigger attaches its other handles first, and opens the popover once when the module arrives`, async ({ page, mode }) => {
+    test(`port: with js/${module}.js stalled the trigger attaches its other handles first, and opens the popover once when the module arrives`, module === 'button' ? { tag: '@development' } : {}, async ({ page, mode }) => {
       const stalled = await stall(page, module);
       const fixture = await gotoUnready(page, mode, {});
       await expect.poll(stalled.hits).toBeGreaterThan(0);
@@ -484,6 +484,20 @@ test.describe('<Popover.Trigger /> hover', () => {
 
     await expect(page.getByText('Content', { exact: true })).toHaveCount(0);
     await expect(trigger).not.toHaveAttribute('data-popup-open');
+  });
+
+  // PopoverTrigger.tsx merges getButtonProps last, and useButton drops a disabled button's click. A native button gets none
+  // from the browser; a custom element does.
+  test('port: a disabled trigger that is no native button does not open on a press', async ({ page, mode }) => {
+    const fixture = await gotoPopupFixture(page, mode, 'popover-hover', { disabled: true, openOnHover: false, nativeButton: false });
+    const trigger = page.getByTestId('trigger-1');
+    await expect(trigger).toHaveAttribute('aria-disabled', 'true');
+    await trigger.click({ force: true });
+    await trigger.dispatchEvent('click');
+
+    await settle(fixture);
+    expect(await openChanges(fixture)).toEqual([]);
+    await expect(page.getByText('Content', { exact: true })).toHaveCount(0);
   });
 
   test('closes the popover if the user clicks patiently', async ({ page, mode }) => {
@@ -1739,6 +1753,8 @@ test.describe('<Popover.Root /> multiple detached triggers', () => {
 
     await trigger1.hover();
     await expect(page.getByTestId('content')).toHaveText('1');
+    // Before its first placement the positioner has nowhere to move from, and the switch would run no transition.
+    await waitForPositioned(page.getByTestId('positioner'));
     await beforeSwitch?.();
     await trigger2.hover();
     await expect(page.getByTestId('content')).toHaveText('2');

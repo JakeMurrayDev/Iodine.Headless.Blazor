@@ -79,8 +79,7 @@ internal sealed class MenuPopupBehavior : IAsyncDisposable
     private string? consumerStyle;
     private FocusTargetValue? finalFocus;
     private Func<InteractionType, FocusTargetValue?>? finalFocusResolver;
-    private EventSnapshot? finalResolvedFor;
-    private FocusTargetValue? resolvedFinal;
+    private FinalFocusAnswer finalAnswer;
     private string? renderedId;
     private IReadOnlyDictionary<string, object>? consumerAttributes;
     private RenderFragment? render;
@@ -523,26 +522,11 @@ internal sealed class MenuPopupBehavior : IAsyncDisposable
             ? new FocusTargetValue(false)
             : default(FocusTargetValue?);
 
-    // The close interaction type as the focus manager classifies it (FLT-FOC-10), called once per committed close.
+    // The close interaction type as the focus manager classifies it (FLT-FOC-10), from the event that caused the close.
     private FocusTargetValue? ResolveFinalFocus()
     {
-        if (finalFocusResolver is { } resolver)
-        {
-            if (open!.Value || closeEvent!.Value is not { } snapshot)
-            {
-                return default(FocusTargetValue?);
-            }
-
-            if (!ReferenceEquals(finalResolvedFor, snapshot))
-            {
-                finalResolvedFor = snapshot;
-                resolvedFinal = resolver(CloseTypeClassifier.Classify(snapshot, focus!.RecordedInteractionType)) ?? new FocusTargetValue(false);
-            }
-
-            return resolvedFinal;
-        }
-
-        return finalFocus;
+        FocusTargetValue? answer = finalAnswer.Resolve(open!.Value, finalFocusResolver, closeEvent!.Value, focus!.RecordedInteractionType);
+        return finalFocusResolver is null ? finalFocus : answer;
     }
 
     private async Task SyncTransitionsAsync(ElementReference element)

@@ -1,0 +1,25 @@
+@* A family's tree the test can take away while the rest of the page, and its circuit, live on. *@
+@if (Show)
+{
+    <PatchedTree Family="@Family" Root="@Root" Path="@Path" Given="@Given" Takes="@Takes" />
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public string Family { get; set; } = string.Empty;
+
+    [Parameter]
+    public IReadOnlyDictionary<string, object>? Root { get; set; }
+
+    [Parameter]
+    public string? Path { get; set; }
+
+    [Parameter]
+    public IReadOnlyDictionary<string, object?>? Given { get; set; }
+
+    [Parameter]
+    public bool Takes { get; set; }
+
+    [Parameter]
+    public bool Show { get; set; } = true;
+}

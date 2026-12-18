@@ -33,7 +33,7 @@ public sealed class PopupModuleReattachTests
     [Trait("Requirement", "ADR04-attach-after-render")]
     public async Task A_render_after_a_failed_attach_attaches_again_instead_of_rethrowing_the_old_failure()
     {
-        RecordingRuntime runtime = new() { FailNextAttach = new JSException("Iodine: no element for the reference") };
+        RecordingRuntime runtime = new() { FailNextAttach = new JSException("Iodine: the module failed") };
         await using PopupModuleAttachment attachment = new(runtime);
 
         await Assert.ThrowsAsync<JSException>(() => attachment.SyncAsync(new ElementReference("popup"), new PopupOptions()));

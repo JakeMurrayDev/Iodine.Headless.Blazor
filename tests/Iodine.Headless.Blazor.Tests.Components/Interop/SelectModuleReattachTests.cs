@@ -35,7 +35,7 @@ public sealed class SelectModuleReattachTests
     [Trait("Requirement", "SEL-POS-07")]
     public async Task A_render_after_a_failed_attach_attaches_again_instead_of_rethrowing_the_old_failure()
     {
-        RecordingRuntime runtime = new() { FailNextAttach = new JSException("Iodine: no element for the reference") };
+        RecordingRuntime runtime = new() { FailNextAttach = new JSException("Iodine: the module failed") };
         await using SelectModuleAttachment attachment = new(runtime);
 
         await Assert.ThrowsAsync<JSException>(() => attachment.SyncAsync(new ElementReference("positioner"), new SelectOptions()));
@@ -52,7 +52,7 @@ public sealed class SelectModuleReattachTests
     [Trait("Requirement", "SEL-POS-07")]
     public async Task A_failed_attach_fails_the_task_that_waits_for_the_attach_and_the_next_attach_completes_a_fresh_one()
     {
-        RecordingRuntime runtime = new() { FailNextAttach = new JSException("Iodine: no element for the reference") };
+        RecordingRuntime runtime = new() { FailNextAttach = new JSException("Iodine: the module failed") };
         await using SelectModuleAttachment attachment = new(runtime);
         Task waiting = attachment.Attached;
 

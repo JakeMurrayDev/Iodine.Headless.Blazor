@@ -9,7 +9,9 @@ namespace Iodine.Headless.Blazor.Interop;
 // ADR 04 Amendments 2026-10-27 (the `popup` row): one PopupTwin per part, attached after the render that created the part's
 // element and, under a portal, after the portal's move (design point 3 of M4 track 1); an unchanged options record sends
 // nothing (ADR 16 rule 7). A render during the pending first attach awaits it, as TwinBase hands a repeated attach the
-// pending handle; "attached" is signalled only by the attach that started it (issue 132).
+// pending handle; "attached" is signalled only by the attach that started it (issue 132). The newest render's options win
+// (ADR 04 Amendments 2026-12-17): the renders that wait for one attach resume in no set order, newest first but
+// for one on WebAssembly, so a render older than the one whose options the module has sends nothing.
 /// <summary>Attaches a part's <c>popup</c> handle and sends its options when they changed.</summary>
 internal sealed class PopupModuleAttachment : IAsyncDisposable
 {
@@ -18,6 +20,8 @@ internal sealed class PopupModuleAttachment : IAsyncDisposable
     private string? attachedId;
     private string? targetId;
     private PopupOptions? sent;
+    private int calls;
+    private int sentCall;
     private Task? attaching;
     private bool disposed;
 
@@ -61,6 +65,7 @@ internal sealed class PopupModuleAttachment : IAsyncDisposable
     /// <returns>A task that completes when the attach or the update was sent; it fails when this render's attach failed.</returns>
     public async Task SyncAsync(ElementReference element, PopupOptions options)
     {
+        int call = ++calls;
         targetId = element.Id;
         while (!disposed && (handle is null || !string.Equals(attachedId, element.Id, StringComparison.Ordinal)))
         {
@@ -82,7 +87,7 @@ internal sealed class PopupModuleAttachment : IAsyncDisposable
 
             // One attach however many renders come before it completes; it is cleared once it completed, a failed one
             // included, so the next render attaches again (an attach that completes inside the call is cleared here too).
-            Task pending = attaching ??= AttachAsync(element, options);
+            Task pending = attaching ??= AttachAsync(element, options, call);
             try
             {
                 await pending;
@@ -96,11 +101,9 @@ internal sealed class PopupModuleAttachment : IAsyncDisposable
             }
         }
 
-        if (!disposed && handle is not null && string.Equals(attachedId, element.Id, StringComparison.Ordinal) && options != sent)
+        if (!disposed && handle is not null && string.Equals(attachedId, element.Id, StringComparison.Ordinal))
         {
-            sent = options;
-            Updates++;
-            await handle.UpdateAsync(options);
+            await SendAsync(handle, options, call);
         }
     }
 
@@ -111,22 +114,39 @@ internal sealed class PopupModuleAttachment : IAsyncDisposable
     /// <returns>A task that completes when the update was sent; at once when no handle is attached or nothing changed.</returns>
     public async Task UpdateAttachedAsync(PopupOptions options)
     {
-        if (disposed || handle is null || options == sent)
+        int call = ++calls;
+        if (!disposed && handle is not null)
         {
-            return;
+            await SendAsync(handle, options, call);
+        }
+    }
+
+    // Equal options count as the call's own: an older render that still waits must not send over them.
+    private ValueTask SendAsync(TwinHandle<PopupOptions> attached, PopupOptions options, int call)
+    {
+        if (call < sentCall)
+        {
+            return ValueTask.CompletedTask;
+        }
+
+        sentCall = call;
+        if (options == sent)
+        {
+            return ValueTask.CompletedTask;
         }
 
         sent = options;
         Updates++;
-        await handle.UpdateAsync(options);
+        return attached.UpdateAsync(options);
     }
 
     // A part that leaves while its first attach is in flight gets a no-op handle from TwinBase (ADR 04 Amendments
     // 2026-10-29, gap 17 of M4 track 5).
-    private async Task AttachAsync(ElementReference element, PopupOptions options)
+    private async Task AttachAsync(ElementReference element, PopupOptions options, int call)
     {
         TwinHandle<PopupOptions> attachedHandle = await Twin.AttachAsync(element, options);
         sent = options;
+        sentCall = call;
         handle = attachedHandle;
         attachedId = element.Id;
         attachedSignal.Complete();

@@ -175,6 +175,36 @@ public sealed class ComboboxPartRoleTitlesTests : IDisposable
         Assert.Single(cut.FindAll("[data-testid=status]"));
     }
 
+    // ComboboxStatus.tsx:26-33, ComboboxEmpty.tsx:36-43.
+    [Fact(DisplayName = "port: Status and Empty are polite, atomic status regions, whether or not Empty shows its children")]
+    [Trait("Requirement", "CMB-ARIA-13")]
+    [Trait("Coverage", "a11y-review-planted-3")]
+    public void Status_and_Empty_are_polite_atomic_status_regions()
+    {
+        static void Status(RenderTreeBuilder builder)
+        {
+            builder.OpenComponent<ComboboxStatus>(0);
+            builder.AddComponentParameter(1, "data-testid", "status");
+            builder.CloseComponent();
+        }
+
+        foreach (string query in new[] { "", "no such item" })
+        {
+            IRenderedComponent<ComboboxHarness> cut = test.Context.Render<ComboboxHarness>(p => p
+                .Add(x => x.RootParameters, new Dictionary<string, object?> { ["Items"] = s_items, ["DefaultOpen"] = true, ["DefaultInputValue"] = query })
+                .Add(x => x.WithEmpty, true)
+                .Add(x => x.PopupExtra, (RenderFragment)Status));
+
+            foreach (string part in new[] { "status", "empty" })
+            {
+                AngleSharp.Dom.IElement region = cut.Find($"[data-testid={part}]");
+                Assert.Equal("status", region.GetAttribute("role"));
+                Assert.Equal("polite", region.GetAttribute("aria-live"));
+                Assert.Equal("true", region.GetAttribute("aria-atomic"));
+            }
+        }
+    }
+
     private IRenderedComponent<ComboboxHarness> RenderEmpty(Dictionary<string, object?> root)
     {
         root.TryAdd("Items", s_items);

@@ -368,7 +368,19 @@ public sealed partial class SwitchRoot : PartBase<SwitchRootState>
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         await behavior!.AfterRenderAsync(Enabled, Element, RootId, composite: CompositeContext is not null);
+
+        // The part can go while the browser answers: what follows would attach a behavior nothing disposes, to no element.
+        if (IsDisposed)
+        {
+            return;
+        }
+
         await AttachInputAsync();
+        if (IsDisposed)
+        {
+            return;
+        }
+
         await fieldBehavior!.AfterRenderAsync(Element, RootId, GeneratedId!, input, InputId);
     }
 

@@ -7,7 +7,8 @@ Base UI's own documentation for the component still applies to behaviour, anatom
 ## Setup
 
 ```csharp
-// Program.cs (the server host for Blazor Server, the client project for WebAssembly)
+// Program.cs of every project whose process renders the parts. A Blazor Web App with WebAssembly or Auto
+// interactivity needs it in both the server and the client project: the server prerenders the parts.
 builder.Services.AddIodineHeadlessBlazor();
 ```
 
@@ -16,7 +17,7 @@ builder.Services.AddIodineHeadlessBlazor();
 @using Iodine.Headless.Blazor
 ```
 
-No `<script>` tag is needed: the JavaScript ships as static web assets under `_content/Iodine.Headless.Blazor/` and loads through Blazor's JavaScript initializer. Parts need an interactive render mode (Server, WebAssembly or Auto); under static server rendering they render their markup but do not respond to input.
+No `<script>` tag is needed: the JavaScript ships as static web assets under `_content/Iodine.Headless.Blazor/` and loads through Blazor's JavaScript initializer. Parts need an interactive render mode (Server, WebAssembly or Auto); under static server rendering they render their markup but do not respond to input. The [quick start](https://jakemurraydev.github.io/Iodine.Headless.Blazor/overview/quick-start/) has the setup for each hosting model.
 
 ## Quick reference
 
@@ -92,7 +93,7 @@ Every value Base UI controls with a `value` / `onValueChange` / `defaultValue` t
 The rules:
 
 - A part is controlled when `X` (or `@bind-X`) is supplied at its first render, and stays so for its lifetime, as in Base UI. Do not switch between the two.
-- On a change the part calls `OnXChange` first. If the handler calls `args.Details.Cancel()`, nothing else happens. Otherwise `XChanged` runs (so `@bind` updates), then the part commits the value if it is uncontrolled.
+- On a change the part calls `OnXChange` first. If the handler calls `args.Details.Cancel()`, nothing else happens, except for typing in an uncontrolled text field, whose text the browser has already changed. Otherwise `XChanged` runs (so `@bind` updates), then the part commits the value if it is uncontrolled.
 - `XChanged` fires only for changes the part makes, never when you set `X` yourself.
 - Open state uses `Open` / `OpenChanged` / `DefaultOpen` / `OnOpenChange`; there `args.Details` is an `OpenChangeEventDetails` (cast it to call `PreventUnmountOnClose()`).
 - Base UI's `onOpenChangeComplete` is `OnOpenChangeComplete` (`EventCallback<bool>`).
@@ -242,11 +243,11 @@ The Roots are generic over the item type: `SelectRoot<TValue>`, `ComboboxRoot<TV
 
 ## Blazor Server
 
-Both render modes are supported. On Server, C# runs across a network connection, so a few Base UI timings that depend on running before the browser paints are met slightly later; the JavaScript side covers every frame-rate interaction (dragging, scrolling, positioning) so these are not visible as lag. The full list is the relaxation table in decision record 01 ([docs/decisions/01-hosting-model-and-timing.md](../decisions/01-hosting-model-and-timing.md)).
+Both render modes are supported. On Server, C# runs across a network connection, so a few Base UI timings that depend on running before the browser paints are met slightly later; the JavaScript side covers every frame-rate interaction (dragging, scrolling, positioning) so these are not visible as lag. What you can notice, and what to do about it, is under [Known limitations](https://jakemurraydev.github.io/Iodine.Headless.Blazor/overview/known-limitations/#blazor-server-and-latency); the timing of each requirement is in the relaxation table of [decision record 01](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/blob/main/docs/decisions/01-hosting-model-and-timing.md).
 
 ## Not ported
 
-`useMediaQuery` is not in v1. Everything Base UI v1.9.0 exports as a component is.
+Everything Base UI v1.9.0 exports as a component is ported. `useMediaQuery` and `useDirection` are not, and the `inputRef` prop of the form controls has no counterpart. The whole list, with what to use instead, is under [Known limitations](https://jakemurraydev.github.io/Iodine.Headless.Blazor/overview/known-limitations/#not-ported).
 
 ## Further reading
 

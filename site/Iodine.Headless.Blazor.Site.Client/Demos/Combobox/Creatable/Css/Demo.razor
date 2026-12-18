@@ -9,21 +9,22 @@
               OnItemHighlighted="HandleItemHighlighted"
               ItemToStringLabel="@(static label => label.Value)">
     <div class="Combobox-Container">
-        <label class="Combobox-Label" for="combobox-creatable-input">Labels</label>
+        @* An open list hides the rest of the page from screen readers, the label with it: aria-labelledby keeps the input's name. *@
+        <label class="Combobox-Label" id="combobox-creatable-label" for="combobox-creatable-input">Labels</label>
         <ComboboxInputGroup class="Combobox-ChipsGroup">
             <ComboboxValue TValue="LabelItem">
                 <ValuesContent Context="value">
                     <ComboboxChips class="Combobox-Chips" aria-label="@(value.Count > 0 ? "Selected labels" : null)">
                         @foreach (LabelItem label in value)
                         {
-                            <ComboboxChip @key="label.Id" class="Combobox-Chip" aria-label="@label.Value" aria-description="Press Backspace or Delete to remove">
+                            <ComboboxChip @key="label.Id" class="Combobox-Chip" role="group" aria-label="@label.Value" aria-description="Press Backspace or Delete to remove">
                                 @label.Value
                                 <ComboboxChipRemove class="Combobox-ChipRemove" aria-label="@($"Remove {label.Value}")">
                                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="round" style="display: block"><path d="m4.5 4.5 7 7m-7 0 7-7" /></svg>
                                 </ComboboxChipRemove>
                             </ComboboxChip>
                         }
-                        <ComboboxInput id="combobox-creatable-input"
+                        <ComboboxInput id="combobox-creatable-input" aria-labelledby="combobox-creatable-label"
                                        placeholder="@(value.Count > 0 ? "" : "e.g. bug")"
                                        aria-description="@(value.Count > 0 ? $"{value.Count} selected. From the start of the input, press Left Arrow to focus the selected items" : null)"
                                        class="Combobox-ChipsInput"

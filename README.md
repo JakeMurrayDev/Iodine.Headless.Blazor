@@ -13,7 +13,7 @@ An unofficial Blazor (C#) port of [MUI Base UI](https://base-ui.com/) v1.9.0: he
 **Documentation:** <https://jakemurraydev.github.io/Iodine.Headless.Blazor/> (every component with live CSS and Tailwind demos, the handbook, and the API reference).
 
 > [!NOTE]
-> **Release candidate.** `1.0.0-rc.1` is the first version on NuGet. The API may still change before `1.0.0`; please report bugs, and any difference from Base UI v1.9.0's behaviour, in the [issue tracker](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues).
+> **Release candidate.** The versions on NuGet are release candidates of `1.0.0`, and the API may still change before it. Please report bugs, and any difference from Base UI v1.9.0's behaviour, in the [issue tracker](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues).
 
 All 38 component families of Base UI v1.9.0 are implemented and verified across four test layers (xUnit, bUnit, vitest, and Playwright on both Server and WebAssembly). The port is built documentation-first against 47 requirement documents (6,040 traceable requirements) and 19 accepted decision records; start at [docs/README.md](docs/README.md).
 
@@ -38,15 +38,23 @@ Consumers need the .NET 11 SDK (`11.0.100` or later).
    dotnet add package Iodine.Headless.Blazor --prerelease
    ```
 
-2. Register the services in `Program.cs` (in the host for Blazor Server, and in the client project for Blazor WebAssembly):
+2. Register the services in `Program.cs`, in every project whose process renders the components:
 
    ```csharp
    builder.Services.AddIodineHeadlessBlazor();
    ```
 
+   | App | Where to call it |
+   |---|---|
+   | Blazor Web App with Server interactivity, or static pages that use the components | the app's `Program.cs` |
+   | Standalone Blazor WebAssembly | the app's `Program.cs` |
+   | Blazor Web App with WebAssembly or Auto interactivity | **both** the server project's and the client project's `Program.cs` |
+
+   The server project needs it because it prerenders the components, which is on by default. Without it those pages answer 500 with "There is no registered service of type 'Iodine.Headless.Blazor.Rendering.PartIdGenerator'". The [quick start](https://jakemurraydev.github.io/Iodine.Headless.Blazor/overview/quick-start/) has the full setup for each hosting model.
+
    No manual `<script>` tags are needed: the bundled ES modules ship as static web assets under `_content/Iodine.Headless.Blazor/` and load on demand through Blazor's JavaScript initializer.
 
-3. Import the namespace in `_Imports.razor`:
+3. Import the namespace in the `_Imports.razor` of each project that uses the components:
 
    ```razor
    @using Iodine.Headless.Blazor
@@ -67,9 +75,9 @@ Consumers need the .NET 11 SDK (`11.0.100` or later).
    }
    ```
 
-Parts ship with no styles. Style them with plain CSS, CSS isolation or Tailwind, keyed on the `data-*` state attributes (`data-open`, `data-checked`, `data-disabled`, …) and CSS variables each part exposes; see [Styling](https://jakemurraydev.github.io/Iodine.Headless.Blazor/handbook/styling/) in the documentation.
+Parts ship with no styles. Style them with a global stylesheet or Tailwind, keyed on the `data-*` state attributes (`data-open`, `data-checked`, `data-disabled`, …) and CSS variables each part exposes; see [Styling](https://jakemurraydev.github.io/Iodine.Headless.Blazor/handbook/styling/) in the documentation.
 
-For Blazor Server timing behaviour under circuit latency, see the relaxation table in [ADR 01](docs/decisions/01-hosting-model-and-timing.md).
+Before you ship, read [Known limitations](https://jakemurraydev.github.io/Iodine.Headless.Blazor/overview/known-limitations/) (Blazor Server latency, prerendering, static rendering, browsers, hosting), [Troubleshooting](https://jakemurraydev.github.io/Iodine.Headless.Blazor/overview/troubleshooting/) and the [Support policy](https://jakemurraydev.github.io/Iodine.Headless.Blazor/overview/support-policy/) for 1.x.
 
 ## Components
 
@@ -82,7 +90,7 @@ All 38 component families from Base UI v1.9.0 are implemented:
 - **Disclosure, layout, and feedback:** Accordion, Avatar, Collapsible, Meter, Progress, Scroll Area, Separator
 - **Providers and primitives:** `DirectionProvider`, `CspProvider`, `RenderElement<TState>` (`Iodine.Headless.Blazor.Rendering`, Base UI's `useRender`), and `ToastManager`
 
-Each family's contract lives in `docs/components/<family>.md`. `useMediaQuery` is deferred from v1; `filter-dropdown` and `internals/temporal*` are not exported by Base UI v1.9.0.
+Each family's contract lives in `docs/components/<family>.md`. `useMediaQuery` is deferred from v1; `filter-dropdown` is not exported by Base UI v1.9.0, and `internals/temporal*` is internal and used by no public component.
 
 ## Sample application
 
@@ -110,6 +118,10 @@ npm run test:browser                                          # L4 (Playwright) 
 ```
 
 `dotnet test` runs on Microsoft.Testing.Platform (`test.runner` in [global.json](global.json)), so a single project is selected with `dotnet test --project tests/Iodine.Headless.Blazor.Tests`, not as a positional argument. Playwright's `webServer` starts the fixture host (`tests/Iodine.Headless.Blazor.Fixtures`) automatically for L4. See [.github/workflows/ci.yml](.github/workflows/ci.yml) for the full CI pipeline (including invariant globalization, allocation budgets, ownership lint, and red-check).
+
+## Reporting problems
+
+Bugs go to the [issue tracker](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues). For a security problem, follow [SECURITY.md](SECURITY.md) and do not describe it in a public issue.
 
 ## Working in this repository
 

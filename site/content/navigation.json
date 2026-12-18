@@ -16,6 +16,18 @@
           "slug": "overview/accessibility"
         },
         {
+          "title": "Known limitations",
+          "slug": "overview/known-limitations"
+        },
+        {
+          "title": "Troubleshooting",
+          "slug": "overview/troubleshooting"
+        },
+        {
+          "title": "Support policy",
+          "slug": "overview/support-policy"
+        },
+        {
           "title": "Releases",
           "slug": "overview/releases"
         },
@@ -51,6 +63,10 @@
         {
           "title": "C#",
           "slug": "handbook/csharp"
+        },
+        {
+          "title": "Performance",
+          "slug": "handbook/performance"
         }
       ]
     },

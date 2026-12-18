@@ -37,6 +37,8 @@ public sealed class MenuRoot<TPayload> : ComponentBase, IAsyncDisposable
     private MenuRootBehavior<TPayload>? behavior;
     private bool hasRendered;
     private bool inSetParameters;
+    private bool configured;
+    private ushort configuration;
     private bool lastOpen;
     private bool? lastModal;
     private bool lastDisabled;
@@ -221,6 +223,7 @@ public sealed class MenuRoot<TPayload> : ComponentBase, IAsyncDisposable
         behavior ??= new MenuRootBehavior<TPayload>("Menu", isSubmenu: false, JSRuntime, Platform, StateHasChanged, InvokeAsync, DispatchExceptionAsync, Services.GetService<TimeProvider>() ?? TimeProvider.System);
         behavior.SetParameters(parameters, Ids, Logger);
         inSetParameters = true;
+        configured = Ids.HasNewConfiguration(ref configuration);
         try
         {
             return base.SetParametersAsync(parameters);
@@ -254,7 +257,7 @@ public sealed class MenuRoot<TPayload> : ComponentBase, IAsyncDisposable
     /// <inheritdoc />
     protected override bool ShouldRender()
     {
-        if (!hasRendered || !inSetParameters)
+        if (!hasRendered || !inSetParameters || configured)
         {
             return true;
         }

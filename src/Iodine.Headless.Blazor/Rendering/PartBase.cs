@@ -27,6 +27,9 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     private bool lastRenderedValidating;
     private bool lastRenderedUnmounted;
 
+    // Two bytes: they fill the flags' padding, so a part is not larger.
+    private ushort configuration;
+
     /// <summary>Initializes a new instance of the <see cref="PartBase{TState}"/> class.</summary>
     protected PartBase()
     {
@@ -206,6 +209,10 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     /// <value><see langword="false"/>, the default, for a part that never renders it.</value>
     private protected virtual bool Validating => false;
 
+    // An after-render continues past the part's disposal when the browser answers late.
+    /// <summary>Gets a value indicating whether the part is disposed.</summary>
+    private protected bool IsDisposed { get; private set; }
+
     /// <summary>Gets a value indicating whether this part can skip a parameter-triggered render when no parameter or state changed.</summary>
     /// <value><see langword="true"/> by default; override to return <see langword="false"/> when rendering depends on external mutable state not tracked in <see cref="State"/>.</value>
     private protected virtual bool CanSkipParameterRender => true;
@@ -235,11 +242,14 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     public override Task SetParametersAsync(ParameterView parameters)
     {
         inSetParameters = true;
+
+        // Compared here and not at the render: a part's own subscription can render it before its parent's pass arrives.
+        bool configured = IdGenerator.HasNewConfiguration(ref configuration);
         try
         {
             if (TryAssignParameters(in parameters, out bool changed))
             {
-                parametersChanged = changed;
+                parametersChanged = changed || configured;
                 return base.SetParametersAsync(ParameterView.Empty);
             }
 
@@ -302,8 +312,10 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     /// </exception>
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
-        // The components this render creates are not this part's: their state must not capture it as its owner.
+        // The components this render creates are not this part's: their state must not capture it as its owner. When the
+        // parameters were set outside a render batch they render inside the set, and a render they ask for is their own.
         ConsumerTasks.SuspendOwner(this);
+        inSetParameters = false;
         hasRendered = true;
         lastRenderedEnabled = Enabled;
         if (!Enabled && Render is null && RenderFunction is null)
@@ -386,6 +398,7 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     /// <inheritdoc />
     public void Dispose()
     {
+        IsDisposed = true;
         Dispose(disposing: true);
         GC.SuppressFinalize(this);
     }
@@ -632,6 +645,20 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
         });
     }
 
+    // ADR 16 rule 11: hides the framework's method for the library's parts, so that the only request ShouldRender may skip is
+    // the one the framework makes itself at the end of a parameter set. A part that notifies itself while its parameters are
+    // set (its OnParametersSet writes the store it reads, or registers with a context it listens to) has changed.
+    /// <summary>Notifies the part that its state has changed, so that it renders again.</summary>
+    private protected new void StateHasChanged()
+    {
+        if (inSetParameters)
+        {
+            parametersChanged = true;
+        }
+
+        base.StateHasChanged();
+    }
+
     /// <summary>Assigns known parameters directly from <paramref name="parameters"/> without reflection or dictionary allocation.</summary>
     /// <param name="parameters">The incoming parameter view.</param>
     /// <param name="changed">Set to <see langword="true"/> if any parameter value changed relative to the previous pass.</param>
@@ -647,6 +674,17 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     /// <param name="fragment">The fragment to inspect.</param>
     /// <returns><see langword="true"/> when the fragment is <see langword="null"/>, or captures nothing while the static-content skip is on.</returns>
     private protected static bool CanSkipFragment(RenderFragment? fragment) => PartRenderFragments.CanSkip(fragment);
+
+    // ADR 16 rule 11, PartIdGenerator.Configuration.
+    /// <summary>Records that a setting the parts in this part's content read has changed, so that each renders at its next parameter set.</summary>
+    /// <param name="changed">Whether the part received another setting than before; its first setting changes nothing.</param>
+    private protected void ReportSetting(bool changed)
+    {
+        if (changed && hasRendered)
+        {
+            IdGenerator.ConfigurationChanged();
+        }
+    }
 
     /// <summary>Records an unmounted render pass for a part that returns before invoking <see cref="BuildRenderTree"/>.</summary>
     private protected void MarkUnmountedRender()

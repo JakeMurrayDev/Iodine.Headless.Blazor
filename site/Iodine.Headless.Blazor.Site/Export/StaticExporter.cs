@@ -76,7 +76,7 @@ public sealed partial class StaticExporter(WebApplication app, string folder, st
         written.Add("llms.txt");
         written.Add("llms-full.txt");
 
-        CheckLinks(content, written);
+        CheckLinks(content, written, options.SiteUrl);
 
         Console.WriteLine($"Exported {content.Pages.Count} pages and {written.Count - content.Pages.Count - 3} assets to {Path.GetFullPath(folder)}.");
         return Report();
@@ -165,16 +165,19 @@ public sealed partial class StaticExporter(WebApplication app, string folder, st
         written.Add(file);
     }
 
-    private void CheckLinks(ContentStore content, HashSet<string> written)
+    private void CheckLinks(ContentStore content, HashSet<string> written, string siteUrl)
     {
+        var pages = content.Pages.Values.ToDictionary(
+            page => page.Slug,
+            page => File.ReadAllText(Path.Combine(folder, page.Slug.Length == 0 ? "index.html" : $"{page.Slug}/index.html")));
         foreach (var page in content.Pages.Values)
         {
-            var file = page.Slug.Length == 0 ? "index.html" : $"{page.Slug}/index.html";
-            var html = File.ReadAllText(Path.Combine(folder, file));
-            foreach (Match match in Reference().Matches(html))
+            foreach (Match match in Reference().Matches(pages[page.Slug]))
             {
+                // The translation guide links to this site by its full address, since it also ships in the package.
                 var url = WebUtility.HtmlDecode(match.Groups["url"].Value);
-                if (url.Length == 0 || url.StartsWith('#') || url.Contains("://", StringComparison.Ordinal) || url.StartsWith("//", StringComparison.Ordinal)
+                url = url.StartsWith(siteUrl, StringComparison.Ordinal) ? url[siteUrl.Length..] : url;
+                if (url.Length == 0 || url.Contains("://", StringComparison.Ordinal) || url.StartsWith("//", StringComparison.Ordinal)
                     || url.StartsWith("mailto:", StringComparison.Ordinal) || url.StartsWith("data:", StringComparison.Ordinal))
                 {
                     continue;
@@ -187,6 +190,13 @@ public sealed partial class StaticExporter(WebApplication app, string folder, st
                 }
 
                 target = target.TrimStart('.', '/').TrimEnd('/');
+                var anchor = url.IndexOf('#', StringComparison.Ordinal);
+                if (anchor >= 0 && anchor < url.Length - 1 && pages.TryGetValue(url[0] == '#' ? page.Slug : target, out var html)
+                    && !html.Contains($"id=\"{WebUtility.HtmlEncode(url[(anchor + 1)..])}\"", StringComparison.Ordinal))
+                {
+                    problems.Add($"{page.SourcePath}: the exported page links to '{url}', whose page has no element with that id.");
+                }
+
                 if (target.Length == 0 || written.Contains(target) || written.Contains($"{target}/index.html"))
                 {
                     continue;

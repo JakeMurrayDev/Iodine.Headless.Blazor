@@ -27,6 +27,7 @@ internal sealed class MenuStore<TPayload> : PopupStore<MenuStoreState<TPayload>,
 
     private readonly TimeProvider timeProvider;
     private long touchGuardStart = -1;
+    private bool touchGuarded;
     private MenuInstantType? seededInstantType;
     private MenuParent rootParent;
     private MenuParent? forwardedParent;
@@ -59,6 +60,9 @@ internal sealed class MenuStore<TPayload> : PopupStore<MenuStoreState<TPayload>,
     // a context menu root's store holds its own context (MenuRoot.tsx:283-294), its position a menubar enclosing it.
     /// <summary>Gets the parent the Portal's owner role follows: the one written by <see cref="SetPositionParent"/>, else <see cref="RootParent"/>.</summary>
     public MenuParent PositionParent => positionParent ?? rootParent;
+
+    /// <inheritdoc />
+    protected override bool RecordsBoundRequests => true;
 
     // MNU-STA-04 (MenuRoot.tsx:404, 422-437; isKeyboardOpen.ts).
     /// <summary>Derives the instant type an applied open change writes.</summary>
@@ -296,7 +300,15 @@ internal sealed class MenuStore<TPayload> : PopupStore<MenuStoreState<TPayload>,
         {
             if (OpenState.IsControlled)
             {
-                await OpenState.CommitAsync(open, OpenChanged);
+                touchGuarded = true;
+                try
+                {
+                    await OpenState.CommitAsync(open, OpenChanged);
+                }
+                finally
+                {
+                    touchGuarded = false;
+                }
             }
 
             return false;
@@ -343,15 +355,26 @@ internal sealed class MenuStore<TPayload> : PopupStore<MenuStoreState<TPayload>,
         MenuInstantType? instantType = switches ? null : InstantTypeFor(state.Parent.Kind, open, details);
         bool keyboardOpen = IsKeyboardOpen(open, details);
 
+        // FLT-FOC-10: the focus manager classifies the close type from the event that caused the close, which an open forgets.
+        EventSnapshot? closeEvent = open == popup.EffectiveOpen ? state.CloseEvent : open ? null : details.Event;
+
+        // MenuRoot.tsx:381-402 returns before it records the reason of a close the guard declines, which a page that binds the
+        // open state makes all the same; the focus manager has heard of it by then.
+        if (touchGuarded)
+        {
+            return state with { CloseEvent = closeEvent };
+        }
+
         // An interactive change replaces a seeded instant type (MenuRoot.tsx:189-224).
         seededInstantType = null;
-
-        // FLT-FOC-10: the focus manager classifies the close type from the event that caused the close.
-        EventSnapshot? closeEvent = open || !popup.EffectiveOpen ? state.CloseEvent : details.Event;
         return state.OpenChangeReason == details.Reason && state.InstantType == instantType && state.KeyboardOpen == keyboardOpen && ReferenceEquals(state.CloseEvent, closeEvent)
             ? state
             : state with { OpenChangeReason = details.Reason, InstantType = instantType, KeyboardOpen = keyboardOpen, CloseEvent = closeEvent };
     }
+
+    /// <inheritdoc />
+    protected override MenuStoreState<TPayload> ForgetClose(MenuStoreState<TPayload> state) =>
+        state.CloseEvent is null ? state : state with { CloseEvent = null };
 
     private void WriteParent()
     {

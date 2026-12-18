@@ -48,8 +48,10 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
     private TwinHandle<NumberFieldOptions>? handle;
     private NumberFieldOptions? sentOptions;
     private NumberFieldInputOptions? sentInput;
-    private string? sentHidden;
     private string? renderedValue;
+    private int renderedVersion;
+    private int sentVersion;
+    private int sentRepeats;
     private AttributeValue consumerFocus;
     private AttributeValue consumerBlur;
     private AttributeValue consumerKeyDown;
@@ -94,15 +96,15 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         blurred = report =>
         {
             bool vetoed = TakeVerdict(blurMarker, consumerBlur, null);
-            context!.Root.Report(report.Revision, () => vetoed ? Task.CompletedTask : context.Root.HandleInputBlurAsync(report.Text, report.Revision, report.Event));
+            context!.Root.Report(report.Revision, () => vetoed ? Task.CompletedTask : context.Root.HandleInputBlurAsync(report.Revision, report.Event));
         };
         keyStepped = report =>
         {
             bool vetoed = TakeVerdict(keyMarker, consumerKeyDown, report.Key);
-            context!.Root.Report(report.Revision, () => vetoed ? Task.CompletedTask : context.Root.HandleKeyStepAsync(report.Key, report.Text, report.Revision, report.Event));
+            context!.Root.Report(report.Revision, () => vetoed ? Task.CompletedTask : context.Root.HandleKeyStepAsync(report.Key, report.Revision, report.Event));
         };
-        changed = report => context!.Root.Report(report.Revision, () => context.Root.HandleInputChangeAsync(report.Text, report.Revision, report.Event, report.Rejected));
-        pasted = report => context!.Root.Report(report.Revision, () => context.Root.HandleInputPasteAsync(report.Text, report.Revision, report.Event));
+        changed = report => context!.Root.Report(report.Revision, () => context.Root.HandleInputChangeAsync(report));
+        pasted = report => context!.Root.Report(report.Revision, () => context.Root.HandleInputPasteAsync(report));
         wheelStepped = report => context!.Root.Report(report.Revision, () => context.Root.HandleWheelStepAsync(report.Direction, report.Event, report.Revision));
         autofilled = report => context!.Root.Report(() => context.Root.HandleAutofillAsync(report.Value, report.Event));
     }
@@ -225,8 +227,14 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
 
         NumberFieldRoot root = context!.Root;
         context.PublishInput(element);
+        if (handle is not null && root.AwaitsRender)
+        {
+            return;
+        }
+
         string text = root.InputValue;
         int revision = root.EchoedRevision;
+        int version = root.TextVersion;
         string allowed = root.AllowedCharacters();
         bool disabled = root.EffectiveDisabled;
         bool readOnly = root.ReadOnly;
@@ -234,6 +242,15 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         bool hasMin = root.Min.HasValue;
         bool hasMax = root.Max.HasValue;
         string hidden = root.SerializedValue;
+        bool again = sentRepeats != root.RepeatedReports;
+        if (again)
+        {
+            // Any update since the page was last heard can be lost.
+            sentRepeats = root.RepeatedReports;
+            sentInput = null;
+            sentVersion = -1;
+        }
+
         bool gateChanged = sentInput is not { } gate
             || !ReferenceEquals(gate.Allowed, allowed)
             || gate.Min != hasMin
@@ -243,10 +260,21 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
             || gate.ReadOnly != readOnly;
         if (handle is null)
         {
-            twin ??= CreateTwin();
+            // The attach carries the text the page was given, which the module compares with the text the input shows; a newer
+            // one follows with its own render, as an update.
+            bool first = twin is null && renderedValue is not null;
+            string shown = first ? renderedValue! : text;
+            sentVersion = first ? renderedVersion : version;
+            if (twin is null)
+            {
+                root.RestartReports();
+                revision = 0;
+                sentRepeats = root.RepeatedReports;
+                twin = CreateTwin();
+            }
+
             sentInput = InputOptions(root, allowed, hasMin, hasMax, wheel, disabled, readOnly);
-            sentHidden = hidden;
-            sentOptions = new NumberFieldOptions { Value = text, Revision = revision, Input = sentInput, Hidden = hidden };
+            sentOptions = new NumberFieldOptions { Value = shown, Revision = revision, Version = sentVersion == 0 ? null : sentVersion, Input = sentInput, Hidden = hidden };
             TwinReferences? references = null;
             if (root.HiddenInput is { } hiddenInput)
             {
@@ -261,14 +289,16 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
 
         // Compared before constructing, so an unchanged render allocates no options record.
         bool echoes = sentOptions is not { } sent || sent.Revision != revision;
-        if (!gateChanged && !echoes && string.Equals(sentOptions!.Value, text, StringComparison.Ordinal))
+        bool rewritten = sentVersion != version;
+        if (!gateChanged && !echoes && !rewritten && string.Equals(sentOptions!.Value, text, StringComparison.Ordinal))
         {
             return;
         }
 
-        // ADR 16 rule 7: the input part goes only with an update that changes it, and the hidden value only with one that
-        // answers a report and changes it (a held submit waits for such an answer, audit finding F7, so a stepper's update
-        // stays small); the module keeps the last ones.
+        // ADR 16 rule 7: the input part goes only with an update that changes it, and the module keeps the last one. The hidden
+        // value goes with every answer to a report, which a held submit waits for (audit finding F7), and not with a stepper's
+        // update: the answer that changed it can be lost with the connection, and a later one answers for both (R3-1 of the
+        // typing review, 2026-12-16).
         NumberFieldInputOptions? input = null;
         if (gateChanged)
         {
@@ -276,14 +306,16 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
             input = sentInput;
         }
 
-        string? hiddenUpdate = null;
-        if (echoes && !string.Equals(sentHidden, hidden, StringComparison.Ordinal))
+        sentVersion = version;
+        sentOptions = new NumberFieldOptions
         {
-            sentHidden = hidden;
-            hiddenUpdate = hidden;
-        }
-
-        sentOptions = new NumberFieldOptions { Value = text, Revision = revision, Input = input, Hidden = hiddenUpdate };
+            Value = text,
+            Revision = revision,
+            Version = rewritten ? version : null,
+            Caret = rewritten && root.TextCaret is var caret && caret != NumberFieldCaret.After(text) ? [caret.Anchor, caret.Focus] : null,
+            Input = input,
+            Hidden = echoes || again ? hidden : null,
+        };
         await handle.UpdateAsync(sentOptions);
     }
 
@@ -338,10 +370,13 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         attributes.Set("disabled", rootState.Disabled);
         attributes.Set("readonly", rootState.ReadOnly);
         attributes.Set("inputmode", root.InputMode);
-        // The handover at attach: the first text is rendered, then the module writes it.
-        if (handle is null)
+        // The handover at attach: the first text is rendered, then the module writes it. The text is the module's from the
+        // moment the attach is sent: on Server a render while the attach is answered (the browser's culture arriving, or the
+        // value of a digit the module reported inside it) would put its text over what the user types meanwhile.
+        if (twin is null)
         {
             renderedValue = rootState.InputValue;
+            renderedVersion = root.TextVersion;
         }
 
         attributes.Set("value", renderedValue);

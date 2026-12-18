@@ -86,7 +86,7 @@ public sealed partial class ContextMenuRadioItem<TValue> : PartBase<ContextMenuR
     // MNU-API-47
     /// <summary>Gets or sets the value the group takes when the item is selected.</summary>
     /// <value>The item's value, compared with the group's by strict equality.</value>
-    [Parameter]
+    [Parameter, EditorRequired]
     public TValue Value { get; set; } = default!;
 
     /// <summary>Gets or sets a value indicating whether a click on the item closes the menu.</summary>
@@ -166,7 +166,9 @@ public sealed partial class ContextMenuRadioItem<TValue> : PartBase<ContextMenuR
     /// <inheritdoc />
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
-        radio.Apply(Value, behavior!.Disabled || radio.GroupDisabled, behavior.Highlighted);
+        // The group tells its items of a new disabled state directly, with no parameter set.
+        behavior!.FollowDisabled(Disabled || radio.GroupDisabled);
+        radio.Apply(Value, behavior.Disabled, behavior.Highlighted);
         base.BuildRenderTree(builder);
     }
 

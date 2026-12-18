@@ -4,7 +4,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { resetFocusManagerState } from './focus-manager';
-import { resetInteractionsForTest } from './interactions';
+import { acquireSession, resetInteractionsForTest } from './interactions';
 
 import { attach, getMenuFilterKeyAction, type MenuFilterKey, type MenuFilterKeyAction, type MenuFilterOptions } from './menu-filter';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
@@ -122,6 +122,18 @@ describe('the Input handle', () => {
     ]);
   });
 
+  // FilterDropdownRoot.tsx:60-68: a keyboard open that moves an open menu to another trigger starts the highlight anew.
+  it('port: gives up its own highlight to an item once the keyboard has opened the open menu again', () => {
+    const { input, update } = renderInput();
+    input.focus();
+    input.setAttribute('aria-activedescendant', 'item-1');
+    expect(input.hasAttribute('data-highlighted')).toBe(true);
+
+    update({ keyboardOpen: true });
+
+    expect(input.hasAttribute('data-highlighted')).toBe(false);
+  });
+
   it('port: drops an edit made while the menu is closed', () => {
     const { input, fake, update } = renderInput();
     update({ open: false });
@@ -145,6 +157,20 @@ describe('the Input handle', () => {
     input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '日本' }));
 
     expect(fake.reported<ValueChange>('OnValueChange').map(({ value, reason }) => [value, reason])).toEqual([['日本', 'input-change']]);
+  });
+
+  // Firefox sends one more `input` with the same text after `compositionend`; React's onChange does not fire for it.
+  it('port: an input event that leaves the text as it was reported reports nothing more', () => {
+    const { input, fake } = renderInput();
+
+    input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    type(input, '日本', { isComposing: true });
+    input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '日本' }));
+    type(input, '日本');
+    expect(fake.reported<ValueChange>('OnValueChange').map(({ value }) => value)).toEqual(['日本']);
+
+    type(input, '日本語');
+    expect(fake.reported<ValueChange>('OnValueChange').map(({ value }) => value)).toEqual(['日本', '日本語']);
   });
 
   it('port: writes a committed value when its revision moves and the text differs, and re-asserts one the consumer did not apply', () => {
@@ -400,6 +426,70 @@ describe('the key router', () => {
 
     expect(event.defaultPrevented).toBe(true);
     expect(fake.reported('OnFocusOut')).toHaveLength(1);
+  });
+
+  // MNU-ANI-09, its note of 2026-12-17. The Trigger relays its arrows to the Input only while the menu is open. Its session
+  // hears of a close before the Trigger's own options do on Server; an arrow pressed there in between is the trigger's own
+  // and opens the menu, where the Input would ignore it.
+  function renderTrigger(options: Partial<MenuFilterOptions>, change: (harness: ListHarness) => void): { input: HTMLInputElement; trigger: HTMLButtonElement } {
+    const harness = createListHarness({ reference: 'input', list: { virtual: true } });
+    harnesses.push(harness);
+    const input = harness.reference as HTMLInputElement;
+    handles.push(attach(input, JSON.stringify({ part: 'input', menuKey: harness.popup.token, open: true, orientation: 'vertical' }), createFakeTwin().twin));
+    const trigger = document.createElement('button');
+    document.body.append(trigger);
+    handles.push(attach(trigger, JSON.stringify({ part: 'trigger', menuKey: harness.popup.token, ...options }), createFakeTwin().twin));
+    change(harness);
+    trigger.focus();
+    return { input, trigger };
+  }
+
+  it('port: keeps ArrowDown on the trigger once the menu has closed, before the Trigger\'s own update says so', () => {
+    const { trigger } = renderTrigger({ open: true }, (harness) => {
+      harness.setOpen(true);
+      harness.setOpen(false);
+    });
+
+    expect(keyDown(trigger, 'ArrowDown').defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  // MNU-KEY-28, its note of 2026-12-17: an inactive trigger has no render when the menu opens, and no new options.
+  it('port: moves a key typed on a trigger to the Input when another trigger opened the menu', () => {
+    const { input, trigger } = renderTrigger({ open: false }, (harness) => harness.setOpen(true));
+
+    expect(keyDown(trigger, 'm').defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('port: moves a key typed on a trigger to the Input before C# has told the session of the open', { tags: ['coverage'] }, () => {
+    acquireSession('menu-late');
+    const input = document.createElement('input');
+    const trigger = document.createElement('button');
+    document.body.append(input, trigger);
+    handles.push(attach(input, JSON.stringify({ part: 'input', menuKey: 'menu-late', open: true, orientation: 'vertical' }), createFakeTwin().twin));
+    handles.push(attach(trigger, JSON.stringify({ part: 'trigger', menuKey: 'menu-late', open: true }), createFakeTwin().twin));
+    trigger.focus();
+
+    keyDown(trigger, 'm');
+
+    expect(document.activeElement).toBe(input);
+  });
+
+  // The session can be the late one: an app that opens the menu before the modules have loaded sends the Input an open
+  // state that the session hears of a round trip later. The Input follows its own.
+  it('port: reports an edit made before the session has heard of the open', { tags: ['coverage'] }, () => {
+    const harness = createListHarness({ reference: 'input', list: { virtual: true } });
+    harnesses.push(harness);
+    const input = harness.reference as HTMLInputElement;
+    const fake = createFakeTwin();
+    handles.push(attach(input, JSON.stringify({ part: 'input', menuKey: harness.popup.token, open: true, orientation: 'vertical' }), fake.twin));
+    expect(harness.popup.open).toBe(false);
+
+    input.value = 'n';
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+
+    expect(fake.reported<ValueChange>('OnValueChange').map(({ value }) => value)).toEqual(['n']);
   });
 
   // MNU-STA-18 (FilterDropdownRoot.tsx:98-184): Base UI filters in the input's change event, so a navigation key moves

@@ -43,7 +43,21 @@ internal abstract class SelectStore : PopupLifecycleStore<SelectStoreState>, IFl
     public Func<object?>? BoxedValue { get; set; }
 
     /// <summary>Gets or sets the positioner's element, which the trigger's release check reads.</summary>
-    public ElementReference? PositionerElement { get; set; }
+    public ElementReference? PositionerElement
+    {
+        get;
+        set
+        {
+            if (!string.Equals(field?.Id, value?.Id, StringComparison.Ordinal))
+            {
+                field = value;
+                PositionerChanged?.Invoke();
+            }
+        }
+    }
+
+    /// <summary>Gets or sets the action the trigger runs when <see cref="PositionerElement"/> is another element, or none.</summary>
+    public Action? PositionerChanged { get; set; }
 
     /// <summary>Gets or sets the trigger's element, which aligned placement measures.</summary>
     public ElementReference? TriggerElement { get; set; }
@@ -79,6 +93,9 @@ internal abstract class SelectStore : PopupLifecycleStore<SelectStoreState>, IFl
 
     /// <summary>Gets the number of items in rendered order, as the list last reported them.</summary>
     public abstract int ItemCount { get; }
+
+    /// <inheritdoc />
+    protected override bool RecordsBoundRequests => true;
 
     /// <summary>Raises <see cref="FieldStateChanged"/>; the field half calls it.</summary>
     public void FieldChanged() => FieldStateChanged?.Invoke();
@@ -269,7 +286,30 @@ internal abstract class SelectStore : PopupLifecycleStore<SelectStoreState>, IFl
     // which skips the event that records the close type).
     /// <inheritdoc />
     protected override SelectStoreState ApplyOpenChange(SelectStoreState state, bool open, OpenChangeEventDetails details) =>
-        open ? state : state with { CloseEvent = details.Event, CloseByItemPress = details.Reason == EventReason.ItemPress };
+        open == state.Lifecycle.EffectiveOpen ? state
+        : open ? ForgetClose(state)
+        : state with { CloseEvent = details.Event, CloseByItemPress = details.Reason == EventReason.ItemPress };
+
+    /// <inheritdoc />
+    protected override SelectStoreState ForgetClose(SelectStoreState state) =>
+        state.CloseEvent is null ? state : state with { CloseEvent = null, CloseByItemPress = false };
+
+    // On Server the focus-out that closes the list can cross the close of the item an Enter chose just before. Base UI raises
+    // one close there: by the time the focus leaves, its list has closed. The focus has left the field all the same, and no
+    // blur of the trigger says so (ADR 04 Amendments 2026-12-16, point 3). An open a controlled parent has yet to apply is
+    // no closed list.
+    /// <inheritdoc />
+    public override Task<bool> RequestOpenAsync(bool open, OpenChangeEventDetails details)
+    {
+        ArgumentNullException.ThrowIfNull(details);
+        if (open || IsInert || details.Reason != EventReason.FocusOut || State.Lifecycle is not { Open: false, EffectiveOpen: false })
+        {
+            return base.RequestOpenAsync(open, details);
+        }
+
+        Dismissed?.Invoke();
+        return Task.FromResult(false);
+    }
 
     // SEL-FOC-10, SEL-FRM-03 (SelectRoot.tsx:303-313): a committed focus-out or outside-press close marks the field.
     /// <inheritdoc />

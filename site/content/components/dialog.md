@@ -130,6 +130,8 @@ Choose where focus goes when the dialog opens and closes with `InitialFocus` and
 
 To decide from how the dialog was opened or closed, use `InitialFocusResolver` and `FinalFocusResolver`: functions that receive the `InteractionType` (`Mouse`, `Touch`, `Pen`, `Keyboard` or `Unknown`) and return the target. `InitialFocusResolver` runs after the popup's content has rendered, so it can return an element through its `@ref` field.
 
+An action in the dialog can remove its trigger, for example when it deletes the row whose menu opened it. The focus then has nowhere to return to and goes to the page. Return the id of another element from `FinalFocusResolver` in that case, and `true` otherwise.
+
 <demo name="dialog/focus-management"></demo>
 
 ### Outside scroll dialog

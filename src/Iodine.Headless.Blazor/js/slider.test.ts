@@ -436,6 +436,24 @@ describe('slider module', () => {
     expect(thumbs[0]!.style.getPropertyValue('inset-inline-start')).toBe('27%');
   });
 
+  // The second review of the lost answers, 2026-12-17: a server that is seconds behind answers an early key long after the last
+  // one. No wait, however long, makes that answer newer than the value the person set.
+  it('port: an update older than the last act keeps the moved thumb however late it comes', { tags: ['coverage'] }, () => {
+    vi.useFakeTimers();
+    try {
+      const { inputs, update } = mount();
+      key(inputs[0]!, 'ArrowRight');
+      key(inputs[0]!, 'ArrowRight');
+      vi.advanceTimersByTime(60_000);
+
+      update({ values: [26], revision: 1 });
+
+      expect(inputs[0]!.value).toBe('27');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('port: a rollback is applied though it is older than the last act', () => {
     const { thumbs, inputs, update } = mount();
     key(inputs[0]!, 'ArrowRight');

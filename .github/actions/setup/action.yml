@@ -5,6 +5,10 @@ inputs:
     description: Install the Playwright browser and its system dependencies ("true" or "false").
     required: false
     default: "false"
+  playwright-browser:
+    description: The browser the playwright input installs, chromium, firefox or webkit (one job runs one browser).
+    required: false
+    default: chromium
 runs:
   using: composite
   steps:
@@ -33,15 +37,24 @@ runs:
       if: inputs.playwright == 'true'
       id: playwright-cache
       with:
-        path: ~/.cache/ms-playwright
-        key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}-${{ hashFiles('global.json', 'package-lock.json') }}
+        # Playwright's own folder on each system. One cache per browser: the jobs of one browser never hold another's.
+        path: ${{ runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
+        key: playwright-${{ runner.os }}-${{ inputs.playwright-browser }}-${{ steps.playwright.outputs.version }}-${{ hashFiles('global.json', 'package-lock.json') }}
     - name: Install the Playwright browser
       # The browser alone, from Playwright's CDN; its system libraries are the next step, which apt can fail without
       # failing the job. Bounded at 5 minutes (issue 99): a stalled download fails the job here, with this step named,
-      # instead of at the job's 30-45 minutes. A composite step takes no `timeout-minutes`, hence `timeout`.
+      # instead of at the job's 30-45 minutes. A composite step takes no `timeout-minutes`, hence `timeout`; macOS has no
+      # `timeout`, so there Perl's alarm ends the command.
       if: inputs.playwright == 'true' && steps.playwright-cache.outputs.cache-hit != 'true'
       shell: bash
-      run: timeout --kill-after=10 300 npx playwright install chromium
+      env:
+        BROWSER: ${{ inputs.playwright-browser }}
+      run: |
+        if [ "$RUNNER_OS" = macOS ]; then
+          perl -e 'alarm shift; exec @ARGV' 300 npx playwright install "$BROWSER"
+        else
+          timeout --kill-after=10 300 npx playwright install "$BROWSER"
+        fi
     - name: Install the Playwright browser's system dependencies
       # apt-get, on a cache hit or a miss: three attempts of at most 120 s each (a healthy run takes 11-34 s), 15 s and
       # 30 s apart, so about 7 minutes at worst. When the Ubuntu mirrors cannot be reached (they failed to resolve from
@@ -51,15 +64,18 @@ runs:
       # the library.
       # `timeout` runs as root: as root Playwright runs apt in its own process group, which `timeout` can kill, where
       # as the runner user it goes through `sudo`, which a user's `timeout` cannot signal, leaving apt running.
-      if: inputs.playwright == 'true'
+      # macOS needs none: its WebKit and Firefox builds use the system's own frameworks.
+      if: inputs.playwright == 'true' && runner.os == 'Linux'
       shell: bash
+      env:
+        BROWSER: ${{ inputs.playwright-browser }}
       run: |
         for attempt in 1 2 3; do
-          if sudo env "PATH=$PATH" timeout --kill-after=10 120 npx playwright install-deps chromium; then
+          if sudo env "PATH=$PATH" timeout --kill-after=10 120 npx playwright install-deps "$BROWSER"; then
             exit 0
           fi
           if [ "$attempt" -lt 3 ]; then
             sleep $((attempt * 15))
           fi
         done
-        echo "::warning title=Playwright system dependencies::apt-get could not install Chromium's system dependencies in 3 attempts (the Ubuntu mirrors may be unreachable); this job relies on the runner image's preinstalled libraries."
+        echo "::warning title=Playwright system dependencies::apt-get could not install $BROWSER's system dependencies in 3 attempts (the Ubuntu mirrors may be unreachable); this job relies on the runner image's preinstalled libraries."

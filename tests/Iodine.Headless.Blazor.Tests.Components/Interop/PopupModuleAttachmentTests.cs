@@ -37,7 +37,7 @@ public sealed class PopupModuleAttachmentTests
         await using PopupModuleAttachment attachment = new(runtime);
 
         Task sync = attachment.SyncAsync(new ElementReference("popup"), new PopupOptions());
-        runtime.FailAttach(new JSException("Iodine: no element for the reference"));
+        runtime.FailAttach(new JSException("Iodine: the module failed"));
 
         await Assert.ThrowsAsync<JSException>(() => sync);
     }

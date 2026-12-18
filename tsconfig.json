@@ -24,6 +24,7 @@
     "src/Iodine.Headless.Blazor/js/**/*.ts",
     "tests/Iodine.Headless.Blazor.Fixtures.Client/js/**/*.ts",
     "tests/browser/**/*.ts",
+    "tests/consumers/**/*.ts",
     "site/playwright.config.ts",
     "site/tests/**/*.ts"
   ]

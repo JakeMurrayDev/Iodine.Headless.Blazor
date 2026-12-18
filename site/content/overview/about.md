@@ -14,7 +14,7 @@ The components are unstyled, ship no CSS and don't prescribe a styling solution.
 
 ### Accessible
 
-Accessibility is the primary focus. The components follow the [WAI-ARIA design patterns](https://www.w3.org/WAI/ARIA/apg/patterns/) as Base UI implements them, and their behaviour is tested in a real browser under both interactive render modes. See [Accessibility](/overview/accessibility).
+Accessibility is the primary focus. The components follow the [WAI-ARIA design patterns](https://www.w3.org/WAI/ARIA/apg/patterns/) as Base UI implements them, and automated tests check them in a browser under both interactive render modes. [Accessibility](/overview/accessibility) says what your app provides and what has not been tested yet.
 
 ### Composable
 
@@ -28,11 +28,11 @@ Iodine Headless Blazor is an unofficial port. It is not affiliated with or endor
 
 ## .NET versions
 
-The package targets .NET 11 and needs the .NET 11 SDK, `11.0.100` or later.
+The package targets .NET 11 and needs the .NET 11 SDK, `11.0.100` or later. [Support policy](/overview/support-policy) covers later .NET versions and the supported browsers.
 
 ## Render modes
 
-The components work under the Server, WebAssembly and Auto interactive render modes. Under static server rendering they render their markup but don't respond to input.
+The components work under the Server, WebAssembly and Auto interactive render modes. Under static server rendering they render their markup but don't respond to input. [Quick start](/overview/quick-start#set-up-your-hosting-model) shows the setup for each, and [Known limitations](/overview/known-limitations) says how they differ.
 
 ## JavaScript
 

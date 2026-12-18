@@ -1,5 +1,5 @@
 import { type Locator } from '@playwright/test';
-import { delayCircuitMessages, expect, holdCircuit, isScrollLocked, test, type Page, type RenderMode } from './helpers';
+import { delayCircuit, delayCircuitMessages, expect, holdCircuit, isScrollLocked, test, writeClipboard, type Page, type RenderMode } from './helpers';
 import { center, gotoCombobox, moveTo, recorded, touchTest, type FixtureOptions } from './combobox.helpers';
 import { settle } from './suites/popupFixture';
 
@@ -174,8 +174,7 @@ test.describe('<Combobox.Root />', () => {
   test('opens on paste input events', async ({ page, mode }) => {
     await gotoRoot(page, mode, { items: 'Darlinghurst|Sydney' });
 
-    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-    await page.evaluate(() => navigator.clipboard.writeText('Darlinghurst'));
+    await writeClipboard(page, 'Darlinghurst');
     await input(page).focus();
     await page.keyboard.press('ControlOrMeta+v');
 
@@ -835,6 +834,143 @@ test.describe('<Combobox.Root />', () => {
       // filtered one.
       await expect(page.getByRole('option')).toHaveCount(1);
       await expect(field).toHaveAttribute('aria-activedescendant', (await cherry.getAttribute('id'))!);
+    });
+
+    // The release-readiness work, 2026-12-17: on Server the Enter ran before C# had highlighted the first item of the query, so it
+    // chose nothing and the close emptied the input; after a Backspace it ran before the page knew the items that came back, so it
+    // chose the first item of the query before.
+    for (const { keys, chosen, opened, delay } of [
+      { keys: ['l', 'i', 's'], chosen: 'Lisbon', opened: true, delay: 50 },
+      { keys: ['l', 'i', 'Backspace'], chosen: 'Oslo', opened: true, delay: 50 },
+      { keys: ['l', 'i', 's', 'Backspace'], chosen: 'Lima', opened: false, delay: 25 },
+    ]) {
+      const title = `port: Enter right after ${keys.join(', ')} ${opened ? 'in an open popup ' : ''}chooses the first match, ${delay} ms each way`;
+      test(title, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        if (mode === 'server') {
+          await delayCircuit(page, delay);
+        }
+        await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, animations: '1' });
+        const field = page.getByRole('combobox');
+        if (opened) {
+          await field.click();
+          await expect(page.getByRole('option')).toHaveCount(7);
+          // Past the attach of the list's handles, which holds the keys itself. The pauses are the network's time, not the page's.
+          await page.waitForTimeout(150);
+        } else {
+          await field.focus();
+        }
+
+        for (const [index, key] of keys.entries()) {
+          await page.keyboard.press(key);
+          if (index < keys.length - 1) {
+            await page.waitForTimeout(60);
+          }
+        }
+        await page.keyboard.press('Enter');
+
+        await expect(page.getByRole('listbox')).toHaveCount(0);
+        await expect(field).toHaveValue(chosen);
+      });
+    }
+
+    // Where the page renders the items itself, C# learns them from the page, so its highlight comes after the answer to the text.
+    test('port: Enter right after B, e in an open popup whose page renders the items chooses the first one, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      await gotoRoot(page, mode, { case: 'manual', items: 'Bern|Berlin|Beirut', autoHighlight: true, animations: '1' });
+      const field = page.getByRole('combobox');
+      await field.click();
+      await expect(page.getByRole('option')).toHaveCount(3);
+      for (const key of ['B', 'e', 'Enter']) {
+        await page.waitForTimeout(key === 'B' ? 150 : 60);
+        await page.keyboard.press(key);
+      }
+
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      await expect(field).toHaveValue('Bern');
+    });
+
+    // The review of the fix above, 2026-12-17. On Server the arrow reached C# before the close had ended, and the whole list started
+    // from the place the chosen item had in the filtered one (CMB-STA-25).
+    test('port: Enter, ArrowDown and Enter keep the item the first Enter chose, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, animations: '1' });
+      const field = page.getByRole('combobox');
+      await field.focus();
+      for (const key of ['l', 'Enter', 'ArrowDown', 'Enter']) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(60);
+      }
+
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      await expect(field).toHaveValue('Oslo');
+    });
+
+    // The fourth review of the lost messages, 2026-12-17. On Server the arrow reached C# behind the Backspace, the list opened on the
+    // item whose text was just deleted, and the Enter chose it again (CMB-STA-25).
+    test('port: Backspace over the chosen text, ArrowDown and Enter choose the first item and not the deleted one, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon' });
+      const field = page.getByRole('combobox');
+      await field.focus();
+      await page.keyboard.press('ArrowDown');
+      await page.getByRole('option', { name: 'Lima' }).click();
+      await expect(field).toHaveValue('Lima');
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      await page.waitForTimeout(500);
+
+      await field.selectText();
+      for (const key of ['Backspace', 'ArrowDown', 'Enter']) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(60);
+      }
+
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      await expect(field).toHaveValue('Bern');
+    });
+
+    // The fix above held an Enter for the items of the query while the page showed the popup closed already.
+    test('port: Enter after an Escape that closed the popup submits the form, 50 ms each way', { tag: '@coverage' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      const box = await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, form: true, animations: '1' });
+      const field = page.getByRole('combobox');
+      await field.focus();
+      for (const key of ['l', 'i', 'Escape', 'Enter']) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(140);
+      }
+
+      await expect(box).toHaveAttribute('data-submits', /./);
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+    });
+
+    // The third review, 2026-12-17: the letter's own popup was on its way while the page still told of the one Escape closed.
+    test('port: Enter after an Escape and a letter chooses an item of the letter\'s popup, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      const box = await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, form: true, animations: '1' });
+      const field = page.getByRole('combobox');
+      await field.focus();
+      await page.keyboard.press('l');
+      await expect(page.getByRole('option')).toHaveCount(5);
+      await page.waitForTimeout(400);
+      for (const key of ['Escape', 'l', 'Enter']) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(75);
+      }
+
+      // The letter joins the text that the close clears a round trip later (Server), or comes after the clear.
+      await expect(field).toHaveValue(/^(Oslo|Lille)$/);
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      expect(await box.getAttribute('data-submits')).toBeNull();
     });
 
     test('highlights the first matching item after IME composition', async ({ page, mode }) => {

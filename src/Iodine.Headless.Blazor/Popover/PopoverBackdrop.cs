@@ -218,8 +218,10 @@ public sealed partial class PopoverBackdrop : PartBase<PopoverBackdropState>
     private async Task AttachAsync(TransitionsTwin twin)
     {
         await twin.PrepareAsync();
-        if (disposed || transitions != twin)
+        if (disposed || transitions != twin || (Element is null && Id is null))
         {
+            // `Enabled` can take the element while the module loads; the render that brings one back attaches it.
+            attaching = null;
             return;
         }
 

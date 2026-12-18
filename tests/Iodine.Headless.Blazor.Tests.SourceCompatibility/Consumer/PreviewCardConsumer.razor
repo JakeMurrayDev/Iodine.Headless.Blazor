@@ -1,0 +1,28 @@
+<PreviewCardTrigger Handle="handle" Payload="1" Delay="300" CloseDelay="100" href="/typography" id="link">Typography</PreviewCardTrigger>
+<PreviewCardRoot Handle="handle" DefaultOpen="false" DefaultTriggerId="link" OnOpenChange="@(args => open = args.Value)" OnOpenChangeComplete="@(_ => { })">
+    <PayloadContent Context="id">
+        <PreviewCardPortal Container="@("#app")" KeepMounted="true">
+            <PreviewCardBackdrop />
+            <PreviewCardPositioner Side="Side.Top" Align="Align.End" SideOffset="8" AlignOffset="0" Anchor="@("link")" ArrowPadding="5" Sticky="false"
+                                   CollisionAvoidance="@(new CollisionAvoidance())" CollisionPadding="5" CollisionBoundary="@CollisionBoundaryValue.ClippingAncestors"
+                                   DisableAnchorTracking="false" PositionMethod="PositionMethod.Absolute">
+                <PreviewCardPopup><PreviewCardArrow /><PreviewCardViewport>Card @id</PreviewCardViewport></PreviewCardPopup>
+            </PreviewCardPositioner>
+        </PreviewCardPortal>
+    </PayloadContent>
+</PreviewCardRoot>
+<PreviewCardRoot TPayload="NoPayload" @bind-Open="open" TriggerId="@triggerId" @ref="root"><PreviewCardTrigger TPayload="NoPayload">Open</PreviewCardTrigger></PreviewCardRoot>
+
+@code {
+    private readonly PreviewCardHandle<int> handle = new();
+    private PreviewCardRoot<NoPayload>? root;
+    private string? triggerId;
+    private bool open;
+
+    private async Task CloseAsync()
+    {
+        triggerId = null;
+        await root!.CloseAsync();
+        root.Unmount();
+    }
+}

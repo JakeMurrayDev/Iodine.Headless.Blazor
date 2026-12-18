@@ -3,6 +3,7 @@ using Iodine.Headless.Blazor.Interop;
 using Iodine.Headless.Blazor.Rendering;
 using Bunit;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -59,6 +60,23 @@ public sealed class FieldPartsTests : IDisposable
         FormLabelOptions label = host.AttachOptions().Select(FieldTestContext.Parse).Last(o => o.Label is not null).Label!;
         Assert.False(label.Native);
         Assert.Equal(cut.Find("[data-testid=control]").GetAttribute("id"), label.ControlId);
+    }
+
+    // A number field's root renders its content again on every change of the field, before the label hears of the change: in a
+    // browser the claim runs outside a render batch, so each of the two renders at once. The label keeps its last render
+    // when its parent passes nothing new, and must not count that skipped render as one that showed the new id.
+    [Fact(DisplayName = "port: a label inside a part that renders again on the field's change follows the control id")]
+    [Trait("Requirement", "FLD-DOM-06")]
+    [Trait("Requirement", "FFI-FRM-36")]
+    [Trait("Requirement", "NUM-DOM-09")]
+    public async Task A_label_inside_a_part_that_renders_again_on_the_fields_change_follows_the_control_id()
+    {
+        IRenderedComponent<FieldRoot> cut = Context.Render<FieldRoot>(p => p.AddChildContent<LabelParent>());
+        LabelParent parent = cut.FindComponent<LabelParent>().Instance;
+
+        await cut.InvokeAsync(() => parent.Field!.Labelable.RegisterControlId(parent, "claimed"));
+
+        Assert.Equal("claimed", cut.Find("label").GetAttribute("for"));
     }
 
     [Fact(DisplayName = "keeps the selected control id when another control unmounts")]
@@ -560,5 +578,27 @@ public sealed class FieldPartsTests : IDisposable
 
         await checkbox.ToggleAsync(cut, "gala-apple");
         Assert.Equal(["gala-apple"], Assert.Single(changes));
+    }
+
+    /// <summary>A part's shape: it listens to the field before the label does, and passes the label the same static content.</summary>
+    private sealed class LabelParent : ComponentBase, IDisposable
+    {
+        /// <summary>Gets or sets the field's scope.</summary>
+        [CascadingParameter]
+        public FieldRootContext? Field { get; set; }
+
+        /// <inheritdoc />
+        public void Dispose() => Field!.RemoveListener(StateHasChanged);
+
+        /// <inheritdoc />
+        protected override void OnInitialized() => Field!.AddListener(StateHasChanged);
+
+        /// <inheritdoc />
+        protected override void BuildRenderTree(RenderTreeBuilder builder)
+        {
+            builder.OpenComponent<FieldLabel>(0);
+            builder.AddComponentParameter(1, nameof(FieldLabel.ChildContent), (RenderFragment)(static b => b.AddContent(0, "Instances")));
+            builder.CloseComponent();
+        }
     }
 }

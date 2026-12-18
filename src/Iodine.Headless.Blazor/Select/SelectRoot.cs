@@ -73,6 +73,7 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
     private TValue appliedValue = default!;
     private bool appliedHasValue;
     private IReadOnlyList<TValue>? appliedValues;
+    private TValue[]? appliedContent;
     private Func<TValue, TValue, bool>? appliedComparer;
     private bool appliedMultiple;
     private object? boxedFor;
@@ -80,6 +81,8 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
     private object? boxedValue;
     private bool hasRendered;
     private bool inSetParameters;
+    private bool configured;
+    private ushort configuration;
     private bool valueChangedThisPass;
     private bool lastOpen;
     private string? lastId;
@@ -371,7 +374,7 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
             // Validate among it, goes to the store's owner, this root, instead of a discarded task.
             list.Matched += match => ConsumerTasks.Observe(InvokeAsync, () => store.MatchItemAsync(match.Index, match.Event), store);
             store.List = list;
-            fieldHalf = new SelectField(Formless, JSRuntime, store.FieldChanged, InvokeAsync, DispatchExceptionAsync);
+            fieldHalf = new SelectField(Formless, JSRuntime, OnFieldChanged, InvokeAsync, DispatchExceptionAsync);
             fieldHalf.Autofilled += report => ConsumerTasks.Observe(AutofillAsync(report), store);
             store.Field = fieldHalf;
             store.BoxedValue = BoxedValue;
@@ -382,12 +385,16 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
             committed.Select(SelectStoreState.Mounted);
             committed.Select(SelectStoreState.Rendered);
             committed.Select(SelectStoreState.OpenChange);
+
+            // A select mounted open learns its trigger's id after the first render; a closed one sends it as it opens.
+            committed.Select(static state => state.Lifecycle.EffectiveOpen ? state.TriggerId : null);
             committed.Select(SelectStoreState.TransitionStatus);
             committed.Select(SelectStoreState.SelectedIndexSelector);
             committed.Select(SelectStoreState.DisabledSelector);
         }
 
         inSetParameters = true;
+        configured = Ids.HasNewConfiguration(ref configuration);
         valueChangedThisPass = false;
         try
         {
@@ -438,6 +445,7 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
             appliedValue = store.Value;
             appliedHasValue = store.HasValue;
             appliedValues = store.ValuesState.Value;
+            appliedContent = ContentOf(store);
             appliedComparer = IsItemEqualToValue;
             appliedMultiple = Multiple;
         }
@@ -456,6 +464,11 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
             || state.HighlightItemOnHover != HighlightItemOnHover
             || state.LabelsVersion != nextLabelsVersion)
         {
+            if (!first && !labelsChanged)
+            {
+                Ids.ConfigurationChanged();
+            }
+
             store.Write(state with
             {
                 RootId = rootId,
@@ -475,18 +488,24 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
             store.Write(store.State with { HasSelectedValue = true });
         }
 
-        // SEL-EVT-06: a controlled value the root received renders the label, the selection and the field effects.
-        if (appliedHasValue != store.HasValue || !Equality.Is(appliedValue, store.Value) || !ReferenceEquals(appliedValues, store.ValuesState.Value))
+        // SEL-EVT-06: a controlled value the root received renders the label, the selection and the field effects; a list of
+        // values the consumer changed in place is a changed value too (ADR 16 rule 11).
+        if (appliedHasValue != store.HasValue || !Equality.Is(appliedValue, store.Value) || !ReferenceEquals(appliedValues, store.ValuesState.Value)
+            || (store.ValuesState.IsControlled && ItemEquality.IsDirty(store.ValuesState.Value, appliedContent, null)))
         {
             appliedValue = store.Value;
             appliedHasValue = store.HasValue;
             appliedValues = store.ValuesState.Value;
+            appliedContent = ContentOf(store);
             valueChangedThisPass = true;
             store.ValueApplied();
         }
         else if (!ReferenceEquals(appliedComparer, IsItemEqualToValue) || appliedMultiple != Multiple || labelsChanged)
         {
-            store.Write(store.State with { HasSelectedValue = store.ComputeHasSelectedValue() });
+            // The items hold whether they are selected and read it again under another version.
+            bool sameEquality = ReferenceEquals(appliedComparer, IsItemEqualToValue) && appliedMultiple == Multiple;
+            int equality = store.State.EqualityVersion;
+            store.Write(store.State with { HasSelectedValue = store.ComputeHasSelectedValue(), EqualityVersion = sameEquality ? equality : equality + 1 });
             store.SyncSelectedIndex();
         }
 
@@ -496,12 +515,25 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
         SetListOptions();
         cascade ??= list!.Context.Cascade(listContent);
         behavior.ChildContent = cascade;
+        if (!first)
+        {
+            // Without labels or a converter of the app's, the label is the value's own text, which is not built again to compare.
+            if (labelsSource is not null || ItemToStringLabel is not null)
+            {
+                store.NotifyInputsApplied();
+            }
+
+            if (ParameterChange.InPlace<TValue>() && store.State.HasSelectedValue)
+            {
+                store.Data.Receive();
+            }
+        }
     }
 
     /// <inheritdoc />
     protected override bool ShouldRender()
     {
-        if (!hasRendered || !inSetParameters || !valueChangedThisPass)
+        if (!hasRendered || !inSetParameters || configured || !valueChangedThisPass)
         {
             return true;
         }
@@ -575,6 +607,7 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
         CopySessionInputs();
         Task sync = session!.AfterRenderAsync();
         Task listSync = list!.FlushAsync();
+        behavior.Store.Data.AfterRender();
         await behavior.OnAfterRenderAsync();
         await sync;
         await listSync;
@@ -679,6 +712,9 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
         labelFunction = ItemToStringLabel;
         return changed;
     }
+
+    private static TValue[]? ContentOf(SelectStore<TValue> store) =>
+        store.ValuesState.IsControlled && store.ValuesState.Value is { } values ? [.. values] : null;
 
     private void SetListOptions()
     {
@@ -785,11 +821,29 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
         if (open && (openDeferred || (keptMounted && !session!.Open && store.PositionerElement is not null && store.PopupListAttached)))
         {
             openDeferred = true;
+
+            // The list's order can arrive in this window, and its answer carries the options as they are: without the
+            // selected index the keys held for it would start from the top of the list.
+            SetListOptions();
             return;
         }
 
         openDeferred = false;
         FlushSession();
+    }
+
+    // The field's disabled state is the select's too, and the field can change with no parameter set of this root: a
+    // consumer's own component between them, which Blazor does not render again. The parts read it from the store.
+    private void OnFieldChanged()
+    {
+        SelectStore<TValue> store = behavior.Store;
+        bool disabled = fieldHalf!.Disabled;
+        if (!firstSet && store.State.Disabled != disabled)
+        {
+            store.Write(store.State with { Disabled = disabled });
+        }
+
+        store.FieldChanged();
     }
 
     private void OnPositionerRendered()

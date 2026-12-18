@@ -1,0 +1,40 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@using Iodine.Headless.Blazor
+
+@*
+    An application's layout around one scenario's screen: the stylesheet and one ToastProvider whose viewport shows the
+    toasts any part of the application adds. FixtureContainer is the fixture host's wrapper (readiness and diagnostics).
+*@
+<FixtureContainer Name="@Name" class="sc">
+    <ScenarioStyles />
+    <ToastProvider TData="NoPayload">
+        @ChildContent
+        <ToastPortal>
+            <ToastViewport class="sc sc-toasts">
+                <ToastsContent Context="toasts">
+                    @foreach (ToastObject<NoPayload> toast in toasts)
+                    {
+                        <ToastRoot @key="toast.Id" Toast="toast" class="sc-toast">
+                            <ToastContent>
+                                <ToastTitle />
+                                <ToastDescription />
+                                <ToastAction />
+                                <ToastClose aria-label="Dismiss">x</ToastClose>
+                            </ToastContent>
+                        </ToastRoot>
+                    }
+                </ToastsContent>
+            </ToastViewport>
+        </ToastPortal>
+    </ToastProvider>
+</FixtureContainer>
+
+@code {
+    /// <summary>Gets or sets the fixture's name.</summary>
+    [Parameter, EditorRequired]
+    public required string Name { get; set; }
+
+    /// <summary>Gets or sets the screen.</summary>
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+}

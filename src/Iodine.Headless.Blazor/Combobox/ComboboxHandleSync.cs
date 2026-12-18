@@ -19,6 +19,8 @@ internal sealed class ComboboxHandleSync<TTwin, TOptions>
 
     private TOptions? latest;
 
+    private TwinReferences? latestReferences;
+
     /// <summary>Gets the handle once the attach completed, or <see langword="null"/>.</summary>
     public TwinHandle<TOptions>? Handle { get; private set; }
 
@@ -32,6 +34,7 @@ internal sealed class ComboboxHandleSync<TTwin, TOptions>
         attaching = null;
         sent = null;
         latest = null;
+        latestReferences = null;
     }
 
     /// <summary>Attaches the handle to the element with the options, or sends them when they differ from the module's.</summary>
@@ -70,6 +73,7 @@ internal sealed class ComboboxHandleSync<TTwin, TOptions>
     private async Task SyncCoreAsync(TOptions options, TwinReferences? references)
     {
         latest = options;
+        latestReferences = references;
         if (Handle is null)
         {
             try
@@ -86,7 +90,7 @@ internal sealed class ComboboxHandleSync<TTwin, TOptions>
         if (latest is { } next && !EqualityComparer<TOptions>.Default.Equals(next, sent))
         {
             sent = next;
-            await Handle.UpdateAsync(next, references);
+            await Handle.UpdateAsync(next, latestReferences);
         }
     }
 }

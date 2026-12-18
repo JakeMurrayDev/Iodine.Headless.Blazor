@@ -315,6 +315,7 @@ public sealed class CompositeTwinContractTests
             DisabledIndices = [],
             DeriveDisabledIndices = true,
             SelectedIndex = 2,
+            SelectedIndexAct = 4,
             Grid = true,
             KeepOpenOnCrossOrientationKey = true,
             NestedReturnFocusElement = 0,
@@ -325,7 +326,7 @@ public sealed class CompositeTwinContractTests
             ItemCount = 40,
         };
         Assert.Equal(
-            """{"enabled":false,"loopFocus":true,"orientation":"horizontal","triggerOrientation":"vertical","rtl":true,"virtual":true,"nested":true,"parentOrientation":"both","focusItemOnOpen":false,"allowEscape":true,"openOnArrowKeyDown":false,"focusItemOnHover":false,"resetOnPointerLeave":false,"disabledIndices":[],"deriveDisabledIndices":true,"selectedIndex":2,"grid":true,"keepOpenOnCrossOrientationKey":true,"nestedReturnFocusElement":0,"relayElement":1,"highlight":{"revision":3},"typeahead":{"resetMs":500,"skip":"element","labels":["one",null]},"cols":3,"itemCount":40}""",
+            """{"enabled":false,"loopFocus":true,"orientation":"horizontal","triggerOrientation":"vertical","rtl":true,"virtual":true,"nested":true,"parentOrientation":"both","focusItemOnOpen":false,"allowEscape":true,"openOnArrowKeyDown":false,"focusItemOnHover":false,"resetOnPointerLeave":false,"disabledIndices":[],"deriveDisabledIndices":true,"selectedIndex":2,"selectedIndexAct":4,"grid":true,"keepOpenOnCrossOrientationKey":true,"nestedReturnFocusElement":0,"relayElement":1,"highlight":{"revision":3},"typeahead":{"resetMs":500,"skip":"element","labels":["one",null]},"cols":3,"itemCount":40}""",
             JsonSerializer.Serialize(every, IodineJsonContext.Default.CompositeListOptions));
         // Decision 6 (issue 271): a request's act crosses even when it is 0, since the module reads its absence as "outside the rule".
         Assert.Contains(""""

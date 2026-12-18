@@ -1,0 +1,204 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures
+@using System.Globalization
+@using Iodine.Headless.Blazor
+@implements IDisposable
+
+@* Scenario D: a screen that a timer renders again all the time while the user works in it, with switches for the culture,
+   the direction and the theme. *@
+<h1>Live board</h1>
+<p>Updated <output aria-label="Ticks">@ticks</output> times</p>
+
+<CascadingValue Value="ticks">
+<CascadingValue Value="dark" Name="Dark">
+<DirectionProvider Direction="@(rightToLeft ? TextDirection.Rtl : TextDirection.Ltr)">
+    <div dir="@(rightToLeft ? "rtl" : "ltr")" class="@(dark ? "sc-dark" : null)" data-testid="board">
+        <label>Note <Input @bind-Value="note" /></label>
+        <output aria-label="Note value">@note</output>
+
+        <ComboboxRoot TValue="string" Items="s_cities" @bind-Value="city">
+            <label for="city">City</label>
+            <ComboboxInput id="city" />
+            <ComboboxPortal>
+                <ComboboxPositioner SideOffset="4">
+                    <ComboboxPopup class="sc sc-popup">
+                        <ComboboxEmpty>No city</ComboboxEmpty>
+                        <ComboboxList class="sc-list">
+                            <ItemContent Context="item">
+                                <ComboboxItem @key="item.Value" Value="item.Value" class="sc-item">@item.Value</ComboboxItem>
+                            </ItemContent>
+                        </ComboboxList>
+                    </ComboboxPopup>
+                </ComboboxPositioner>
+            </ComboboxPortal>
+        </ComboboxRoot>
+        <output aria-label="City value">@city</output>
+
+        <SliderRoot @bind-Value="volume" class="sc-field">
+            <SliderLabel>Volume</SliderLabel>
+            <SliderControl class="sc-slider">
+                <SliderTrack class="sc-track">
+                    <SliderIndicator class="sc-range" />
+                    <SliderThumb class="sc-handle" />
+                </SliderTrack>
+            </SliderControl>
+        </SliderRoot>
+        <output aria-label="Volume value">@volume?.ToString(CultureInfo.InvariantCulture)</output>
+
+        <NumberFieldRoot @bind-Value="price" Format="s_price" Culture="culture">
+            <label for="price">Price</label>
+            <NumberFieldInput id="price" />
+        </NumberFieldRoot>
+        <output aria-label="Price value">@price?.ToString(CultureInfo.InvariantCulture)</output>
+
+        <label><SwitchRoot @bind-Checked="alerts" class="sc-switch"><SwitchThumb class="sc-thumb" /></SwitchRoot> Alerts</label>
+        <label><CheckboxRoot @bind-Checked="pinned" class="sc-check"><CheckboxIndicator>✓</CheckboxIndicator></CheckboxRoot> Pinned</label>
+        <Toggle @bind-Pressed="starred">Star</Toggle>
+        <RadioGroup @bind-Value="size" aria-label="Size">
+            @foreach (string option in s_sizes)
+            {
+                <label @key="option"><RadioRoot TValue="string" Value="option" class="sc-radio"><RadioIndicator /></RadioRoot> @option</label>
+            }
+        </RadioGroup>
+        <TabsRoot @bind-Value="view">
+            <TabsList aria-label="Views" class="sc-tabs">
+                @foreach (string option in s_views)
+                {
+                    <TabsTab @key="option" Value="option">@option</TabsTab>
+                }
+            </TabsList>
+        </TabsRoot>
+        <SelectRoot Items="s_periods" @bind-Value="period">
+            <SelectTrigger aria-label="Period"><SelectValue /></SelectTrigger>
+            <SelectPortal>
+                <SelectPositioner AlignItemWithTrigger="false">
+                    <SelectPopup class="sc sc-popup">
+                        <SelectList class="sc-list">
+                            @foreach (LabeledValue<string?> option in s_periods)
+                            {
+                                <SelectItem @key="option.Value" Value="option.Value" class="sc-item"><SelectItemText>@option.Label</SelectItemText></SelectItem>
+                            }
+                        </SelectList>
+                    </SelectPopup>
+                </SelectPositioner>
+            </SelectPortal>
+        </SelectRoot>
+        <PopoverRoot TPayload="NoPayload" @bind-Open="legend">
+            <PopoverTrigger>Legend</PopoverTrigger>
+            <PopoverPortal>
+                <PopoverPositioner>
+                    <PopoverPopup class="sc sc-popup" aria-label="Legend">Green is up.</PopoverPopup>
+                </PopoverPositioner>
+            </PopoverPortal>
+        </PopoverRoot>
+        <output aria-label="Bound values">@($"{alerts} {pinned} {starred} {size} {view} {period} {legend}")</output>
+
+        <MenuRoot TPayload="NoPayload">
+            <MenuTrigger>View</MenuTrigger>
+            <MenuPortal>
+                <MenuPositioner>
+                    <MenuPopup class="@($"sc sc-popup{(dark ? " sc-dark" : null)}")" dir="@(rightToLeft ? "rtl" : "ltr")">
+                        <MenuItem class="sc-item" CloseOnClick="false" @onclick="() => dark = !dark">Switch theme</MenuItem>
+                        <MenuItem class="sc-item" CloseOnClick="false" @onclick="() => rightToLeft = !rightToLeft">Switch direction</MenuItem>
+                        <MenuItem class="sc-item" CloseOnClick="false" @onclick="SwitchCulture">Switch language</MenuItem>
+                        <MenuSubmenuRoot>
+                            <MenuSubmenuTrigger class="sc-item">Zoom</MenuSubmenuTrigger>
+                            <MenuPortal>
+                                <MenuPositioner>
+                                    <MenuPopup class="sc sc-popup">
+                                        <MenuItem class="sc-item" @onclick="@(() => zoom = "in")">Zoom in</MenuItem>
+                                        <MenuItem class="sc-item" @onclick="@(() => zoom = "out")">Zoom out</MenuItem>
+                                    </MenuPopup>
+                                </MenuPositioner>
+                            </MenuPortal>
+                        </MenuSubmenuRoot>
+                        <MenuItem class="sc-item" @onclick="@(() => zoom = "reset")">Reset zoom</MenuItem>
+                    </MenuPopup>
+                </MenuPositioner>
+            </MenuPortal>
+        </MenuRoot>
+        <output aria-label="Zoom value">@zoom</output>
+
+        <DialogRoot TPayload="NoPayload">
+            <DialogTrigger>@DetailsLabel</DialogTrigger>
+            <DialogPortal>
+                <DialogBackdrop class="sc-backdrop" />
+                <DialogPopup class="sc sc-dialog">
+                    <DialogTitle>Details</DialogTitle>
+                    <p>Updated @ticks times</p>
+                    <label>Comment <Input @bind-Value="comment" /></label>
+                    <DialogClose>Close</DialogClose>
+                </DialogPopup>
+            </DialogPortal>
+        </DialogRoot>
+        <output aria-label="Comment value">@comment</output>
+    </div>
+</DirectionProvider>
+</CascadingValue>
+</CascadingValue>
+
+@code {
+    private static readonly string[] s_cities = ["Berlin", "Bergen", "Bern", "Lima", "Lisbon", "Manila", "Paris"];
+    private static readonly string[] s_sizes = ["small", "medium", "large"];
+    private static readonly string[] s_views = ["list", "chart", "map"];
+    private static readonly LabeledValue<string?>[] s_periods = [new("day", "Day"), new("week", "Week"), new("month", "Month")];
+    private static readonly NumberFormatOptions s_price = new() { MinimumFractionDigits = 2 };
+
+    private readonly CancellationTokenSource stopped = new();
+    private int ticks;
+    private string? note;
+    private string? city;
+    private double? volume = 20;
+    private double? price = 1234.5;
+    private bool alerts;
+    private bool pinned;
+    private bool starred;
+    private string size = "small";
+    private string view = "list";
+    private string? period = "day";
+    private bool legend;
+    private string? zoom;
+    private string? comment;
+    private bool dark;
+    private bool rightToLeft;
+    private CultureInfo culture = CultureInfo.GetCultureInfo("en-US");
+
+    /// <summary>Gets or sets the time between two renders, in milliseconds; 0 renders only for the user.</summary>
+    [Parameter]
+    public int Interval { get; set; }
+
+    private string DetailsLabel => culture.TwoLetterISOLanguageName == "de" ? "Einzelheiten" : "Details";
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        stopped.Cancel();
+        stopped.Dispose();
+    }
+
+    /// <inheritdoc />
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender && Interval > 0)
+        {
+            _ = TickAsync(stopped.Token);
+        }
+    }
+
+    private async Task TickAsync(CancellationToken cancellationToken)
+    {
+        using PeriodicTimer timer = new(TimeSpan.FromMilliseconds(Interval));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(cancellationToken))
+            {
+                ticks++;
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private void SwitchCulture() => culture = CultureInfo.GetCultureInfo(culture.TwoLetterISOLanguageName == "de" ? "en-US" : "de-DE");
+}

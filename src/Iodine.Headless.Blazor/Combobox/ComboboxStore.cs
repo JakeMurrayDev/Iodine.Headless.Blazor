@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Iodine.Headless.Blazor.Interop;
+using Iodine.Headless.Blazor.Rendering;
 using Iodine.Headless.Blazor.Store;
 using Iodine.Headless.Blazor.Utilities;
 using Microsoft.AspNetCore.Components;
@@ -60,6 +62,15 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     /// <summary>Gets the family whose parts the diagnostics name: <c>Combobox</c> or <c>Autocomplete</c>.</summary>
     public string Family { get; }
 
+    // CMB-API-52, FLT-FOC-10: Base UI records the close type of what closes through the floating root: the trigger's press, the
+    // dismissals and focus leaving. An item press, Enter without a highlight and the popup's own dismiss buttons call the root's
+    // setOpen, which skips the event that records it (Select's known gap, SEL-EVT-17), so they have none here either.
+    /// <summary>Gets the event that closed the popup, or <see langword="null"/> while open and after a close without one.</summary>
+    public EventSnapshot? CloseEvent { get; private set; }
+
+    /// <inheritdoc />
+    protected override bool RecordsBoundRequests => true;
+
     /// <summary>Gets the list navigation context the list's handles join.</summary>
     public abstract ListNavigationContext ListNavigation { get; }
 
@@ -101,6 +112,9 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
             return false;
         }
     }
+
+    /// <summary>Gets a value indicating whether a list part is mounted, shown or not.</summary>
+    public bool HasListPart => renderedLists.Count > 0;
 
     /// <summary>Gets a task that completes once the latest input change's handler has run.</summary>
     public abstract Task InputChangeSettled { get; }
@@ -149,9 +163,6 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     /// <summary>Gets a value indicating whether a popup part is mounted.</summary>
     public bool PopupMounted => popupParts > 0;
 
-    /// <summary>Gets the id of the trigger a press made the floating root's DOM reference, or <see langword="null"/>.</summary>
-    public string? DomReferenceTriggerId { get; private set; }
-
     /// <summary>Runs the input's change: the text, then the clears, the open and the highlight it implies.</summary>
     /// <param name="text">The input's text after the change.</param>
     /// <param name="typed">Whether the change is typed input.</param>
@@ -166,15 +177,10 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     /// <param name="event">The keydown, or <see langword="null"/> once the synthetic click was dispatched.</param>
     public abstract void SetSelectionEvent(EventSnapshot? @event);
 
-    /// <summary>Clears the selection and the input text, as the clear button and the closed Escape do.</summary>
-    /// <param name="reason">The request's reason: <see cref="EventReason.ClearPress"/> or <see cref="EventReason.EscapeKey"/>.</param>
-    /// <param name="event">The native event, or <see langword="null"/>.</param>
-    /// <param name="shareDetails">
-    /// <see langword="true"/> for one details object for the text and the value (the closed Escape); <see langword="false"/>
-    /// for one each (the clear button), so canceling the text's change leaves the value's.
-    /// </param>
-    /// <returns>A task that completes with the value's details, whose <see cref="ChangeEventDetails.IsPropagationAllowed"/> the module reads.</returns>
-    public abstract Task<ChangeEventDetails> ClearAsync(EventReason reason, EventSnapshot? @event, bool shareDetails = true);
+    /// <summary>Clears the input text and the selection for an Escape on the closed popup's input.</summary>
+    /// <param name="event">The keydown.</param>
+    /// <returns>A task that completes with the details both changes share, whose <see cref="ChangeEventDetails.IsPropagationAllowed"/> the module reads.</returns>
+    public abstract Task<ChangeEventDetails> ClearByEscapeAsync(EventSnapshot @event);
 
     /// <summary>Takes the text a browser autofilled into the hidden input.</summary>
     /// <param name="text">The autofilled text.</param>
@@ -346,19 +352,6 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
         return pending;
     }
 
-    // ComboboxTrigger.tsx:196-199: with the input outside the popup, a trigger press makes the trigger the floating root's DOM
-    // reference: its next press toggles the popup (useClick's active trigger) and a popup with no anchor follows it.
-    /// <summary>Makes a trigger the floating root's DOM reference, which the interactions session reads as its active trigger.</summary>
-    /// <param name="triggerId">The trigger's id.</param>
-    public void SetDomReference(string triggerId)
-    {
-        if (!string.Equals(DomReferenceTriggerId, triggerId, StringComparison.Ordinal))
-        {
-            DomReferenceTriggerId = triggerId;
-            NotifySessionInputsChanged();
-        }
-    }
-
     /// <summary>Records the membership revision a typed report's change of the filtered items left, which the lists render next.</summary>
     /// <param name="revision">The <see cref="ComboboxStoreState.MembershipRevision"/> after the report.</param>
     protected void NoteTypedMembership(int revision) => typedMembership = revision;
@@ -396,6 +389,20 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
     /// <summary>Raises <see cref="ClosedFromInsidePopup"/>.</summary>
     protected void NotifyClosedFromInsidePopup() => ClosedFromInsidePopup?.Invoke();
+
+    /// <inheritdoc />
+    protected override ComboboxStoreState ApplyOpenChange(ComboboxStoreState state, bool open, OpenChangeEventDetails details)
+    {
+        CloseEvent = !open && details.Reason is EventReason.TriggerPress or EventReason.EscapeKey or EventReason.OutsidePress or EventReason.FocusOut ? details.Event : null;
+        return state;
+    }
+
+    /// <inheritdoc />
+    protected override ComboboxStoreState ForgetClose(ComboboxStoreState state)
+    {
+        CloseEvent = null;
+        return state;
+    }
 
     private sealed class EmptyRegistration(ComboboxStore store) : IDisposable
     {
@@ -498,6 +505,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
     private string? closeQuery;
 
+    // The close's query when the query and the open state were last observed.
+    private string? observedCloseQuery;
+
     private bool queryChangedAfterOpen;
 
     private string initialDefaultInputValue = string.Empty;
@@ -572,6 +582,8 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
     private bool observedPresent;
 
+    private TValue[]? observedValues;
+
     private bool highlightDeferred;
 
     private (bool Emitted, TValue? Value, int Index) lastHighlight;
@@ -624,6 +636,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
     // AriaCombobox.tsx:285 (hasFilteredItemsProp): filtered items in either shape.
     private bool HasFilteredItemsInput => inputs.FilteredItems is not null || inputs.FilteredItemGroups is not null;
+
+    // Whether the store knows the candidates itself; otherwise the rendered items register them.
+    private bool HasStoreCandidates => State.HasItems || HasFilteredItemsInput;
 
     // AriaCombobox.tsx:231-239: with an item collection the filter reads the items' collection labels; otherwise the converter.
     private Func<TValue, string>? FilterItemToString =>
@@ -739,6 +754,12 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     /// <summary>Gets a value indicating whether a query was typed since the popup opened.</summary>
     public bool QueryChangedAfterOpen => queryChangedAfterOpen;
 
+    /// <summary>Gets the notification of the parts whose template reads the root's items or selection.</summary>
+    public ReceivedData Data { get; } = new();
+
+    /// <summary>Gets a value indicating whether the last parameter set brought another selection than the one observed before it.</summary>
+    public bool SelectionMoved { get; private set; }
+
     /// <summary>Gets a value indicating whether the root was given an input value or a default input value at its first render.</summary>
     public bool HasInputValue => HasInputValueParameter;
 
@@ -842,6 +863,8 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         {
             handlerQuery = null;
         }
+
+        await SettleLabelSyncAsync();
     }
 
     /// <inheritdoc />
@@ -873,6 +896,16 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         await ClearAsync(EventReason.ClearPress, @event, shareDetails: false);
         await ClearHighlightAsync(@event);
     });
+
+    // ComboboxInput.tsx:347-362: the text and the value, with one details object. The label's sync follows in the same commit
+    // (AriaCombobox.tsx:1291-1308); left for a later event, it would write the cleared label over the next typed text.
+    /// <inheritdoc />
+    public override async Task<ChangeEventDetails> ClearByEscapeAsync(EventSnapshot @event)
+    {
+        ChangeEventDetails? details = null;
+        await RunHandlerAsync(async () => details = await ClearAsync(EventReason.EscapeKey, @event, shareDetails: true));
+        return details!;
+    }
 
     // CMB-EVT-11 (AriaCombobox.tsx:1627-1689): multiple mode ignores the text; no-selection mode writes it; single mode
     // requests the first value whose serialized text or label matches it case-insensitively, with the reason none (a
@@ -937,33 +970,6 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         {
             renderedList = null;
         }
-    }
-
-    /// <inheritdoc />
-    public override async Task<ChangeEventDetails> ClearAsync(EventReason reason, EventSnapshot? @event, bool shareDetails = true)
-    {
-        // ComboboxInput.tsx:347-362 (the closed Escape, one details object) and ComboboxClear.tsx:108-117 (the clear button,
-        // one for the text and one for the value): the text, then the value.
-        ChangeEventDetails textDetails = CreateDetails(reason, @event);
-        await SetInputValueAsync(string.Empty, textDetails);
-        ChangeEventDetails details = shareDetails ? textDetails : CreateDetails(reason, @event);
-        if (Multiple)
-        {
-            await SetSelectedValuesAsync([], details);
-        }
-        else if (Single)
-        {
-            await SetSelectedValueAsync(default!, details, present: false);
-        }
-        else
-        {
-            // AUT-STA-08 (design point 1 (ii)): the internal value resets to null, which no callback reports.
-            singlePresent = false;
-            valueState.SetValueIfUncontrolled(default!);
-            Write(State with { SelectionRevision = State.SelectionRevision + 1 });
-        }
-
-        return details;
     }
 
     /// <inheritdoc />
@@ -1249,7 +1255,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
 
         Write(state);
-        RefreshDerivation(State);
+        RefreshDerivation(State, contentMoved: !firstSet && ContentMoved());
         if (textChanged)
         {
             NotifyInputValueCommitted();
@@ -1266,7 +1272,8 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
         // AriaCombobox.tsx:1295-1308 (handleSelectedValueChanged): a controlled value the consumer changed outside a commit
         // resyncs the input to its label, whether or not the query changed since the open.
-        if (ObserveSelectedValue() && !firstSet && Single && !HasInputValueParameter && !State.InputInsidePopup)
+        SelectionMoved = ObserveSelection() && !firstSet;
+        if (SelectionMoved && Single && !HasInputValueParameter && !State.InputInsidePopup)
         {
             labelSynced = false;
             labelSyncPending = true;
@@ -1290,6 +1297,10 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         if (!firstSet)
         {
             InputsApplied?.Invoke();
+            if (ParameterChange.InPlace<TValue>() && (hasItems || next.FilteredItems is not null || next.FilteredItemGroups is not null || State.HasSelectedValue))
+            {
+                Data.Receive();
+            }
         }
     }
 
@@ -1310,6 +1321,22 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         collatorCulture = effective;
         collator = CollatorFilter.Create(effective);
         RefreshDerivation(State);
+    }
+
+    // The field's disabled state is the combobox's too, and the field can change with no parameter set of the root.
+    /// <summary>Applies the enclosing field's disabled state after it changed.</summary>
+    /// <param name="disabled">Whether the enclosing field is disabled.</param>
+    /// <returns><see langword="true"/> if the combobox's own disabled state changed with it.</returns>
+    public bool SetFieldDisabled(bool disabled)
+    {
+        bool next = disabled || inputs.Disabled;
+        if (!initialized || State.Disabled == next)
+        {
+            return false;
+        }
+
+        Write(State with { Disabled = next });
+        return true;
     }
 
     /// <summary>Records the value an item part renders, which the list joins to the reported order.</summary>
@@ -1540,6 +1567,14 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             details.AllowPropagation();
         }
 
+        // AriaCombobox.tsx:994-1040: a selection that changed while the popup was closed is indexed in that change's commit. The
+        // boundary comes a round trip after it on Server, so behind an open the user asked for meanwhile: the list then opened
+        // with a value the user had deleted highlighted, and Enter chose it again (2026-12-17).
+        if (open && !IsOpen)
+        {
+            SyncSelectedIndex();
+        }
+
         bool applied = await base.RequestOpenAsync(open, details);
 
         // The independent review of the audit's F1 (2026-12-01): an autofill still waiting for the items when the user opens or
@@ -1569,12 +1604,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             await MatchAutofillAsync(autofill.Text, autofill.Details, awaitRead: false);
         }
 
-        // A handler's own label sync runs after it (RunHandlerAsync): on Server a render inside the handler reaches this boundary
-        // before the handler's open request, which a typed reopen needs first.
-        if (!handlingEvent)
-        {
-            await RunLabelSyncAsync();
-        }
+        await SettleLabelSyncAsync();
 
         SyncSelectedIndex();
         await ResolvePendingHighlightAsync();
@@ -1786,6 +1816,33 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
     }
 
+    // `shareDetails`: one details object for the text and the value, so canceling the text's change cancels the value's too.
+    private async Task<ChangeEventDetails> ClearAsync(EventReason reason, EventSnapshot @event, bool shareDetails)
+    {
+        // ComboboxInput.tsx:347-362 (the closed Escape, one details object) and ComboboxClear.tsx:108-117 (the clear button,
+        // one for the text and one for the value): the text, then the value.
+        ChangeEventDetails textDetails = CreateDetails(reason, @event);
+        await SetInputValueAsync(string.Empty, textDetails);
+        ChangeEventDetails details = shareDetails ? textDetails : CreateDetails(reason, @event);
+        if (Multiple)
+        {
+            await SetSelectedValuesAsync([], details);
+        }
+        else if (Single)
+        {
+            await SetSelectedValueAsync(default!, details, present: false);
+        }
+        else
+        {
+            // AUT-STA-08 (design point 1 (ii)): the internal value resets to null, which no callback reports.
+            singlePresent = false;
+            valueState.SetValueIfUncontrolled(default!);
+            Write(State with { SelectionRevision = State.SelectionRevision + 1 });
+        }
+
+        return details;
+    }
+
     private async Task<bool> SetSelectedValueAsync(TValue value, ChangeEventDetails details, bool present = true)
     {
         // AriaCombobox.tsx:854-877 (setSelectedValue, single).
@@ -1800,9 +1857,13 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             singlePresent = present && (!ValueNull.IsNull(value) || !s_nullable);
         }
 
-        // A controlled value the consumer has not taken yet leaves the selection as it was: its label sync waits for the
-        // consumer's change (useValueChanged(selectedValue) runs on a change only).
-        OnSelectionCommitted(ObserveSelectedValue());
+        // useValueChanged(selectedValue) (AriaCombobox.tsx:1328): what follows a selection runs once, when the value changed. A
+        // controlled value the consumer has not taken yet, or refuses, changes nothing here: the root's next parameter set
+        // brings the new one and runs it, or has already.
+        if (ObserveSelection())
+        {
+            OnSelectionCommitted();
+        }
 
         // AUT-PTR-02, §16 Q7 (AriaCombobox.tsx:866-868; design point 1 (iii) of M5 track 11, settled by the orchestrator
         // 2026-11-12): None mode fills only while a Popup part is mounted (popupRef.current), so an inline list without one never fills.
@@ -1823,18 +1884,24 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
 
         await valuesState.CommitAsync(values, inputs.ValuesChanged);
-        OnSelectionCommitted();
+
+        // As in single mode; uncontrolled values are a new list at each commit.
+        if (!valuesState.IsControlled || ObserveSelection())
+        {
+            OnSelectionCommitted();
+        }
+
         return true;
     }
 
-    private void OnSelectionCommitted(bool valueChanged = true)
+    private void OnSelectionCommitted()
     {
         Write(State with { HasSelectedValue = ComputeHasSelectedValue(State.SelectionMode), SelectionRevision = State.SelectionRevision + 1 });
         SelectionCommitted?.Invoke();
 
         // CMB-STA-20: in single mode with the input outside the popup and no input value given, the input follows the label,
         // after the commit (Base UI's useValueChanged, a layout effect: after the selection's own fill).
-        if (valueChanged && Single && !HasInputValueParameter && !State.InputInsidePopup)
+        if (Single && !HasInputValueParameter && !State.InputInsidePopup)
         {
             labelSynced = false;
             labelSyncPending = true;
@@ -1864,6 +1931,10 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             }
         }
     }
+
+    // The sync of a selection that no RunHandlerAsync wraps. A handler's own sync runs after it: on Server a render inside the
+    // handler reaches the batch boundary before the handler's open request, which a typed reopen needs first.
+    private Task SettleLabelSyncAsync() => handlingEvent ? Task.CompletedTask : RunLabelSyncAsync();
 
     private async Task SyncInputToSelectedLabelAsync()
     {
@@ -1965,8 +2036,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         // for the boundary, after the items it mounts have rendered.
         if (pendingHighlight is not null)
         {
-            bool storeCandidates = State.HasItems || inputs.FilteredItems is not null || inputs.FilteredItemGroups is not null;
-            if (storeCandidates && State.MembershipRevision == membership && (IsOpen || State.Inline))
+            if (HasStoreCandidates && State.MembershipRevision == membership && (IsOpen || State.Inline))
             {
                 await ResolvePendingHighlightAsync();
             }
@@ -2056,6 +2126,21 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         if (!string.Equals(Query, derivedQuery, StringComparison.Ordinal) || queryChangedAfterOpen != derivedQueryChanged)
         {
             RefreshDerivation(State);
+        }
+
+        FollowCloseQuery();
+    }
+
+    // AriaCombobox.tsx:1028-1035 (closeQueryReleased): an open that interrupts the close, or the close's end, releases its query,
+    // and the selected item has another index in the whole list than in the filtered one the close kept. Indexed here rather
+    // than at the boundary, which on Server comes after an open the user asked for meanwhile (2026-12-17).
+    private void FollowCloseQuery()
+    {
+        bool released = observedCloseQuery is not null && closeQuery is null;
+        observedCloseQuery = closeQuery;
+        if (released && State.HasItems)
+        {
+            SyncSelectedIndex(released: true);
         }
     }
 
@@ -2164,6 +2249,14 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         try
         {
             await HandleTypedChangeAsync(text, typed, autoHighlight, @event, report);
+
+            // As SetInputValueCoreAsync does for an open list: a kept-mounted one this change opened shows its candidates already,
+            // so the highlight goes with the open. At the boundary it came a round trip after the popup, and an Enter pressed
+            // between them chose nothing (the review of the release-readiness work, 2026-12-17).
+            if (pendingHighlight is not null && !highlightDeferred && report == inputSeq && IsOpen && HasListPart && HasStoreCandidates && State.MembershipRevision == membership)
+            {
+                await ResolvePendingHighlightAsync();
+            }
         }
         finally
         {
@@ -2402,10 +2495,11 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         return slots;
     }
 
-    private void SyncSelectedIndex()
+    private void SyncSelectedIndex(bool released = false)
     {
-        // AriaCombobox.tsx:994-1040 (syncSelectedIndex): while closed, the selection's index in the rendered list.
-        if (IsOpen || State.SelectionMode == ComboboxSelectionMode.None)
+        // AriaCombobox.tsx:994-1040 (syncSelectedIndex): while closed, and once the close's query is released, the
+        // selection's index in the rendered list.
+        if ((IsOpen && !released) || State.SelectionMode == ComboboxSelectionMode.None)
         {
             return;
         }
@@ -2444,9 +2538,22 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
     }
 
-    // useValueChanged(selectedValue): whether the single selection moved since it was last observed, which records it.
-    private bool ObserveSelectedValue()
+    // useValueChanged(selectedValue): whether the selection moved since it was last observed, which records it. Controlled
+    // values compare by content with a copy, so a list the consumer changed in place moves the selection and an equal new
+    // list does not (ADR 16 rule 11).
+    private bool ObserveSelection()
     {
+        if (Multiple)
+        {
+            if (!valuesState.IsControlled || (observedValues is { } seen && !ItemEquality.IsDirty(SelectedValues, seen, null)))
+            {
+                return false;
+            }
+
+            observedValues = [.. SelectedValues];
+            return true;
+        }
+
         TValue? value = singlePresent ? valueState.Value : default;
         if (observedPresent == singlePresent && Equality.Is(observedValue, value))
         {
@@ -2467,7 +2574,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         if (index >= 0)
         {
             ItemSlot<TValue> slot = State.HasItems ? filteredSlots[index] : renderedValues[index];
-            return slot.Present && !ValueNull.IsNull(slot.Value) ? SetSelectedValueAsync(slot.Value, details) : Task.CompletedTask;
+            return slot.Present && !ValueNull.IsNull(slot.Value) ? SelectAutofilledAsync(slot.Value, details) : Task.CompletedTask;
         }
 
         Task read = MatchRenderedLabelAsync(text, details);
@@ -2501,8 +2608,14 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
         if (TryMatchRenderedLabel(text, rendered, out TValue value))
         {
-            await SetSelectedValueAsync(value, details);
+            await SelectAutofilledAsync(value, details);
         }
+    }
+
+    private async Task SelectAutofilledAsync(TValue value, ChangeEventDetails details)
+    {
+        await SetSelectedValueAsync(value, details);
+        await SettleLabelSyncAsync();
     }
 
     // findSerializedMatchIndex (AriaCombobox.tsx:1637-1642) over valuesRef: the filtered values with items, else the mounted
@@ -2615,7 +2728,92 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         return false;
     }
 
-    private void RefreshDerivation(ComboboxStoreState state)
+    // ADR 16 rule 11: the app may have changed a list it gives again in place, which the references below cannot show. Without
+    // a query the result is made of the source's items in their order, and filteredSlots is a copy of them, so one pass over
+    // the source tells, with no allocation. With a query the next derivation reads the changed list.
+    private bool ContentMoved()
+    {
+        if (derivedKey is not { } key)
+        {
+            return false;
+        }
+
+        bool external = !key.IgnoreExternal && (inputs.FilteredItems is not null || inputs.FilteredItemGroups is not null);
+        if (!external && key.FilterQuery.Length != 0)
+        {
+            return false;
+        }
+
+        int limit = external ? -1 : inputs.Limit;
+        int at = 0;
+        if ((external ? inputs.FilteredItemGroups : inputs.ItemGroups) is not { } groups)
+        {
+            return (external ? inputs.FilteredItems : inputs.Items) is { } items && (Moved(items, limit, ref at) || at != filteredSlots.Length);
+        }
+
+        int kept = 0;
+        for (int g = 0; g < groups.Count && (limit < 0 || at < limit); g++)
+        {
+            ComboboxItemGroup<TValue> group = groups[g];
+            int start = at;
+            if (Moved(group.Items, limit, ref at))
+            {
+                return true;
+            }
+
+            // A derived result keeps only the groups that gave an item; an external one is the app's own list.
+            if (!external && at != start)
+            {
+                if (filtered.Groups is not { } shown || kept >= shown.Count || shown[kept].Items.Count != at - start
+                    || !string.Equals(shown[kept].Value, group.Value, StringComparison.Ordinal) || !string.Equals(shown[kept].Label, group.Label, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+
+                kept++;
+            }
+        }
+
+        return at != filteredSlots.Length;
+    }
+
+    private bool Moved(IReadOnlyList<TValue> source, int limit, ref int at)
+    {
+        // An array or a List, which nearly every app passes, is read as memory: this runs on every parameter set of the root,
+        // closed as well as open, and a call through the interface per item made that set five times slower at 1,000 items.
+        ReadOnlySpan<TValue> items = source switch
+        {
+            TValue[] array => array,
+            List<TValue> list => CollectionsMarshal.AsSpan(list),
+            _ => default,
+        };
+        bool memory = items.Length == source.Count;
+        ReadOnlySpan<ItemSlot<TValue>> slots = filteredSlots;
+        int count = limit < 0 ? source.Count : Math.Min(source.Count, limit - at);
+        if (count > slots.Length - at)
+        {
+            return true;
+        }
+
+        for (int i = 0; i < count; i++, at++)
+        {
+            TValue item = memory ? items[i] : source[i];
+            TValue known = slots[at].Value;
+            if (!typeof(TValue).IsValueType && ReferenceEquals(known, item))
+            {
+                continue;
+            }
+
+            if (!Equality.Is(known, item))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void RefreshDerivation(ComboboxStoreState state, bool contentMoved = false)
     {
         // CMB-STA-21..23: the query, the bypass and the filtered items; the membership revision only when it changed.
         string query = !state.Lifecycle.EffectiveOpen && closeQuery is not null ? closeQuery : state.InputValue.Trim();
@@ -2644,14 +2842,14 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             inputs.Filter,
             inputs.ItemToStringLabel,
             collator);
-        if (derivedKey is { } previous && previous.Matches(key))
+        if (!contentMoved && derivedKey is { } previous && previous.Matches(key))
         {
             return;
         }
 
         // Issue 470 (AriaCombobox.tsx derives the labels on every render): a new label source drops the cached labels even
         // when the membership stays, and they are rebuilt on the typeahead's next ask (still lazy, DP 10-467a (a)).
-        if (derivedKey is not { } last || !last.SameLabelSources(key))
+        if (contentMoved || derivedKey is not { } last || !last.SameLabelSources(key))
         {
             filteredLabels = null;
         }
@@ -2669,7 +2867,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             filterQuery,
             inputs.Limit,
             predicate));
-        if (SameMembership(filtered, next))
+        if (!contentMoved && SameMembership(filtered, next))
         {
             return;
         }

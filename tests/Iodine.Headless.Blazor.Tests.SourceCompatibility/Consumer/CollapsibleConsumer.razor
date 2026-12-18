@@ -1,0 +1,13 @@
+<CollapsibleRoot @bind-Open="open" Disabled="false" OnOpenChange="@(args => reason = args.Details.Reason)">
+    <CollapsibleTrigger Disabled="false" NativeButton="true">Recovery keys</CollapsibleTrigger>
+    <CollapsiblePanel KeepMounted="true" HiddenUntilFound="false">alien-bean-pasta</CollapsiblePanel>
+</CollapsibleRoot>
+<CollapsibleRoot DefaultOpen="true" Enabled="true">
+    <CollapsibleTrigger>Details</CollapsibleTrigger>
+    <CollapsiblePanel>Text</CollapsiblePanel>
+</CollapsibleRoot>
+
+@code {
+    private bool open;
+    private EventReason reason;
+}

@@ -4,6 +4,7 @@
    - "no-items": an input, Empty and a list with no items;
    - "texts": a list of two items without a label (ids rename and copy) and one with a label (Pin);
    - "unlabeled": an input, Empty holding a mount probe, and two items without a label;
+   - "loaded": an input, Empty and one item per label in `Loaded`;
    - "labeled": an input, Empty and one item of each kind with a label (Rename, Copy, Pin, Delete, Share).
    `DefaultQuery` seeds the provider; `OnEmptyMount` is the probe's callback. *@
 <MenuFilterProvider DefaultValue="@DefaultQuery">
@@ -33,6 +34,15 @@
                                 <MenuItem>Delete</MenuItem>
                             </MenuList>
                             break;
+                        case "loaded":
+                            <MenuEmpty>No actions found</MenuEmpty>
+                            <MenuList>
+                                @foreach (string label in Loaded)
+                                {
+                                    <MenuItem @key="label" Label="@label">@label</MenuItem>
+                                }
+                            </MenuList>
+                            break;
                         default:
                             <MenuEmpty>No actions found</MenuEmpty>
                             <MenuList>
@@ -60,6 +70,9 @@
 
     [Parameter]
     public string DefaultQuery { get; set; } = "";
+
+    [Parameter]
+    public string[] Loaded { get; set; } = [];
 
     [Parameter]
     public Action? OnEmptyMount { get; set; }

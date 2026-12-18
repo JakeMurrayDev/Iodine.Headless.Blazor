@@ -1,0 +1,5 @@
+<MeterRoot Value="24" Min="0" Max="100" Format="P0" Culture="CultureInfo.InvariantCulture" GetAriaValueText="@((formatted, value) => $"{formatted} of {value}")">
+    <MeterLabel>Storage</MeterLabel>
+    <MeterTrack><MeterIndicator /></MeterTrack>
+    <MeterValue><ValueContent Context="arguments">@arguments.FormattedValue (@arguments.Value)</ValueContent></MeterValue>
+</MeterRoot>

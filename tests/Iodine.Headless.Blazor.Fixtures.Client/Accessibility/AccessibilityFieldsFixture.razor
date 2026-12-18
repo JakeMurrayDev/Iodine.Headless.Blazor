@@ -1,0 +1,225 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.AccessibilityFixtures
+@using Iodine.Headless.Blazor
+@inherits AccessibilityFixtureBase
+
+@*
+    The `accessibility-fields` fixture: a Form whose fields hold every value control the library has, each labelled and
+    described through Field, all required and empty, so a submit shows every error at once; then the same controls labelled
+    without a Field and in their disabled and read-only states.
+*@
+<AccessibilityPage Name="accessibility-fields" Title="Fields" Attached="@Attached">
+    <Form @ref="form" aria-label="New server" OnFormSubmit="@(() => submitted = true)" data-submitted="@(submitted ? "true" : "false")">
+        <FieldRoot Name="name" class="a11y-field">
+            <FieldLabel>Server name</FieldLabel>
+            <FieldControl @ref="name" required />
+            <FieldDescription>Three or more characters</FieldDescription>
+            <FieldError class="a11y-error">Enter a server name</FieldError>
+        </FieldRoot>
+        <FieldRoot Name="notes" class="a11y-field">
+            <FieldLabel>Notes</FieldLabel>
+            <Input required />
+            <FieldError class="a11y-error">Enter a note</FieldError>
+        </FieldRoot>
+        <FieldRoot Name="terms" class="a11y-field">
+            <FieldLabel>Accept terms</FieldLabel>
+            <CheckboxRoot @ref="terms" Required="true" class="a11y-check"><CheckboxIndicator aria-hidden="true"><AccessibilityIcon Shape="check" /></CheckboxIndicator></CheckboxRoot>
+            <FieldDescription>You can read them later</FieldDescription>
+            <FieldError class="a11y-error">Accept the terms</FieldError>
+        </FieldRoot>
+        <FieldRoot Name="backups" class="a11y-field">
+            <FieldLabel>Backups</FieldLabel>
+            <SwitchRoot @ref="backups" Required="true" class="a11y-switch"><SwitchThumb class="a11y-switch-thumb" /></SwitchRoot>
+            <FieldDescription>Nightly copies</FieldDescription>
+            <FieldError class="a11y-error">Turn backups on</FieldError>
+        </FieldRoot>
+        <FieldRoot Name="storage" class="a11y-field">
+            <FieldsetRoot>
+                <RenderFunction Context="props">
+                    <RadioGroup TValue="string" Required="true" @attributes="props.Attributes">@props.ChildContent</RadioGroup>
+                </RenderFunction>
+                <ChildContent>
+                    <FieldsetLegend>Storage</FieldsetLegend>
+                    <FieldItem><FieldLabel><RadioRoot TValue="string" Value="@("ssd")" class="a11y-check" /> Solid state</FieldLabel></FieldItem>
+                    <FieldItem><FieldLabel><RadioRoot TValue="string" Value="@("hdd")" class="a11y-check" /> Hard disk</FieldLabel></FieldItem>
+                </ChildContent>
+            </FieldsetRoot>
+            <FieldDescription>Where the data lives</FieldDescription>
+            <FieldError class="a11y-error">Choose the storage</FieldError>
+        </FieldRoot>
+        <FieldRoot Name="protocols" class="a11y-field" Validate="@RequireProtocol">
+            <FieldsetRoot>
+                <RenderFunction Context="props">
+                    <CheckboxGroup DefaultValue="s_none" @attributes="props.Attributes">@props.ChildContent</CheckboxGroup>
+                </RenderFunction>
+                <ChildContent>
+                    <FieldsetLegend>Protocols</FieldsetLegend>
+                    <FieldItem><FieldLabel><CheckboxRoot Value="http" class="a11y-check" /> HTTP</FieldLabel></FieldItem>
+                    <FieldItem><FieldLabel><CheckboxRoot Value="ssh" class="a11y-check" /> SSH</FieldLabel></FieldItem>
+                </ChildContent>
+            </FieldsetRoot>
+            <FieldError class="a11y-error" />
+        </FieldRoot>
+        <FieldRoot Name="size" class="a11y-field">
+            <SelectRoot TValue="string" Items="s_sizes" Required="true">
+                <SelectLabel>Size</SelectLabel>
+                <SelectTrigger @ref="sizeTrigger"><SelectValue><Placeholder>Pick a size</Placeholder></SelectValue></SelectTrigger>
+                <SelectPortal>
+                    <SelectPositioner AlignItemWithTrigger="false" class="a11y-positioner">
+                        <SelectPopup class="a11y-popup">
+                            <SelectList>
+                                @foreach (LabeledValue<string> item in s_sizes)
+                                {
+                                    <SelectItem @key="item.Value" Value="@item.Value"><SelectItemText>@item.Label</SelectItemText></SelectItem>
+                                }
+                            </SelectList>
+                        </SelectPopup>
+                    </SelectPositioner>
+                </SelectPortal>
+            </SelectRoot>
+            <FieldDescription>Memory and cores</FieldDescription>
+            <FieldError class="a11y-error">Choose a size</FieldError>
+        </FieldRoot>
+        <FieldRoot Name="region" class="a11y-field">
+            <ComboboxRoot TValue="string" Items="s_regions" Required="true">
+                <FieldLabel>Region</FieldLabel>
+                <ComboboxInputGroup>
+                    <ComboboxInput @ref="regionInput" />
+                    <ComboboxTrigger aria-label="Show regions"><AccessibilityIcon Shape="down" /></ComboboxTrigger>
+                </ComboboxInputGroup>
+                <ComboboxPortal>
+                    <ComboboxPositioner class="a11y-positioner">
+                        <ComboboxPopup class="a11y-popup">
+                            <ComboboxEmpty>No regions</ComboboxEmpty>
+                            <ComboboxList>
+                                <ItemContent Context="item"><ComboboxItem @key="item.Value" Value="@item.Value">@item.Value</ComboboxItem></ItemContent>
+                            </ComboboxList>
+                        </ComboboxPopup>
+                    </ComboboxPositioner>
+                </ComboboxPortal>
+            </ComboboxRoot>
+            <FieldDescription>Close to your users</FieldDescription>
+            <FieldError class="a11y-error">Choose a region</FieldError>
+        </FieldRoot>
+        <FieldRoot Name="instances" class="a11y-field">
+            <NumberFieldRoot Min="1" Max="64" Required="true">
+                <FieldLabel>Instances</FieldLabel>
+                <NumberFieldGroup>
+                    <NumberFieldDecrement><AccessibilityIcon Shape="minus" /></NumberFieldDecrement>
+                    <NumberFieldInput @ref="instances" />
+                    <NumberFieldIncrement><AccessibilityIcon Shape="plus" /></NumberFieldIncrement>
+                </NumberFieldGroup>
+            </NumberFieldRoot>
+            <FieldDescription>From 1 to 64</FieldDescription>
+            <FieldError class="a11y-error">Enter a number</FieldError>
+        </FieldRoot>
+        <FieldRoot Name="code" class="a11y-field">
+            <FieldLabel>Verification code</FieldLabel>
+            <OtpFieldRoot @ref="code" Length="3" Required="true">
+                <OtpFieldInput />
+                <OtpFieldInput aria-label="Character 2 of 3" />
+                <OtpFieldInput aria-label="Character 3 of 3" />
+            </OtpFieldRoot>
+            <FieldDescription>Sent to your phone</FieldDescription>
+            <FieldError class="a11y-error">Enter the code</FieldError>
+        </FieldRoot>
+        <FieldRoot Name="volume" class="a11y-field">
+            <SliderRoot @ref="volume" DefaultValue="25">
+                <SliderLabel>Volume</SliderLabel>
+                <SliderValue />
+                <SliderControl class="a11y-slider">
+                    <SliderTrack class="a11y-slider-track"><SliderIndicator /><SliderThumb class="a11y-slider-thumb" /></SliderTrack>
+                </SliderControl>
+            </SliderRoot>
+            <FieldDescription>Applies to alerts</FieldDescription>
+        </FieldRoot>
+        <Button type="submit">Create</Button>
+    </Form>
+
+    <section aria-labelledby="plain">
+        <h2 id="plain">Without a field</h2>
+        <FieldsetRoot>
+            <FieldsetLegend>Sound</FieldsetLegend>
+            <SliderRoot DefaultValues="s_range">
+                <SliderControl class="a11y-slider">
+                    <SliderTrack class="a11y-slider-track">
+                        <SliderIndicator />
+                        <SliderThumb Index="0" aria-label="Lowest" class="a11y-slider-thumb" />
+                        <SliderThumb Index="1" aria-label="Highest" class="a11y-slider-thumb" />
+                    </SliderTrack>
+                </SliderControl>
+            </SliderRoot>
+            <SliderRoot DefaultValue="0.5" Min="0" Max="1" Step="0.01" Format="0%" Orientation="Orientation.Vertical">
+                <SliderControl class="a11y-slider">
+                    <SliderTrack class="a11y-slider-track"><SliderIndicator /><SliderThumb aria-label="Balance" class="a11y-slider-thumb" /></SliderTrack>
+                </SliderControl>
+            </SliderRoot>
+            <SliderRoot DefaultValue="10" Disabled="true">
+                <SliderControl class="a11y-slider">
+                    <SliderTrack class="a11y-slider-track"><SliderIndicator /><SliderThumb aria-label="Disabled slider" class="a11y-slider-thumb" /></SliderTrack>
+                </SliderControl>
+            </SliderRoot>
+        </FieldsetRoot>
+        <div class="a11y-field">
+            <label for="a11y-amount">Amount</label>
+            <NumberFieldRoot Id="a11y-amount" DefaultValue="100">
+                <NumberFieldGroup>
+                    <NumberFieldDecrement><AccessibilityIcon Shape="minus" /></NumberFieldDecrement>
+                    <NumberFieldInput />
+                    <NumberFieldIncrement><AccessibilityIcon Shape="plus" /></NumberFieldIncrement>
+                </NumberFieldGroup>
+            </NumberFieldRoot>
+            <label for="a11y-amount-disabled">Disabled amount</label>
+            <NumberFieldRoot Id="a11y-amount-disabled" DefaultValue="1" Disabled="true"><NumberFieldInput /></NumberFieldRoot>
+            <label for="a11y-amount-readonly">Read-only amount</label>
+            <NumberFieldRoot Id="a11y-amount-readonly" DefaultValue="1" ReadOnly="true"><NumberFieldInput /></NumberFieldRoot>
+        </div>
+        <div class="a11y-field">
+            <label for="a11y-otp">One-time code</label>
+            <OtpFieldRoot Id="a11y-otp" Length="2" Name="otp">
+                <OtpFieldInput />
+                <OtpFieldInput aria-label="Character 2 of 2" />
+            </OtpFieldRoot>
+        </div>
+        <div class="a11y-field">
+            <SelectRoot TValue="string" Items="s_sizes" Disabled="true">
+                <SelectLabel>Disabled select</SelectLabel>
+                <SelectTrigger><SelectValue><Placeholder>Nothing</Placeholder></SelectValue></SelectTrigger>
+            </SelectRoot>
+            <SelectRoot TValue="string" Items="s_sizes" ReadOnly="true" DefaultValue="@("s")">
+                <SelectLabel>Read-only select</SelectLabel>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+            </SelectRoot>
+            <label for="a11y-combobox-disabled">Disabled combobox</label>
+            <ComboboxRoot TValue="string" Items="s_regions" Disabled="true"><ComboboxInput id="a11y-combobox-disabled" /></ComboboxRoot>
+            <label for="a11y-combobox-readonly">Read-only combobox</label>
+            <ComboboxRoot TValue="string" Items="s_regions" ReadOnly="true" DefaultValue="@("Europe")"><ComboboxInput id="a11y-combobox-readonly" /></ComboboxRoot>
+        </div>
+    </section>
+</AccessibilityPage>
+
+@code {
+    private static readonly string[] s_none = [];
+    private static readonly double[] s_range = [25, 45];
+    private static readonly string[] s_regions = ["Africa", "Asia", "Europe"];
+    private static readonly LabeledValue<string>[] s_sizes = [new("s", "Small"), new("m", "Medium"), new("l", "Large")];
+
+    private Form? form;
+    private FieldControl? name;
+    private CheckboxRoot? terms;
+    private SwitchRoot? backups;
+    private SelectTrigger<string>? sizeTrigger;
+    private ComboboxInput? regionInput;
+    private NumberFieldInput? instances;
+    private OtpFieldRoot? code;
+    private SliderRoot? volume;
+    private bool submitted;
+
+    protected override IEnumerable<Task?> Attachments =>
+    [
+        form?.TwinAttached, name?.TwinAttached, terms?.TwinAttached, backups?.TwinAttached, sizeTrigger?.TwinsAttached,
+        regionInput?.TwinAttached, instances?.TwinAttached, code?.TwinAttached, volume?.TwinAttached,
+    ];
+
+    private static ValueTask<FieldValidationResult?> RequireProtocol(FieldValidationArguments args) =>
+        ValueTask.FromResult<FieldValidationResult?>(args.Value is IReadOnlyList<string> { Count: > 0 } ? null : "Choose a protocol");
+}

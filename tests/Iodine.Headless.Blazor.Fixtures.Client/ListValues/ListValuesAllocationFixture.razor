@@ -8,7 +8,9 @@
     `radio-group-allocation` pattern). Per value type, N rounds of what a list root and its items compare on the render path
     over 300 items: ItemEquality.Compare with and without a comparer, FindSelectionIndex single and multiple, Includes and
     both dirty tests; and the collator filter's three predicates over 1,000 item texts per query. Measured with
-    GC.GetTotalAllocatedBytes on the interpreter and rendered as bytes per round.
+    GC.GetTotalAllocatedBytes on the interpreter and rendered as bytes per round: the lowest of five windows, because the
+    runtime itself allocates about 200 bytes once, when it optimizes a method that ran often enough (measured on the Release
+    build 2026-12-16: the bytes move to another operation with a longer warm-up). What a comparison allocates is in every window.
 *@
 <FixtureContainer Name="list-values-allocation" data-rounds="@rounds" data-scenarios="@string.Join(',', results.Select(r => $"{r.Key}={r.Value}"))">
     <button type="button" data-measure @onclick="Measure">Measure</button>
@@ -24,6 +26,7 @@
 @code {
     private const int Items = 300;
     private const int Rounds = 100;
+    private const int Windows = 5;
     private const int FilterRounds = 4;
 
     private readonly Dictionary<string, long> results = [];
@@ -76,14 +79,19 @@
             Check(round());
         }
 
-        long before = GC.GetTotalAllocatedBytes(precise: true);
-        for (int i = 0; i < Rounds; i++)
+        long lowest = long.MaxValue;
+        for (int window = 0; window < Windows; window++)
         {
-            Check(round());
+            long before = GC.GetTotalAllocatedBytes(precise: true);
+            for (int i = 0; i < Rounds / Windows; i++)
+            {
+                Check(round());
+            }
+
+            lowest = Math.Min(lowest, GC.GetTotalAllocatedBytes(precise: true) - before);
         }
 
-        long after = GC.GetTotalAllocatedBytes(precise: true);
-        results[$"{name}/{operation}"] = (after - before) / Rounds;
+        results[$"{name}/{operation}"] = lowest / (Rounds / Windows);
     }
 
     private static void Check(bool result)

@@ -71,7 +71,11 @@ public sealed partial class AutocompletePortal : PartBase<EmptyState>
     }
 
     /// <inheritdoc />
-    protected override void OnParametersSet() => ChildContent = behavior!.Apply(KeepMounted, EnclosingPortal, Id, ChildContent);
+    protected override void OnParametersSet()
+    {
+        ReportSetting(behavior!.KeepMounted != KeepMounted);
+        ChildContent = behavior.Apply(KeepMounted, EnclosingPortal, Id, ChildContent);
+    }
 
     /// <inheritdoc />
     protected override void BuildRenderTree(RenderTreeBuilder builder)

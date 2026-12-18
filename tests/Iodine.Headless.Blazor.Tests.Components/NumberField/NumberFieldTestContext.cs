@@ -152,6 +152,20 @@ public sealed class NumberFieldTestContext : IDisposable
     /// <summary>Gets the text the visible input shows: the last text sent to the <c>number-field</c> module.</summary>
     public string Text => JsonDocument.Parse(NumberFieldOptions[^1]).RootElement.GetProperty("value").GetString()!;
 
+    /// <summary>Gets the revision the last options answer.</summary>
+    public int SentRevision => JsonDocument.Parse(NumberFieldOptions[^1]).RootElement.GetProperty("revision").GetInt32();
+
+    /// <summary>Gets the version of the text sent last.</summary>
+    public int SentVersion => NumberFieldOptions
+        .Select(options => JsonDocument.Parse(options).RootElement.TryGetProperty("version", out JsonElement version) ? version.GetInt32() : 0)
+        .Last(version => version != 0);
+
+    /// <summary>Gets the selection the module gives the input with the last options: the one named, or the end of the text.</summary>
+    public (int Start, int End) Caret =>
+        JsonDocument.Parse(NumberFieldOptions[^1]).RootElement.TryGetProperty("caret", out JsonElement caret)
+            ? (caret[0].GetInt32(), caret[1].GetInt32())
+            : (Text.Length, Text.Length);
+
     /// <summary>The <see cref="NumberFieldTwin"/> attached last.</summary>
     internal NumberFieldTwin NumberFieldTwin() =>
         NumberFieldModule.Invocations["attach"].Select(i => i.Arguments[2]).OfType<DotNetObjectReference<NumberFieldTwin>>().Last().Value;
@@ -211,16 +225,19 @@ public sealed class NumberFieldTestContext : IDisposable
         return cut.InvokeAsync(() => twin.OnInputFocus("""{"event":{"kind":"FocusEvent","type":"focus"}}"""));
     }
 
-    /// <summary>Reports a blur of the visible input with the text it shows, as the module does.</summary>
-    internal Task BlurAsync<TComponent>(IRenderedComponent<TComponent> cut, string text, int revision = 1)
+    /// <summary>Reports a blur of the visible input with the text it shows and the next revision, as the module does.</summary>
+    internal Task BlurAsync<TComponent>(IRenderedComponent<TComponent> cut, string text)
         where TComponent : IComponent
     {
         NumberFieldTwin twin = NumberFieldTwin();
-        string json = JsonSerializer.Serialize(new { text, revision, @event = new { kind = "FocusEvent", type = "blur" } });
+        string json = JsonSerializer.Serialize(new { text, revision = ++inputRevision, @event = new { kind = "FocusEvent", type = "blur" } });
         return cut.InvokeAsync(() => twin.OnInputBlur(json));
     }
 
     private int inputRevision;
+
+    /// <summary>Starts the revisions anew, as the module attached to a new input does.</summary>
+    internal void RestartRevisions() => inputRevision = 0;
 
     /// <summary>Reports an allowed edit of the visible input, as the module does, with the next revision.</summary>
     internal Task ChangeAsync<TComponent>(IRenderedComponent<TComponent> cut, string text)
@@ -231,13 +248,51 @@ public sealed class NumberFieldTestContext : IDisposable
         return cut.InvokeAsync(() => twin.OnInputChange(json));
     }
 
+    /// <summary>Reports what a key did in a text C# may have changed since, with the next revision.</summary>
+    /// <param name="cut">The rendered component.</param>
+    /// <param name="edit">The edit, as the module writes it.</param>
+    /// <param name="text">The text the input shows after it, which only an edit of the field's own text uses.</param>
+    /// <param name="seen">The version of the text the input showed, or <see langword="null"/> for the one sent last.</param>
+    /// <param name="paste">Whether the edit is a paste.</param>
+    internal Task EditAsync<TComponent>(IRenderedComponent<TComponent> cut, object? edit, string text = "unused", int? seen = 0, bool paste = false)
+        where TComponent : IComponent
+    {
+        NumberFieldTwin twin = NumberFieldTwin();
+        string json = JsonSerializer.Serialize(new
+        {
+            text,
+            edit,
+            seen = seen ?? SentVersion,
+            revision = ++inputRevision,
+            @event = new { kind = paste ? "ClipboardEvent" : "InputEvent", type = paste ? "paste" : "input" },
+        });
+        return ReportAsync(() => cut.InvokeAsync(() =>
+        {
+            if (paste)
+            {
+                twin.OnInputPaste(json);
+            }
+            else
+            {
+                twin.OnInputChange(json);
+            }
+        }));
+    }
+
+    private Func<Task> lastReport = static () => Task.CompletedTask;
+
+    private Task ReportAsync(Func<Task> report) => (lastReport = report)();
+
+    /// <summary>Reports the last edit or step key once more, as the module does when the connection lost it or its answer.</summary>
+    internal Task ReportAgainAsync() => lastReport();
+
     /// <summary>Reports a step key the module prevented, with the text the input showed and the next revision.</summary>
     internal Task KeyAsync<TComponent>(IRenderedComponent<TComponent> cut, string key, bool altKey = false, bool shiftKey = false, string? text = null)
         where TComponent : IComponent
     {
         NumberFieldTwin twin = NumberFieldTwin();
         string json = JsonSerializer.Serialize(new { key, text = text ?? Text, revision = ++inputRevision, @event = new { kind = "KeyboardEvent", type = "keydown", key, altKey, shiftKey } });
-        return cut.InvokeAsync(() => twin.OnKeyStep(json));
+        return ReportAsync(() => cut.InvokeAsync(() => twin.OnKeyStep(json)));
     }
 
     /// <summary>Reports a paste the module prevented, with the spliced text and the next revision.</summary>
@@ -249,12 +304,12 @@ public sealed class NumberFieldTestContext : IDisposable
         return cut.InvokeAsync(() => twin.OnInputPaste(json));
     }
 
-    /// <summary>Reports a wheel step of the focused input.</summary>
+    /// <summary>Reports a wheel step of the focused input with the next revision, as the module does.</summary>
     internal Task WheelAsync<TComponent>(IRenderedComponent<TComponent> cut, int direction, bool shiftKey = false, bool altKey = false)
         where TComponent : IComponent
     {
         NumberFieldTwin twin = NumberFieldTwin();
-        string json = JsonSerializer.Serialize(new { direction, @event = new { kind = "WheelEvent", type = "wheel", shiftKey, altKey } });
+        string json = JsonSerializer.Serialize(new { direction, revision = ++inputRevision, @event = new { kind = "WheelEvent", type = "wheel", shiftKey, altKey } });
         return cut.InvokeAsync(() => twin.OnWheelStep(json));
     }
 

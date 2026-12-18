@@ -617,6 +617,23 @@ describe('button module: disabled press suppression', () => {
     expect(pointer(element, 'pointerdown', { pointerType: 'mouse' }).defaultPrevented).toBe(false);
   });
 
+  // The scenario suite, 2026-12-16: on Server the batch that enables a Save button comes a round trip before its option.
+  it('port: a press on an element the last batch shows enabled counts before C# sends the option', () => {
+    const { element, handle, onClick } = mount('button', { native: true, focusableWhenDisabled: true });
+    element.setAttribute('aria-disabled', 'true');
+    handle.update(optionsJson({ native: true, focusableWhenDisabled: true, disabled: true }));
+    expect(click(element).defaultPrevented).toBe(true);
+
+    element.setAttribute('aria-disabled', 'false');
+    expect(pointer(element, 'pointerdown', { pointerType: 'mouse' }).defaultPrevented).toBe(false);
+    expect(click(element).defaultPrevented).toBe(false);
+    expect(keyDown(element, 'Enter').defaultPrevented).toBe(false);
+
+    element.setAttribute('aria-disabled', 'true');
+    expect(click(element).defaultPrevented).toBe(true);
+    expect(onClick).toHaveBeenCalledTimes(3);
+  });
+
   it('reads the disabled flag from the latest update', () => {
     const { element, handle, onClick } = mount('span', { native: false });
 

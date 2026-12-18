@@ -138,6 +138,30 @@ test.describe('<Autocomplete.Root />', () => {
     await expect(options(page).first()).toHaveAttribute('data-highlighted', '');
   });
 
+  // The review of the release-readiness work, 2026-12-17: on Server the close that the Backspace asked for took the keys typed for
+  // the next letter's popup with it, and a kept-mounted list got its highlight a round trip after it opened. Each Enter chose nothing.
+  for (const { what, keys, gap, query } of [
+    { what: 'a, after a wrong letter and a Backspace', keys: ['b', 'Backspace', 'a'], gap: 60, query: {} },
+    { what: 'a that opened a kept-mounted popup', keys: ['a'], gap: 130, query: { keepMounted: true } },
+  ]) {
+    test(`port: Enter ${gap} ms after ${what} chooses the first match, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      await goto(page, mode, { autoHighlight: 'true', items: 'al', animations: '1', ...query });
+      await input(page).focus();
+      for (const key of keys) {
+        await page.keyboard.press(key);
+        // The network's time, not the page's.
+        await page.waitForTimeout(gap);
+      }
+      await page.keyboard.press('Enter');
+
+      await expect(page.getByRole('listbox')).toBeHidden();
+      await expect(input(page)).toHaveValue('alpha');
+    });
+  }
+
   // The Autocomplete audit's F4 (2026-12-01; AUT-STA-05, AUT-STA-12): a typed query that keeps banana first emits no
   // highlight (AriaCombobox.tsx:1213-1227), so the completion the Backspace cleared stays cleared.
   test('port: mode="both" with autoHighlight lets a Backspace shorten a completed match', async ({ page, mode }) => {
@@ -281,6 +305,9 @@ test.describe('<Autocomplete.Root />', () => {
     await expect(input(page)).toHaveValue('');
     await expect.poll(() => recorded(fixture, 'data-value-changes')).toContain(':escape-key');
     expect(await page.evaluate(() => (window as unknown as { escapes: number }).escapes)).toBe(0);
+    // On Server the input hears that nothing is left to clear in a message after the render that shows it; until then each
+    // closed Escape stays the input's (CMB-KEY-05, §9).
+    await settle(fixture);
 
     await input(page).press('Escape');
     await expect.poll(() => page.evaluate(() => (window as unknown as { escapes: number }).escapes)).toBe(1);

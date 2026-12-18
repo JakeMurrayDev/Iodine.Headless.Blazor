@@ -96,6 +96,8 @@ Your styles place the drawer. `SwipeDirection` is `SwipeDirection.Down` by defau
 
 ```razor title="Swipe direction"
 <DrawerRoot TPayload="NoPayload" SwipeDirection="SwipeDirection.Right">
+    ...
+</DrawerRoot>
 ```
 
 <demo name="drawer/position"></demo>

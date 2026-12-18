@@ -1,0 +1,24 @@
+<ContextMenuRoot DefaultOpen="true">
+    <ContextMenuTrigger>Area</ContextMenuTrigger>
+    <ContextMenuPortal>
+        <ContextMenuBackdrop />
+        <ContextMenuPositioner>
+            <ContextMenuPopup>
+                <ContextMenuArrow />
+                <ContextMenuItem>Item</ContextMenuItem>
+                <ContextMenuItem Disabled="true">Disabled</ContextMenuItem>
+                <ContextMenuLinkItem href="/docs">Link</ContextMenuLinkItem>
+                <ContextMenuSeparator />
+                <ContextMenuCheckboxItem DefaultChecked="true"><ContextMenuCheckboxItemIndicator />Checked</ContextMenuCheckboxItem>
+                <ContextMenuGroup>
+                    <ContextMenuGroupLabel>Group</ContextMenuGroupLabel>
+                    <ContextMenuRadioGroup DefaultValue="1">
+                        <ContextMenuRadioItem Value="1"><ContextMenuRadioItemIndicator />One</ContextMenuRadioItem>
+                        <ContextMenuRadioItem Value="2">Two</ContextMenuRadioItem>
+                    </ContextMenuRadioGroup>
+                </ContextMenuGroup>
+                <ContextMenuSubmenuRoot><ContextMenuSubmenuTrigger>More</ContextMenuSubmenuTrigger></ContextMenuSubmenuRoot>
+            </ContextMenuPopup>
+        </ContextMenuPositioner>
+    </ContextMenuPortal>
+</ContextMenuRoot>

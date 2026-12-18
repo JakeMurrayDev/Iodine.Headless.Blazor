@@ -1,0 +1,105 @@
+<ComboboxRoot TValue="Fruit" Items="fruits" @bind-Value="fruit" @bind-Open="open" @bind-InputValue="text" OnValueChange="HandleValueChange" OnInputValueChange="@(args => text = args.Value)"
+              OnOpenChange="@(args => open = args.Value)" OnOpenChangeComplete="@(_ => { })" OnItemHighlighted="@(args => highlighted = args.Highlighted ? args.Value : null)"
+              AutoHighlight="true" HighlightItemOnHover="true" LoopFocus="true" Filter="filter.Contains" ItemToStringLabel="@(item => item.Name)" ItemToStringValue="@(item => item.Id.ToString())"
+              IsItemEqualToValue="@((item, value) => item.Id == value.Id)" Limit="50" Culture="CultureInfo.InvariantCulture" OpenOnInputClick="true" Modal="false"
+              Virtualized="false" Disabled="false" ReadOnly="false" Required="true" Id="fruit" Name="fruit" Form="order" AutoComplete="off" @ref="root">
+    <ComboboxLabel>Fruit</ComboboxLabel>
+    <ComboboxInputGroup>
+        <ComboboxInput Disabled="false" placeholder="Fruit" />
+        <ComboboxClear Disabled="false" KeepMounted="true" NativeButton="true">Clear</ComboboxClear>
+        <ComboboxTrigger Disabled="false" NativeButton="true"><ComboboxIcon /></ComboboxTrigger>
+    </ComboboxInputGroup>
+    <ComboboxValue TValue="Fruit">
+        <Placeholder>None</Placeholder>
+        <ValueContent Context="value">@value?.Name</ValueContent>
+    </ComboboxValue>
+    <ComboboxPortal Container="@("#app")" KeepMounted="true">
+        <ComboboxBackdrop />
+        <ComboboxPositioner Side="Side.Bottom" Align="Align.Start" SideOffset="4" AlignOffset="0" Anchor="@("fruit-anchor")" ArrowPadding="5" Sticky="false"
+                            CollisionAvoidance="@(new CollisionAvoidance(Align: CollisionAvoidanceMode.Shift))" CollisionPadding="@(new PaddingSides { Top = 4 })"
+                            CollisionBoundary="@(new Rect(0, 0, 800, 600))" DisableAnchorTracking="false" PositionMethod="PositionMethod.Fixed">
+            <ComboboxPopup InitialFocus="false" FinalFocus="true">
+                <ComboboxArrow />
+                <ComboboxStatus>@fruits.Count fruits</ComboboxStatus>
+                <ComboboxEmpty>No fruit</ComboboxEmpty>
+                <ComboboxList>
+                    <ItemContent Context="item">
+                        <ComboboxItem Value="item.Value" Index="item.Index" Disabled="false" NativeButton="false">
+                            <ComboboxItemIndicator KeepMounted="true">x</ComboboxItemIndicator>
+                            @item.Value.Name
+                        </ComboboxItem>
+                    </ItemContent>
+                </ComboboxList>
+            </ComboboxPopup>
+        </ComboboxPositioner>
+    </ComboboxPortal>
+</ComboboxRoot>
+
+@* Several values with chips. *@
+<ComboboxRoot Multiple="true" Items="fruits" @bind-Values="basket">
+    <ComboboxChips>
+        <ComboboxValue TValue="Fruit">
+            <ValuesContent Context="values">
+                @foreach (Fruit value in values)
+                {
+                    <ComboboxChip @key="value">@value.Name <ComboboxChipRemove Disabled="false" NativeButton="true">x</ComboboxChipRemove></ComboboxChip>
+                }
+            </ValuesContent>
+        </ComboboxValue>
+        <ComboboxInput />
+    </ComboboxChips>
+</ComboboxRoot>
+<ComboboxRoot TValue="Fruit" Multiple="true" Items="fruits" OnValuesChange="@(args => basket = args.Value)" DefaultValues="fruits" DefaultInputValue="a" />
+<ComboboxRoot TValue="Fruit" Multiple="true" Items="fruits" Values="basket" ValuesChanged="@(values => basket = values)" ValuesExpression="@(() => basket)" />
+<ComboboxRoot TValue="Fruit" Items="fruits" FilteredItems="fruits" Value="@fruit" ValueChanged="@(value => fruit = value)" ValueExpression="@(() => fruit)"
+              InputValue="@text" InputValueChanged="@(value => text = value)"><ComboboxValue TValue="Fruit">static</ComboboxValue></ComboboxRoot>
+
+@* Groups, inline, with the collection part and rows. *@
+<ComboboxRoot ItemGroups="groups" FilteredItemGroups="groups" DefaultValue="fruits[0]" DefaultOpen="false" Inline="true" Grid="true">
+    <ComboboxInput />
+    <ComboboxPortal>
+        <ComboboxPositioner>
+            <ComboboxPopup InitialFocusResolver="@(_ => null)" FinalFocusResolver="@(_ => null)">
+                <ComboboxList>
+                    <GroupContent Context="group">
+                        <ComboboxGroup Items="group.Items">
+                            <ComboboxGroupLabel>@group.Label</ComboboxGroupLabel>
+                            <ComboboxCollection>
+                                <ItemContent Context="item"><ComboboxRow><ComboboxItem Value="item.Value">@item.Value.Name</ComboboxItem></ComboboxRow></ItemContent>
+                            </ComboboxCollection>
+                        </ComboboxGroup>
+                        <ComboboxSeparator Orientation="Orientation.Horizontal" />
+                    </GroupContent>
+                </ComboboxList>
+            </ComboboxPopup>
+        </ComboboxPositioner>
+    </ComboboxPortal>
+</ComboboxRoot>
+
+@code {
+    private readonly IReadOnlyList<Fruit> fruits = [new(1, "Apple"), new(2, "Banana")];
+    private readonly ComboboxFilter<Fruit> filter = ComboboxFilter.Create<Fruit>(multiple: false, CultureInfo.InvariantCulture);
+    private readonly IReadOnlyList<ComboboxItemGroup<Fruit>> groups = [new("All", [new Fruit(1, "Apple")])];
+    private ComboboxRoot<Fruit>? root;
+    private IReadOnlyList<Fruit>? basket = [];
+    private Fruit? fruit;
+    private Fruit? highlighted;
+    private string? text;
+    private bool open;
+
+    private void HandleValueChange(ValueChangeEventArgs<Fruit> args)
+    {
+        if (args.Details is ComboboxChangeEventDetails { IsItemPress: true } details)
+        {
+            details.AllowPropagation();
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        await root!.CloseAsync();
+        root.Unmount();
+    }
+
+    private sealed record Fruit(int Id, string Name);
+}

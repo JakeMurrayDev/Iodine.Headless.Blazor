@@ -1,7 +1,7 @@
 @inject ContentStore Content
 
 @* A live demo in both flavours. The site's flavour switch (CSS or Tailwind) shows one; both are live islands. *@
-<section class="demo" aria-label="Demo">
+<section class="demo" aria-label="Demo: @Name.Replace('/', ' ').Replace('-', ' ')">
     <div class="demo-toolbar">
         <div class="flavour-switch" role="group" aria-label="Styling">
             <button type="button" data-flavour-set="css">CSS</button>
@@ -29,7 +29,7 @@
                 {
                     var isLong = IsLong(files[i].Source);
                     <div class="demo-file" data-file-panel="@i" hidden="@(i != 0)" data-long="@(isLong ? "" : null)">
-                        @((MarkupString)SiteCodeBlockRenderer.RenderFigure(files[i].Language, files.Count == 1 ? files[i].Name : null, files[i].Source))
+                        @((MarkupString)SiteCodeBlockRenderer.RenderFigure(files[i].Language, files.Count == 1 ? files[i].Name : null, files[i].Source, files[i].Name))
                         @if (isLong)
                         {
                             @* Collapsed, it covers the clipped code, so a click anywhere opens it; open, it sticks to the code's foot. *@

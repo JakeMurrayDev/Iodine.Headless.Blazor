@@ -20,6 +20,7 @@ namespace Iodine.Headless.Blazor.Fixtures.Client.PopupFixtures;
 public abstract class PopupSuiteFixtureBase : ComponentBase
 {
     private readonly List<string> openChanges = [];
+    private bool boundOpen;
     private readonly List<string> openChangeCompletes = [];
     private Dictionary<string, string>? query;
 
@@ -62,6 +63,18 @@ public abstract class PopupSuiteFixtureBase : ComponentBase
     /// <param name="name">The option's name.</param>
     /// <returns><see langword="true"/> when the option is <c>true</c> or <c>1</c>; <see langword="null"/> when absent.</returns>
     protected bool? QueryFlag(string name) => Query(name) is { } value ? value is "true" or "1" : null;
+
+    /// <summary>
+    /// Gets the root's open state when <c>bound=true</c> keeps it on this page, as <c>@bind-Open</c> does. The page then has
+    /// a control <c>page-toggle</c>, which changes it with no request, as a Save button of the page does.
+    /// </summary>
+    /// <value>The root's <c>Open</c> and <c>OpenChanged</c>, or <see langword="null"/> for a root that keeps its own.</value>
+    protected Dictionary<string, object>? BoundOpen => QueryFlag("bound") == true
+        ? new(StringComparer.Ordinal) { ["Open"] = boundOpen, ["OpenChanged"] = EventCallback.Factory.Create<bool>(this, value => boundOpen = value) }
+        : null;
+
+    /// <summary>Opens or closes the bound root from the page itself.</summary>
+    protected void ToggleBoundOpen() => boundOpen = !boundOpen;
 
     // The suites' `pressControl` (tests/browser/suites/popupFixture.ts) presses a control marked `data-key-control` with a
     // dispatched Shift keydown, which no dismissal mode reads (a click on the control is an outside press once a real press

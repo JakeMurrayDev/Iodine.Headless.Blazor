@@ -1,3 +1,4 @@
+using Iodine.Headless.Blazor.Fixtures.Client.AccessibilityFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.AccordionFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.AlertDialogFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.Allocation;
@@ -39,6 +40,7 @@ using Iodine.Headless.Blazor.Fixtures.Client.Probe;
 using Iodine.Headless.Blazor.Fixtures.Client.ProgressFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.RadioFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.RadioGroupFixtures;
+using Iodine.Headless.Blazor.Fixtures.Client.ScenarioFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.ScrollAreaFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.ToastFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.ScrollLockFixtures;
@@ -69,6 +71,7 @@ public static class FixtureCatalog
         ["interactions-mousedown"] = new(typeof(InteractionsMouseDownFixture)),
         ["interactions-platform-flags"] = new(typeof(InteractionsPlatformFlagsFixture)),
         ["keep-alive"] = new(typeof(KeepAliveFixture)),
+        ["soak"] = new(typeof(SoakFixtures.SoakFixture)),
         ["button-behavior"] = new(typeof(ButtonBehaviorFixture)),
         ["button-native"] = new(typeof(ButtonNativeFixture)),
         ["button-focusable"] = new(typeof(ButtonFocusableFixture)),
@@ -113,6 +116,8 @@ public static class FixtureCatalog
         ["number-field-hold"] = new(typeof(NumberFieldHoldFixture)),
         ["number-field-form"] = new(typeof(NumberFieldFormFixture)),
         ["number-field-input"] = new(typeof(NumberFieldInputFixture)),
+        ["number-field-latency"] = new(typeof(NumberFieldLatencyFixture)),
+        ["number-field-submit"] = new(typeof(NumberFieldSubmitFixture)),
         ["number-field-scrub"] = new(typeof(NumberFieldScrubFixture)),
         ["number-field-toolbar"] = new(typeof(NumberFieldToolbarFixture)),
         ["otp-field-basic"] = new(typeof(OtpFieldBasicFixture)),
@@ -166,6 +171,7 @@ public static class FixtureCatalog
         ["form-reset"] = new(typeof(FormResetFixture)),
         ["form-switch"] = new(typeof(FormSwitchFixture)),
         ["field-null-dirty"] = new(typeof(FieldNullDirtyFixture)),
+        ["field-long-text"] = new(typeof(FieldLongTextFixture)),
         ["field-label-prerender"] = new(typeof(FieldLabelPrerenderFixture), Prerender: true),
         ["switch-basic"] = new(typeof(SwitchBasicFixture)),
         ["switch-labels"] = new(typeof(SwitchLabelsFixture)),
@@ -428,5 +434,24 @@ public static class FixtureCatalog
         ["toast-anchored"] = new(typeof(ToastAnchoredFixture)),
         ["toast-dialog"] = new(typeof(ToastDialogFixture)),
         ["toast-portal"] = new(typeof(ToastPortalFixture)),
+        // Release readiness 1.0.0: pages composed as a consumer composes them (tests/browser/accessibility*.spec.ts).
+        ["accessibility-controls"] = new(typeof(AccessibilityControlsFixture)),
+        ["accessibility-fields"] = new(typeof(AccessibilityFieldsFixture)),
+        ["accessibility-edit-form"] = new(typeof(AccessibilityEditFormFixture)),
+        ["accessibility-disclosure"] = new(typeof(AccessibilityDisclosureFixture)),
+        ["accessibility-lists"] = new(typeof(AccessibilityListsFixture)),
+        ["accessibility-menus"] = new(typeof(AccessibilityMenusFixture)),
+        ["accessibility-overlays"] = new(typeof(AccessibilityOverlaysFixture)),
+        ["accessibility-toasts"] = new(typeof(AccessibilityToastsFixture)),
+        // Application scenarios (tests/browser/scenarios.*.spec.ts): whole screens written as a consumer would.
+        ["scenario-settings"] = new(typeof(SettingsFixture)),
+        ["scenario-settings-edit-form"] = new(typeof(SettingsEditFormFixture)),
+        ["scenario-data"] = new(typeof(DataFixture)),
+        ["scenario-overlays"] = new(typeof(OverlaysFixture)),
+        ["scenario-live"] = new(typeof(LiveFixture)),
+        ["scenario-order"] = new(typeof(OrderFixture)),
+        ["scenario-churn"] = new(typeof(ChurnFixture)),
+        ["scenario-pace"] = new(typeof(PaceFixture)),
+        ["scenario-keys"] = new(typeof(KeysFixture)),
     };
 }

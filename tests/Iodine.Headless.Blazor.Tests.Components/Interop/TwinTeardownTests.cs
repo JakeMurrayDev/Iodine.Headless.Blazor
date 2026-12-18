@@ -11,6 +11,8 @@ namespace Iodine.Headless.Blazor.Tests.Components.Interop;
 /// flight fails with a <see cref="TaskCanceledException"/> when the interop call times out (a client offline longer than
 /// <c>JSInteropDefaultCallTimeout</c> while the circuit is retained). Disposing the twin must still dispose every other
 /// handle, so their document listeners go, and the <see cref="DotNetObjectReference{TValue}"/> the module calls back through.
+/// The disposal's own calls time out the same way (the scenario suite, 2026-12-15): nobody can act on that failure, and the
+/// renderer ends the circuit for a component whose disposal throws, so the teardown completes quietly.
 /// </summary>
 public sealed class TwinTeardownTests
 {
@@ -37,6 +39,27 @@ public sealed class TwinTeardownTests
         Assert.Throws<ObjectDisposedException>(() => reference.Value);
     }
 
+    // The circuit's end cancels every call still waiting for the browser's answer, and a client that is away lets it time out:
+    // both reach the disposal as a canceled task, which ended the circuit.
+    [Theory(DisplayName = "port: a twin whose dispose call times out while the client is away tears down quietly")]
+    [Trait("Requirement", "ADR04-reattach-in-flight")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_twin_whose_dispose_call_times_out_while_the_client_is_away_tears_down_quietly(bool asTask)
+    {
+        const string Message = "The interop call timed out.";
+        TwoAttachRuntime runtime = new() { DisposeFailure = asTask ? new TaskCanceledException(Message) : new OperationCanceledException(Message) };
+        TestTwin twin = new(runtime);
+        await twin.AttachAsync("base-ui-2", new TestTwinOptions { Threshold = 1 });
+        await twin.AttachAsync("base-ui-3", new TestTwinOptions { Threshold = 2 });
+        DotNetObjectReference<TestTwin> reference = runtime.SelfReference!;
+
+        await twin.DisposeAsync().AsTask().WaitAsync(s_bound, Xunit.TestContext.Current.CancellationToken);
+
+        Assert.Equal(["base-ui-2", "base-ui-3"], runtime.Disposed);
+        Assert.Throws<ObjectDisposedException>(() => reference.Value);
+    }
+
     // `attach` of base-ui-1 waits until FailFirstAttach; every other attach answers at once with a handle that records its
     // `dispose`.
     private sealed class TwoAttachRuntime : IJSRuntime, IJSObjectReference
@@ -44,6 +67,8 @@ public sealed class TwinTeardownTests
         private readonly TaskCompletionSource<IJSObjectReference> first = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public List<string> Disposed { get; } = [];
+
+        public Exception? DisposeFailure { get; init; }
 
         public DotNetObjectReference<TestTwin>? SelfReference { get; private set; }
 
@@ -79,6 +104,10 @@ public sealed class TwinTeardownTests
                 if (identifier == "dispose")
                 {
                     runtime.Disposed.Add(key);
+                    if (runtime.DisposeFailure is { } failure)
+                    {
+                        return ValueTask.FromException<TValue>(failure);
+                    }
                 }
 
                 return ValueTask.FromResult(default(TValue)!);

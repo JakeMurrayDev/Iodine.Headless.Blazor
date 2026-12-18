@@ -151,7 +151,8 @@ export function detachedTriggersConformanceTests(config: DetachedTriggersConfig)
 
   /**
    * Declares a title; one listed open is skipped with its reason, and one listed in `fixme` is a `test.fixme`. `tag` is
-   * Playwright's (`@coverage` marks a coverage title for the red check, ADR 11 Amendments 2026-11-19).
+   * Playwright's (`@coverage` marks a coverage title for the red check, ADR 11 Amendments 2026-11-19; `@development` one that needs the
+   * Debug host, ADR 06 Amendments 2026-12-16).
    */
   function it(title: string, body: (args: { page: Page; mode: RenderMode }) => Promise<void>, { tag }: { tag?: string } = {}): void {
     if (only && !only.includes(title)) {
@@ -340,7 +341,7 @@ export function detachedTriggersConformanceTests(config: DetachedTriggersConfig)
             expect(warnings).toHaveLength(1);
             await expect(fixture).toHaveAttribute('data-handle-open-state', 'true');
             await expectActiveTrigger(page, null);
-          });
+          }, { tag: '@development' });
         }
       });
 
@@ -386,7 +387,7 @@ export function detachedTriggersConformanceTests(config: DetachedTriggersConfig)
           await pressControl(fixture.locator('[data-handle-open="trigger-2"]'));
           await waitForContent(page, '2');
           await expect(fixture).toHaveAttribute('data-handle-open-state', 'true');
-        });
+        }, { tag: '@development' });
 
         it('registers a detached trigger declared after the root', async ({ page, mode }) => {
           await render(page, mode, { mode: 'detached', rootFirst: true });

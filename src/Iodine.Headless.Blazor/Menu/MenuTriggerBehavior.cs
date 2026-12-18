@@ -63,6 +63,7 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
     private readonly Action<ElementReference> capturePreGuard;
     private readonly Action<ElementReference> captureFocusTarget;
     private CompositeItemBehavior? barItem;
+    private IReadOnlyDictionary<string, object>? consumerAttributes;
     private IMenuParentContext? parent;
     private IDisposable? parentSubscription;
     private IDisposable? flagSubscription;
@@ -191,7 +192,17 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
         await referenceSync;
         await barSync;
 
+        // The part can go while the browser answers: what follows would attach a behavior nothing disposes, to no element.
+        if (disposed)
+        {
+            return;
+        }
+
         await SyncGuardsAsync();
+        if (disposed)
+        {
+            return;
+        }
 
         // MNU-KEY-28 (MenuFilterDropdown.tsx:124-150; M5 track 12 under the orchestrator's 2026-11-12 grant): a filterable
         // menu's trigger relays keys to the input through its `menu-filter` handle; a plain menu attaches none.
@@ -267,6 +278,7 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
     {
         this.parameters = parameters;
         this.id = id;
+        consumerAttributes = attributes;
 
         // MenuTrigger.tsx:84, 394-411: a trigger's own parent is a menubar or none.
         IMenuParentContext? bar = parent?.Kind == MenuParentKind.Menubar ? parent : null;
@@ -313,7 +325,15 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
     public void AddAttributes(AttributeList attributes, string? id)
     {
         renders++;
-        button.Disabled = Disabled;
+
+        // The bar's and the root's disabled state can reach the trigger by its subscriptions alone, with no parameter set.
+        bool disabled = Disabled;
+        if (button.Disabled != disabled)
+        {
+            button.Disabled = disabled;
+            barItem?.SetRegistration(id, consumerAttributes, disabled);
+        }
+
         attributes.Set(PopupMarkerAttributes.ClickTrigger, string.Empty);
         // MNU-ARIA-01 (MenuFilterDropdown.tsx:128, M5 track 12 under the orchestrator's 2026-11-12 grant): a filterable
         // menu's popup is a dialog.

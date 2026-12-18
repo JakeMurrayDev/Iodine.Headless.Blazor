@@ -32,7 +32,8 @@
     `label:reason:key` (`none` for no item) in `data-highlights`, and each submenu open request as `open:reason` in
     `data-submenu-changes` (`|`-separated). `data-attached` turns "true" once the root's session has attached and, for a
     filterable root that starts open, its input's and list's `menu-filter` handles, and for an open plain root without
-    `list`, its popup's handles (the list's among them); `data-child-attached` turns "true" once
+    `list`, its popup's handles (the list's among them), and for every root that starts open, the
+    submenu trigger's handles; `data-child-attached` turns "true" once
     the input of a filterable submenu, opened at the start or later, has its handle.
 *@
 <FixtureContainer Name="menu-filter-submenu" data-attached="@(attached ? "true" : "false")" data-child-attached="@(childAttached ? "true" : "false")" data-highlights="@string.Join('|', highlights)" data-submenu-changes="@string.Join('|', submenuChanges)" data-child-value-changes="@string.Join('|', childValueChanges)">
@@ -78,6 +79,7 @@
     private MenuInput? input;
     private MenuList? list;
     private MenuPopup? popup;
+    private MenuSubmenuTrigger? submenuTrigger;
     private bool attached;
     private bool attaching;
     private bool childAttached;
@@ -333,7 +335,7 @@
     </text>;
 
     private RenderFragment Submenu => @<MenuSubmenuRoot OnOpenChange="RecordSubmenu" DefaultOpen="@ChildOpen" @attributes="ChildRootParameters">
-        <MenuSubmenuTrigger data-testid="submenu-trigger" Delay="@(Delay is { } ms ? (Duration?)ms : null)" CloseDelay="@(CloseDelay is { } close ? (Duration?)close : null)" OpenOnHover="@(Hover != "false")">@(Label ?? "Move to")</MenuSubmenuTrigger>
+        <MenuSubmenuTrigger data-testid="submenu-trigger" @ref="submenuTrigger" Delay="@(Delay is { } ms ? (Duration?)ms : null)" CloseDelay="@(CloseDelay is { } close ? (Duration?)close : null)" OpenOnHover="@(Hover != "false")">@(Label ?? "Move to")</MenuSubmenuTrigger>
         <MenuPortal Container="@submenuContainer" KeepMounted="@KeepMounted">
             <MenuPositioner>
                 <MenuPopup data-testid="submenu" class="@(Exiting ? "exiting" : null)">
@@ -395,17 +397,21 @@
         }
 
         // PR 427's CI (run 46175183428): an open plain parent whose popup is its list also waits for the popup's handles,
-        // the list's among them, so a title never focuses an item before the list's handle can see it.
+        // the list's among them, so a title never focuses an item before the list's handle can see it. Every open parent
+        // waits for the submenu trigger's handles (2026-12-16): a title's touch press leaves a frame between its mousedown
+        // and its click, which a finger's doesn't, and a `menu-filter` handle that attached after the pointerdown took that
+        // click for a mouse's and focused the submenu's input.
         bool waitsForPopup = ParentPlain && !Closed && !List;
-        if (waitsForPopup && popup is null)
+        if ((waitsForPopup && popup is null) || (!Closed && submenuTrigger is null))
         {
             attaching = false;
             return;
         }
 
-        await (needsParts
-            ? Task.WhenAll(root.SessionAttached, input!.FilterAttached, list!.FilterAttached)
-            : waitsForPopup ? Task.WhenAll(root.SessionAttached, popup!.TwinAttached) : root.SessionAttached);
+        await Task.WhenAll(
+            root.SessionAttached,
+            needsParts ? Task.WhenAll(input!.FilterAttached, list!.FilterAttached) : waitsForPopup ? popup!.TwinAttached : Task.CompletedTask,
+            submenuTrigger?.TwinsAttached ?? Task.CompletedTask);
         attached = true;
         StateHasChanged();
     }

@@ -79,7 +79,7 @@ public sealed class AutocompleteCollection<TValue> : ComponentBase, IDisposable
     private ComboboxGroupContext<TValue>? Group { get; set; }
 
     /// <summary>Gets or sets the template of an item, rendered once per item with its value and index.</summary>
-    [Parameter]
+    [Parameter, EditorRequired]
     public RenderFragment<ComboboxListItem<TValue>>? ItemContent { get; set; }
 
     /// <inheritdoc />

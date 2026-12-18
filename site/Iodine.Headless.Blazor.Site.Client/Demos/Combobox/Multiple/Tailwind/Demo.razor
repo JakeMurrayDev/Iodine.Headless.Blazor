@@ -1,6 +1,7 @@
 <ComboboxRoot TValue="Language" Items="@s_languages" Multiple="true" ItemToStringLabel="@(static language => language.Value)">
     <div class="flex max-w-md flex-col gap-1.5">
-        <label class="text-sm leading-5 font-medium text-ink-900 dark:text-ink-100" for="combobox-multiple-input-tw">Programming languages</label>
+        @* An open list hides the rest of the page from screen readers, the label with it: aria-labelledby keeps the input's name. *@
+        <label class="text-sm leading-5 font-medium text-ink-900 dark:text-ink-100" id="combobox-multiple-label-tw" for="combobox-multiple-input-tw">Programming languages</label>
         <ComboboxInputGroup class="@ChipsGroupClass">
             @* The chips and the input are rendered from the selection, so the input's hints follow how many are chosen. *@
             <ComboboxValue TValue="Language">
@@ -8,14 +9,14 @@
                     <ComboboxChips class="flex w-full flex-wrap items-center gap-1" aria-label="@(value.Count > 0 ? "Selected languages" : null)">
                         @foreach (Language language in value)
                         {
-                            <ComboboxChip @key="language.Id" class="@ChipClass" aria-label="@language.Value" aria-description="Press Backspace or Delete to remove">
+                            <ComboboxChip @key="language.Id" class="@ChipClass" role="group" aria-label="@language.Value" aria-description="Press Backspace or Delete to remove">
                                 @language.Value
                                 <ComboboxChipRemove class="@ChipRemoveClass" aria-label="@($"Remove {language.Value}")">
                                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="round" style="display: block"><path d="m4.5 4.5 7 7m-7 0 7-7" /></svg>
                                 </ComboboxChipRemove>
                             </ComboboxChip>
                         }
-                        <ComboboxInput id="combobox-multiple-input-tw"
+                        <ComboboxInput id="combobox-multiple-input-tw" aria-labelledby="combobox-multiple-label-tw"
                                        placeholder="@(value.Count > 0 ? "" : "e.g. TypeScript")"
                                        aria-description="@(value.Count > 0 ? $"{value.Count} selected. From the start of the input, press Left Arrow to focus the selected items" : null)"
                                        class="@ChipsInputClass" />
@@ -57,7 +58,7 @@
     // An 18px round button centred in the 26px pill.
     private const string ChipRemoveClass = "flex size-4.5 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-inherit hover:bg-iodine-700/14 dark:hover:bg-iodine-100/14";
 
-    private const string ChipsInputClass = "h-6.5 min-w-12 flex-1 border-0 bg-transparent px-1.5 text-sm leading-5 font-normal text-ink-900 outline-none any-pointer-coarse:text-base placeholder:text-ink-400 dark:text-ink-100 dark:placeholder:text-ink-500";
+    private const string ChipsInputClass = "h-6.5 min-w-12 flex-1 border-0 bg-transparent px-1.5 text-sm leading-5 font-normal text-ink-900 outline-none any-pointer-coarse:text-base placeholder:text-ink-500 dark:text-ink-100 dark:placeholder:text-ink-400";
 
     private const string PopupClass = "w-(--anchor-width) max-w-(--available-width) origin-(--transform-origin) rounded-xl [corner-shape:squircle] border border-iodine-700/22 bg-white/92 bg-clip-padding text-ink-900 backdrop-blur-md backdrop-saturate-150 shadow-[0_16px_36px_-14px_rgb(24_20_29/0.35),inset_0_1px_0_rgb(255_255_255/0.7)] transition-[opacity,scale] duration-200 ease-spring data-starting-style:scale-96 data-starting-style:opacity-0 data-ending-style:scale-98 data-ending-style:opacity-0 data-ending-style:duration-120 data-ending-style:ease-in dark:border-iodine-400/22 dark:bg-ink-850/92 dark:text-ink-100 dark:shadow-[0_16px_40px_-12px_rgb(0_0_0/0.7),inset_0_1px_0_rgb(255_255_255/0.06)]";
 

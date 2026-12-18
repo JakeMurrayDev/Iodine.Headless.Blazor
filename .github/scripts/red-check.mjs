@@ -24,7 +24,7 @@
 //
 // The first half of the file is pure and unit-tested (red-check.test.mjs); the second half drives the tools.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -85,6 +85,28 @@ export function parsePlaywrightCoverage(text) {
     }
   }
   return [...keys];
+}
+
+/**
+ * The lines of a `--test-list` file that run the named titles and no others (ADR 11 Amendments 2026-12-16): the file,
+ * then each title on the way to the test, with Playwright's own delimiter between them. A title that holds the delimiter
+ * or a line break, or that starts or ends with a space, cannot be written that way; its line stops before it, which runs
+ * its whole group or file, and the verdict reads the named titles only.
+ * @param {string} text the output of `playwright test --list --reporter=json`
+ * @param {Iterable<string>} names titles as `parsePlaywrightList` names them
+ * @returns {string[]}
+ */
+export function playwrightTestList(text, names) {
+  const wanted = new Set(names);
+  const lines = new Set();
+  for (const fileSuite of JSON.parse(text).suites ?? []) {
+    for (const { titles } of playwrightSpecs(fileSuite, [])) {
+      if (!wanted.has(`tests/browser/${fileSuite.file}::${titles.join(' > ')}`)) continue;
+      const end = titles.findIndex((title) => /[\u203a\r\n]/.test(title) || title !== title.trim());
+      lines.add([fileSuite.file, ...(end < 0 ? titles : titles.slice(0, end))].join(' \u203a '));
+    }
+  }
+  return [...lines];
 }
 
 /** The Playwright tag of a coverage port. */
@@ -744,9 +766,10 @@ function runLayer(layer, added, resultsDir) {
   }
   // The fixture host is part of what the base branch's src/ must build for.
   if (!dotnetBuild('tests/Iodine.Headless.Blazor.Fixtures', cwd)) return { buildFailed: true, outcomes: new Map() };
-  const files = [...new Set(added.map((key) => key.split('::')[0]))];
+  const list = join(resultsDir, `${layer}.list.txt`);
+  writeFileSync(list, `${playwrightTestList(playwrightListing(cwd), added).join('\n')}\n`);
   const report = join(resultsDir, `${layer}.json`);
-  spawnSync('npx', ['playwright', 'test', ...files, '--reporter=json'], {
+  spawnSync('npx', ['playwright', 'test', '--test-list', list, '--reporter=json'], {
     cwd,
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,

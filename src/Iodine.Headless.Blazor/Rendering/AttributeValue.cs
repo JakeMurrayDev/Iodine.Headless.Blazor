@@ -156,28 +156,6 @@ public readonly struct AttributeValue : IUnion
         }
     }
 
-    /// <summary>Converts an attribute value read back from a <see cref="RenderTreeFrame"/> to an <see cref="AttributeValue"/>.</summary>
-    /// <param name="value">
-    /// The frame's attribute value. The builder has already reduced it to a string, a boxed <see langword="true"/> (or the
-    /// empty string on WebAssembly), an untyped callback or a delegate.
-    /// </param>
-    /// <returns>
-    /// The absent value for <see langword="null"/>; the matching case for a string, Boolean, <see cref="EventCallback"/> or
-    /// delegate; and the string representation of anything else.
-    /// </returns>
-    public static AttributeValue FromFrameValue(object? value)
-    {
-        return value switch
-        {
-            null => default,
-            string text => new AttributeValue(text),
-            bool flag => new AttributeValue(flag),
-            EventCallback untyped => new AttributeValue(untyped),
-            MulticastDelegate handler => new AttributeValue(handler),
-            _ => new AttributeValue(value.ToString() ?? string.Empty),
-        };
-    }
-
     /// <summary>Gets the string value, if this instance holds one.</summary>
     /// <param name="value">
     /// When this method returns, the string value if the kind is <see cref="AttributeValueKind.String"/>; otherwise,
@@ -322,6 +300,30 @@ public readonly struct AttributeValue : IUnion
         AttributeValueKind.Delegate => reference!.GetType().Name,
         _ => string.Empty,
     };
+
+    // Internal from 1.0.0 (2026-12-15): the argument is what a render tree frame holds, which is Blazor's to change; a
+    // consumer converts with FromObject.
+    /// <summary>Converts an attribute value read back from a <see cref="RenderTreeFrame"/> to an <see cref="AttributeValue"/>.</summary>
+    /// <param name="value">
+    /// The frame's attribute value. The builder has already reduced it to a string, a boxed <see langword="true"/> (or the
+    /// empty string on WebAssembly), an untyped callback or a delegate.
+    /// </param>
+    /// <returns>
+    /// The absent value for <see langword="null"/>; the matching case for a string, Boolean, <see cref="EventCallback"/> or
+    /// delegate; and the string representation of anything else.
+    /// </returns>
+    internal static AttributeValue FromFrameValue(object? value)
+    {
+        return value switch
+        {
+            null => default,
+            string text => new AttributeValue(text),
+            bool flag => new AttributeValue(flag),
+            EventCallback untyped => new AttributeValue(untyped),
+            MulticastDelegate handler => new AttributeValue(handler),
+            _ => new AttributeValue(value.ToString() ?? string.Empty),
+        };
+    }
 
     // A boxed EventCallback<T> can only be invoked when T is known, and the interface that unpacks it is internal to
     // Blazor. RenderTreeBuilder.AddAttribute(int, string, object) performs that unpacking for element attributes, so

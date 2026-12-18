@@ -1,0 +1,9 @@
+<ToolbarRoot Disabled="false" LoopFocus="true" Orientation="Orientation.Horizontal" aria-label="Formatting">
+    <ToolbarGroup Disabled="false"><ToolbarButton Disabled="false" FocusableWhenDisabled="true" NativeButton="true">Bold</ToolbarButton></ToolbarGroup>
+    <ToolbarSeparator Orientation="Orientation.Vertical" />
+    <ToolbarLink href="/history">History</ToolbarLink>
+    <ToolbarInput DefaultValue="12" Disabled="false" FocusableWhenDisabled="true" aria-label="Size" />
+    <ToolbarButton>
+        <RenderFunction Context="props"><ToggleGroup><Toggle @attributes="props.Attributes" Value="b">B</Toggle></ToggleGroup></RenderFunction>
+    </ToolbarButton>
+</ToolbarRoot>

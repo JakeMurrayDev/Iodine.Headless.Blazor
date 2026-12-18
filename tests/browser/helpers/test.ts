@@ -1,10 +1,21 @@
+/// <reference types="node" />
 import { test as base, type BrowserContext, type Page, type PlaywrightWorkerOptions, type TestInfo } from '@playwright/test';
+import { exclusionReason } from '../cross-browser';
+import { fillEngineGaps, tabThroughControls } from './engine';
 
 export type RenderMode = 'server' | 'wasm';
 
 type TestOptions = {
   /** The render mode this project exercises; the route segment of every fixture URL (ADR 06 §2). */
   mode: RenderMode;
+};
+
+type TestFixtures = {
+  /**
+   * Skips a title the cross-browser suite excludes on this engine, with its reason in the report (tests/browser/cross-browser.ts).
+   * The prefix is what `.github/scripts/nightly-summary.mjs` counts. Nothing on Chromium.
+   */
+  crossBrowserExclusion: void;
 };
 
 type WorkerFixtures = {
@@ -14,6 +25,12 @@ type WorkerFixtures = {
    * workers; the `wasm-warmup` project warms the host's side (first-request asset pipeline) and fails fast.
    */
   workerContext: BrowserContext;
+
+  /**
+   * On Firefox and WebKit (the cross-browser projects), `fillEngineGaps` on every context of the worker's browser, the
+   * ones a title opens itself included. Nothing on Chromium.
+   */
+  engineGaps: void;
 };
 
 type TraceOption = PlaywrightWorkerOptions['trace'];
@@ -60,11 +77,40 @@ export async function restartTracing(context: BrowserContext, trace: TraceOption
   });
 }
 
-export const test = base.extend<TestOptions, WorkerFixtures>({
+export const test = base.extend<TestOptions & TestFixtures, WorkerFixtures>({
   mode: ['server', { option: true }],
 
+  crossBrowserExclusion: [
+    async ({ browserName, mode }, use, testInfo) => {
+      const [file, ...path] = testInfo.titlePath;
+      const reason = exclusionReason(browserName, mode, file!, path);
+      testInfo.skip(reason !== undefined, `cross-browser: ${reason}`);
+      await use();
+    },
+    { auto: true },
+  ],
+
+  engineGaps: [
+    async ({ browser, browserName }, use) => {
+      if (browserName !== 'chromium') {
+        const newContext = browser.newContext.bind(browser);
+        browser.newContext = async (options) => {
+          const context = await newContext(options);
+          await fillEngineGaps(context);
+          if (browserName === 'webkit' && process.platform === 'darwin') {
+            context.on('page', tabThroughControls);
+          }
+          return context;
+        };
+      }
+      await use();
+    },
+    { scope: 'worker', auto: true },
+  ],
+
   workerContext: [
-    async ({ browser }, use) => {
+    async ({ browser, engineGaps }, use) => {
+      void engineGaps;
       const context = await browser.newContext();
       await use(context);
       await context.close();

@@ -61,6 +61,9 @@ internal sealed record FormControlOptions
     // 2026-12-03); each property reads it only for its own kind of control.
     private readonly string? defaultOrCommitValue;
 
+    // ADR 16 rule 7 as above: ReportKeys and ReportFocus share one byte, the last the record has before it grows to 80.
+    private readonly Reports extraReports;
+
     /// <summary>Gets the token of the enclosing form.</summary>
     /// <value>
     /// The token the form's own attach registered its element under, which the module compares the input's form owner
@@ -84,8 +87,8 @@ internal sealed record FormControlOptions
     // revision it applied, so the module does not write an echo of an earlier keystroke over the keys typed since.
     /// <summary>Gets the input revision of the last <c>input</c> report the consumer's value answers.</summary>
     /// <value>
-    /// The revision; the module writes <see cref="Value"/> only when it is not older than its last <c>input</c> report, or
-    /// when <see cref="Rollback"/> is set. The default, 0, is not sent.
+    /// The revision; the module writes <see cref="Value"/> only when it is not older than its last <c>input</c> report. The
+    /// default, 0, is not sent.
     /// </value>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int ValueRevision
@@ -97,8 +100,8 @@ internal sealed record FormControlOptions
     // FLD-API-15 under the revision rule: the answer to an edit the consumer did not apply.
     /// <summary>Gets a value indicating whether the update reverts an edit the consumer did not apply.</summary>
     /// <value>
-    /// <see langword="true"/> on the one update that answers the rejected edit: the module writes <see cref="Value"/>
-    /// whatever its revision. The default, <see langword="false"/>, is not sent.
+    /// <see langword="true"/> on the one update that answers the rejected edit, which is sent although <see cref="Value"/>
+    /// has not changed. The default, <see langword="false"/>, is not sent.
     /// </value>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Rollback
@@ -134,7 +137,24 @@ internal sealed record FormControlOptions
 
     /// <summary>Gets a value indicating whether the module reports every keydown.</summary>
     /// <value><see langword="true"/> while the consumer has a keydown handler; otherwise only Enter on an input is reported.</value>
-    public bool ReportKeys { get; init; }
+    public bool ReportKeys
+    {
+        get => (extraReports & Reports.Keys) != 0;
+        init => extraReports = value ? extraReports | Reports.Keys : extraReports & ~Reports.Keys;
+    }
+
+    // FLD-FOC-01; ADR 04 Amendments 2026-12-16.
+    /// <summary>Gets a value indicating whether the module reports each focus of the element.</summary>
+    /// <value>
+    /// <see langword="true"/> for a field's control without a focus handler of the consumer's: the report carries no value,
+    /// which a Blazor event handler on the element would send with every focus. The default, <see langword="false"/>, is not sent.
+    /// </value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ReportFocus
+    {
+        get => (extraReports & Reports.Focus) != 0;
+        init => extraReports = value ? extraReports | Reports.Focus : extraReports & ~Reports.Focus;
+    }
 
     /// <summary>Gets a value indicating whether the control is disabled.</summary>
     /// <value>When it turns <see langword="false"/>, the module reports whether the element already has focus.</value>
@@ -182,6 +202,14 @@ internal sealed record FormControlOptions
     /// <summary>Gets or sets a value indicating whether each <c>change</c> is reported as an autofill and the committed value restored.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ReportAutofill { get; init; }
+
+    [Flags]
+    private enum Reports : byte
+    {
+        None = 0,
+        Keys = 1,
+        Focus = 2,
+    }
 }
 
 /// <summary>The options of an attached field label.</summary>

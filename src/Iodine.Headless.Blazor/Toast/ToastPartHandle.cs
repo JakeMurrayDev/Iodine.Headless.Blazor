@@ -20,6 +20,8 @@ internal sealed class ToastPartHandle
     private ElementReference? attachedElement;
     private ToastOptions? sentOptions;
     private ElementReference[] sentReferences = [];
+    private int calls;
+    private int sentCall;
     private bool frozen;
     private string? frozenStyle;
     private string? renderedStyle;
@@ -81,12 +83,14 @@ internal sealed class ToastPartHandle
     public Task SyncAsync(ElementReference? element, ToastOptions options, ElementReference[] references)
     {
         // The steady state of a render that changed nothing the module reads sends nothing and allocates nothing.
+        int call = ++calls;
         if (disposed || (handle is not null && SameElement(element, attachedElement) && options == sentOptions && SameReferences(references, sentReferences)))
         {
+            sentCall = call;
             return Task.CompletedTask;
         }
 
-        return SyncCoreAsync(element, options, references);
+        return SyncCoreAsync(element, options, references, call);
     }
 
     /// <summary>Adds an element to a part's references.</summary>
@@ -121,7 +125,7 @@ internal sealed class ToastPartHandle
     public static bool SameElement(ElementReference? left, ElementReference? right) =>
         left is { } l ? right is { } r && string.Equals(l.Id, r.Id, StringComparison.Ordinal) && ReferenceEquals(l.Context, r.Context) : right is null;
 
-    private async Task SyncCoreAsync(ElementReference? element, ToastOptions options, ElementReference[] references)
+    private async Task SyncCoreAsync(ElementReference? element, ToastOptions options, ElementReference[] references, int call)
     {
         if (!SameElement(element, attachedElement))
         {
@@ -157,6 +161,7 @@ internal sealed class ToastPartHandle
 
                 sentOptions = options;
                 sentReferences = references;
+                sentCall = call;
                 attaching = AttachAsync(target, options, ToReferences(references));
             }
 
@@ -167,6 +172,13 @@ internal sealed class ToastPartHandle
             }
         }
 
+        // The renders that wait for one attach resume in no set order: the newest one's options win.
+        if (call < sentCall)
+        {
+            return;
+        }
+
+        sentCall = call;
         if (options != sentOptions || !SameReferences(references, sentReferences))
         {
             sentOptions = options;

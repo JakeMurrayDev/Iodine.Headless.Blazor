@@ -167,6 +167,33 @@ test.describe('<Combobox.Input />', () => {
       await expect(input(page)).toHaveValue('');
     });
 
+    // CMB-STA-20 (AriaCombobox.tsx:1291-1308): the clear's commit syncs the input to the cleared label. The port left that sync
+    // to the next event, which wrote the empty label over the first character typed (the accessibility review, 2026-12-16).
+    // Only an app that does not observe the value shows it: a callback's render of the root's parent ran the sync in time. So
+    // the case has no callback, and the title renders nothing (settle) between the Escape and the first key.
+    for (const latency of [0, 150]) {
+      test(`port: text typed after Escape cleared the value stays${latency === 0 ? '' : ', under circuit latency on Server'}`, async ({ page, mode }) => {
+        test.skip(latency !== 0 && mode !== 'server', 'Server only: the delayed circuit has no WebAssembly counterpart');
+        if (latency !== 0) {
+          await delayCircuit(page, latency);
+        }
+        const fixture = await goto(page, mode, 'escape-clear-unobserved');
+        await input(page).focus();
+        await input(page).press('Escape');
+        await expect(input(page)).toHaveValue('');
+
+        await input(page).press('a');
+        await expect(input(page)).toHaveAttribute('aria-expanded', 'true');
+        await settle(fixture);
+        await expect(input(page)).toHaveValue('a');
+
+        await input(page).pressSequentially('pp', { delay: 40 });
+        await settle(fixture);
+        await expect(input(page)).toHaveValue('app');
+        await expect(page.getByRole('option')).toHaveText(['apple']);
+      });
+    }
+
     // Issue 353: the title above failed on Server with "apple" after its last Escape. Each popup render while the popup's
     // first attach awaited its module created another twin, which the popup's disposal never reached; a close then removed
     // the element before such a twin's attach went out, the module threw "no element for the reference", the circuit ended

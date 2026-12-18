@@ -253,7 +253,8 @@ test.describe('allocation', () => {
   // A record struct still compares through EqualityComparer<T> (ADR 05 Amendments 2026-10-20, "Is<T> on the WebAssembly
   // interpreter", as amended 2026-10-23): measured 2026-11-04, 192 bytes per comparison pair and 19,232 per single lookup
   // over 300 items. The title pins the profile, so a change of the platform turns it red.
-  test('port: the item equality boxes a record struct on the interpreter', async ({ page, mode }) => {
+  // The Debug build's: on a Release build the interpreter stops boxing once it has optimized the lookup (2026-12-16).
+  test('port: the item equality boxes a record struct on the interpreter', { tag: '@development' }, async ({ page, mode }) => {
     test.skip(mode !== 'wasm', 'the probe is about the WebAssembly interpreter; Server runs CoreCLR');
     const probe = await gotoFixture(page, mode, 'list-values-allocation');
 

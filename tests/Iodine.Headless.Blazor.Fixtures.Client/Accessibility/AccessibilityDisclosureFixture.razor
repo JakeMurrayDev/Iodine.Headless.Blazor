@@ -1,0 +1,120 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.AccessibilityFixtures
+@using Iodine.Headless.Blazor
+@inherits AccessibilityFixtureBase
+
+@*
+    The `accessibility-disclosure` fixture: Accordion, Collapsible, Tabs (horizontal and vertical), ScrollArea and
+    NavigationMenu.
+*@
+<AccessibilityPage Name="accessibility-disclosure" Title="Disclosure" Attached="@Attached">
+    <NavigationMenuRoot TValue="string" @ref="navigation" aria-label="Site">
+        <NavigationMenuList class="a11y-row">
+            <NavigationMenuItem>
+                <NavigationMenuTrigger @ref="products">Products <NavigationMenuIcon><AccessibilityIcon Shape="down" /></NavigationMenuIcon></NavigationMenuTrigger>
+                <NavigationMenuContent>
+                    <ul>
+                        <li><NavigationMenuLink href="#databases">Databases</NavigationMenuLink></li>
+                        <li><NavigationMenuLink href="#storage">Storage</NavigationMenuLink></li>
+                    </ul>
+                </NavigationMenuContent>
+            </NavigationMenuItem>
+            <NavigationMenuItem>
+                <NavigationMenuTrigger>Company</NavigationMenuTrigger>
+                <NavigationMenuContent>
+                    <ul><li><NavigationMenuLink href="#careers">Careers</NavigationMenuLink></li></ul>
+                </NavigationMenuContent>
+            </NavigationMenuItem>
+            <NavigationMenuItem><NavigationMenuLink href="#pricing" Active="true">Pricing</NavigationMenuLink></NavigationMenuItem>
+        </NavigationMenuList>
+        <NavigationMenuPortal>
+            <NavigationMenuPositioner class="a11y-positioner">
+                <NavigationMenuPopup class="a11y-popup"><NavigationMenuViewport /></NavigationMenuPopup>
+            </NavigationMenuPositioner>
+        </NavigationMenuPortal>
+    </NavigationMenuRoot>
+
+    <section aria-labelledby="accordion">
+        <h2 id="accordion">Accordion</h2>
+        <AccordionRoot TValue="string" DefaultValue="s_open">
+            <AccordionItem TValue="string" Value="@("what")">
+                <AccordionHeader TValue="string"><AccordionTrigger TValue="string" @ref="what">What is it?</AccordionTrigger></AccordionHeader>
+                <AccordionPanel TValue="string">A library.</AccordionPanel>
+            </AccordionItem>
+            <AccordionItem TValue="string" Value="@("why")">
+                <AccordionHeader TValue="string"><AccordionTrigger TValue="string">Why use it?</AccordionTrigger></AccordionHeader>
+                <AccordionPanel TValue="string">To save time.</AccordionPanel>
+            </AccordionItem>
+            <AccordionItem TValue="string" Value="@("when")" Disabled="true">
+                <AccordionHeader TValue="string"><AccordionTrigger TValue="string">When is it ready?</AccordionTrigger></AccordionHeader>
+                <AccordionPanel TValue="string">Soon.</AccordionPanel>
+            </AccordionItem>
+        </AccordionRoot>
+    </section>
+
+    <section aria-labelledby="collapsible">
+        <h2 id="collapsible">Collapsible</h2>
+        <CollapsibleRoot>
+            <CollapsibleTrigger @ref="keys">Recovery keys</CollapsibleTrigger>
+            <CollapsiblePanel>alien-bean-pasta</CollapsiblePanel>
+        </CollapsibleRoot>
+        <CollapsibleRoot Disabled="true">
+            <CollapsibleTrigger>Locked keys</CollapsibleTrigger>
+            <CollapsiblePanel>none</CollapsiblePanel>
+        </CollapsibleRoot>
+    </section>
+
+    <section aria-labelledby="tabs">
+        <h2 id="tabs">Tabs</h2>
+        <TabsRoot TValue="string" DefaultValue="@("overview")">
+            <TabsList @ref="list" aria-label="Project" class="a11y-row">
+                <TabsTab TValue="string" Value="@("overview")">Overview</TabsTab>
+                <TabsTab TValue="string" Value="@("issues")">Issues</TabsTab>
+                <TabsTab TValue="string" Value="@("wiki")" Disabled="true">Wiki</TabsTab>
+                <TabsIndicator />
+            </TabsList>
+            <TabsPanel TValue="string" Value="@("overview")">Numbers.</TabsPanel>
+            <TabsPanel TValue="string" Value="@("issues")">No issues.</TabsPanel>
+            <TabsPanel TValue="string" Value="@("wiki")">No pages.</TabsPanel>
+        </TabsRoot>
+        <TabsRoot TValue="string" DefaultValue="@("profile")" Orientation="Orientation.Vertical">
+            <TabsList aria-label="Settings">
+                <TabsTab TValue="string" Value="@("profile")">Profile</TabsTab>
+                <TabsTab TValue="string" Value="@("security")">Security</TabsTab>
+            </TabsList>
+            <TabsPanel TValue="string" Value="@("profile")" KeepMounted="true">Your profile.</TabsPanel>
+            <TabsPanel TValue="string" Value="@("security")" KeepMounted="true">Your keys.</TabsPanel>
+        </TabsRoot>
+    </section>
+
+    <section aria-labelledby="scroll">
+        <h2 id="scroll">Scroll area</h2>
+        <ScrollAreaRoot class="a11y-scroll">
+            <ScrollAreaViewport @ref="viewport" data-a11y-viewport="" aria-label="Release notes" role="region">
+                <ScrollAreaContent>
+                    @for (int line = 1; line <= 20; line++)
+                    {
+                        <p>Line @line</p>
+                    }
+                </ScrollAreaContent>
+            </ScrollAreaViewport>
+            <ScrollAreaScrollbar><ScrollAreaThumb /></ScrollAreaScrollbar>
+        </ScrollAreaRoot>
+    </section>
+</AccessibilityPage>
+
+@code {
+    private static readonly string[] s_open = ["what"];
+
+    private NavigationMenuRoot<string>? navigation;
+    private NavigationMenuTrigger? products;
+    private AccordionTrigger<string>? what;
+    private CollapsibleTrigger? keys;
+    private TabsList? list;
+    private ScrollAreaViewport? viewport;
+
+    protected override IEnumerable<Task?> Attachments =>
+    [
+        navigation?.TwinsAttached, products?.TwinsAttached, what?.TwinAttached, keys?.TwinAttached, list?.TwinAttached,
+        viewport?.TwinAttached,
+    ];
+}

@@ -223,4 +223,13 @@ internal sealed record CompositeItemRegistration(
     /// <value><see langword="true"/> for a native <c>button</c>; the default is <see langword="false"/>, which is not sent.</value>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ButtonNative { get; init; }
+
+    // The second review of the fixes, 2026-12-16: composite-and-list-navigation.md, the keys held for a submenu's trigger.
+    /// <summary>Gets a value indicating whether the item opens a submenu, with a list of its own.</summary>
+    /// <value>
+    /// <see langword="true"/> for a submenu's trigger, whose own handles attach after the list's, so that a key that opens
+    /// the submenu waits for them; the default is <see langword="false"/>, which is not sent.
+    /// </value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SubmenuTrigger { get; init; }
 }

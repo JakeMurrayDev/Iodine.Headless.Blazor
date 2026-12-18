@@ -455,8 +455,25 @@ public sealed partial class CheckboxRoot : PartBase<CheckboxRootState>
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         await behavior!.AfterRenderAsync(Enabled, Element, RootId, composite: CompositeContext is not null);
+
+        // The part can go while the browser answers: what follows would attach a behavior nothing disposes, to no element.
+        if (IsDisposed)
+        {
+            return;
+        }
+
         await AttachInputAsync();
+        if (IsDisposed)
+        {
+            return;
+        }
+
         await fieldBehavior!.AfterRenderAsync(Element, RootId, GeneratedId!, input, InputId);
+        if (IsDisposed)
+        {
+            return;
+        }
+
         RegisterChildId();
         RegisterMember();
         group?.BoxRendered();

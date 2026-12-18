@@ -80,6 +80,7 @@ public sealed partial class FieldRoot : PartBase<FieldRootState>
     private readonly Action fieldsetChanged;
     private FieldRootContext? context;
     private FieldsetRootContext? fieldset;
+    private bool applied;
     private FieldRootState? state;
     private FieldStateSnapshot renderedSnapshot;
 
@@ -227,9 +228,16 @@ public sealed partial class FieldRoot : PartBase<FieldRootState>
     protected override void OnParametersSet()
     {
         using FieldRootContext.BatchScope batch = context!.Batch();
+        bool disabled = context.State.Disabled;
         context.SetForm(FormScope);
         context.SetFieldsetDisabled(fieldset?.Disabled ?? false);
         context.SetParameters(Name, Disabled, Invalid, Dirty, Touched, Validate, ValidationMode, ValidationDebounceTime?.ToMilliseconds() ?? 0);
+        if (applied && disabled != context.State.Disabled)
+        {
+            IdGenerator.ConfigurationChanged();
+        }
+
+        applied = true;
     }
 
     /// <inheritdoc />

@@ -23,7 +23,7 @@ import {
   skipListNavigation,
 } from './composite';
 import { eventInfo } from './event-info';
-import { isVirtualPointerEvent } from './interactions';
+import { getCommittedOpen, isVirtualPointerEvent } from './interactions';
 import { platform } from './platform';
 import {
   createTwinChannel,
@@ -420,7 +420,8 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   };
 
   const onInput = (event: Event): void => {
-    if (composing) {
+    // React's value tracker: an event that leaves the text as it was is no change. Firefox sends one after compositionend.
+    if (composing || input.value === shownValue) {
       return;
     }
     commit(event);
@@ -644,8 +645,10 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
         return;
       }
       const wasOpen = options.open === true;
+      const wasKeyboardOpen = options.keyboardOpen === true;
       options = parseOptions<MenuFilterOptions>(optionsJson);
-      if (!wasOpen && options.open === true) {
+      // FilterDropdownRoot.tsx:60-68: both follow a change of the keyboard open too, as when a key moves an open menu to another trigger.
+      if (options.open === true && (!wasOpen || (options.keyboardOpen === true) !== wasKeyboardOpen)) {
         focusVisible = input.ownerDocument.activeElement === input || options.keyboardOpen === true;
         keyboardModality = options.keyboardOpen === true;
       }
@@ -877,7 +880,10 @@ function attachTrigger(trigger: HTMLElement, initial: MenuFilterOptions, channel
 
   const onKeyDown = (event: KeyboardEvent): void => {
     const owner = options.menuKey ? owners.get(options.menuKey) : undefined;
-    if (options.open !== true || options.inBar === true || owner === undefined) {
+    // MNU-KEY-28's note of 2026-12-17: every trigger of the menu reads the same open state, and it changes with the commit.
+    // This trigger's own options follow its render, a round trip later on Server, and an inactive trigger has no render.
+    const isOpen = getCommittedOpen(options.menuKey) ?? options.open === true;
+    if (!isOpen || options.inBar === true || owner === undefined) {
       return;
     }
     // Design point 6 (a): the consumer's onKeyDown may keep the key on the trigger (MenuFilterDropdown.tsx:131-150 runs

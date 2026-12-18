@@ -1,0 +1,14 @@
+<Form Errors="@(new FormErrors { ["url"] = "Taken" })">
+    <FieldRoot Name="url"><FieldControl /><FieldError /></FieldRoot>
+</Form>
+<Form @ref="form">
+    <ConsumerApp.Consumer.UrlValidator />
+    <FieldRoot Name="url"><FieldControl /><FieldError /></FieldRoot>
+    <FormErrorSummary />
+</Form>
+
+@code {
+    private Form form = null!;
+
+    protected override Task OnAfterRenderAsync(bool firstRender) => firstRender ? form.ValidateAsync() : Task.CompletedTask;
+}

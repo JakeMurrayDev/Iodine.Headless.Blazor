@@ -1,0 +1,7 @@
+CheckboxGroup: <div role="group">
+  CheckboxRoot: <span aria-checked="mixed" aria-controls="id1 id2" data-indeterminate data-parent id="id3" role="checkbox" tabindex="0">
+  <input aria-hidden="true" id="id4" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="-1" type="checkbox">
+  CheckboxRoot: <span aria-checked="true" data-checked id="id1" role="checkbox" tabindex="0">
+  <input aria-hidden="true" checked id="id5" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="-1" type="checkbox" value="a">
+  CheckboxRoot: <span aria-checked="false" data-unchecked id="id2" role="checkbox" tabindex="0">
+  <input aria-hidden="true" id="id6" style="clip-path: inset(50%); overflow: hidden; white-space: nowrap; border: 0; padding: 0; width: 1px; height: 1px; margin: 0; position: fixed; top: 0; left: 0" tabindex="-1" type="checkbox" value>

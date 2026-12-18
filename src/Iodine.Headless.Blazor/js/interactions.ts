@@ -20,11 +20,15 @@
 import { classifyClick, dispatchClickWithModifiers, type InteractionType } from './button';
 import { decide } from './decide';
 import { activeElement, closest, contains, getTarget, isElement, isHTMLElement, isMouseWithinBounds, observeBackdropInsertions, ownerDocument, ownerWindow, platform } from './dom';
+import { takeEarlyPress } from './early-press';
 import { eventInfo, type EventInfo } from './event-info';
 import { cancelFrame, requestFrame } from './transitions';
 import {
   attachTarget,
   createTwinChannel,
+  type Delivery,
+  deliveryOf,
+  disposeWithCircuit,
   type AttachTarget,
   parseOptions,
   type DotNetTwin,
@@ -163,6 +167,12 @@ export interface ClickOptions {
    * NavigationMenu's `toggle: isActiveItem` (NAV-PTR-05); `toggle` is not read with it.
    */
   toggleActive?: boolean | null;
+  /**
+   * Whether a mousedown makes its trigger the session's reference for the press, before its toggle is decided: Combobox's
+   * trigger with the input outside the popup (ComboboxTrigger.tsx:196-199). The open leaves the reference the input, so a
+   * click without a mousedown (a script's, a key's) keeps an open popup open.
+   */
+  takesReference?: boolean | null;
   /** Whether strictly mouse-like presses are dropped. */
   ignoreMouse?: boolean | null;
   // FLT-PTR-06
@@ -632,6 +642,47 @@ export interface SessionData {
 export const LIST_OPEN_FOCUS_KEY = 'iodine.composite.openFocus';
 
 /**
+ * The key of the session data slot the `composite` module sets while the focus of a list that mounted with the open waits
+ * for its frame. The page keeps one queued focus, so a focus manager that attaches then waits for that frame (2026-12-17).
+ */
+export const LIST_QUEUED_FOCUS_KEY = 'iodine.composite.queuedFocus';
+
+/**
+ * The key of the session data slot where the `composite` module marks where the user took the focus while the list's open
+ * awaited C#, with a Tab or a press elsewhere (2026-12-16). That open takes no focus from there.
+ */
+export const LIST_MOVED_ON_KEY = 'iodine.composite.movedOn';
+
+/** The mark of {@link LIST_MOVED_ON_KEY}: the element that has the focus. */
+export interface ListMovedOn {
+  readonly to: Element;
+  /** Whether that open has closed: the next one takes the focus again. */
+  closed?: boolean;
+}
+
+/**
+ * Tells whether the focus still is where the user took it while the list's open awaited C#.
+ * @param session The session of the list's popup.
+ * @returns Whether the open leaves the focus alone.
+ */
+export function hasMovedOn(session: InteractionSession): boolean {
+  const mark = session.dataRef.current[LIST_MOVED_ON_KEY] as ListMovedOn | undefined;
+  return mark !== undefined && activeElement(ownerDocument(mark.to)) === mark.to;
+}
+
+/** The key of the session data slot where the `composite` module takes a close that has to wait for keys (2026-12-16). */
+export const LIST_KEPT_KEYS_KEY = 'iodine.composite.keptKeys';
+
+/**
+ * Puts a close of the list's popup behind the keys the list still holds for an Enter: pressed before the focus left, it
+ * chooses its item first.
+ * @param to The element that has the focus, or takes it next.
+ * @param close Asks for the close.
+ * @returns Whether the close waits; otherwise the caller asks for it.
+ */
+export type CloseBehindKeptKeys = (to: Element | null, close: () => void) => boolean;
+
+/**
  * The key of the session data slot where this module marks a collapsed reopen: an open requested in the same task as a
  * close request of the same session, which React's batching would collapse into no change at all (issue 372, design point
  * 10l-1 (a), chosen by the user 2026-11-26). A focus manager reads it at the initial focus of the open whose recorded open
@@ -717,6 +768,8 @@ interface PendingRequest {
   open: boolean;
   reason: string;
   event: Event | undefined;
+  /** The trigger a press was made on. */
+  trigger?: Element;
 }
 
 // ADR 04 Amendments 2026-12-01 (the effective open state; audit 2026-12-01, popover-tooltip F1, F2 and composite F1).
@@ -760,6 +813,8 @@ interface SessionRecord extends InteractionSession {
   pending: PendingRequest | null;
   /** The session's close request C# has not answered yet, or `null` (design point 13.9, gap 14). */
   closeInFlight: CloseClaim | null;
+  /** Whether the session's last request was a close C# has neither committed nor canceled (`isOpenTakenBack`). */
+  openTakenBack: boolean;
   /**
    * This module's own close whose claim a session update ended (the answered counter's re-arm, or a relay that left the
    * popup open) before its invocation's answer said whether it closed the popup, or `null`; the drops wait for that answer
@@ -775,8 +830,14 @@ interface SessionRecord extends InteractionSession {
    * the pending request, the popup counts as open for Escape dismissal (`isOpenForDismissal`).
    */
   pressOpen: PendingRequest | null;
+  /** The trigger whose key made the list ask for an open that awaits C# (`requestListOpen`), or `null`: the popup counts as open for Escape too. */
+  listOpen: Element | null;
+  /** The input whose typed text made C# open the popup, while that open is on its way (`expectTypedOpen`), or `null`. */
+  typedOpen: Element | null;
   /** The trigger request in flight, the session's effective open state (`effectiveOpen`), or `null`. */
   inFlight: InFlightRequest | null;
+  /** Ends the watch over the session's last request (`awaitAnswer`), or `null` while none is awaited. */
+  stopWatch: (() => void) | null;
   /** The `ran` number last applied. */
   ran: number;
   /** The number of the request the collapsed-reopen mark names while that request is unanswered, else 0. */
@@ -799,6 +860,8 @@ interface SessionRecord extends InteractionSession {
   changeListeners: Set<() => void>;
   /** Called once a claimed close in flight is no longer, after its answer's state is applied (`subscribeCloseSettled`). */
   closeSettledListeners: Set<() => void>;
+  /** Whether the listeners above run for a close that was lost with the connection. */
+  closeLost: boolean;
   /** The elements the session's attached list floating handles listen on (`noteListFloating`). */
   listFloatings: Set<Element>;
   /** Called when the session's first list floating handle attaches (`subscribeListFloating`). */
@@ -806,9 +869,9 @@ interface SessionRecord extends InteractionSession {
   /**
    * The closes the session dropped while another close was in flight, in order, each with the page's time of its drop
    * (ADR 04 Amendments 2026-12-03, the final review): the first is sent once that close settles canceled; a committed
-   * close, or any committed closed state, discards them.
+   * close, or any committed closed state, discards them (`discardDroppedCloses`).
    */
-  droppedCloses: { readonly at: number; readonly replay: () => void }[];
+  droppedCloses: DroppedClose[];
   /** How many times a claimed close settled: tells a replay that sent nothing from one WebAssembly answered inside it. */
   closeSettles: number;
   treeEvents: SessionEvents;
@@ -902,11 +965,15 @@ function createSessionRecord(token: string): SessionRecord {
     answered: 0,
     pending: null,
     closeInFlight: null,
+    openTakenBack: false,
     closeAwaitingAnswer: null,
     requestedCloseSequence: 0,
     optimisticOpenEvent: null,
     pressOpen: null,
+    listOpen: null,
+    typedOpen: null,
     inFlight: null,
+    stopWatch: null,
     ran: 0,
     collapsedReopenRequest: 0,
     outsidePressEnabled: true,
@@ -919,6 +986,7 @@ function createSessionRecord(token: string): SessionRecord {
     nodeView: undefined,
     changeListeners: new Set(),
     closeSettledListeners: new Set(),
+    closeLost: false,
     listFloatings: new Set(),
     listFloatingListeners: new Set(),
     droppedCloses: [],
@@ -1027,6 +1095,7 @@ export function releaseSession(session: InteractionSession): void {
   if (record.references <= 0 && sessions.get(record.token) === record) {
     sessions.delete(record.token);
     record.positionListeners.clear();
+    stopAwaitingAnswer(record);
     // Issue 367: a bar menu's unarmed window ends with its session.
     endUnarmedBarOpen(record);
   }
@@ -1039,6 +1108,16 @@ export function releaseSession(session: InteractionSession): void {
  */
 export function getSession(token: string): InteractionSession | undefined {
   return sessions.get(token);
+}
+
+/**
+ * Returns the open state C# last committed for a popup, which reaches its session ahead of the parts' own updates.
+ * @param token The session token.
+ * @returns The open state, or `undefined` until the session's own handle has attached, when nothing but the parts know it.
+ */
+export function getCommittedOpen(token: string | null | undefined): boolean | undefined {
+  const record = token ? sessions.get(token) : undefined;
+  return record?.channel ? record.open : undefined;
 }
 
 /**
@@ -1117,6 +1196,7 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   const relay = options.relay ?? null;
   const reference = record.domReferenceElement;
   const answered = role.answered ?? 0;
+  let declined = false;
   const answeredRequest = (relay !== null && relay.revision !== record.lastRevision) || answered !== record.answered;
   const claim = record.closeInFlight;
   const closeWasInFlight = claim !== null;
@@ -1157,6 +1237,8 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
       record.pending = null;
       record.optimisticOpenEvent = null;
       record.pressOpen = null;
+      record.listOpen = null;
+      record.openTakenBack &&= open;
       syncOpenEvent(record, open, event);
       if (open && !record.open) {
         reconcileCollapsedReopen(record, relay.reason, event);
@@ -1187,6 +1269,9 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
     record.placement = undefined;
   }
   record.open = open;
+  if (open) {
+    record.typedOpen = null;
+  }
   // Design point 13.4 (1): C#'s answer replaces a hand-off's pending anchor with the active trigger it committed, or
   // reverts it when the hand-off was canceled.
   if (answeredRequest) {
@@ -1202,7 +1287,9 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
     // A canceled close moves no revision: the name it was given does not wait for a later close.
     record.namedTrigger = null;
     // ADR 04 Amendments 2026-11-11: C# answers a press it declined (canceled or vetoed), which stops counting as open.
+    declined = record.pressOpen !== null || record.listOpen !== null;
     record.pressOpen = null;
+    record.listOpen = null;
     rollBackOptimisticOpenEvent(record);
     rearmDismiss(record);
   }
@@ -1225,11 +1312,19 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   if (!record.open) {
     // A committed closed state ends any close a module dropped meanwhile, as Base UI's later close finds the popup closed.
     if (!closeWasInFlight || record.closeInFlight !== null) {
-      record.droppedCloses.length = 0;
+      discardDroppedCloses(record);
     }
   }
   if (claim !== null && record.closeInFlight === null) {
     settleEndedClaim(record, claim);
+  }
+  // Another request can still wait for its own answer.
+  if (!awaitsAnswer(record)) {
+    stopAwaitingAnswer(record);
+  }
+  // Last, as a key the list held can ask for an open of its own.
+  if (declined) {
+    record.events.emit(OPEN_DECLINED_EVENT);
   }
 }
 
@@ -1295,6 +1390,69 @@ function forgetRequest(record: SessionRecord, number: number): void {
   if (record.collapsedReopenRequest === number) {
     record.collapsedReopenRequest = 0;
     delete record.dataRef.current[COLLAPSED_REOPEN_KEY];
+  }
+}
+
+// The release-readiness work of 2026-12-17: Blazor sends nothing again after a connection that dropped and came back, and the
+// page hears of neither the request nor the answer that was lost with it. What waited for that answer waited for ever: the
+// trigger held every key for a list that never came, and the popup took no close. 1.0.0-rc.2 had the second alone.
+function awaitsAnswer(record: SessionRecord): boolean {
+  return [record.inFlight, record.pressOpen, record.listOpen, record.pendingAnchor, record.closeInFlight, record.closeAwaitingAnswer].some((waits) => waits !== null);
+}
+
+/** Watches over the session's request just sent, until C# answers it or it turns out to be lost (`TwinChannel.whenUnanswered`). */
+function awaitAnswer(record: SessionRecord, channel: TwinChannel, delivery: Delivery): void {
+  stopAwaitingAnswer(record);
+  if (awaitsAnswer(record)) {
+    record.stopWatch = channel.whenUnanswered(delivery, () => {
+      record.stopWatch = null;
+      forgetUnanswered(record);
+    });
+  }
+}
+
+/**
+ * Watches over a close a module asked for on its own twin, after it claimed it (`claimSessionClose`).
+ * @param session The session.
+ * @param channel The module's channel.
+ * @param delivery The request just sent.
+ */
+export function awaitSessionAnswer(session: InteractionSession, channel: TwinChannel, delivery: Delivery): void {
+  awaitAnswer(session as SessionRecord, channel, delivery);
+}
+
+function stopAwaitingAnswer(record: SessionRecord): void {
+  record.stopWatch?.();
+  record.stopWatch = null;
+}
+
+// Ends every wait of the session as C#'s answer to a canceled request does, so the committed state counts again. The open a
+// typed text asks for is the input's to watch.
+function forgetUnanswered(record: SessionRecord): void {
+  const declined = record.typedOpen === null && (record.pressOpen !== null || record.listOpen !== null);
+  if (record.inFlight !== null) {
+    forgetRequest(record, record.inFlight.number);
+  }
+  if (record.pendingAnchor !== null) {
+    record.pendingAnchor = null;
+    record.pendingAnchorMark = null;
+    notifyPositionListeners(record);
+  }
+  setPressOpen(record, null);
+  setListOpen(record, null);
+  rollBackOptimisticOpenEvent(record);
+  rearmDismiss(record);
+  const claim = record.closeInFlight ?? record.closeAwaitingAnswer;
+  if (claim !== null) {
+    record.closeInFlight = null;
+    record.closeAwaitingAnswer = null;
+    claim.onLost?.();
+    record.closeLost = true;
+    notifyCloseSettled(record, 'canceled');
+    record.closeLost = false;
+  }
+  if (declined) {
+    record.events.emit(OPEN_DECLINED_EVENT, true);
   }
 }
 
@@ -1557,12 +1715,18 @@ function requestOpenChange(
   // (`applySessionOptions`) and the request's own invocation, which answers with the store's result (`answerClose`; a
   // trigger's or the floating element's twin routes its request to the store directly, and a canceled one moves neither
   // counter). Marked before the call, which WebAssembly answers inside it.
-  const claim = open ? null : claimClose(record, true);
+  const claim = open ? null : claimClose(record, true, reason);
   if (!open && claim === null) {
     // Dropped: the caller does not disarm for a request it did not send. PR 400's verifier nit: nor is a dropped close a
     // close request of the task, so an open after it is no collapsed reopen. The final review of 2026-12-03: Base UI runs
     // this close after the first one; if C# cancels that one, this one is sent then.
-    record.droppedCloses.push({ at: performance.now(), replay: () => void requestOpenChange(record, channel, open, reason, event, trigger, extra) });
+    // A close known to be lost settles seconds later: a press outside is not sent then if the focus has come back since.
+    const replay = (): void => {
+      if (!(record.closeLost && reason === 'outside-press' && holdsFocus(record))) {
+        requestOpenChange(record, channel, open, reason, event, trigger, extra);
+      }
+    };
+    record.droppedCloses.push({ at: performance.now(), replay });
     return false;
   }
   // ADR 04 Amendments 2026-12-01: numbered before the collapsed-reopen mark, which remembers the number, and in flight
@@ -1580,20 +1744,26 @@ function requestOpenChange(
     ...extra,
     ...(number === 0 ? {} : { request: number }),
   };
+  record.openTakenBack = !open;
+  const send = () => {
+    const call = channel.request(payload);
+    awaitAnswer(record, channel, deliveryOf(call));
+    return call;
+  };
   if (open) {
     record.pending = { open, reason, event };
     // ADR 04 Amendments 2026-10-28 (design point 13.4 (1) of M4 track 6, settled by the orchestrator 2026-10-28; ADR 01's
     // hand-off row): an open naming another trigger while open makes that trigger the session's reference at once, as
     // Base UI's store does inside `setOpen`, until C# answers the request (the boundary of a close in flight above).
     if (!trigger || !record.open || trigger === record.domReferenceElement) {
-      void channel.request(payload).catch(() => forgetRequest(record, number));
+      void send().catch(() => forgetRequest(record, number));
       return true;
     }
     const anchor = {};
     record.pendingAnchor = trigger;
     record.pendingAnchorMark = anchor;
     notifyPositionListeners(record);
-    void channel.request(payload).catch(() => forgetRequest(record, number)).finally(() => {
+    void send().catch(() => forgetRequest(record, number)).finally(() => {
       if (record.pendingAnchorMark === anchor) {
         const reference = record.domReferenceElement;
         record.pendingAnchor = null;
@@ -1607,7 +1777,7 @@ function requestOpenChange(
   }
   noteCloseRequest(record);
   record.pending = { open, reason, event };
-  void channel.request(payload).then(
+  void send().then(
     (applied) => answerClose(record, claim!, applied),
     () => {
       forgetRequest(record, number);
@@ -1624,15 +1794,19 @@ function requestOpenChange(
 interface CloseClaim {
   /** Whether the claim is this module's own request, whose invocation answers with the store's result. */
   readonly byRequest: boolean;
+  /** The reason the close was asked for. */
+  readonly reason: string;
   /** The store's result once the request's invocation answered: whether it applied the close. */
   applied?: boolean;
+  /** Called when the answer can no longer come (`awaitAnswer`). */
+  readonly onLost: (() => void) | undefined;
 }
 
-function claimClose(record: SessionRecord, byRequest: boolean): CloseClaim | null {
+function claimClose(record: SessionRecord, byRequest: boolean, reason: string, onLost?: () => void): CloseClaim | null {
   if (record.closeInFlight !== null) {
     return null;
   }
-  const claim: CloseClaim = { byRequest };
+  const claim: CloseClaim = { byRequest, reason, onLost };
   record.closeInFlight = claim;
   return claim;
 }
@@ -1669,15 +1843,18 @@ function outcomeOf(applied: boolean | undefined): CloseOutcome {
 /**
  * Claims the session's one close request in flight (design point 13.9 of M4 track 6, widened to the session by ADR 04
  * Amendments 2026-10-29, gap 14): a module that sends a close through its own twin (the focus manager's focus-out) claims
- * it before the report, so the session's handles send no second close while C# has not answered the first. A session
+ * it before the report, so the session's handles send no second close while C# has not answered the first, and hands the
+ * report to `awaitSessionAnswer` after it. A session
  * update whose relay revision or answered counter moved clears the claim.
  * @param session The session.
+ * @param reason The reason the close is asked for.
+ * @param onLost Called when the report or its answer was lost with the connection; the claim is released then.
  * @returns The release to call once C# answered the request, canceled or not (with `true` when the answer says it closed the
  * popup), or `null` while a close is in flight.
  */
-export function claimSessionClose(session: InteractionSession): ((committed?: boolean) => void) | null {
+export function claimSessionClose(session: InteractionSession, reason = 'focus-out', onLost?: () => void): ((committed?: boolean) => void) | null {
   const record = session as SessionRecord;
-  const claim = claimClose(record, false);
+  const claim = claimClose(record, false, reason, onLost);
   if (claim === null) {
     return null;
   }
@@ -1687,6 +1864,16 @@ export function claimSessionClose(session: InteractionSession): ((committed?: bo
       notifyCloseSettled(record, outcomeOf(committed));
     }
   };
+}
+
+/** A close a module dropped while another close of its session was in flight. */
+interface DroppedClose {
+  /** The page's time of the drop. */
+  readonly at: number;
+  /** Sends the close again. */
+  readonly replay: () => void;
+  /** The popup's anchor, where the focus left the popup for the page and no close tells the anchor's component. */
+  readonly focusLeft?: Element | null;
 }
 
 /**
@@ -1704,9 +1891,15 @@ type CloseOutcome = 'committed' | 'canceled' | 'unknown';
 // tell.
 function notifyCloseSettled(record: SessionRecord, outcome: CloseOutcome): void {
   if (outcome !== 'canceled' || !record.open) {
-    record.droppedCloses.length = 0;
+    discardDroppedCloses(record);
+  }
+  if (outcome === 'canceled') {
+    record.openTakenBack = false;
   }
   record.closeSettles += 1;
+  if (!awaitsAnswer(record)) {
+    stopAwaitingAnswer(record);
+  }
   notifyCloseSettledListeners(record);
   let sentNothing = false;
   while (record.closeInFlight === null && record.droppedCloses.length > 0) {
@@ -1732,9 +1925,43 @@ function notifyCloseSettledListeners(record: SessionRecord): void {
  * sent once that close settles canceled (ADR 04 Amendments 2026-12-03, the final review).
  * @param session The session.
  * @param replay Sends the dropped close again.
+ * @param focusOut Whether the focus left the popup for the page, which the anchor's component hears of when the close in
+ * flight commits (`onFocusLeftBehindClose`).
  */
-export function noteDroppedClose(session: InteractionSession, replay: () => void): void {
-  (session as SessionRecord).droppedCloses.push({ at: performance.now(), replay });
+export function noteDroppedClose(session: InteractionSession, replay: () => void, focusOut = false): void {
+  const record = session as SessionRecord;
+  const reason = record.closeInFlight?.reason;
+  const anchor = focusOut && reason !== 'focus-out' && reason !== 'outside-press' ? record.domReferenceElement : null;
+  record.droppedCloses.push({ at: performance.now(), replay, focusLeft: anchor });
+}
+
+// Base UI's close moves the focus back to the trigger before the next key, so a Tab behind an Escape leaves from the trigger,
+// and a field hears its blur. On Server the Tab can leave from the popup while the Escape's close is in flight: the trigger has
+// no blur, and the focus-out's close is dropped (ADR 04 Amendments 2026-12-16). A focus-out or outside-press close tells the
+// field by itself (SEL-FOC-10).
+const focusLeftListeners = new WeakMap<Element, () => void>();
+
+/**
+ * Listens for a focus that left an anchor's popup for the page behind another close, once that close commits.
+ * @param anchor The popup's anchor.
+ * @param listener Called after the commit.
+ * @returns Stops listening.
+ */
+export function onFocusLeftBehindClose(anchor: Element, listener: () => void): () => void {
+  focusLeftListeners.set(anchor, listener);
+  return () => {
+    if (focusLeftListeners.get(anchor) === listener) {
+      focusLeftListeners.delete(anchor);
+    }
+  };
+}
+
+function discardDroppedCloses(record: SessionRecord): void {
+  const dropped = record.droppedCloses.splice(0);
+  const anchor = record.open ? undefined : dropped.find((close) => close.focusLeft)?.focusLeft;
+  if (anchor) {
+    focusLeftListeners.get(anchor)?.();
+  }
 }
 
 /**
@@ -1759,6 +1986,16 @@ export function hasDroppedCloseBefore(session: InteractionSession, at: number): 
 export function isSessionCloseInFlight(session: InteractionSession): boolean {
   const record = session as SessionRecord;
   return record.closeInFlight !== null || record.closeAwaitingAnswer !== null;
+}
+
+/**
+ * Determines whether the listeners of `subscribeCloseSettled` run because a close was lost with the connection, so whoever
+ * asked for it may have left the popup seconds ago.
+ * @param session The session.
+ * @returns `true` while those listeners run.
+ */
+export function isSessionCloseLost(session: InteractionSession): boolean {
+  return (session as SessionRecord).closeLost;
 }
 
 /**
@@ -2224,12 +2461,94 @@ function rearmDismiss(record: SessionRecord): void {
 // committed (the relay), or canceled or vetoed (the answered counter, which a declined press moves, (b1)). Outside presses
 // keep the committed state, so the opening press can never count as outside its own popup.
 /**
- * Whether a session counts as open for Escape dismissal: it is open, or a press's request to open it awaits C#.
+ * Whether a session counts as open for Escape dismissal: it is open, or a press's or a list key's request to open it awaits C#.
  * @param record The session.
- * @returns `true` while open or while the press-requested open is the pending request.
+ * @returns `true` while open, while the press-requested open is the pending request, or while a list's open awaits C#.
  */
 function isOpenForDismissal(record: SessionRecord): boolean {
-  return record.open || (record.pressOpen !== null && record.pending === record.pressOpen);
+  return record.open || record.listOpen !== null || (record.pressOpen !== null && record.pending === record.pressOpen);
+}
+
+/** The session event of an open a press or a list's key asked for that C# answered without opening, or, with `true`, never answered. */
+export const OPEN_DECLINED_EVENT = 'opendeclined';
+
+// The review of the scenario suite, 2026-12-16: in Base UI the next key after the opening press or arrow key meets the open
+// popup. On Server it comes inside the request's round trip, while the session is closed.
+/**
+ * The trigger whose press, list key or focus asked for the open that awaits C#, or the input whose typed text did.
+ * @param session The session.
+ * @returns The trigger, or `null` while the popup is open or no such open is pending.
+ */
+export function openingTriggerOf(session: InteractionSession): Element | null {
+  const record = session as SessionRecord;
+  if (record.open) {
+    return null;
+  }
+  if (record.typedOpen !== null) {
+    return record.typedOpen;
+  }
+  if (isOpenForDismissal(record)) {
+    // Not the request in flight: C# says it ran that one before a popup kept mounted tells the session of its open.
+    return record.listOpen ?? record.pressOpen?.trigger ?? null;
+  }
+  // The next menu of a bar opens as its trigger takes the focus.
+  const asked = record.inFlight;
+  return asked !== null && asked.open && asked.reason === 'trigger-focus' ? asked.trigger : null;
+}
+
+/**
+ * Whether an Escape or a press took the session's open back: the open or its list may still arrive, and the close after it.
+ * @param session The session.
+ * @returns `true` until that close commits or is canceled, or another open is asked for.
+ */
+export function isOpenTakenBack(session: InteractionSession): boolean {
+  return (session as SessionRecord).openTakenBack;
+}
+
+// The scenario suite, 2026-12-15: the same round trip after a key. Base UI's popup is open from its arrow key's commit, so an
+// Escape right after closes it; on Server the closed session left that Escape to the dialog around the list.
+/**
+ * Sends a list's request to open its popup on a key, and counts the popup as open for Escape dismissal until C# answers:
+ * with the commit, or through the answered counter when nothing opened.
+ * @param session The session.
+ * @param trigger The trigger the key was pressed on.
+ * @param channel The handle's channel; WebAssembly's answers inside `send`.
+ * @param send Sends the request.
+ */
+export function requestListOpen(session: InteractionSession, trigger: Element, channel: TwinChannel, send: () => Delivery): void {
+  const record = session as SessionRecord;
+  record.openTakenBack = false;
+  setListOpen(record, record.open ? null : trigger);
+  const delivery = send();
+  if (channel.synchronous) {
+    setListOpen(record, null);
+  } else if (record.listOpen !== null) {
+    awaitAnswer(record, channel, delivery);
+  }
+}
+
+// The review of the fixes, 2026-12-16: Base UI opens a Combobox in its typed change's handler. On Server C# decides that open,
+// so nothing here has asked for it. The input handles its own Escape meanwhile, so the dismissal does not count it as open.
+/**
+ * Notes that C# is about to open the popup for a text typed into an input, or that it answered the text without opening.
+ * @param session The session.
+ * @param input The input, or `null` when no open comes.
+ */
+export function expectTypedOpen(session: InteractionSession, input: Element | null): void {
+  const record = session as SessionRecord;
+  const ends = input === null && record.typedOpen !== null;
+  record.typedOpen = record.open ? null : input;
+  record.openTakenBack &&= input === null;
+  if (ends) {
+    record.events.emit(OPEN_DECLINED_EVENT);
+  }
+}
+
+function setListOpen(record: SessionRecord, trigger: Element | null): void {
+  if (record.listOpen !== trigger) {
+    record.listOpen = trigger;
+    (record.slots.get('dismiss') as DismissState | undefined)?.resync?.();
+  }
 }
 
 /**
@@ -2243,6 +2562,15 @@ function setPressOpen(record: SessionRecord, request: PendingRequest | null): vo
   }
   record.pressOpen = request;
   (record.slots.get('dismiss') as DismissState | undefined)?.resync?.();
+}
+
+/**
+ * Whether a session is a dialog's (Dialog, AlertDialog, Drawer), by the press rule C# sends for dialogs alone.
+ * @param session The session.
+ * @returns `true` for a dialog's session.
+ */
+export function isDialogSession(session: InteractionSession): boolean {
+  return ((session as SessionRecord).slots.get('dismiss') as DismissState | undefined)?.options?.singleTouch === true;
 }
 
 function dismissState(record: SessionRecord): DismissState {
@@ -2449,6 +2777,13 @@ function hasBlockingChild(record: SessionRecord, bubbleKey: '__escapeKeyBubbles'
 // useDismiss.ts:180-185.
 function isEventWithinOwnElements(record: SessionRecord, event: Event): boolean {
   return isEventTargetWithin(event, record.floatingElement) || isEventTargetWithin(event, record.domReferenceElement);
+}
+
+// Whether the focus is in the popup, on one of its triggers (a Combobox's input is one) or in an open popup inside it.
+function holdsFocus(record: SessionRecord): boolean {
+  const active = activeElement(ownerDocument(record.floatingElement));
+  const children = getNodeChildren(record.tree.nodesRef.current, record.token).map((node) => node.context?.elements?.floating ?? null);
+  return [record.floatingElement, ...children].some((element) => contains(element, active)) || record.triggerElements.hasMatchingElement((trigger) => contains(trigger, active));
 }
 
 // FLT-KEY-01, FLT-KEY-02, FLT-EVT-05; ADR 04 Amendments 2026-10-27 and 2026-11-24 (issue 251).
@@ -3415,6 +3750,7 @@ function createClickController(context: HandleContext): Controller {
   const element = context.element as HTMLElement;
   const frame = createFrameRequest();
   const touchOpenTimeout = createTimer();
+  const earlyPressTimer = createTimer();
   let pointerType: 'mouse' | 'pen' | 'touch' | 'virtual' | string | undefined;
   // The enhanced click handler's last pointerdown type (PSH-ALG-19), kept apart from useClick's own record.
   let lastPressPointerType: PressInteractionType = '';
@@ -3457,9 +3793,10 @@ function createClickController(context: HandleContext): Controller {
       ...(deferred ? { deferred } : {}),
       request: number,
     };
-    const request: PendingRequest = { open: nextOpen, reason, event };
+    const request: PendingRequest = { open: nextOpen, reason, event, trigger: pressed };
     record.pending = request;
     if (nextOpen) {
+      record.openTakenBack = false;
       recordOptimisticOpenEvent(record, request);
       noteBarMenuOpenRequest(record);
     }
@@ -3476,7 +3813,9 @@ function createClickController(context: HandleContext): Controller {
       return;
     }
     decide(channel, PRESS_POINT, event, 'run');
-    void channel.invoke('OnPress', { ...payload, event: eventInfo(event) }).catch(() => forgetRequest(record, number));
+    const call = channel.invoke('OnPress', { ...payload, event: eventInfo(event) });
+    awaitAnswer(record, channel, deliveryOf(call));
+    void call.catch(() => forgetRequest(record, number));
   };
 
   // FLT-PTR-04: a touch open waits `touchOpenDelay`; a close never waits.
@@ -3500,7 +3839,8 @@ function createClickController(context: HandleContext): Controller {
   ) => {
     const options = clickOptions();
     const openEvent = effectiveOpenEvent(record);
-    const hasClickedOnInactiveTrigger = effectiveReference(record) !== currentTarget;
+    const tookReference = options?.takesReference === true && event.type === 'mousedown';
+    const hasClickedOnInactiveTrigger = !tookReference && effectiveReference(record) !== currentTarget;
     if (open && hasClickedOnInactiveTrigger) {
       return true;
     }
@@ -3520,6 +3860,19 @@ function createClickController(context: HandleContext): Controller {
     return false;
   };
 
+  // Base UI's `isOpenedByThisTrigger`, from the effective state: C#'s options say it a round trip after the change.
+  const openedHere = () => effectiveOpen(record) && effectiveReference(record) === element;
+
+  // MBR-PTR-02 (MenuTrigger.tsx:197-203): a bar trigger presses on `click` while it is the trigger of its open menu and on
+  // `mousedown` otherwise.
+  const pressEvent = () => {
+    const options = clickOptions();
+    if (options?.event && options.mouseDownAction === 'open') {
+      return openedHere() ? 'click' : 'mousedown';
+    }
+    return options?.event ?? 'click';
+  };
+
   const onPointerDown = (event: PointerEvent) => {
     pointerType = isMouseLikePointerType(event.pointerType, true) && isVirtualPointerEvent(event) ? 'virtual' : event.pointerType;
     if (!event.defaultPrevented) {
@@ -3530,7 +3883,7 @@ function createClickController(context: HandleContext): Controller {
   // FLT-PTR-02: the mousedown paths (no M4 consumer; built and proven at L3).
   const onMouseDown = (event: MouseEvent) => {
     const options = clickOptions();
-    const eventOption = options?.event ?? 'click';
+    const eventOption = pressEvent();
     const type = pointerType;
     if (event.button !== 0 || eventOption === 'click' || (isMouseLikePointerType(type, true) && options?.ignoreMouse)) {
       return;
@@ -3546,13 +3899,13 @@ function createClickController(context: HandleContext): Controller {
     frame.request(() => setOpenWithTouchDelay(nextOpen, event, element, type, true));
   };
 
-  // PSH-ALG-20 (useMixedToggleClickHandler.ts:12-43; MenuTrigger.tsx:209-213): a mousedown whose action matches the popup's
-  // state arms a one-shot suppression of the trigger's next click; the next document click, which follows the trigger's
-  // own listener, disarms it.
+  // PSH-ALG-20 (useMixedToggleClickHandler.ts:12-43; MenuTrigger.tsx:209-213): a mousedown whose action matches this trigger's
+  // state (its menu can be open from another trigger) arms a one-shot suppression of the trigger's next click; the next
+  // document click, which follows the trigger's own listener, disarms it.
   let ignoreClick = false;
   const armMixedToggle = (event: MouseEvent) => {
     const action = clickOptions()?.mouseDownAction;
-    const open = effectiveOpen(record);
+    const open = openedHere();
     if ((action === 'open' && !open) || (action === 'close' && open)) {
       ignoreClick = true;
       ownerDocument(event.currentTarget as Element).addEventListener(
@@ -3567,12 +3920,13 @@ function createClickController(context: HandleContext): Controller {
 
   // FLT-PTR-03.
   const onClick = (event: MouseEvent) => {
+    takeEarlyPress(element);
     if (ignoreClick) {
       ignoreClick = false;
       return;
     }
     const options = clickOptions();
-    const eventOption = options?.event ?? 'click';
+    const eventOption = pressEvent();
     if (eventOption === 'mousedown-only') {
       return;
     }
@@ -3638,9 +3992,23 @@ function createClickController(context: HandleContext): Controller {
     startedEvent = null;
     frame.cancel();
     touchOpenTimeout.clear();
+    earlyPressTimer.clear();
   };
 
   install();
+
+  // A press made before the trigger listened (early-press.ts) opens the popup now, in a task of its own, once C# has the
+  // handle. It only opens: a popup open by then was opened meanwhile, as by the consumer's own handler for the press. Its
+  // dispatch is over, so it takes the verdict of the consumer's onclick that ran there, as a deferred press does.
+  const earlyPress = takeEarlyPress(element);
+  if (earlyPress !== null && clickOptions() !== null) {
+    earlyPressTimer.start(0, () => {
+      if (!effectiveOpen(record)) {
+        markPressRequest(record, earlyPress);
+        press(true, earlyPress, element, true);
+      }
+    });
+  }
   return {
     update() {
       const options = clickOptions();
@@ -4931,7 +5299,11 @@ function createHoverReferenceController(context: HandleContext): Controller {
         x: event.clientX,
         y: event.clientY,
         onClose() {
-          clearPointerEvents();
+          // NAV-PTR-12: Base UI keeps a NavigationMenu's hover state per Trigger, so a polygon that outlived a hover switch
+          // releases its own trigger's lock, never the one the new trigger applied. Every other popup's triggers share one state there too.
+          if (hoverOptions()?.blockPointerEventsOnEnter !== true || instance.pointerEventsReferenceElement === currentTrigger) {
+            clearPointerEvents();
+          }
           cleanupMouseMoveHandler();
           if (hoverOptions() !== null && !isClickLikeOpen() && currentTrigger === effectiveReference(record)) {
             closeWithDelay(event, true);
@@ -6549,7 +6921,8 @@ function createFocusController(context: HandleContext): Controller {
     const movedToFocusGuard =
       isElement(relatedTarget) && relatedTarget.hasAttribute(FOCUS_GUARD_ATTRIBUTE) && relatedTarget.getAttribute('data-type') === 'outside';
     timeout.start(0, () => {
-      const domReference = record.domReferenceElement;
+      // An open this focus requested may still await its commit (Server); Base UI's `setOpen` has set the reference by now.
+      const domReference = effectiveReference(record);
       const activeEl = activeElement(ownerDocument(domReference ?? element));
       if (!relatedTarget && activeEl === domReference) {
         return;
@@ -7374,12 +7747,14 @@ export function attach(
   _references?: TwinReferences,
   captures?: TwinCaptures,
 ): TwinHandle {
-  const options = parseOptions<InteractionsOptions>(optionsJson);
+  return disposeWithCircuit(twinReference, attachRole(attachTarget(elementOrId, captures), parseOptions<InteractionsOptions>(optionsJson), twinReference));
+}
+
+function attachRole(element: HTMLElement | null, options: InteractionsOptions, twinReference: DotNetTwin): TwinHandle {
   if (options.provider) {
     return attachProvider(options.provider.token ?? '', options, twinReference);
   }
   const token = options.sessionToken ?? '';
-  const element = attachTarget(elementOrId, captures);
   if (element === null) {
     return attachSession(token, options, twinReference);
   }

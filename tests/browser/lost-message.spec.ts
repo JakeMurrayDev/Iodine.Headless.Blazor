@@ -1,0 +1,399 @@
+import type { Locator, Page } from '@playwright/test';
+import { busyCircuit, droppingCircuit, expect, stallingCircuit, test, type DroppingCircuit, type StallingCircuit } from './helpers';
+import { openScenario, popupScripts } from './scenarios.helpers';
+import { gotoPopupFixture } from './suites/popupFixture';
+
+// The release-readiness work of 2026-12-17. A connection that drops takes the message under way with it, and Blazor sends
+// neither it nor its answer again after the reconnect. A part that waits for that answer must not wait for ever: after five
+// seconds it asks C# a question, and once that is answered it goes by what the page shows, and the same press works. WebAssembly
+// has no connection to lose. `@coverage`: passes on 1.0.0-rc.2, where an arrow key asked again at once; the build before this fix
+// failed every title of the first four groups.
+test.skip(({ mode }) => mode === 'wasm', 'WebAssembly has no circuit to lose.');
+
+/** The circuit's delay each way. */
+const DELAY = 100;
+
+/** Past the five seconds after which a part asks whether its message was lost, and the question's round trip. */
+const PAST_QUESTION = 5_500;
+
+/** Past the two seconds between two questions, the first of which was lost as well, and the round trip. */
+const PAST_NEXT_QUESTION = 2_700;
+
+/** Opens the page and lets its scripts and first renders arrive, so that only the message meant is lost. */
+async function open(page: Page, scenario: string): Promise<DroppingCircuit> {
+  const circuit = await droppingCircuit(page, DELAY);
+  await openScenario(page, 'server', scenario);
+  await popupScripts(page);
+  await page.waitForTimeout(1_000);
+  return circuit;
+}
+
+/** Acts with the message and the first question about it lost, reconnects and waits until the next question is answered. */
+async function loseOne(page: Page, circuit: DroppingCircuit, act: () => Promise<void>): Promise<void> {
+  circuit.lose('report');
+  await act();
+  await page.waitForTimeout(PAST_QUESTION);
+  await circuit.drop();
+  await page.waitForTimeout(PAST_NEXT_QUESTION);
+}
+
+const shown = (page: Page): Locator => page.locator('.sc-popup:visible');
+
+for (const [list, key] of [['menu', 'Enter'], ['menu', 'ArrowDown'], ['menu-div', 'Space'], ['select', 'Enter'], ['select', 'ArrowDown'], ['combobox', 'ArrowDown'], ['autocomplete', 'ArrowDown']] as const) {
+  test(`port: ${key} opens the list of ${list} after the connection took the first one`, { tag: key === 'ArrowDown' ? ['@coverage'] : [] }, async ({ page }) => {
+    const circuit = await open(page, 'scenario-keys');
+    await page.locator(`#${list}`).focus();
+
+    await loseOne(page, circuit, () => page.keyboard.press(key));
+    await expect(shown(page)).toHaveCount(0);
+
+    await page.keyboard.press(key);
+    await expect(shown(page)).toBeVisible();
+  });
+}
+
+for (const list of ['menu', 'select'] as const) {
+  test(`port: a click opens the list of ${list} after the connection took the first one`, async ({ page }) => {
+    const circuit = await open(page, 'scenario-keys');
+
+    await loseOne(page, circuit, () => page.locator(`#${list}`).click());
+    await expect(shown(page)).toHaveCount(0);
+
+    await page.locator(`#${list}`).click();
+    await expect(shown(page)).toBeVisible();
+  });
+
+  // Seconds later they would open the list and run an item of it that nobody has seen.
+  test(`port: the keys pressed on ${list} while its lost open was waited for run on nothing`, { tag: ['@coverage'] }, async ({ page }) => {
+    const circuit = await open(page, 'scenario-keys');
+    await page.locator(`#${list}`).focus();
+
+    circuit.lose('report');
+    await page.keyboard.press('Enter');
+    await circuit.drop();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(PAST_QUESTION);
+    await expect(shown(page)).toHaveCount(0);
+
+    await page.keyboard.press('Enter');
+    await expect(shown(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(shown(page)).toHaveCount(0);
+  });
+
+  test(`port: Escape closes the list of ${list} after the connection took the first one`, async ({ page }) => {
+    const circuit = await open(page, 'scenario-keys');
+    await page.locator(`#${list}`).focus();
+    await page.keyboard.press('Enter');
+    await expect(shown(page)).toBeVisible();
+    await page.waitForTimeout(1_000);
+
+    await loseOne(page, circuit, () => page.keyboard.press('Escape'));
+    await expect(shown(page)).toBeVisible();
+
+    await page.keyboard.press('Escape');
+    await expect(shown(page)).toHaveCount(0);
+  });
+}
+
+test('port: Escape closes a dialog after the connection took the first one', async ({ page }) => {
+  const circuit = await open(page, 'scenario-overlays');
+  const dialog = page.getByRole('dialog', { name: 'New project' });
+  await page.getByRole('button', { name: 'New project' }).click();
+  await expect(dialog).toBeVisible();
+  await page.waitForTimeout(1_000);
+
+  await loseOne(page, circuit, () => page.keyboard.press('Escape'));
+  await expect(dialog).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+});
+
+test('port: a click chooses a tab after the connection took the first one', async ({ page }) => {
+  const circuit = await droppingCircuit(page, DELAY);
+  await page.goto('/server/tabs-activation', { waitUntil: 'commit' });
+  const fixture = page.locator('[data-fixture="tabs-activation"][data-interactive="true"]');
+  await expect(fixture).toHaveAttribute('data-attached', 'true');
+  await page.waitForTimeout(1_000);
+  const tab = fixture.locator('[data-case="uncontrolled"] [data-tab="1"]');
+
+  await loseOne(page, circuit, () => tab.click());
+  await expect(tab).toHaveAttribute('aria-selected', 'false');
+
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+});
+
+// The review of these titles, 2026-12-17: the open a swipe asks for and the text a person types are lost the same way.
+test('port: a swipe opens a drawer after the connection took the first one', async ({ page }) => {
+  const circuit = await droppingCircuit(page, DELAY);
+  await gotoPopupFixture(page, 'server', 'drawer-swipe-area', { parts: true });
+  await page.waitForTimeout(1_000);
+  const popup = page.getByTestId('popup');
+  const swipe = async (): Promise<void> => {
+    await page.mouse.move(20, 250);
+    await page.mouse.down();
+    for (let y = 240; y >= 40; y -= 20) {
+      await page.mouse.move(20, y);
+    }
+    // A release without speed waits for the drawer's size, so for the answer.
+    for (let y = 38; y >= 30; y -= 2) {
+      await page.waitForTimeout(100);
+      await page.mouse.move(20, y);
+    }
+    await page.mouse.up();
+  };
+
+  await loseOne(page, circuit, swipe);
+  await expect(popup).toHaveCount(0);
+
+  await swipe();
+  await expect(popup).toBeVisible();
+  await expect(popup).not.toHaveAttribute('data-swiping');
+  // The lost swipe's place is not the new one's.
+  await expect.poll(async () => (await popup.boundingBox())?.y).toBe(0);
+});
+
+test('port: the next letter opens the list and an item can be chosen after the connection took the first two', { tag: ['@coverage'] }, async ({ page }) => {
+  const circuit = await open(page, 'scenario-keys');
+  const input = page.locator('#combobox');
+  await input.focus();
+
+  await loseOne(page, circuit, () => input.pressSequentially('li'));
+  await expect(shown(page)).toHaveCount(0);
+
+  await input.pressSequentially('s');
+  await expect(shown(page).getByRole('option')).toHaveText(['Lisbon']);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(input).toHaveValue('Lisbon');
+  await expect(page.getByLabel('Ran')).toHaveText('Lisbon');
+  await expect(shown(page)).toHaveCount(0);
+});
+
+// The third review of these fixes, 2026-12-17. Where the page has a reconnect dialog, the dialog takes the focus and gives it back;
+// Blazor's own display leaves it where it is. Either way the keys typed behind a lost text must not choose from the list of another.
+for (const [display, keys, popups] of [
+  ['a dialog', ['ArrowDown', 'ArrowDown', 'Enter'], 1],
+  ['no dialog', ['ArrowDown', 'Enter', 'ArrowDown', 'Enter'], 0],
+] as const) {
+  test(`port: the keys behind a text that was lost choose nothing, and the item chosen next shows, on a page that reconnects with ${display}`, async ({ page }) => {
+    const circuit = await open(page, 'scenario-keys');
+    if (display === 'no dialog') {
+      await page.evaluate(() => document.getElementById('components-reconnect-modal')!.remove());
+    }
+    const input = page.locator('#combobox');
+    await input.focus();
+
+    circuit.lose('report');
+    await input.pressSequentially('li');
+    await page.waitForTimeout(700);
+    await circuit.drop();
+    await expect(input).toBeFocused();
+    await page.waitForTimeout(300);
+    for (const key of keys) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(50);
+    }
+    await page.waitForTimeout(PAST_QUESTION + PAST_NEXT_QUESTION);
+    await expect(page.getByLabel('Ran')).toHaveText('');
+    await expect(shown(page)).toHaveCount(popups);
+    await expect(input).toHaveValue('li');
+
+    if (popups === 0) {
+      await page.keyboard.press('ArrowDown');
+    }
+    await shown(page).getByRole('option', { name: 'Paris' }).click();
+    await expect(page.getByLabel('Ran')).toHaveText('Paris');
+    await expect(input).toHaveValue('Paris');
+  });
+}
+
+test('port: a list stays open for a person who came back to its input after a lost Escape and a press beside it', { tag: ['@coverage'] }, async ({ page }) => {
+  const circuit = await open(page, 'scenario-keys');
+  const input = page.locator('#combobox');
+  await input.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(shown(page)).toBeVisible();
+  await page.waitForTimeout(800);
+
+  circuit.lose('report');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(300);
+  await page.mouse.click(1_200, 700);
+  await page.waitForTimeout(300);
+  await circuit.drop();
+  await page.waitForTimeout(400);
+  await input.focus();
+  await input.pressSequentially('li');
+  await page.waitForTimeout(PAST_QUESTION + PAST_NEXT_QUESTION);
+
+  await expect(shown(page).getByRole('option')).toHaveText(['Berlin', 'Lima', 'Lisbon']);
+  await expect(input).toHaveValue('li');
+});
+
+test('port: a dialog stays open for a person who came back to it after a lost Escape and a press beside it', async ({ page }) => {
+  const circuit = await droppingCircuit(page, DELAY);
+  await gotoPopupFixture(page, 'server', 'dialog-root', { triggers: 'contained' });
+  await page.waitForTimeout(800);
+  await page.evaluate(() => document.getElementById('components-reconnect-modal')!.remove());
+  const dialog = page.getByRole('dialog');
+  await page.getByTestId('trigger').click();
+  await expect(dialog).toBeVisible();
+  await page.waitForTimeout(1_000);
+
+  circuit.lose('report');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(400);
+  await page.mouse.click(900, 650);
+  await page.waitForTimeout(400);
+  await circuit.drop();
+  await page.waitForTimeout(1_000);
+  await dialog.click({ force: true });
+  await page.waitForTimeout(PAST_QUESTION + PAST_NEXT_QUESTION);
+  await expect(dialog).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+});
+
+// The second review of these fixes, 2026-12-17: a server that is seconds behind is no lost connection. Its answer to an early key
+// comes long after the last one, and what the person typed since stays.
+for (const [part, marker, scenario, control, keys, expected] of [
+  ['an Input', 'OnControlReport', 'input-showcase', '[data-case="bound"] [data-testid="control"]', 'helloworldab', 'helloworldabz'],
+  ['a Combobox', 'OnInputChange', 'scenario-keys', '#combobox', 'lisbonlisbon', 'lisbonlisbonz'],
+] as const) {
+  test(`port: text typed into ${part} stays when the server answers the first letters seconds later`, { tag: ['@coverage'] }, async ({ page }) => {
+    const server = await busyCircuit(page, marker);
+    await page.goto(`/server/${scenario}`, { waitUntil: 'commit' });
+    await expect(page.locator(`[data-fixture="${scenario}"][data-interactive="true"]`)).toBeVisible();
+    await page.waitForTimeout(1_000);
+    const input = page.locator(control);
+    await input.focus();
+    await page.waitForTimeout(300);
+
+    server.work(1_000);
+    await page.keyboard.type(keys, { delay: 150 });
+    // The server has answered some seven of the twelve letters. Read once: the later answers would hide an earlier one's text.
+    await page.waitForTimeout(6_200);
+    expect(await input.inputValue()).toBe(keys);
+    await page.keyboard.type('z');
+    await page.waitForTimeout(8_000);
+
+    await expect(input).toHaveValue(expected);
+  });
+}
+
+test('port: the keys pressed on a slider stay when the server answers the first ones seconds later', { tag: ['@coverage'] }, async ({ page }) => {
+  const server = await busyCircuit(page, 'OnValueRequest');
+  await gotoPopupFixture(page, 'server', 'slider-basic');
+  await page.waitForTimeout(1_000);
+  const thumb = page.locator('[data-fixture="slider-basic"] input[type=range]');
+  await thumb.focus();
+  const first = Number(await thumb.inputValue());
+
+  server.work(1_000);
+  for (let press = 0; press < 12; press += 1) {
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(150);
+  }
+  await page.waitForTimeout(6_200);
+  expect(await thumb.inputValue()).toBe(`${first + 12}`);
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(8_000);
+
+  await expect(thumb).toHaveValue(`${first + 13}`);
+});
+
+// The same review's second round: no part may take the answer of a server that stops for seconds for a lost one. At five seconds
+// each title's build before that round gave up: it ran the keys behind a press on nothing or on another item, opened a popup the
+// person had closed, or dropped a click.
+const STALL = 7_000;
+
+/** Opens a page whose popup scripts have arrived, so that a stall delays the keys alone. */
+async function openStalling(page: Page, scenario: string): Promise<StallingCircuit> {
+  const server = await stallingCircuit(page);
+  await openScenario(page, 'server', scenario);
+  await popupScripts(page);
+  await page.waitForTimeout(1_000);
+  return server;
+}
+
+for (const [list, opens, keys, chosen] of [
+  ['menu', ['Enter'], ['ArrowDown', 'Enter'], 'two'],
+  ['select', ['Enter'], ['ArrowDown', 'Enter'], 'Lima'],
+  ['combobox', ['l', 'i'], ['ArrowDown', 'ArrowDown', 'Enter'], 'Lima'],
+  ['combobox-auto', ['l', 'i'], ['ArrowDown', 'Enter'], 'Lima'],
+] as const) {
+  test(`port: the keys pressed on ${list} while the server stalls for seconds choose the item they reach`, async ({ page }) => {
+    const server = await openStalling(page, 'scenario-keys');
+    await page.locator(`#${list}`).focus();
+
+    server.stall(STALL);
+    for (const key of opens) {
+      await page.keyboard.press(key);
+    }
+    await server.at(3_000);
+    for (const key of keys) {
+      await page.keyboard.press(key);
+    }
+    await server.at(STALL + 3_000);
+
+    await expect(page.getByLabel('Ran')).toHaveText(chosen);
+    await expect(shown(page)).toHaveCount(0);
+  });
+}
+
+for (const [title, close] of [
+  ['an Escape', (page: Page) => page.keyboard.press('Escape')],
+  ['a second click', (page: Page) => page.locator('#menu').click()],
+] as const) {
+  test(`port: ${title} takes back the press a stalled server answers seconds later`, { tag: ['@coverage'] }, async ({ page }) => {
+    const server = await openStalling(page, 'scenario-keys');
+
+    server.stall(STALL);
+    await page.locator('#menu').click();
+    await server.at(5_500);
+    await close(page);
+    await server.at(STALL + 3_000);
+
+    await expect(shown(page)).toHaveCount(0);
+    await expect(page.locator('#menu')).toBeFocused();
+  });
+}
+
+test('port: a click back on the first tab counts however long a stalled server takes to answer the click before it', { tag: ['@coverage'] }, async ({ page }) => {
+  const server = await stallingCircuit(page);
+  await page.goto('/server/tabs-activation', { waitUntil: 'commit' });
+  const fixture = page.locator('[data-fixture="tabs-activation"][data-interactive="true"]');
+  await expect(fixture).toHaveAttribute('data-attached', 'true');
+  await page.waitForTimeout(1_000);
+  const tabs = fixture.locator('[data-case="uncontrolled"]');
+
+  server.stall(STALL);
+  await tabs.locator('[data-tab="1"]').click();
+  await server.at(5_500);
+  await tabs.locator('[data-tab="0"]').click();
+  await server.at(STALL + 2_000);
+
+  await expect(tabs.locator('[data-tab="0"]')).toHaveAttribute('aria-selected', 'true');
+});
+
+test('port: a Select left by Escape and Tab while the server stalls leaves its field without focus', async ({ page }) => {
+  const server = await stallingCircuit(page);
+  const fixture = await gotoPopupFixture(page, 'server', 'select-form-field');
+  await fixture.getByTestId('trigger').press('Enter');
+  await expect(page.getByRole('option').first()).toBeVisible();
+  await page.waitForTimeout(1_000);
+
+  server.stall(STALL);
+  await page.keyboard.press('Escape');
+  await server.at(300);
+  await page.keyboard.press('Tab');
+  await server.at(STALL + 3_000);
+
+  await expect(fixture.getByTestId('field')).not.toHaveAttribute('data-focused');
+  await expect(fixture.getByTestId('outside')).toBeFocused();
+});

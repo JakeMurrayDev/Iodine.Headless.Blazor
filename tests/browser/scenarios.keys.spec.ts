@@ -1,0 +1,247 @@
+import { expect, test } from './helpers/test';
+import { expectNoProblems, openScenario, popupScripts, sameOnRc2 } from './scenarios.helpers';
+
+// The first keys a person presses on every list a keyboard opens, at a fixed pace that never waits for the page. In Base UI
+// each key meets the open list of the one before it; on Server the open takes several round trips, and a key that met the
+// page half open closed the list again, was lost, or ran another item. Each row has to end as it does on WebAssembly.
+
+type List = 'menu' | 'menu-div' | 'select' | 'select-div' | 'combobox' | 'combobox-auto' | 'autocomplete' | 'chips' | 'select-several' | 'combobox-refuses' | 'menu-refuses' | 'file' | 'edit';
+type Ending = {
+  /** What ran or was chosen, in order. */
+  ran?: string | RegExp;
+  /** The keys end on an open list: the first one still, or one they opened again. */
+  open?: 'still' | 'again';
+  /** That list has no items, and the page hides it. */
+  hidden?: true;
+  /** What the input shows. */
+  text?: string;
+  /**
+   * The element with the focus; the list's own trigger when left out. `null` where two menus of a bar close within a round
+   * trip: each returns the focus, and either can be last.
+   */
+  focus?: string | null;
+};
+
+// `-div` is the same list on a trigger that is no native button, `-auto` the same one with AutoHighlight, and `file` and
+// `edit` the two menus of a bar. The menu's items are One, Two and More, a submenu with Deep and Deeper; the select has Bern
+// selected, its third city. `chips` and `select-several` take several values. The application refuses the open a typed text
+// asks `combobox-refuses` for, and the one a press asks `menu-refuses` for.
+// The last column is rc.2 (`f94dd56f`): the cells, `pace/delay`, where the keys ended otherwise there, on Server. It passes every
+// other cell, so the release changed the cells named.
+const LATE = ['15/100', '120/100', '120/300'];
+// With a delay of 100 ms the open had come by the second key.
+const LATEST = ['15/100', '120/300'];
+const OPENS = { still: /^\+[a-z]+$/, again: /^\+[a-z]+ -[a-z]+ \+[a-z]+$/, closed: /^\+[a-z]+ (.* )?-[a-z]+$/ };
+const rows: [List, string, Ending, string[]][] = [
+  ['menu', 'Space Space', { ran: 'one' }, LATE],
+  ['menu', 'Enter t Enter', { ran: 'two' }, LATE],
+  ['menu', 'ArrowUp Enter ArrowDown Enter', { ran: 'deeper' }, LATE],
+  ['menu', 'Enter m ArrowRight ArrowDown Enter', { ran: 'deeper' }, LATE],
+  ['menu', 'Enter ArrowUp ArrowRight ArrowLeft ArrowUp Enter', { ran: 'two' }, LATE],
+  ['menu', 'Enter ArrowDown Tab', { focus: 'select' }, LATE],
+  ['menu', 'ArrowDown Shift+Tab', {}, LATE],
+  ['menu-div', 'Space Space', { ran: 'one' }, LATE],
+  ['menu-div', 'ArrowUp Enter ArrowDown Enter', { ran: 'deeper' }, LATE],
+  ['select', 'Enter ArrowDown Enter', { ran: 'Lima' }, LATE],
+  ['select', 'Space l i s Enter', { ran: 'Lisbon' }, LATE],
+  ['select', 'ArrowUp End ArrowUp Enter', { ran: 'Manila' }, LATE],
+  ['select', 'Enter Tab', { focus: 'menu-div' }, LATE],
+  ['select', 'Space Shift+Tab', {}, LATE],
+  ['select-div', 'Space ArrowDown Space', { ran: 'Lima' }, LATE],
+  ['combobox', 'b e r ArrowDown Enter', { ran: 'Berlin', text: 'Berlin' }, LATE],
+  ['combobox', 'l i ArrowDown ArrowDown Enter', { ran: 'Lima', text: 'Lima' }, LATE],
+  ['combobox', 'b ArrowDown e ArrowDown ArrowDown Enter', { ran: 'Bergen', text: 'Bergen' }, LATEST],
+  ['combobox', 'b e Tab', { focus: 'autocomplete' }, LATEST],
+  // The page hides a list without items, so no batch shows it.
+  ['combobox', 'z z Enter', { text: '' }, LATEST],
+  ['autocomplete', 'z z Enter', { text: 'zz' }, LATEST],
+  // An Enter without a highlight closes the list, and the arrow after it opens the list again. Pressed before the popup has
+  // gone, it finds the list as the query left it, without a highlight; afterwards the whole list, on its first item.
+  ['combobox', 'm Enter ArrowDown', { open: 'again' }, LATE],
+  ['combobox', 'l Enter ArrowDown', { open: 'again' }, LATE],
+  ['combobox', 'b Enter ArrowDown', { open: 'again' }, LATE],
+  ['combobox', 'b e r Enter ArrowDown', { open: 'again' }, LATE],
+  ['combobox', 'm a n Enter ArrowDown', { open: 'again' }, LATE],
+  ['combobox', 'b Enter ArrowDown ArrowDown', { open: 'again' }, LATE],
+  ['combobox', 'm Enter ArrowDown Enter', { ran: /^(Berlin)?$/ }, LATE],
+  ['combobox', 'ArrowDown Enter ArrowDown Enter', { ran: 'Berlin Berlin', text: 'Berlin' }, LATE],
+  ['autocomplete', 'm a n Enter ArrowDown', { open: 'again', text: 'man' }, LATE],
+  ['autocomplete', 'b Enter ArrowDown', { open: 'again', text: 'b' }, LATE],
+  ['chips', 'b Enter ArrowDown', { open: 'again' }, LATE],
+  ['chips', 'l Enter ArrowDown', { open: 'again' }, LATE],
+  // A letter after an Enter is the next query, not the one the Enter chooses from.
+  ['combobox', 'b ArrowDown Enter x', { ran: 'Berlin', open: 'again', hidden: true, text: 'Berlinx' }, LATE],
+  ['autocomplete', 'b Enter x Tab', { text: 'bx', focus: 'combobox-auto' }, LATEST],
+  ['chips', 'b ArrowDown Enter m ArrowDown Enter p ArrowDown Enter', { ran: 'Berlin Berlin+Lima Berlin+Lima+Paris', text: '' }, LATE],
+  ['combobox-auto', 'l ArrowDown Enter', { ran: 'Lima', text: 'Lima' }, LATE],
+  ['autocomplete', 'b e r ArrowDown Enter', { text: 'Berlin' }, LATE],
+  ['file', 'Enter ArrowDown Enter', { ran: 'open' }, LATE],
+  ['file', 'Enter ArrowRight ArrowDown Enter', { ran: 'undo', focus: 'edit' }, LATE],
+  ['edit', 'Enter ArrowLeft ArrowDown Enter', { ran: 'new', focus: 'file' }, LATE],
+  ['file', 'Enter Escape ArrowRight Enter Enter', { ran: 'undo', focus: null }, LATE],
+  ['select-several', 'Enter p Enter', { ran: 'Bern+Paris', open: 'still' }, LATE],
+  // The arrow asks the closed list for an open the application allows.
+  ['combobox-refuses', 'b ArrowDown ArrowDown Enter', { ran: 'Berlin', text: 'Berlin' }, LATE],
+  ['menu-refuses', 'Enter ArrowDown Enter', { ran: 'one' }, LATE],
+  // A Tab after the Enter that chooses: the item runs first. A modal list that has not gone yet leaves the focus on the page.
+  ['menu', 'Enter ArrowDown Enter Tab', { ran: 'two', focus: null }, LATE],
+  ['menu', 'Enter ArrowDown Enter Shift+Tab', { ran: 'two', focus: null }, LATE],
+  ['select', 'Enter ArrowDown Enter Tab', { ran: 'Lima', focus: null }, LATE],
+  ['select', 'Enter ArrowDown Enter Shift+Tab', { ran: 'Lima', focus: null }, LATE],
+  ['select-several', 'Enter p Enter Tab', { ran: 'Bern+Paris', focus: null }, LATE],
+  ['file', 'Enter ArrowDown Enter Tab', { ran: 'open', focus: null }, LATE],
+  ['combobox', 'ArrowDown Enter Tab', { ran: 'Berlin', text: 'Berlin', focus: 'autocomplete' }, LATE],
+  ['combobox', 'b ArrowDown Enter Tab', { ran: 'Berlin', text: 'Berlin', focus: 'autocomplete' }, LATE],
+  // The text the Enter chose comes after the select-all, and the letters replace all of it.
+  ['combobox-auto', 'b Enter ControlOrMeta+a p a Enter', { ran: 'Berlin Paris', text: 'Paris' }, LATE],
+];
+
+// Past 300 ms a submenu's item runs some fifteen one-way delays after the first key, later than an assertion waits.
+for (const { delay, pace } of [
+  { delay: 0, pace: 120 },
+  { delay: 100, pace: 15 },
+  { delay: 100, pace: 120 },
+  { delay: 300, pace: 120 },
+]) {
+  test.describe(`${pace} ms a key, ${delay} ms one way`, () => {
+    test.beforeEach(({ mode }) => test.skip(mode === 'wasm' && delay > 0, 'no circuit'));
+
+    for (const [list, keys, { ran = '', open, hidden = false, text, focus = list }, changed] of rows) {
+      test(`${list}: ${keys}`, sameOnRc2(!changed.includes(`${pace}/${delay}`)), async ({ page, mode }) => {
+        const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay });
+        const trigger = page.locator(`#${list}`);
+        await popupScripts(page);
+        await trigger.focus();
+        for (const key of keys.split(' ')) {
+          await page.keyboard.press(key);
+          await page.waitForTimeout(pace);
+        }
+        // The root's log is written as C# runs the close, so nothing is on its way to open the list afterwards.
+        await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS[open ?? 'closed']);
+        const log = page.getByLabel('Ran', { exact: true });
+        // Each choice takes round trips of its own.
+        for (const choice of typeof ran === 'string' ? ran.split(' ') : []) {
+          await expect(log).toContainText(choice);
+        }
+        await expect(log).toHaveText(ran);
+        await expect(page.locator('.sc-popup:visible')).toHaveCount(open && !hidden ? 1 : 0);
+        // The first list still open is one that takes the focus.
+        if (focus !== null) {
+          await expect(page.locator(open === 'still' ? '.sc-popup:visible :focus' : `#${focus}`)).toBeFocused();
+        }
+        if (text !== undefined) {
+          await expect(trigger).toHaveValue(text);
+        }
+        await expectNoProblems(page, scenario);
+      });
+    }
+  });
+}
+
+// What a person types next must not depend on the connection either.
+test.describe('behind an Enter', () => {
+  test.beforeEach(({ mode }) => test.skip(mode === 'wasm', 'no circuit'));
+
+  for (const [list, keys, next] of [
+    ['select', 'Enter ArrowDown Enter Tab', 'menu-div'],
+    ['select-several', 'Enter p Enter Tab', 'chips'],
+    ['menu', 'Enter ArrowDown Enter Tab', 'select'],
+  ] as const) {
+    test(`the list that opens late leaves the focus on the control a Tab reached: ${list}: ${keys}`, async ({ page, mode }) => {
+      const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay: 100 });
+      await popupScripts(page);
+      await page.locator(`#${list}`).focus();
+      for (const key of keys.split(' ')) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(120);
+      }
+      await expect(page.locator(`#${next}`)).toBeFocused();
+      const moves = await page.evaluateHandle(() => {
+        const seen: string[] = [];
+        document.addEventListener('focusin', (event) => seen.push((event.target as Element).id));
+        return seen;
+      });
+      await expect(page.getByLabel('Ran', { exact: true })).not.toHaveText('');
+      await expect(page.locator('.sc-popup:visible')).toHaveCount(0);
+      expect(await moves.jsonValue()).toEqual([]);
+      await expect(page.locator(`#${next}`)).toBeFocused();
+      await expectNoProblems(page, scenario);
+    });
+  }
+
+  // The page's first open fetches the popup's scripts behind the list's own, so the last handles attach after all of the keys.
+  for (const [start, keys, { ran, focus, text }] of [
+    ['menu', 'Tab Enter ArrowDown Enter Tab', { ran: 'Lima', focus: 'menu-div' }],
+    ['select-several', 'Enter p Enter Tab', { ran: 'Bern+Paris', focus: 'chips' }],
+    ['menu', 'Enter ArrowDown Enter press h i', { ran: 'two', focus: 'notes', text: 'hi' }],
+  ] as const) {
+    test(`the page's first open runs the item and leaves the focus where the keys took it: ${start}: ${keys}`, async ({ page, mode }) => {
+      const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay: 100 });
+      await page.locator(`#${start}`).focus();
+      for (const key of keys.split(' ')) {
+        await (key === 'press' ? page.locator('#notes').click({ force: true, noWaitAfter: true }) : page.keyboard.press(key));
+        await page.waitForTimeout(120);
+      }
+      await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS.closed);
+      await expect(page.getByLabel('Ran', { exact: true })).toHaveText(ran);
+      await expect(page.locator('.sc-popup:visible')).toHaveCount(0);
+      await expect(page.locator(`#${focus}`)).toBeFocused();
+      await expect(page.locator('#notes')).toHaveValue(text ?? '');
+      await expectNoProblems(page, scenario);
+    });
+  }
+
+  // The close that follows the choice comes while the popup's focus manager attaches, and it is the only one.
+  test('a list that closes behind its choice leaves the focus and the letters in the next list, 150 ms one way: select-several', async ({ page, mode }) => {
+    const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay: 150 });
+    await page.locator('#select-several').focus();
+    for (const key of ['Enter', 'p', 'Enter', 'Tab', 'z']) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(120);
+    }
+    await expect(page.getByLabel('Ran', { exact: true })).toHaveText('Bern+Paris');
+    await expect(page.getByLabel('Opens', { exact: true })).toHaveText('+several +chips -several');
+    await expect(page.locator('.sc-popup:visible')).toHaveCount(0);
+    await expect(page.locator('#chips')).toBeFocused();
+    await expect(page.locator('#chips')).toHaveValue('z');
+    await expectNoProblems(page, scenario);
+  });
+
+  // A Tab into the input selects its text, and the choice ends that selection: the next key edits the text it chose.
+  test('a key after the choice edits its text: combobox', async ({ page, mode }) => {
+    const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay: 100 });
+    await popupScripts(page);
+    const input = page.locator('#combobox');
+    const ran = page.getByLabel('Ran', { exact: true });
+    await input.focus();
+    for (const [keys, chosen] of [['b ArrowDown Enter', 'Berlin'], ['Shift+Tab Tab ArrowDown ArrowDown Enter', 'Berlin Bergen']] as const) {
+      for (const key of keys.split(' ')) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(120);
+      }
+      await expect(ran).toHaveText(chosen);
+      await expect(page.locator('.sc-popup:visible')).toHaveCount(0);
+    }
+    await page.keyboard.press('Backspace');
+    await expect(input).toHaveValue('Berge');
+    await expectNoProblems(page, scenario);
+  });
+
+  for (const [keys, text] of [
+    ['b Enter x ArrowLeft y', 'byx'],
+    ['b Enter x ControlOrMeta+a y', 'y'],
+    ['b e Enter x Shift+ArrowLeft y', 'bey'],
+  ] as const) {
+    test(`an edit meets the letters typed before it: autocomplete: ${keys}`, sameOnRc2(true), async ({ page, mode }) => {
+      const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay: 100 });
+      await popupScripts(page);
+      await page.locator('#autocomplete').focus();
+      for (const key of keys.split(' ')) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(120);
+      }
+      await expect(page.locator('#autocomplete')).toHaveValue(text);
+      await expectNoProblems(page, scenario);
+    });
+  }
+});

@@ -38,7 +38,7 @@ Assemble the parts:
 
                         <MenuRadioGroup TValue="string">
                             <MenuGroupLabel />
-                            <MenuRadioItem>
+                            <MenuRadioItem Value="@("list")">
                                 <MenuRadioItemIndicator />
                             </MenuRadioItem>
                         </MenuRadioGroup>

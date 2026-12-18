@@ -5,7 +5,7 @@
         <DialogViewport class="fixed inset-0 grid place-items-center px-4 py-12 xl:py-6">
             @* The popup is a transparent frame that lets presses through to the backdrop. The close button outside the
                panel stays inside it, so it keeps its place in the tab order and is announced with the dialog. *@
-            <DialogPopup class="group/popup pointer-events-none relative flex h-full w-full max-w-[70rem] justify-center outline-none transition-opacity duration-200 ease-out data-starting-style:opacity-0 data-ending-style:opacity-0 xl:max-w-none">
+            <DialogPopup aria-label="Uncontained example" class="group/popup pointer-events-none relative flex h-full w-full max-w-[70rem] justify-center outline-none transition-opacity duration-200 ease-out data-starting-style:opacity-0 data-ending-style:opacity-0 xl:max-w-none">
                 <DialogClose class="@CloseClass" aria-label="Close">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-linecap="square" stroke-linejoin="round" class="block" aria-hidden="true">
                         <path d="m2.5 2.5 11 11m-11 0 11-11" />

@@ -317,6 +317,8 @@ interface Menu {
   // ADR 04 Amendments 2026-10-28, 2026-10-29.
   /** Whether a `focus-out` report is in flight: sent and not yet answered. */
   closeInFlight: boolean;
+  /** Ends the watch over that report, in case it was lost with the connection. */
+  stopCloseWatch: (() => void) | null;
   /** Whether the inline Viewport reported `viewportInert` set and no clear has followed. */
   inertReported: boolean;
   invalidate(): void;
@@ -526,6 +528,19 @@ function controlledPopup(trigger: Element): Element | null {
   return id ? trigger.ownerDocument.getElementById(id) : null;
 }
 
+// One `focus-out` report in flight per menu, until C# answers it or it turns out to be lost.
+function reportFocusOut(menu: MenuState, channel: TwinChannel, event: FocusEvent): void {
+  menu.closeInFlight = true;
+  const delivery = channel.report(FOCUS_OUT_REPORT, { event: eventInfo(event) });
+  menu.stopCloseWatch = channel.whenUnanswered(delivery, () => settleFocusOut(menu));
+}
+
+function settleFocusOut(menu: MenuState): void {
+  menu.closeInFlight = false;
+  menu.stopCloseWatch?.();
+  menu.stopCloseWatch = null;
+}
+
 // NavigationMenuTrigger.tsx:694-708: every Trigger's blur reads the Root's one `popupElement`. Until the Popup's handle
 // attaches (a round trip or two after the open's render on Server), it is the Popup the active Trigger's `aria-controls`
 // names (NAV-ARIA-02), whichever Trigger asks; an inactive Trigger names none (PR 217's run 42847434971).
@@ -573,6 +588,7 @@ function getMenu(root: HTMLElement): MenuState {
     closingPopup: null,
     closeReason: null,
     closeInFlight: false,
+    stopCloseWatch: null,
     inertReported: false,
     answered: 0,
     passQueued: false,
@@ -638,6 +654,7 @@ function releaseMenu(menu: MenuState): void {
     return;
   }
   menu.rootObserver?.disconnect();
+  menu.stopCloseWatch?.();
   menu.stopUnattachedGuards?.();
   menu.contentObserver?.disconnect();
   menu.targetObserver?.disconnect();
@@ -1208,10 +1225,9 @@ function attachTrigger(element: HTMLElement, initial: NavigationMenuOptions, men
     controller.runHeldActivation();
   };
 
-  const reportFocusOut = (event: FocusEvent) => {
+  const closeOnFocusOut = (event: FocusEvent) => {
     if (!menu.closeInFlight) {
-      menu.closeInFlight = true;
-      channel.report(FOCUS_OUT_REPORT, { event: eventInfo(event) });
+      reportFocusOut(menu, channel, event);
     }
   };
 
@@ -1226,7 +1242,7 @@ function attachTrigger(element: HTMLElement, initial: NavigationMenuOptions, men
       return;
     }
     if (isOutsideMenuEvent(menu, element, event.relatedTarget as Element | null, popup)) {
-      reportFocusOut(event);
+      closeOnFocusOut(event);
     }
   };
 
@@ -1265,7 +1281,7 @@ function attachTrigger(element: HTMLElement, initial: NavigationMenuOptions, men
     }
     next?.focus();
     if ((!nested || viewport.positioned) && !contains(menu.root, next)) {
-      reportFocusOut(event);
+      closeOnFocusOut(event);
     }
   };
 
@@ -1368,7 +1384,7 @@ function attachRoot(initial: NavigationMenuOptions, menu: MenuState): TwinHandle
     const answered = options.answered ?? 0;
     if (answered !== menu.answered) {
       menu.answered = answered;
-      menu.closeInFlight = false;
+      settleFocusOut(menu);
     }
     const nextMounted = options.mounted === true;
     if (mounted && !nextMounted) {
@@ -1426,8 +1442,7 @@ function attachLink(element: HTMLElement, menu: MenuState, channel: TwinChannel)
       return;
     }
     if (isOutsideMenuEvent(menu, element, event.relatedTarget as Element | null, popup)) {
-      menu.closeInFlight = true;
-      channel.report(FOCUS_OUT_REPORT, { event: eventInfo(event) });
+      reportFocusOut(menu, channel, event);
     }
   };
   element.addEventListener('focusout', onFocusOut);

@@ -27,6 +27,26 @@ Assemble the parts:
 </NumberFieldRoot>
 ```
 
+## Examples
+
+### Binding another number type
+
+`@bind-Value` takes a `double?`. For an `int`, a `decimal` or a `double` in your model, pass the value and its change separately:
+
+```razor title="Number field bound to an int"
+<NumberFieldRoot Value="quantity" ValueChanged="@((double? value) => quantity = (int)(value ?? 0))">
+    <NumberFieldInput />
+</NumberFieldRoot>
+
+@code {
+    private int quantity = 1;
+}
+```
+
+### Changing the language while the app runs
+
+The field formats and reads numbers in the browser's language. If your app switches its language without a reload, pass the new one with `Culture`.
+
 ## API reference
 
 ### Root

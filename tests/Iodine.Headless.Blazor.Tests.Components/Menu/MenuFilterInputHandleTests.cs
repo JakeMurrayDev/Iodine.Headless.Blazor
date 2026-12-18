@@ -116,6 +116,48 @@ public sealed class MenuFilterInputHandleTests : BunitContext
         Assert.Contains("\"valueRevision\":1", update, StringComparison.Ordinal);
     }
 
+    // Blazor sends a render again after a lost connection, and a call not. On Server the browser confirms the render after the
+    // call that answers a typed edit has gone out, so the render brings a text the page refused once more; the module ignores a
+    // repeated one by its revision. An accepted text is on the page already.
+    [Theory(DisplayName = "port: on Server a text the page refused goes out again behind the render, and an accepted one does not")]
+    [InlineData(1, 2)]
+    [InlineData(0, 1, Traits = ["Coverage", "release-readiness"])]
+    [Trait("Requirement", "MNU-EVT-16")]
+    public async Task A_refused_text_goes_out_again_behind_the_render(int revision, int expected)
+    {
+        await using MenuFilterModuleAttachment attachment = new(new ServerRuntime(JSInterop.JSRuntime));
+        ElementReference element = new("input");
+        MenuFilterOptions before = new() { Part = MenuFilterTwin.InputPart, Value = "a", ValueRevision = 0, Open = true };
+        await attachment.SyncAsync(element, before);
+
+        MenuFilterOptions answer = before with { Value = revision == 0 ? "ab" : "a", ValueRevision = revision, InputAck = 1 };
+        await attachment.UpdateIfAttachedAsync(answer);
+        await attachment.SyncAsync(element, answer);
+        await attachment.SyncAsync(element, answer);
+
+        Assert.Equal(expected, handle.Invocations["update"].Count(IsInput));
+    }
+
+    // Whether the first call reached the page is not known until it is answered.
+    [Fact(DisplayName = "port: on Server an update that follows one without an answer goes out again behind the render")]
+    [Trait("Requirement", "MNU-EVT-16")]
+    public async Task An_update_behind_an_unanswered_one_goes_out_again()
+    {
+        await using MenuFilterModuleAttachment attachment = new(new ServerRuntime(JSInterop.JSRuntime));
+        MenuFilterOptions options = new() { Part = MenuFilterTwin.InputPart, Value = "a", ValueRevision = 0, Open = true };
+        ElementReference element = new("input");
+        await attachment.SyncAsync(element, options);
+
+        JSRuntimeInvocationHandler unanswered = handle.SetupVoid("update", _ => true);
+        Task first = attachment.UpdateIfAttachedAsync(options with { Value = "ab", InputAck = 1 });
+        Task second = attachment.UpdateIfAttachedAsync(options with { Value = "abc", InputAck = 2 });
+        unanswered.SetVoidResult();
+        await Task.WhenAll(first, second);
+        await attachment.SyncAsync(element, options with { Value = "abc", InputAck = 2 });
+
+        Assert.Equal(3, handle.Invocations["update"].Count(IsInput));
+    }
+
     // MNU-STA-18 on Server (menu.filter.spec.ts:1837 on CI, 2026-12-01): the module holds a list key pressed after a typed edit
     // until the edit's query has rendered, which it learns from C# echoing the edit's sequence once its request ran, whether
     // the query changed, stayed the same or was canceled.
@@ -191,4 +233,15 @@ public sealed class MenuFilterInputHandleTests : BunitContext
     private MenuFilterTwin Twin() => ((DotNetObjectReference<MenuFilterTwin>)module.Invocations["attach"].Last(IsInput).Arguments[2]!).Value;
 
     private string LastUpdate() => (string)handle.Invocations["update"].Last(IsInput).Arguments[0]!;
+
+#pragma warning disable BL0016 // A test double, not interop: the analyzer reads its members as JS interop calls.
+    // bUnit's runtime is an in-process one, as WebAssembly's is.
+    private sealed class ServerRuntime(IJSRuntime inner) : IJSRuntime
+    {
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => inner.InvokeAsync<TValue>(identifier, args);
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) =>
+            inner.InvokeAsync<TValue>(identifier, cancellationToken, args);
+    }
+#pragma warning restore BL0016
 }

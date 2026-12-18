@@ -1,0 +1,58 @@
+@* A selection the consumer keeps and changes itself. Every fragment captures nothing, so only the root's parameter says that
+   the selection changed (ADR 16 rule 11); the field around the root observes the change as it observes a press. *@
+<FieldRoot Name="choice" ValidationMode="ValidationMode.OnChange" Validate="Record" data-testid="field">
+    @switch (Family)
+    {
+        case "Select":
+            <SelectRoot TValue="string" Value="@Current" DefaultOpen="true">
+                <SelectTrigger><span data-testid="label"><SelectValue TValue="string" /></span><span data-testid="template"><SelectValue TValue="string"><ValueContent Context="name">@name</ValueContent></SelectValue></span></SelectTrigger>
+                <SelectPortal><SelectPositioner><SelectPopup><SelectList><SelectItem TValue="string" Value="@("a")" data-testid="row">a</SelectItem><SelectItem TValue="string" Value="@("d")" data-testid="row">d</SelectItem></SelectList></SelectPopup></SelectPositioner></SelectPortal>
+            </SelectRoot>
+            break;
+        case "Select multiple":
+            <SelectRoot TValue="string" Multiple="true" Values="Chosen" DefaultOpen="true">
+                <SelectTrigger><span data-testid="label"><SelectValue TValue="string" /></span><span data-testid="template"><SelectValue TValue="string"><ValuesContent Context="all">@string.Join(",", all)</ValuesContent></SelectValue></span></SelectTrigger>
+                <SelectPortal><SelectPositioner><SelectPopup><SelectList><SelectItem TValue="string" Value="@("a")" data-testid="row">a</SelectItem><SelectItem TValue="string" Value="@("d")" data-testid="row">d</SelectItem></SelectList></SelectPopup></SelectPositioner></SelectPortal>
+            </SelectRoot>
+            break;
+        case "Combobox":
+            <ComboboxRoot TValue="string" Value="@Current" ValueChanged="@((string? value) => Current = Takes ? value! : Current)" DefaultOpen="true">
+                <ComboboxTrigger><span data-testid="label"><ComboboxValue TValue="string" /></span><span data-testid="template"><ComboboxValue TValue="string"><ValueContent Context="name">@name</ValueContent></ComboboxValue></span></ComboboxTrigger>
+                <ComboboxPortal><ComboboxPositioner><ComboboxPopup><ComboboxInput aria-label="list" /><ComboboxList TValue="string"><ComboboxItem TValue="string" Value="@("a")" data-testid="row">a</ComboboxItem><ComboboxItem TValue="string" Value="@("d")" data-testid="row">d</ComboboxItem></ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal>
+            </ComboboxRoot>
+            break;
+        case "Combobox multiple":
+            <ComboboxRoot TValue="string" Multiple="true" Values="Chosen" ValuesChanged="@((IReadOnlyList<string> values) => Chosen = Takes ? values : Chosen)" DefaultOpen="true">
+                <ComboboxTrigger><span data-testid="label"><ComboboxValue TValue="string" /></span><span data-testid="template"><ComboboxValue TValue="string"><ValuesContent Context="all">@string.Join(",", all)</ValuesContent></ComboboxValue></span></ComboboxTrigger>
+                <ComboboxPortal><ComboboxPositioner><ComboboxPopup><ComboboxInput aria-label="list" /><ComboboxList TValue="string"><ComboboxItem TValue="string" Value="@("a")" data-testid="row">a</ComboboxItem><ComboboxItem TValue="string" Value="@("d")" data-testid="row">d</ComboboxItem></ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal>
+            </ComboboxRoot>
+            break;
+    }
+</FieldRoot>
+
+@code {
+    /// <summary>Gets or sets the family and the selection mode.</summary>
+    [Parameter]
+    public string Family { get; set; } = "";
+
+    /// <summary>Gets or sets the single selection.</summary>
+    [Parameter]
+    public string Current { get; set; } = "a";
+
+    /// <summary>Gets or sets the selection of a multiple root.</summary>
+    [Parameter]
+    public IReadOnlyList<string> Chosen { get; set; } = ["a"];
+
+    /// <summary>Gets or sets whether a pressed item becomes the selection.</summary>
+    [Parameter]
+    public bool Takes { get; set; } = true;
+
+    /// <summary>Gets the values the field's validator received, each list joined with a comma.</summary>
+    public List<string?> Validated { get; } = [];
+
+    private ValueTask<FieldValidationResult?> Record(FieldValidationArguments arguments)
+    {
+        Validated.Add(arguments.Value is IEnumerable<string> all ? string.Join(",", all) : arguments.Value as string);
+        return ValueTask.FromResult<FieldValidationResult?>(null);
+    }
+}

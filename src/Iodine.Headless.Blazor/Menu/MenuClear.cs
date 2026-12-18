@@ -195,6 +195,11 @@ public sealed partial class MenuClear : PartBase<MenuClearState>
         if (elementId is not null && Element is { } element)
         {
             await PopupPortalContext.WhenMoved(Portal);
+            if (IsDisposed)
+            {
+                return;
+            }
+
             clearModule = new MenuFilterModuleAttachment(JSRuntime);
             await clearModule.SyncAsync(element, new MenuFilterOptions { Part = MenuFilterTwin.ClearPart, MenuKey = RootContext!.SessionToken });
         }

@@ -1,0 +1,13 @@
+PreviewCardTrigger: <a data-popup-open href="/a" id="id1">
+  "Open"
+<div style="display: contents">
+  PreviewCardPortal: <div data-base-ui-portal id="id2" style="display: none">
+    PreviewCardBackdrop: <div data-open role="presentation" style="pointer-events: none; user-select: none; -webkit-user-select: none">
+    PreviewCardPositioner: <div data-align="center" data-open data-side="bottom" role="presentation" style="position: fixed; top: 0px; left: 0px; --available-width: 100vw; --available-height: 100vh; opacity: 0; pointer-events: none;">
+      PreviewCardPopup: <div data-align="center" data-base-ui-focusable data-open data-side="bottom" tabindex="-1">
+        PreviewCardArrow: <div aria-hidden="true" data-align="center" data-open data-side="bottom" data-uncentered id="id3" style="position: absolute;">
+        PreviewCardViewport: <div data-iodine-viewport="id4">
+          <div data-current>
+            "Text"
+PreviewCardTrigger: <a href="/b" id="id5">
+  "Closed"

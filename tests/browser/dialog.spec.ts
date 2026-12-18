@@ -84,7 +84,7 @@ test.describe('modal', () => {
   // PSH-FOC-02's port note of 2026-12-01: the value form holds the reference the page passed when it rendered the popup,
   // before the element inside it existed, so it names nothing and the default target takes focus, with a development
   // warning that points to InitialFocusResolver or the element's id.
-  test('port: an InitialFocus value naming an element the popup renders is not captured yet: the default target takes focus and a development warning names InitialFocusResolver', async ({ page, mode }) => {
+  test('port: an InitialFocus value naming an element the popup renders is not captured yet: the default target takes focus and a development warning names InitialFocusResolver', { tag: '@development' }, async ({ page, mode }) => {
     const fixture = await gotoPopupFixture(page, mode, 'dialog-focus-props', { popupInputs: true, initialFocus: 'value-ref' });
 
     await page.getByRole('button', { name: 'Open', exact: true }).click();
@@ -1445,7 +1445,7 @@ test.describe('attach order', () => {
   });
 
   for (const module of ['button', 'interactions']) {
-    test(`port: with js/${module}.js stalled the trigger attaches its other handle first, and opens the dialog once when the module arrives`, async ({ page, mode }) => {
+    test(`port: with js/${module}.js stalled the trigger attaches its other handle first, and opens the dialog once when the module arrives`, module === 'button' ? { tag: '@development' } : {}, async ({ page, mode }) => {
       const stalled = await stall(page, module);
       const fixture = await gotoUnready(page, mode, {});
       await expect.poll(stalled.hits).toBeGreaterThan(0);
