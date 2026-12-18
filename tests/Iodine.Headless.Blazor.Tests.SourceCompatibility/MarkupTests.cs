@@ -1,3 +1,4 @@
+using System.Globalization;
 using ConsumerApp.Support;
 using Iodine.Headless.Blazor;
 using Iodine.Headless.Blazor.Rendering;
@@ -10,10 +11,21 @@ namespace ConsumerApp;
 /// element, its <c>data-*</c>, ARIA and style attributes, and the nesting. One reviewable file per family; what the browser
 /// modules add after the first render is the browser specs' to check.
 /// </summary>
-public sealed class MarkupTests
+/// <remarks>
+/// A part formats its numbers in the current culture, so the files record them in one culture, en-US. CI's Linux runner has
+/// the C locale, whose invariant culture writes "24 %" where en-US writes "24%".
+/// </remarks>
+public sealed class MarkupTests : IDisposable
 {
     // Rendered only once the browser has measured an overflow or is scrubbing under pointer lock.
     private static readonly string[] s_needBrowser = [nameof(NumberFieldScrubAreaCursor), nameof(ScrollAreaCorner)];
+
+    private readonly CultureInfo previous = CultureInfo.CurrentCulture;
+
+    public MarkupTests()
+    {
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
+    }
 
     public static TheoryData<string> Families { get; } =
         [.. typeof(MarkupTests).Assembly.GetTypes()
@@ -48,6 +60,9 @@ public sealed class MarkupTests
 
         Assert.True(missing.Length == 0, "No file in Markup/ renders: " + string.Join(", ", missing));
     }
+
+    /// <inheritdoc />
+    public void Dispose() => CultureInfo.CurrentCulture = previous;
 
     private static string BaselineFile(string family) => Path.Combine("Markup", family[..^"Markup".Length] + ".txt");
 
