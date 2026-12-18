@@ -1,6 +1,6 @@
 # 1.0.0 release readiness
 
-Date: 2026-12-18. Compared with `v1.0.0-rc.2`, whose files are those of `f94dd56f`. The result is in this working tree, not committed.
+Date: 2026-12-18. Compared with `v1.0.0-rc.2`, whose files are those of `f94dd56f`. The result is on the branch `chore/release-readiness-1.0.0`.
 
 ## 1. Verdict
 
@@ -21,12 +21,12 @@ What the verdict rests on:
 - The whole suite ran on the final combined library code. One Firefox test failed, because of a limit in the test host (section 4).
 - Every workstream was reviewed by an agent that had not written it. Their P0 and P1 findings were fixed and reviewed again; the last review found none. A reviewer also checked an earlier version of this report against the logs.
 
-Nothing was tagged, published, deployed or pushed, and no repository setting was changed.
+Nothing was tagged, published or deployed, and no repository setting was changed. The work was pushed only as the branch of its pull request, when you asked for one.
 
 ## 2. Findings
 
 Severity as the brief defines it. "Public" means the fault is in the published 1.0.0-rc.2. Each row's test failed before its fix.
-Commits are those of the working branch; your working tree holds the result without them.
+Commits are those of the branch `chore/release-readiness-1.0.0`.
 
 ### P0: ended the Server connection
 
@@ -170,7 +170,7 @@ The release notes have all of them, with what to change.
 
 ## 4. Verification
 
-All figures are from the final library code, commit `5c76cf1a` in the bundle, on one Mac (Apple silicon, .NET SDK 11.0.100). The one commit after it adds this report.
+All figures are from the final library code, commit `5c76cf1a` of the branch, on one Mac (Apple silicon, .NET SDK 11.0.100). The one commit after it adds this report.
 
 ### Suites
 
@@ -317,7 +317,7 @@ In this order. `.github/RELEASING.md` has the commands and the evidence for each
 
 **Merge**
 
-7. Commit this work on a new branch from `origin/main` and open a pull request. Add the files by name or review them first, because the folder also holds changes of your own: `CLAUDE.md`, one line of `Directory.Packages.props`, `benchmarks/`, `BenchmarkDotNet.Artifacts/` and `blazor-perf-report.html`. Don't use the current branch: `main` has its content as one commit of its own (`5b3cb5cc`, the same files), so a pull request from here would list all the old commits again.
+7. Done: the work is on the branch `chore/release-readiness-1.0.0`, which starts at `f94dd56f`, the second parent of `main`'s merge `5b3cb5cc`, and has a pull request to `main`. Your own changes are left out and still uncommitted: `CLAUDE.md`, one line of `Directory.Packages.props`, `benchmarks/`, `BenchmarkDotNet.Artifacts/` and `blazor-perf-report.html`. Review the pull request before you merge it.
 8. Read the first run of the workflows with care. They are new to GitHub.
 9. Apply the decisions of 1 to 4 in the same pull request or the next.
 10. Expect `red-check` to be red for the tests named in section 4. It makes `gate` red too. If nothing else is red, merge anyway, as you did with pull request 335, and do it before step 11.
@@ -350,7 +350,7 @@ In this order. `.github/RELEASING.md` has the commands and the evidence for each
 
 `artifacts/release-readiness/` is ignored by Git, so copy it if you want to keep it:
 
-- `release-readiness.bundle`: the 341 commits behind this change, for reading. Section 2 names them by their ids. Many carry a placeholder author. `git fetch artifacts/release-readiness/release-readiness.bundle release-readiness` gets them.
+- `release-readiness.bundle`: the same 341 commits as the branch `chore/release-readiness-1.0.0`, for reading offline. Many carry a placeholder author.
 - `results/`: the summary and logs of the final runs, the red check and the benchmarks.
 - `reports/`: the reports of each workstream and of its reviewers. `reviews-2026-12-17.md` has the later reviews as they were handed in.
 - `seal-partbase.patch`: for step 1.
