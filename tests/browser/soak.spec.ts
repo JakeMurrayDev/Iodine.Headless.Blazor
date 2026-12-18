@@ -72,6 +72,11 @@ async function live(page: Page, life: number) {
 async function gateAnswers(page: Page) {
   let allowed = Infinity;
   let passed = 0;
+  // Every call C# sends the page, and every answer the page gives, passed on or held. A message of the page can carry
+  // several answers.
+  let calls = 0;
+  let answered = 0;
+  const count = (message: string | Buffer, name: string) => message.toString('latin1').split(name).length - 1;
   let send: (message: string | Buffer) => void = () => {};
   const waiting: (string | Buffer)[] = [];
   await page.routeWebSocket(/_blazor/, (socket) => {
@@ -79,6 +84,7 @@ async function gateAnswers(page: Page) {
     send = (message) => server.send(message);
     socket.onMessage((message) => {
       if (message.toString('latin1').includes('EndInvokeJSFromDotNet')) {
+        answered += count(message, 'EndInvokeJSFromDotNet');
         if (passed >= allowed) {
           waiting.push(message);
           return;
@@ -87,10 +93,14 @@ async function gateAnswers(page: Page) {
       }
       server.send(message);
     });
-    server.onMessage((message) => socket.send(message));
+    server.onMessage((message) => {
+      calls += count(message, 'BeginInvokeJS');
+      socket.send(message);
+    });
   });
   return {
     passed: () => passed,
+    running: () => calls - answered,
     waiting: () => waiting.length,
     limit: (answers: number) => {
       allowed = answers;
@@ -119,11 +129,13 @@ async function hideAfter(page: Page, gate: Awaited<ReturnType<typeof gateAnswers
   gate.limit(answers);
   await page.getByTestId(tree).click();
   await expect(page.getByTestId(`${tree}-tree`)).toBeVisible();
-  // An answer can make C# send the next call, which reaches the page before the answer to a press that followed it.
+  // An answer can make C# send the next call, which reaches the page before the answer to a press that followed it. The
+  // page may answer that call after the press, though: a module's first import waits for the file.
   let seen = -1;
   while (gate.waiting() === 0 && gate.passed() !== seen) {
     seen = gate.passed();
     await ping(page);
+    await expect.poll(() => gate.running()).toBe(0);
   }
   const all = gate.waiting() === 0;
   await page.getByTestId(tree).click();
