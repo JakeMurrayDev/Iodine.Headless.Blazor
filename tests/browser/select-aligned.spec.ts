@@ -188,6 +188,48 @@ test.describe('Select.Popup', () => {
     await expect(option(page, 'b')).toBeFocused();
   });
 
+  // Issue 551 (the owner's decision of 2026-12-19: follow Base UI; SEL-FOC-02's note of 2026-12-20): a keyboard opening gave
+  // the focus sometimes to the button before the list and sometimes to the highlighted option, the last of two queued
+  // focuses winning. Base UI's popup focus manager queues its initial focus in a microtask after the open's commit, behind
+  // the list's, and takes its place (`FloatingFocusManager.tsx:690-760`, `enqueueFocus.ts`): the first tabbable element
+  // of the popup, the button, every time. The list is there before the open: the trigger's focus mounts the popup at once in
+  // Base UI (SelectTrigger.tsx:153-158). Here the mount is a round trip later and the popup's focus manager attaches a few
+  // after it, and an opening before that is one whose list mounts with the open (FLT-FOC-06's note of 2026-12-20): the first
+  // opening of each page is left out.
+  for (const { value, key } of [
+    { value: 'a', key: 'Enter' },
+    { value: 'a', key: 'ArrowDown' },
+    { value: 'none', key: 'Enter' },
+    { value: 'none', key: 'ArrowDown' },
+  ]) {
+    test(`port: a keyboard opening gives the focus to the element before the list, every time (value: ${value}, key: ${key})`, async ({ page, mode }) => {
+      const focused: string[] = [];
+      for (const delay of [0, 50]) {
+        if (mode === 'server' && delay > 0) {
+          await delayCircuit(page, delay);
+        }
+        await gotoPopupFixture(page, mode, 'select-aligned-focus', { case: 'boundary', value });
+        const trigger = triggerOf(page);
+        await trigger.focus();
+        for (let open = 0; open <= 8; open += 1) {
+          await page.keyboard.press(key);
+          await expect(page.getByRole('listbox')).toBeVisible();
+          await expect.poll(() => page.getByRole('listbox').evaluate((element) => element.closest('[data-side]')!.matches(':focus-within'))).toBe(true);
+          // The round trip and the frames in which a later focus would land.
+          await page.waitForTimeout(250);
+          if (open > 0) {
+            focused.push(await page.evaluate(() => document.activeElement?.textContent ?? ''));
+          }
+          await page.keyboard.press('Escape');
+          await expect(page.getByRole('listbox')).toBeHidden();
+          await expect(trigger).toBeFocused();
+        }
+      }
+
+      expect(focused).toEqual(Array(16).fill('Select all'));
+    });
+  }
+
   // SEL-POS-07, SEL-POS-19 (SelectPopup.test.tsx:196-229). The popup's inline transform, scale and translate come from the
   // fixture's style attribute (Base UI's ref callback writes them before the placement).
   test('restores transform-related inline styles after measurement', async ({ page, mode }) => {

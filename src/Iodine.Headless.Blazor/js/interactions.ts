@@ -648,6 +648,22 @@ export const LIST_OPEN_FOCUS_KEY = 'iodine.composite.openFocus';
 export const LIST_QUEUED_FOCUS_KEY = 'iodine.composite.queuedFocus';
 
 /**
+ * The key of the session data slot where a popup's focus manager marks, from the moment it queues the open's initial focus
+ * until the open ends, the element it chose, when that is neither the popup itself nor a default it may pick again (issue
+ * 551, the owner's decision of 2026-12-19). In Base UI that focus is queued after the open focus of a list mounted before
+ * the open, and takes its place; the `composite` module's open focus that comes later yields to it.
+ */
+export const POPUP_INITIAL_FOCUS_KEY = 'iodine.focusManager.initialFocus';
+
+/** The mark of {@link POPUP_INITIAL_FOCUS_KEY}. */
+export interface PopupInitialFocus {
+  /** The element the initial focus moves to. */
+  readonly element: Element;
+  /** Whether the popup named it (`initialFocus`), rather than taking its first tabbable element. */
+  readonly custom: boolean;
+}
+
+/**
  * The key of the session data slot where the `composite` module marks where the user took the focus while the list's open
  * awaited C#, with a Tab or a press elsewhere (2026-12-16). That open takes no focus from there.
  */

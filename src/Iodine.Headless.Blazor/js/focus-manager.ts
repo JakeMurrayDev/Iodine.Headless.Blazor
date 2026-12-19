@@ -32,6 +32,7 @@ import {
   manageReferenceFocusOut,
   noteDroppedClose,
   noteInitialFocusArmed,
+  POPUP_INITIAL_FOCUS_KEY,
   releaseSession,
   subscribeCloseSettled,
   subscribeListFloating,
@@ -39,6 +40,7 @@ import {
   type CloseBehindKeptKeys,
   type InteractionSession,
   type ListOpenFocus,
+  type PopupInitialFocus,
   type SessionData,
   type SessionOpenChangeDetails,
 } from './interactions';
@@ -1610,6 +1612,7 @@ export function attach(
     const previouslyFocusedElement = activeElement(doc);
 
     let ended = false;
+    let initialFocusMark: PopupInitialFocus | null = null;
     const takeInitialFocus = (hadFocusInside = contains(floatingFocusElement, activeElement(doc))): void => {
       if (disposed || options.initialFocus === false) {
         return;
@@ -1699,6 +1702,13 @@ export function attach(
 
       // It takes the place of any other in the queue, the list's too.
       delete dataRef().current[LIST_QUEUED_FOCUS_KEY];
+      // Issue 551 (the owner's decision of 2026-12-19: follow Base UI): and of the open focus of a list mounted before the
+      // open that comes after it, as on Server, where the session hears the open a round trip after its render. A default
+      // that is the popup itself is left out: Base UI's would be the list's highlighted item, a tab stop the list writes.
+      if (target || elToFocus !== floatingFocusElement) {
+        initialFocusMark = { element: elToFocus, custom: target !== null };
+        dataRef().current[POPUP_INITIAL_FOCUS_KEY] = initialFocusMark;
+      }
       enqueueFocus(elToFocus, {
         sync: openedByVirtualPress,
         preventScroll,
@@ -1747,6 +1757,9 @@ export function attach(
       stopRepick?.();
       heldInitialFocus = null;
       clearListWait();
+      if (initialFocusMark !== null && dataRef().current[POPUP_INITIAL_FOCUS_KEY] === initialFocusMark) {
+        delete dataRef().current[POPUP_INITIAL_FOCUS_KEY];
+      }
     };
   };
 
