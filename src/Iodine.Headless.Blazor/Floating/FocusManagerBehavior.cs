@@ -140,10 +140,10 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
             portal?.Publish(null);
         }
 
-        // Issue 552 (ADR 04 Amendments 2026-12-20): the popup was shown and leaves with no handle attached, closed or
-        // removed while open, as Base UI's unmount returns the focus too. The request waits for the module, so it runs
-        // apart from this disposal and disposes its twin after.
-        bool returns = handle is null && shownUnattached && (closedUnattached || (inputs.Open && ReturnsFocusAfter(inputs.CloseEvent)));
+        // Issue 552 (ADR 04 Amendments 2026-12-20): the popup was shown, closed and leaves with no handle attached. The
+        // request waits for the module, so it runs apart from this disposal and disposes its twin after. A popup removed
+        // while open, its tree with it, asks nothing: its anchor has gone too.
+        bool returns = handle is null && closedUnattached;
         handle = null;
         FocusManagerTwin? current = twin;
         twin = null;
