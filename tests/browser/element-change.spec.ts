@@ -1,9 +1,10 @@
 // L4 (issue 553): parts that stay on the page while `Render` gives them another element, or `Enabled` takes it and gives a
 // new one back. The behaviors on the old element (list navigation, typed input, hover) follow the part to the new one. The
 // component tests pin the mechanism over every part (RemovedTreeTests); these titles show what a user notices.
-import { expect, gotoFixture, readDiagnostics, test, type Locator, type Page } from './helpers';
+import { type Locator } from '@playwright/test';
+import { expect, gotoFixture, readDiagnostics, test, type Page, type RenderMode } from './helpers';
 
-async function ready(page: Page, mode: string): Promise<Locator> {
+async function ready(page: Page, mode: RenderMode): Promise<Locator> {
   const container = await gotoFixture(page, mode, 'element-change');
   await expect(container).toHaveAttribute('data-ready', '1');
   return container;
@@ -25,7 +26,7 @@ async function swap(page: Page, container: Locator, times: number) {
   await sync(page, container);
 }
 
-async function noErrors(page: Page, mode: string, container: Locator) {
+async function noErrors(page: Page, mode: RenderMode, container: Locator) {
   expect((await readDiagnostics(page, mode, container)).filter((entry) => entry.level === 'Error' || entry.level === 'Critical')).toEqual([]);
 }
 
