@@ -72,6 +72,7 @@ public static class FixtureCatalog
         ["interactions-platform-flags"] = new(typeof(InteractionsPlatformFlagsFixture)),
         ["keep-alive"] = new(typeof(KeepAliveFixture)),
         ["soak"] = new(typeof(SoakFixtures.SoakFixture)),
+        ["element-change"] = new(typeof(ElementChangeFixtures.ElementChangeFixture)),
         ["button-behavior"] = new(typeof(ButtonBehaviorFixture)),
         ["button-native"] = new(typeof(ButtonNativeFixture)),
         ["button-focusable"] = new(typeof(ButtonFocusableFixture)),

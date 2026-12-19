@@ -1,0 +1,109 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ElementChangeFixtures
+@using Iodine.Headless.Blazor
+
+@*
+    The `element-change` fixture (tests/browser/element-change.spec.ts, issue 553): parts that stay on the page while their
+    element is replaced. `swap` gives the Tabs list, the Combobox input, the Tooltip trigger and the kept-mounted Menu popup
+    another element through `Render` (a keyed substitute, so each swap is a new element); `take` turns `Enabled` off on the
+    Combobox input and the Menu popup, and a second press turns it on again. `data-ready` counts the renders after which the
+    parts' behaviors had attached; `sync` is the barrier a spec presses after a change before it acts.
+*@
+<FixtureContainer Name="element-change" data-ready="@ready" data-sync="@sync" data-generation="@generation">
+    <button type="button" data-testid="swap" @onclick="() => generation++">swap</button>
+    <button type="button" data-testid="take" @onclick="() => taken = !taken">take</button>
+    <button type="button" data-testid="sync" @onclick="() => sync++">sync</button>
+
+    <TabsRoot TValue="string" DefaultValue="@("a")">
+        <TabsList @ref="tabs" data-testid="tabs" Render="@(generation == 0 ? null : Keyed("section"))">
+            <TabsTab TValue="string" Value="@("a")" data-testid="tab-a">A</TabsTab>
+            <TabsTab TValue="string" Value="@("b")" data-testid="tab-b">B</TabsTab>
+            <TabsTab TValue="string" Value="@("c")" data-testid="tab-c">C</TabsTab>
+        </TabsList>
+        <TabsPanel TValue="string" Value="@("a")">PA</TabsPanel>
+        <TabsPanel TValue="string" Value="@("b")">PB</TabsPanel>
+        <TabsPanel TValue="string" Value="@("c")">PC</TabsPanel>
+    </TabsRoot>
+
+    <ComboboxRoot TValue="string" Items="s_items" @ref="combobox">
+        <ComboboxInput @ref="comboboxInput" data-testid="combobox-input" aria-label="Fruit" Enabled="!taken" Render="@(generation == 0 ? null : Keyed("input"))" />
+        <ComboboxPortal>
+            <ComboboxPositioner>
+                <ComboboxPopup data-testid="combobox-popup">
+                    <ComboboxList TValue="string">
+                        <ItemContent Context="item"><ComboboxItem TValue="string" Value="item.Value" data-testid="@($"combobox-{item.Value}")">@item.Value</ComboboxItem></ItemContent>
+                    </ComboboxList>
+                </ComboboxPopup>
+            </ComboboxPositioner>
+        </ComboboxPortal>
+    </ComboboxRoot>
+
+    <TooltipRoot TPayload="NoPayload" @ref="tooltip">
+        <TooltipTrigger TPayload="NoPayload" @ref="tooltipTrigger" data-testid="tooltip" Delay="0" Render="@(generation == 0 ? null : Keyed("button"))">Tooltip</TooltipTrigger>
+        <TooltipPortal><TooltipPositioner><TooltipPopup data-testid="tooltip-popup">tip</TooltipPopup></TooltipPositioner></TooltipPortal>
+    </TooltipRoot>
+
+    <MenuRoot TPayload="NoPayload" @ref="menu">
+        <MenuTrigger TPayload="NoPayload" @ref="menuTrigger" data-testid="menu">Menu</MenuTrigger>
+        <MenuPortal KeepMounted="true">
+            <MenuPositioner>
+                <MenuPopup @ref="menuPopup" data-testid="menu-popup" Enabled="!taken" Render="@(generation == 0 ? null : Keyed("div"))">
+                    <MenuItem data-testid="menu-a">a</MenuItem>
+                    <MenuItem data-testid="menu-b">b</MenuItem>
+                </MenuPopup>
+            </MenuPositioner>
+        </MenuPortal>
+    </MenuRoot>
+</FixtureContainer>
+
+@code {
+    private static readonly string[] s_items = ["apple", "banana", "cherry"];
+
+    private TabsList? tabs;
+    private ComboboxRoot<string>? combobox;
+    private ComboboxInput? comboboxInput;
+    private TooltipRoot<NoPayload>? tooltip;
+    private TooltipTrigger<NoPayload>? tooltipTrigger;
+    private MenuRoot<NoPayload>? menu;
+    private MenuTrigger<NoPayload>? menuTrigger;
+    private MenuPopup? menuPopup;
+    private int generation;
+    private bool taken;
+    private int sync;
+    private int ready;
+    private bool watched;
+
+    // A substitute with a key of the generation: each swap renders a new element.
+    private RenderFragment Keyed(string tag) => builder =>
+    {
+        builder.OpenElement(0, tag);
+        builder.SetKey(generation);
+        if (string.Equals(tag, "button", StringComparison.Ordinal))
+        {
+            builder.AddAttribute(1, "type", "button");
+        }
+
+        builder.CloseElement();
+    };
+
+    /// <inheritdoc />
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (watched)
+        {
+            return;
+        }
+
+        watched = true;
+        await Task.WhenAll(
+            tabs!.TwinAttached,
+            combobox!.SessionAttached,
+            comboboxInput!.TwinAttached,
+            tooltip!.SessionAttached,
+            tooltipTrigger!.TwinAttached,
+            menu!.SessionAttached,
+            menuTrigger!.TwinsAttached,
+            menuPopup!.TwinAttached);
+        ready++;
+        StateHasChanged();
+    }
+}
