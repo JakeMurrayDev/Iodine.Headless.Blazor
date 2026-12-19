@@ -2335,6 +2335,7 @@ function attachViewport(
   // Slice 3: the snap point request still unanswered on Blazor Server, shown until C# answers it (the revision rule).
   let pendingSnap: { request: number; index: number | null } | null = null;
   let snapRequestCount = 0;
+  let stopSnapWatch: (() => void) | null = null;
   let swiping = false;
   // DRW-PTR-15 (Base UI's `pendingSwipeCloseSnapPointRef`): the snap point a release closed from, and the release, asked for
   // again when the dismissal leaves the drawer open.
@@ -2543,7 +2544,15 @@ function attachViewport(
     snapRequestCount += 1;
     pendingSnap = { request: snapRequestCount, index };
     invalidateSnap(false);
-    twin.report('OnSnapPointRequest', { request: snapRequestCount, index, event: eventInfo(event) });
+    // Issue 550: the connection can take the request, or the answer to its call, and Blazor sends neither again; the drawer then
+    // showed its snap point until the next one was answered. It is sent again once C# answers a later question
+    // (`TwinChannel.whenLost`), and C# makes each request once.
+    const request = { request: snapRequestCount, index, event: eventInfo(event) };
+    stopSnapWatch?.();
+    const send = (again: boolean): void => {
+      stopSnapWatch = twin.whenLost(twin.report('OnSnapPointRequest', request, again), () => send(true));
+    };
+    send(false);
   };
 
   // DRW-PTR-12: the release's synchronous styles, before the close request.
@@ -3113,6 +3122,7 @@ function attachViewport(
       }
       disposed = true;
       stopDismissWatch?.();
+      stopSnapWatch?.();
       viewport?.removeEventListener('pointerdown', onPointerDown);
       viewport?.removeEventListener('pointermove', onPointerMove);
       viewport?.removeEventListener('pointerup', onPointerEnd);

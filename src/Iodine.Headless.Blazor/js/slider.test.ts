@@ -3,7 +3,7 @@
 // files verbatim (`slider/utils/{roundValueToStep,getSliderValue,getPushedThumbValues,resolveThumbCollision}.test.ts`,
 // 2 + 4 + 6 + 12 titles), then the port titles of SLD-STA-13 and SLD-STA-15, whose Base UI titles drive the algorithms
 // through a rendered slider (`SliderRoot.test.tsx`), and of SLD-STA-17.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   KEY_POINT,
   PRESS_POINT,
@@ -859,5 +859,42 @@ describe('slider module', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+// Issue 550: a step whose request the connection took, or the answer to its call, is sent again once C# answers a later
+// question; C# makes each revision once. A request C# took is not sent again.
+describe('a request the connection took', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('port: is sent again, the last one, once C# answers a later question', async () => {
+    const { inputs, fake } = mount();
+    fake.line.set('down');
+    key(inputs[0]!, 'ArrowRight');
+    key(inputs[0]!, 'ArrowRight');
+    await vi.advanceTimersByTimeAsync(8_000);
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(2_500);
+
+    expect(fake.reported<Request>('OnValueRequest').map(({ values, revision }) => [values[0], revision])).toEqual([
+      [26, 1],
+      [27, 2],
+      [27, 2],
+    ]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fake.reported('OnValueRequest')).toHaveLength(3);
+  });
+
+  it('port: is sent once when C# took it', async () => {
+    const { inputs, fake } = mount();
+    key(inputs[0]!, 'ArrowRight');
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect([fake.reported('OnValueRequest').length, fake.questions.length]).toEqual([1, 0]);
   });
 });

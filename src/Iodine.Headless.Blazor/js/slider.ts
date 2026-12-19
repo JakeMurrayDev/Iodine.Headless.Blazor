@@ -537,6 +537,8 @@ function attachHandle(
   let rolledBackAt = -1;
   // The acts C# has not answered yet, by revision, in the order made.
   const pending = new Map<number, PendingAct>();
+  // Ends the watch over the last request, which is sent again if the connection took it (issue 550).
+  let stopRequestWatch: (() => void) | null = null;
   // F4: each input's thumb element, found once (no selector string per update).
   const thumbOfInput = new WeakMap<HTMLInputElement, HTMLElement>();
 
@@ -858,14 +860,23 @@ function attachHandle(
     // SLD-EVT-04: the request's target is redefined as `{ value, name }`, the candidate in the value's shape.
     const name = inputs.find((input) => input !== null)?.name || null;
     const value = JSON.stringify(options.range ? next : next[0]);
-    twin.report('OnValueRequest', {
+    const request = {
       reason,
       activeThumbIndex: thumbIndex,
       values: next,
       event: eventInfo(event, { id: null, tagName: null, value, name }),
       revision,
       baseRevision: appliedRevision,
-    });
+    };
+    // Issue 550: the connection can take the request, or the answer to its call, and Blazor sends neither again; the thumb then
+    // kept a value the app never had, and the app's later values were older than the act, so none was shown. The last request
+    // is sent again once C# answers a later question (`TwinChannel.whenLost`), and C# makes each revision once. An earlier
+    // lost one is superseded: C# drops a request older than one it made.
+    stopRequestWatch?.();
+    const send = (again: boolean): void => {
+      stopRequestWatch = twin.whenLost(twin.report('OnValueRequest', request, again), () => send(true));
+    };
+    send(false);
     return revision;
   }
 
@@ -1543,6 +1554,7 @@ function attachHandle(
         return;
       }
       disposed = true;
+      stopRequestWatch?.();
       disabledObserver.disconnect();
       stopListening();
       focusFrame.cancel();
