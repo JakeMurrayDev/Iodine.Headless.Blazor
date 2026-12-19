@@ -597,8 +597,12 @@ internal sealed class ComboboxGroupLabelBehavior : IDisposable
 
 // combobox/item/ComboboxItem.tsx (CMB §3.24): role option (gridcell), a stable generated id (the {rootId}-{index} deviation
 // of ADR 04 Amendments 2026-11-03 (2)), no tabindex (SetRegistration(…, omitTabIndex: true)), aria-selected, aria-disabled;
-// ButtonBehavior non-native, composite, focusable when disabled; the `item-press` request after the consumer's onclick, which
-// PreventPartHandler() skips (CMB-API-60), reached by a press and the module's synthetic click (issue 146's deviation).
+// the button mechanism non-native, composite, focusable when disabled; the `item-press` request after the consumer's onclick,
+// which PreventPartHandler() skips (CMB-API-60), reached by a press and the module's synthetic click (issue 146's deviation).
+// Issue 554 (ADR 16 rule 6; CMB-STA-33's note of 2026-12-20): the item's button activation and disabled-press suppression
+// are the list's `composite` handle's (a delegated button, as Select's and Menu's items have it), so an opening's calls do
+// not grow with its items. An item attaches a `button` handle of its own only for what the list cannot do for it: the
+// development check of its element (development warnings on) and the consumer's key handlers.
 /// <summary>The behavior of a combobox-family item.</summary>
 /// <typeparam name="TValue">The type of the item's value.</typeparam>
 internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
@@ -607,15 +611,20 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
 
     private readonly ComboboxPartServices services;
 
-    private readonly ButtonBehavior button;
+    private readonly ButtonDevelopmentLog developmentLog;
 
     private readonly FieldConsumerHandlers clickHandlers = new(ClickEvent);
 
     private readonly EventCallback onKeyDown;
 
+    private readonly EventCallback onKeyUp;
+
     private readonly ComboboxItemContext context;
 
     private CompositeItemBehavior? item;
+
+    // Null while the list's composite handle does the item's button work (issue 554).
+    private ButtonBehavior? button;
 
     private ComboboxStore<TValue>? store;
 
@@ -630,6 +639,8 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
     private bool valueSupplied;
 
     private bool disabledParameter;
+
+    private bool nativeButton;
 
     private bool isRow;
 
@@ -654,8 +665,9 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
     public ComboboxItemBehavior(ComboboxPartServices services, ButtonDevelopmentLog developmentLog, EventCallback onKeyDown, EventCallback onKeyUp)
     {
         this.services = services;
+        this.developmentLog = developmentLog;
         this.onKeyDown = onKeyDown;
-        button = new ButtonBehavior(services.JSRuntime, services.Logger, developmentLog, services.Ids, services.RequestRender, services.DispatchException, onKeyDown, onKeyUp);
+        this.onKeyUp = onKeyUp;
         context = new ComboboxItemContext();
     }
 
@@ -674,8 +686,8 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
     /// <summary>Gets the mirrored highlight.</summary>
     public bool Highlighted => item?.Highlighted ?? false;
 
-    /// <summary>Gets a task that completes once the item's button handle has attached.</summary>
-    public Task TwinAttached => button.TwinAttached;
+    /// <summary>Gets a task that completes once the item's button handle has attached, at once when the list does its work.</summary>
+    public Task TwinAttached => button?.TwinAttached ?? Task.CompletedTask;
 
     /// <inheritdoc />
     public ValueTask DisposeAsync()
@@ -692,7 +704,7 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
             item.Dispose();
         }
 
-        button.Dispose();
+        button?.Dispose();
         return ValueTask.CompletedTask;
     }
 
@@ -749,10 +761,23 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
             selected.Arg = (Owner: this, Value: itemValue, NullItem: NullItem);
         }
 
-        button.Disabled = Disabled;
-        button.Native = nativeButton;
-        button.FocusableWhenDisabled = true;
-        button.SetConsumerAttributes(consumerAttributes);
+        this.nativeButton = nativeButton;
+
+        // SelectItem's rule (issue 554): a `button` handle of the item's own only for the development check of its element
+        // and for the consumer's key handlers, which the part declines and runs after the module's decision.
+        if (button is null && (DevelopmentWarnings.IsEnabled || ButtonBehavior.HasConsumerKeyHandlers(consumerAttributes)))
+        {
+            button = new ButtonBehavior(services.JSRuntime, services.Logger, developmentLog, services.Ids, services.RequestRender, services.DispatchException, onKeyDown, onKeyUp);
+        }
+
+        if (button is not null)
+        {
+            button.Disabled = Disabled;
+            button.Native = nativeButton;
+            button.FocusableWhenDisabled = true;
+            button.SetConsumerAttributes(consumerAttributes);
+        }
+
         clickHandlers.Set(consumerAttributes);
         partId = itemId;
         explicitIndex = index;
@@ -770,11 +795,15 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         // component between them, which Blazor does not render again).
         ComboboxStore<TValue> root = store!;
         bool disabled = Disabled;
-        bool follows = button.Disabled != disabled;
+        bool follows = item!.Registration.Disabled != disabled;
         if (follows)
         {
-            button.Disabled = disabled;
-            item!.SetConsumerAttributes(disabled ? null : consumerAttributes);
+            if (button is not null)
+            {
+                button.Disabled = disabled;
+            }
+
+            item.SetConsumerAttributes(disabled ? null : consumerAttributes);
         }
 
         if (follows || (explicitIndex is null && resolvedMembership != IndexedMembership(root.State)))
@@ -782,7 +811,15 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
             Register(root);
         }
 
-        button.AddAttributes(attributes, id, composite: true);
+        if (button is not null)
+        {
+            button.AddAttributes(attributes, id, composite: true);
+        }
+        else
+        {
+            ButtonAttributeWriter.Write(attributes, nativeButton, disabled, focusableWhenDisabled: true, composite: true);
+        }
+
         attributes.Set("id", id);
         attributes.Set("role", isRow ? "gridcell" : "option");
         if (store!.State.SelectionMode != ComboboxSelectionMode.None)
@@ -796,7 +833,10 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
     /// <summary>Determines whether the consumer's handler for an event renders on the element.</summary>
     /// <param name="eventName">The event's attribute name.</param>
     /// <returns><see langword="false"/> for a handler the part declines and runs itself.</returns>
-    public bool ForwardsConsumerHandler(string eventName) => button.ForwardsConsumerHandler(eventName) && item!.ForwardsConsumerHandler(eventName) && !clickHandlers.Declines(eventName);
+    public bool ForwardsConsumerHandler(string eventName) =>
+        (button is not null ? button.ForwardsConsumerHandler(eventName) : ButtonBehavior.ForwardsWhenDelegated(eventName, Disabled))
+        && item!.ForwardsConsumerHandler(eventName)
+        && !clickHandlers.Declines(eventName);
 
     /// <summary>Runs the selection after the consumer's <c>onclick</c>, unless it called <c>PreventPartHandler()</c>.</summary>
     /// <param name="args">The click.</param>
@@ -825,12 +865,12 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
     /// <summary>Forwards a key to the button behavior.</summary>
     /// <param name="args">The key event.</param>
     /// <returns>A task that completes when the handler has run.</returns>
-    public Task HandleKeyDownAsync(KeyboardEventArgs args) => button.HandleKeyDownAsync(args);
+    public Task HandleKeyDownAsync(KeyboardEventArgs args) => button?.HandleKeyDownAsync(args) ?? Task.CompletedTask;
 
     /// <summary>Forwards a key release to the button behavior.</summary>
     /// <param name="args">The key event.</param>
     /// <returns>A task that completes when the handler has run.</returns>
-    public Task HandleKeyUpAsync(KeyboardEventArgs args) => button.HandleKeyUpAsync(args);
+    public Task HandleKeyUpAsync(KeyboardEventArgs args) => button?.HandleKeyUpAsync(args) ?? Task.CompletedTask;
 
     /// <summary>Wraps the item's content in the item context the indicator reads.</summary>
     /// <param name="content">The item's content.</param>
@@ -867,7 +907,11 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
 
         store?.ReassertStaleSelectedIndex();
         context.Set(Selected, context.Index);
-        await button.AfterRenderAsync(true, element, id, composite: true);
+        if (button is not null)
+        {
+            await button.AfterRenderAsync(true, element, id, composite: true);
+        }
+
         await item!.AfterRenderAsync(element);
     }
 
@@ -889,7 +933,7 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         // its text, as Base UI's CompositeList does; the closed trigger's typeahead with `items` sends the derived labels
         // itself (ComboboxStore.TriggerTypeahead). Audit F2, 2026-12-01.
         id = index == -1 ? RenderedId.ConsumerId(consumerAttributes) : partId;
-        item!.SetRegistration(id, consumerAttributes, Disabled, focusableWhenDisabled: true, omitTabIndex: true, index: index);
+        item!.SetRegistration(id, consumerAttributes, Disabled, focusableWhenDisabled: true, omitTabIndex: true, index: index, delegateButton: button is null, buttonNative: nativeButton);
         root.RegisterRenderedValue(item, value, valueSupplied || ComboboxStore<TValue>.ValueAcceptsNull);
         context.Set(Selected, index ?? -1);
     }
