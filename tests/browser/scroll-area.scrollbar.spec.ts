@@ -81,8 +81,11 @@ test.describe('ScrollArea.Scrollbar', () => {
     // Base UI spies `matches(':hover')` to return true for the viewport at mount. Here the real mouse rests where the
     // viewport will mount, the root mounts under it from a fixture button pressed in the page (so no pointer event reaches
     // the new elements), and the browser's own `:hover` stands in for the spy. Chromium updates the hover state of content
-    // that appeared under a stationary pointer in a later rendering update, so a route wraps the module and holds the
-    // viewport's attach until the browser reports the viewport hovered (the title's premise, asserted), at most 30 updates.
+    // that appeared under a stationary pointer in a later rendering update, and sends the root its `pointerenter` then. So a
+    // route wraps the module and holds the root's and the viewport's attaches until the browser reports the viewport hovered
+    // (the title's premise, asserted), at most 30 updates, and two updates more: the root's listeners then attach after that
+    // `pointerenter`, as they do when the browser's update comes before the root's attach, and only SCR-PTR-30's check at
+    // the viewport's attach can set the hover (issue 557: holding the viewport alone let the root's `pointerenter` do it).
     test('detects a viewport that is already hovered on mount', { tag: '@development' }, async ({ page, mode }) => {
       await page.route(/\/js\/scroll-area(\.[\w-]+)?\.js(\?.*)?$/, async (route) => {
         const url = new URL(route.request().url());
@@ -103,12 +106,20 @@ test.describe('ScrollArea.Scrollbar', () => {
               observer.observe(probe);
             });
             const hovered = () => !!document.querySelector('[data-testid="viewport"]')?.matches(':hover');
+            let settled;
+            const hoverSettled = () => settled ??= (async () => {
+              for (let i = 0; i < 30 && !hovered(); i++) {
+                await frame();
+              }
+              window.viewportHoveredAtAttach = hovered();
+              await frame();
+              await frame();
+            })();
             export async function attach(element, optionsJson, ...rest) {
-              if (JSON.parse(optionsJson).part === 'viewport') {
-                for (let i = 0; i < 30 && !hovered(); i++) {
-                  await frame();
-                }
-                window.viewportHoveredAtAttach = hovered();
+              const part = JSON.parse(optionsJson).part;
+              if (part === 'root' || part === 'viewport') {
+                await hoverSettled();
+                (window.attachOrder ??= []).push(part);
               }
               return original.attach(element, optionsJson, ...rest);
             }`,
@@ -120,9 +131,9 @@ test.describe('ScrollArea.Scrollbar', () => {
 
       await page.getByTestId('mount-root').evaluate((element) => (element as HTMLElement).click());
 
+      await expect.poll(() => page.evaluate(() => (window as unknown as { attachOrder?: string[] }).attachOrder?.length ?? 0)).toBe(2);
+      expect(await page.evaluate(() => (window as unknown as { viewportHoveredAtAttach?: boolean }).viewportHoveredAtAttach)).toBe(true);
       await expect(page.getByTestId('scrollbar-vertical')).toHaveAttribute('data-hovering');
-      // Firefox can send the resting mouse's pointer event to the new root before the viewport's handle attaches.
-      await expect.poll(() => page.evaluate(() => (window as unknown as { viewportHoveredAtAttach?: boolean }).viewportHoveredAtAttach)).toBe(true);
     });
 
     testWithTouch('does not enter hover state for touch pointers', async ({ touchPage: page, mode }) => {
