@@ -112,7 +112,8 @@ internal sealed class ButtonBehavior : IDisposable
     /// <value>The part's effective disabled state.</value>
     public bool Disabled { get; set; }
 
-    /// <summary>Gets the logger of the part, which a popup trigger also gives its handle (PSH-EDGE-02).</summary>
+    // PSH-EDGE-02: a popup trigger gives its handle this logger.
+    /// <summary>Gets the logger of the part, which a popup trigger also gives its handle.</summary>
     public ILogger Logger => logger;
 
     /// <summary>Gets or sets a value indicating whether the element is declared a native <c>button</c>.</summary>

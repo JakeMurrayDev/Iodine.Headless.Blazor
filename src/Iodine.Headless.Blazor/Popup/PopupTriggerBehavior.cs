@@ -121,7 +121,7 @@ internal sealed class PopupTriggerBehavior<TStore, TState, TPayload> : IDisposab
     /// <param name="triggerPayload">The trigger's <c>Payload</c>.</param>
     /// <param name="missingRootMessage">The family's message when there is neither a root nor a handle.</param>
     /// <param name="logger">
-    /// The trigger's logger, which a handle writes its warnings through while no root has used it (PSH-EDGE-02), or
+    /// The trigger's logger, which a handle writes its warnings through while no root has used it, or
     /// <see langword="null"/>.
     /// </param>
     /// <exception cref="InvalidOperationException">There is neither an enclosing root nor a handle, or the handle is another family's.</exception>
