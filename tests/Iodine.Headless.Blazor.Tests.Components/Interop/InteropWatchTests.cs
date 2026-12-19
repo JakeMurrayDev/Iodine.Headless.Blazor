@@ -63,6 +63,33 @@ public sealed class InteropWatchTests
         Assert.Equal(["import", "import", "attach 3"], page.Calls.Where(call => call != "question"));
     }
 
+    // An import is the one call the page answers after the calls behind it, once the module has loaded, so the question proves
+    // nothing about it: a module that loads slowly is imported again at each question, past the ten of one call (the twin asks
+    // again, ADR 04 Amendments 2026-12-17), until it has loaded; each import returns the same module.
+    [Fact(DisplayName = "port: a module that loads slowly is imported again while the page answers, until it has loaded")]
+    [Trait("Requirement", "ADR21-resend")]
+    public async Task A_module_that_loads_slowly_is_imported_again_while_the_page_answers_until_it_has_loaded()
+    {
+        PageRuntime page = new() { HoldingImports = true };
+        TestTwin twin = new(page);
+        InteropWatch.StartForTest(page, s_tick);
+
+        Task<TwinHandle<TestTwinOptions>> attach = twin.AttachAsync("base-ui-1", new TestTwinOptions { Threshold = 1 }).AsTask();
+        using (CancellationTokenSource bound = new(s_bound))
+        {
+            while (page.Imports <= InteropWatch.MaxResends + 2)
+            {
+                await Task.Delay(s_tick, bound.Token);
+            }
+        }
+
+        page.ReleaseImports();
+        TwinHandle<TestTwinOptions> handle = await attach.WaitAsync(s_bound, TestContext.Current.CancellationToken);
+        await handle.UpdateAsync(new TestTwinOptions { Threshold = 2 }).AsTask().WaitAsync(s_bound, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["attach 3", "update 1"], page.Calls.Where(call => call is not ("question" or "import")));
+    }
+
     [Fact(DisplayName = "port: a call a slow page answers late is waited for and not sent again")]
     [Trait("Requirement", "ADR21-resend")]
     public async Task A_call_a_slow_page_answers_late_is_waited_for_and_not_sent_again()
@@ -82,10 +109,13 @@ public sealed class InteropWatchTests
     }
 
     // A page on a Server connection: it answers each call in the order it came, unless the connection takes the next call of the
-    // kind named by `Losing` (once), or `Holding` keeps every call and the questions behind it until `Release`.
+    // kind named by `Losing` (once), or `Holding` keeps every call and the questions behind it until `Release`, or
+    // `HoldingImports` keeps the imports, whose module is loading, until `ReleaseImports`.
     private sealed class PageRuntime : IJSRuntime, IJSObjectReference
     {
         private readonly Queue<Action> held = new();
+        private readonly List<Action> loading = [];
+        private int imports;
 
         public string? Losing { get; set; }
 
@@ -94,6 +124,22 @@ public sealed class InteropWatchTests
         public List<string> Calls { get; } = [];
 
         public List<object?[]> Arguments { get; } = [];
+
+        public bool HoldingImports { get; set; }
+
+        public int Imports => Volatile.Read(ref imports);
+
+        public void ReleaseImports()
+        {
+            lock (loading)
+            {
+                HoldingImports = false;
+                foreach (Action load in loading)
+                {
+                    load();
+                }
+            }
+        }
 
         public void Release()
         {
@@ -117,6 +163,18 @@ public sealed class InteropWatchTests
             }
 
             Calls.Add("import");
+            Interlocked.Increment(ref imports);
+            lock (loading)
+            {
+                if (HoldingImports)
+                {
+                    TaskCompletionSource<TValue> module = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    cancellationToken.Register(() => module.TrySetCanceled(cancellationToken));
+                    loading.Add(() => module.TrySetResult((TValue)(object)this));
+                    return new ValueTask<TValue>(module.Task);
+                }
+            }
+
             return Answer(identifier, null, cancellationToken, (TValue)(object)this);
         }
 
