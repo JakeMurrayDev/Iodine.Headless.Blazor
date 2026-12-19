@@ -599,17 +599,18 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     {
         for (int lost = 0; ; lost++)
         {
-            InteropRound round = watch.Enter();
             object?[] arguments = lost > 0
                 ? [elementOrId, json, selfReference, references, captures, InteropWatch.Again]
                 : captures is not null
                     ? [elementOrId, json, selfReference, references, captures]
                     : references is null ? [elementOrId, json, selfReference] : [elementOrId, json, selfReference, references];
+            InteropRound? round = null;
             try
             {
-                return await round.Track(imported.InvokeAsync<IJSObjectReference>("attach", round.Token, arguments).AsTask());
+                (round, Task<IJSObjectReference> call) = watch.Send<IJSObjectReference>(imported, "attach", arguments);
+                return await call;
             }
-            catch (OperationCanceledException) when (round.IsLost)
+            catch (OperationCanceledException) when (round is { IsLost: true })
             {
                 // A part that left meanwhile has no element to attach; it gets what an attach overtaken by its disposal gets.
                 if (disposed || lost == InteropWatch.MaxResends)

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using Microsoft.JSInterop;
 
@@ -50,7 +51,7 @@ internal sealed class InteropWatch
     {
         this.jsRuntime = jsRuntime;
         this.tick = tick;
-        current = new InteropRound(this);
+        current = new InteropRound();
     }
 
     /// <summary>The time between two looks at the open calls; a call is judged between one and two ticks after it was sent.</summary>
@@ -70,29 +71,45 @@ internal sealed class InteropWatch
     /// <param name="tick">The tick.</param>
     internal static void StartForTest(IJSRuntime jsRuntime, TimeSpan tick) => s_watches.AddOrUpdate(jsRuntime, new InteropWatch(jsRuntime, tick));
 
-    /// <summary>Gets the round a call about to be sent joins; the call passes the round's token and is tracked by it.</summary>
-    /// <returns>The round.</returns>
-    internal InteropRound Enter()
+    /// <summary>Sends a call in the open round, with the round's token, and tracks it there.</summary>
+    /// <remarks>
+    /// The call is sent under the watch's lock, so it goes out before the question that judges its round: a call sent after it
+    /// would be judged lost by its answer. The interop sends a call when it is made, in the order the calls are made.
+    /// </remarks>
+    /// <typeparam name="TResult">The call's result.</typeparam>
+    /// <param name="target">The module or the handle whose function is called; <see langword="null"/> for the page's own.</param>
+    /// <param name="identifier">The function.</param>
+    /// <param name="arguments">The arguments.</param>
+    /// <returns>The round the call joined and the call, which fails as the interop's call does.</returns>
+    internal (InteropRound Round, Task<TResult> Call) Send<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicFields | DynamicallyAccessedMemberTypes.PublicProperties)] TResult>(IJSObjectReference? target, string identifier, object?[]? arguments)
     {
         lock (gate)
         {
-            return gone ? InteropRound.Expiring() : current;
-        }
-    }
-
-    /// <summary>Tracks a call sent with the token of a round <see cref="Enter"/> gave.</summary>
-    /// <param name="round">The round.</param>
-    /// <param name="call">The call.</param>
-    internal void Track(InteropRound round, Task call)
-    {
-        lock (gate)
-        {
-            round.Add(call);
-            if (!ticking && !gone)
+            // A circuit the watch gave up on: its calls have the interop's default time limit again, as before the watch.
+            InteropRound round = gone ? InteropRound.Expiring() : current;
+            Task<TResult> call;
+            try
             {
-                ticking = true;
-                _ = RunAsync();
+                call = target is null
+                    ? jsRuntime.InvokeAsync<TResult>(identifier, round.Token, arguments).AsTask()
+                    : target.InvokeAsync<TResult>(identifier, round.Token, arguments).AsTask();
             }
+            catch (Exception exception)
+            {
+                call = Task.FromException<TResult>(exception);
+            }
+
+            if (!gone)
+            {
+                round.Add(call);
+                if (!ticking)
+                {
+                    ticking = true;
+                    _ = RunAsync();
+                }
+            }
+
+            return (round, call);
         }
     }
 
@@ -110,7 +127,7 @@ internal sealed class InteropWatch
                 if (current.IsOpen)
                 {
                     closed.Add(current);
-                    current = new InteropRound(this);
+                    current = new InteropRound();
                 }
                 else
                 {
@@ -184,7 +201,7 @@ internal sealed class InteropWatch
                 gone = true;
                 lost = [.. closed, current];
                 closed.Clear();
-                current = new InteropRound(this);
+                current = new InteropRound();
             }
         }
 
@@ -202,19 +219,17 @@ internal sealed class InteropWatch
 /// <summary>The calls of a circuit sent between two ticks of its <see cref="InteropWatch"/>; read and changed under the watch's lock.</summary>
 internal sealed class InteropRound
 {
-    private readonly InteropWatch? watch;
     private readonly CancellationTokenSource source;
     private readonly List<Task> calls = [];
     private bool lost;
 
-    internal InteropRound(InteropWatch watch)
-        : this(watch, new CancellationTokenSource())
+    internal InteropRound()
+        : this(new CancellationTokenSource())
     {
     }
 
-    private InteropRound(InteropWatch? watch, CancellationTokenSource source)
+    private InteropRound(CancellationTokenSource source)
     {
-        this.watch = watch;
         this.source = source;
     }
 
@@ -243,18 +258,7 @@ internal sealed class InteropRound
 
     /// <summary>A round of a circuit the watch gave up on: its calls have the interop's default time limit, as before the watch.</summary>
     /// <returns>The round.</returns>
-    internal static InteropRound Expiring() => new(null, new CancellationTokenSource(TimeSpan.FromMinutes(1)));
-
-    /// <summary>Tracks a call sent with <see cref="Token"/>.</summary>
-    /// <typeparam name="T">The call's task.</typeparam>
-    /// <param name="call">The call.</param>
-    /// <returns><paramref name="call"/>.</returns>
-    internal T Track<T>(T call)
-        where T : Task
-    {
-        watch?.Track(this, call);
-        return call;
-    }
+    internal static InteropRound Expiring() => new(new CancellationTokenSource(TimeSpan.FromMinutes(1)));
 
     internal void Add(Task call) => calls.Add(call);
 

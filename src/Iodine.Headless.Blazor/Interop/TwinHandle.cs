@@ -18,6 +18,8 @@ internal sealed class TwinHandle<TOptions> : IAsyncDisposable
     private readonly JsonTypeInfo<TOptions> optionsTypeInfo;
     private readonly Dictionary<string, TwinHandle<TOptions>> owner;
     private readonly InteropWatch? watch;
+    // Only with a watch: an update sent again and a later one go out in the order their sends are decided.
+    private readonly Lock? sendGate;
     private bool disposed;
     private int sends;
 
@@ -34,6 +36,7 @@ internal sealed class TwinHandle<TOptions> : IAsyncDisposable
         this.optionsTypeInfo = optionsTypeInfo;
         this.owner = owner;
         this.watch = watch;
+        sendGate = watch is null ? null : new Lock();
     }
 
     /// <summary>Gets the element reference id, element id or token this handle is attached to.</summary>
@@ -238,7 +241,7 @@ internal sealed class TwinHandle<TOptions> : IAsyncDisposable
             string?[]? captures = TwinReferences.CaptureIds(elementCaptureId: null, references);
             if (watch is not null)
             {
-                await SendWatchedAsync(watch, handle, ++sends, json, argument, captures).ConfigureAwait(false);
+                await SendWatchedAsync(watch, handle, json, argument, captures).ConfigureAwait(false);
             }
             else if (argument is null)
             {
@@ -265,26 +268,38 @@ internal sealed class TwinHandle<TOptions> : IAsyncDisposable
 
     // Issue 549 (decision record 21): an update the watch proved lost goes again with `true` after the arguments of the first,
     // absent ones as null, while it is the handle's last; a later one carries newer options. The page applies it unless it
-    // applied those options last (`keyedAttach` in twin.ts). The continuation captures no context, as above: the update is sent
-    // again on the context that cancelled it, the watch's question's.
-    private async Task SendWatchedAsync(InteropWatch watch, IJSObjectReference handle, int send, string json, object[]? argument, string?[]? captures)
+    // applied those options last (`keyedAttach` in twin.ts). Whether it is still the last and its sending are one step under
+    // the send lock, so a later update goes after it or makes it unneeded, and never goes between. The continuation captures
+    // no context, as above: the update is sent again on the context that cancelled it, the watch's question's.
+    private async Task SendWatchedAsync(InteropWatch watch, IJSObjectReference handle, string json, object[]? argument, string?[]? captures)
     {
+        object?[] arguments = argument is null ? [json] : captures is null ? [json, argument] : [json, argument, captures];
+        int send;
+        InteropRound round;
+        Task<IJSVoidResult> call;
+        lock (sendGate!)
+        {
+            send = ++sends;
+            (round, call) = watch.Send<IJSVoidResult>(handle, "update", arguments);
+        }
+
         for (int lost = 0; ; lost++)
         {
-            InteropRound round = watch.Enter();
-            object?[] arguments = lost > 0
-                ? [json, argument, captures, InteropWatch.Again]
-                : argument is null ? [json] : captures is null ? [json, argument] : [json, argument, captures];
             try
             {
-                await round.Track(handle.InvokeAsync<IJSVoidResult>("update", round.Token, arguments).AsTask()).ConfigureAwait(false);
+                await call.ConfigureAwait(false);
                 return;
             }
             catch (OperationCanceledException) when (round.IsLost)
             {
-                if (disposed || send != sends || lost == InteropWatch.MaxResends)
+                lock (sendGate)
                 {
-                    return;
+                    if (disposed || send != sends || lost == InteropWatch.MaxResends)
+                    {
+                        return;
+                    }
+
+                    (round, call) = watch.Send<IJSVoidResult>(handle, "update", [json, argument, captures, InteropWatch.Again]);
                 }
             }
         }
@@ -295,13 +310,14 @@ internal sealed class TwinHandle<TOptions> : IAsyncDisposable
     {
         for (int lost = 0; ; lost++)
         {
-            InteropRound round = watch.Enter();
+            InteropRound? round = null;
             try
             {
-                await round.Track(handle.InvokeAsync<IJSVoidResult>("dispose", round.Token, null).AsTask());
+                (round, Task<IJSVoidResult> call) = watch.Send<IJSVoidResult>(handle, "dispose", null);
+                await call;
                 return;
             }
-            catch (OperationCanceledException) when (round.IsLost && lost < InteropWatch.MaxResends)
+            catch (OperationCanceledException) when (round is { IsLost: true } && lost < InteropWatch.MaxResends)
             {
             }
         }

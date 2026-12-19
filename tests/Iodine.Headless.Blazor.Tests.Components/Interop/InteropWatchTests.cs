@@ -108,6 +108,48 @@ public sealed class InteropWatchTests
         Assert.Equal(["import", "attach 3"], page.Calls.Where(call => call != "question"));
     }
 
+    // A call goes out in the round it joined: one that the watch's question overtook, as its thread was held between joining a
+    // round and sending, would be judged lost by that question although the page answers it after.
+    [Fact(DisplayName = "port: a call is sent in the round it joins, so a question asked meanwhile does not judge it")]
+    [Trait("Requirement", "ADR21-resend")]
+    public async Task A_call_is_sent_in_the_round_it_joins_so_a_question_asked_meanwhile_does_not_judge_it()
+    {
+        PageRuntime page = new();
+        TestTwin twin = new(page);
+        InteropWatch.StartForTest(page, s_tick);
+        TwinHandle<TestTwinOptions> handle = await twin.AttachAsync("base-ui-1", new TestTwinOptions { Threshold = 1 });
+        // A module that is still loading keeps a round open, so the watch asks a question at each tick.
+        page.HoldingImports = true;
+        Task<TwinHandle<TestTwinOptions>> other = new TestTwin(page, "./other.js").AttachAsync("base-ui-2", new TestTwinOptions { Threshold = 1 }).AsTask();
+
+        page.HoldUpdateUntilAQuestion = true;
+        await handle.UpdateAsync(new TestTwinOptions { Threshold = 2 }).AsTask().WaitAsync(s_bound, TestContext.Current.CancellationToken);
+        page.ReleaseImports();
+        await other.WaitAsync(s_bound, TestContext.Current.CancellationToken);
+
+        Assert.DoesNotContain(page.Calls, call => call.StartsWith("update", StringComparison.Ordinal) && call.EndsWith("again", StringComparison.Ordinal));
+    }
+
+    // An update sent again goes before any later one, or not at all: a later one sent between the two would be overwritten.
+    [Fact(DisplayName = "port: an update sent again never lands after a later one")]
+    [Trait("Requirement", "ADR21-resend")]
+    public async Task An_update_sent_again_never_lands_after_a_later_one()
+    {
+        PageRuntime page = new();
+        TestTwin twin = new(page);
+        InteropWatch.StartForTest(page, s_tick);
+        TwinHandle<TestTwinOptions> handle = await twin.AttachAsync("base-ui-1", new TestTwinOptions { Threshold = 1 });
+        Task? later = null;
+        page.BeforeAgain = () => later = Task.Run(() => handle.UpdateAsync(new TestTwinOptions { Threshold = 3 }).AsTask());
+
+        page.Losing = "update";
+        await handle.UpdateAsync(new TestTwinOptions { Threshold = 2 }).AsTask().WaitAsync(s_bound, TestContext.Current.CancellationToken);
+        Assert.NotNull(later);
+        await later.WaitAsync(s_bound, TestContext.Current.CancellationToken);
+
+        Assert.Equal("""{"threshold":3}""", page.Applied);
+    }
+
     // A page on a Server connection: it answers each call in the order it came, unless the connection takes the next call of the
     // kind named by `Losing` (once), or `Holding` keeps every call and the questions behind it until `Release`, or
     // `HoldingImports` keeps the imports, whose module is loading, until `ReleaseImports`.
@@ -116,6 +158,7 @@ public sealed class InteropWatchTests
         private readonly Queue<Action> held = new();
         private readonly List<Action> loading = [];
         private int imports;
+        private int questions;
 
         public string? Losing { get; set; }
 
@@ -126,6 +169,17 @@ public sealed class InteropWatchTests
         public List<object?[]> Arguments { get; } = [];
 
         public bool HoldingImports { get; set; }
+
+        // The thread that sends the next update is held until the watch has asked three questions, as a busy server may hold it.
+        public bool HoldUpdateUntilAQuestion { get; set; }
+
+        // Runs as an update sent again reaches the page, and waits a moment for what it started.
+        public Func<Task>? BeforeAgain { get; set; }
+
+        // The options the module applied last: an update sent again with them is taken once (`keyedAttach` in twin.ts).
+        public string? Applied { get; private set; }
+
+        public int Questions => Volatile.Read(ref questions);
 
         public int Imports => Volatile.Read(ref imports);
 
@@ -185,6 +239,7 @@ public sealed class InteropWatchTests
             if (kind == "question" && !Holding)
             {
                 Calls.Add("question");
+                Interlocked.Increment(ref questions);
                 return ValueTask.FromResult(result);
             }
 
@@ -234,8 +289,26 @@ public sealed class InteropWatchTests
             public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args)
             {
                 bool again = args is { Length: 4 } && args[3] is true;
+                if (identifier == "update" && page.HoldUpdateUntilAQuestion)
+                {
+                    page.HoldUpdateUntilAQuestion = false;
+                    int asked = page.Questions;
+                    SpinWait.SpinUntil(() => page.Questions >= asked + 3, TimeSpan.FromSeconds(2));
+                }
+
+                if (identifier == "update" && again && page.BeforeAgain is { } before)
+                {
+                    page.BeforeAgain = null;
+                    before().Wait(TimeSpan.FromMilliseconds(500));
+                }
+
                 page.Calls.Add($"{identifier} {args?.Length}{(again ? " again" : string.Empty)}");
                 page.Arguments.Add(args ?? []);
+                if (identifier == "update" && !(again && Equals(args![0], page.Applied)))
+                {
+                    page.Applied = (string?)args![0];
+                }
+
                 return page.Answer(identifier, args, cancellationToken, default(TValue)!);
             }
 

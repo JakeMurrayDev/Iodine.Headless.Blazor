@@ -88,12 +88,19 @@ internal static class TwinModuleCache
         InteropWatch? watch = InteropWatch.For(jsRuntime);
         for (int lost = 0; ; lost++)
         {
-            InteropRound? round = watch?.Enter();
+            InteropRound? round = null;
             try
             {
-                reference = round is null
-                    ? await jsRuntime.InvokeAsync<IJSObjectReference>("import", modulePath)
-                    : await round.Track(jsRuntime.InvokeAsync<IJSObjectReference>("import", round.Token, [modulePath]).AsTask());
+                if (watch is null)
+                {
+                    reference = await jsRuntime.InvokeAsync<IJSObjectReference>("import", modulePath);
+                }
+                else
+                {
+                    (round, Task<IJSObjectReference> call) = watch.Send<IJSObjectReference>(null, "import", [modulePath]);
+                    reference = await call;
+                }
+
                 break;
             }
             catch (OperationCanceledException) when (round is { IsLost: true } && lost < InteropWatch.MaxResends)
