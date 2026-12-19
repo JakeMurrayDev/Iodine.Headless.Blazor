@@ -3629,7 +3629,7 @@ describe('FloatingFocusManager', () => {
 
     // The review of the lost answers, 2026-12-17: the close counts as lost once that is known, and the initial focus held for it
     // took the focus out of the field the person had pressed meanwhile.
-    it('port: an initial focus held for a close that was lost leaves the focus on the control pressed outside', { tags: ['coverage'] }, async () => {
+    it('port: an initial focus held for a close that was lost leaves the focus on the control pressed outside', async () => {
       vi.useFakeTimers();
       try {
         const app = sessionApp();
