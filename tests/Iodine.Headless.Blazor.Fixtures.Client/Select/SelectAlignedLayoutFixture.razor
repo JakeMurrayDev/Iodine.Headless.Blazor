@@ -18,8 +18,12 @@
     - `reopen` (522-612): the grouped list of the 'keeps item text aligned' title, an uncontrolled root; `?defaultOpen=true`
       opens it from the first render, `?tall=true` lets the page scroll, `?exit=true` fades the popup out in 300 ms;
     - `docs-rtl` and `docs-rtl-anchor` (614-788): the docs-style RTL layout with its stylesheet, a controlled root; the second
-      anchors the positioner to the wrapper (`rtl-anchor`).
-    Every case but `zoom`, `reopen` and the docs ones is open from the first render (`Open` true, no callback).
+      anchors the positioner to the wrapper (`rtl-anchor`);
+    - `value-and-open` (issue 548; a port case): `reopen`'s layout under a root whose value and open are controlled, with
+      three items; `choose-and-open` chooses the next item and opens the root in the same handler, so one render shows the
+      popup and the new value.
+    Every case but `zoom`, `reopen`, `value-and-open` and the docs ones is open from the first render (`Open` true, no
+    callback).
 *@
 <FixtureContainer Name="select-aligned-layout" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync"
                   data-open-changes="@OpenChanges" data-case="@Case">
@@ -152,6 +156,30 @@
                 </SelectRoot>
             </div>
             break;
+        case "value-and-open":
+            <button type="button" data-testid="choose-and-open" @onclick="ChooseAndOpen">Choose the next item and open</button>
+            <div style="margin-left: 100px; min-height: 600px; padding-top: 96px">
+                <SelectRoot TValue="string" @ref="root" Value="@value" OnValueChange="HandleValueChange" Open="@open" OnOpenChange="HandleOpenChange">
+                    <SelectTrigger @ref="trigger" data-testid="trigger" style="box-sizing: border-box; width: 176px; height: 40px; display: flex; align-items: center; justify-content: flex-start; padding-inline-start: 14px">
+                        <SelectValue TValue="string" data-testid="value"><Placeholder>Select produce</Placeholder></SelectValue>
+                    </SelectTrigger>
+                    <SelectPortal>
+                        <SelectPositioner @ref="positioner" data-testid="positioner">
+                            <SelectPopup style="width: 220px; max-height: none">
+                                <SelectList style="padding-block: 4px; overflow-y: auto">
+                                    @foreach (string produce in s_produce)
+                                    {
+                                        <SelectItem @key="produce" Value="@produce" style="padding: 8px 16px 8px 10px; font-size: 14px; line-height: 16px">
+                                            <SelectItemText data-testid="@(produce + "-text")">@produce</SelectItemText>
+                                        </SelectItem>
+                                    }
+                                </SelectList>
+                            </SelectPopup>
+                        </SelectPositioner>
+                    </SelectPortal>
+                </SelectRoot>
+            </div>
+            break;
         default:
             <div dir="rtl" id="rtl-anchor" class="rtlFixtureRoot">
                 @((MarkupString)("<style>" + s_docsCss + "</style>"))
@@ -249,10 +277,13 @@
         }
         """;
 
+    private static readonly string[] s_produce = ["apple", "banana", "cherry"];
+
     private SelectRoot<string>? root;
     private SelectTrigger<string>? trigger;
     private SelectPositioner? positioner;
     private bool open;
+    private string? value;
 
     protected override IEnumerable<Task> Attachments =>
     [
@@ -268,5 +299,14 @@
     {
         RecordOpenChange(args);
         open = args.Value;
+    }
+
+    private void HandleValueChange(ValueChangeEventArgs<string> args) => value = args.Value;
+
+    // Issue 548: the value and the open change in one step, so the render that shows the popup shows the new value too.
+    private void ChooseAndOpen()
+    {
+        value = s_produce[(Array.IndexOf(s_produce, value) + 1) % s_produce.Length];
+        open = true;
     }
 }

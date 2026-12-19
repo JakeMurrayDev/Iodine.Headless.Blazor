@@ -349,6 +349,37 @@ test.describe('Select.Popup', () => {
     expect(placements.map((shown) => shown.length)).toEqual([1, 1, 1]);
   });
 
+  // Issue 548 (SEL-POS-07's port note of 2026-12-20): code that changes the value in the step that opens a popup that stays
+  // mounted. The render that shows the popup shows the new value too, while C#'s options naming the new item's text come a
+  // round trip later; the popup stood over the old item's text until then, and moved. WebAssembly placed it once in either
+  // version (`@coverage-wasm`).
+  test('port: a value changed in the step that opens the popup is aligned from the first frame, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    if (mode === 'server') {
+      await delayCircuit(page, 50);
+    }
+    await gotoPopupFixture(page, mode, 'select-aligned-layout', { case: 'value-and-open' });
+    // The trigger's focus mounts the popup for good (SEL-STA-09), as a page the person has used has it.
+    await triggerOf(page).focus();
+    await expect(page.locator('[role="option"]')).toHaveCount(3);
+    await recordPlacements(page);
+    const placements: string[][] = [];
+    for (const chosen of ['apple', 'banana', 'cherry', 'apple']) {
+      // From a closed popup: the frames that showed the last open until its close are not this open's.
+      await page.evaluate(() => (window as unknown as { shownPlacements: string[] }).shownPlacements.splice(0));
+      await page.getByTestId('choose-and-open').click();
+      await expect(positionerOf(page)).toBeVisible();
+      await expect(page.getByTestId('value')).toHaveText(chosen);
+      await expect.poll(async () => Math.abs((await centerY(page, 'value')) - (await centerY(page, `${chosen}-text`)))).toBeLessThan(1);
+      // The round trip that brings C#'s options of the open, in the network's time.
+      await page.waitForTimeout(250);
+      placements.push(await page.evaluate(() => (window as unknown as { shownPlacements: string[] }).shownPlacements.slice()));
+      await page.keyboard.press('Escape');
+      await expect(positionerOf(page)).toBeHidden();
+    }
+
+    expect(placements.map((shown) => shown.length), JSON.stringify(placements)).toEqual([1, 1, 1, 1]);
+  });
+
   // The review of 2026-12-17 of that fix: both stood in the wrong place, for the whole of the open. 1.0.0-rc.2 fails the first
   // on Server for another reason (`@coverage-wasm`): there an Enter within a round trip of the close opened nothing.
   test('port: a popup open from the first render stands over its trigger on the next open of a scrolled page, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
