@@ -60,7 +60,7 @@ internal sealed class PopupPortalBehavior : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(requestRender);
         this.requestRender = requestRender;
-        twin = new PortalTwin(jsRuntime);
+        twin = new PortalTwin(jsRuntime) { FollowsElement = true };
         publicationSubscription = Context.OnPublicationChanged(requestRender);
     }
 

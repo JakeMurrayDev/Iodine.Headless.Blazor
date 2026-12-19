@@ -1,6 +1,7 @@
 using Iodine.Headless.Blazor;
 using Iodine.Headless.Blazor.Rendering;
 using Microsoft.Extensions.Logging;
+using Microsoft.JSInterop;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
@@ -49,6 +50,7 @@ public static class IodineHeadlessBlazorServiceCollectionExtensions
         services.AddScoped(static provider => new PartIdGenerator
         {
             ConsumerFailureLogger = provider.GetService<ILoggerFactory>()?.CreateLogger("Iodine.Headless.Blazor.ConsumerCallbacks"),
+            JSRuntime = provider.GetService<IJSRuntime>(),
         });
 
         // ADR 04 Amendments 2026-11-04 (design point 4, settled by the orchestrator 2026-11-04): the platform hints, read

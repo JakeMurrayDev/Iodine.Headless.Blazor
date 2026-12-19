@@ -32,7 +32,7 @@ internal sealed class ToastPartHandle
     /// <param name="handsOverStyle">Whether the module writes the part's style, so its rendered style freezes at the attach.</param>
     public ToastPartHandle(IJSRuntime jsRuntime, bool handsOverStyle)
     {
-        Twin = new ToastTwin(jsRuntime);
+        Twin = new ToastTwin(jsRuntime) { FollowsElement = true };
         this.handsOverStyle = handsOverStyle;
     }
 

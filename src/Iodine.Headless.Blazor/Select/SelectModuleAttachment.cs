@@ -33,7 +33,7 @@ internal sealed class SelectModuleAttachment : IAsyncDisposable
     /// <param name="jsRuntime">The JavaScript runtime.</param>
     public SelectModuleAttachment(IJSRuntime jsRuntime)
     {
-        Twin = new SelectTwin(jsRuntime);
+        Twin = new SelectTwin(jsRuntime) { FollowsElement = true };
     }
 
     /// <summary>Gets the part's twin, whose reports the part subscribes to.</summary>

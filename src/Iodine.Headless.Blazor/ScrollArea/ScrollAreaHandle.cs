@@ -32,7 +32,7 @@ internal sealed class ScrollAreaHandle
     /// <param name="handsOverStyle">Whether the module writes the part's style, so its rendered style freezes at the attach.</param>
     public ScrollAreaHandle(IJSRuntime jsRuntime, bool handsOverStyle)
     {
-        Twin = new ScrollAreaTwin(jsRuntime);
+        Twin = new ScrollAreaTwin(jsRuntime) { FollowsElement = true };
         this.handsOverStyle = handsOverStyle;
     }
 

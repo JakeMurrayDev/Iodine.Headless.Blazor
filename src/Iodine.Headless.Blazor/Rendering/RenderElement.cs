@@ -1,3 +1,4 @@
+using Iodine.Headless.Blazor.Interop;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
 
@@ -93,6 +94,9 @@ public sealed class RenderElement<TState> : ComponentBase, IPartHost, IDisposabl
     public ElementReference? Element { get; private set; }
 
     /// <inheritdoc />
+    ElementReference? IElementOwner.Element => Element;
+
+    /// <inheritdoc />
     string? IPartHost.HostWrapperTagName => null;
 
     /// <inheritdoc />
@@ -164,6 +168,9 @@ public sealed class RenderElement<TState> : ComponentBase, IPartHost, IDisposabl
 
     /// <inheritdoc />
     void IPartHost.SetElement(ElementReference? element) => Element = element;
+
+    /// <inheritdoc />
+    void IPartHost.SetCallbackRoot(string? id, int root) => Element = null;
 
     /// <inheritdoc />
     bool IPartHost.ForwardsConsumerHandler(string eventName) => true;

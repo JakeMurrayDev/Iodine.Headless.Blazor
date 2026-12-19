@@ -103,10 +103,18 @@ public sealed class PipelineAllocationTests
         public string? HostWrapperTagName => null;
 
         /// <inheritdoc />
+        public ElementReference? Element => null;
+
+        /// <inheritdoc />
         public Task HandleEventAsync(EventCallbackWorkItem item, object? arg) => item.InvokeAsync(arg);
 
         /// <inheritdoc />
         public void SetElement(ElementReference? element)
+        {
+        }
+
+        /// <inheritdoc />
+        public void SetCallbackRoot(string? id, int root)
         {
         }
 
