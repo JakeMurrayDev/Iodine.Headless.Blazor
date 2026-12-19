@@ -1,6 +1,7 @@
 using Iodine.Headless.Blazor.Rendering;
 using Iodine.Headless.Blazor.Store;
 using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.Logging;
 
 namespace Iodine.Headless.Blazor;
 
@@ -119,8 +120,12 @@ internal sealed class PopupTriggerBehavior<TStore, TState, TPayload> : IDisposab
     /// <param name="payloadSupplied">Whether the trigger's <c>Payload</c> was supplied.</param>
     /// <param name="triggerPayload">The trigger's <c>Payload</c>.</param>
     /// <param name="missingRootMessage">The family's message when there is neither a root nor a handle.</param>
+    /// <param name="logger">
+    /// The trigger's logger, which a handle writes its warnings through while no root has used it (PSH-EDGE-02), or
+    /// <see langword="null"/>.
+    /// </param>
     /// <exception cref="InvalidOperationException">There is neither an enclosing root nor a handle, or the handle is another family's.</exception>
-    public void Apply(TStore? cascadedStore, PopupHandle<TPayload>? handle, string? triggerId, ElementReference? element, bool payloadSupplied, TPayload? triggerPayload, string missingRootMessage)
+    public void Apply(TStore? cascadedStore, PopupHandle<TPayload>? handle, string? triggerId, ElementReference? element, bool payloadSupplied, TPayload? triggerPayload, string missingRootMessage, ILogger? logger = null)
     {
         if (handle is null && cascadedStore is null)
         {
@@ -132,6 +137,7 @@ internal sealed class PopupTriggerBehavior<TStore, TState, TPayload> : IDisposab
         {
             handleSubscription?.Dispose();
             handleSubscription = handle?.SubscribeStore(storeChanged);
+            handle?.UseTriggerLogger(logger);
             this.handle = handle;
         }
 

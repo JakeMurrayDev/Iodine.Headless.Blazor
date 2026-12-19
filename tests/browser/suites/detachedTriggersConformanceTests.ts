@@ -351,13 +351,13 @@ export function detachedTriggersConformanceTests(config: DetachedTriggersConfig)
           const detachedWarnings = async () =>
             (await readDiagnostics(page, mode, fixture)).filter((entry) => entry.message.includes('no root using this handle is mounted')).length;
 
-          // Before any root attached the handle has no logger, so its two warnings are dropped (design point 6 of M4 track
-          // 1, settled by the orchestrator 2026-10-27); Base UI counts two here.
+          // Before any root attached the handle writes through the logger of a trigger that uses it, so Base UI's two
+          // warnings are there (issue 555; the owner's decision of 2026-12-19; PSH-EDGE-02's note of 2026-12-20).
           await pressControl(fixture.locator('[data-handle-open="trigger-1"]'));
           await pressControl(fixture.locator('[data-handle-close]'));
           await settle(fixture);
           await expect(fixture).toHaveAttribute('data-handle-open-state', 'false');
-          expect(await detachedWarnings()).toBe(0);
+          expect(await detachedWarnings()).toBe(2);
 
           await pressControl(fixture.locator('[data-toggle-root]'));
           await expect(page.locator('[data-testid="root-payload"]')).toHaveText('No payload');
@@ -377,7 +377,7 @@ export function detachedTriggersConformanceTests(config: DetachedTriggersConfig)
           await pressControl(fixture.locator('[data-handle-close]'));
           await settle(fixture);
           await expect(fixture).toHaveAttribute('data-handle-open-state', 'false');
-          expect(await detachedWarnings()).toBe(2);
+          expect(await detachedWarnings()).toBe(4);
 
           // A remounted root starts closed, without the previous payload, and is controllable.
           await pressControl(fixture.locator('[data-toggle-root]'));

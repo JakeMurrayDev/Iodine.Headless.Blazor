@@ -1,6 +1,7 @@
 using Iodine.Headless.Blazor.Rendering;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
+using Microsoft.Extensions.Logging;
 
 namespace Iodine.Headless.Blazor.Fixtures.Client.PopupFixtures;
 
@@ -26,6 +27,10 @@ public sealed class FixturePopupTrigger<TPayload> : PartBase<FixturePopupTrigger
         behavior = new(this, "FixturePopupTrigger", StateHasChanged);
         onClick = CreateHandler<MouseEventArgs>("onclick", OnClickAsync);
     }
+
+    // PSH-EDGE-02 (issue 555): as the families' triggers, it gives a handle that no root has used its logger.
+    [Inject]
+    private ILogger<FixturePopupTrigger<TPayload>> Logger { get; set; } = null!;
 
     [CascadingParameter]
     private FixturePopupStore<TPayload>? RootStore { get; set; }
@@ -67,7 +72,7 @@ public sealed class FixturePopupTrigger<TPayload> : PartBase<FixturePopupTrigger
 
     protected override void OnParametersSet()
     {
-        behavior.Apply(RootStore, Handle, Id, Element, payloadSupplied, Payload, "Iodine: `FixturePopupTrigger` must be either used within a `FixturePopupRoot` component or provided with a handle.");
+        behavior.Apply(RootStore, Handle, Id, Element, payloadSupplied, Payload, "Iodine: `FixturePopupTrigger` must be either used within a `FixturePopupRoot` component or provided with a handle.", Logger);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

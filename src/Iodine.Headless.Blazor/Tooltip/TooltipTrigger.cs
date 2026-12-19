@@ -2,6 +2,7 @@ using Iodine.Headless.Blazor.Interop;
 using Iodine.Headless.Blazor.Rendering;
 using Iodine.Headless.Blazor.Store;
 using Microsoft.AspNetCore.Components;
+using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
 
 namespace Iodine.Headless.Blazor;
@@ -85,6 +86,10 @@ public sealed partial class TooltipTrigger<TPayload> : PartBase<TooltipTriggerSt
 
     [Inject]
     private IJSRuntime JSRuntime { get; set; } = null!;
+
+    // PSH-EDGE-02 (issue 555): the logger a handle that no root has used writes its warnings through.
+    [Inject]
+    private ILogger<TooltipTrigger<TPayload>> Logger { get; set; } = null!;
 
     private bool EffectiveDisabled => Disabled ?? popup.Store.Popup.Disabled;
 
@@ -190,7 +195,7 @@ public sealed partial class TooltipTrigger<TPayload> : PartBase<TooltipTriggerSt
         }
 
         // TIP-EDGE-01 (TooltipTrigger.tsx:62-69), in every build.
-        popup.Apply(CascadedStore, Handle, Id, Element, payloadSupplied, Payload, "Iodine: `<TooltipTrigger>` must be either used within a `<TooltipRoot>` component or provided with a handle.");
+        popup.Apply(CascadedStore, Handle, Id, Element, payloadSupplied, Payload, "Iodine: `<TooltipTrigger>` must be either used within a `<TooltipRoot>` component or provided with a handle.", Logger);
         interactions!.SetConsumerAttributes(AdditionalAttributes);
     }
 

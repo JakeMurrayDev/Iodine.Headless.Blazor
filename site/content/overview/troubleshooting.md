@@ -146,7 +146,13 @@ An anchored popup needs a trigger to be placed against. Pass the `id` of a trigg
 
 ### OpenAsync does nothing
 
+```text
+Iodine: `PopoverHandle.OpenAsync()` was called while no root using this handle is mounted. The call was ignored; mount a root with this handle before opening it imperatively.
+```
+
 A handle opens the root it is given to. While no root with that `Handle` is on the page, `OpenAsync()` and `CloseAsync()` are ignored. Place the root where it stays rendered, for example in the layout's interactive part, rather than inside the content that calls the handle.
+
+With [development warnings](#turn-on-development-warnings) on, each ignored call is reported. The message goes to the logger of the root the handle last had, or else of a trigger with that `Handle`. When nothing on the page uses the handle, it goes to the standard error stream: the browser's console for WebAssembly, the server's console for Blazor Server.
 
 ## Development warnings
 
