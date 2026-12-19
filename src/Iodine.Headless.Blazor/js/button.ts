@@ -31,6 +31,7 @@ import {
   type TwinOptions,
   type TwinCaptures,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 /** How a click happened, as the enhanced click handler classifies it. */
@@ -418,7 +419,7 @@ function createPressAndHold(element: HTMLElement, twin: TwinChannel, current: ()
  * @param captures The capture ids C# sends beside the element and the references, which find them inside a shadow root.
  * @returns The handle with `update(optionsJson)` and `dispose()`.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -764,3 +765,6 @@ export function attach(
     },
   });
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

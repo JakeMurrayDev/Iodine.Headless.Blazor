@@ -18,6 +18,7 @@ import {
   type TwinOptions,
   type TwinCaptures,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 /** The options of an attached control; mirrors `FormControlOptions` in C#. */
@@ -648,7 +649,7 @@ function focusWithVisible(element: HTMLElement): void {
  * @param captures The capture ids C# sends beside the element and the references, which find them inside a shadow root.
  * @returns The handle with `update` and `dispose`; a repeated attach of the same element returns the live handle.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -1294,3 +1295,6 @@ function comesBeforeInSameTree(element: Node, reference: Node): boolean {
   const position = element.compareDocumentPosition(reference);
   return (position & Node.DOCUMENT_POSITION_DISCONNECTED) === 0 && (position & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

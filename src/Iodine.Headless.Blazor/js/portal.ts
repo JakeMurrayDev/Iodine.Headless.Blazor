@@ -42,6 +42,7 @@ import {
   type TwinHandle,
   type TwinOptions,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 /** The options of a `portal` handle; mirrors `PortalOptions` in C#. */
@@ -164,7 +165,7 @@ export function resolveContainer(options: PortalOptions, references: TwinReferen
  * @param captures The capture ids of the node and of the references, which find them inside a shadow root.
  * @returns The handle with `update(optionsJson, references)` and `dispose()`; the live handle when the node is already attached.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -366,3 +367,6 @@ export function attach(
   node[attachedHandle] = handle;
   return disposeWithCircuit(twinReference, handle);
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

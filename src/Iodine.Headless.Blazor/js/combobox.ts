@@ -40,6 +40,7 @@ import {
   type TwinHandle,
   type TwinOptions,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1900,7 +1901,7 @@ export function createAttach(platform: Platform): typeof attach {
  * @param captures The capture ids C# sends beside the element, which find it inside a shadow root.
  * @returns The handle with `update(optionsJson)` and `dispose()`; the live handle when the element is already attached.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -1909,3 +1910,6 @@ export function attach(
 ): TwinHandle {
   return createAttach(runtimePlatform)(elementOrId, optionsJson, twinReference, _references, captures);
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

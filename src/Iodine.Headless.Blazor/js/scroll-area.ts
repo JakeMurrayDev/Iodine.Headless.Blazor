@@ -18,6 +18,7 @@ import {
   type TwinHandle,
   type TwinOptions,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 /** The shortest thumb, in pixels (scroll-area/constants.ts:2). */
@@ -1032,7 +1033,7 @@ function listen<K extends keyof HTMLElementEventMap>(
  * @param captures The capture ids of the element and the references.
  * @returns The handle.
  */
-export function attach(
+function attachHandle(
   elementOrId: AttachTarget,
   optionsJson: string,
   dotNetRef: DotNetTwin,
@@ -1356,3 +1357,6 @@ export function attach(
     },
   });
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

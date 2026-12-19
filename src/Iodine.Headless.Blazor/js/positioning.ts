@@ -68,6 +68,7 @@ import {
   type TwinOptions,
   type TwinReferences,
   type TwinCaptures,
+  keyedAttach,
 } from './twin';
 
 /** A side of the anchor, physical or logical; Base UI's `Side`. */
@@ -837,7 +838,7 @@ function normalizePadding(options: PositioningOptions): SideObject {
  * @param initialReferences The anchor and boundary elements the options name by index, or nothing when they name none.
  * @returns The handle with `update(optionsJson, references)` and `dispose()`; the live handle when the element is already attached.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -1597,3 +1598,6 @@ export function attach(
   refresh();
   return disposeOnLost(twin, handle);
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

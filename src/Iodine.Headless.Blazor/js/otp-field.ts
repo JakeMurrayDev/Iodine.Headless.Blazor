@@ -10,7 +10,7 @@ import type { CompositionTracker, Platform } from './dom';
 import { eventInfo } from './event-info';
 import type { EventInfo } from './event-info';
 import { holdSubmits, openReports } from './held-submit';
-import { createTwinChannel, disposeOnLost, parseOptions, resolveElement } from './twin';
+import { createTwinChannel, disposeOnLost, parseOptions, resolveElement, keyedAttach } from './twin';
 import type { DotNetTwin, TwinCaptures, TwinHandle, TwinOptions, TwinReferences } from './twin';
 
 /** The decision point asked before an edit runs (fallback `run`); C#'s chain runs the request. */
@@ -125,7 +125,7 @@ export function createAttach(platform: Platform): typeof attach {
  * @param captures The capture id of a root rendered by a substitute.
  * @returns The handle.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -768,3 +768,6 @@ function stopEvent(event: Event): void {
   event.preventDefault();
   event.stopPropagation();
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

@@ -95,6 +95,17 @@ export interface TwinChannel {
    */
   whenAnswering(callback: () => void): () => void;
   /**
+   * Calls `callback` once, if C# never took a message: the connection lost it, or the answer that would have settled its call.
+   * From `ASK_AFTER_MS` on, while the call has not settled, the channel asks C# a question every `ASK_AGAIN_MS`; an answer
+   * proves the message lost, since the connection keeps its messages in order. A message C# took asks nothing, and one a slow
+   * server holds is waited for. WebAssembly loses nothing: there the callback never runs. Issue 550: a module sends the edit
+   * again, and C# takes each edit once.
+   * @param delivery The message.
+   * @param callback Called at most once.
+   * @returns Ends the watch.
+   */
+  whenLost(delivery: Delivery, callback: () => void): () => void;
+  /**
    * Registers a callback that runs once when the channel learns its twin is gone, so the module can dispose the orphaned
    * handle; it runs at once when the channel is already lost.
    */
@@ -206,7 +217,7 @@ export function createTwinChannel(twin: DotNetTwin): TwinChannel {
   // Asks C# the same question again and again, as a question can be lost too, until the answer to one of them settles what
   // `ask`, called with each, waits to know; `'ask again'` asks the next at once. A server that catches up answers the questions
   // it has at once. A twin disposed meanwhile refuses the question, which answers it as well.
-  function askRepeatedly(settled: () => void, question: string, ask: () => (answer?: unknown) => boolean | 'ask again'): () => void {
+  function askRepeatedly(settled: () => void, question: string, ask: () => (answer?: unknown) => boolean | 'ask again', firstAfter = ASK_AFTER_MS): () => void {
     let ended = false;
     let unanswered = 0;
     const stop = (): void => {
@@ -234,7 +245,7 @@ export function createTwinChannel(twin: DotNetTwin): TwinChannel {
       };
       twin.invokeMethodAsync<unknown>(question).then(hear, () => hear());
     };
-    let timer = setTimeout(next, ASK_AFTER_MS);
+    let timer = setTimeout(next, firstAfter);
     return stop;
   }
 
@@ -303,6 +314,21 @@ export function createTwinChannel(twin: DotNetTwin): TwinChannel {
           return answers >= QUESTIONS_IN_A_ROW || 'ask again';
         };
       });
+    },
+    whenLost(delivery, callback) {
+      if (lost || supportsSynchronousInvoke()) {
+        return () => {};
+      }
+      let stopAsking: (() => void) | null = null;
+      const timer = setTimeout(() => {
+        if (!delivery.received) {
+          stopAsking = askRepeatedly(() => !delivery.received && callback(), 'Ping', () => () => true, 0);
+        }
+      }, ASK_AFTER_MS);
+      return () => {
+        clearTimeout(timer);
+        stopAsking?.();
+      };
     },
     onLost(callback) {
       if (lost) {
@@ -377,6 +403,116 @@ function trackHandle<T extends { dispose(): void }>(handle: T, synchronous: () =
 export function disposeWithCircuit<T extends { dispose(): void }>(twin: DotNetTwin, handle: T): T {
   trackHandle(handle, () => answersSynchronously(twin));
   return handle;
+}
+
+// Issue 549 (decision record 21): Blazor sends no message again after a connection that dropped and came back. The server
+// asks whether its calls arrived, and sends again an attach or an update whose answer never came, with `true` after the
+// arguments of the first. The connection took the call, or only its answer: the page takes each once. An attach sent again for a
+// handle the page made returns that handle; an update sent again with what the handle applied last does nothing, since the
+// page may have acted since and the update is no newer than what it shows.
+/** The arguments of `attach`: the element or its id, the options, the twin, and the references and capture ids if any. */
+type AttachArguments = [elementOrId: unknown, optionsJson: string, twin: DotNetTwin, references?: readonly unknown[] | null, captures?: readonly (string | null)[] | null];
+
+/** The arguments of the first call, from those of a call sent again: the absent ones were sent as `null`. */
+function firstArguments(args: unknown[], count: number, required: number): unknown[] {
+  const first = args.slice(0, count);
+  while (first.length > required && first[first.length - 1] == null) {
+    first.pop();
+  }
+  return first;
+}
+
+function sameReferences(next: unknown, applied: unknown): boolean {
+  if (!Array.isArray(next) || !Array.isArray(applied)) {
+    return next == null && applied == null;
+  }
+  return next.length === applied.length && next.every((reference, index) => reference === applied[index]);
+}
+
+/**
+ * Makes a module's `attach` take a call the server sent again once (issue 549, decision record 21).
+ * @param attach The module's attach.
+ * @returns The `attach` the module exports.
+ */
+export function keyedAttach<F extends (...args: never[]) => unknown>(attach: F): F {
+  // By twin (its reference's id; the object itself for a test's fake), then by element and options.
+  const live = new Map<unknown, Map<string, object>>();
+  // Where each handle is listed. A module that returns its live handle for an element it attached already returns the same
+  // handle, or the one inside it, whose `update` is the same function: that function is wrapped once.
+  const listings = new WeakMap<object, { twin: unknown; key: string }[]>();
+  const keyedUpdates = new WeakMap<Function, Function>();
+  const wrappers = new WeakSet<Function>();
+  const run = attach as unknown as (...args: unknown[]) => unknown;
+  return function keyed(this: unknown, ...args: unknown[]): unknown {
+    const [elementOrId, optionsJson, twin, references, captures] = args as AttachArguments;
+    const again = args.length > 5 && args[5] === true;
+    const capture = captures?.[0];
+    const target = typeof capture === 'string' ? `c${capture}` : typeof elementOrId === 'string' ? `i${elementOrId}` : elementOrId == null ? 't' : null;
+    const id = (twin as { _id?: unknown } | null)?._id;
+    const owner = typeof id === 'number' ? id : twin;
+    const key = target === null ? null : `${target}\u0000${optionsJson}`;
+    if (again && key !== null) {
+      const handle = live.get(owner)?.get(key);
+      if (handle) {
+        return handle;
+      }
+    }
+    const handle = run.apply(this, again ? firstArguments(args, 5, 3) : args) as { update?: Function; dispose?: Function } | null;
+    if (handle === null || typeof handle !== 'object' || typeof handle.dispose !== 'function') {
+      return handle;
+    }
+    const update = handle.update;
+    if (typeof update === 'function' && !wrappers.has(update)) {
+      let keyedUpdate = keyedUpdates.get(update);
+      if (!keyedUpdate) {
+        let applied: unknown = optionsJson;
+        let appliedReferences: unknown = references;
+        keyedUpdate = function (this: unknown, ...next: unknown[]): unknown {
+          const sentAgain = next.length > 3 && next[3] === true;
+          const sent = sentAgain ? firstArguments(next, 3, 1) : next;
+          if (sentAgain && sent[0] === applied && sameReferences(sent[1], appliedReferences)) {
+            return undefined;
+          }
+          applied = sent[0];
+          appliedReferences = sent[1];
+          return update.apply(this, sent);
+        };
+        keyedUpdates.set(update, keyedUpdate);
+        wrappers.add(keyedUpdate);
+      }
+      handle.update = keyedUpdate;
+    }
+    let listed = listings.get(handle);
+    if (!listed) {
+      const entries: { twin: unknown; key: string }[] = [];
+      listed = entries;
+      listings.set(handle, entries);
+      const dispose = handle.dispose;
+      handle.dispose = function (this: unknown, ...disposeArgs: unknown[]): unknown {
+        for (const entry of entries) {
+          const handles = live.get(entry.twin);
+          if (handles?.get(entry.key) === handle) {
+            handles.delete(entry.key);
+            if (handles.size === 0) {
+              live.delete(entry.twin);
+            }
+          }
+        }
+        entries.length = 0;
+        return dispose.apply(this, disposeArgs);
+      };
+    }
+    if (key !== null) {
+      let handles = live.get(owner);
+      if (!handles) {
+        handles = new Map();
+        live.set(owner, handles);
+      }
+      handles.set(key, handle);
+      listed.push({ twin: owner, key });
+    }
+    return handle;
+  } as unknown as F;
 }
 
 /**

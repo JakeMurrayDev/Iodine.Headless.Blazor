@@ -35,6 +35,7 @@ import {
   type TwinHandle,
   type TwinOptions,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 /** The options C# sends with `attach` and `update`. */
@@ -368,7 +369,7 @@ type RevisionedInput = HTMLInputElement & { [inputReports]?: (deliver: (revision
  * @param captures The capture ids C# sends beside the element, which find it inside a shadow root.
  * @returns The handle with `update(optionsJson)` and `dispose()`.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -1346,3 +1347,6 @@ function attachCursor(cursor: HTMLElement, initial: NumberFieldScrubOptions, ref
     },
   };
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

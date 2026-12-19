@@ -54,6 +54,7 @@ import {
   type TwinOptions,
   type TwinReferences,
   type TwinCaptures,
+  keyedAttach,
 } from './twin';
 
 /** An element that can take focus. */
@@ -1025,7 +1026,7 @@ function supportsPreventScroll(doc: Document): boolean {
  * @returns The handle with `update(optionsJson, references)` and `dispose()`; the live handle when the element is
  * already attached.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -2330,3 +2331,6 @@ export function updateByElement(
   }
   lateOptions.set(popup, { optionsJson, references, captures });
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

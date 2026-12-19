@@ -51,6 +51,7 @@ import {
   type TwinHandle,
   type TwinOptions,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1346,7 +1347,7 @@ function attachTrigger(element: SelectElement, initial: SelectOptions, twinRefer
  * @param captures The capture ids of the references.
  * @returns The handle; the live handle when the element is already attached in the same part.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -1366,3 +1367,6 @@ export function attach(
       return element[positionerHandle]?.handle ?? attachPositioner(element, options, twinReference, references, captures);
   }
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

@@ -37,6 +37,7 @@ import {
   type TwinOptions,
   type TwinReferences,
   type TwinCaptures,
+  keyedAttach,
 } from './twin';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -7740,7 +7741,7 @@ function attachFloating(element: HTMLElement, token: string, initialOptions: Int
  * @param captures The capture ids C# sends beside the element and the references, which find them inside a shadow root.
  * @returns The handle.
  */
-export function attach(
+function attachHandle(
   elementOrId: AttachTarget,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -7763,3 +7764,6 @@ function attachRole(element: HTMLElement | null, options: InteractionsOptions, t
   }
   return attachTrigger(element, token, options, twinReference);
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

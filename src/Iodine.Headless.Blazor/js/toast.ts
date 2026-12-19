@@ -46,6 +46,7 @@ import {
   type TwinHandle,
   type TwinOptions,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -344,7 +345,7 @@ interface MeasuredRoot extends HTMLElement {
  * @param captures The capture ids of the elements that crossed.
  * @returns The handle.
  */
-export function attach(
+function attachHandle(
   elementOrId: AttachTarget,
   optionsJson: string,
   dotNetRef: DotNetTwin,
@@ -1122,3 +1123,6 @@ function attachContent(content: HTMLElement, initial: ToastOptions, references: 
     },
   };
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

@@ -8,7 +8,7 @@ import { eventInfo } from './event-info';
 import type { EventInfo } from './event-info';
 import { matchesFocusVisible } from './interactions';
 import { createFrameSlot } from './transitions';
-import { attachTarget, createTwinChannel, disposeOnLost, parseOptions, resolveReference } from './twin';
+import { attachTarget, createTwinChannel, disposeOnLost, parseOptions, resolveReference, keyedAttach } from './twin';
 import type { AttachTarget, DotNetTwin, TwinCaptures, TwinHandle, TwinOptions, TwinReferences } from './twin';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -507,7 +507,7 @@ function sameValues(a: readonly number[], b: readonly number[]): boolean {
  * @param captures The capture ids of the elements.
  * @returns The handle.
  */
-export function attach(
+function attachHandle(
   elementOrId: AttachTarget,
   optionsJson: string,
   dotNetRef: DotNetTwin,
@@ -1566,3 +1566,6 @@ export function attach(
   root[attachedHandle] = handle;
   return disposeOnLost(twin, handle);
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);
