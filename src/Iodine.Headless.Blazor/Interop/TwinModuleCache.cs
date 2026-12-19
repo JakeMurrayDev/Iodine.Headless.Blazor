@@ -85,17 +85,32 @@ internal static class TwinModuleCache
     {
         IJSObjectReference? reference = null;
         Exception? failure = null;
-        try
+        InteropWatch? watch = InteropWatch.For(jsRuntime);
+        for (int lost = 0; ; lost++)
         {
-            reference = await jsRuntime.InvokeAsync<IJSObjectReference>("import", modulePath);
-        }
-        catch (JSDisconnectedException)
-        {
-            // The circuit is gone; every later call is a no-op, so the null stays.
-        }
-        catch (Exception exception)
-        {
-            failure = exception;
+            InteropRound? round = watch?.Enter();
+            try
+            {
+                reference = round is null
+                    ? await jsRuntime.InvokeAsync<IJSObjectReference>("import", modulePath)
+                    : await round.Track(jsRuntime.InvokeAsync<IJSObjectReference>("import", round.Token, [modulePath]).AsTask());
+                break;
+            }
+            catch (OperationCanceledException) when (round is { IsLost: true } && lost < InteropWatch.MaxResends)
+            {
+                // Issue 549 (decision record 21): the connection took the import or its answer; a second import of a module
+                // has no effect of its own.
+            }
+            catch (JSDisconnectedException)
+            {
+                // The circuit is gone; every later call is a no-op, so the null stays.
+                break;
+            }
+            catch (Exception exception)
+            {
+                failure = exception;
+                break;
+            }
         }
 
         TaskCompletionSource<IJSObjectReference?>[] waiters;

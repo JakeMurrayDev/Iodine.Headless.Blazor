@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.JSInterop;
+using Microsoft.JSInterop.Infrastructure;
 
 namespace Iodine.Headless.Blazor.Interop;
 
@@ -16,19 +17,23 @@ internal sealed class TwinHandle<TOptions> : IAsyncDisposable
     private readonly Task<IJSObjectReference?> reference;
     private readonly JsonTypeInfo<TOptions> optionsTypeInfo;
     private readonly Dictionary<string, TwinHandle<TOptions>> owner;
+    private readonly InteropWatch? watch;
     private bool disposed;
+    private int sends;
 
     /// <summary>Initializes a new instance of the <see cref="TwinHandle{TOptions}"/> class.</summary>
     /// <param name="key">The element reference id, element id or token the handle is attached to.</param>
     /// <param name="reference">The pending JavaScript handle; <see langword="null"/> when the circuit disconnected before <c>attach</c> completed.</param>
     /// <param name="optionsTypeInfo">The source-generated type information of <typeparamref name="TOptions"/>.</param>
     /// <param name="owner">The twin's handles by key, from which the handle removes itself once when it is disposed.</param>
-    internal TwinHandle(string key, Task<IJSObjectReference?> reference, JsonTypeInfo<TOptions> optionsTypeInfo, Dictionary<string, TwinHandle<TOptions>> owner)
+    /// <param name="watch">The watch of the Server circuit, which proves a call lost; <see langword="null"/> on WebAssembly.</param>
+    internal TwinHandle(string key, Task<IJSObjectReference?> reference, JsonTypeInfo<TOptions> optionsTypeInfo, Dictionary<string, TwinHandle<TOptions>> owner, InteropWatch? watch = null)
     {
         Key = key;
         this.reference = reference;
         this.optionsTypeInfo = optionsTypeInfo;
         this.owner = owner;
+        this.watch = watch;
     }
 
     /// <summary>Gets the element reference id, element id or token this handle is attached to.</summary>
@@ -85,7 +90,15 @@ internal sealed class TwinHandle<TOptions> : IAsyncDisposable
 
         try
         {
-            await handle.InvokeVoidAsync("dispose");
+            if (watch is null)
+            {
+                await handle.InvokeVoidAsync("dispose");
+            }
+            else
+            {
+                await DisposeWatchedAsync(watch, handle);
+            }
+
             await handle.DisposeAsync();
         }
         catch (Exception exception) when (exception is JSDisconnectedException or OperationCanceledException)
@@ -223,7 +236,11 @@ internal sealed class TwinHandle<TOptions> : IAsyncDisposable
             string json = JsonSerializer.Serialize(options, optionsTypeInfo);
             object[]? argument = references?.ToArgument();
             string?[]? captures = TwinReferences.CaptureIds(elementCaptureId: null, references);
-            if (argument is null)
+            if (watch is not null)
+            {
+                await SendWatchedAsync(watch, handle, ++sends, json, argument, captures).ConfigureAwait(false);
+            }
+            else if (argument is null)
             {
                 await handle.InvokeVoidAsync("update", json).ConfigureAwait(false);
             }
@@ -243,6 +260,50 @@ internal sealed class TwinHandle<TOptions> : IAsyncDisposable
         catch (Exception exception) when (disposed && exception is JSException or ObjectDisposedException)
         {
             // PR 380's verifier nit 4: a dispose overtook the update; the module's handle or the reference is gone.
+        }
+    }
+
+    // Issue 549 (decision record 21): an update the watch proved lost goes again with `true` after the arguments of the first,
+    // absent ones as null, while it is the handle's last; a later one carries newer options. The page applies it unless it
+    // applied those options last (`keyedAttach` in twin.ts). The continuation captures no context, as above: the update is sent
+    // again on the context that cancelled it, the watch's question's.
+    private async Task SendWatchedAsync(InteropWatch watch, IJSObjectReference handle, int send, string json, object[]? argument, string?[]? captures)
+    {
+        for (int lost = 0; ; lost++)
+        {
+            InteropRound round = watch.Enter();
+            object?[] arguments = lost > 0
+                ? [json, argument, captures, InteropWatch.Again]
+                : argument is null ? [json] : captures is null ? [json, argument] : [json, argument, captures];
+            try
+            {
+                await round.Track(handle.InvokeAsync<IJSVoidResult>("update", round.Token, arguments).AsTask()).ConfigureAwait(false);
+                return;
+            }
+            catch (OperationCanceledException) when (round.IsLost)
+            {
+                if (disposed || send != sends || lost == InteropWatch.MaxResends)
+                {
+                    return;
+                }
+            }
+        }
+    }
+
+    // A dispose the watch proved lost goes again: the page disposes a handle once.
+    private static async Task DisposeWatchedAsync(InteropWatch watch, IJSObjectReference handle)
+    {
+        for (int lost = 0; ; lost++)
+        {
+            InteropRound round = watch.Enter();
+            try
+            {
+                await round.Track(handle.InvokeAsync<IJSVoidResult>("dispose", round.Token, null).AsTask());
+                return;
+            }
+            catch (OperationCanceledException) when (round.IsLost && lost < InteropWatch.MaxResends)
+            {
+            }
         }
     }
 }
