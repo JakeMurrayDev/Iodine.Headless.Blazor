@@ -376,7 +376,7 @@ describe('select module: aligned placement (port titles)', () => {
     const firstItemId = items.length > 0 ? option(items[0]!).id : null;
     const options = { part: POSITIONER_PART, open: true, mounted: true, alignItemWithTrigger: true, trigger: 0, popup: 1, selectedTextId: 'text-a', firstItemId, ...overrides };
     // The trigger as C# renders it (SEL-DOM-04).
-    trigger.toggleAttribute('data-placeholder', !options.hasSelectedValue);
+    trigger.toggleAttribute('data-placeholder', overrides['hasSelectedValue'] !== true);
     const handle = attach(positioner, JSON.stringify(options), fake.twin, [trigger, popup]);
     handles.push(handle);
     const placements = () => fake.reports.filter((report) => report.method === 'OnPlaced').length;
