@@ -397,3 +397,122 @@ test('port: a Select left by Escape and Tab while the server stalls leaves its f
   await expect(fixture.getByTestId('field')).not.toHaveAttribute('data-focused');
   await expect(fixture.getByTestId('outside')).toBeFocused();
 });
+
+// Issue 549 (decision record 21): a connection that drops while a popup opens takes the server's calls under way with it, or
+// their answers: the attach of the popup's scripts, an update, an import. The server asks the page whether its calls arrived and
+// sends again those that did not, each of which the page takes once. Measured on the build before the fix: at 350 ms no list
+// showed and the key did not open it, at 500 ms and 800 ms the list showed and Escape did not close it, both for more than a minute.
+/** Past the second in which the server sees a call unanswered, the question it then asks, and the call it sends again. */
+const PAST_RESEND = 4_000;
+
+for (const [name, opening] of [
+  ['the menu', 'menu'],
+  ['the select', 'select'],
+  ['a dialog', 'dialog'],
+] as const) {
+  for (const after of [150, 350, 500, 800]) {
+    test(`port: ${name} works after the connection dropped ${after} ms into its opening`, async ({ page }) => {
+      const circuit = await open(page, opening === 'dialog' ? 'scenario-overlays' : 'scenario-keys');
+      const popup = opening === 'dialog' ? page.getByRole('dialog', { name: 'New project' }) : shown(page);
+      const openIt = async (): Promise<void> => {
+        if (opening === 'dialog') {
+          await page.getByRole('button', { name: 'New project' }).click();
+        } else {
+          await page.locator(`#${opening}`).focus();
+          await page.keyboard.press('Enter');
+        }
+      };
+
+      await openIt();
+      await page.waitForTimeout(after);
+      await circuit.drop();
+      await page.waitForTimeout(PAST_RESEND);
+
+      // Open, it closes; closed, it opens again.
+      await page.keyboard.press('Escape');
+      await expect(popup).toHaveCount(0);
+      await openIt();
+      await expect(popup).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(popup).toHaveCount(0);
+    });
+  }
+}
+
+// Issue 550: an edit the connection took is sent again, and the app takes it once.
+test('port: the text typed into an Input reaches the app after the connection took it', async ({ page }) => {
+  const circuit = await droppingCircuit(page, DELAY);
+  await page.goto('/server/input-showcase', { waitUntil: 'commit' });
+  await expect(page.locator('[data-fixture="input-showcase"][data-interactive="true"]')).toBeVisible();
+  await page.waitForTimeout(1_000);
+  const bound = page.locator('[data-case="bound"]');
+  const input = bound.getByTestId('control');
+  await input.focus();
+  await input.pressSequentially('ab');
+  await expect(bound).toHaveAttribute('data-value', 'ab');
+
+  await loseOne(page, circuit, () => input.pressSequentially('cd'));
+
+  await expect(input).toHaveValue('abcd');
+  await expect(bound).toHaveAttribute('data-value', 'abcd');
+  await input.pressSequentially('e');
+  await expect(bound).toHaveAttribute('data-value', 'abcde');
+});
+
+test('port: the step of a slider reaches the app after the connection took it', async ({ page }) => {
+  const circuit = await droppingCircuit(page, DELAY);
+  const fixture = await gotoPopupFixture(page, 'server', 'slider-basic');
+  await page.waitForTimeout(1_000);
+  const thumb = fixture.locator('input[type=range]');
+  await thumb.focus();
+  const first = Number(await thumb.inputValue());
+
+  await loseOne(page, circuit, () => page.keyboard.press('ArrowRight'));
+
+  await expect(thumb).toHaveValue(`${first + 1}`);
+  await expect(fixture.getByTestId('value')).toHaveText(`${first + 1}`);
+  await page.keyboard.press('ArrowRight');
+  await expect(fixture.getByTestId('value')).toHaveText(`${first + 2}`);
+  await expect(thumb).toHaveValue(`${first + 2}`);
+});
+
+test('port: the snap point a swipe chose reaches the app after the connection took it', async ({ page }) => {
+  const circuit = await droppingCircuit(page, DELAY);
+  const fixture = await gotoPopupFixture(page, 'server', 'drawer-swipe', { case: 'snap', snap: '100px', sequential: 'true', alwaysOpen: 'true' });
+  await page.waitForTimeout(1_000);
+  const popup = page.getByTestId('popup');
+  // DrawerRoot.test.tsx's timed swipe: a drag past the next snap point, dispatched step by step.
+  const swipe = async (): Promise<void> => {
+    for (const [type, y, time] of [['pointerdown', 500, 1000], ['pointermove', 501, 1010], ['pointermove', 50, 1039], ['pointerup', 50, 1040]] as const) {
+      await popup.evaluate((element, [type, y, time]) => {
+        const event = new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, isPrimary: true, pointerId: 1, pointerType: 'mouse', button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1, clientX: 100, clientY: y });
+        Object.defineProperty(event, 'timeStamp', { value: time });
+        (element.ownerDocument.elementFromPoint(100, y) ?? element).dispatchEvent(event);
+      }, [type, y, time] as const);
+    }
+  };
+
+  await loseOne(page, circuit, swipe);
+
+  await expect(fixture).toHaveAttribute('data-active-snap', '1');
+  await expect(fixture).toHaveAttribute('data-snap-changes', '1:swipe');
+});
+
+test('port: the item a click chose shows in the input of a Combobox whose text the connection took', async ({ page }) => {
+  const circuit = await open(page, 'scenario-keys');
+  const input = page.locator('#combobox');
+  await input.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(shown(page)).toBeVisible();
+  await page.waitForTimeout(800);
+
+  circuit.lose('report');
+  await input.pressSequentially('li');
+  await page.waitForTimeout(400);
+  await circuit.drop();
+  await shown(page).getByRole('option', { name: 'Paris' }).click();
+  await expect(page.getByLabel('Ran')).toHaveText('Paris');
+  await page.waitForTimeout(PAST_QUESTION + PAST_NEXT_QUESTION);
+
+  await expect(input).toHaveValue('Paris');
+});
