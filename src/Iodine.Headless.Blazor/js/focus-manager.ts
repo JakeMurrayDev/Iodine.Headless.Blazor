@@ -18,6 +18,7 @@ import {
   type CollapsedReopen,
   getNodeAncestors,
   getNodeChildren,
+  getSession,
   hasDroppedCloseBefore,
   hasListFloating,
   hasMovedOn,
@@ -833,6 +834,11 @@ export interface FocusManagerOptions extends TwinOptions {
    * be attached, so the popup's keys meet the list once it holds the focus (ADR 04 Amendments 2026-12-05).
    */
   initialFocusAwaitsList?: boolean | undefined;
+  /**
+   * Whether the popup was shown and closed again before this handle attached (issue 552, ADR 04 Amendments 2026-12-20): a
+   * handle that never saw it open returns the focus once, as the close would have.
+   */
+  closedBeforeAttach?: boolean | undefined;
 }
 
 /** The focus-out close request; mirrors `FocusOutCloseRequest` in C#. */
@@ -1025,6 +1031,88 @@ function supportsPreventScroll(doc: Document): boolean {
  * @returns The handle with `update(optionsJson, references)` and `dispose()`; the live handle when the element is
  * already attached.
  */
+// Issue 552 (ADR 04 Amendments 2026-12-20): the element an inside guard of a popup took the focus from while no handle of
+// the popup listened on it. The `popup` module's trigger guard moves a Tab from the trigger onto the popup's first guard;
+// a handle that attaches later runs that guard's focus as coming from there, not from inside the popup.
+const unheardGuardFocus = new WeakMap<Element, Element | null>();
+
+/**
+ * Notes the element a popup's inside guard is about to take the focus from, when no handle of the popup listens yet.
+ * @param popup The popup element.
+ * @param guard The inside guard.
+ * @param from The element the focus leaves.
+ */
+export function noteGuardFocus(popup: Element, guard: Element, from: Element | null): void {
+  if ((popup as AttachedElement)[attachedHandle]) {
+    unheardGuardFocus.delete(guard);
+  } else {
+    unheardGuardFocus.set(guard, from);
+  }
+}
+
+// Issue 552 (ADR 04 Amendments 2026-12-20): Base UI arms its return focus in the commit that shows the popup
+// (FloatingFocusManager.tsx:771-952), so a popup closed before this module's handle attached returns the focus all the
+// same. The element focused before the open is not known here: the default target is the anchor, else the element focused
+// last (that one first when the open was programmatic, as `preferPreviousFocus` gives). The focus moves where the effect's
+// cleanup would move it: to an explicit target always; to the default one from the page itself, from that target or from
+// inside the closed popup. C# sends no request for a close on the anchor's hover or through a focus guard, after which
+// Base UI returns no focus.
+function returnFocusBeforeAttach(
+  doc: Document,
+  options: FocusManagerOptions,
+  resolveTarget: (index: number | null | undefined, id: string | null | undefined) => HTMLElement | null,
+  reference: HTMLElement | null,
+  popup: Element | null,
+): void {
+  if (options.returnFocus === false) {
+    return;
+  }
+  const explicitTarget = options.returnFocusElement != null || !!options.returnFocusId;
+  const anchor = reference?.isConnected ? reference : null;
+  const isGone = (element: Element): boolean => element.closest('[hidden]') !== null || contains(popup, element);
+  const previous = getPreviouslyFocusedElement(isGone) ?? null;
+  const defaultElement = options.openInteractionType === null ? previous || anchor : anchor || previous;
+  const returnElement = explicitTarget ? resolveTarget(options.returnFocusElement, options.returnFocusId) || defaultElement : defaultElement;
+  const active = activeElement(doc);
+  const insidePopup = contains(popup, active);
+  queueMicrotask(() => {
+    const tabbable = getFirstTabbableElement(returnElement);
+    const hasExplicitReturnFocus = options.explicitReturnFocus ?? explicitTarget;
+    if (
+      isHTMLElement(tabbable) &&
+      (!hasExplicitReturnFocus && tabbable !== active && active !== null && active !== doc.body ? insidePopup : true)
+    ) {
+      const focusOptions: FocusOptions & { focusVisible?: boolean } = { preventScroll: true };
+      if (options.closeInteractionType === 'keyboard') {
+        focusOptions.focusVisible = true;
+      }
+      tabbable.focus(focusOptions);
+    }
+  });
+}
+
+/**
+ * Issue 552 (ADR 04 Amendments 2026-12-20): returns the focus for a popup that was shown and closed again before its attach
+ * arrived, and had left the document by then, so that no handle attached.
+ * @param optionsJson The `FocusManagerOptions` JSON of the close.
+ * @param references The elements the options name by index, revived by Blazor.
+ * @param captures The capture ids, the element's slot empty, as a handle's `update` receives them.
+ */
+export function returnFocus(optionsJson: string, references?: TwinReferences, captures?: TwinCaptures): void {
+  const options = parseOptions<FocusManagerOptions>(optionsJson);
+  const doc = document;
+  const resolveId = (id: string | null | undefined): HTMLElement | null => {
+    const element = id ? doc.getElementById(id) : null;
+    return isHTMLElement(element) ? element : null;
+  };
+  const resolveTarget = (index: number | null | undefined, id: string | null | undefined): HTMLElement | null => {
+    const element = resolveTwinReference<Element>(references, index, captures);
+    return isHTMLElement(element) ? element : resolveId(id);
+  };
+  const anchor = options.sessionToken ? (getSession(options.sessionToken)?.domReferenceElement ?? null) : null;
+  returnFocusBeforeAttach(doc, options, resolveTarget, isHTMLElement(anchor) ? anchor : resolveId(options.domReferenceId), null);
+}
+
 export function attach(
   elementOrId: Element | string | null,
   optionsJson: string,
@@ -2163,9 +2251,12 @@ export function attach(
       return { element, listener };
     });
     // On Server the popup is open and has the focus before this handle attaches, so a Tab can have left the focus on a guard.
+    // Issue 552: or a Tab out of the trigger, which the trigger's guard moved onto this popup's first guard.
     const missed = guards.find((guard) => guard === activeElement(doc));
     if (missed !== undefined) {
-      onGuardFocus(missed === beforeGuard(), new FocusEvent('focusin', { relatedTarget: floatingElement() }));
+      const from = unheardGuardFocus.get(missed);
+      unheardGuardFocus.delete(missed);
+      onGuardFocus(missed === beforeGuard(), new FocusEvent('focusin', { relatedTarget: from ?? floatingElement() }));
     }
   };
 
@@ -2241,7 +2332,20 @@ export function attach(
     }
   }
 
+  // Issue 552: a popup shown and closed again before this handle attached returns the focus once, as the close would have.
+  let returnedBeforeAttach = false;
+  const returnClosedBeforeAttach = (): void => {
+    if (returnedBeforeAttach || seenOpen || open || disposed || options.closedBeforeAttach !== true) {
+      return;
+    }
+    returnedBeforeAttach = true;
+    // The popup is closed: the focus this moves off the anchor asks no focus-out close (the next open re-arms it).
+    closeRequested = true;
+    returnFocusBeforeAttach(doc, options, resolveTarget, domReferenceElement(), floatingElement());
+  };
+
   sync();
+  returnClosedBeforeAttach();
 
   const handle: TwinHandle = {
     update(nextOptionsJson: string, nextReferences?: TwinReferences, nextCaptures?: TwinCaptures) {
@@ -2267,6 +2371,7 @@ export function attach(
       // The batch decides open and closed after attach; `update` never changes it.
       sync();
       runHeldInitialFocus();
+      returnClosedBeforeAttach();
     },
     dispose() {
       if (disposed) {

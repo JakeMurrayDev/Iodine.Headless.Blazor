@@ -58,6 +58,8 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
     // the PopupPortalBehavior precedent): a render that changed nothing builds and sends nothing.
     private bool changed = true;
     private bool answeredClose;
+    private bool shownUnattached;
+    private bool closedUnattached;
     private bool disposed;
 
     /// <summary>Initializes a new instance of the <see cref="FocusManagerBehavior"/> class.</summary>
@@ -138,12 +140,25 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
             portal?.Publish(null);
         }
 
+        // Issue 552 (ADR 04 Amendments 2026-12-20): the popup was shown and leaves with no handle attached, closed or
+        // removed while open, as Base UI's unmount returns the focus too. The request waits for the module, so it runs
+        // apart from this disposal and disposes its twin after.
+        bool returns = handle is null && shownUnattached && (closedUnattached || (inputs.Open && ReturnsFocusAfter(inputs.CloseEvent)));
         handle = null;
-        if (twin is not null)
+        FocusManagerTwin? current = twin;
+        twin = null;
+        if (returns)
         {
-            FocusManagerTwin previous = twin;
-            twin = null;
-            await previous.DisposeAsync();
+            closedUnattached = false;
+            shownUnattached = false;
+            (FocusManagerOptions options, TwinReferences? references, _) = Build();
+            _ = ReturnFocusThenDisposeAsync(current ?? new FocusManagerTwin(jsRuntime), options, references);
+            return;
+        }
+
+        if (current is not null)
+        {
+            await current.DisposeAsync();
         }
     }
 
@@ -164,6 +179,17 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
             closeInteractionType = next.CloseEvent is null
                 ? null
                 : InteractionTypeLiterals.ToLiteral(CloseTypeClassifier.Classify(next.CloseEvent, RecordedInteractionType));
+        }
+
+        // Issue 552 (ADR 04 Amendments 2026-12-20): a close that commits while the popup was shown and no handle holds it yet.
+        if (next.Open)
+        {
+            shownUnattached |= handle is null;
+            closedUnattached = false;
+        }
+        else if (inputs.Open && shownUnattached && handle is null)
+        {
+            closedUnattached = ReturnsFocusAfter(next.CloseEvent);
         }
 
         inputs = next;
@@ -264,11 +290,13 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
         catch (JSException)
         {
             // The popup left the document before the attach arrived (closed while the module loaded): nothing to manage;
-            // a later render that shows it attaches again (the CollapsiblePanelBehavior precedent).
+            // a later render that shows it attaches again (the CollapsiblePanelBehavior precedent). Its close still returns
+            // the focus (issue 552).
             attaching = false;
             attachSent = false;
             sentOptions = null;
             sentElements = [];
+            await ReturnFocusAfterUnattachedCloseAsync();
             return;
         }
 
@@ -279,10 +307,17 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
             return;
         }
 
+        // A close before this attach reaches the handle as ClosedBeforeAttach; a handle that saw the popup open ignores it.
+        shownUnattached = false;
         handle = attached;
         attachedSignal.Complete();
         await PushAsync();
     }
+
+    // Issue 552: Base UI returns no focus after a close on the anchor's hover (`mouseleave`) or through a focus guard, which
+    // moved the focus itself (FloatingFocusManager.tsx:880-889).
+    private static bool ReturnsFocusAfter(EventSnapshot? closeEvent) =>
+        closeEvent?.Type is not ("mouseleave" or "focus" or "focusin");
 
     // FLT-DOM-13: the guard renders in a region of its own, so both guards share its sequence numbers.
     private static void RenderGuard(RenderTreeBuilder builder)
@@ -390,6 +425,44 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
         failure?.Throw();
     }
 
+    // Issue 552 (ADR 04 Amendments 2026-12-20): the popup was shown and closed again before its attach arrived, and left the
+    // document, so no handle returns the focus: the module does it from the close's options once it has loaded.
+    private async Task ReturnFocusAfterUnattachedCloseAsync()
+    {
+        if (!closedUnattached || inputs.Open || twin is null || disposed)
+        {
+            return;
+        }
+
+        closedUnattached = false;
+        shownUnattached = false;
+        (FocusManagerOptions options, TwinReferences? references, _) = Build();
+        try
+        {
+            await twin.ReturnFocusAsync(options, references);
+        }
+        catch (JSException)
+        {
+            // The module could not load: the attach failed with it, and nothing in the page manages the focus.
+        }
+    }
+
+    private static async Task ReturnFocusThenDisposeAsync(FocusManagerTwin owner, FocusManagerOptions options, TwinReferences? references)
+    {
+        try
+        {
+            await owner.ReturnFocusAsync(options, references);
+        }
+        catch (JSException)
+        {
+            // The module could not load, and nothing in the page manages the focus.
+        }
+        finally
+        {
+            await owner.DisposeAsync();
+        }
+    }
+
     // Issue 189 (design point 10-189a (a), chosen by the user 2026-11-30): a close while the attach is in flight (with its
     // resolved return target) goes to the module at once by element. Waiting for the attach's answer lost it when the
     // popup's removal reached the page first: the module then returned focus by the attach's options.
@@ -491,6 +564,7 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
             Answered = Answered,
             AnsweredClose = answeredClose,
             InitialFocusAwaitsList = inputs.InitialFocusAwaitsList,
+            ClosedBeforeAttach = closedUnattached,
         };
         if (elements is null)
         {

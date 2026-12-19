@@ -165,6 +165,16 @@ internal sealed record FocusManagerOptions : TwinOptions
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool InitialFocusAwaitsList { get; init; }
 
+    // Issue 552 (ADR 04 Amendments 2026-12-20).
+    /// <summary>Gets a value indicating whether the popup was shown and closed again before the handle attached.</summary>
+    /// <value>
+    /// <see langword="true"/> from a close that committed while the popup's attach was on its way, until the next open: a
+    /// handle that never saw the popup open returns the focus once, as the close would have; otherwise,
+    /// <see langword="false"/>, the default, and then not sent.
+    /// </value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ClosedBeforeAttach { get; init; }
+
     /// <inheritdoc />
     /// <remarks>The lists are compared by their items, so an unchanged render compares equal and sends no <c>update</c>.</remarks>
     public bool Equals(FocusManagerOptions? other)
@@ -196,7 +206,8 @@ internal sealed record FocusManagerOptions : TwinOptions
             && string.Equals(SessionToken, other.SessionToken, StringComparison.Ordinal)
             && Answered == other.Answered
             && AnsweredClose == other.AnsweredClose
-            && InitialFocusAwaitsList == other.InitialFocusAwaitsList;
+            && InitialFocusAwaitsList == other.InitialFocusAwaitsList
+            && ClosedBeforeAttach == other.ClosedBeforeAttach;
     }
 
     /// <inheritdoc />
@@ -228,6 +239,7 @@ internal sealed record FocusManagerOptions : TwinOptions
         hash.Add(Answered);
         hash.Add(AnsweredClose);
         hash.Add(InitialFocusAwaitsList);
+        hash.Add(ClosedBeforeAttach);
         hash.Add(InsideElements?.Count ?? -1);
         hash.Add(InsideElementIds?.Count ?? -1);
         return hash.ToHashCode();
