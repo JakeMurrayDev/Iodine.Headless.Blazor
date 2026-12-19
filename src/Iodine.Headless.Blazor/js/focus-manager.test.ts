@@ -15,8 +15,10 @@ import {
   isTabbable,
   markOthers,
   dropReferenceFocusOut,
+  noteGuardFocus,
   noteReferenceFocusOut,
   resetFocusManagerState,
+  returnFocus,
   tabbable,
   updateByElement,
   type FocusManagerOptions,
@@ -1775,6 +1777,91 @@ describe('FloatingFocusManager', () => {
       await unmount(byKeyboard);
 
       expect(document.activeElement).toBe(app.reference);
+    });
+
+    // Issue 552 (ADR 04 Amendments 2026-12-20): the popup was shown and closed again before its handle attached.
+    describe('a close before the handle attached', () => {
+      it('port: returns the focus to the anchor from the page itself, and to an explicit target from anywhere', async () => {
+        const app = renderApp();
+        returnFocus(JSON.stringify({ domReferenceId: 'reference' } satisfies FocusManagerOptions));
+        await settle();
+        expect(document.activeElement).toBe(app.reference);
+
+        app.last.focus();
+        returnFocus(JSON.stringify({ domReferenceId: 'reference' } satisfies FocusManagerOptions));
+        await settle();
+        expect(document.activeElement).toBe(app.last);
+
+        app.floating.setAttribute('data-open', '');
+        app.last.before(app.floating);
+        returnFocus(JSON.stringify({ domReferenceId: 'reference', returnFocusId: 'two' } satisfies FocusManagerOptions));
+        await settle();
+        expect(document.activeElement).toBe(app.two);
+
+        app.one.focus();
+        returnFocus(JSON.stringify({ domReferenceId: 'reference', returnFocus: false } satisfies FocusManagerOptions));
+        await settle();
+        expect(document.activeElement).toBe(app.one);
+      });
+
+      it('port: a handle that never saw the popup open returns the focus once when C# says it closed', async () => {
+        const app = renderApp();
+        app.last.before(app.floating);
+        const manager = attachManager(app.floating);
+        await settle();
+        expect(document.activeElement).toBe(document.body);
+
+        manager.update({ closedBeforeAttach: true });
+        await settle();
+        expect(document.activeElement).toBe(app.reference);
+
+        app.last.focus();
+        manager.update({ closedBeforeAttach: true, answered: 1 });
+        await settle();
+        expect(document.activeElement).toBe(app.last);
+        expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(0);
+      });
+
+      it('port: a handle that saw the popup open leaves the return to its close', async () => {
+        const app = renderApp();
+        app.reference.focus();
+        const manager = app.open({}, {});
+        await settle();
+        expect(document.activeElement).toBe(app.one);
+
+        app.last.focus();
+        manager.update({ closedBeforeAttach: true });
+        await settle();
+        expect(document.activeElement).toBe(app.last);
+      });
+
+      // The `popup` module's trigger guard moves a Tab from the trigger onto the popup's first guard.
+      it('port: an inside guard focused from outside before the handle attached runs as a focus from there', async () => {
+        const run = async (noted: boolean): Promise<Element | null> => {
+          document.body.replaceChildren();
+          const app = renderApp({ modal: false });
+          const before = insideGuard();
+          const portal = element('div', 'portal', { 'data-base-ui-portal': '' });
+          app.floating.setAttribute('data-open', '');
+          portal.append(before, app.floating);
+          document.body.append(portal);
+          app.reference.focus();
+          if (noted) {
+            noteGuardFocus(app.floating, before, app.reference);
+            before.focus();
+            attachManager(app.floating, { modal: false, initialFocus: false });
+          } else {
+            attachManager(app.floating, { modal: false, initialFocus: false });
+            before.focus();
+          }
+          await settle();
+          return document.activeElement;
+        };
+        const heard = await run(false);
+        const testId = heard?.getAttribute('data-testid');
+        expect(testId).not.toBe('reference');
+        expect((await run(true))?.getAttribute('data-testid')).toBe(testId);
+      });
     });
   });
 

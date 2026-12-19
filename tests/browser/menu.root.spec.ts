@@ -1533,4 +1533,21 @@ test.describe('<Menu.Popup /> before its focus manager attaches', () => {
     await settle(fixture);
     expect(await openChanges(fixture)).toEqual(['true:trigger-press', 'false:focus-out']);
   });
+  // Issue 552: the trigger's focus guards are the `popup` module's, which loads with js/focus-manager.js. A Tab out of the
+  // trigger before then parked the focus on the guard after it, and the menu stayed open; a second Tab moved on past it.
+  test('port: a Tab out of the trigger before the focus manager attaches closes the menu with focus-out and moves the focus on', async ({ page, mode }) => {
+    const stalled = await stallModule(page, 'focus-manager');
+    const fixture = await render(page, mode, { inputs: true });
+
+    await trigger(page).click();
+    await expect(popup(page)).toBeVisible();
+    await expect.poll(stalled.hits).toBeGreaterThan(0);
+    await page.keyboard.press('Tab');
+    await stalled.release();
+
+    await expect(popup(page)).toHaveCount(0);
+    await expect(page.getByTestId('after')).toBeFocused();
+    await settle(fixture);
+    expect(await openChanges(fixture)).toEqual(['true:trigger-press', 'false:focus-out']);
+  });
 });
