@@ -3031,8 +3031,15 @@ const KEYS_BEHIND_ESCAPE: ReadonlySet<string> = new Set([
 
 // What the hold does with a keydown: `keep` it, let it `pass` (a modifier alone), or `leave`: drop the keys and let it go on.
 // An arrow that moves the caret of a field, and Shift with a named key there, change the selection, which a key run again
-// cannot.
-function behindEscapeKindOf(event: KeyboardEvent): 'keep' | 'pass' | 'leave' {
+// cannot. Issue 547: the keys behind a press that waits for a Select's choice are judged the same way (`select`).
+/**
+ * Tells what a hold of keys does with a keydown: `keep` it to run again later, let it `pass` (a modifier alone), or `leave`:
+ * drop what is held and let the key go on, as a key the page cannot run again in the same way (Tab, a shortcut, an input
+ * method's, an arrow or Shift that moves a field's caret).
+ * @param event The keydown.
+ * @returns The verdict.
+ */
+export function behindEscapeKindOf(event: KeyboardEvent): 'keep' | 'pass' | 'leave' {
   if (event.isComposing || event.which === 229 || event.key === 'Process') {
     return 'leave';
   }
@@ -3317,7 +3324,14 @@ function runKeysBehindEscape(hold: EscapeHold): void {
 
 // One held key, as a keydown and a keyup on the focused element, with the default action a typed key has: an edit or an
 // implicit submission in a field, a click of a button or a link on Enter, and of a native button on Space.
-function runKeyBehindEscape(doc: Document, key: KeptKey): void {
+/**
+ * Runs a held key on the element that has the focus, as a keydown and a keyup with the default action of a typed key; the
+ * hold of the keys behind an Escape never holds it again. Issue 547: also the keys behind a press that waited for a Select's
+ * choice (`select`).
+ * @param doc The document.
+ * @param key The key.
+ */
+export function runKeyBehindEscape(doc: Document, key: KeptKey): void {
   const focused = activeElement(doc);
   const target = isHTMLElement(focused) ? focused : doc.body;
   const init: KeyboardEventInit = { ...key, bubbles: true, cancelable: true, composed: true };

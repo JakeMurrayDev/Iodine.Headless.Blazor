@@ -75,6 +75,12 @@ internal sealed record SelectOptions : TwinOptions
     /// <summary>Gets the direction a scroll arrow scrolls the list in.</summary>
     /// <value><c>up</c> or <c>down</c>, or <see langword="null"/> for another part.</value>
     public string? Direction { get; init; }
+
+    // Issue 547: a press on the Select behind a choice a key made waits for it (the module's held press).
+    /// <summary>Gets the number of the last item activation C# ran, in an update that follows the renders it made.</summary>
+    /// <value>The <see cref="SelectActivation.Number"/> of that activation; the default 0, none yet, is not sent.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int ActivationAck { get; init; }
 }
 
 /// <summary>An item activation the module classified.</summary>
@@ -90,6 +96,11 @@ internal sealed record SelectActivation(string ItemId)
     /// <value><see langword="true"/> for an invalid mouse click; the default <see langword="false"/> is not sent.</value>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Ignored { get; init; }
+
+    /// <summary>Gets the number the module gave the activation it reported, which C# acknowledges once it ran it.</summary>
+    /// <value>A number that grows with each report; 0 in the hand-over before a decision.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int Number { get; init; }
 }
 
 /// <summary>A change of whether aligned placement is active.</summary>
