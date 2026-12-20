@@ -183,9 +183,12 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
         SyncInteractions();
         SyncList();
 
-        // The handles start attaching in the same render; the list handle awaits the session inside its behavior.
+        // The handles start attaching in the same render; the list handle awaits the session inside its behavior. Issue 546: a
+        // trigger with a handle renders first in the handle's inert store, which has no list; its list handle attaches once a
+        // root's store gives it one, as its interactions handle does once that store gives it a session, so the keys of the
+        // menu's list are the trigger's from then on.
         Task interactionsSync = interactions.AfterRenderAsync(enabled, element, id);
-        Task referenceSync = reference.AfterRenderAsync(enabled, element, id);
+        Task referenceSync = reference.AfterRenderAsync(enabled && store.Context?.List is not null, element, id);
         Task barSync = barItem?.AfterRenderAsync(element) ?? Task.CompletedTask;
         await button.AfterRenderAsync(enabled, element, id, composite: InBar);
         await interactionsSync;
