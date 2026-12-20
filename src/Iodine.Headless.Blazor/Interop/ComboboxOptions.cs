@@ -75,6 +75,12 @@ internal sealed record ComboboxOptions : TwinOptions
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? AutoHighlight { get; init; }
 
+    // Issue 541 (ComboboxInput.tsx:296-306): a string, as Selection.
+    /// <summary>Gets what an input emptied by typing does to the popup an earlier text opened, which the keys typed behind it meet.</summary>
+    /// <value><c>close</c> when the root does not open on an input press, or <see langword="null"/> when the popup stays and on handles other than the input.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Emptied { get; init; }
+
     /// <summary>Gets a value indicating whether the popup is open, for Enter's activation.</summary>
     public bool Open { get; init; }
 

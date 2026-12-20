@@ -523,6 +523,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
                 ComboboxAutoHighlightMode.Always => "always",
                 _ => null,
             },
+            Emptied = root.OpenOnInputClick ? null : "close",
             Open = state.Lifecycle.EffectiveOpen,
             Mounted = state.Lifecycle.Mounted,
             Rtl = Rtl,

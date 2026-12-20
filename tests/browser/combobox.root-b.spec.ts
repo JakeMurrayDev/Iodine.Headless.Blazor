@@ -873,6 +873,33 @@ test.describe('<Combobox.Root />', () => {
       });
     }
 
+    // Issue 541: Base UI highlights a typed query's first item in that change's commit, and a text emptied after it keeps the place
+    // (AriaCombobox.tsx:1104-1113, 1123-1189), so the keys around the Backspace move on from it. On Server the emptied text reached
+    // C# before the query's highlight, and those keys started from no item.
+    for (const { keys, chosen, pace } of [
+      { keys: ['ArrowDown', 'i', 'Backspace', 'ArrowDown', 'Enter'], chosen: 'Oslo', pace: 40 },
+      { keys: ['b', 'Backspace', 'Enter'], chosen: 'Bern', pace: 75 },
+      { keys: ['b', 'ArrowDown', 'Backspace', 'Enter'], chosen: 'Oslo', pace: 75 },
+    ]) {
+      test(`port: ${keys.join(', ')} ${pace} ms apart choose the item the emptied text kept highlighted, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        if (mode === 'server') {
+          await delayCircuit(page, 50);
+        }
+        await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, animations: '1' });
+        const field = page.getByRole('combobox');
+        await field.focus();
+        for (const [index, key] of keys.entries()) {
+          await page.keyboard.press(key);
+          if (index < keys.length - 1) {
+            await page.waitForTimeout(pace);
+          }
+        }
+
+        await expect(page.getByRole('listbox')).toHaveCount(0);
+        await expect(field).toHaveValue(chosen);
+      });
+    }
+
     // Where the page renders the items itself, C# learns them from the page, so its highlight comes after the answer to the text.
     test('port: Enter right after B, e in an open popup whose page renders the items chooses the first one, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
       if (mode === 'server') {

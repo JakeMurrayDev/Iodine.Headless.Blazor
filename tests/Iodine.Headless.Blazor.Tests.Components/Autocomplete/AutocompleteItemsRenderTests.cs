@@ -104,6 +104,29 @@ public sealed class AutocompleteItemsRenderTests : IDisposable
         Assert.Equal((true, (int?)0), atOnce);
     }
 
+    // Issue 541 (AriaCombobox.tsx:1104-1113, 1123-1189): Base UI highlights a typed query's first item in that change's commit, and a
+    // text emptied after it keeps the place. On Server the emptied text reached C# before the boundary that asks the list for the
+    // query's highlight, took that request over, and the list was never asked: a key after the Backspace started from no item.
+    [Fact(DisplayName = "port: a text emptied before the boundary of the query before it has the list highlight that query's first item")]
+    [Trait("Requirement", "CMB-KEY-02")]
+    public async Task A_text_emptied_before_the_boundary_of_the_query_has_the_list_highlight_its_first_item()
+    {
+        IRenderedComponent<ComboboxHarness> cut = RenderOpen(test);
+        ComboboxStore<string> store = cut.Instance.Root!.Store;
+        List<string> before = test.HighlightRequests();
+
+        await ActAsync(cut, async () =>
+        {
+            await store.HandleInputChangeAsync("l", typed: true, composing: false, EventSnapshot.CreatePlaceholder(), seq: 1);
+            await store.HandleInputChangeAsync(string.Empty, typed: true, composing: false, EventSnapshot.CreatePlaceholder(), seq: 2);
+        });
+        await cut.InvokeAsync(store.AtBatchBoundaryAsync);
+        List<string> requests = test.HighlightRequests();
+
+        Assert.Equal((0, true), (before.Count, store.State.Lifecycle.Open));
+        Assert.Contains(requests, request => request.StartsWith("\"highlight\":{\"index\":0,", StringComparison.Ordinal));
+    }
+
     // AriaCombobox.tsx:1028-1035 (closeQueryReleased), found by the same review: Enter chose Lisbon, and an arrow opened the list again
     // before the close had ended. The list started from the item at Lisbon's place in the filtered list.
     [Fact(DisplayName = "port: an open that interrupts the close of a filtered list starts from the selected item's place in the whole list")]
