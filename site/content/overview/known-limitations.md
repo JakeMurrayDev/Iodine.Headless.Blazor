@@ -61,7 +61,6 @@ Keys pressed while a list is still opening wait for it, and then act on the list
 | Press <kbd>Escape</kbd> before a list has appeared. | The list doesn't open, and the keys before <kbd>Escape</kbd> choose nothing. In a submenu, the whole menu closes. |
 | Press <kbd>Tab</kbd> right after the arrow key that opens a `Combobox`. | The focus moves on, but the list opens and stays open until <kbd>Escape</kbd> or a press outside. |
 | Press <kbd>Tab</kbd> right after the <kbd>Enter</kbd> that chooses an item in a `Menubar`, in a submenu, or in a list at the end of a dialog. | The focus returns to the list's button instead of moving on. In a submenu the item may not run. |
-| Press <kbd>Tab</kbd> right after <kbd>Enter</kbd> in a menu whose trigger is connected through a `Handle`. | The item doesn't run. If <kbd>Tab</kbd> follows the key that opened the menu, the menu stays open. |
 | Click elsewhere, or go back to the button of a `Select`, right after the <kbd>Enter</kbd> that chooses an item. | The click only closes the list, and the choice can be lost. Letters typed next go to the `Select`, where they can choose another item. |
 | Choose two items of a `Combobox` with chips and press <kbd>Tab</kbd>, all without a pause. | Only the first item is added. |
 | Open, close and open a submenu without a pause. | The next keys act on the parent menu, and can choose one of its items. |
