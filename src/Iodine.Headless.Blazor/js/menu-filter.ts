@@ -37,6 +37,7 @@ import {
   type TwinHandle,
   type TwinOptions,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 /** The part names, as `MenuFilterTwin`'s constants. */
@@ -1385,7 +1386,7 @@ function attachPopup(popup: HTMLElement, initial: MenuFilterOptions, channel: Tw
  * @param captures The captured element references.
  * @returns The handle; a repeated attach of the same element returns the first one.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -1435,3 +1436,6 @@ export function attach(
   element[handleKey] = handle;
   return disposeOnLost(channel, handle);
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

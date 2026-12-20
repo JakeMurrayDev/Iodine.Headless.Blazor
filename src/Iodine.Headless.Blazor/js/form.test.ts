@@ -1,7 +1,7 @@
 // L3 (ADR 06 §1): the `form` module in jsdom against a fake twin. `getDefaultFormSubmitter` keeps the five titles of
 // Base UI's getDefaultFormSubmitter.test.ts (FFI-ALG-10, FFI-EDGE-04); the port's own titles cover the field half's
 // reports, the ownership of custom validity and form-owner eligibility (field-and-form-infrastructure.md, FFI).
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   applyOwnCustomValidity,
   attach,
@@ -1657,5 +1657,45 @@ describe('form submission', () => {
       { defaultPrevented: true, submitter: 'send' },
       { defaultPrevented: false, submitter: 'send' },
     ]);
+  });
+});
+
+// Issue 550: an edit whose report the connection took, or the answer to its call, is sent again with its revision once C#
+// answers a later question; C# takes each revision once. A report C# took is not sent again.
+describe('an edit the connection took', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('port: is sent again, with its value and revision, once C# answers a later question', async () => {
+    const element = input();
+    const { fake } = attachControl(element, { controlled: true, value: '' });
+    type(element, 'a');
+    fake.line.set('down');
+    type(element, 'ab');
+    await vi.advanceTimersByTimeAsync(8_000);
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(2_500);
+
+    const inputs = fake.reported<{ type: string; value: string; revision: number }>('OnControlReport').filter((report) => report.type === 'input');
+    expect(inputs.map(({ value, revision }) => [value, revision])).toEqual([
+      ['a', 1],
+      ['ab', 2],
+      ['ab', 2],
+    ]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fake.reported('OnControlReport')).toHaveLength(3);
+  });
+
+  it('port: is sent once when C# took it', async () => {
+    const element = input();
+    const { fake } = attachControl(element, { controlled: true, value: '' });
+    type(element, 'a');
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect([fake.reported('OnControlReport').length, fake.questions.length]).toEqual([1, 0]);
   });
 });

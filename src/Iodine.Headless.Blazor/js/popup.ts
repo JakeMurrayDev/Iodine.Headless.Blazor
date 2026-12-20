@@ -32,7 +32,7 @@ import { platform } from './platform';
 import { readPlacement } from './positioning';
 import { acquireScrollLock } from './scroll-lock';
 import { createAnimationsWatcher, createFrameSlot, type AnimationsWatcher } from './transitions';
-import { createTwinChannel, disposeOnLost, parseOptions, resolveElement, type DotNetTwin, type TwinCaptures, type TwinChannel, type TwinHandle, type TwinOptions, type TwinReferences } from './twin';
+import { createTwinChannel, disposeOnLost, parseOptions, resolveElement, type DotNetTwin, type TwinCaptures, type TwinChannel, type TwinHandle, type TwinOptions, type TwinReferences, keyedAttach } from './twin';
 
 /** The report of the Viewport's direction and transitioning flag. */
 export const VIEWPORT_REPORT = 'OnViewportChange';
@@ -246,7 +246,7 @@ interface AttachedElement extends HTMLElement {
  * @param captures The capture ids C# sends: the element's first, then the references'.
  * @returns The handle with `update(optionsJson, references, captures)` and `dispose()`; the live handle when already attached.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -1217,3 +1217,6 @@ if (typeof document !== 'undefined') {
     attachLoadedViewport(element);
   }
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

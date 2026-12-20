@@ -18,6 +18,7 @@ import {
   type TwinOptions,
   type TwinCaptures,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 /** The options of an attached control; mirrors `FormControlOptions` in C#. */
@@ -648,7 +649,7 @@ function focusWithVisible(element: HTMLElement): void {
  * @param captures The capture ids C# sends beside the element and the references, which find them inside a shadow root.
  * @returns The handle with `update` and `dispose`; a repeated attach of the same element returns the live handle.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -695,8 +696,8 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
   let inputRevision = 0;
   const checkable = isCheckable(element);
 
-  function report(type: FormControlReport['type'], event: Event | undefined, extra?: Partial<FormControlReport>): void {
-    channel.report('OnControlReport', {
+  function payloadOf(type: FormControlReport['type'], event: Event | undefined, extra?: Partial<FormControlReport>): FormControlReport {
+    return {
       type,
       value: valueOf(element),
       validity: readNativeValidity(element, formById(element, options.formId)),
@@ -704,7 +705,26 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
       sameForm: false,
       revision: options.revision ?? 0,
       ...extra,
-    } satisfies FormControlReport);
+    } satisfies FormControlReport;
+  }
+
+  function report(type: FormControlReport['type'], event: Event | undefined, extra?: Partial<FormControlReport>): void {
+    channel.report('OnControlReport', payloadOf(type, event, extra));
+  }
+
+  // Issue 550: the connection can take an edit's report, or the answer to its call, and Blazor sends neither again; the app kept
+  // the value before it, and a value it set later was older than the edit, so it was not written either. The last edit is sent
+  // again once C# answers a later question (`TwinChannel.whenLost`), with its revision, and C# makes each revision once. Each
+  // report carries the whole value, so an earlier lost one is superseded.
+  let stopInputWatch: (() => void) | null = null;
+  function reportInput(event: Event | undefined): void {
+    inputRevision += 1;
+    const payload = payloadOf('input', event, { revision: inputRevision });
+    stopInputWatch?.();
+    const send = (again: boolean): void => {
+      stopInputWatch = channel.whenLost(channel.report('OnControlReport', payload, again), () => send(true));
+    };
+    send(false);
   }
 
   function setValue(value: string): void {
@@ -769,7 +789,7 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
       return;
     }
     tracked = current;
-    report('input', event, { revision: ++inputRevision });
+    reportInput(event);
   }
 
   function onBlur(event: Event): void {
@@ -963,7 +983,7 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
   // After the autofocus, whose focus `reportFocusIfActive` reports below.
   element.addEventListener('focus', onFocus);
   if (editedBeforeAttach) {
-    report('input', undefined, { revision: ++inputRevision });
+    reportInput(undefined);
   }
   if (reports && !options.disabled) {
     reportFocusIfActive();
@@ -981,7 +1001,7 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
         const current = valueOf(element);
         if (current !== tracked) {
           tracked = current;
-          report('input', undefined, { revision: ++inputRevision });
+          reportInput(undefined);
         }
       } else {
         listen(options.reportEvents !== false);
@@ -997,6 +1017,7 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
     },
     dispose() {
       withdraw();
+      stopInputWatch?.();
       clearTimeout(enterTimer);
       listen(false);
       element.removeEventListener('change', onAutofill);
@@ -1294,3 +1315,6 @@ function comesBeforeInSameTree(element: Node, reference: Node): boolean {
   const position = element.compareDocumentPosition(reference);
   return (position & Node.DOCUMENT_POSITION_DISCONNECTED) === 0 && (position & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

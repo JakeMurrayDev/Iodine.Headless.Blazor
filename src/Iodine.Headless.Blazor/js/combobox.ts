@@ -51,6 +51,7 @@ import {
   type TwinHandle,
   type TwinOptions,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -252,6 +253,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // Ends the watch over the last text's report, which C# answers with `inputAck`; and the number of the last one it never will.
   let stopTextWatch: (() => void) | null = null;
   let forgottenSeq = 0;
+  // Issue 550: a value C# committed while a text of the person's was unanswered, held back as it might answer that text; written
+  // once the text turns out lost, as the app's, unless the person typed since.
+  let withheld: string | null = null;
   const answeredSeq = (): number => Math.max(options.inputAck ?? 0, forgottenSeq);
   // The arrows run again here, which end at the input: its consumer's handlers and Blazor's had the originals.
   const replayedKeys = new WeakSet<Event>();
@@ -284,6 +288,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   const report = (text: string, typed: boolean, isComposing: boolean, event: Event, compositionEnd = false): void => {
     if (!isComposing) {
       seq += 1;
+      withheld = null;
       openPending = typed && text.trim() !== '' && !options.readOnly && !options.disabled;
       openingSeq = seq;
       escaped = false;
@@ -322,6 +327,11 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     expectListOpen(element, false);
     const keys = behindEnter;
     behindEnter = [];
+    if (withheld !== null && !composing && keys.length === 0) {
+      element.value = withheld;
+      compositionText = null;
+    }
+    withheld = null;
     writeKeys(keys);
   };
 
@@ -961,6 +971,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         lastRevision = revision;
         // During a composition the input keeps the composing text; its end reports the text, which supersedes this value.
         const next = composing ? null : resolveCommittedValue(seq, answeredSeq(), options.value, element.value);
+        withheld = !composing && answeredSeq() < seq ? options.value : null;
         if (next !== null) {
           // The text an Enter chose comes a round trip later. Selected behind that Enter, it stays selected, so typing replaces
           // it; a selection from before the Enter ends with it, as in Base UI.
@@ -1755,7 +1766,7 @@ export function createAttach(platform: Platform): typeof attach {
  * @param captures The capture ids C# sends beside the element, which find it inside a shadow root.
  * @returns The handle with `update(optionsJson)` and `dispose()`; the live handle when the element is already attached.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -1764,3 +1775,6 @@ export function attach(
 ): TwinHandle {
   return createAttach(runtimePlatform)(elementOrId, optionsJson, twinReference, _references, captures);
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

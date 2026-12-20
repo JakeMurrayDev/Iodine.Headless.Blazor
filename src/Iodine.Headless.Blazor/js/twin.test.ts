@@ -2,7 +2,7 @@
 // (WebAssembly) form. Port titles: Base UI has no counterpart.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeTwin } from './test-support/fake-twin';
-import { attachTarget, createTwinChannel, decisionPolicies, disposeOnLost, markRuntime, registerDocument, registerShadowRoot, resetRuntimeMarks, resolveElement, resolveReference, type DotNetTwin } from './twin';
+import { attachTarget, createTwinChannel, decisionPolicies, disposeOnLost, keyedAttach, markRuntime, registerDocument, registerShadowRoot, resetRuntimeMarks, resolveElement, resolveReference, type DotNetTwin } from './twin';
 
 /** Wraps a fake twin so the test can count the synchronous invocations the channel makes. */
 function counting(twin: DotNetTwin): { twin: DotNetTwin; calls: string[] } {
@@ -515,5 +515,157 @@ describe('runtime marks', () => {
     markRuntime('server', null);
 
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+// Issue 549 (decision record 21): the server sends an attach or an update again when the connection took it or its answer, with
+// one argument more. The page takes each once: an attach sent again for a handle it made returns that handle, and an update sent
+// again with what the handle last applied changes nothing.
+describe('keyedAttach', () => {
+  interface Made {
+    id: number;
+    updates: unknown[][];
+    disposed: boolean;
+    update(...args: unknown[]): void;
+    dispose(): void;
+  }
+
+  function module() {
+    const made: Made[] = [];
+    const calls: unknown[][] = [];
+    const attach = keyedAttach((...args: unknown[]): Made => {
+      calls.push(args);
+      const handle: Made = {
+        id: made.length,
+        updates: [],
+        disposed: false,
+        update(...update: unknown[]) {
+          handle.updates.push(update);
+        },
+        dispose() {
+          handle.disposed = true;
+        },
+      };
+      made.push(handle);
+      return handle;
+    });
+    return { attach: attach as (...args: unknown[]) => Made, made, calls };
+  }
+
+  const twin = (id: number) => ({ _id: id }) as unknown as DotNetTwin;
+
+  it('port: an attach sent again for a handle the page made returns that handle, and makes none', () => {
+    const { attach, made, calls } = module();
+    const first = attach(null, '{"token":"a"}', twin(1), [document.body], ['capture-1']);
+
+    const again = attach(null, '{"token":"a"}', twin(1), [document.body], ['capture-1'], true);
+
+    expect(again).toBe(first);
+    expect(made).toHaveLength(1);
+    expect(calls[0]).toEqual([null, '{"token":"a"}', twin(1), [document.body], ['capture-1']]);
+  });
+
+  it('port: an attach sent again that never arrived makes its handle, with the arguments of the first', () => {
+    const { attach, made, calls } = module();
+
+    attach('the-id', '{}', twin(1), null, null, true);
+    attach(null, '{"token":"b"}', twin(2), [document.body], null, true);
+    attach(null, '{"token":"c"}', twin(3), null, ['capture-3'], true);
+
+    expect(made).toHaveLength(3);
+    expect(calls).toEqual([
+      ['the-id', '{}', twin(1)],
+      [null, '{"token":"b"}', twin(2), [document.body]],
+      [null, '{"token":"c"}', twin(3), null, ['capture-3']],
+    ]);
+  });
+
+  it('port: a first attach always makes a handle; another twin, element or options is another handle', () => {
+    const { attach, made } = module();
+    attach('the-id', '{}', twin(1));
+    attach('the-id', '{}', twin(1));
+
+    expect(attach('the-id', '{}', twin(2), null, null, true)).toBe(made[2]);
+    expect(attach('other-id', '{}', twin(1), null, null, true)).toBe(made[3]);
+    expect(attach('the-id', '{"x":1}', twin(1), null, null, true)).toBe(made[4]);
+    expect(attach('the-id', '{}', twin(1), null, null, true)).toBe(made[1]);
+  });
+
+  it('port: a disposed handle is made again by an attach sent again', () => {
+    const { attach, made } = module();
+    const first = attach('the-id', '{}', twin(1));
+    first.dispose();
+
+    const again = attach('the-id', '{}', twin(1), null, null, true);
+
+    expect(again).not.toBe(first);
+    expect(made).toHaveLength(2);
+    expect(first.disposed).toBe(true);
+  });
+
+  it('port: an update sent again with what the handle applied last changes nothing; another one is applied', () => {
+    const { attach, made } = module();
+    const handle = attach('the-id', '{"a":1}', twin(1));
+    handle.update('{"a":1}', undefined, undefined, true);
+    expect(made[0]!.updates).toEqual([]);
+
+    handle.update('{"a":2}');
+    handle.update('{"a":2}', null, null, true);
+    handle.update('{"a":3}', null, null, true);
+    handle.update('{"a":3}', [document.body], null, true);
+
+    expect(made[0]!.updates).toEqual([['{"a":2}'], ['{"a":3}'], ['{"a":3}', [document.body]]]);
+  });
+});
+
+// Issue 550: an edit whose message the connection took is sent again; one C# took asks nothing.
+describe('whenLost', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('port: a message lost with the connection is known lost once C# answers a later question', async () => {
+    const fake = createFakeTwin();
+    const channel = createTwinChannel(fake.twin);
+    const lost = vi.fn();
+    fake.line.set('down');
+    channel.whenLost(channel.report('OnRequest', {}), lost);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(lost).not.toHaveBeenCalled();
+
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(lost).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([lost.mock.calls.length, fake.questions.length]).toEqual([1, 3]);
+  });
+
+  it('port: a message C# took asks nothing, and one a slow server holds is waited for', async () => {
+    const fake = createFakeTwin();
+    const channel = createTwinChannel(fake.twin);
+    const lost = vi.fn();
+    channel.whenLost(channel.report('OnRequest', {}), lost);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([lost.mock.calls.length, fake.questions.length]).toEqual([0, 0]);
+
+    fake.line.set('slow');
+    channel.whenLost(channel.report('OnRequest', {}), lost);
+    await vi.advanceTimersByTimeAsync(60_000);
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(lost).not.toHaveBeenCalled();
+  });
+
+  it('port: WebAssembly loses nothing', async () => {
+    const fake = createFakeTwin({ synchronous: true });
+    const channel = createTwinChannel(fake.twin);
+    const lost = vi.fn();
+    fake.line.set('down');
+    channel.whenLost(channel.report('OnRequest', {}), lost);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([lost.mock.calls.length, fake.questions.length]).toEqual([0, 0]);
   });
 });

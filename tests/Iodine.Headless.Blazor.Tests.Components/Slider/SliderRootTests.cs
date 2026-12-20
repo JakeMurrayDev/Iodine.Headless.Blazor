@@ -284,6 +284,28 @@ public sealed class SliderRootTests : IDisposable
         Assert.Equal("100", Inputs(cut)[1].GetAttribute("aria-valuenow"));
     }
 
+    // Issue 550: the module sends its last request again when the connection took it or the answer to its call; the request is
+    // made once, and one older than a request made is not made either.
+    [Fact(DisplayName = "port: a request the module sends again is made once")]
+    [Trait("Requirement", "SLD-EVT-01")]
+    public async Task A_request_the_module_sends_again_is_made_once()
+    {
+        List<double> changes = [];
+        IRenderedComponent<SliderRoot> cut = Context.Render<SliderRoot>(p => p
+            .Add(x => x.DefaultValue, 10)
+            .Add(x => x.OnValueChange, (ValueChangeEventArgs<double> e) => changes.Add(e.Value))
+            .AddChildContent(Anatomy()));
+        Iodine.Headless.Blazor.Interop.SliderTwin twin = test.SliderTwin();
+
+        foreach ((double value, int revision) in new[] { (11.0, 1), (12.0, 2), (12.0, 2), (11.0, 1), (13.0, 3) })
+        {
+            string json = $$"""{"reason":"keyboard","activeThumbIndex":0,"values":[{{value}}],"event":{{SliderTestContext.KeyJson()}},"revision":{{revision}},"baseRevision":0}""";
+            await cut.InvokeAsync(() => twin.OnValueRequest(json));
+        }
+
+        cut.WaitForAssertion(() => Assert.Equal([11.0, 12.0, 13.0], changes));
+    }
+
     [Fact(DisplayName = "should call handlers")]
     [Trait("Requirement", "SLD-EVT-01")]
     [Trait("Requirement", "SLD-EVT-05")]

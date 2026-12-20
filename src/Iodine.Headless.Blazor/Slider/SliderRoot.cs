@@ -134,6 +134,7 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
     private bool syncPosted;
     private Task requests = Task.CompletedTask;
     private int revision;
+    private int receivedRequest;
     private bool rollbackPending;
     private int refusedRevision;
     private bool stalePending;
@@ -149,7 +150,7 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
     /// <summary>Initializes a new instance of the <see cref="SliderRoot"/> class.</summary>
     public SliderRoot()
     {
-        onValueRequest = request => _ = InvokeAsync(() => Enqueue(() => HandleValueRequestAsync(request)));
+        onValueRequest = request => _ = InvokeAsync(() => Received(request) ? Enqueue(() => HandleValueRequestAsync(request)) : Task.CompletedTask);
         onGesture = report => _ = InvokeAsync(() => Enqueue(() => HandleGestureAsync(report)));
         onFocus = report => _ = InvokeAsync(() => Enqueue(() => HandleFocusAsync(report)));
         onKey = report => _ = InvokeAsync(() => Enqueue(() => HandleKeyAsync(report)));
@@ -908,6 +909,20 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
         return OnValueCommitted.InvokeAsync(new ValueCommittedEventArgs<double>(number, details));
     }
 
+    // Issue 550: the module sends its last request again when the connection took it or the answer to its call, and the request
+    // is made once; its answer, an update, is sent again by the twin when the connection took it (decision record 21). The
+    // module's revisions go on from the one its attach carried.
+    private bool Received(SliderValueRequest request)
+    {
+        if (request.Revision != 0 && request.Revision <= receivedRequest)
+        {
+            return false;
+        }
+
+        receivedRequest = request.Revision;
+        return true;
+    }
+
     // Requests run one at a time, in the order the module sent them, each after the previous one finished.
     private Task Enqueue(Func<Task> work)
     {
@@ -1346,6 +1361,7 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
         SetStore(s => s with { Attached = true });
         (SliderOptions options, TwinReferences references) = BuildOptions();
         sentOptions = options;
+        receivedRequest = options.Revision;
         attaching = true;
         try
         {

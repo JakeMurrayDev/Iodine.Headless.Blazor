@@ -21,6 +21,7 @@ import {
   type TwinOptions,
   type TwinCaptures,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 export { detectPlatform, platform, type NavigatorData, type Platform } from './platform';
@@ -1188,7 +1189,7 @@ function imageKey(image: ImageLoadOptions | null | undefined): string | null {
  * @param captures The capture ids C# sends beside the element and the references, which find them inside a shadow root.
  * @returns The handle with `update(optionsJson)` and `dispose()`.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -1545,3 +1546,6 @@ export const PART_OPEN_SELECTOR = `[data-open]:not([${OVERRIDDEN_MARKER}]), [${O
 export function isPartOpen(element: Element, attribute = 'data-open'): boolean {
   return element.hasAttribute(OVERRIDDEN_MARKER) ? element.hasAttribute(OPEN_MARKER) : element.hasAttribute(attribute);
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

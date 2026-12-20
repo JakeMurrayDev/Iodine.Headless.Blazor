@@ -481,7 +481,7 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         object[]? argument = references?.ToArgument();
         Task<IJSObjectReference?> reference = AttachCoreAsync(elementOrId, options, argument, TwinReferences.CaptureIds(elementCaptureId, references), throwsWhenGone);
         // Issue 132: the handle removes itself from the twin's dictionary, so no closure is allocated per attach.
-        TwinHandle<TOptions> handle = new(key, reference, optionsTypeInfo, handles, this)
+        TwinHandle<TOptions> handle = new(key, reference, optionsTypeInfo, handles, this, InteropWatch.For(jsRuntime))
         {
             SentOptions = options,
             SentReferences = argument,
@@ -668,6 +668,12 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
             // references argument then being null when there are none. An id or a token whose references hold no element sends
             // three arguments, or four with script-held references.
             string json = JsonSerializer.Serialize(options, optionsTypeInfo);
+            InteropWatch? watch = InteropWatch.For(jsRuntime);
+            if (watch is not null)
+            {
+                return await AttachWatchedAsync(watch, imported, elementOrId, json, references, captures);
+            }
+
             if (captures is not null)
             {
                 return await imported.InvokeAsync<IJSObjectReference>("attach", elementOrId, json, selfReference, references, captures);
@@ -690,6 +696,35 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
             }
 
             return null;
+        }
+    }
+
+    // Issue 549 (decision record 21): on Server the watch proves an attach lost when the page answers a later question and not
+    // the attach, which the connection took or whose answer it took. The attach goes again with `true` after the arguments of the
+    // first, absent ones as null; the page makes the handle, or returns the one it made (`keyedAttach` in twin.ts).
+    private async Task<IJSObjectReference?> AttachWatchedAsync<TTarget>(InteropWatch watch, IJSObjectReference imported, TTarget elementOrId, string json, object[]? references, string?[]? captures)
+    {
+        for (int lost = 0; ; lost++)
+        {
+            object?[] arguments = lost > 0
+                ? [elementOrId, json, selfReference, references, captures, InteropWatch.Again]
+                : captures is not null
+                    ? [elementOrId, json, selfReference, references, captures]
+                    : references is null ? [elementOrId, json, selfReference] : [elementOrId, json, selfReference, references];
+            InteropRound? round = null;
+            try
+            {
+                (round, Task<IJSObjectReference> call) = watch.Send<IJSObjectReference>(imported, "attach", arguments);
+                return await call;
+            }
+            catch (OperationCanceledException) when (round is { IsLost: true })
+            {
+                // A part that left meanwhile has no element to attach; it gets what an attach overtaken by its disposal gets.
+                if (disposed || lost == InteropWatch.MaxResends)
+                {
+                    return null;
+                }
+            }
         }
     }
 

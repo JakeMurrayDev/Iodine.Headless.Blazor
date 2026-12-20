@@ -34,6 +34,7 @@ import {
   type TwinHandle,
   type TwinOptions,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -462,7 +463,7 @@ function attachTrigger(element: HTMLElement, initial: ContextMenuOptions, channe
  * @param captures The capture ids of the elements.
  * @returns The handle.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -494,3 +495,6 @@ export function attach(
   element[attachedHandle] = wrapped;
   return disposeOnLost(channel, wrapped);
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

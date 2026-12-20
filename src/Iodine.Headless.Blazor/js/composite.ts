@@ -70,6 +70,7 @@ import {
   type TwinOptions,
   type TwinCaptures,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1654,7 +1655,7 @@ function sameIndices(a: ReadonlyArray<number> | null | undefined, b: ReadonlyArr
  * @param captures The capture ids C# sends beside the element and the references, which find them inside a shadow root.
  * @returns The handle with `update(optionsJson)` and `dispose()`; the live handle when the element is already attached.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -5498,3 +5499,6 @@ function onSelectedIndexChange(state: ListState, handle: ListHandle): void {
   }
   typeaheadOnOpenOrSelectedChange(state, handle);
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

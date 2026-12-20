@@ -78,6 +78,7 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
     private FormOptions? sentOptions;
     private int revision;
     private int valueRevision;
+    private int receivedInput;
     private bool rollback;
     private bool syncPending;
     private string? syncedSerialized;
@@ -846,6 +847,7 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
         // the attach, so on Server the consumer's render of that text can run before the answer, and its `value` would land on
         // what the user typed since. A later value reaches the module as an update, behind the attach.
         valueFrozen = true;
+        receivedInput = 0;
         if (element is { } reference)
         {
             handle = await twin.AttachAsync(reference, options).ConfigureAwait(true);
@@ -928,6 +930,19 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
         if (disposed)
         {
             return;
+        }
+
+        // Issue 550: the module sends its last edit again when the connection took it or the answer to its call, and the edit
+        // is made once; its answer, an update, is sent again by the twin when the connection took it (decision record 21). The
+        // module numbers its edits from 1 at each attach; a report without a number is not the module's.
+        if (report.Revision != 0 && string.Equals(report.Type, "input", StringComparison.Ordinal))
+        {
+            if (report.Revision <= receivedInput)
+            {
+                return;
+            }
+
+            receivedInput = report.Revision;
         }
 
         if (string.Equals(report.Type, "commit", StringComparison.Ordinal))

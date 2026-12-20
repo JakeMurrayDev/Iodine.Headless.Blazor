@@ -24,9 +24,9 @@ internal sealed partial class TestTwinJsonContext : JsonSerializerContext;
 
 /// <summary>
 /// A twin with no module behind it: enough surface to drive the contract of <see cref="TwinBase{TTwin, TOptions}"/>
-/// from bUnit's JS interop mock.
+/// from bUnit's JS interop mock. A test that needs a second module passes its path.
 /// </summary>
-internal sealed class TestTwin(IJSRuntime jsRuntime) : TwinBase<TestTwin, TestTwinOptions>(jsRuntime, ModulePath, TestTwinJsonContext.Default.TestTwinOptions)
+internal sealed class TestTwin(IJSRuntime jsRuntime, string modulePath = TestTwin.ModulePath) : TwinBase<TestTwin, TestTwinOptions>(jsRuntime, modulePath, TestTwinJsonContext.Default.TestTwinOptions)
 {
     public const string ModulePath = "./_content/Iodine.Headless.Blazor/js/test-twin.js";
 

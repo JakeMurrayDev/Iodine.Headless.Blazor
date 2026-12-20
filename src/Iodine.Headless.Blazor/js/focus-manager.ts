@@ -57,6 +57,7 @@ import {
   type TwinOptions,
   type TwinReferences,
   type TwinCaptures,
+  keyedAttach,
 } from './twin';
 
 /** An element that can take focus. */
@@ -1115,7 +1116,7 @@ export function returnFocus(optionsJson: string, references?: TwinReferences, ca
   returnFocusBeforeAttach(doc, options, resolveTarget, isHTMLElement(anchor) ? anchor : resolveId(options.domReferenceId), null);
 }
 
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -2448,3 +2449,6 @@ export function updateByElement(
   }
   lateOptions.set(popup, { optionsJson, references, captures });
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

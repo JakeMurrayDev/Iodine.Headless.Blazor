@@ -1998,7 +1998,9 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
     }
   });
 
-  it('port: a value committed after the text was lost with the connection is written, and one before the loss is known is not', async () => {
+  // Issue 550: a value C# committed before the loss was known (an item chosen with the mouse) is written once it is known, as
+  // it is the app's; it was held back because it might have answered the lost text.
+  it('port: a value committed after the text was lost with the connection is written, and one before the loss is known is written once it is known', async () => {
     vi.useFakeTimers();
     try {
       const { harness, handle, listId, fake } = setupList(['apple', 'banana']);
@@ -2009,7 +2011,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect(input.value).toBe('b');
       fake.line.set('up');
       await vi.advanceTimersByTimeAsync(10_000);
-      expect(input.value).toBe('b');
+      expect(input.value).toBe('early');
 
       handle.update(options({ open: false, listId, value: 'apple', valueRevision: 2 }));
       expect(input.value).toBe('apple');
@@ -2017,6 +2019,24 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       typeInto(input, 'applet');
       handle.update(options({ open: false, listId, value: 'apple', valueRevision: 3 }));
       expect(input.value).toBe('applet');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('port: a value held back for a lost text is not written over a text typed before the loss was known', async () => {
+    vi.useFakeTimers();
+    try {
+      const { harness, handle, listId, fake } = setupList(['apple', 'banana']);
+      const input = harness.reference as HTMLInputElement;
+      fake.line.set('down');
+      typeInto(input, 'b');
+      handle.update(options({ open: true, mounted: true, listId, value: 'early', valueRevision: 1 }));
+      typeInto(input, 'ba');
+      fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      expect(input.value).toBe('ba');
     } finally {
       vi.useRealTimers();
     }

@@ -25,7 +25,7 @@ const modules = readdirSync(directory)
 const attaching = readdirSync(directory)
   .filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts') && file !== 'twin.ts')
   .map((file) => ({ file, source: readFileSync(join(directory, file), 'utf8') }))
-  .filter(({ source }) => source.includes('export function attach('));
+  .filter(({ source }) => /export (function|const) attach\b/.test(source));
 
 describe('twin channels', () => {
   it('port: the lint finds the modules that create a twin channel', () => {
@@ -41,5 +41,16 @@ describe('twin channels', () => {
 
   it.each(attaching)("port: $file's handles are disposed when the Server circuit closes", ({ source }) => {
     expect(count(source, 'disposeOnLost(') + count(source, 'disposeWithCircuit(')).toBeGreaterThan(0);
+  });
+
+  // Issue 549 (decision record 21): the server sends an attach again when the connection took it or its answer, and the page
+  // takes it once.
+  it('port: the lint finds the modules that export attach', () => {
+    expect(attaching.length).toBeGreaterThan(20);
+  });
+
+  it.each(attaching)("port: $file's attach takes an attach sent again once", ({ source }) => {
+    expect(source).toMatch(/^export const attach = keyedAttach\(/m);
+    expect(source).not.toMatch(/^export function attach\(/m);
   });
 });

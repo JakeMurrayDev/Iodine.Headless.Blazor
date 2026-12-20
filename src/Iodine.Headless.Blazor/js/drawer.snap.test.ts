@@ -475,3 +475,37 @@ describe('closestSnapPointIndex', () => {
     expect(closestSnapPointIndex([], 100)).toBe(-1);
   });
 });
+
+// Issue 550: a snap point request the connection took, or the answer to its call, is sent again with its number once C#
+// answers a later question; C# makes each request once. A request C# took is not sent again.
+describe('a snap point request the connection took', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('port: is sent again, with its number, once C# answers a later question', async () => {
+    vi.useFakeTimers();
+    const { popup, fake } = mount({ snapPoints: ['100px', '200px', '300px'], activeSnapPoint: '300px' });
+    fake.line.set('down');
+    slowDrag(popup, 80);
+    await vi.advanceTimersByTimeAsync(8_000);
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(2_500);
+
+    expect(fake.reported('OnSnapPointRequest')).toMatchObject([
+      { request: 1, index: 1 },
+      { request: 1, index: 1 },
+    ]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fake.reported('OnSnapPointRequest')).toHaveLength(2);
+  });
+
+  it('port: is sent once when C# took it', async () => {
+    vi.useFakeTimers();
+    const { popup, fake } = mount({ snapPoints: ['100px', '200px', '300px'], activeSnapPoint: '300px' });
+    slowDrag(popup, 80);
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(fake.reported('OnSnapPointRequest')).toHaveLength(1);
+  });
+});
