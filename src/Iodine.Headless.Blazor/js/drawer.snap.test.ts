@@ -10,6 +10,7 @@ import {
   resolveActiveSnapPointOffset,
   resolveSnapPoints,
   type DrawerOptions,
+  resetRequestsForTest,
 } from './drawer';
 import type { TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
@@ -19,6 +20,7 @@ const elements: HTMLElement[] = [];
 let pointTarget: Element | null = null;
 
 afterEach(() => {
+  resetRequestsForTest();
   for (const handle of handles.splice(0)) {
     handle.dispose();
   }
@@ -301,6 +303,33 @@ describe('drawer module: the snap point release (DRW-PTR-11, ALG-01)', () => {
     expect(popup.hasAttribute('data-swipe-dismiss')).toBe(false);
     // Optimistic until C# answers.
     expect(snapOffset(popup)).toBe('100px');
+  });
+
+  // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): a viewport given another element by `Render` keeps its
+  // C# half, which takes each snap point request once and counts the dismissals it answered, and gets a new handle. Numbered
+  // from one again, its requests passed for ones C# had answered: the drawer showed C#'s snap point, or returned to its place,
+  // before C# had seen them.
+  it("port: a handle attached for a part's new element numbers its snap point requests after the old handle's, and shows each until C# answers it", () => {
+    const old = mount({ ...three, activeSnapPoint: '300px' });
+    slowDrag(old.popup, 80);
+    const last = old.fake.reported<{ request: number }>('OnSnapPointRequest').at(-1)!.request;
+    handles.splice(0).forEach((handle) => handle.dispose());
+
+    const { popup, fake, update } = mount({ ...three, activeSnapPoint: '200px', answeredSnap: last });
+    slowDrag(popup, 100);
+    const [request] = fake.reported<{ request: number; index: number | null }>('OnSnapPointRequest');
+    expect(request).toMatchObject({ index: 0 });
+    expect(request!.request).toBeGreaterThan(last);
+    update({ activeSnapPoint: '200px', answeredSnap: last });
+    expect(snapOffset(popup)).toBe('200px');
+  });
+
+  it("port: a handle attached for a part's new element numbers its dismissals after C#'s count, and keeps each until C# answers it", () => {
+    const { popup, fake, update } = mount({ ...three, activeSnapPoint: '100px', answeredDismiss: 3 });
+    slowDrag(popup, 80);
+    expect(fake.reported('OnDismissRequest')).toMatchObject([{ request: 4 }]);
+    update({ activeSnapPoint: '100px', answeredDismiss: 3 });
+    expect(popup.hasAttribute('data-swipe-dismiss')).toBe(true);
   });
 
   it('port: a slow drag that ends closer to closed than to the nearest snap point dismisses', () => {

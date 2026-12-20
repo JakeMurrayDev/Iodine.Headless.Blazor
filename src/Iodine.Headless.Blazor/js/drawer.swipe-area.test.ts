@@ -3,7 +3,7 @@
 // release guard (DRW-DIS-02). C# answers an open request by rendering the drawer open and sending the Popup and Backdrop in
 // an update, which the tests do by hand.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { attach, drawerVisualState, type DrawerOptions } from './drawer';
+import { attach, resetRequestsForTest, drawerVisualState, type DrawerOptions } from './drawer';
 import { attach as attachInteractions, getSession } from './interactions';
 import type { TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
@@ -13,6 +13,7 @@ const elements: HTMLElement[] = [];
 let tokenCount = 0;
 
 afterEach(() => {
+  resetRequestsForTest();
   for (const handle of handles.splice(0)) {
     handle.dispose();
   }
@@ -59,7 +60,7 @@ interface Area {
   /** C#'s answer: the drawer renders open, and the update hands over the Popup and Backdrop. */
   opened(next?: Partial<DrawerOptions>): void;
   update(next: Partial<DrawerOptions>): void;
-  requests(): Array<{ open: boolean; event: { type: string } }>;
+  requests(): Array<{ request: number; open: boolean; event: { type: string } }>;
 }
 
 /** A closed drawer's swipe area opening it `left` (a drawer dismissed to the right), with a 100 by 100 px popup. */
@@ -298,6 +299,24 @@ describe('drawer module: the swipe area (DrawerSwipeArea.test.tsx)', () => {
     expect(requests().map((request) => request.open)).toEqual([true]);
   });
 
+  // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): a swipe area given another element by `Render` keeps
+  // its C# half, which answers the newest open request it ran (`answeredOpen`), and gets a new handle. Numbered from one
+  // again, its requests passed for ones C# had answered.
+  it("port: a handle attached for a part's new element numbers its open requests after the old handle's", () => {
+    const old = swipeArea();
+    pointer('pointerdown', old.area, 200, 0);
+    pointer('pointermove', old.area, 150, 0);
+    pointer('pointerup', old.area, 150, 0);
+    const last = old.requests().at(-1)!.request;
+    handles.splice(0).forEach((handle) => handle.dispose());
+
+    const { area, requests } = swipeArea({ answeredOpen: last });
+    pointer('pointerdown', area, 200, 0);
+    pointer('pointermove', area, 150, 0);
+    expect(requests().map((request) => request.open)).toEqual([true]);
+    expect(requests()[0]!.request).toBeGreaterThan(last);
+  });
+
   // DRW-PTR-29, PTR-30 on Blazor Server (the audit of 2026-12-01, F7): a release that waits for the popup holds it at the
   // release's position once it renders open, as Base UI's popup follows the finger to the release. The judge then lets it
   // go to rest (open) or keeps it there until the close it asks for is answered.
@@ -328,7 +347,8 @@ describe('drawer module: the swipe area (DrawerSwipeArea.test.tsx)', () => {
     await Promise.resolve();
     expect(movementX(staying.popup)).toBeCloseTo(40);
 
-    staying.opened({ answeredOpen: 1 });
+    // C# answers the request's own number; the swipe areas of the page number theirs from one line.
+    staying.opened({ answeredOpen: staying.requests()[0]!.request });
     expect(staying.requests().map((request) => request.open)).toEqual([true]);
     expect(staying.popup.style.getPropertyValue('--drawer-swipe-movement-x')).toBe('');
     expect(staying.popup.hasAttribute('data-swiping')).toBe(false);

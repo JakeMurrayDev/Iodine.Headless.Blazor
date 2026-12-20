@@ -314,10 +314,12 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     void ITwinHandleOwner<TOptions>.Move(TwinHandle<TOptions> handle, ElementReference? element, string? id)
     {
         string? key = element?.Id ?? id;
-        if (disposed || handle.IsDisposed || key is null || handle.OptionsForMove() is not { } options)
+        if (disposed || handle.IsDisposed || key is null || handle.OptionsForMove() is not { } newest)
         {
             return;
         }
+
+        TOptions options = ForMovedElement(newest);
 
         if (!string.Equals(handle.Key, key, StringComparison.Ordinal) && handles.TryGetValue(key, out TwinHandle<TOptions>? there) && !ReferenceEquals(there, handle))
         {
@@ -441,6 +443,14 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
 
         return revision;
     }
+
+    // The review of the issue 549 fixes, 2026-12-20, finding 3: the renderer creates the part's new element with what the part
+    // rendered, which a module that owns a text from its attach on (the handover) froze at that attach; the module would take
+    // the difference from C#'s text for what the person typed before it listened, and report it.
+    /// <summary>Gets the options a handle attaches with to the element its part was given, from the newest it was sent.</summary>
+    /// <param name="options">The newest options the handle was sent.</param>
+    /// <returns>The options, the same by default.</returns>
+    private protected virtual TOptions ForMovedElement(TOptions options) => options;
 
     // The release-readiness work of 2026-12-16: an attach joins the dictionary when it is sent, so this also releases one that
     // still waits for its answer, which the part that sent it cannot do: it has no handle yet.

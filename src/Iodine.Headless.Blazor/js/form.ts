@@ -47,6 +47,8 @@ export interface FormControlOptions {
   reportEvents?: boolean;
   /** Reports each `focus` of the element, without its value, while `reportEvents` is on. */
   reportFocus?: boolean;
+  /** The attach of a moved handle: the element is the one the part was given, and shows C#'s value (issue 553). */
+  moved?: boolean;
   /** Reports each `change` as `OnAutofill` and restores the committed value inside the dispatch (a list root's input). */
   reportAutofill?: boolean;
   focusTarget?: string | null;
@@ -685,6 +687,17 @@ function attachHandle(
   return disposeOnLost(channel, wrapper);
 }
 
+// The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): a part given another element by `Render` keeps its C#
+// half, which takes each input revision once, and gets a new handle here. Numbered from one again, the new handle's keystrokes
+// were taken for ones C# had seen until their number passed the old handle's. Every control of the page numbers its input
+// reports from one line, as the composite numbers its acts (`actSequence`), so a handle numbers after the one it replaces.
+let inputRevisions = 0;
+
+/** Restarts the page's line of input revisions. For tests. */
+export function resetInputRevisionsForTest(): void {
+  inputRevisions = 0;
+}
+
 // FLD-EVT-01..07, FLD-FOC-01..04, FLD-KEY-01, FFI-ALG-16, FFI-STA-09, FFI-FOC-05, FFI-EDGE-06/07, FLD-API-15/16.
 function attachControl(element: HTMLElement, initial: FormControlOptions, channel: TwinChannel): TwinHandle {
   let options = initial;
@@ -692,7 +705,8 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
   // The value the module or the renderer last put in the element: a default value follows it only while it is unchanged.
   let expected = tracked;
   let enterTimer: ReturnType<typeof setTimeout> | undefined;
-  // ADR 04 Amendments 2026-11-18 decision 6 (widened to this module 2026-12-01): the revision of the last `input` report.
+  // ADR 04 Amendments 2026-11-18 decision 6 (widened to this module 2026-12-01): the revision of the handle's last `input`
+  // report, from the page's line.
   let inputRevision = 0;
   const checkable = isCheckable(element);
 
@@ -718,7 +732,7 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
   // report carries the whole value, so an earlier lost one is superseded.
   let stopInputWatch: (() => void) | null = null;
   function reportInput(event: Event | undefined): void {
-    inputRevision += 1;
+    inputRevision = ++inputRevisions;
     const payload = payloadOf('input', event, { revision: inputRevision });
     stopInputWatch?.();
     const send = (again: boolean): void => {
@@ -905,7 +919,9 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
   // user's edit, made before the module listened, so it is kept and reported rather than overwritten (settled by the
   // orchestrator 2026-10-22).
   const rendered = (options.controlled ? options.value : options.defaultValue) ?? '';
-  const editedBeforeAttach = options.reportEvents !== false && tracked !== null && tracked !== rendered;
+  // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): the element of a moved handle is the one the part was
+  // given, which the renderer created with the value frozen at the first attach: no edit, so the module shows C#'s value.
+  const editedBeforeAttach = options.moved !== true && options.reportEvents !== false && tracked !== null && tracked !== rendered;
   if (editedBeforeAttach) {
     expected = rendered;
   }

@@ -3,13 +3,14 @@
 // (NUM-EVT-15); the moves of the caret under an unanswered step and the caret C#'s answer names (NUM-KEY-01); and the text
 // typed before the module attached (NUM-EVT-15). The same keys under a delayed circuit run at L4 (`number-field.latency.spec.ts`).
 import { afterEach, describe, expect, it } from 'vitest';
-import { attach, type NumberFieldChangeReport, type NumberFieldEdit, type NumberFieldInputOptions, type NumberFieldOptions } from './number-field';
+import { attach, resetInputRevisionsForTest, type NumberFieldChangeReport, type NumberFieldEdit, type NumberFieldInputOptions, type NumberFieldOptions } from './number-field';
 import type { TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
 
 const handles: TwinHandle[] = [];
 
 afterEach(() => {
+  resetInputRevisionsForTest();
   for (const handle of handles.splice(0)) {
     handle.dispose();
   }
@@ -64,6 +65,37 @@ function key(input: HTMLInputElement, name: string, init: KeyboardEventInit = {}
 const caret = (input: HTMLInputElement) => [input.selectionStart, input.selectionEnd];
 const changes = (fake: FakeTwin) => fake.reported<NumberFieldChangeReport>('OnInputChange');
 const edits = (fake: FakeTwin) => changes(fake).map((report) => report.edit);
+
+// The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): a NumberField input given another element by `Render`
+// keeps its C# half, which answers a revision it has seen with its own text again, and gets a new handle. Numbered from one
+// again, the keystrokes after the change were reverted until their number passed the old handle's.
+describe("number-field module: a handle attached for a part's new element (port)", () => {
+  it("port: numbers its reports after the old handle's, and shows the text C# answers them with", () => {
+    const old = mount('12');
+    old.input.setSelectionRange(2, 2);
+    edit(old.input, '3');
+    const last = changes(old.fake).at(-1)!.revision;
+    old.update('123', last);
+    handles.splice(handles.length - 1, 1)[0]!.dispose();
+    old.input.remove();
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = '123';
+    document.body.append(input);
+    input.focus();
+    const fake = createFakeTwin();
+    const handle = attach(input, JSON.stringify({ value: '123', revision: last, input: GATE } satisfies NumberFieldOptions), fake.twin);
+    handles.push(handle);
+    input.setSelectionRange(3, 3);
+    edit(input, '4');
+    const [report] = changes(fake);
+    expect(report!.revision).toBeGreaterThan(last);
+
+    handle.update(JSON.stringify({ value: '1234', revision: report!.revision }));
+    expect(input.value).toBe('1234');
+  });
+});
 
 describe('number-field module: the edit in a report (NUM-EVT-15)', () => {
   it.each<[name: string, text: string, selection: [number, number], insert: string, type: string, edit: NumberFieldEdit]>([

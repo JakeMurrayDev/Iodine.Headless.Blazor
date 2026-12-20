@@ -99,6 +99,11 @@ internal sealed class FormTwin(IJSRuntime jsRuntime)
         return string.Equals(point, LabelPoint, StringComparison.Ordinal) && LabelDecider is { } decider ? decider(snapshot) : DecisionPolicy.Run;
     }
 
+    /// <inheritdoc />
+    /// <remarks>A control's handle tells the module that its element is the one the part was given (<see cref="FormControlOptions.Moved"/>).</remarks>
+    private protected override FormOptions ForMovedElement(FormOptions options) =>
+        options.Control is { } control ? options with { Control = control with { Moved = true } } : options;
+
     private async Task<string> SubmitAsync(string payloadJson, bool commit)
     {
         FormSubmitRequest request = Deserialize(payloadJson, IodineJsonContext.Default.FormSubmitRequest);

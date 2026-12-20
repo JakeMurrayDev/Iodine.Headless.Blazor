@@ -172,6 +172,21 @@ const OPPOSITE_DIRECTION: Record<SwipeDirection, SwipeDirection> = { up: 'down',
 // DRW-PTR-29: the popups a swipe area is moving; their Viewport skips its open-time reset (Base UI's `swipeAreaActiveRef`).
 const swipeAreaDriven = new WeakSet<Element>();
 
+// The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): a part given another element by `Render` keeps its C#
+// half and gets a new handle here. Numbered from one again, the new handle's requests met C#'s count of the old handle's: C#
+// dropped a snap point request it took for one it had seen, and its answer to the old handle's last request (`answeredSnap`,
+// `answeredOpen`) passed for the new one's. The viewports of the page number their snap point requests from one line, and the
+// swipe areas their open requests, as the composite numbers its acts (`actSequence`), so a handle numbers after the one it
+// replaces.
+let snapRequests = 0;
+let openRequestLine = 0;
+
+/** Restarts the page's lines of request numbers. For tests. */
+export function resetRequestsForTest(): void {
+  snapRequests = 0;
+  openRequestLine = 0;
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
@@ -992,7 +1007,7 @@ function attachSwipeArea(
       openedBySwipe = true;
       watchForPopup();
     }
-    openRequests += 1;
+    openRequests = ++openRequestLine;
     const request = openRequests;
     const delivery = twin.report('OnOpenRequest', { request, open, event: eventInfo(event) });
     stopOpenWatch?.();
@@ -2329,7 +2344,9 @@ function attachViewport(
 
   // The numbered dismiss request still unanswered, or 0.
   let pendingDismiss = 0;
-  let dismissCount = 0;
+  // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): a handle attached for the viewport's new element
+  // numbers on from C#'s count, which WebAssembly keeps in step with the module's (one per dismissal it does not roll back).
+  let dismissCount = initial.answeredDismiss ?? 0;
   let stopDismissWatch: (() => void) | null = null;
 
   // Slice 3: the snap point request still unanswered on Blazor Server, shown until C# answers it (the revision rule).
@@ -2541,7 +2558,7 @@ function attachViewport(
 
   // The numbered request, shown until C# answers it: Blazor Server's release, and DRW-PTR-15's restore on both modes.
   const reportSnapPoint = (index: number | null, event: PointerEvent | TouchEvent) => {
-    snapRequestCount += 1;
+    snapRequestCount = ++snapRequests;
     pendingSnap = { request: snapRequestCount, index };
     invalidateSnap(false);
     // Issue 550: the connection can take the request, or the answer to its call, and Blazor sends neither again; the drawer then

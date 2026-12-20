@@ -15,6 +15,7 @@ import {
   resolveCommittedValue,
   type ComboboxInputChange,
   type ComboboxOptions,
+  resetInputSeqsForTest,
 } from './combobox';
 import { FOCUS_OUT_CLOSE_REPORT, attach as attachFocusManager, resetFocusManagerState } from './focus-manager';
 import { resetInteractionsForTest, submitImplicitly } from './interactions';
@@ -28,6 +29,7 @@ import { createListHarness, type ListHarness, type ListHarnessOptions } from './
 const handles: TwinHandle[] = [];
 
 afterEach(() => {
+  resetInputSeqsForTest();
   for (const handle of handles.splice(0)) {
     handle.dispose();
   }
@@ -270,6 +272,27 @@ describe('the input', () => {
     expect(resolveCommittedValue(3, 3, 'ABC', 'abc')).toBe('ABC');
     expect(resolveCommittedValue(3, 3, 'abc', 'abc')).toBeNull();
     expect(resolveCommittedValue(0, 5, 'x', '')).toBe('x');
+  });
+
+  // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): an input given another element by `Render` keeps its
+  // C# half and gets a new handle. Numbered from one again, its texts passed for ones C# had acknowledged (`inputAck`), and an
+  // answer to the old handle's text was written over the text typed since.
+  it("port: a handle attached for a part's new element numbers its texts after the old handle's, and keeps the text typed since", () => {
+    const old = setupInput('');
+    typeInto(old.input, 'a');
+    typeInto(old.input, 'ab');
+    const last = old.fake.reported<ComboboxInputChange>('OnInputChange').at(-1)!.seq;
+    handles.splice(handles.indexOf(old.handle), 1)[0]!.dispose();
+    old.input.remove();
+
+    const { input, fake, handle } = setupInput('ab', { value: 'ab', valueRevision: 2, inputAck: last });
+    typeInto(input, 'abc');
+    const [change] = fake.reported<ComboboxInputChange>('OnInputChange');
+    expect(change!.seq).toBeGreaterThan(last);
+    handle.update(options({ value: 'AB', valueRevision: 3, inputAck: last }));
+    expect(input.value).toBe('abc');
+    handle.update(options({ value: 'ABC', valueRevision: 4, inputAck: change!.seq }));
+    expect(input.value).toBe('ABC');
   });
 
   it('port: a controlled text that transforms the typing ends on the transform of every keystroke, whatever the answers lag', () => {

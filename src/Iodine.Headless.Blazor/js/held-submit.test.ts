@@ -1,8 +1,8 @@
 // L3 for `held-submit` through the modules that use it: the fields of one form share one hold, as on a page. A field here
 // is what C# renders and answers, for a NumberField and for an OtpField: the hidden input takes C#'s value with the answer.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { attach as attachFormModule } from './form';
-import { HELD_SUBMIT_BOUND_MS, attach as attachNumberField } from './number-field';
+import { attach as attachFormModule, resetInputRevisionsForTest as resetFormRevisionsForTest } from './form';
+import { HELD_SUBMIT_BOUND_MS, attach as attachNumberField, resetInputRevisionsForTest as resetNumberFieldRevisionsForTest } from './number-field';
 import { attach as attachOtpField } from './otp-field';
 import { createFakeTwin } from './test-support/fake-twin';
 import type { DotNetTwin, TwinHandle } from './twin';
@@ -29,6 +29,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetNumberFieldRevisionsForTest();
+  resetFormRevisionsForTest();
   for (const handle of handles.splice(0)) {
     handle.dispose();
   }
@@ -66,7 +68,8 @@ function numberField(name: string, form: HTMLFormElement, required: boolean): Fi
     type(value) {
       input.value = value;
       input.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
-      revision += 1;
+      // C# echoes the revision of the last report it received; the fields of the page number theirs from one line.
+      revision = fake.reported<{ revision: number }>('OnInputChange').at(-1)?.revision ?? revision;
     },
     answer({ write = true } = {}) {
       const value = input.value === '-' ? '' : input.value;
