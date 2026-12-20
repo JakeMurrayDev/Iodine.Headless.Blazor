@@ -341,6 +341,7 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         handle.SentJson = null;
         handle.SentReferences = argument;
         handle.Remember(options, references);
+        handle.Moving();
         handle.Rebind(MoveCoreAsync(handle.Reference, element, id, options, argument, references));
     }
 
@@ -528,7 +529,7 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     private async Task<IJSObjectReference?> MoveCoreAsync(Task<IJSObjectReference?> previous, ElementReference? element, string? id, TOptions options, object[]? argument, TwinReferences? references)
     {
         await ((Task)previous).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
-        Task? released = previous.IsCompletedSuccessfully && previous.Result is { } old ? ReleaseQuietlyAsync(old) : null;
+        Task? released = previous.IsCompletedSuccessfully && previous.Result is { } old ? ReleaseQuietlyAsync(old, InteropWatch.For(jsRuntime)) : null;
         Task<IJSObjectReference?> attached = element is { } target
             ? AttachCoreAsync(target, options, argument, TwinReferences.CaptureIds(target.Id, references), throwsWhenGone: false)
             : AttachCoreAsync(id, options, argument, TwinReferences.CaptureIds(elementCaptureId: null, references), throwsWhenGone: false);
@@ -540,11 +541,21 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         return await attached;
     }
 
-    private static async Task ReleaseQuietlyAsync(IJSObjectReference handle)
+    // The review of the issue 549 fixes, 2026-12-20, finding 1: on Server a dispose the connection took is sent again (decision
+    // record 21); the new element's handle waits for the release, and waited for the interop's minute.
+    private static async Task ReleaseQuietlyAsync(IJSObjectReference handle, InteropWatch? watch)
     {
         try
         {
-            await handle.InvokeVoidAsync("dispose");
+            if (watch is null)
+            {
+                await handle.InvokeVoidAsync("dispose");
+            }
+            else
+            {
+                await TwinHandle<TOptions>.DisposeWatchedAsync(watch, handle);
+            }
+
             await handle.DisposeAsync();
         }
         catch (Exception exception) when (exception is JSDisconnectedException or OperationCanceledException or JSException)

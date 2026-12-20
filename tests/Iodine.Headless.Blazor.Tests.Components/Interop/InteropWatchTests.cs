@@ -203,6 +203,48 @@ public sealed class InteropWatchTests
         Assert.Equal(["update 1", "update 1", "update 1", "update 4 again"], page.Calls.Where(call => call.StartsWith("update", StringComparison.Ordinal)));
     }
 
+    // The review of the issue 549 fixes, 2026-12-20, finding 1 (issue 553 with issue 549): an update sent before the part's element
+    // changed, and lost with the connection, was sent again to the old element's handle, which the move had released: the
+    // reference threw, and the exception ended the circuit; before the release ended, the update went to the old handle. The
+    // move's attach carries the newest options, the lost update's among them, so the update is not sent again.
+    [Fact(DisplayName = "port: an update the connection took is not sent again once its handle moved to another element, whose attach carries it")]
+    [Trait("Requirement", "ADR21-resend")]
+    public async Task An_update_the_connection_took_is_not_sent_again_once_its_handle_moved_to_another_element_whose_attach_carries_it()
+    {
+        PageRuntime page = new();
+        TestTwin twin = new(page);
+        InteropWatch.StartForTest(page, s_tick);
+        TwinHandle<TestTwinOptions> handle = await twin.AttachAsync("base-ui-1", new TestTwinOptions { Threshold = 1 });
+
+        page.Losing = "update";
+        Task update = handle.UpdateAsync(new TestTwinOptions { Threshold = 2 }).AsTask();
+        ((IElementHandle)handle).MoveTo(null, "base-ui-2");
+        await update.WaitAsync(s_bound, TestContext.Current.CancellationToken);
+        await Task.Delay(s_tick * 5, TestContext.Current.CancellationToken);
+        await handle.UpdateAsync(new TestTwinOptions { Threshold = 3 }).AsTask().WaitAsync(s_bound, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["1:update", "1:dispose", "2:update"], page.HandleCalls);
+        Assert.Equal("""{"threshold":2}""", Assert.Single(page.Arguments, arguments => arguments is [string target, ..] && target == "base-ui-2")[1]);
+    }
+
+    // The move releases the old element's handle with a dispose, which the connection can take as well: it is sent again, and the
+    // new element's handle does not wait for the interop's minute.
+    [Fact(DisplayName = "port: the release of a moved handle's old element that the connection took is sent again, and the new element's handle works")]
+    [Trait("Requirement", "ADR21-resend")]
+    public async Task The_release_of_a_moved_handles_old_element_that_the_connection_took_is_sent_again_and_the_new_elements_handle_works()
+    {
+        PageRuntime page = new();
+        TestTwin twin = new(page);
+        InteropWatch.StartForTest(page, s_tick);
+        TwinHandle<TestTwinOptions> handle = await twin.AttachAsync("base-ui-1", new TestTwinOptions { Threshold = 1 });
+
+        page.Losing = "dispose";
+        ((IElementHandle)handle).MoveTo(null, "base-ui-2");
+        await handle.UpdateAsync(new TestTwinOptions { Threshold = 2 }).AsTask().WaitAsync(s_bound, TestContext.Current.CancellationToken);
+
+        Assert.Equal(["1:dispose", "1:dispose", "2:update"], page.HandleCalls);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         using CancellationTokenSource bound = new(s_bound);
@@ -232,6 +274,7 @@ public sealed class InteropWatchTests
         private int imports;
         private int questions;
         private int lostQuestions;
+        private int handles;
 
         public string? Losing { get; set; }
 
@@ -244,6 +287,9 @@ public sealed class InteropWatchTests
         public List<string> Calls { get; } = [];
 
         public List<object?[]> Arguments { get; } = [];
+
+        // The calls of the module's handles, each with the number of its handle, in the order the handles were made.
+        public List<string> HandleCalls { get; } = [];
 
         public bool HoldingImports { get; set; }
 
@@ -365,11 +411,14 @@ public sealed class InteropWatchTests
             bool again = args is { Length: 6 } && args[5] is true;
             Calls.Add($"attach {args?.Length}{(again ? " again" : string.Empty)}");
             Arguments.Add(args ?? []);
-            return Answer("attach", args, cancellationToken, (TValue)(object)new Handle(this));
+            return Answer("attach", args, cancellationToken, (TValue)(object)new Handle(this, ++handles));
         }
 
-        private sealed class Handle(PageRuntime page) : IJSObjectReference
+        // A JavaScript object reference: a call through it after its disposal throws, as Microsoft.JSInterop's does.
+        private sealed class Handle(PageRuntime page, int number) : IJSObjectReference
         {
+            private bool disposed;
+
             public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => InvokeAsync<TValue>(identifier, CancellationToken.None, args);
 
             public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args)
@@ -388,7 +437,9 @@ public sealed class InteropWatchTests
                     before().Wait(TimeSpan.FromMilliseconds(500));
                 }
 
+                ObjectDisposedException.ThrowIf(disposed, this);
                 page.Calls.Add($"{identifier} {args?.Length}{(again ? " again" : string.Empty)}");
+                page.HandleCalls.Add($"{number}:{identifier}{(again ? " again" : string.Empty)}");
                 page.Arguments.Add(args ?? []);
                 if (identifier == "update" && !(again && Equals(args![0], page.Applied)))
                 {
@@ -398,7 +449,11 @@ public sealed class InteropWatchTests
                 return page.Answer(identifier, args, cancellationToken, default(TValue)!);
             }
 
-            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+            public ValueTask DisposeAsync()
+            {
+                disposed = true;
+                return ValueTask.CompletedTask;
+            }
         }
     }
 }

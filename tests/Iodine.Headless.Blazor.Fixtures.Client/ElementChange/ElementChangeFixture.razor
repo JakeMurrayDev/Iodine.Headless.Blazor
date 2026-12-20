@@ -3,12 +3,14 @@
 
 @*
     The `element-change` fixture (tests/browser/element-change.spec.ts, issue 553): parts that stay on the page while their
-    element is replaced. `swap` gives the Tabs list, the Combobox input, the Tooltip trigger and the kept-mounted Menu popup
-    another element through `Render` (a keyed substitute, so each swap is a new element); `take` turns `Enabled` off on the
-    Combobox input and the Menu popup, and a second press turns it on again. `data-ready` counts the renders after which the
-    parts' behaviors had attached; `sync` is the barrier a spec presses after a change before it acts.
+    element is replaced. `swap` gives the Tabs list, the Combobox input, the Tooltip trigger, the kept-mounted Menu popup, the
+    Slider root, the Input of a field and the NumberField input another element through `Render` (a keyed substitute, so each
+    swap is a new element); `take` turns `Enabled` off on the Combobox input and the Menu popup, and a second press turns it on
+    again. `data-ready` counts the renders after which the parts' behaviors had attached; `sync` is the barrier a spec presses
+    after a change before it acts. The app's values: `data-text` (the Input, bound), `data-number` (the NumberField, bound) and
+    the Slider's Value part (`slider-value`), which renders C#'s value.
 *@
-<FixtureContainer Name="element-change" data-ready="@ready" data-sync="@sync" data-generation="@generation">
+<FixtureContainer Name="element-change" data-ready="@ready" data-sync="@sync" data-generation="@generation" data-text="@text" data-number="@number">
     <button type="button" data-testid="swap" @onclick="() => generation++">swap</button>
     <button type="button" data-testid="take" @onclick="() => taken = !taken">take</button>
     <button type="button" data-testid="sync" @onclick="() => sync++">sync</button>
@@ -53,6 +55,24 @@
             </MenuPositioner>
         </MenuPortal>
     </MenuRoot>
+
+    <SliderRoot @ref="slider" DefaultValue="25" data-testid="slider" Render="@(generation == 0 ? null : Keyed("div"))">
+        <SliderValue data-testid="slider-value" />
+        <SliderControl style="width: 100px; height: 10px; position: relative">
+            <SliderTrack style="width: 100%; height: 100%">
+                <SliderIndicator />
+                <SliderThumb aria-label="Volume" data-testid="slider-thumb" style="width: 10px; height: 10px; background: red" />
+            </SliderTrack>
+        </SliderControl>
+    </SliderRoot>
+
+    <FieldRoot>
+        <Input @ref="input" @bind-Value="text" data-testid="input" aria-label="Text" Render="@(generation == 0 ? null : Keyed("input"))" />
+    </FieldRoot>
+
+    <NumberFieldRoot @bind-Value="number">
+        <NumberFieldInput @ref="numberInput" data-testid="number-input" aria-label="Number" Render="@(generation == 0 ? null : Keyed("input"))" />
+    </NumberFieldRoot>
 </FixtureContainer>
 
 @code {
@@ -66,6 +86,11 @@
     private MenuRoot<NoPayload>? menu;
     private MenuTrigger<NoPayload>? menuTrigger;
     private MenuPopup? menuPopup;
+    private SliderRoot? slider;
+    private Input? input;
+    private NumberFieldInput? numberInput;
+    private string? text = string.Empty;
+    private double? number;
     private int generation;
     private bool taken;
     private int sync;
@@ -102,7 +127,10 @@
             tooltipTrigger!.TwinAttached,
             menu!.SessionAttached,
             menuTrigger!.TwinsAttached,
-            menuPopup!.TwinAttached);
+            menuPopup!.TwinAttached,
+            slider!.TwinAttached,
+            input!.TwinAttached,
+            numberInput!.TwinAttached);
         ready++;
         StateHasChanged();
     }

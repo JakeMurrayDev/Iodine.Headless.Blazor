@@ -262,6 +262,24 @@ internal sealed class TwinHandle<TOptions> : IAsyncDisposable, IElementHandle
     /// <param name="next">The attach to the new element, which first releases the old element's handle.</param>
     internal void Rebind(Task<IJSObjectReference?> next) => reference = next;
 
+    // The review of the issue 549 fixes, 2026-12-20, finding 1: an update the watch proves lost after the handle moved was sent
+    // again to the old element's handle, which the move releases: its reference threw once released, and the exception ended the
+    // circuit; before that, the update went to a handle on its way out. The move's attach carries the newest options the handle
+    // was sent, so the updates sent before it are no longer the handle's last, and none is sent again.
+    /// <summary>Notes that the handle moves to another element, whose attach carries the options of every update sent before.</summary>
+    internal void Moving()
+    {
+        if (sendGate is null)
+        {
+            return;
+        }
+
+        lock (sendGate)
+        {
+            sends++;
+        }
+    }
+
     /// <summary>Sends options to the module's <c>update</c> as <see cref="UpdateAsync"/> does, without counting it as the part's.</summary>
     /// <param name="options">The options record to serialize and send.</param>
     /// <param name="references">The elements and script-held objects the options name by index.</param>
@@ -319,6 +337,28 @@ internal sealed class TwinHandle<TOptions> : IAsyncDisposable, IElementHandle
         }
     }
 
+    // A dispose the watch proved lost goes again: the page disposes a handle once.
+    /// <summary>Calls the <c>dispose</c> of a module's handle, again when the watch proves it lost, at most <see cref="InteropWatch.MaxResends"/> times.</summary>
+    /// <param name="watch">The watch of the Server circuit.</param>
+    /// <param name="handle">The module's handle.</param>
+    /// <returns>A task that completes when the page answered; it fails as the interop's call does.</returns>
+    internal static async Task DisposeWatchedAsync(InteropWatch watch, IJSObjectReference handle)
+    {
+        for (int lost = 0; ; lost++)
+        {
+            InteropRound? round = null;
+            try
+            {
+                (round, Task<IJSVoidResult> call) = watch.Send<IJSVoidResult>(handle, "dispose", null);
+                await call;
+                return;
+            }
+            catch (OperationCanceledException) when (round is { IsLost: true } && lost < InteropWatch.MaxResends)
+            {
+            }
+        }
+    }
+
     // A moved handle's key may since belong to another handle of the twin; only this one is taken out.
     private void Release()
     {
@@ -365,24 +405,6 @@ internal sealed class TwinHandle<TOptions> : IAsyncDisposable, IElementHandle
 
                     (round, call) = watch.Send<IJSVoidResult>(handle, "update", [json, argument, captures, InteropWatch.Again]);
                 }
-            }
-        }
-    }
-
-    // A dispose the watch proved lost goes again: the page disposes a handle once.
-    private static async Task DisposeWatchedAsync(InteropWatch watch, IJSObjectReference handle)
-    {
-        for (int lost = 0; ; lost++)
-        {
-            InteropRound? round = null;
-            try
-            {
-                (round, Task<IJSVoidResult> call) = watch.Send<IJSVoidResult>(handle, "dispose", null);
-                await call;
-                return;
-            }
-            catch (OperationCanceledException) when (round is { IsLost: true } && lost < InteropWatch.MaxResends)
-            {
             }
         }
     }
