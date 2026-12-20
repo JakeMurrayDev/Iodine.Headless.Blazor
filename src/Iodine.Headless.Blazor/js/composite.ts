@@ -1466,6 +1466,8 @@ const listKeyHold = Symbol('iodine.composite.list-key-hold');
 const typedListOpen = Symbol('iodine.composite.typed-list-open');
 const heldKeysKeep = Symbol('iodine.composite.held-keys-keep');
 const heldKeyQuery = Symbol('iodine.composite.held-key-query');
+// Issue 547: a reference list handle tells, on its element, whether it holds an Enter or a Space that runs an item.
+const heldChoiceQuery = Symbol('iodine.composite.held-choice-query');
 const submenuArrival = Symbol('iodine.composite.submenu-arrival');
 
 // The Select audit's F1 (2026-12-01; ADR 04 Amendments 2026-12-01): a list handle publishes, on its element, the clear of
@@ -1484,6 +1486,7 @@ interface AttachedElement extends HTMLElement {
   [typedListOpen]?: (expected: boolean | 'answered' | 'declined', highlightsFirst: boolean, again: boolean) => void;
   [heldKeysKeep]?: () => void;
   [heldKeyQuery]?: (event: KeyboardEvent | null) => boolean;
+  [heldChoiceQuery]?: () => boolean;
   [submenuArrival]?: () => void;
   [listHighlightClear]?: (event: Event | undefined) => boolean;
 }
@@ -2484,6 +2487,16 @@ export function isListKeyHeld(element: Element, event: KeyboardEvent): boolean {
  */
 export function listHoldsKeys(element: Element): boolean {
   return (element as AttachedElement)[heldKeyQuery]?.(null) === true;
+}
+
+/**
+ * Tells whether the list holds an Enter or a Space that runs an item once the list is there: a choice the person has made and
+ * the page does not show yet (issue 547).
+ * @param element The element with an attached reference list handle, such as Select's trigger.
+ * @returns Whether it holds one.
+ */
+export function listHoldsChoice(element: Element): boolean {
+  return (element as AttachedElement)[heldChoiceQuery]?.() === true;
 }
 
 /**
@@ -5370,6 +5383,7 @@ function attachList(
       delete element[typedListOpen];
       delete element[heldKeysKeep];
       delete element[heldKeyQuery];
+      delete element[heldChoiceQuery];
       delete element[listHighlightClear];
       for (const [type, listener, capture] of listeners) {
         element.removeEventListener(type, listener, capture);
@@ -5435,6 +5449,9 @@ function attachList(
   if (!isFloating) {
     element[listKeyHold] = (event, replay) => holdFollowedKey(state, handle, event, replay);
     element[heldKeyQuery] = (event) => (event === null ? state.heldKeys.length > 0 : state.heldKeys.some((held) => held.event === event));
+    // Read from the keys themselves: the rest of the keys a replay holds again (an open C# declined, a submenu's trigger) keep
+    // their Enter, and `heldForEnter` counts only the ones held on their own.
+    element[heldChoiceQuery] = () => state.heldKeys.some(({ event, typeahead }) => !typeahead && (event.key === 'Enter' || event.key === ' ') && !event.ctrlKey && !event.metaKey && !event.altKey);
     element[heldKeysKeep] = () => {
       state.heldForEnter = state.heldKeys.length;
     };

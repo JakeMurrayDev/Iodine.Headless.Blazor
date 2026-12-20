@@ -14,6 +14,7 @@ import {
   holdListKey,
   LEAVE_POINT,
   LIST_HIGHLIGHT_REPORT,
+  listHoldsChoice,
   moveListHighlightFrom,
   NAVIGATE_POINT,
   relayKeyboardEvent,
@@ -3984,6 +3985,22 @@ describe('list navigation rows without a Base UI title (port)', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    // Issue 547: Select's module holds a press on its parts behind a choice the list holds, and asks the list whether it holds one.
+    it.each(open)('port: after %s the list says it holds a choice from the Enter it holds until that Enter has run', async (_, request) => {
+      const { harness, chosen, commit } = pending();
+      request(harness);
+      keyDown(harness.reference, 'ArrowDown');
+      const before = listHoldsChoice(harness.reference);
+      keyDown(harness.reference, 'Enter');
+      expect([before, listHoldsChoice(harness.reference)]).toEqual([false, true]);
+
+      commit();
+      await waitFor(() => {
+        expect(chosen).toEqual(['item-1']);
+      });
+      expect(listHoldsChoice(harness.reference)).toBe(false);
     });
 
     // Issue 540: in Base UI the keys meet the open list in order, the Escape after them too. It took the open back at once, so a
