@@ -1115,6 +1115,7 @@ export function releaseSession(session: InteractionSession): void {
     stopAwaitingAnswer(record);
     // Issue 367: a bar menu's unarmed window ends with its session.
     endUnarmedBarOpen(record);
+    releaseEscapeHold(record);
   }
 }
 
@@ -2206,17 +2207,11 @@ interface HandleChannel extends TwinChannel {
    * @returns The invocation, which rejects when the call cannot reach C#.
    */
   invoke(methodName: string, payload: unknown): Promise<void>;
-  /**
-   * Asks the twin one question (`Ping`), which C# answers after every message it sent before it (the keys behind an Escape).
-   * @returns The invocation.
-   */
-  ping(): Promise<unknown>;
 }
 
 function createHandleChannel(twin: DotNetTwin, numbered: boolean): HandleChannel {
   return Object.assign(createTwinChannel(twin), {
     numbered,
-    ping: () => twin.invokeMethodAsync<unknown>('Ping'),
     request: (payload: unknown) => twin.invokeMethodAsync<boolean | null | undefined>('OnRequest', JSON.stringify(payload)),
     invoke: (methodName: string, payload: unknown) => twin.invokeMethodAsync<void>(methodName, JSON.stringify(payload)),
   });
@@ -2933,15 +2928,17 @@ function closeOnEscapeKeyDown(record: SessionRecord, event: KeyboardEvent): void
 // to, or a Combobox's input, closed and with its text given back. On Server C# runs the close a round trip later, and a key
 // pressed meanwhile met the closing list: it moved its highlight, chose its item or ran its command, and a Backspace shortened
 // the completed text. So the keys pressed behind an Escape whose close is in flight wait, in order, on the window, before any
-// listener of the page hears them, with their keyups. Once C# has answered the close, and one more question, so that every
-// update of the render that answered it has come, and once a committed close has taken the focus out of the popup, they run
-// as new keydowns and keyups on the element that has the focus then, each with the default action of a typed key where no
-// listener prevented it. The keys pressed until then wait too, also where C# answered before them: a committed close returns
-// the focus once the popup's exit animation has ended, and a key during it met the closing list. A key that opens a list
-// again is held there as any key that opens it. A key the page cannot run
-// again in the same way (Tab, a shortcut, an input method's) and a press drop the keys that wait, and go on as they would:
-// they leave nothing chosen. A close lost with the connection drops them too, as the keys held for a list whose open was lost.
-// WebAssembly closes inside the Escape's keydown, and holds nothing.
+// listener of the page hears them, with their keyups. Once C# has answered the close and the popup has ended on the page
+// (removed, unmounted by C# after its exit animation, or hidden with the focus out of it), they run as new keydowns and keyups
+// on the element that has the focus then, each with the default action of a typed key where no listener prevented it. The
+// keys pressed until then wait too, also where C# answered before them: a committed close returns the focus once the popup's
+// exit animation has ended, and a key during it met the closing list. A key that opens a list again is held there as any key
+// that opens it. A key the page cannot run again in the same way (Tab, a shortcut, an input method's) and a press drop the
+// keys that wait, and go on as they would: they leave nothing chosen. A close lost with the connection drops them too, as the
+// keys held for a list whose open was lost, and so does a popup that has not ended by the channel's bound: run seconds late,
+// they chose an item or ran a command (the review of 2026-12-20). The keyup of a key run or dropped, still to come, is
+// swallowed when it comes. A session the application releases (its Root removed as it closes) has ended. WebAssembly closes
+// inside the Escape's keydown, and holds nothing.
 
 /** The keys that wait behind the Escapes of one document. */
 interface EscapeHold {
@@ -3009,6 +3006,9 @@ export function holdBehindEscape(doc: Document, events: readonly KeyboardEvent[]
 const MAX_KEYS_BEHIND_ESCAPE = 64;
 
 const escapeHolds = new WeakMap<Document, EscapeHold>();
+
+// The hold each closing session's Escape started, which its release ends for it.
+const escapeHoldOfSession = new WeakMap<SessionRecord, EscapeHold>();
 
 // The keydowns and keyups the hold runs, which it never holds again.
 const runBehindEscape = new WeakSet<Event>();
@@ -3138,6 +3138,7 @@ function holdKeysBehindEscape(record: SessionRecord, event: KeyboardEvent): void
     return;
   }
   hold.sessions.set(record, isElement(target) ? target : null);
+  escapeHoldOfSession.set(record, hold);
   hold.answered = false;
 
   const current = hold;
@@ -3157,7 +3158,9 @@ function settleEscapeHold(hold: EscapeHold, record: SessionRecord): void {
     return;
   }
   hold.sessions.set(record, null);
-  const waiting = [...hold.sessions.keys()].some((session) => session.closeInFlight !== null || session.closeAwaitingAnswer !== null);
+  const waiting = [...hold.sessions.keys()].some(
+    (session) => sessions.get(session.token) === session && (session.closeInFlight !== null || session.closeAwaitingAnswer !== null),
+  );
   if (!waiting) {
     hold.answered = true;
     awaitCloseBehindEscape(hold);
@@ -3165,22 +3168,28 @@ function settleEscapeHold(hold: EscapeHold, record: SessionRecord): void {
 }
 
 // Whether a session's close has ended on the page: C# canceled it, or the popup is gone or hidden, after its exit animation,
-// and the focus has left it. Base UI returns the focus and gives a Combobox's input back its value's text in that commit.
-function isCloseEnded(record: SessionRecord, focused: Element | null): boolean {
+// and the focus has left it. Base UI returns the focus and gives a Combobox's input back its value's text in that commit. A
+// released session has ended.
+function isCloseEnded(record: SessionRecord, doc: Document, focused: Element | null): boolean {
+  if (sessions.get(record.token) !== record) {
+    return true;
+  }
   if (record.open) {
     // An Escape that took an open back closes it after it commits: the open that came is not the close canceled.
     return !record.openTakenBack;
   }
-  const floating = record.floatingElement;
+  const floating = record.floatingElement ?? (record.floatingId ? doc.getElementById(record.floatingId) : null);
   if (floating === null || !floating.isConnected) {
-    return true;
+    // The review of 2026-12-20, finding 1: a Combobox's positioner lets go of its floating handle in the close's commit, and
+    // C# keeps the popup mounted through its exit animation, which the session's `mounted` and `ending` say.
+    return !record.mounted && !record.ending;
   }
   return closest(floating, '[hidden]') !== null && !contains(floating, focused);
 }
 
 // Waits for every closed popup to end on the page, then runs the keys: the render that ends it also gives a Combobox's input
-// back its text, in the same batch. A popup that never ends (one the application keeps shown) ends the wait with the
-// channel's bound.
+// back its text, in the same batch. A popup that has not ended by the channel's bound (its removal lost with the connection,
+// or one the application keeps shown) drops them.
 function awaitCloseBehindEscape(hold: EscapeHold): void {
   if (escapeHolds.get(hold.doc) !== hold) {
     return;
@@ -3197,7 +3206,7 @@ function awaitCloseBehindEscape(hold: EscapeHold): void {
   };
   const check = (): boolean => {
     const focused = activeElement(hold.doc);
-    if (records.every((record) => isCloseEnded(record, focused))) {
+    if (records.every((record) => isCloseEnded(record, hold.doc, focused))) {
       end();
       return true;
     }
@@ -3215,19 +3224,71 @@ function awaitCloseBehindEscape(hold: EscapeHold): void {
   frame = hold.win.requestAnimationFrame(next);
   hold.stops.push(() => hold.win.cancelAnimationFrame(frame));
   if (channel !== null) {
-    hold.stops.push(channel.whenAnswering(end));
+    hold.stops.push(
+      channel.whenAnswering(() => {
+        if (!ended) {
+          endEscapeHold(hold);
+        }
+      }),
+    );
   }
 }
 
-// Ends the hold and drops what it holds.
+/**
+ * Ends the part of an Escape's hold that a session's close has, when the session is released: the application removed the
+ * popup's Root as it closed, and no answer or end of the close will come.
+ * @param record The released session.
+ */
+function releaseEscapeHold(record: SessionRecord): void {
+  const hold = escapeHoldOfSession.get(record);
+  escapeHoldOfSession.delete(record);
+  if (hold === undefined || escapeHolds.get(hold.doc) !== hold) {
+    return;
+  }
+  // A frame later, once the release's render has returned the focus.
+  hold.win.requestAnimationFrame(() => settleEscapeHold(hold, record));
+}
+
+// Ends the hold and drops what it holds. The keyup of a held key still pressed is swallowed when it comes: the key ran with
+// its keyup, or never reached the page.
 function endEscapeHold(hold: EscapeHold): void {
   if (escapeHolds.get(hold.doc) === hold) {
     escapeHolds.delete(hold.doc);
   }
+  const pressed = hold.keys.filter(({ up }) => !up).map(({ key }) => key);
   hold.keys.length = 0;
   for (const stop of hold.stops.splice(0)) {
     stop();
   }
+  if (pressed.length > 0) {
+    swallowKeyUps(hold.win, pressed);
+  }
+}
+
+// Swallows the next keyup of each key, until a blur of the window, after which they never come.
+function swallowKeyUps(win: Window, keys: KeptKey[]): void {
+  const pending = [...keys];
+  const stop = (): void => {
+    win.removeEventListener('keyup', onKeyUp, true);
+    win.removeEventListener('blur', stop);
+  };
+  const onKeyUp = (event: KeyboardEvent): void => {
+    if (runBehindEscape.has(event)) {
+      return;
+    }
+    const index = pending.findIndex((key) => key.code === event.code && key.key.toLowerCase() === event.key.toLowerCase());
+    if (index < 0) {
+      return;
+    }
+    pending.splice(index, 1);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (pending.length === 0) {
+      stop();
+    }
+  };
+  win.addEventListener('keyup', onKeyUp, true);
+  win.addEventListener('blur', stop);
 }
 
 // Runs the held keys on the element with the focus, in order, each a microtask after the one before, as a menu bar moves the
@@ -3237,12 +3298,12 @@ function runKeysBehindEscape(hold: EscapeHold): void {
   if (escapeHolds.get(hold.doc) !== hold) {
     return;
   }
-  const keys = hold.keys.splice(0).map(({ key }) => key);
+  const keys = hold.keys.map(({ key }) => key);
   endEscapeHold(hold);
   const next = (): void => {
     const later = escapeHolds.get(hold.doc);
     if (later !== undefined) {
-      later.keys.push(...keys.splice(0).map((key) => ({ key, up: false })));
+      later.keys.push(...keys.splice(0).map((key) => ({ key, up: true })));
       return;
     }
     const key = keys.shift();

@@ -164,6 +164,37 @@ for (const { delay, pace } of [
 }
 
 // What a person types next must not depend on the connection either.
+// The review of 2026-12-20, finding 1: on Server the keys after an Escape wait for the popup C# keeps mounted through its exit,
+// and open the list again on its first item (CMB-KEY-02), so the second arrow reaches Bergen. They ran at the close's commit,
+// met the closing list and chose Berlin. On WebAssembly an arrow that comes during the exit meets the closing list, which opens
+// again without a highlight, and the keys choose Berlin; after the exit they choose Bergen. A multiple Combobox stays open.
+test.describe('behind an Escape, after the exit', () => {
+  for (const { delay, pace } of [
+    { delay: 0, pace: 120 },
+    { delay: 50, pace: 60 },
+    { delay: 100, pace: 120 },
+  ]) {
+    for (const [list, wasm, open] of [
+      ['combobox', /^(Bergen|Berlin)$/, OPENS.closed],
+      ['chips', /^Bergen$/, OPENS.again],
+    ] as const) {
+      test(`${list}: b ArrowDown Escape ArrowDown ArrowDown Enter, ${pace} ms a key, ${delay} ms one way`, async ({ page, mode }) => {
+        test.skip(mode === 'wasm' && delay > 0, 'no circuit');
+        const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay });
+        await popupScripts(page);
+        await page.locator(`#${list}`).focus();
+        for (const key of 'b ArrowDown Escape ArrowDown ArrowDown Enter'.split(' ')) {
+          await page.keyboard.press(key);
+          await page.waitForTimeout(pace);
+        }
+        await expect(page.getByLabel('Opens', { exact: true })).toHaveText(open);
+        await expect(page.getByLabel('Ran', { exact: true })).toHaveText(mode === 'wasm' ? wasm : 'Bergen');
+        await expectNoProblems(page, scenario);
+      });
+    }
+  }
+});
+
 test.describe('behind an Enter', () => {
   test.beforeEach(({ mode }) => test.skip(mode === 'wasm', 'no circuit'));
 

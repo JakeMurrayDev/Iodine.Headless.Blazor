@@ -3750,6 +3750,106 @@ describe('useDismiss', () => {
       expect([popup.open, arrow.defaultPrevented]).toEqual([false, false]);
     });
 
+    // The review of 2026-12-20, finding 1: a Combobox's positioner lets go of its floating handle in the close's commit, and C#
+    // keeps the popup mounted through its exit animation. The keys ran at the commit and met the closing list: Berlin was
+    // chosen where WebAssembly chooses Bergen.
+    it('port: on Server the keys behind an Escape wait while C# keeps the closed popup mounted, its floating element let go', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true } });
+      const trigger = element('button');
+      const floating = element('div');
+      floating.tabIndex = -1;
+      const floatingHandle = popup.attachFloating(floating);
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(`${event.key}@trigger`));
+      floating.focus();
+
+      keyDown(floating);
+      keyDown(floating, { key: 'ArrowDown' });
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      floatingHandle.dispose();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(200);
+      const whileMounted = [...seen];
+
+      popup.updateSession({ session: { mounted: false } });
+      floating.remove();
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect([whileMounted, seen]).toEqual([[], ['ArrowDown@trigger']]);
+    });
+
+    // Finding 2: a popup whose end never shows (the render that removes it lost with the connection, or one the application
+    // keeps shown) ends the wait at the channel's bound, seconds after the keys. Run then, they chose an item or ran a command.
+    it('port: on Server the keys behind an Escape whose popup never ends are dropped at the bound, not run', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const floating = element('div');
+      floating.tabIndex = -1;
+      popup.attachFloating(floating);
+      const seen: string[] = [];
+      floating.addEventListener('keydown', (event) => seen.push(`${event.key}@popup`));
+      floating.focus();
+
+      keyDown(floating);
+      keyDown(floating, { key: 'ArrowDown' });
+      keyDown(floating, { key: 'Enter' });
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(30_000);
+      const later = keyDown(floating, { key: 'ArrowUp' });
+
+      expect([seen, later.defaultPrevented]).toEqual([['Escape@popup', 'ArrowUp@popup'], false]);
+    });
+
+    // Finding 3: an application that removes the popup's Root as it closes releases the session before any close is answered,
+    // and the hold waited on: every key on the page was held until a press, a Tab or the 64th key.
+    it('port: on Server the keys behind an Escape run once the application removed the closing popup with its Root', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const floating = element('div');
+      floating.tabIndex = -1;
+      popup.attachFloating(floating);
+      const seen: string[] = [];
+      document.body.addEventListener('keydown', (event) => seen.push(`${event.key}@${event.target === document.body ? 'body' : 'popup'}`));
+      floating.focus();
+
+      keyDown(floating);
+      keyDown(floating, { key: 'PageDown' });
+      floating.remove();
+      popup.dispose();
+      await vi.advanceTimersByTimeAsync(50);
+      const later = keyDown(document.body, { key: 'ArrowDown' });
+
+      expect([seen, later.defaultPrevented]).toEqual([['Escape@popup', 'PageDown@body', 'ArrowDown@body'], false]);
+    });
+
+    // Finding 4: the hold runs a key's keydown and keyup together; the key's own keyup, still to come, then reached the page and
+    // acted a second time (a trigger that opens on Space's keyup opened and closed again).
+    it('port: on Server the keyup of a key run behind an Escape before it was released is swallowed when it comes', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      const floating = element('div');
+      floating.tabIndex = -1;
+      popup.attachFloating(floating);
+      const seen: string[] = [];
+      trigger.addEventListener('keyup', (event) => seen.push(`${event.key === ' ' ? 'Space' : event.key} up@trigger`));
+      floating.focus();
+
+      keyDown(floating);
+      keyDown(floating, { key: ' ', code: 'Space' });
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      floating.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+      const ownUp = dispatch(trigger, new KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true, cancelable: true }));
+      const nextUp = dispatch(trigger, new KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true, cancelable: true }));
+
+      expect([seen, ownUp.defaultPrevented, nextUp.defaultPrevented]).toEqual([['Space up@trigger', 'Space up@trigger'], true, false]);
+    });
+
     it('port: on Server a session that requested a close stays disarmed until C# answers, so a second Escape before the answer requests nothing', async () => {
       const popup = harness({ open: true, commit: false });
       popup.attachSession({ session: { dismiss: {} } });
