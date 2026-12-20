@@ -22,11 +22,11 @@ internal sealed class InteropWatch
     // A cheap synchronous function of the page, which every browser has; its answer is all that matters.
     private const string Question = "Object.is";
 
-    // A question asked while the connection is down is lost as well; the next tick asks another.
-    private static readonly TimeSpan s_questionLimit = TimeSpan.FromSeconds(2);
-
     // The interop's own default limit, which a call with a token of its own no longer has. A circuit whose page answers nothing
-    // for this long is treated as gone, and its calls get that limit back.
+    // for this long is treated as gone, and its calls get that limit back until the page answers one of them. The review of the
+    // issue 549 fixes, 2026-12-20, finding 2: the silence is measured from the first question the page left unanswered since its
+    // last answer. Measured from the last answered question, which a healthy circuit never asks, the first question a slow
+    // reconnect left unanswered gave up on any circuit older than five minutes, for good.
     private static readonly TimeSpan s_givenUpAfter = TimeSpan.FromMinutes(5);
 
     private static readonly ConditionalWeakTable<IJSRuntime, InteropWatch> s_watches = new();
@@ -39,18 +39,21 @@ internal sealed class InteropWatch
 
     private readonly IJSRuntime jsRuntime;
     private readonly TimeSpan tick;
+    private readonly TimeProvider clock;
     private readonly Lock gate = new();
     private readonly List<InteropRound> closed = [];
     private InteropRound current;
-    private DateTime answeredAt = DateTime.UtcNow;
+    private DateTimeOffset? silentSince;
     private bool ticking;
     private bool asking;
     private bool gone;
+    private bool disconnected;
 
-    private InteropWatch(IJSRuntime jsRuntime, TimeSpan tick)
+    private InteropWatch(IJSRuntime jsRuntime, TimeSpan tick, TimeProvider clock)
     {
         this.jsRuntime = jsRuntime;
         this.tick = tick;
+        this.clock = clock;
         current = new InteropRound();
     }
 
@@ -60,16 +63,30 @@ internal sealed class InteropWatch
     /// <summary>The last argument of a call sent again, which tells the page that it may have taken the first.</summary>
     internal static object Again => s_again;
 
+    /// <summary>Gets a value indicating whether the watch gave up on the circuit, whose calls then have the interop's time limit.</summary>
+    internal bool HasGivenUp
+    {
+        get
+        {
+            lock (gate)
+            {
+                return gone;
+            }
+        }
+    }
+
     /// <summary>Gets the watch of a Server circuit's runtime, or <see langword="null"/> where nothing is lost (WebAssembly).</summary>
     /// <param name="jsRuntime">The runtime.</param>
     /// <returns>The watch, created at the first call.</returns>
     internal static InteropWatch? For(IJSRuntime jsRuntime) =>
-        TwinModuleCache.IsShared(jsRuntime) ? s_watches.GetValue(jsRuntime, static runtime => new InteropWatch(runtime, Tick)) : null;
+        TwinModuleCache.IsShared(jsRuntime) ? s_watches.GetValue(jsRuntime, static runtime => new InteropWatch(runtime, Tick, TimeProvider.System)) : null;
 
-    /// <summary>Starts the watch of a runtime with another tick, for a test that drives a lost call.</summary>
+    /// <summary>Starts the watch of a runtime with another tick, and another clock, for a test that drives a lost call.</summary>
     /// <param name="jsRuntime">The runtime.</param>
     /// <param name="tick">The tick.</param>
-    internal static void StartForTest(IJSRuntime jsRuntime, TimeSpan tick) => s_watches.AddOrUpdate(jsRuntime, new InteropWatch(jsRuntime, tick));
+    /// <param name="clock">The clock that measures how long the page answered nothing; the system's by default.</param>
+    internal static void StartForTest(IJSRuntime jsRuntime, TimeSpan tick, TimeProvider? clock = null) =>
+        s_watches.AddOrUpdate(jsRuntime, new InteropWatch(jsRuntime, tick, clock ?? TimeProvider.System));
 
     /// <summary>Sends a call in the open round, with the round's token, and tracks it there.</summary>
     /// <remarks>
@@ -107,6 +124,11 @@ internal sealed class InteropWatch
                     ticking = true;
                     _ = RunAsync();
                 }
+            }
+            else if (!disconnected)
+            {
+                // A page that answers one of these calls is back: the calls after it are watched again.
+                _ = call.ContinueWith(static (answered, watch) => ((InteropWatch)watch!).Answered(), this, CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             }
 
             return (round, call);
@@ -157,8 +179,10 @@ internal sealed class InteropWatch
     private async Task AskAsync(InteropRound[] judged)
     {
         bool answered = false;
-        bool disconnected = false;
-        using (CancellationTokenSource limit = new(s_questionLimit))
+        bool runtimeGone = false;
+        DateTimeOffset asked = clock.GetUtcNow();
+        // A question asked while the connection is down is lost as well; it is given two ticks, and the next tick asks another.
+        using (CancellationTokenSource limit = new(tick * 2))
         {
             try
             {
@@ -167,7 +191,7 @@ internal sealed class InteropWatch
             }
             catch (JSDisconnectedException)
             {
-                disconnected = true;
+                runtimeGone = true;
             }
             catch (JSException)
             {
@@ -186,7 +210,7 @@ internal sealed class InteropWatch
             asking = false;
             if (answered)
             {
-                answeredAt = DateTime.UtcNow;
+                silentSince = null;
                 foreach (InteropRound round in judged)
                 {
                     if (round.IsOpen)
@@ -196,9 +220,10 @@ internal sealed class InteropWatch
                     }
                 }
             }
-            else if (disconnected || DateTime.UtcNow - answeredAt > s_givenUpAfter)
+            else if (runtimeGone || clock.GetUtcNow() - (silentSince ??= asked) > s_givenUpAfter)
             {
                 gone = true;
+                disconnected |= runtimeGone;
                 lost = [.. closed, current];
                 closed.Clear();
                 current = new InteropRound();
@@ -211,6 +236,19 @@ internal sealed class InteropWatch
             foreach (InteropRound round in lost)
             {
                 round.Lose(proven: answered);
+            }
+        }
+    }
+
+    // A call of a circuit the watch gave up on was answered: the page is back.
+    private void Answered()
+    {
+        lock (gate)
+        {
+            if (!disconnected)
+            {
+                gone = false;
+                silentSince = null;
             }
         }
     }
