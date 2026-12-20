@@ -34,14 +34,13 @@ On Blazor Server your C# runs at the other end of a network connection. The libr
 |---|---|
 | A popup, panel or selection appears one round trip after the click. | Host the server near your users. Use WebAssembly or Auto where that isn't enough. |
 | When a modal dialog opens for the first time, focus moves into it after a few round trips. Measured locally, the median was 13 ms with no network delay, 0.18 s with a 50 ms round trip and 0.44 s with 150 ms. Hiding the rest of the page from assistive technology and locking the scroll lag in the same way. | Set `KeepMounted="true"` on the portal. The popup is then already in the page, and the median was 12 ms even with a 150 ms round trip. |
-| A page loads a popup's scripts when its first popup opens. If that popup closes before they have arrived, the focus doesn't return to its trigger, and `FinalFocus` isn't used. If the user presses Tab before then, the focus moves on and the popup stays open. Both can also happen in WebAssembly. | Nothing for most apps: later popups aren't affected. |
+| A page's first popup loads its scripts when it opens. A Tab pressed before the `popup` script has arrived can leave the focus on an invisible guard beside the trigger until the next Tab. | Nothing for most apps: later popups aren't affected. |
 | A closed popup leaves the DOM, and `OnOpenChangeComplete` runs, one to two round trips after its exit animation ends. The popup is already hidden by then. | Don't time other work by the popup's removal. |
 | `ClassValue` and `StyleValue` for a value that JavaScript measures, such as the popup's `Side` or the transition status, are applied one round trip late. The matching `data-*` attributes are applied at once. | Style these states with the data attributes, as the [Styling](/handbook/styling) page does. |
-| When your code changes the value of a `Select` and opens it in the same step, its popup first lines up with the old item's text, and moves a round trip later. | Open it after the new value has rendered. |
 | A typed character that a controlled `Input` rejects shows for a round trip, then disappears. | Accept the text and show a validation message instead, or use `type`, `maxlength` and `pattern`. |
 | A digit typed right after a step in a `NumberField`, or after another edit in an `OtpField` whose value you control, first appears after the old number or in the old slot. The answer puts it in place a round trip later. The browser's undo doesn't take such a digit back. | Host the server near your users, or use WebAssembly. |
 | If the connection drops for a moment while someone types, a digit of an `OtpField` can be missing. The page shows the gap. Other edits made in that time are sent again. | Nothing for most apps: the person types the digit again. |
-| If the connection drops for a moment, a press or a key made just then can be lost, and the same part may ignore the next ones until a few seconds after the connection is back (some twenty at most). A field can show text that the app never received, until the next key. A popup that was opening just then can stay open and answer nothing, or not open again. | Nothing for most apps: the person presses again. If a popup stays stuck, the page has to be loaded again. |
+| If the connection drops for a moment, a press or a key made just then can be lost, and the same part may ignore the next ones until a few seconds after the connection is back (some twenty at most). An edit of a field, a slider or a drawer made just then reaches the app a few seconds after the connection is back, and a popup that was opening gets its script then. | Nothing for most apps: the person presses again. |
 | `AutoSubmit` submits the library's `Form`, or an `EditForm`, with the code C# has by then. A key typed right behind the last digit can change it. A plain form always sends the completed code. | Read the code in `OnValueComplete`. |
 | A form submitted within a round trip of a press on a `NumberField`'s increment or decrement button sends the number from before the press. | Nothing for most apps: it takes a submit within a fraction of a second. |
 | When you cancel a checkbox, switch or radio change, or don't apply it, what the user sees never changes, but the hidden form input keeps the rejected value for about two round trips. A form submitted in that window sends it. | Check the value again when you handle the form, as with any input. |
@@ -51,7 +50,7 @@ On Blazor Server your C# runs at the other end of a network connection. The libr
 
 ### Keys and clicks that come early
 
-Keys pressed while a list is still opening wait for it, and then act on the list in the order they were pressed. If the connection lost the press that opens the list, the keys after it do nothing. A press on the trigger of a popup waits in the same way until the trigger's script has loaded. Some early input is still lost or acts on something else. Most of it needs a connection with a delay of about 100 ms each way and someone who presses keys without a pause.
+Keys pressed while a list is still opening wait for it, and then act on the list in the order they were pressed. If the connection lost the press that opens the list, the keys after it do nothing. Keys pressed right behind an <kbd>Escape</kbd> wait for the popup to close, and then act where the focus has gone; a letter typed into a field goes at once. A press on the trigger of a popup waits in the same way until the trigger's script has loaded. Some early input is still lost or acts on something else. Most of it needs a connection with a delay of about 100 ms each way and someone who presses keys without a pause.
 
 | What you do | What happens |
 |---|---|
@@ -68,13 +67,10 @@ Keys pressed while a list is still opening wait for it, and then act on the list
 | Open, close and open a submenu without a pause. | The next keys act on the parent menu, and can choose one of its items. |
 | Press <kbd>Enter</kbd> right after a letter typed in the filter of a `Menu`. | It runs the item that is highlighted on the page, which can still be the one from before that letter. With nothing highlighted, nothing runs. |
 | Type in a `Combobox` or an `Autocomplete` and press <kbd>Enter</kbd> at once, where your page filters the items itself without `Items` or `FilteredItems`, or sets `FilteredItems` after a search. The search also has this effect in WebAssembly. | With `AutoHighlight`, <kbd>Enter</kbd> can choose the first item of the list before the new text, or do nothing. |
-| Press <kbd>Enter</kbd> right after the <kbd>Escape</kbd> that closes a `Combobox` or an `Autocomplete`. | It can still choose the highlighted item, and the form isn't submitted. |
 | Type a letter within about two round trips of the <kbd>Enter</kbd> or <kbd>Escape</kbd> that closes a `Combobox` without a choice. | The letter joins the old text, so the next choice can find no item. |
-| Press <kbd>Backspace</kbd> in an `Autocomplete` that completes the text in its field (`Mode` `Both` or `Inline`), right after the <kbd>Escape</kbd> that closes its list. | It shortens the completed text, not the text you typed. |
 | Delete the last letter of a `Combobox` or an `Autocomplete` with `AutoHighlight` and press an arrow key or <kbd>Enter</kbd> at once. | The key can start from the wrong item or from none, so another item is chosen, or the form is submitted without a choice. The field shows the item it chose. |
 | Type a letter right after the <kbd>Enter</kbd> that chooses an item of an `Autocomplete`, then press <kbd>Tab</kbd> or click elsewhere. | The letter joins the text you typed, and the chosen text is lost. |
 | Move the focus from your own code while a list opens. | The list still opens and takes the focus. |
-| Close a `Menu`, a `Select` or a `Combobox` with chips with <kbd>Escape</kbd> and choose again, or switch between the menus of a `Menubar`, all without a pause. | Another item can be chosen or run. A field shows the item it chose; a menu doesn't show which command ran. |
 
 Some interactions send many small updates. Blazor Server stops sending render batches once 10 are waiting for the browser's acknowledgement, and one press on a slider makes ten. A render of your own caused by the same press then waits for another round trip. Raising the limit removes that wait, at the cost of some server memory for each slow connection:
 
@@ -109,7 +105,7 @@ With Auto, a first visit runs on the server, so all of this applies to it.
 ## Popups and animations
 
 - **An element stays where the portal was declared.** It has `display: contents`, so it takes no space, but it counts for selectors such as `:last-child` and `* + *`.
-- **A `Select` with an input, a link or a button before its options** can open from the keyboard with the focus on that element or on the highlighted option. It varies from one opening to the next. In a menu with `KeepMounted`, the focus always goes to that element, as in Base UI. Put such elements after the list.
+- **A `Select` with an input, a link or a button before its options**, opened from the keyboard on Blazor Server within a few round trips of its button's first focus, gives the focus to the highlighted option. Later openings give it to that element, as Base UI does.
 - **JavaScript animation libraries aren't integrated.** CSS transitions and animations are detected. For anything else, keep the popup mounted yourself and tell the Root when you are done: see [Manual unmounting](/handbook/animation#manual-unmounting).
 - **`SliderThumbAlignment.Edge` behaves as `SliderThumbAlignment.EdgeClientOnly`.** Base UI places the thumbs with an inline script in the server's HTML; the port has no inline scripts, so the thumbs appear once the component is interactive.
 
@@ -120,7 +116,6 @@ A part doesn't render again when only a static field or property that its conten
 ## Changes while a part is shown
 
 - **A list changed in place while the user filters it.** `Combobox` and `Autocomplete` show a change you make to the list you passed as `Items` the next time your component renders. While typed text filters the list, the change shows with the next character instead. To show it at once, pass a new list: `items = [.. items, added];`.
-- **A part that gets another element can lose some behaviour.** This happens when `Render` starts to return a different element, or `Enabled` is turned off and on again, while the part is on the page. Pressing a button keeps working, but list navigation, animations, hover and typed input may stay attached to the old element. Give the part a `@key` that changes with the element, so Blazor creates a new part. With `RenderFunction`, this includes a button whose new element keeps the old `id`.
 
 ## Shadow DOM and iframes
 
