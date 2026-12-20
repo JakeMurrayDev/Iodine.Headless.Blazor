@@ -116,8 +116,14 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     /// <summary>Gets a value indicating whether a list part is mounted, shown or not.</summary>
     public bool HasListPart => renderedLists.Count > 0;
 
+    /// <summary>Gets a value indicating whether a mounted list shows items the page renders itself, with neither items nor filtered items on the root.</summary>
+    public bool PageRendersListItems => renderedLists.Count > 0 && !KnowsCandidates;
+
     /// <summary>Gets a task that completes once the latest input change's handler has run.</summary>
     public abstract Task InputChangeSettled { get; }
+
+    /// <summary>Gets a value indicating whether the root has the candidates itself, from its items or filtered items.</summary>
+    protected abstract bool KnowsCandidates { get; }
 
     /// <summary>Gets a value indicating whether pressing the input opens the popup.</summary>
     public abstract bool OpenOnInputClick { get; }
@@ -699,6 +705,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
     /// <inheritdoc />
     public override bool OpenOnInputClick => inputs.OpenOnInputClick;
+
+    /// <inheritdoc />
+    protected override bool KnowsCandidates => HasStoreCandidates;
 
     /// <inheritdoc />
     public override ComboboxAriaAutoComplete AriaAutoComplete => inputs.AriaAutoComplete;

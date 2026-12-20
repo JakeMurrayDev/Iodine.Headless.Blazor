@@ -918,6 +918,34 @@ test.describe('<Combobox.Root />', () => {
       await expect(field).toHaveValue('Bern');
     });
 
+    // Issue 545. Base UI renders the items a page filters itself in the change's commit, so an Enter right after a corrected text meets
+    // its items. On Server the input's acknowledgement went before the render of the page's items, and the Enter was lost, closed the
+    // list on no item and submitted the form, or took the first item of the text before.
+    for (const { keys, uncontrolledText } of [
+      { keys: ['B', 'e', 'r', 'Backspace', 'i', 'Enter'], uncontrolledText: false },
+      { keys: ['B', 'e', 'x', 'Backspace', 'i', 'Enter'], uncontrolledText: true },
+    ]) {
+      test(`port: ${keys.join(', ')} 20 ms apart in a popup whose page renders the items ${uncontrolledText ? 'and leaves the text to the root ' : ''}choose a match of the new text, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        if (mode === 'server') {
+          await delayCircuit(page, 50);
+        }
+        const box = await gotoRoot(page, mode, { case: 'manual', items: 'Bern|Berlin|Beirut', autoHighlight: true, form: true, animations: '1', ...(uncontrolledText ? { uncontrolledText: true } : {}) });
+        const field = page.getByRole('combobox');
+        await field.click();
+        await expect(page.getByRole('option')).toHaveCount(3);
+        let due = Date.now();
+        for (const key of keys) {
+          await page.keyboard.press(key);
+          due += 20;
+          await page.waitForTimeout(Math.max(0, due - Date.now()));
+        }
+
+        await expect(page.getByRole('listbox')).toHaveCount(0);
+        await expect(field).toHaveValue('Beirut');
+        expect(await box.getAttribute('data-submits')).toBeNull();
+      });
+    }
+
     // The review of the fix above, 2026-12-17. On Server the arrow reached C# before the close had ended, and the whole list started
     // from the place the chosen item had in the filtered one (CMB-STA-25).
     test('port: Enter, ArrowDown and Enter keep the item the first Enter chose, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {

@@ -16,7 +16,8 @@
       `itemStyle`, `positionerWidth` (`full` or a length), `viewport` (`scroll`, `clip`: the wrappers of the scroll-reset titles);
     - `grid`: `rows` (rows `|`-separated, items `,`-separated, an item `value~label`), `groups`, `rtl`;
     - `chips`: a Chips with a chip per selected value (a ChipRemove each) and the Input in it, then the popup;
-    - `manual`, `reorder`, `dialog-inline`, `dialog-portal`: the scroll-reset titles' own renderings;
+    - `manual`, `reorder`, `dialog-inline`, `dialog-portal`: the scroll-reset titles' own renderings; `manual` with `uncontrolledText`
+      leaves the text to the root;
     - `filtered`: `basic` with the `items` as `FilteredItems` and no `Items`; the input handler filters them by the text (contains, ignoring
       case), at once or `filterDelay` milliseconds later (an awaited search).
     Controls carry `data-key-control` (they are never an outside press).
@@ -116,8 +117,13 @@
         switch (Case)
         {
             case "manual":
-                // ManuallyFilteredCombobox: the page holds the input text and renders only the matching items.
-                rootParameters["InputValue"] = inputValue;
+                // ManuallyFilteredCombobox: the page holds the input text and renders only the matching items; with
+                // `uncontrolledText` the root keeps the text, and the page filters by the one its handler last heard.
+                if (QueryFlag("uncontrolledText") != true)
+                {
+                    rootParameters["InputValue"] = inputValue;
+                }
+
                 break;
             case "reorder":
                 rootParameters["InputValue"] = inputValue;
@@ -165,7 +171,10 @@
         if (Case is "manual" or "reorder")
         {
             inputValue = args.Value ?? "";
-            rootParameters["InputValue"] = inputValue;
+            if (Case == "reorder" || QueryFlag("uncontrolledText") != true)
+            {
+                rootParameters["InputValue"] = inputValue;
+            }
             if (Case == "reorder")
             {
                 rootParameters["FilteredItems"] = (IReadOnlyList<string>)(inputValue == "" ? allItems : allItems.Reverse().ToArray());
