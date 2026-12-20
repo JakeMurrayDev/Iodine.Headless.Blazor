@@ -292,6 +292,58 @@ describe('useListNavigation', () => {
     });
   }
 
+  // Issue 551 (the owner's decision of 2026-12-19: follow Base UI): on Server the open's render reaches the popup's focus
+  // manager before the session hears the open, a round trip later, and the list's open focus came last and won. In Base UI
+  // the list of a popup mounted before the open queues its focus in the open's commit, and the focus manager's initial
+  // focus, queued in a microtask after it, takes its place: the element before the list, whether that focus still waits
+  // for its frame or has landed, and whether the open highlights the selected item or the first.
+  const laterOpens: [string, boolean, NonNullable<ListHarnessOptions['list']>][] = [
+    ['waits for its frame', false, { selectedIndex: 1 }],
+    ['has landed', true, { selectedIndex: 1 }],
+    ['waits for its frame, the open highlighting the first item', false, { focusItemOnOpen: true }],
+  ];
+  for (const [state, landed, list] of laterOpens) {
+    it(`port: the open focus of a list mounted before the open gives way to the popup's initial focus that ${state}`, async () => {
+      const harness = app({ keepMounted: true, list });
+      const run = holdFrames();
+      const link = document.createElement('button');
+      link.textContent = 'link';
+      menu(harness).prepend(link);
+      const focused: Element[] = [];
+      document.addEventListener('focusin', (event) => focused.push(event.target as Element));
+      const manager = attachFocusManager(
+        menu(harness),
+        JSON.stringify({ treatPopupAsFloatingElement: true, modal: false, sessionToken: harness.popup.token }),
+        createFakeTwin().twin,
+      );
+      harness.reference.focus();
+
+      // The open's render: the manager queues its initial focus.
+      menu(harness).setAttribute('data-open', '');
+      await settle();
+      if (landed) {
+        run();
+        expect(document.activeElement).toBe(link);
+      }
+      // The session hears the open a round trip later.
+      harness.setOpen(true);
+      await settle();
+      run();
+      await settle();
+
+      expect(highlighted(harness.item(list.selectedIndex ?? 0))).toBe(true);
+      expect(document.activeElement).toBe(link);
+      expect(focused.filter((element) => element !== harness.reference)).toEqual([link]);
+
+      // The keys still move the focus into the items, at their boundary.
+      keyDown(link, 'ArrowDown');
+      run();
+      await settle();
+      expect(document.activeElement).toBe(harness.item(0));
+      manager.dispose();
+    });
+  }
+
   it('port: a focus manager that attaches before the open focus runs, where the items came behind the list that mounted with the open', async () => {
     const harness = app({ items: [] });
     harness.reference.focus();

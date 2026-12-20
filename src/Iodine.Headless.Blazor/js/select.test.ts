@@ -375,6 +375,8 @@ describe('select module: aligned placement (port titles)', () => {
     // C# has joined the order report of the rendered items, unless `overrides` says otherwise.
     const firstItemId = items.length > 0 ? option(items[0]!).id : null;
     const options = { part: POSITIONER_PART, open: true, mounted: true, alignItemWithTrigger: true, trigger: 0, popup: 1, selectedTextId: 'text-a', firstItemId, ...overrides };
+    // The trigger as C# renders it (SEL-DOM-04).
+    trigger.toggleAttribute('data-placeholder', overrides['hasSelectedValue'] !== true);
     const handle = attach(positioner, JSON.stringify(options), fake.twin, [trigger, popup]);
     handles.push(handle);
     const placements = () => fake.reports.filter((report) => report.method === 'OnPlaced').length;
@@ -433,6 +435,55 @@ describe('select module: aligned placement (port titles)', () => {
       expect(placements()).toBe(3);
       update({ selectedTextId: 'text-c' });
       expect(placements()).toBe(3);
+    });
+
+    // Issue 548: code that changes the value in the step that opens the popup. The render that shows it shows the new value
+    // too, while the texts C# sent before it are the old value's: the popup stood over the old item's text until C#'s
+    // options of the open came, and moved.
+    it('is held hidden when the render that shows it changes the selection, and placed once by C#\'s options of the open', async () => {
+      const placement = alignedPlacement(['Item 0', 'Item 1', 'Item 2'], { hasSelectedValue: true });
+      const { positioner, popup, placements, update } = placement;
+      const trigger = document.querySelector('button')!;
+      const [first, second, third] = Array.from(popup.querySelectorAll<HTMLElement>('[role="option"]'));
+      const texts = [first!, second!, third!].map((item, index) => {
+        const text = document.createElement('span');
+        text.id = `text-${'abc'[index]}`;
+        item.append(text);
+        return text;
+      });
+      const render = async (open: boolean, selected: HTMLElement | null) => {
+        for (const item of [first!, second!, third!]) {
+          item.setAttribute('aria-selected', String(item === selected));
+        }
+        trigger.toggleAttribute('data-placeholder', selected === null);
+        positioner.toggleAttribute('data-open', open);
+        positioner.hidden = !open;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      };
+      await render(true, first!);
+      await render(false, first!);
+      update(closed);
+      expect(placements()).toBe(1);
+
+      // The selection the options name: placed at once.
+      await render(true, first!);
+      expect([placements(), positioner.style.opacity]).toEqual([2, '']);
+      await render(false, first!);
+      update(closed);
+
+      for (const [selected, textId] of [
+        [second!, texts[1]!.id],
+        [null, null],
+        [third!, texts[2]!.id],
+      ] as const) {
+        const before = placements();
+        await render(true, selected);
+        expect([placements() - before, positioner.style.opacity]).toEqual([0, '0']);
+        update({ selectedTextId: textId, hasSelectedValue: selected !== null });
+        expect([placements() - before, positioner.style.opacity]).toEqual([1, '']);
+        await render(false, selected);
+        update({ ...closed, selectedTextId: textId, hasSelectedValue: selected !== null });
+      }
     });
 
     it('is left against its trigger for C# to decide when a touch opened it, and not after a key', async () => {

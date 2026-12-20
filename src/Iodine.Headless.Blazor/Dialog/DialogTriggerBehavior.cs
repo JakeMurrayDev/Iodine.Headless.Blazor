@@ -134,7 +134,7 @@ internal sealed class DialogTriggerBehavior<TPayload> : IAsyncDisposable
     /// <exception cref="InvalidOperationException">There is neither an enclosing root nor a handle.</exception>
     public void Apply(DialogStore<TPayload>? cascadedStore, DialogHandle<TPayload>? handle, string? id, ElementReference? element, bool payloadSupplied, TPayload? payload, bool nativeButton, bool disabled, IReadOnlyDictionary<string, object>? additionalAttributes)
     {
-        trigger.Apply(cascadedStore, handle, id, element, payloadSupplied, payload, missingRootMessage);
+        trigger.Apply(cascadedStore, handle, id, element, payloadSupplied, payload, missingRootMessage, button.Logger);
         button.Native = nativeButton;
         button.FocusableWhenDisabled = null;
         button.Disabled = disabled;

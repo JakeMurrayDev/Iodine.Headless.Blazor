@@ -849,6 +849,35 @@ test.describe('<Menu.Popup />', () => {
     await expect(item(page, 'Two')).toBeFocused();
   });
 
+  // Issue 551 (the owner's decision of 2026-12-19: follow Base UI; FLT-FOC-06's note of 2026-12-20): a kept-mounted menu's
+  // list was there before the open, so Base UI's popup focus manager queues its initial focus behind the list's, and the
+  // link before the items takes it (`FloatingFocusManager.tsx:690-760`, `enqueueFocus.ts`), every time.
+  for (const key of ['Enter', 'ArrowDown']) {
+    test(`port: a keyboard opening of a kept-mounted menu gives the focus to the element before the items, every time (${key})`, async ({ page, mode }) => {
+      const focused: string[] = [];
+      for (const delay of [0, 50]) {
+        if (mode === 'server' && delay > 0) {
+          await delayCircuit(page, delay);
+        }
+        await render(page, mode, { content: 'custom-link', keepMounted: true });
+        await trigger(page).focus();
+        for (let open = 0; open < 8; open += 1) {
+          await page.keyboard.press(key);
+          await expect(popup(page)).toBeVisible();
+          await expect.poll(() => popup(page).evaluate((element) => element.matches(':focus-within'))).toBe(true);
+          // The round trip and the frames in which a later focus would land.
+          await page.waitForTimeout(250);
+          focused.push(await page.evaluate(() => document.activeElement?.textContent ?? ''));
+          await page.keyboard.press('Escape');
+          await expect(popup(page)).toBeHidden();
+          await expect(trigger(page)).toBeFocused();
+        }
+      }
+
+      expect(focused).toEqual(Array(16).fill('Profile'));
+    });
+  }
+
   test('moves focus into the items when the last item is already highlighted', async ({ page, mode }) => {
     await render(page, mode, { content: 'custom-link' });
     await trigger(page).focus();

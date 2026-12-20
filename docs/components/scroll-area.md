@@ -8,7 +8,7 @@
 | Docs page | `docs/src/app/(docs)/react/components/scroll-area/page.mdx` |
 | Prefix | `SCR` |
 | Status | implemented |
-| Revised | 2026-12-08 |
+| Revised | 2026-12-20 |
 | Builds on | none |
 | Derived by | none |
 | Depends on | [rendering-and-composition](../architecture/rendering-and-composition.md), [shared-utilities](../architecture/shared-utilities.md), [transitions-and-mounting](../architecture/transitions-and-mounting.md) (finite-animation filter only). [event-details-and-reasons](../architecture/event-details-and-reasons.md) is not used: the component has no change callbacks and emits no `reason` values. |
@@ -871,6 +871,7 @@ wheel(event):                                                    // ScrollAreaSc
   Source: `scroll-area/root/ScrollAreaRoot.tsx:245`. Test: [L4] `ScrollAreaScrollbar.test.tsx` "does not enter hover state for touch pointers".
 - **SCR-PTR-30** — MUST. Post-commit, pre-paint after the Viewport mounts, if the Viewport element matches `:hover`, `hovering` is set to `true` (no enter event fires for an element mounted under a stationary pointer).
   Source: `scroll-area/viewport/ScrollAreaViewport.tsx:301-307`. Test: [L4] `ScrollAreaScrollbar.test.tsx` "detects a viewport that is already hovered on mount".
+  Note 2026-12-20 ([issue 557](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues/557); settled by the fix of issue 557, not by the owner, who may overturn it): the L4 title passed with the check removed. It held only the viewport's attach until the browser reported the viewport hovered, so the root's listeners were attached when Chromium, updating the hover state of content that appeared under the resting pointer, sent the root its `pointerenter`, and SCR-PTR-27 set the hover. The check is still needed: when that `pointerenter` comes before the root's handle attaches (the attach is an interop call made after the render that inserts the root, and waits for the module's load), nothing else sets the hover. The title (`scroll-area.scrollbar.spec.ts`) now holds the root's attach as well, until two rendering updates after the viewport is hovered; it fails without the check on both render modes (10 of 10) and passes with it.
 - **SCR-PTR-31** — MUST. Every `pointerenter`, `pointermove` and `pointerdown` delivered to the Root updates touch modality to `pointerType === 'touch'` (SCR-STA-16).
   Source: `scroll-area/root/ScrollAreaRoot.tsx:238-243,267-269`. Test: [L4] `ScrollAreaViewport.test.tsx` "adds [data-scrolling] in touch modality even when the gesture delivers no events", "restores programmatic scroll suppression after modality flips back to mouse".
 - **SCR-PTR-32** — MUST. A `wheel`, `pointermove` or `pointerenter` delivered to the Viewport element (together with `keydown`, SCR-KEY-02) clears the *programmatic* marker (SCR-STA-14). `pointerdown` on the Viewport is **not** such a marker.

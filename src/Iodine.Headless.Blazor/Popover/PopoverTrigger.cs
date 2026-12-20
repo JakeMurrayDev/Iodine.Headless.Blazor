@@ -219,7 +219,7 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
         // The popup it leaves holds its focus guard.
         ReportSetting(!ReferenceEquals(appliedHandle, Handle));
         appliedHandle = Handle;
-        behavior.Apply(RootStore, Handle, Id, Element, payloadSupplied, Payload, MissingRootMessage);
+        behavior.Apply(RootStore, Handle, Id, Element, payloadSupplied, Payload, MissingRootMessage, Logger);
         selections.SetArgs(Id, OpenOnHover);
         PopoverStore<TPayload> store = behavior.Store;
         if (store.Popup.IsTriggerActive(Id) && store.Popup.EffectiveOpen)

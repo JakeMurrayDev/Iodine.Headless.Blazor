@@ -64,15 +64,19 @@ public sealed class PopupSuiteStoreTests : IDisposable
     public async Task Ignores_imperative_calls_while_no_root_is_attached_and_follows_the_root_across_remounts()
     {
         TestPopupHandle<string> handle = new();
+        CapturingLogger<TestPopupTrigger<string>> triggerLogger = new();
+        test.Context.Services.AddSingleton<ILogger<TestPopupTrigger<string>>>(triggerLogger);
 
-        // Before any root attached the handle has no logger, so its two warnings are dropped (design point 6, settled by
-        // the orchestrator 2026-10-27); Base UI counts two here.
-        await handle.OpenAsync("trigger-1");
-        await handle.CloseAsync();
+        // Before any root attached the handle writes through the logger of a trigger that uses it, as Base UI counts two
+        // here (issue 555; the owner's decision of 2026-12-19; PSH-EDGE-02's note of 2026-12-20).
+        IRenderedComponent<PopupTestHost> cut = RenderFixture(new() { ["mode"] = "detached", ["handle"] = handle, ["rootMounted"] = false });
+        await cut.InvokeAsync(() => handle.OpenAsync("trigger-1"));
+        await cut.InvokeAsync(handle.CloseAsync);
         Assert.False(handle.IsOpen);
+        Assert.Equal(2, triggerLogger.Entries.Count(entry => entry.Message.Contains(DetachedWarning, StringComparison.Ordinal)));
         Assert.Equal(0, CountWarnings(DetachedWarning));
 
-        IRenderedComponent<PopupTestHost> cut = RenderFixture(new() { ["mode"] = "detached", ["handle"] = handle, ["rootMounted"] = true });
+        await cut.Instance.SetAsync("rootMounted", true);
         Assert.Empty(cut.FindAll("[data-testid=\"popup\"]"));
         Assert.Equal("No payload", cut.Find("[data-testid=\"root-payload\"]").TextContent);
 

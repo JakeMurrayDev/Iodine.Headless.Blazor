@@ -101,6 +101,8 @@ const TRANSFORM_STYLE_RESETS: ReadonlyArray<readonly [string, string]> = [
 ];
 
 const OPTION_SELECTOR = '[role="option"]';
+// The trigger's state attribute while no value is selected (SelectTrigger's `data-placeholder`, SEL-DOM-04).
+const PLACEHOLDER_ATTRIBUTE = 'data-placeholder';
 
 /** The options of a `select` handle; mirrors `SelectOptions` in C#. */
 export interface SelectOptions extends TwinOptions {
@@ -488,6 +490,22 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
     return !first || !rendered.some((item) => item.id === first);
   };
 
+  // Issue 548 (SEL-POS-07's port note of 2026-12-20): the texts C# sent before the render that shows the popup are of the
+  // selection it had then. A value changed in that same render shows another selected option, or another emptiness on the
+  // trigger, and the old texts would place the popup over the old item's text until C#'s options of the open come.
+  const awaitingTexts = (): boolean => {
+    if (received.open || expiredSession === openSession) {
+      return false;
+    }
+    const selected = items().find((item) => item.getAttribute('aria-selected') === 'true') ?? null;
+    const text = received.selectedTextId ? ownerDocument(element).getElementById(received.selectedTextId) : null;
+    if (text?.isConnected) {
+      return text.closest(OPTION_SELECTOR) !== selected;
+    }
+    const trigger = resolve(options.trigger);
+    return trigger !== null && Boolean(received.hasSelectedValue) === trigger.hasAttribute(PLACEHOLDER_ATTRIBUTE);
+  };
+
   // Keeps the Positioner hidden, as the positioning module does until its pass lands (`opacity: 0`, and `pointer-events:
   // none` so the transparent popup takes no pointer), until the update that brings the items places it or the bound runs out.
   const holdPlacement = () => {
@@ -536,7 +554,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
 
     // SEL-POS-07's port note of 2026-12-12: only an open's first placement waits; a later one moves a popup already shown.
     if (!initialPlaced) {
-      if (awaitingItems()) {
+      if (awaitingItems() || awaitingTexts()) {
         holdPlacement();
         return;
       }

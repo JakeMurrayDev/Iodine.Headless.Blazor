@@ -296,7 +296,7 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
             barItem = new CompositeItemBehavior(barRoot, familyName + "Trigger", onKeyDown, requestRender);
         }
 
-        trigger.Apply(rootStore, handle, id, element, payloadSupplied, payload, MenuParts.MissingTriggerRoot(familyName).Message);
+        trigger.Apply(rootStore, handle, id, element, payloadSupplied, payload, MenuParts.MissingTriggerRoot(familyName).Message, button.Logger);
         focusGuards!.Arg = id;
         controlsId!.Arg = id;
         MenuStore<TPayload> store = trigger.Store;

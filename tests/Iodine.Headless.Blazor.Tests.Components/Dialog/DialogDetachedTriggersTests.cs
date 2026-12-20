@@ -378,6 +378,8 @@ public sealed class DialogDetachedTriggersTests : IDisposable
     public async Task Attaches_and_detaches_a_handle_when_the_prop_toggles_on_a_live_root()
     {
         DialogHandle<int?> handle = new();
+        CapturingLogger<DialogTrigger<int?>> triggerLogger = new();
+        test.Context.Services.AddSingleton<ILogger<DialogTrigger<int?>>>(triggerLogger);
         IRenderedComponent<DialogHandleSwapHarness> cut = test.Context.Render<DialogHandleSwapHarness>(p => p
             .Add(x => x.TriggerHandle, handle)
             .Add(x => x.RootHandle, null));
@@ -401,10 +403,10 @@ public sealed class DialogDetachedTriggersTests : IDisposable
         Assert.False(handle.IsOpen);
         Assert.Empty(cut.FindAll("[role=dialog]"));
 
-        // Base UI warns twice. The port writes a handle's warning through the logger of the root it last attached to, so
-        // the first call, made before any root attached, is dropped (PSH-EDGE-02's port note 2026-10-27).
-        int detachedWarnings = numberLogger.Entries.Count(entry => entry.Message.Contains(DetachedWarning, StringComparison.Ordinal));
-        Assert.Equal(1, detachedWarnings);
+        // Base UI warns twice. The port writes a handle's warning through the logger of the root it last attached to, and
+        // before any root attached through the logger of a trigger that uses it (issue 555; PSH-EDGE-02's note of 2026-12-20).
+        Assert.Equal(1, triggerLogger.Entries.Count(entry => entry.Message.Contains(DetachedWarning, StringComparison.Ordinal)));
+        Assert.Equal(1, numberLogger.Entries.Count(entry => entry.Message.Contains(DetachedWarning, StringComparison.Ordinal)));
     }
 
     [Fact(DisplayName = "associates the requested trigger when opened by id in the same commit a root attaches")]

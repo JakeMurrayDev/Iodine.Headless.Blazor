@@ -45,6 +45,7 @@ import {
   noteListFloating,
   OPEN_DECLINED_EVENT,
   openingTriggerOf,
+  POPUP_INITIAL_FOCUS_KEY,
   releaseSession,
   requestListOpen,
   setEscapeKeyHolder,
@@ -52,6 +53,8 @@ import {
   type InteractionSession,
   type ListMovedOn,
   type ListOpenFocus,
+  type PopupInitialFocus,
+  type SessionData,
   type SessionOpenChangeDetails,
 } from './interactions';
 import { createFrameSlot, type FrameSlot } from './transitions';
@@ -2672,6 +2675,8 @@ interface ListState {
   focusWaits: boolean;
   /** Whether the list mounted with the open that shows it, and not before. */
   mountedByOpen: boolean;
+  /** While the open's own focus is to come, the acts counted at the open; `null` once it came or the open's sync ended (issue 551). */
+  openFocusActs: number | null;
   readonly focusFrame: FrameSlot;
   readonly waitFrame: FrameSlot;
   // CMP-ALG-24's dated note.
@@ -3112,13 +3117,25 @@ function noteMovedOn(state: ListState, handle: ListHandle, to: Element): void {
   });
 }
 
+// Issue 551 (the owner's decision of 2026-12-19: follow Base UI): the open's item focus of a list mounted before the open is
+// queued in Base UI's commit, before the popup's initial focus, which takes its place. Where that focus was queued first (the
+// session hears the open after its render, on Server), the list's gives way to it: to a target the popup named, or to an
+// element other than the items. Asked once per open, by its first item focus; a key pressed since the open is the user's.
+function yieldsToInitialFocus(state: ListState, data: SessionData): boolean {
+  const opening = state.openFocusActs !== null && state.openFocusActs === state.acts;
+  state.openFocusActs = null;
+  const initial = data[POPUP_INITIAL_FOCUS_KEY] as PopupInitialFocus | undefined;
+  return opening && !state.mountedByOpen && initial !== undefined && (initial.custom || !elementsOf(state).includes(initial.element as HTMLElement));
+}
+
 // useListNavigation.ts:330-371 `focusItem`: the queued focus of CMP-ALG-23/ALG-31 and the scroll of CMP-STA-34.
 function focusItem(state: ListState, handle: ListHandle): void {
   state.focusFrame.cancel();
   const virtual = handle.list().virtual === true;
   const data = handle.session.dataRef.current;
+  const replaced = state.index >= 0 && yieldsToInitialFocus(state, data);
   const runFocus = (item: HTMLElement): void => {
-    if (!virtual) {
+    if (!virtual && !replaced) {
       // Issue 433: the gate focuses the item itself, so it can mark only a focus that landed; `enqueueFocus` then focuses
       // nothing more.
       const shouldFocus = (): boolean => {
@@ -3387,6 +3404,9 @@ function syncOpenAndMount(state: ListState, handle: ListHandle): void {
   // Base UI's open focuses what it queued last: the item of a list that mounts with the open, the popup's initial focus
   // over a list that was there before (FLT-FOC-06's notes of 2026-11-30 and 2026-12-17).
   state.mountedByOpen = open && (!state.previousMounted || (state.previousOpen && state.mountedByOpen));
+  if (open && !state.previousOpen) {
+    state.openFocusActs = state.acts;
+  }
   if (enabledOf(list)) {
     // :389-403, CMP-STA-33
     const selectedIndex = selectedIndexOf(list);
@@ -3422,6 +3442,10 @@ function syncOpenAndMount(state: ListState, handle: ListHandle): void {
   // :505-508
   state.previousOpen = open;
   state.previousMounted = mounted;
+  // An initial sync that waits for the list brings the open's focus later; otherwise the open's sync has brought it.
+  if (state.initialSync === null) {
+    state.openFocusActs = null;
+  }
   writeHighlight(state, handle);
   typeaheadOnOpenOrSelectedChange(state, handle);
 }
@@ -3445,6 +3469,7 @@ function createListState(session: InteractionSession, list: CompositeListOptions
     cancelQueuedFocus: null,
     focusWaits: false,
     mountedByOpen: false,
+    openFocusActs: null,
     focusFrame: createFrameSlot(),
     waitFrame: createFrameSlot(),
     stopWaitForShow: null,

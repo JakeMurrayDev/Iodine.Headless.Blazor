@@ -188,6 +188,48 @@ test.describe('Select.Popup', () => {
     await expect(option(page, 'b')).toBeFocused();
   });
 
+  // Issue 551 (the owner's decision of 2026-12-19: follow Base UI; SEL-FOC-02's note of 2026-12-20): a keyboard opening gave
+  // the focus sometimes to the button before the list and sometimes to the highlighted option, the last of two queued
+  // focuses winning. Base UI's popup focus manager queues its initial focus in a microtask after the open's commit, behind
+  // the list's, and takes its place (`FloatingFocusManager.tsx:690-760`, `enqueueFocus.ts`): the first tabbable element
+  // of the popup, the button, every time. The list is there before the open: the trigger's focus mounts the popup at once in
+  // Base UI (SelectTrigger.tsx:153-158). Here the mount is a round trip later and the popup's focus manager attaches a few
+  // after it, and an opening before that is one whose list mounts with the open (FLT-FOC-06's note of 2026-12-20): the first
+  // opening of each page is left out.
+  for (const { value, key } of [
+    { value: 'a', key: 'Enter' },
+    { value: 'a', key: 'ArrowDown' },
+    { value: 'none', key: 'Enter' },
+    { value: 'none', key: 'ArrowDown' },
+  ]) {
+    test(`port: a keyboard opening gives the focus to the element before the list, every time (value: ${value}, key: ${key})`, async ({ page, mode }) => {
+      const focused: string[] = [];
+      for (const delay of [0, 50]) {
+        if (mode === 'server' && delay > 0) {
+          await delayCircuit(page, delay);
+        }
+        await gotoPopupFixture(page, mode, 'select-aligned-focus', { case: 'boundary', value });
+        const trigger = triggerOf(page);
+        await trigger.focus();
+        for (let open = 0; open <= 8; open += 1) {
+          await page.keyboard.press(key);
+          await expect(page.getByRole('listbox')).toBeVisible();
+          await expect.poll(() => page.getByRole('listbox').evaluate((element) => element.closest('[data-side]')!.matches(':focus-within'))).toBe(true);
+          // The round trip and the frames in which a later focus would land.
+          await page.waitForTimeout(250);
+          if (open > 0) {
+            focused.push(await page.evaluate(() => document.activeElement?.textContent ?? ''));
+          }
+          await page.keyboard.press('Escape');
+          await expect(page.getByRole('listbox')).toBeHidden();
+          await expect(trigger).toBeFocused();
+        }
+      }
+
+      expect(focused).toEqual(Array(16).fill('Select all'));
+    });
+  }
+
   // SEL-POS-07, SEL-POS-19 (SelectPopup.test.tsx:196-229). The popup's inline transform, scale and translate come from the
   // fixture's style attribute (Base UI's ref callback writes them before the placement).
   test('restores transform-related inline styles after measurement', async ({ page, mode }) => {
@@ -347,6 +389,37 @@ test.describe('Select.Popup', () => {
     }
 
     expect(placements.map((shown) => shown.length)).toEqual([1, 1, 1]);
+  });
+
+  // Issue 548 (SEL-POS-07's port note of 2026-12-20): code that changes the value in the step that opens a popup that stays
+  // mounted. The render that shows the popup shows the new value too, while C#'s options naming the new item's text come a
+  // round trip later; the popup stood over the old item's text until then, and moved. WebAssembly placed it once in either
+  // version (`@coverage-wasm`).
+  test('port: a value changed in the step that opens the popup is aligned from the first frame, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    if (mode === 'server') {
+      await delayCircuit(page, 50);
+    }
+    await gotoPopupFixture(page, mode, 'select-aligned-layout', { case: 'value-and-open' });
+    // The trigger's focus mounts the popup for good (SEL-STA-09), as a page the person has used has it.
+    await triggerOf(page).focus();
+    await expect(page.locator('[role="option"]')).toHaveCount(3);
+    await recordPlacements(page);
+    const placements: string[][] = [];
+    for (const chosen of ['apple', 'banana', 'cherry', 'apple']) {
+      // From a closed popup: the frames that showed the last open until its close are not this open's.
+      await page.evaluate(() => (window as unknown as { shownPlacements: string[] }).shownPlacements.splice(0));
+      await page.getByTestId('choose-and-open').click();
+      await expect(positionerOf(page)).toBeVisible();
+      await expect(page.getByTestId('value')).toHaveText(chosen);
+      await expect.poll(async () => Math.abs((await centerY(page, 'value')) - (await centerY(page, `${chosen}-text`)))).toBeLessThan(1);
+      // The round trip that brings C#'s options of the open, in the network's time.
+      await page.waitForTimeout(250);
+      placements.push(await page.evaluate(() => (window as unknown as { shownPlacements: string[] }).shownPlacements.slice()));
+      await page.keyboard.press('Escape');
+      await expect(positionerOf(page)).toBeHidden();
+    }
+
+    expect(placements.map((shown) => shown.length), JSON.stringify(placements)).toEqual([1, 1, 1, 1]);
   });
 
   // The review of 2026-12-17 of that fix: both stood in the wrong place, for the whole of the open. 1.0.0-rc.2 fails the first
