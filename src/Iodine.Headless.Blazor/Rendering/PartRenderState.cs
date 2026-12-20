@@ -1,3 +1,4 @@
+using Iodine.Headless.Blazor.Interop;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
 
@@ -7,7 +8,7 @@ namespace Iodine.Headless.Blazor.Rendering;
 /// <summary>
 /// Defines what the render pipeline needs from the component that owns a render: the event receiver and the element slot.
 /// </summary>
-internal interface IPartHost : IHandleEvent
+internal interface IPartHost : IHandleEvent, IElementOwner
 {
     /// <summary>Gets the tag of the element the pipeline wraps around the host element.</summary>
     /// <value>The wrapper's tag name, or <see langword="null"/> for no wrapper.</value>
@@ -16,6 +17,15 @@ internal interface IPartHost : IHandleEvent
     /// <summary>Stores the rendered element.</summary>
     /// <param name="element">The rendered element, or <see langword="null"/> when there is none.</param>
     void SetElement(ElementReference? element);
+
+    // Issue 553 (ADR 04 Amendments 2026-12-20)
+    /// <summary>Records that a substitute callback rendered the element this render, which the part attaches by its id.</summary>
+    /// <param name="id">The id the callback received, or <see langword="null"/> when it received none.</param>
+    /// <param name="root">
+    /// What the renderer compares to keep the callback's root: its sequence, element name and key, or its component type, folded
+    /// into one number; another number than the last render's is another element. 0 when the callback rendered no root.
+    /// </param>
+    void SetCallbackRoot(string? id, int root);
 
     /// <summary>Determines whether the consumer's handler for an event is rendered on the element this render.</summary>
     /// <param name="eventName">The event's attribute name in lowercase, such as <c>onclick</c>.</param>

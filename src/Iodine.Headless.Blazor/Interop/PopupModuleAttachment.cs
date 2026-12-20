@@ -29,7 +29,7 @@ internal sealed class PopupModuleAttachment : IAsyncDisposable
     /// <param name="jsRuntime">The JavaScript runtime.</param>
     public PopupModuleAttachment(IJSRuntime jsRuntime)
     {
-        Twin = new PopupTwin(jsRuntime);
+        Twin = new PopupTwin(jsRuntime) { FollowsElement = true };
     }
 
     /// <summary>Gets the part's twin, whose reports the part subscribes to.</summary>

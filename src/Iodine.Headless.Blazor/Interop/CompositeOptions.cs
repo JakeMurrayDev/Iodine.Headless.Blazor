@@ -161,6 +161,16 @@ internal sealed record CompositeOptions : TwinOptions
     /// <summary>Gets the options of a list's floating handle.</summary>
     /// <value>The floating role, whose items are <see cref="Items"/>, or <see langword="null"/> for another role.</value>
     public CompositeFloatingOptions? Floating { get; init; }
+
+    // Issue 553: a handle moved to another element attaches with every registration.
+    /// <inheritdoc />
+    /// <remarks>An update whose registrations did not change leaves out <see cref="Items"/>.</remarks>
+    internal override bool IsComplete => Items is not null;
+
+    /// <inheritdoc />
+    internal override TwinOptions CompleteWith(TwinOptions complete) =>
+        Items is not null || complete is not CompositeOptions { Items: { } items } ? this : this with { Items = items };
+
 }
 
 // ADR 04 Amendments 2026-10-22 (the items by element id; a consumer tabindex wins, RAD-DOM-16); the flags of ADR 04

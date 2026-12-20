@@ -17,7 +17,7 @@ namespace Iodine.Headless.Blazor.Interop;
 /// </summary>
 /// <typeparam name="TTwin">The concrete twin, whose public <c>[JSInvokable]</c> methods are the module's callbacks.</typeparam>
 /// <typeparam name="TOptions">The module's options record, listed in <see cref="IodineJsonContext"/>.</typeparam>
-internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.NonPublicMethods)] TTwin, TOptions> : IAsyncDisposable
+internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessedMemberTypes.PublicMethods | DynamicallyAccessedMemberTypes.NonPublicMethods)] TTwin, TOptions> : IAsyncDisposable, ITwinHandleOwner<TOptions>
     where TTwin : TwinBase<TTwin, TOptions>
     where TOptions : TwinOptions
 {
@@ -32,6 +32,7 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     private readonly string modulePath;
     private readonly JsonTypeInfo<TOptions> optionsTypeInfo;
     private readonly Dictionary<string, TwinHandle<TOptions>> handles = new(StringComparer.Ordinal);
+    private ElementHandles? elementHandles;
     private DotNetObjectReference<TTwin>? selfReference;
     private Task<IJSObjectReference?>? module;
     private bool disposed;
@@ -47,6 +48,12 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         this.modulePath = modulePath;
         this.optionsTypeInfo = optionsTypeInfo;
     }
+
+    // Issue 553 (ADR 04 Amendments 2026-12-20): the attachments that compare the element with the one they attached, since the
+    // F11 audit of 2026-12-01, dispose the old handle and attach again with references of the render; their handles stay put.
+    /// <summary>Gets a value indicating whether the twin's owner attaches again itself when the part's element is replaced.</summary>
+    /// <value><see langword="false"/> by default: the part moves the handles on its old element to its new one.</value>
+    internal bool FollowsElement { get; init; }
 
     /// <inheritdoc />
     /// <remarks>
@@ -209,6 +216,7 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     /// </returns>
     public ValueTask<TwinHandle<TOptions>> AttachAsync(ElementReference element, TOptions options, TwinReferences? references = null)
     {
+        element = Current(element);
         return AttachAsync(element.Id, element, element.Id, options, references);
     }
 
@@ -220,6 +228,7 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     /// <exception cref="JSException">The element is not on the page.</exception>
     public ValueTask<TwinHandle<TOptions>> AttachOrThrowAsync(ElementReference element, TOptions options, TwinReferences? references = null)
     {
+        element = Current(element);
         return AttachAsync(element.Id, element, element.Id, options, references, throwsWhenGone: true);
     }
 
@@ -292,6 +301,47 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     {
         EventSnapshot snapshot = Deserialize(eventJson, IodineJsonContext.Default.EventSnapshot);
         return OnDecide(point, snapshot).ToLiteral();
+    }
+
+    /// <inheritdoc />
+    void ITwinHandleOwner<TOptions>.Released(TwinHandle<TOptions> handle) => elementHandles?.Remove(handle);
+
+    // Issue 553 (ADR 04 Amendments 2026-12-20): the part whose element changed moves every handle on the old element here, before
+    // its own after-render, so the behaviors that hold the handle send their next update to the new element. The handle keeps
+    // its identity: the calls made from now on wait for the attach to the new element. When the part attached the new element
+    // already, the old handle is only released.
+    /// <inheritdoc />
+    void ITwinHandleOwner<TOptions>.Move(TwinHandle<TOptions> handle, ElementReference? element, string? id)
+    {
+        string? key = element?.Id ?? id;
+        if (disposed || handle.IsDisposed || key is null || handle.OptionsForMove() is not { } options)
+        {
+            return;
+        }
+
+        if (!string.Equals(handle.Key, key, StringComparison.Ordinal) && handles.TryGetValue(key, out TwinHandle<TOptions>? there) && !ReferenceEquals(there, handle))
+        {
+            _ = ReleaseQuietlyAsync(handle);
+            return;
+        }
+
+        if (handles.TryGetValue(handle.Key, out TwinHandle<TOptions>? listed) && ReferenceEquals(listed, handle))
+        {
+            handles.Remove(handle.Key);
+        }
+
+        elementHandles?.Remove(handle);
+        handle.Key = key;
+        handles[key] = handle;
+        elementHandles?.Add(handle);
+
+        TwinReferences? references = handle.ReferencesForMove;
+        object[]? argument = references?.ToArgument();
+        handle.SentOptions = options;
+        handle.SentJson = null;
+        handle.SentReferences = argument;
+        handle.Remember(options, references);
+        handle.Rebind(MoveCoreAsync(handle.Reference, element, id, options, argument, references));
     }
 
     /// <summary>Runs the C# handler chain of one decision point and returns the verdict.</summary>
@@ -431,12 +481,19 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         object[]? argument = references?.ToArgument();
         Task<IJSObjectReference?> reference = AttachCoreAsync(elementOrId, options, argument, TwinReferences.CaptureIds(elementCaptureId, references), throwsWhenGone);
         // Issue 132: the handle removes itself from the twin's dictionary, so no closure is allocated per attach.
-        TwinHandle<TOptions> handle = new(key, reference, optionsTypeInfo, handles)
+        TwinHandle<TOptions> handle = new(key, reference, optionsTypeInfo, handles, this)
         {
             SentOptions = options,
             SentReferences = argument,
         };
         handles[key] = handle;
+        handle.Remember(options, references);
+
+        // Issue 553: a handle on an element is listed by it, so that the part moves it when it gets another element.
+        if (elementOrId is not null && !FollowsElement)
+        {
+            (elementHandles ??= ElementHandles.For(jsRuntime)).Add(handle);
+        }
 
         try
         {
@@ -444,7 +501,12 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         }
         catch
         {
-            handles.Remove(key);
+            if (handles.TryGetValue(key, out TwinHandle<TOptions>? listed) && ReferenceEquals(listed, handle))
+            {
+                handles.Remove(key);
+            }
+
+            elementHandles?.Remove(handle);
             throw;
         }
 
@@ -456,6 +518,51 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         }
 
         return handle;
+    }
+
+    // Issue 553: an attach that waited past the render that replaced its element attaches the part's element now.
+    private ElementReference Current(ElementReference element) =>
+        FollowsElement ? element : (elementHandles ??= ElementHandles.Find(jsRuntime))?.Replacement(element) ?? element;
+
+    // The old element's handle is released first and the new one attached after it, in one go: the messages keep their order.
+    private async Task<IJSObjectReference?> MoveCoreAsync(Task<IJSObjectReference?> previous, ElementReference? element, string? id, TOptions options, object[]? argument, TwinReferences? references)
+    {
+        await ((Task)previous).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+        Task? released = previous.IsCompletedSuccessfully && previous.Result is { } old ? ReleaseQuietlyAsync(old) : null;
+        Task<IJSObjectReference?> attached = element is { } target
+            ? AttachCoreAsync(target, options, argument, TwinReferences.CaptureIds(target.Id, references), throwsWhenGone: false)
+            : AttachCoreAsync(id, options, argument, TwinReferences.CaptureIds(elementCaptureId: null, references), throwsWhenGone: false);
+        if (released is not null)
+        {
+            await released;
+        }
+
+        return await attached;
+    }
+
+    private static async Task ReleaseQuietlyAsync(IJSObjectReference handle)
+    {
+        try
+        {
+            await handle.InvokeVoidAsync("dispose");
+            await handle.DisposeAsync();
+        }
+        catch (Exception exception) when (exception is JSDisconnectedException or OperationCanceledException or JSException)
+        {
+            // The old element's handle is gone with its circuit, or with its element.
+        }
+    }
+
+    private static async Task ReleaseQuietlyAsync(TwinHandle<TOptions> handle)
+    {
+        try
+        {
+            await handle.DisposeAsync();
+        }
+        catch (JSException)
+        {
+            // The old element's handle is gone with its element.
+        }
     }
 
     private async ValueTask DisposeOthersAsync(string? key)

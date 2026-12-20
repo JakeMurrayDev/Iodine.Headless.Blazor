@@ -1,3 +1,4 @@
+using Iodine.Headless.Blazor.Interop;
 using Iodine.Headless.Blazor.Store;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
@@ -11,7 +12,7 @@ namespace Iodine.Headless.Blazor.Rendering;
 /// host element through the render pipeline.
 /// </summary>
 /// <typeparam name="TState">The type of the part's state record, a <c>sealed partial record</c> marked <see cref="PartStateAttribute"/>.</typeparam>
-public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, IConsumerTaskOwner, IRenderNotifier, IDisposable
+public abstract class PartBase<TState> : ComponentBase, IComponent, IHandleAfterRender, IPartHost, IConsumerTaskOwner, IRenderNotifier, IDisposable
     where TState : class, IPartState<TState>
 {
     private PartRenderState? renderState;
@@ -20,6 +21,14 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     private TState? lastRenderedState;
     private string? generatedId;
     private IDisposable? selectorSubscription;
+
+    // Issue 553: the last element captured, kept while the part has none, so that the element after it is seen as another one.
+    // Sixteen bytes and a flag, where the nullable reference took twenty-four: the flags below fill what it left.
+    private ElementReference element;
+    private int callbackRoot;
+    private bool hasElement;
+    private bool elementMoved;
+    private bool calledAfterRender;
     private bool hasRendered;
     private bool inSetParameters;
     private bool parametersChanged;
@@ -106,7 +115,10 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     /// The rendered element, set after the first render of the default or substitute element; <see langword="null"/>
     /// while disabled, under a substitute callback, and under a substitute whose root is a component.
     /// </value>
-    public ElementReference? Element { get; private set; }
+    public ElementReference? Element => hasElement ? element : null;
+
+    /// <inheritdoc />
+    ElementReference? IElementOwner.Element => Element;
 
     // RND-STR-02
     /// <summary>Gets the tag of the default element.</summary>
@@ -323,7 +335,7 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
             lastRenderedState = null;
             lastRenderedValidating = false;
             lastRenderedUnmounted = IsUnmounted;
-            Element = null;
+            hasElement = false;
             return;
         }
 
@@ -395,10 +407,32 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
         }
     }
 
+    // Issue 553: ComponentBase's own after-render, with the handles of a replaced element moved first, so the part's after-render
+    // finds them on its new element. A part with nothing to move pays one flag.
+    /// <inheritdoc />
+    Task IHandleAfterRender.OnAfterRenderAsync()
+    {
+        bool firstRender = !calledAfterRender;
+        calledAfterRender = true;
+        if (elementMoved)
+        {
+            elementMoved = !IdGenerator.MoveReplaced(this, Element);
+        }
+
+        OnAfterRender(firstRender);
+        return OnAfterRenderAsync(firstRender);
+    }
+
     /// <inheritdoc />
     public void Dispose()
     {
         IsDisposed = true;
+        if (elementMoved)
+        {
+            elementMoved = false;
+            IdGenerator.ForgetReplaced(this);
+        }
+
         Dispose(disposing: true);
         GC.SuppressFinalize(this);
     }
@@ -455,8 +489,42 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     /// <inheritdoc />
     void IRenderNotifier.RequestRender() => StateHasChanged();
 
+    // Issue 553 (ADR 04 Amendments 2026-12-20): an element is captured when the renderer creates it, so a capture whose id is not
+    // the last one's is another element: a Render substitute that changed, an Enabled turned off and on, a keyed re-creation.
+    // The handles on the old element move to it at the part's next after-render, once the element is on the page.
     /// <inheritdoc />
-    void IPartHost.SetElement(ElementReference? element) => Element = element;
+    void IPartHost.SetElement(ElementReference? element)
+    {
+        if (element is not { } next)
+        {
+            hasElement = false;
+            return;
+        }
+
+        if (!elementMoved && this.element.Id is { } previous && !string.Equals(previous, next.Id, StringComparison.Ordinal))
+        {
+            elementMoved = IdGenerator.ElementReplaced(this, previous);
+        }
+
+        this.element = next;
+        hasElement = true;
+        callbackRoot = 0;
+    }
+
+    /// <inheritdoc />
+    void IPartHost.SetCallbackRoot(string? id, int root)
+    {
+        // A substitute callback renders an element the part holds no reference to: the handles on it are attached by its id. The
+        // handles of the element rendered before move to it, and so do those of the callback's last root when it is replaced.
+        string? previous = hasElement ? element.Id : callbackRoot != 0 && root != callbackRoot ? id : null;
+        hasElement = false;
+        element = default;
+        callbackRoot = root;
+        if (!elementMoved && previous is not null && id is not null)
+        {
+            elementMoved = IdGenerator.ElementReplaced(this, previous, id);
+        }
+    }
 
     /// <inheritdoc />
     bool IPartHost.ForwardsConsumerHandler(string eventName) => ForwardsConsumerHandler(eventName);
@@ -694,7 +762,7 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
         lastRenderedUnmounted = true;
         lastRenderedState = null;
         lastRenderedValidating = false;
-        Element = null;
+        hasElement = false;
     }
 
     /// <summary>Tries to assign one of the base parameters shared by every part.</summary>

@@ -26,7 +26,7 @@
 //   around it when the option says so (2026-12-01: a mark, not a native stop; dom's stopCompositeKeyAt).
 import { cutoutPolygon, getCssDimensions, isShadowRoot, observeBackdropInsertions, ownerDocument, ownerWindow, stopCompositeKeyAt, styleWriter, type Dimensions, type StyleLayer, isPartOpen, OVERRIDDEN_MARKER } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
-import { getTabbableNearElement, isOutsideEvent } from './focus-manager';
+import { getTabbableNearElement, isOutsideEvent, noteGuardFocus } from './focus-manager';
 import { acquireSession, awaitSessionAnswer, claimSessionClose, getSession, nameRelayTrigger, releaseSession, type InteractionSession } from './interactions';
 import { platform } from './platform';
 import { readPlacement } from './positioning';
@@ -1084,7 +1084,13 @@ function attachTrigger(trigger: HTMLElement, initial: PopupOptions, channel: Twi
   const onAfter = (event: FocusEvent): void => {
     const container = positioner();
     if (container !== null && isOutsideEvent(event, container)) {
-      container.querySelector<HTMLElement>(`[${FOCUS_GUARD}]`)?.focus();
+      const inside = container.querySelector<HTMLElement>(`[${FOCUS_GUARD}]`);
+      const popup = options.popupId ? findById(trigger, options.popupId) : null;
+      // Issue 552 (ADR 04 Amendments 2026-12-20): the popup's focus manager may attach after this focus.
+      if (inside !== null && popup !== null) {
+        noteGuardFocus(popup, inside, event.currentTarget as Element);
+      }
+      inside?.focus();
       return;
     }
     closeAndFocus(event, event.currentTarget as HTMLElement, 'after', 1);

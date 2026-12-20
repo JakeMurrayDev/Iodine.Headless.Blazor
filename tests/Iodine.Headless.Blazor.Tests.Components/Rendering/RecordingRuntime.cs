@@ -272,6 +272,12 @@ internal sealed class RecordedBehaviors
     public string[] On(string element) =>
         [.. Handles().Where(handle => !handle.Disposed && string.Equals(handle.Target, element, StringComparison.Ordinal)).Select(static handle => handle.Module).Order(StringComparer.Ordinal)];
 
+    /// <summary>Gets every live behavior on one element.</summary>
+    /// <param name="element">The element's id.</param>
+    /// <returns>The behaviors' handles.</returns>
+    public RecordingRuntime.Handle[] HandlesOn(string element) =>
+        [.. Handles().Where(handle => !handle.Disposed && string.Equals(handle.Target, element, StringComparison.Ordinal))];
+
     /// <summary>Gets the type each .NET reference the browser was given and still holds points to.</summary>
     public IReadOnlyList<string> LiveReferences
     {

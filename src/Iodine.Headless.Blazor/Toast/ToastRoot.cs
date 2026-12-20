@@ -669,7 +669,7 @@ public sealed partial class ToastRoot<TData> : PartBase<ToastRootState>
             {
                 if (transitionsTwin is null)
                 {
-                    transitionsTwin = new TransitionsTwin(JSRuntime);
+                    transitionsTwin = new TransitionsTwin(JSRuntime) { FollowsElement = true };
                     transitionsTwin.TransitionCompleted += onTransitionCompleted;
                     transitionsTwin.OpenRevision = () => openRevision;
                 }

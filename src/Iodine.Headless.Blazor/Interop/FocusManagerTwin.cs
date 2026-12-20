@@ -29,6 +29,8 @@ internal sealed class FocusManagerTwin(IJSRuntime jsRuntime)
 
     private const string UpdateByElementExport = "updateByElement";
 
+    private const string ReturnFocusExport = "returnFocus";
+
     // On WebAssembly the attach is an in-process call, so no removal can overtake it; options changed meanwhile keep going
     // to the handle once the attach answered, as before issue 189 (the Select list's open focus relies on that order).
     private readonly bool sendsByElement = jsRuntime is not IJSInProcessRuntime;
@@ -86,5 +88,17 @@ internal sealed class FocusManagerTwin(IJSRuntime jsRuntime)
         return element is { } reference
             ? InvokeModuleVoidAsync(UpdateByElementExport, reference, json, argument, captures)
             : InvokeModuleVoidAsync(UpdateByElementExport, elementId, json, argument, captures);
+    }
+
+    // Issue 552 (ADR 04 Amendments 2026-12-20): Base UI arms its return focus in the commit that shows the popup; here a popup
+    // closed before its attach arrived has left the document, and no handle returns the focus.
+    /// <summary>Asks the module to return the focus for a popup that was shown and closed again before its attach arrived.</summary>
+    /// <param name="options">The options of the close, with the return target.</param>
+    /// <param name="references">The elements and script-held objects the options name by index.</param>
+    /// <returns>A task that completes when the module has run the request, or at once after the twin was disposed.</returns>
+    internal ValueTask ReturnFocusAsync(FocusManagerOptions options, TwinReferences? references)
+    {
+        string json = JsonSerializer.Serialize(options, IodineJsonContext.Default.FocusManagerOptions);
+        return InvokeModuleVoidAsync(ReturnFocusExport, json, references?.ToArgument(), TwinReferences.CaptureIds(elementCaptureId: null, references));
     }
 }

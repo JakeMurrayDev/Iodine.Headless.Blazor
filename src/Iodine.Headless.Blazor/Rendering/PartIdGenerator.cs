@@ -1,5 +1,8 @@
 using System.Globalization;
+using Iodine.Headless.Blazor.Interop;
+using Microsoft.AspNetCore.Components;
 using Microsoft.Extensions.Logging;
+using Microsoft.JSInterop;
 
 namespace Iodine.Headless.Blazor.Rendering;
 
@@ -39,6 +42,12 @@ public sealed class PartIdGenerator
     /// <summary>Gets the logger of consumer-callback failures a part of this scope can no longer dispatch.</summary>
     internal ILogger? ConsumerFailureLogger { get; init; }
 
+    // Issue 553 (ADR 04 Amendments 2026-12-20): every part injects this scoped service, so it carries the runtime whose handles
+    // a part moves when its element is replaced.
+    /// <summary>Gets the JavaScript runtime of this scope.</summary>
+    /// <value>The runtime, or <see langword="null"/> where none is registered.</value>
+    internal IJSRuntime? JSRuntime { get; init; }
+
     // ADR 16 rule 11: the skip of static content must not stop a root's setting on its way down. A part below that derives
     // something from the setting while its parameters are set (an item's disabled registration, a popup's side) hears of it
     // only there, as Blazor would have it, so a root that received another setting counts it here and no part skips its next
@@ -65,6 +74,50 @@ public sealed class PartIdGenerator
 
     /// <summary>Records that a root received another setting, so that every part renders at its next parameter set.</summary>
     internal void ConfigurationChanged() => Configuration = unchecked((ushort)(Configuration + 1));
+
+    /// <summary>Notes that a part's element was replaced, when a handle is on the old one.</summary>
+    /// <param name="part">The part.</param>
+    /// <param name="previous">The reference id or element id of the old element.</param>
+    /// <param name="id">The id of a substitute callback's new element, or <see langword="null"/> for the part's element.</param>
+    /// <returns><see langword="true"/> when the part has handles to move at its next after-render.</returns>
+    internal bool ElementReplaced(IElementOwner part, string previous, string? id = null)
+    {
+        if (JSRuntime is null)
+        {
+            return false;
+        }
+
+        ElementHandles handles = ElementHandles.For(JSRuntime);
+        if (id is null)
+        {
+            handles.Replaced(previous, part);
+        }
+
+        if (!handles.Any(previous))
+        {
+            return false;
+        }
+
+        handles.Defer(part, previous, id);
+        return true;
+    }
+
+    /// <summary>Moves the handles of a part's replaced element to its element now.</summary>
+    /// <param name="part">The part.</param>
+    /// <param name="element">The part's element, or <see langword="null"/> when it has none now.</param>
+    /// <returns><see langword="true"/> when nothing is left to move; <see langword="false"/> while the part has no element to move them to.</returns>
+    internal bool MoveReplaced(object part, ElementReference? element) =>
+        JSRuntime is null || ElementHandles.Find(JSRuntime) is not { } handles || handles.MoveDeferred(part, element);
+
+    /// <summary>Drops the move of a part that leaves.</summary>
+    /// <param name="part">The part.</param>
+    internal void ForgetReplaced(object part)
+    {
+        if (JSRuntime is not null)
+        {
+            ElementHandles.Find(JSRuntime)?.Forget(part);
+        }
+    }
 
     // Static content that reads a resource string or formats a number captures nothing, so the culture it was rendered in
     // counts as a setting: an app that changes its language without a reload shows the new one at its next render.

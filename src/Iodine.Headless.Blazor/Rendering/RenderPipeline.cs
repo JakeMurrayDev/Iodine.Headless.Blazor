@@ -604,9 +604,43 @@ internal static class RenderPipeline
 
         private readonly void EmitCallback()
         {
-            host.SetElement(null);
             RenderProps<TState> props = new(merged.ToDictionary(), inputs.State!, inputs.ChildContent);
+            int start = builder.GetFrames().Count;
             builder.AddContent(HostSequence, inputs.RenderFunction, props);
+
+            // Issue 553: the part learns which element the callback rendered, so the handles attached by its id follow a new one.
+            string? id = merged.TryGetValue("id", out AttributeValue value) && value.TryGetValue(out string landed) ? landed : null;
+            host.SetCallbackRoot(id, CallbackRoot(builder.GetFrames(), start));
+        }
+
+        // The renderer keeps an element whose frame has the same sequence, name and key as the last render's, in the same
+        // regions, and a component of the same type; anything else is a new one. Those are folded into one number.
+        private static int CallbackRoot(ArrayRange<RenderTreeFrame> frames, int start)
+        {
+            int end = start < frames.Count && frames.Array[start].FrameType == RenderTreeFrameType.Region
+                ? start + frames.Array[start].RegionSubtreeLength
+                : start;
+            int root = 17;
+            for (int i = start + 1; i < end; i++)
+            {
+                ref RenderTreeFrame frame = ref frames.Array[i];
+                switch (frame.FrameType)
+                {
+                    case RenderTreeFrameType.Region:
+                        root = (root * 31) + frame.Sequence;
+                        break;
+                    case RenderTreeFrameType.Element:
+                        root = (((((root * 31) + frame.Sequence) * 31) + StringComparer.Ordinal.GetHashCode(frame.ElementName)) * 31) + (frame.ElementKey?.GetHashCode() ?? 0);
+                        return root == 0 ? 1 : root;
+                    case RenderTreeFrameType.Component:
+                        root = (((((root * 31) + frame.Sequence) * 31) + frame.ComponentType.GetHashCode()) * 31) + (frame.ComponentKey?.GetHashCode() ?? 0);
+                        return root == 0 ? 1 : root;
+                    default:
+                        break;
+                }
+            }
+
+            return 0;
         }
 
         private readonly void EmitSubstituteElement(ArrayRange<RenderTreeFrame> frames, int rootIndex, int childrenStart)

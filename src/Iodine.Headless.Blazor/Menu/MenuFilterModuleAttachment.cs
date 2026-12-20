@@ -28,9 +28,10 @@ internal sealed class MenuFilterModuleAttachment : IAsyncDisposable
 
     /// <summary>Initializes a new instance of the <see cref="MenuFilterModuleAttachment"/> class.</summary>
     /// <param name="jsRuntime">The JavaScript runtime.</param>
-    public MenuFilterModuleAttachment(IJSRuntime jsRuntime)
+    /// <param name="followsElement">Whether the part makes a new attachment for each element it renders, as the Clear does.</param>
+    public MenuFilterModuleAttachment(IJSRuntime jsRuntime, bool followsElement = false)
     {
-        Twin = new MenuFilterTwin(jsRuntime);
+        Twin = new MenuFilterTwin(jsRuntime) { FollowsElement = followsElement };
         repeatsUnanswered = TwinModuleCache.IsShared(jsRuntime);
     }
 

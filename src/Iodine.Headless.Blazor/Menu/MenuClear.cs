@@ -200,7 +200,7 @@ public sealed partial class MenuClear : PartBase<MenuClearState>
                 return;
             }
 
-            clearModule = new MenuFilterModuleAttachment(JSRuntime);
+            clearModule = new MenuFilterModuleAttachment(JSRuntime, followsElement: true);
             await clearModule.SyncAsync(element, new MenuFilterOptions { Part = MenuFilterTwin.ClearPart, MenuKey = RootContext!.SessionToken });
         }
     }

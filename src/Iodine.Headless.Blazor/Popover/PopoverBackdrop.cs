@@ -127,7 +127,8 @@ public sealed partial class PopoverBackdrop : PartBase<PopoverBackdropState>
     /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (Element is null && Id is null)
+        // Issue 553: a disabled backdrop has no element, and its id names none; the render that brings one back attaches it.
+        if (!Enabled || (Element is null && Id is null))
         {
             return;
         }
@@ -143,6 +144,12 @@ public sealed partial class PopoverBackdrop : PartBase<PopoverBackdropState>
         transitions ??= new TransitionsTwin(JSRuntime);
         if (transitionsHandle is null)
         {
+            // Issue 553: an attach that ended without a handle (`Enabled` took the element while it waited) is made again.
+            if (attaching is { IsCompleted: true })
+            {
+                attaching = null;
+            }
+
             attaching ??= AttachAsync(transitions);
             await attaching;
         }
@@ -218,7 +225,7 @@ public sealed partial class PopoverBackdrop : PartBase<PopoverBackdropState>
     private async Task AttachAsync(TransitionsTwin twin)
     {
         await twin.PrepareAsync();
-        if (disposed || transitions != twin || (Element is null && Id is null))
+        if (disposed || transitions != twin || !Enabled || (Element is null && Id is null))
         {
             // `Enabled` can take the element while the module loads; the render that brings one back attaches it.
             attaching = null;

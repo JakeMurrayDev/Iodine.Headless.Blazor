@@ -473,6 +473,153 @@ public sealed class RemovedTreeTests
                 .Select(static component => component.Instance.GetType().GetProperty("Element")!.GetValue(component.Instance) is ElementReference element ? element.Id : string.Empty);
     }
 
+    // Issue 553: not only a button's behavior is on the element. List navigation, animations, hover and typed input are too, and
+    // they stayed on the old element. What the new element gets is what a part mounted with it gets, in the same tree.
+    [Theory(DisplayName = "port: every behavior on a part's element follows the part to a new element")]
+    [Trait("Requirement", "ADR04-element-change")]
+    [InlineData(nameof(Button.Render), false)]
+    [InlineData(nameof(Button.Render), true)]
+    [InlineData(nameof(Button.Enabled), false)]
+    [InlineData(nameof(Button.Enabled), true)]
+    public async Task Every_behavior_on_a_part_s_element_follows_the_part_to_a_new_element(string parameter, bool attaching)
+    {
+        ConcurrentBag<string> problems = [];
+        int parts = 0;
+        await Parallel.ForEachAsync(await PartsWithAsync(parameter), Xunit.TestContext.Current.CancellationToken, async (part, _) =>
+        {
+            string[] expected = parameter is nameof(Button.Enabled) ? await MountedAsync(given: null) : await MountedAsync(part.Given);
+            if (!await ChangeAsync(held: false, expected))
+            {
+                return;
+            }
+
+            Interlocked.Increment(ref parts);
+            if (attaching)
+            {
+                await ChangeAsync(held: true, expected);
+            }
+
+            // The behaviors on the elements of the part's type, in a tree mounted with the parameter as given.
+            async Task<string[]> MountedAsync(IReadOnlyDictionary<string, object?>? given)
+            {
+                RecordingRuntime runtime = new();
+                await using BunitContext context = Context(runtime, new Instances(), new FailureLog());
+                IRenderedComponent<RemovableTree> cut = Mount(context, part.Mount, part.Path, given);
+                cut.Render();
+                await SettleAsync(cut, runtime);
+                return [.. ElementsOf(cut, part.Part).SelectMany(runtime.Behaviors.On).Order(StringComparer.Ordinal)];
+            }
+
+            // Whether the part had a behavior on its element before the change.
+            async Task<bool> ChangeAsync(bool held, string[] expected)
+            {
+                RecordingRuntime runtime = new() { Held = held ? "attach" : null };
+                Instances instances = new();
+                await using BunitContext context = Context(runtime, instances, new FailureLog());
+                IRenderedComponent<RemovableTree> cut = Mount(context, part.Mount);
+                cut.Render();
+                await SettleAsync(cut, runtime, held);
+                HashSet<string> gone = instances.Elements();
+                string[] before = [.. ElementsOf(cut, part.Part).SelectMany(runtime.Behaviors.On)];
+                if (!held && before.Length == 0)
+                {
+                    return false;
+                }
+
+                cut.Render(p => p.Add(x => x.Path, part.Path).Add(x => x.Given, part.Given));
+                gone.ExceptWith(instances.Elements());
+                runtime.Removed = gone;
+                if (held)
+                {
+                    await cut.InvokeAsync(runtime.Gate.SetResult);
+                }
+
+                await SettleAsync(cut, runtime);
+                if (parameter is nameof(Button.Enabled))
+                {
+                    cut.Render(p => p.Add(x => x.Given, new Dictionary<string, object?>(StringComparer.Ordinal) { [parameter] = true }));
+                    await SettleAsync(cut, runtime);
+                }
+
+                string where = $"{part.Mount}, {part.Part.Name}.{parameter}{(held ? ", while it attaches" : string.Empty)}";
+                string[] after = [.. ElementsOf(cut, part.Part).SelectMany(runtime.Behaviors.On).Order(StringComparer.Ordinal)];
+                if (!after.SequenceEqual(expected, StringComparer.Ordinal))
+                {
+                    problems.Add($"{where}: [{string.Join(", ", after)}] on the new element, [{string.Join(", ", expected)}] on one mounted with it");
+                }
+
+                if (gone.SelectMany(runtime.Behaviors.On).ToArray() is { Length: > 0 } left)
+                {
+                    problems.Add($"{where}: [{string.Join(", ", left)}] on the old element");
+                }
+
+                return true;
+            }
+        });
+
+        Assert.True(parts > 0 && problems.IsEmpty, $"{parts} parts, {problems.Count} problems:\n{string.Join('\n', problems.Order(StringComparer.Ordinal))}");
+
+        static IEnumerable<string> ElementsOf(IRenderedComponent<RemovableTree> cut, Type part) =>
+            cut.FindComponents<IComponent>().Where(component => component.Instance.GetType() == part)
+                .Select(static component => component.Instance.GetType().GetProperty("Element")!.GetValue(component.Instance) is ElementReference element ? element.Id : string.Empty);
+    }
+
+    // Issue 553: a part whose `RenderFunction` renders its element is attached by the id, which the new element keeps. The old
+    // element's behaviors end, and the new one gets what a part mounted with it gets.
+    [Fact(DisplayName = "port: every behavior of a part whose RenderFunction renders another element with the same id follows it")]
+    [Trait("Requirement", "ADR04-element-change")]
+    public async Task Every_behavior_of_a_part_whose_render_function_renders_another_element_follows_it()
+    {
+        ConcurrentBag<string> problems = [];
+        int parts = 0;
+        await Parallel.ForEachAsync(await PartsWithAsync(nameof(Button.RenderFunction)), Xunit.TestContext.Current.CancellationToken, async (part, _) =>
+        {
+            // A `section`, then an `article`, each with the attributes the part gives it.
+            object?[] values = ParameterPool.ValuesOf(part.Part.GetProperty(nameof(Button.RenderFunction))!, null)!;
+            Dictionary<string, object?> first = new(StringComparer.Ordinal) { [nameof(Button.RenderFunction)] = values[0] };
+            Dictionary<string, object?> second = new(StringComparer.Ordinal) { [nameof(Button.RenderFunction)] = values[1] };
+            string[] expected = await MountedAsync(second);
+            RecordingRuntime runtime = new();
+            await using BunitContext context = Context(runtime, new Instances(), new FailureLog());
+            IRenderedComponent<RemovableTree> cut = Mount(context, part.Mount, part.Path, first);
+            cut.Render();
+            await SettleAsync(cut, runtime);
+            string[] ids = [.. cut.FindAll("section[id]").Select(static element => element.Id!)];
+            RecordingRuntime.Handle[] before = [.. ids.SelectMany(runtime.Behaviors.HandlesOn)];
+            if (before.Length == 0)
+            {
+                return;
+            }
+
+            Interlocked.Increment(ref parts);
+            cut.Render(p => p.Add(x => x.Given, second));
+            await SettleAsync(cut, runtime);
+            string[] moved = [.. cut.FindAll("article[id]").Select(static element => element.Id!)];
+            string[] after = [.. moved.SelectMany(runtime.Behaviors.On).Order(StringComparer.Ordinal)];
+            if (!after.SequenceEqual(expected, StringComparer.Ordinal))
+            {
+                problems.Add($"{part.Mount}, {part.Part.Name}: [{string.Join(", ", after)}] on the new element, [{string.Join(", ", expected)}] on one mounted with it");
+            }
+
+            if (before.Where(static handle => !handle.Disposed).Select(static handle => handle.Module).ToArray() is { Length: > 0 } left)
+            {
+                problems.Add($"{part.Mount}, {part.Part.Name}: [{string.Join(", ", left)}] on the old element");
+            }
+
+            async Task<string[]> MountedAsync(IReadOnlyDictionary<string, object?> given)
+            {
+                RecordingRuntime fresh = new();
+                await using BunitContext mounted = Context(fresh, new Instances(), new FailureLog());
+                IRenderedComponent<RemovableTree> tree = Mount(mounted, part.Mount, part.Path, given);
+                tree.Render();
+                await SettleAsync(tree, fresh);
+                return [.. tree.FindAll("article[id]").Select(static element => element.Id!).SelectMany(fresh.Behaviors.On).Order(StringComparer.Ordinal)];
+            }
+        });
+
+        Assert.True(parts > 0 && problems.IsEmpty, $"{parts} parts, {problems.Count} problems:\n{string.Join('\n', problems.Order(StringComparer.Ordinal))}");
+    }
+
     [Theory(DisplayName = "port: a tree whose circuit is gone is removed without an error")]
     [Trait("Requirement", "ADR16-11")]
     [MemberData(nameof(Families))]
@@ -686,6 +833,18 @@ public sealed class RemovedTreeTests
     {
         (string family, (string Name, object Value)[] parameters) = s_mounts[mount];
         return context.Render<RemovableTree>(p => p.Add(x => x.Family, family).Add(x => x.Root, parameters.ToDictionary(pair => pair.Name, pair => pair.Value, StringComparer.Ordinal)));
+    }
+
+    // A tree whose part at the path is mounted with the parameters as given.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static IRenderedComponent<RemovableTree> Mount(BunitContext context, string mount, string path, IReadOnlyDictionary<string, object?>? given)
+    {
+        (string family, (string Name, object Value)[] parameters) = s_mounts[mount];
+        return context.Render<RemovableTree>(p => p
+            .Add(x => x.Family, family)
+            .Add(x => x.Root, parameters.ToDictionary(static pair => pair.Name, static pair => pair.Value, StringComparer.Ordinal))
+            .Add(x => x.Path, given is null ? null : path)
+            .Add(x => x.Given, given));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
