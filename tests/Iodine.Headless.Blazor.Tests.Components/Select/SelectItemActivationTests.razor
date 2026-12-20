@@ -1,6 +1,7 @@
 @namespace Iodine.Headless.Blazor.Tests.Components
 @inherits SelectTestBase
 @using Bunit
+@using Iodine.Headless.Blazor.Interop
 @using Microsoft.AspNetCore.Components.Web
 @using Microsoft.Extensions.DependencyInjection
 @using Microsoft.Extensions.Time.Testing
@@ -55,5 +56,43 @@
 
         Assert.Equal(0, clicks);
         Assert.Empty(changes);
+    }
+
+    // Issue 547 (select.md's port note of 2026-12-20 under SEL-KEY-08): a press right behind an Enter that chose waits for the
+    // Positioner's acknowledgement of the activation, which comes in an update after the close it made, and for one that ran
+    // nothing as well.
+    [Fact(DisplayName = "port: on Server an activation is acknowledged by its number in the Positioner's update after the close it made, and one that ran nothing too")]
+    [Trait("Requirement", "SEL-KEY-08")]
+    public async Task An_activation_is_acknowledged_by_its_number_after_the_close_it_made()
+    {
+        List<string?> changes = [];
+        IRenderedComponent<SelectHost> cut = RenderSelect(@<SelectRoot TValue="string" OnValueChange="e => changes.Add(e.Value)">
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectPortal>
+                <SelectPositioner AlignItemWithTrigger="false">
+                    <SelectPopup>
+                        <SelectItem Value="@("a")">a</SelectItem>
+                        <SelectItem Value="@("b")">b</SelectItem>
+                    </SelectPopup>
+                </SelectPositioner>
+            </SelectPortal>
+        </SelectRoot>);
+        await OpenAsync(cut);
+        Assert.DoesNotContain("activationAck", LastSelectOptions("\"part\":\"positioner\"")!, StringComparison.Ordinal);
+        string b = cut.FindAll("[role=\"option\"]")[1].Id!;
+        SelectTwin twin = SelectTwinOf("\"part\":\"positioner\"")!;
+
+        await cut.InvokeAsync(() => twin.OnActivate($$"""{"itemId":"{{b}}","number":3,"event":{{Click("mouse", 0)}}}"""));
+
+        Assert.Equal(["b"], changes);
+        string options = LastSelectOptions("\"part\":\"positioner\"")!;
+        Assert.Contains("\"open\":false", options, StringComparison.Ordinal);
+        Assert.Contains("\"activationAck\":3", options, StringComparison.Ordinal);
+
+        // The popup is closed now: the activation runs nothing, and is acknowledged all the same.
+        await cut.InvokeAsync(() => twin.OnActivate($$"""{"itemId":"{{b}}","number":4,"event":{{Click("mouse", 0)}}}"""));
+
+        Assert.Equal(["b"], changes);
+        Assert.Contains("\"activationAck\":4", LastSelectOptions("\"part\":\"positioner\"")!, StringComparison.Ordinal);
     }
 }

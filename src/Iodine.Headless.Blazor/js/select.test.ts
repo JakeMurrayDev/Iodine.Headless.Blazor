@@ -24,6 +24,13 @@ vi.mock('./positioning', async (importOriginal) => ({
   }),
 }));
 
+// Issue 547's titles say whether the trigger's list holds a choice; every other title leaves the list to say it.
+const heldChoice = vi.hoisted(() => ({ value: null as boolean | null }));
+vi.mock('./composite', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./composite')>();
+  return { ...original, listHoldsChoice: (element: Element) => heldChoice.value ?? original.listHoldsChoice(element) };
+});
+
 const DEFAULT_ITEM_OFFSETS = [0, 40, 80, 120, 160, 200, 240, 280, 320, 360];
 
 const handles: TwinHandle[] = [];
@@ -32,6 +39,7 @@ afterEach(() => {
   for (const handle of handles.splice(0)) {
     handle.dispose();
   }
+  heldChoice.value = null;
   vi.unstubAllGlobals();
   document.body.replaceChildren();
   vi.useRealTimers();
@@ -1039,5 +1047,153 @@ describe('select module: press and release (port titles)', () => {
     vi.advanceTimersByTime(0);
     document.body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 206, clientY: 120 }));
     expect(cancels()).toBe(1);
+  });
+});
+
+// Issue 547 (select.md's port note of 2026-12-20 under SEL-KEY-08): in Base UI an Enter's choice commits inside its keydown, and
+// a press right behind meets the closed list: the trigger opens it again, the page under the backdrop takes the focus, and the
+// letters typed next go there. On Server the press waits for C#'s acknowledgement of the choice, with the keys behind it.
+describe('select module: a press behind a choice made by a key (port titles)', () => {
+  const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => queueMicrotask(resolve)));
+
+  function render(synchronous = false) {
+    const trigger = document.createElement('button');
+    const notes = document.createElement('input');
+    const backdrop = document.createElement('div');
+    backdrop.setAttribute('role', 'presentation');
+    const positioner = document.createElement('div');
+    const popup = document.createElement('div');
+    const item = document.createElement('div');
+    item.setAttribute('role', 'option');
+    item.id = 'item-lima';
+    item.tabIndex = -1;
+    popup.append(item);
+    positioner.append(popup);
+    document.body.append(trigger, notes, backdrop, positioner);
+    const fake = createFakeTwin({ synchronous, handovers: ['OnActivating'] });
+    const options = { part: POSITIONER_PART, open: true, mounted: true, trigger: 0, popup: 1 };
+    const references = [trigger, popup];
+    const handle = attach(positioner, JSON.stringify(options), fake.twin, references);
+    handles.push(handle);
+    // What lies under the press once the popup has closed.
+    let under: Element = trigger;
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => under });
+    const heard: string[] = [];
+    const named = new Map<Element, string>([[trigger, 'trigger'], [notes, 'notes'], [backdrop, 'backdrop'], [item, 'item']]);
+    for (const [element, name] of named) {
+      for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'keydown']) {
+        element.addEventListener(type, (event) => heard.push(`${name} ${type}${event instanceof KeyboardEvent ? ` ${event.key}` : ''}`));
+      }
+    }
+    // The list's Enter on the highlighted item: a click no press made.
+    item.focus();
+    item.click();
+    heard.length = 0;
+    return {
+      trigger,
+      notes,
+      backdrop,
+      item,
+      fake,
+      heard,
+      putUnder: (element: Element) => {
+        under = element;
+      },
+      acknowledge: (number: number) => handle.update(JSON.stringify({ ...options, open: false, activationAck: number }), references),
+    };
+  }
+
+  function press(target: Element): void {
+    const pointer = { bubbles: true, cancelable: true, composed: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, button: 0, clientX: 20, clientY: 10 };
+    target.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, buttons: 1 }));
+    target.dispatchEvent(new MouseEvent('mousedown', { ...pointer, buttons: 1, detail: 1 }));
+    target.dispatchEvent(new PointerEvent('pointerup', pointer));
+    target.dispatchEvent(new MouseEvent('mouseup', { ...pointer, detail: 1 }));
+    target.dispatchEvent(new MouseEvent('click', { ...pointer, detail: 1 }));
+  }
+
+  function type(target: Element, key: string): KeyboardEvent {
+    const event = new KeyboardEvent('keydown', { key, code: `Key${key.toUpperCase()}`, bubbles: true, cancelable: true });
+    target.dispatchEvent(event);
+    target.dispatchEvent(new KeyboardEvent('keyup', { key, code: `Key${key.toUpperCase()}`, bubbles: true, cancelable: true }));
+    return event;
+  }
+
+  it('port: on Server a press on the trigger right behind an Enter that chose waits for C#, then opens the list again with the letters after it', async () => {
+    const { trigger, item, fake, heard, acknowledge } = render();
+    const [activation] = fake.reported<{ itemId: string; number: number }>('OnActivate');
+    press(trigger);
+    const letters = ['p', 'a'].map((key) => type(item, key));
+    expect([heard, letters.map((event) => event.defaultPrevented)]).toEqual([[], [true, true]]);
+
+    acknowledge(activation!.number);
+    expect(heard).toEqual(['trigger pointerdown', 'trigger mousedown', 'trigger pointerup', 'trigger mouseup', 'trigger click']);
+    expect(document.activeElement).toBe(trigger);
+    await frame();
+    await Promise.resolve();
+    expect(heard.slice(5)).toEqual(['trigger keydown p', 'trigger keydown a']);
+  });
+
+  it('port: on Server a key pressed after the held press was made again, before the keys behind it ran, goes after them', async () => {
+    const { trigger, item, fake, heard, acknowledge } = render();
+    press(trigger);
+    type(item, 'p');
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
+    const late = type(trigger, 'a');
+    expect([late.defaultPrevented, heard.slice(5)]).toEqual([true, []]);
+    await frame();
+    await Promise.resolve();
+    expect(heard.slice(5)).toEqual(['trigger keydown p', 'trigger keydown a']);
+  });
+
+  it('port: on Server a press on the backdrop right behind an Enter that chose waits for C#, then gives the page under it the focus and the letters', async () => {
+    const { backdrop, notes, item, fake, heard, putUnder, acknowledge } = render();
+    const [activation] = fake.reported<{ number: number }>('OnActivate');
+    press(backdrop);
+    type(item, 'p');
+    type(item, 'a');
+    acknowledge(activation!.number - 1);
+    expect(heard).toEqual([]);
+
+    putUnder(notes);
+    acknowledge(activation!.number);
+    await frame();
+    await Promise.resolve();
+    expect([document.activeElement, notes.value, heard.filter((line) => !line.startsWith('notes'))]).toEqual([notes, 'pa', []]);
+  });
+
+  it('port: on Server a Tab behind the held press drops it and the letters before it, which then leave nothing chosen', async () => {
+    const { trigger, item, fake, heard, acknowledge } = render();
+    press(trigger);
+    type(item, 'p');
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', bubbles: true, cancelable: true });
+    item.dispatchEvent(tab);
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
+    await frame();
+    expect([tab.defaultPrevented, heard]).toEqual([false, ['item keydown Tab']]);
+  });
+
+  it('port: on Server a press on the trigger waits while its list holds the Enter that chooses, before any activation', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const trigger = document.createElement('button');
+    document.body.append(trigger);
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => trigger });
+    handles.push(attach(trigger, JSON.stringify({ part: TRIGGER_PART, open: false }), createFakeTwin().twin, []));
+    const heard: string[] = [];
+    trigger.addEventListener('mousedown', () => heard.push('mousedown'));
+    heldChoice.value = true;
+    press(trigger);
+    expect(heard).toEqual([]);
+
+    heldChoice.value = false;
+    vi.useRealTimers();
+    await frame();
+    expect(heard).toEqual(['mousedown']);
+  });
+
+  it('port: on WebAssembly a press right behind an Enter that chose goes on at once, the choice committed inside the key', () => {
+    const { trigger, heard } = render(true);
+    press(trigger);
+    expect(heard).toEqual(['trigger pointerdown', 'trigger mousedown', 'trigger pointerup', 'trigger mouseup', 'trigger click']);
   });
 });
