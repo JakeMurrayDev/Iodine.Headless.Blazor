@@ -934,7 +934,9 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
 
         // Issue 550: the module sends its last edit again when the connection took it or the answer to its call, and the edit
         // is made once; its answer, an update, is sent again by the twin when the connection took it (decision record 21). The
-        // module numbers its edits from 1 at each attach; a report without a number is not the module's.
+        // module numbers the edits of every control of the page from one line, so the handle of an element the part was given
+        // numbers after the old one's (the review of the issue 549 fixes, 2026-12-20, finding 3); a report without a number is
+        // not the module's.
         if (report.Revision != 0 && string.Equals(report.Type, "input", StringComparison.Ordinal))
         {
             if (report.Revision <= receivedInput)

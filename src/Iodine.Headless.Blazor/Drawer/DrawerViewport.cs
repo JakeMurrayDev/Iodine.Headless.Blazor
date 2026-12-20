@@ -451,7 +451,8 @@ public sealed partial class DrawerViewport : PartBase<DrawerViewportState>
 
     // Issue 550: the module sends a request again when the connection took it or the answer to its call, and the request is
     // made once; its answer, an update, is sent again by the twin when the connection took it (decision record 21). The module
-    // numbers its requests from 1 at each attach.
+    // numbers the requests of every viewport of the page from one line, so the handle of an element the viewport was given
+    // numbers after the old one's (the review of the issue 549 fixes, 2026-12-20, finding 3).
     private bool Received(DrawerSnapPointRequest request)
     {
         if (request.Request != 0 && request.Request <= receivedSnap)
