@@ -763,7 +763,11 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     private Task<IJSObjectReference?> ImportAsync()
     {
         // The release-readiness work of 2026-12-17: a failed import is not kept here either, so the next attach imports again.
-        if (module is null or { IsFaulted: true } or { IsCanceled: true })
+        // The review of the issue 549 fixes, 2026-12-20, finding 6: on Server a call that asks while the circuit's import is on its
+        // way gets a completion of its own, completed in the order the calls asked (TwinModuleCache), so an export called after an
+        // attach still goes after it once the import answers (issue 189's order). Two awaits of one task do not keep that order:
+        // the second continuation runs elsewhere when no context orders it. WebAssembly imports once per twin, on one thread.
+        if (module is null or { IsFaulted: true } or { IsCanceled: true } || (!module.IsCompleted && TwinModuleCache.IsShared(jsRuntime)))
         {
             // Issue 90: the runtime reports itself to the page at its first import (development warnings only).
             RuntimePageMarker.MarkOnce(jsRuntime);

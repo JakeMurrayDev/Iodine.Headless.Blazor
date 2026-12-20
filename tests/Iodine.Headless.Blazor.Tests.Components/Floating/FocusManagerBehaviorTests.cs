@@ -485,7 +485,74 @@ public sealed class FocusManagerBehaviorTests : IDisposable
         Assert.Contains(runtime.Sent, static call => call.Options.Contains("\"returnFocusElement\":0", StringComparison.Ordinal));
     }
 
-    // Loses the first import: the interop cancels it once its time limit has passed.
+    // The review of the issue 549 fixes, 2026-12-20, finding 6: on Server the watch of decision record 21 proves the import lost and
+    // imports again, and the attach and the options sent by element while it was lost both waited for it. They waited on one task,
+    // whose second continuation runs on another thread when nothing orders it, so the options could reach the page before the
+    // attach, which drops them (issue 189's order).
+    [Fact(DisplayName = "port: options that changed while the watch proved the import lost reach the module after the attach")]
+    [Trait("Requirement", "ADR04-import-per-runtime")]
+    [Trait("Requirement", "ADR21-resend")]
+    public async Task Options_changed_during_an_import_the_watch_proved_lost_reach_the_module_after_the_attach()
+    {
+        ProvenLostImportRuntime runtime = new();
+        InteropWatch.StartForTest(runtime, TimeSpan.FromMilliseconds(40));
+        await using FocusManagerBehavior behavior = new(runtime, static work => work(), static _ => Task.FromResult(false), static _ => Task.CompletedTask);
+        behavior.SetInputs(new FocusManagerInputs { Open = true });
+        Task attach = behavior.AfterRenderAsync(new ElementReference("popup"), null);
+        behavior.SetInputs(new FocusManagerInputs { ReturnFocus = new FocusTargetValue(new ElementReference("final-target")) });
+
+        await attach.WaitAsync(TimeSpan.FromSeconds(10), Xunit.TestContext.Current.CancellationToken);
+        await runtime.Late.WaitAsync(TimeSpan.FromSeconds(10), Xunit.TestContext.Current.CancellationToken);
+
+        Assert.Equal(["attach", "updateByElement"], runtime.Sent.Select(static call => call.Identifier));
+        Assert.Contains("\"returnFocusElement\":0", runtime.Sent.Last().Options, StringComparison.Ordinal);
+    }
+
+    // Loses the first import with the connection: it is never answered, and the watch's question, which the page answers, proves
+    // it lost (decision record 21).
+    private sealed class ProvenLostImportRuntime : IJSRuntime, IJSObjectReference
+    {
+        private readonly TaskCompletionSource late = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int imports;
+
+        public System.Collections.Concurrent.ConcurrentQueue<(string Identifier, string Options)> Sent { get; } = new();
+
+        public Task Late => late.Task;
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => InvokeAsync<TValue>(identifier, CancellationToken.None, args);
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args)
+        {
+            if (string.Equals(identifier, "import", StringComparison.Ordinal) && Interlocked.Increment(ref imports) == 1)
+            {
+                TaskCompletionSource<TValue> lost = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                cancellationToken.Register(() => lost.TrySetCanceled(cancellationToken));
+                return new ValueTask<TValue>(lost.Task);
+            }
+
+            return string.Equals(identifier, "import", StringComparison.Ordinal) ? ValueTask.FromResult((TValue)(object)this) : ValueTask.FromResult(default(TValue)!);
+        }
+
+        ValueTask<TValue> IJSObjectReference.InvokeAsync<TValue>(string identifier, object?[]? args) => Module<TValue>(identifier, args);
+
+        ValueTask<TValue> IJSObjectReference.InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => Module<TValue>(identifier, args);
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+        private ValueTask<TValue> Module<TValue>(string identifier, object?[]? args)
+        {
+            Sent.Enqueue((identifier, string.Join(' ', args?.OfType<string>() ?? [])));
+            if (string.Equals(identifier, "updateByElement", StringComparison.Ordinal))
+            {
+                late.TrySetResult();
+            }
+
+            return string.Equals(identifier, "attach", StringComparison.Ordinal) ? ValueTask.FromResult((TValue)(object)this) : ValueTask.FromResult(default(TValue)!);
+        }
+    }
+
+    // Loses the first import: the interop cancels it once its time limit has passed, as for a circuit whose watch gave up
+    // (decision record 21).
     private sealed class LostImportRuntime : IJSRuntime, IJSObjectReference
     {
         private readonly TaskCompletionSource<IJSObjectReference> lost = new();
