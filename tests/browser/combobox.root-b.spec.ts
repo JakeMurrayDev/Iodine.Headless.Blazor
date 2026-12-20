@@ -936,6 +936,32 @@ test.describe('<Combobox.Root />', () => {
       await expect(field).toHaveValue('Oslo');
     });
 
+    // Issue 544. With `FilteredItems` no change of the items flushed the list's options after the close's end, so on Server the open
+    // of the arrow reached the page before them, with the open's focus off since the text was typed, and the list opened on no item.
+    // At 75 ms the arrow of WebAssembly can come while the close still animates, a reopen that Base UI starts on no item.
+    for (const pace of [75, 200]) {
+      test(`port: with FilteredItems, l, Enter, ArrowDown and Enter ${pace} ms apart choose the first item twice, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        test.skip(pace !== 200 && mode !== 'server', 'WebAssembly has no circuit to delay; its title runs at 200 ms.');
+        if (mode === 'server') {
+          await delayCircuit(page, 50);
+        }
+        const box = await gotoRoot(page, mode, { case: 'filtered', items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, form: true, animations: '1' });
+        const field = page.getByRole('combobox');
+        await field.focus();
+        for (const [index, key] of ['l', 'Enter', 'ArrowDown', 'Enter'].entries()) {
+          await page.keyboard.press(key);
+          if (index < 3) {
+            await page.waitForTimeout(pace);
+          }
+        }
+
+        await expect.poll(() => recorded(box, 'data-value-changes')).toEqual(['Oslo:item-press', 'Oslo:item-press']);
+        await expect(page.getByRole('listbox')).toHaveCount(0);
+        await expect(field).toHaveValue('Oslo');
+        expect(await box.getAttribute('data-submits')).toBeNull();
+      });
+    }
+
     // The fourth review of the lost messages, 2026-12-17. On Server the arrow reached C# behind the Backspace, the list opened on the
     // item whose text was just deleted, and the Enter chose it again (CMB-STA-25).
     test('port: Backspace over the chosen text, ArrowDown and Enter choose the first item and not the deleted one, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {

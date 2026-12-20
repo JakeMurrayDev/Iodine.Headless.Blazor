@@ -751,8 +751,10 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     /// <summary>Gets the query the filter would use: the trimmed input text, or the frozen close query while closed.</summary>
     public string Query => !IsOpen && closeQuery is not null ? closeQuery : State.InputValue.Trim();
 
-    /// <summary>Gets a value indicating whether a query was typed since the popup opened.</summary>
-    public bool QueryChangedAfterOpen => queryChangedAfterOpen;
+    /// <summary>Gets the list navigation's <c>focusItemOnOpen</c> (AriaCombobox.tsx:1425-1426).</summary>
+    /// <value><see langword="false"/> once a query was typed since the open, and in None mode without AutoHighlight; otherwise <see langword="null"/>, <c>auto</c>.</value>
+    public bool? FocusItemOnOpen =>
+        queryChangedAfterOpen || (State.SelectionMode == ComboboxSelectionMode.None && inputs.AutoHighlight == ComboboxAutoHighlightMode.Off) ? false : null;
 
     /// <summary>Gets the notification of the parts whose template reads the root's items or selection.</summary>
     public ReceivedData Data { get; } = new();
@@ -1775,8 +1777,20 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     private async Task HandleUnmountCleanupAsync()
     {
         // AriaCombobox.tsx:952-992 (handleUnmountCleanup); onOpenChangeComplete(false) is the lifecycle's.
+        bool queryChanged = queryChangedAfterOpen;
         queryChangedAfterOpen = false;
         closeQuery = null;
+
+        // Issue 544: Base UI's list navigation takes a focusItemOnOpen that changes while closed (useListNavigation.ts:378-387), so
+        // the next open by a key highlights the selected item. Where the cleanup changes no state of the root, as with
+        // FilteredItems, the root's options went with its next render, which on Server reaches the page after an open the user
+        // asked for meanwhile: the list then opened on no item. They go now.
+        if (queryChanged && listBehavior is not null)
+        {
+            listBehavior.FocusItemOnOpen = FocusItemOnOpen;
+            await listBehavior.FlushAsync();
+        }
+
         await SetIndicesAsync(null, null, fromModule: false, clearSelectedIndex: State.SelectionMode == ComboboxSelectionMode.None);
         if (Multiple && State.InputValue.Length != 0 && !hadInputClear)
         {

@@ -16,7 +16,9 @@
       `itemStyle`, `positionerWidth` (`full` or a length), `viewport` (`scroll`, `clip`: the wrappers of the scroll-reset titles);
     - `grid`: `rows` (rows `|`-separated, items `,`-separated, an item `value~label`), `groups`, `rtl`;
     - `chips`: a Chips with a chip per selected value (a ChipRemove each) and the Input in it, then the popup;
-    - `manual`, `reorder`, `dialog-inline`, `dialog-portal`: the scroll-reset titles' own renderings.
+    - `manual`, `reorder`, `dialog-inline`, `dialog-portal`: the scroll-reset titles' own renderings;
+    - `filtered`: `basic` with the `items` as `FilteredItems` and no `Items`; the input handler filters them by the text (contains, ignoring
+      case), at once or `filterDelay` milliseconds later (an awaited search).
     Controls carry `data-key-control` (they are never an outside press).
 *@
 <FixtureContainer Name="combobox-root-b" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync"
@@ -62,7 +64,7 @@
 
         if (allItems.Count > 0 || QueryFlag("emptyItems") == true)
         {
-            if (Case is not ("manual" or "reorder"))
+            if (Case is not ("manual" or "reorder" or "filtered"))
             {
                 rootParameters["Items"] = allItems;
             }
@@ -121,6 +123,9 @@
                 rootParameters["InputValue"] = inputValue;
                 rootParameters["FilteredItems"] = (IReadOnlyList<string>)allItems;
                 break;
+            case "filtered":
+                rootParameters["FilteredItems"] = (IReadOnlyList<string>)allItems;
+                break;
             case "dialog-inline":
                 rootParameters["Items"] = allItems;
                 rootParameters["Inline"] = true;
@@ -167,11 +172,34 @@
             }
         }
 
+        if (Case == "filtered")
+        {
+            IReadOnlyList<string> found = allItems.Where(item => item.Contains(args.Value ?? "", StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (Query("filterDelay") is { } delay)
+            {
+                _ = FilterLaterAsync(found, int.Parse(delay, System.Globalization.CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                rootParameters["FilteredItems"] = found;
+            }
+        }
+
         RecordInputChange(args);
         if (details is not null)
         {
             Record("input-item-presses", details.IsItemPress is { } press ? (press ? "true" : "false") : "null");
         }
+    }
+
+    private async Task FilterLaterAsync(IReadOnlyList<string> found, int delay)
+    {
+        await Task.Delay(delay);
+        await InvokeAsync(() =>
+        {
+            rootParameters["FilteredItems"] = found;
+            StateHasChanged();
+        });
     }
 
     private void OnOuterKeyDown(KeyboardEventArgs e)
