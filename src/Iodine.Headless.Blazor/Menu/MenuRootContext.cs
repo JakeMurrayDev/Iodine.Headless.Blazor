@@ -149,7 +149,8 @@ internal abstract class MenuRootContext
     public abstract void SetPositionerElement(ElementReference? element);
 
     /// <summary>Records whether the menu's positioner is rendered, so a menubar or context menu parent hears the menu.</summary>
-    /// <param name="registered"><see langword="true"/> after the positioner rendered; <see langword="false"/> when it is disposed.</param>
+    /// <param name="registered"><see langword="true"/> once the positioner is created, and after each of its renders while it renders an
+    /// element; <see langword="false"/> when it renders none or is disposed.</param>
     public abstract void SetPositionerRegistered(bool registered);
 
     /// <summary>Mirrors the popup's reported transition status.</summary>
@@ -409,7 +410,7 @@ internal sealed class MenuRootContext<TPayload> : MenuRootContext
     // MBR-STA-04 (MenuPositioner.tsx:218-227), design point 3 (b) of M5 track 8 (settled by the orchestrator 2026-11-11):
     // Base UI's Positioner tells the tree of the menu's open state when it mounts and on each change while it is mounted,
     // so a parent menubar or context menu hears a menu only while its positioner is rendered, and a menu open at its first
-    // render is heard once the positioner registers (design point 2 (ii)).
+    // render is heard once the positioner registers (design point 2 (ii)), as it is created (issue 540, 2026-12-20).
     /// <inheritdoc />
     public override void SetPositionerRegistered(bool registered)
     {

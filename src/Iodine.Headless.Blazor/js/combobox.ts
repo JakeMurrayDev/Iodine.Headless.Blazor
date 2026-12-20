@@ -21,11 +21,22 @@
 //   (KEY-07..10). The clear's: the press default; the chip removes': the press default and the `remove` point.
 // Transcribed from Base UI v1.9.0: combobox/input/ComboboxInput.tsx:212-430, combobox/root/AriaCombobox.tsx:681-707,
 // combobox/popup/ComboboxPopup.tsx:85-99, combobox/item/ComboboxItem.tsx:146-185, combobox/utils/parts.ts:46-58.
-import { expectListOpen, highlightListEdge, holdListKey, isListKeyHeld, keepHeldKeys, listHighlightActs, MODIFIER_KEYS } from './composite';
+import { expectListOpen, highlightListEdge, holdListKey, isListKeyHeld, keepHeldKeys, listHighlightActs, listHoldsKeys } from './composite';
 import { activeElement, closest, contains, getTarget, isHTMLElement, isMouseWithinBounds, isScrollableY, platform as runtimePlatform } from './dom';
 import { eventInfo } from './event-info';
 import { dropReferenceFocusOut, noteReferenceFocusOut } from './focus-manager';
-import { isInteractiveElement, isTypeableElement, watchPressRequest } from './interactions';
+import {
+  isInteractiveElement,
+  isOpenAt,
+  keptKeyOf,
+  keptKindOf,
+  type KeptKey,
+  PASSING_KEYS,
+  runKeyDefault,
+  runKeptKeys,
+  submitImplicitly,
+  watchPressRequest,
+} from './interactions';
 import type { Platform } from './platform';
 import {
   createTwinChannel,
@@ -191,62 +202,6 @@ function stopEvent(event: Event): void {
   event.stopPropagation();
 }
 
-// The input types whose fields block the implicit submission of a form without a submit button (HTML's "implicit
-// submission").
-const IMPLICIT_SUBMISSION_BLOCKERS: ReadonlySet<string> = new Set([
-  'text',
-  'search',
-  'email',
-  'url',
-  'tel',
-  'password',
-  'date',
-  'month',
-  'week',
-  'time',
-  'datetime-local',
-  'number',
-]);
-
-function isSubmitButton(element: Element): element is HTMLButtonElement | HTMLInputElement {
-  if (element instanceof HTMLButtonElement) {
-    return element.type === 'submit';
-  }
-  return element instanceof HTMLInputElement && (element.type === 'submit' || element.type === 'image');
-}
-
-/**
- * Submits an input's form as the browser's implicit submission of an Enter in it would (HTML's "implicit submission"):
- * a click on the form's default button unless it is disabled; without one, the form itself unless another field blocks it.
- * @param input The input the Enter was pressed in.
- */
-export function submitImplicitly(input: HTMLInputElement): void {
-  const form = input.form;
-  if (!form) {
-    return;
-  }
-  const fields = Array.from(form.elements);
-  // The default button is the first submit button the form owns in tree order; `form.elements` leaves out image inputs.
-  let button: HTMLButtonElement | HTMLInputElement | undefined;
-  for (const candidate of input.ownerDocument.querySelectorAll('button, input')) {
-    if (isSubmitButton(candidate) && candidate.form === form) {
-      button = candidate;
-      break;
-    }
-  }
-  if (button) {
-    // A disabled default button, its own or its fieldset's, blocks the submission.
-    if (!button.matches(':disabled')) {
-      button.click();
-    }
-    return;
-  }
-  const blockers = fields.filter((field) => field instanceof HTMLInputElement && IMPLICIT_SUBMISSION_BLOCKERS.has(field.type)).length;
-  if (blockers <= 1) {
-    form.requestSubmit();
-  }
-}
-
 // Base UI's `baseUIHandlerPrevented` (handleInputPress.ts:14-16; mergeProps' preventBaseUIHandler()): the keydowns and
 // mousedowns a chip's consumer handler vetoed in its own handle, which the Chips' key handling and press then skip.
 const baseHandlerPrevented = new WeakSet<Event>();
@@ -323,6 +278,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // Whether the page showed the popup open by the last update that said so: an `aria-expanded` of `false` is a close from there.
   let shownExpanded = false;
   let actsAtText = 0;
+  // Whether the popup's list was on the page as the last text was typed.
+  let listAtText = false;
 
   const report = (text: string, typed: boolean, isComposing: boolean, event: Event, compositionEnd = false): void => {
     if (!isComposing) {
@@ -334,6 +291,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       lastTyped = typed;
       escapedSinceText = false;
       actsAtText = listHighlightActs(element);
+      listAtText = isListRendered();
       // A text no key typed (a paste, an input method's) is there already, so the keys before it have nothing to act on.
       if (!releasing) {
         behindEnter = [];
@@ -456,7 +414,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // Holds a key behind the last Enter, before any listener of the page hears it: a text edit, or a key the input or its list
   // acts on. Left and Right move the caret of an input, but the highlight of a grid.
   const holdBehindEnter = (event: KeyboardEvent): boolean => {
-    if (releasing || replayedKeys.has(event) || getTarget(event) !== element || !awaitsEnter()) {
+    if (releasing || replayedKeys.has(event) || getTarget(event) !== element || !(awaitsEnter() || escapeAwaitsText(behindEnter))) {
       return false;
     }
     const kind = keptKindOf(event);
@@ -495,16 +453,25 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // Edits the text and moves the caret as the keys would have; an arrow up or down and Escape do neither.
   const writeKeys = (keys: readonly KeptKey[]): void => keys.filter(({ key }) => key !== 'Enter').forEach((key) => runKeyDefault(element, key));
 
+  // Issue 540: an Escape among those keys, behind a letter among them, is the open popup's in Base UI, where the letter opened
+  // it; run at once, it took back an open that had not come, and the letter stayed as the next query. It waits for C# to answer
+  // the letter, and the keys behind it wait with it. The open C#'s render and relay show, for a text typed while no list was
+  // on the page, is that answer: the input's own update comes a round trip later (decided by the owner 2026-12-20).
+  const escapeAwaitsText = (keys: readonly KeptKey[]): boolean => keys[0]?.key === 'Escape' && answeredSeq() < seq && !openedForText();
+
+  // The popup C# opened for the text typed last: its list is on the page, and was not as the text was typed.
+  const openedForText = (): boolean => !listAtText && isListRendered() && element.getAttribute('aria-expanded') === 'true' && isOpenAt(element);
+
   // Runs the keys behind the last Enter as new keydowns once C# answered it, up to the next Enter that has to wait.
   const releaseBehindEnter = (): void => {
-    if (releasing || behindEnter.length === 0 || awaitsEnter()) {
+    if (releasing || behindEnter.length === 0 || awaitsEnter() || escapeAwaitsText(behindEnter)) {
       return;
     }
     const keys = behindEnter;
     behindEnter = [];
     releasing = true;
     try {
-      while (keys.length > 0 && !awaitsEnter() && activeElement(doc) === element) {
+      while (keys.length > 0 && !awaitsEnter() && !escapeAwaitsText(keys) && activeElement(doc) === element) {
         const key = keys.shift()!;
         if (element.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true, composed: true }))) {
           runKeyDefault(element, key);
@@ -513,7 +480,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     } finally {
       releasing = false;
     }
-    if (keys.length > 0 && awaitsEnter()) {
+    if (keys.length > 0 && (awaitsEnter() || escapeAwaitsText(keys))) {
       behindEnter = keys;
       if (stopEnterWait === null) {
         boundEnterWait();
@@ -558,7 +525,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       return;
     }
     keyDownAtStart = event;
-    mountedAtStart = isMounted();
+    mountedAtStart = isMounted() || openedForText();
   };
 
   const handleKey = (event: KeyboardEvent): void => {
@@ -708,6 +675,18 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     return held;
   };
 
+  // Issue 540 (decided by the owner 2026-12-20): an Enter pressed before a typed text's open waits for the list to attach for
+  // the highlight the keys before it, the pointer or the typed change's first item make there; Base UI clears the highlight
+  // on every typed change (CMB-KEY-17). With none of those, the list opens with nothing highlighted, and the Enter closes it,
+  // in Base UI as here; it goes now, two round trips ahead of the attach. Another open can highlight the selected item.
+  const highlightMayCome = (pointed: string | null): boolean =>
+    !lastTyped ||
+    options.autoHighlight != null ||
+    pointed !== null ||
+    (element.getAttribute('aria-activedescendant') ?? '') !== '' ||
+    navigationKeys.length > 0 ||
+    listHoldsKeys(element);
+
   // Keeps an Enter with the keys of a list that has not attached.
   const holdEnterInList = (event: KeyboardEvent, submits: boolean): boolean =>
     holdEnter(event, () => {
@@ -753,7 +732,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       if (ack !== null && held.seq < ack) {
         continue;
       }
-      if (!options.inline && isListShown() && holdEnterInList(event, submits)) {
+      if (!options.inline && isListShown() && (!held.pending || highlightMayCome(held.pointed)) && holdEnterInList(event, submits)) {
         continue;
       }
       if (options.open) {
@@ -914,6 +893,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   const expandedObserver = new MutationObserver(() => {
     if (element.getAttribute('aria-expanded') !== 'true') {
       dropReferenceFocusOut(element);
+    } else if (behindEnter.length > 0) {
+      releaseBehindEnter();
     }
   });
   expandedObserver.observe(element, { attributes: true, attributeFilter: ['aria-expanded'] });
@@ -1185,132 +1166,6 @@ function attachList(element: HTMLElement, initial: ComboboxOptions, channel: Twi
 
 /** The most keys the trigger keeps; one more drops them all, as `composite`'s held keys do. */
 const MAX_KEPT_KEYS = 64;
-
-// Keys pressed alone to modify the next one, and an input method's: they pass the keeping and neither join nor drop it.
-const PASSING_KEYS: ReadonlySet<string> = new Set([...MODIFIER_KEYS, 'AltGraph', 'CapsLock', 'Dead', 'Process']);
-
-// The named keys the input inside the popup or its list acts on: the text edits, the selection and the close, the list's
-// navigation and the caret's Home and End (CMB-KEY-06).
-const KEPT_NAMED_KEYS: ReadonlySet<string> = new Set(['Backspace', 'Delete', 'Enter', 'Escape', 'ArrowDown', 'ArrowUp', 'Home', 'End']);
-
-/** What the replay of a kept key needs of its keydown. */
-interface KeptKey {
-  readonly key: string;
-  readonly code: string;
-  readonly location: number;
-  readonly repeat: boolean;
-  readonly shiftKey: boolean;
-  readonly altKey: boolean;
-  readonly ctrlKey: boolean;
-  readonly metaKey: boolean;
-}
-
-/**
- * What the trigger does with a keydown while it keeps keys: `keep` a character typing inserts (with Shift or AltGraph, not
- * a shortcut) or a named key the input or its list acts on; `leave` on Tab, which moves the focus on and drops the kept keys;
- * `pass` anything else (a modifier alone, an input method's key, a shortcut), which neither joins nor drops them.
- * @param event The keydown on the trigger.
- * @returns The keeping's verdict.
- */
-function keptKindOf(event: KeyboardEvent): 'keep' | 'leave' | 'pass' {
-  // CMB-KEY-14: an input method's keydown is its own (event.isComposing, `which === 229`).
-  if (event.isComposing || event.which === 229 || PASSING_KEYS.has(event.key)) {
-    return 'pass';
-  }
-  if (event.key === 'Tab') {
-    return 'leave';
-  }
-  if (Array.from(event.key).length === 1) {
-    const altGraph = event.getModifierState('AltGraph');
-    return event.metaKey || ((event.ctrlKey || event.altKey) && !altGraph) ? 'pass' : 'keep';
-  }
-  return !event.ctrlKey && !event.metaKey && !event.altKey && KEPT_NAMED_KEYS.has(event.key) ? 'keep' : 'pass';
-}
-
-function keptKeyOf(event: KeyboardEvent): KeptKey {
-  return {
-    key: event.key,
-    code: event.code,
-    location: event.location,
-    repeat: event.repeat,
-    shiftKey: event.shiftKey,
-    altKey: event.altKey,
-    ctrlKey: event.ctrlKey,
-    metaKey: event.metaKey,
-  };
-}
-
-// The text edit typing a key makes, which a dispatched keydown does not run. `execCommand` makes it through the browser's
-// editing, as typing does (its `beforeinput` and `input` with the `inputType`, the undo history); without it (jsdom), or once
-// the focus has left the field, the text is written at the selection and an `input` event of the same `inputType` follows,
-// which the input's handle classifies as typed.
-function editText(field: HTMLElement, inputType: 'insertText' | 'deleteContentBackward' | 'deleteContentForward', data: string | null): void {
-  const doc = field.ownerDocument;
-  const command = inputType === 'insertText' ? 'insertText' : inputType === 'deleteContentBackward' ? 'delete' : 'forwardDelete';
-  if (activeElement(doc) === field && typeof doc.execCommand === 'function' && doc.queryCommandSupported(command)) {
-    doc.execCommand(command, false, data ?? undefined);
-    return;
-  }
-  if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) || field.readOnly || field.disabled) {
-    return;
-  }
-  const length = field.value.length;
-  let from = field.selectionStart ?? length;
-  let to = field.selectionEnd ?? from;
-  if (from === to && inputType === 'deleteContentBackward') {
-    from = Math.max(0, from - 1);
-  } else if (from === to && inputType === 'deleteContentForward') {
-    to = Math.min(length, to + 1);
-  }
-  if (from === to && data === null) {
-    return;
-  }
-  field.setRangeText(data ?? '', from, to, 'end');
-  field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType, data }));
-}
-
-// The default action of a kept key that its keydown left alone: a character, Backspace and Delete edit a text field, Home
-// and End move its caret; Enter in an input submits its form as the browser's implicit submission would (CMB-FRM-07).
-function runKeyDefault(target: HTMLElement, key: KeptKey): void {
-  if (!isTypeableElement(target)) {
-    return;
-  }
-  if (key.key === 'Enter') {
-    if (target instanceof HTMLInputElement) {
-      submitImplicitly(target);
-    }
-  } else if (key.key === 'Backspace') {
-    editText(target, 'deleteContentBackward', null);
-  } else if (key.key === 'Delete') {
-    editText(target, 'deleteContentForward', null);
-  } else if (key.key === 'Home' || key.key === 'End') {
-    // The caret's move, which a dispatched keydown does not make (an input the `combobox` handle owns moves it itself and
-    // prevents the key, CMB-KEY-06).
-    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
-      const caret = key.key === 'Home' ? 0 : target.value.length;
-      target.setSelectionRange(caret, caret);
-    }
-  } else if (Array.from(key.key).length === 1) {
-    editText(target, 'insertText', key.key);
-  }
-}
-
-// Each kept key, in order, as a keydown and a keyup on the target, with the keydown's default action when no listener
-// prevented it; a key that moved the focus away (Escape's close, an Enter's selection) leaves the rest unrun, as the keys
-// after it would have gone elsewhere.
-function runKeptKeys(target: HTMLElement, keys: readonly KeptKey[]): void {
-  const doc = target.ownerDocument;
-  for (const key of keys) {
-    if (activeElement(doc) !== target) {
-      return;
-    }
-    const init: KeyboardEventInit = { ...key, bubbles: true, cancelable: true, composed: true };
-    if (target.dispatchEvent(new KeyboardEvent('keydown', init))) {
-      runKeyDefault(target, key);
-    }
-    target.dispatchEvent(new KeyboardEvent('keyup', init));
-  }
-}
 
 // The trigger's handle (PTR-02, PTR-03; ComboboxTrigger.tsx:96-100,177-233): a press that is not a touch focuses the input
 // and, with the input outside the popup, keeps the focus there. A press while closed with the input inside the popup waits

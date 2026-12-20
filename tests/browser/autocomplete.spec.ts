@@ -162,6 +162,25 @@ test.describe('<Autocomplete.Root />', () => {
     });
   }
 
+  // Issue 543: Base UI gives the typed text back as the list closes, which without an exit animation is the Escape's commit.
+  // On Server it came a round trip later, and a Backspace right after the Escape shortened the completion.
+  test('port: mode="both": a Backspace right after the Escape shortens the typed text, not the completion, 100 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    if (mode === 'server') {
+      await delayCircuit(page, 100);
+    }
+    const fixture = await goto(page, mode, { mode: 'both' });
+    await typeText(page, 'b');
+    await input(page).press('ArrowDown');
+    await expect(input(page)).toHaveValue('banana');
+
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Backspace');
+
+    await expect(page.getByRole('listbox')).toBeHidden();
+    await settle(fixture);
+    await expect(input(page)).toHaveValue('');
+  });
+
   // The Autocomplete audit's F4 (2026-12-01; AUT-STA-05, AUT-STA-12): a typed query that keeps banana first emits no
   // highlight (AriaCombobox.tsx:1213-1227), so the completion the Backspace cleared stays cleared.
   test('port: mode="both" with autoHighlight lets a Backspace shorten a completed match', async ({ page, mode }) => {

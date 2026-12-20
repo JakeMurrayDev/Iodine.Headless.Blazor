@@ -17,7 +17,7 @@
 // FloatingTreeStore.ts, FloatingTree.tsx, FloatingDelayGroup.tsx; hooks/useClick.ts, useDismiss.ts, useFocus.ts,
 // useClientPoint.ts, useHoverReferenceInteraction.ts, useHoverFloatingInteraction.ts, useHoverShared.ts,
 // useHoverInteractionSharedState.ts; safePolygon.ts; utils/createEventEmitter.ts, event.ts, element.ts, nodes.ts.
-import { classifyClick, dispatchClickWithModifiers, type InteractionType } from './button';
+import { classifyClick, dispatchClickWithModifiers, isButtonElement, isValidLinkElement, type InteractionType } from './button';
 import { decide } from './decide';
 import { activeElement, closest, contains, getTarget, isElement, isHTMLElement, isMouseWithinBounds, observeBackdropInsertions, ownerDocument, ownerWindow, platform } from './dom';
 import { takeEarlyPress } from './early-press';
@@ -1161,6 +1161,10 @@ export function isTopmostOpenSession(session: InteractionSession): boolean {
 
 /** Clears the page-global state of the module: the session map and the delay groups. For tests. */
 export function resetInteractionsForTest(): void {
+  const hold = typeof document === 'undefined' ? undefined : escapeHolds.get(document);
+  if (hold !== undefined) {
+    endEscapeHold(hold);
+  }
   sessions.clear();
   delayGroups.clear();
   managedReferences.clear();
@@ -2185,11 +2189,17 @@ interface HandleChannel extends TwinChannel {
    * @returns The invocation, which rejects when the call cannot reach C#.
    */
   invoke(methodName: string, payload: unknown): Promise<void>;
+  /**
+   * Asks the twin one question (`Ping`), which C# answers after every message it sent before it (the keys behind an Escape).
+   * @returns The invocation.
+   */
+  ping(): Promise<unknown>;
 }
 
 function createHandleChannel(twin: DotNetTwin, numbered: boolean): HandleChannel {
   return Object.assign(createTwinChannel(twin), {
     numbered,
+    ping: () => twin.invokeMethodAsync<unknown>('Ping'),
     request: (payload: unknown) => twin.invokeMethodAsync<boolean | null | undefined>('OnRequest', JSON.stringify(payload)),
     invoke: (methodName: string, payload: unknown) => twin.invokeMethodAsync<void>(methodName, JSON.stringify(payload)),
   });
@@ -2466,7 +2476,14 @@ function rearmDismiss(record: SessionRecord): void {
  * @returns `true` while open, while the press-requested open is the pending request, or while a list's open awaits C#.
  */
 function isOpenForDismissal(record: SessionRecord): boolean {
-  return record.open || record.listOpen !== null || (record.pressOpen !== null && record.pending === record.pressOpen);
+  return record.open || record.listOpen !== null || (record.pressOpen !== null && record.pending === record.pressOpen) || isBarMenuFocusOpening(record);
+}
+
+// Issue 540: the next menu of a bar is open in Base UI from the commit of the arrow key that moved the focus to its trigger,
+// so an Escape right behind that key closes it. On Server its open was in flight, and the Escape closed the menu left behind.
+function isBarMenuFocusOpening(record: SessionRecord): boolean {
+  const asked = record.inFlight;
+  return asked !== null && asked.open && asked.reason === 'trigger-focus' && barMenuOpenRequests.has(record);
 }
 
 /** The session event of an open a press or a list's key asked for that C# answered without opening, or, with `true`, never answered. */
@@ -2804,6 +2821,10 @@ function closeOnEscapeKeyDown(record: SessionRecord, event: KeyboardEvent): void
   if (!isOpenForDismissal(record) || options === null || (options.escapeKey === false && !nestedEscapeGateLifted(record, options, state))) {
     return;
   }
+  // Issue 540: behind the keys an opening list holds, the Escape waits with them.
+  if (escapeKeyHolders.get(record)?.(event) === true) {
+    return;
+  }
   // FLT-KEY-02 (issue 251): the innermost popup decides first, whichever session's document listener runs first.
   const claim = (event as EscapeMarkedEvent)[escapeClaimed];
   if (claim !== undefined && !claim.ran) {
@@ -2883,6 +2904,363 @@ function closeOnEscapeKeyDown(record: SessionRecord, event: KeyboardEvent): void
   if (accepted && sent && record.answered === answeredBefore) {
     state.disarmed = true;
   }
+  if (!channel.synchronous && record.closeInFlight !== null) {
+    holdKeysBehindEscape(record, event);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The keys behind an Escape (issues 540, 542 and 543; ADR 04 Amendments 2026-12-20)
+// ---------------------------------------------------------------------------------------------------------------
+// Base UI closes a popup in its Escape's commit, and the next key meets what the close leaves: the trigger the focus returns
+// to, or a Combobox's input, closed and with its text given back. On Server C# runs the close a round trip later, and a key
+// pressed meanwhile met the closing list: it moved its highlight, chose its item or ran its command, and a Backspace shortened
+// the completed text. So the keys pressed behind an Escape whose close is in flight wait, in order, on the window, before any
+// listener of the page hears them, with their keyups. Once C# has answered the close, and one more question, so that every
+// update of the render that answered it has come, and once a committed close has taken the focus out of the popup, they run
+// as new keydowns and keyups on the element that has the focus then, each with the default action of a typed key where no
+// listener prevented it. The keys pressed until then wait too, also where C# answered before them: a committed close returns
+// the focus once the popup's exit animation has ended, and a key during it met the closing list. A key that opens a list
+// again is held there as any key that opens it. A key the page cannot run
+// again in the same way (Tab, a shortcut, an input method's) and a press drop the keys that wait, and go on as they would:
+// they leave nothing chosen. A close lost with the connection drops them too, as the keys held for a list whose open was lost.
+// WebAssembly closes inside the Escape's keydown, and holds nothing.
+
+/** The keys that wait behind the Escapes of one document. */
+interface EscapeHold {
+  readonly doc: Document;
+  readonly win: Window;
+  /** The sessions whose Escape's close the keys wait for, with the element each Escape was pressed on. */
+  readonly sessions: Map<SessionRecord, Element | null>;
+  /** The keys, in order; `up` once the key's own keyup was held too. */
+  readonly keys: { readonly key: KeptKey; up: boolean }[];
+  readonly stops: (() => void)[];
+  /** Whether every close has been answered and the keys wait for the last question or for the focus. */
+  answered: boolean;
+}
+
+/** The lists that hold the keys after the one that opened them, asked whether they hold an Escape too (composite). */
+const escapeKeyHolders = new WeakMap<SessionRecord, (event: KeyboardEvent) => boolean>();
+
+/**
+ * Names the hold that an Escape of the session waits in, behind the keys a list of the session holds: in Base UI that Escape
+ * meets what those keys left. The dismissal asks it before it closes anything.
+ * @param session The session.
+ * @param holder Holds the Escape and stops it, or answers `false`.
+ */
+export function setEscapeKeyHolder(session: InteractionSession, holder: (event: KeyboardEvent) => boolean): void {
+  escapeKeyHolders.set(session as SessionRecord, holder);
+}
+
+/**
+ * Tells whether C# has opened a popup whose trigger or reference is the element (Combobox's input), from the session's relay,
+ * which can come ahead of the element's own update.
+ * @param element The element.
+ * @returns Whether such a session is open.
+ */
+export function isOpenAt(element: Element): boolean {
+  for (const record of sessions.values()) {
+    if (record.open && (record.domReferenceElement === element || record.triggerElements.hasElement(element))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Hands the keys a list held behind an Escape it ran to the hold that Escape started, as keys pressed behind it.
+ * @param doc The document.
+ * @param events The keydowns, in order.
+ * @returns `false` when the Escape started no hold: its close was not sent, or ran inside it.
+ */
+export function holdBehindEscape(doc: Document, events: readonly KeyboardEvent[]): boolean {
+  const hold = escapeHolds.get(doc);
+  if (hold === undefined) {
+    return false;
+  }
+  for (const event of events) {
+    if (hold.keys.length >= MAX_KEYS_BEHIND_ESCAPE) {
+      endEscapeHold(hold);
+      return true;
+    }
+    hold.keys.push({ key: keptKeyOf(event), up: true });
+  }
+  return true;
+}
+
+/** The most keys an Escape holds; one more drops them all, as a list's held keys do. */
+const MAX_KEYS_BEHIND_ESCAPE = 64;
+
+const escapeHolds = new WeakMap<Document, EscapeHold>();
+
+// The keydowns and keyups the hold runs, which it never holds again.
+const runBehindEscape = new WeakSet<Event>();
+
+// Named keys the hold runs again; any other named key, and a shortcut, ends it.
+const KEYS_BEHIND_ESCAPE: ReadonlySet<string> = new Set([
+  'Enter',
+  'Escape',
+  'Backspace',
+  'Delete',
+  'ArrowDown',
+  'ArrowUp',
+  'ArrowLeft',
+  'ArrowRight',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+]);
+
+// What the hold does with a keydown: `keep` it, let it `pass` (a modifier alone), or `leave`: drop the keys and let it go on.
+// An arrow that moves the caret of a field, and Shift with a named key there, change the selection, which a key run again
+// cannot.
+function behindEscapeKindOf(event: KeyboardEvent): 'keep' | 'pass' | 'leave' {
+  if (event.isComposing || event.which === 229 || event.key === 'Process') {
+    return 'leave';
+  }
+  if (PASSING_KEYS.has(event.key)) {
+    return 'pass';
+  }
+  const target = getTarget(event);
+  if (Array.from(event.key).length === 1) {
+    const altGraph = event.getModifierState('AltGraph');
+    return event.metaKey || ((event.ctrlKey || event.altKey) && !altGraph) ? 'leave' : 'keep';
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey || !KEYS_BEHIND_ESCAPE.has(event.key)) {
+    return 'leave';
+  }
+  if (isTypeableElement(target) && (event.shiftKey || event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+    return 'leave';
+  }
+  return 'keep';
+}
+
+// Whether a key goes to one of the closing popups, their triggers, or the page itself once the popup's element has gone.
+// A key that types a character into a field.
+function isTypedLetter(event: KeyboardEvent): boolean {
+  return Array.from(event.key).length === 1 && isTypeableElement(getTarget(event));
+}
+
+function isBehindEscape(hold: EscapeHold, event: Event): boolean {
+  const target = getTarget(event);
+  if (!isElement(target)) {
+    return false;
+  }
+  if (target === hold.doc.body || target === hold.doc.documentElement) {
+    return true;
+  }
+  for (const [record, pressedOn] of hold.sessions) {
+    if (target === pressedOn || contains(record.floatingElement, target) || record.triggerElements.hasElement(target) || target === record.domReferenceElement) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Holds the keys pressed behind an Escape whose close the session has in flight, until C# has answered it.
+ * @param record The session.
+ * @param event The Escape's keydown.
+ */
+function holdKeysBehindEscape(record: SessionRecord, event: KeyboardEvent): void {
+  const target = getTarget(event);
+  const doc = ownerDocument(record.floatingElement ?? (isElement(target) ? target : null));
+  const win = doc.defaultView;
+  if (win === null) {
+    return;
+  }
+  let hold = escapeHolds.get(doc);
+  if (hold === undefined) {
+    hold = { doc, win, sessions: new Map(), keys: [], stops: [], answered: false };
+    escapeHolds.set(doc, hold);
+    const current = hold;
+    const onKeyDown = (keyEvent: KeyboardEvent): void => {
+      if (runBehindEscape.has(keyEvent) || !isBehindEscape(current, keyEvent)) {
+        return;
+      }
+      const kind = behindEscapeKindOf(keyEvent);
+      // A second Escape right behind the first is the dismissal's own, which knows the close in flight (ADR 04 Amendments
+      // 2026-12-02, 2026-12-04): it is the parent popup's, or dropped. A letter typed into a field is its text: in Base UI it
+      // meets the closing popup, and a Combobox's input opens it again with the text kept. Behind other keys each waits with
+      // them.
+      if (kind === 'pass' || (current.keys.length === 0 && (keyEvent.key === 'Escape' || (kind === 'keep' && isTypedLetter(keyEvent))))) {
+        return;
+      }
+      if (kind === 'leave' || current.keys.length >= MAX_KEYS_BEHIND_ESCAPE) {
+        endEscapeHold(current);
+        return;
+      }
+      keyEvent.preventDefault();
+      keyEvent.stopImmediatePropagation();
+      current.keys.push({ key: keptKeyOf(keyEvent), up: false });
+    };
+    // The keyup of a held key goes with it: a native button's Space clicks on its keyup, and a list's item would hear it.
+    const onKeyUp = (keyEvent: KeyboardEvent): void => {
+      if (runBehindEscape.has(keyEvent)) {
+        return;
+      }
+      const held = current.keys.find(({ key, up }) => !up && key.code === keyEvent.code && key.key.toLowerCase() === keyEvent.key.toLowerCase());
+      if (held !== undefined) {
+        held.up = true;
+        keyEvent.preventDefault();
+        keyEvent.stopImmediatePropagation();
+      }
+    };
+    const onPress = (): void => endEscapeHold(current);
+    win.addEventListener('keydown', onKeyDown, true);
+    win.addEventListener('keyup', onKeyUp, true);
+    win.addEventListener('pointerdown', onPress, true);
+    hold.stops.push(() => {
+      win.removeEventListener('keydown', onKeyDown, true);
+      win.removeEventListener('keyup', onKeyUp, true);
+      win.removeEventListener('pointerdown', onPress, true);
+    });
+  }
+  if (hold.sessions.has(record)) {
+    return;
+  }
+  hold.sessions.set(record, isElement(target) ? target : null);
+  hold.answered = false;
+
+  const current = hold;
+  const unsubscribe = subscribeCloseSettled(record, () => {
+    if (record.closeLost) {
+      endEscapeHold(current);
+    } else if (record.closeInFlight === null && record.closeAwaitingAnswer === null) {
+      settleEscapeHold(current, record);
+    }
+  });
+  hold.stops.push(unsubscribe);
+}
+
+// One closing session has its answer; once all have, the keys wait for the popups to go, and then for one more answer.
+function settleEscapeHold(hold: EscapeHold, record: SessionRecord): void {
+  if (escapeHolds.get(hold.doc) !== hold || hold.answered) {
+    return;
+  }
+  hold.sessions.set(record, null);
+  const waiting = [...hold.sessions.keys()].some((session) => session.closeInFlight !== null || session.closeAwaitingAnswer !== null);
+  if (!waiting) {
+    hold.answered = true;
+    awaitCloseBehindEscape(hold);
+  }
+}
+
+// Whether a session's close has ended on the page: C# canceled it, or the popup is gone or hidden, after its exit animation,
+// and the focus has left it. Base UI returns the focus and gives a Combobox's input back its value's text in that commit.
+function isCloseEnded(record: SessionRecord, focused: Element | null): boolean {
+  if (record.open) {
+    // An Escape that took an open back closes it after it commits: the open that came is not the close canceled.
+    return !record.openTakenBack;
+  }
+  const floating = record.floatingElement;
+  if (floating === null || !floating.isConnected) {
+    return true;
+  }
+  return closest(floating, '[hidden]') !== null && !contains(floating, focused);
+}
+
+// Waits for every closed popup to end on the page, then runs the keys: the render that ends it also gives a Combobox's input
+// back its text, in the same batch. A popup that never ends (one the application keeps shown) ends the wait with the
+// channel's bound.
+function awaitCloseBehindEscape(hold: EscapeHold): void {
+  if (escapeHolds.get(hold.doc) !== hold) {
+    return;
+  }
+  const records = [...hold.sessions.keys()];
+  const channel = records.find((record) => record.channel !== null)?.channel ?? null;
+  let ended = false;
+  const end = (): void => {
+    if (ended || escapeHolds.get(hold.doc) !== hold) {
+      return;
+    }
+    ended = true;
+    runKeysBehindEscape(hold);
+  };
+  const check = (): boolean => {
+    const focused = activeElement(hold.doc);
+    if (records.every((record) => isCloseEnded(record, focused))) {
+      end();
+      return true;
+    }
+    return false;
+  };
+  if (check()) {
+    return;
+  }
+  let frame = 0;
+  const next = (): void => {
+    if (!ended && escapeHolds.get(hold.doc) === hold && !check()) {
+      frame = hold.win.requestAnimationFrame(next);
+    }
+  };
+  frame = hold.win.requestAnimationFrame(next);
+  hold.stops.push(() => hold.win.cancelAnimationFrame(frame));
+  if (channel !== null) {
+    hold.stops.push(channel.whenAnswering(end));
+  }
+}
+
+// Ends the hold and drops what it holds.
+function endEscapeHold(hold: EscapeHold): void {
+  if (escapeHolds.get(hold.doc) === hold) {
+    escapeHolds.delete(hold.doc);
+  }
+  hold.keys.length = 0;
+  for (const stop of hold.stops.splice(0)) {
+    stop();
+  }
+}
+
+// Runs the held keys on the element with the focus, in order, each a microtask after the one before, as a menu bar moves the
+// focus a microtask after its key. A key that starts another hold (an Escape that closes the next popup) hands it the keys
+// after it.
+function runKeysBehindEscape(hold: EscapeHold): void {
+  if (escapeHolds.get(hold.doc) !== hold) {
+    return;
+  }
+  const keys = hold.keys.splice(0).map(({ key }) => key);
+  endEscapeHold(hold);
+  const next = (): void => {
+    const later = escapeHolds.get(hold.doc);
+    if (later !== undefined) {
+      later.keys.push(...keys.splice(0).map((key) => ({ key, up: false })));
+      return;
+    }
+    const key = keys.shift();
+    if (key !== undefined) {
+      runKeyBehindEscape(hold.doc, key);
+      queueMicrotask(next);
+    }
+  };
+  next();
+}
+
+// One held key, as a keydown and a keyup on the focused element, with the default action a typed key has: an edit or an
+// implicit submission in a field, a click of a button or a link on Enter, and of a native button on Space.
+function runKeyBehindEscape(doc: Document, key: KeptKey): void {
+  const focused = activeElement(doc);
+  const target = isHTMLElement(focused) ? focused : doc.body;
+  const init: KeyboardEventInit = { ...key, bubbles: true, cancelable: true, composed: true };
+  const down = new (ownerWindow(target).KeyboardEvent)('keydown', init);
+  runBehindEscape.add(down);
+  const runs = target.dispatchEvent(down);
+  if (runs && isTypeableElement(target)) {
+    runKeyDefault(target, key);
+  } else if (runs && key.key === 'Enter' && (isButtonElement(target) || isValidLinkElement(target))) {
+    target.click();
+  }
+  const up = new (ownerWindow(target).KeyboardEvent)('keyup', init);
+  runBehindEscape.add(up);
+  const clicks = target.dispatchEvent(up) && runs;
+  if (clicks && key.key === ' ' && isNativeButton(target)) {
+    target.click();
+  }
+}
+
+function isNativeButton(element: Element): boolean {
+  return element instanceof HTMLButtonElement || (element instanceof HTMLInputElement && ['button', 'submit', 'reset', 'image'].includes(element.type));
 }
 
 // Dialog's `outsidePress` function (dialog/root/useDialogRoot.ts:43-80) as data: each predicate set narrows the presses
@@ -7762,4 +8140,198 @@ function attachRole(element: HTMLElement | null, options: InteractionsOptions, t
     return attachFloating(element, token, options, twinReference);
   }
   return attachTrigger(element, token, options, twinReference);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Keys run again (moved here from `combobox` on 2026-12-20 for the keys behind an Escape, issue 540)
+// ---------------------------------------------------------------------------------------------------------------
+// A key a module held and runs later goes out as a new keydown and keyup, which a browser gives no default action: the text
+// edit, the caret's Home and End, and an input's implicit submission are made here, as typing would make them.
+
+// The input types whose fields block the implicit submission of a form without a submit button (HTML's "implicit
+// submission").
+const IMPLICIT_SUBMISSION_BLOCKERS: ReadonlySet<string> = new Set([
+  'text',
+  'search',
+  'email',
+  'url',
+  'tel',
+  'password',
+  'date',
+  'month',
+  'week',
+  'time',
+  'datetime-local',
+  'number',
+]);
+
+function isSubmitButton(element: Element): element is HTMLButtonElement | HTMLInputElement {
+  if (element instanceof HTMLButtonElement) {
+    return element.type === 'submit';
+  }
+  return element instanceof HTMLInputElement && (element.type === 'submit' || element.type === 'image');
+}
+
+/**
+ * Submits an input's form as the browser's implicit submission of an Enter in it would (HTML's "implicit submission"):
+ * a click on the form's default button unless it is disabled; without one, the form itself unless another field blocks it.
+ * @param input The input the Enter was pressed in.
+ */
+export function submitImplicitly(input: HTMLInputElement): void {
+  const form = input.form;
+  if (!form) {
+    return;
+  }
+  const fields = Array.from(form.elements);
+  // The default button is the first submit button the form owns in tree order; `form.elements` leaves out image inputs.
+  let button: HTMLButtonElement | HTMLInputElement | undefined;
+  for (const candidate of input.ownerDocument.querySelectorAll('button, input')) {
+    if (isSubmitButton(candidate) && candidate.form === form) {
+      button = candidate;
+      break;
+    }
+  }
+  if (button) {
+    // A disabled default button, its own or its fieldset's, blocks the submission.
+    if (!button.matches(':disabled')) {
+      button.click();
+    }
+    return;
+  }
+  const blockers = fields.filter((field) => field instanceof HTMLInputElement && IMPLICIT_SUBMISSION_BLOCKERS.has(field.type)).length;
+  if (blockers <= 1) {
+    form.requestSubmit();
+  }
+}
+
+// Keys pressed alone to modify the next one, and an input method's: they pass the keeping and neither join nor drop it.
+export const PASSING_KEYS: ReadonlySet<string> = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock', 'Dead', 'Process']);
+
+// The named keys the input inside the popup or its list acts on: the text edits, the selection and the close, the list's
+// navigation and the caret's Home and End (CMB-KEY-06).
+const KEPT_NAMED_KEYS: ReadonlySet<string> = new Set(['Backspace', 'Delete', 'Enter', 'Escape', 'ArrowDown', 'ArrowUp', 'Home', 'End']);
+
+/** What the replay of a kept key needs of its keydown. */
+export interface KeptKey {
+  readonly key: string;
+  readonly code: string;
+  readonly location: number;
+  readonly repeat: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+}
+
+/**
+ * What the trigger does with a keydown while it keeps keys: `keep` a character typing inserts (with Shift or AltGraph, not
+ * a shortcut) or a named key the input or its list acts on; `leave` on Tab, which moves the focus on and drops the kept keys;
+ * `pass` anything else (a modifier alone, an input method's key, a shortcut), which neither joins nor drops them.
+ * @param event The keydown on the trigger.
+ * @returns The keeping's verdict.
+ */
+export function keptKindOf(event: KeyboardEvent): 'keep' | 'leave' | 'pass' {
+  // CMB-KEY-14: an input method's keydown is its own (event.isComposing, `which === 229`).
+  if (event.isComposing || event.which === 229 || PASSING_KEYS.has(event.key)) {
+    return 'pass';
+  }
+  if (event.key === 'Tab') {
+    return 'leave';
+  }
+  if (Array.from(event.key).length === 1) {
+    const altGraph = event.getModifierState('AltGraph');
+    return event.metaKey || ((event.ctrlKey || event.altKey) && !altGraph) ? 'pass' : 'keep';
+  }
+  return !event.ctrlKey && !event.metaKey && !event.altKey && KEPT_NAMED_KEYS.has(event.key) ? 'keep' : 'pass';
+}
+
+export function keptKeyOf(event: KeyboardEvent): KeptKey {
+  return {
+    key: event.key,
+    code: event.code,
+    location: event.location,
+    repeat: event.repeat,
+    shiftKey: event.shiftKey,
+    altKey: event.altKey,
+    ctrlKey: event.ctrlKey,
+    metaKey: event.metaKey,
+  };
+}
+
+// The text edit typing a key makes, which a dispatched keydown does not run. `execCommand` makes it through the browser's
+// editing, as typing does (its `beforeinput` and `input` with the `inputType`, the undo history); without it (jsdom), or once
+// the focus has left the field, the text is written at the selection and an `input` event of the same `inputType` follows,
+// which the input's handle classifies as typed.
+function editText(field: HTMLElement, inputType: 'insertText' | 'deleteContentBackward' | 'deleteContentForward', data: string | null): void {
+  const doc = field.ownerDocument;
+  const command = inputType === 'insertText' ? 'insertText' : inputType === 'deleteContentBackward' ? 'delete' : 'forwardDelete';
+  if (activeElement(doc) === field && typeof doc.execCommand === 'function' && doc.queryCommandSupported(command)) {
+    doc.execCommand(command, false, data ?? undefined);
+    return;
+  }
+  if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) || field.readOnly || field.disabled) {
+    return;
+  }
+  const length = field.value.length;
+  let from = field.selectionStart ?? length;
+  let to = field.selectionEnd ?? from;
+  if (from === to && inputType === 'deleteContentBackward') {
+    from = Math.max(0, from - 1);
+  } else if (from === to && inputType === 'deleteContentForward') {
+    to = Math.min(length, to + 1);
+  }
+  if (from === to && data === null) {
+    return;
+  }
+  field.setRangeText(data ?? '', from, to, 'end');
+  field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType, data }));
+}
+
+// The default action of a kept key that its keydown left alone: a character, Backspace and Delete edit a text field, Home
+// and End move its caret; Enter in an input submits its form as the browser's implicit submission would (CMB-FRM-07).
+export function runKeyDefault(target: HTMLElement, key: KeptKey): void {
+  if (!isTypeableElement(target)) {
+    return;
+  }
+  if (key.key === 'Enter') {
+    if (target instanceof HTMLInputElement) {
+      submitImplicitly(target);
+    }
+  } else if (key.key === 'Backspace') {
+    editText(target, 'deleteContentBackward', null);
+  } else if (key.key === 'Delete') {
+    editText(target, 'deleteContentForward', null);
+  } else if (key.key === 'Home' || key.key === 'End') {
+    // The caret's move, which a dispatched keydown does not make (an input the `combobox` handle owns moves it itself and
+    // prevents the key, CMB-KEY-06).
+    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+      const caret = key.key === 'Home' ? 0 : target.value.length;
+      if (key.shiftKey) {
+        // With Shift the selection grows from its anchor, the end the caret did not move last, to the start or the end.
+        const anchor = (target.selectionDirection === 'backward' ? target.selectionEnd : target.selectionStart) ?? caret;
+        target.setSelectionRange(Math.min(anchor, caret), Math.max(anchor, caret), caret < anchor ? 'backward' : 'forward');
+      } else {
+        target.setSelectionRange(caret, caret);
+      }
+    }
+  } else if (Array.from(key.key).length === 1) {
+    editText(target, 'insertText', key.key);
+  }
+}
+
+// Each kept key, in order, as a keydown and a keyup on the target, with the keydown's default action when no listener
+// prevented it; a key that moved the focus away (Escape's close, an Enter's selection) leaves the rest unrun, as the keys
+// after it would have gone elsewhere.
+export function runKeptKeys(target: HTMLElement, keys: readonly KeptKey[]): void {
+  const doc = target.ownerDocument;
+  for (const key of keys) {
+    if (activeElement(doc) !== target) {
+      return;
+    }
+    const init: KeyboardEventInit = { ...key, bubbles: true, cancelable: true, composed: true };
+    if (target.dispatchEvent(new KeyboardEvent('keydown', init))) {
+      runKeyDefault(target, key);
+    }
+    target.dispatchEvent(new KeyboardEvent('keyup', init));
+  }
 }

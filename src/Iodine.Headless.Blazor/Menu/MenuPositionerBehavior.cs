@@ -223,6 +223,13 @@ internal sealed class MenuPositionerBehavior : IAsyncDisposable
         openMethod = subscription.Select(MenuSelectors.OpenMethod);
         closeDelay = subscription.Select(MenuSelectors.CloseDelay);
         disabled = subscription.Select(MenuSelectors.Disabled);
+
+        // Issue 540 (decided by the owner 2026-12-20): Base UI's Positioner mounts in the open's commit and tells the tree of
+        // the open there, so the bar closes the menu the arrow left before the next key. The after-render waits on Server for
+        // the browser to acknowledge the render; an Escape within that round trip closed the new menu before the bar heard
+        // it open, and the menu left behind stayed open. The positioner registers as it is created, in the open's render; the
+        // after-render keeps it registered while it renders an element.
+        menu.SetPositionerRegistered(true);
     }
 
     /// <summary>Applies the positioner's parameters.</summary>

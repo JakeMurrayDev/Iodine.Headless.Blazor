@@ -9,8 +9,13 @@ type List = 'menu' | 'menu-div' | 'select' | 'select-div' | 'combobox' | 'combob
 type Ending = {
   /** What ran or was chosen, in order. */
   ran?: string | RegExp;
-  /** The keys end on an open list: the first one still, or one they opened again. */
-  open?: 'still' | 'again';
+  /**
+   * What WebAssembly runs where that depends on when a key comes, as it does in Base UI: a key during the exit animation of
+   * a list meets that list. Server holds the keys until the list has gone, so it ends as `ran` says.
+   */
+  wasm?: RegExp;
+  /** The keys end on an open list: the first one still, one they opened again, or one they opened again more than once. */
+  open?: 'still' | 'again' | 'reopened';
   /** That list has no items, and the page hides it. */
   hidden?: true;
   /** What the input shows. */
@@ -31,7 +36,7 @@ type Ending = {
 const LATE = ['15/100', '120/100', '120/300'];
 // With a delay of 100 ms the open had come by the second key.
 const LATEST = ['15/100', '120/300'];
-const OPENS = { still: /^\+[a-z]+$/, again: /^\+[a-z]+ -[a-z]+ \+[a-z]+$/, closed: /^\+[a-z]+ (.* )?-[a-z]+$/ };
+const OPENS = { still: /^\+[a-z]+$/, again: /^\+[a-z]+ -[a-z]+ \+[a-z]+$/, reopened: /^\+[a-z]+( -[a-z]+ \+[a-z]+){2,}$/, closed: /^\+[a-z]+ (.* )?-[a-z]+$/ };
 const rows: [List, string, Ending, string[]][] = [
   ['menu', 'Space Space', { ran: 'one' }, LATE],
   ['menu', 'Enter t Enter', { ran: 'two' }, LATE],
@@ -94,6 +99,25 @@ const rows: [List, string, Ending, string[]][] = [
   ['combobox', 'b ArrowDown Enter Tab', { ran: 'Berlin', text: 'Berlin', focus: 'autocomplete' }, LATE],
   // The text the Enter chose comes after the select-all, and the letters replace all of it.
   ['combobox-auto', 'b Enter ControlOrMeta+a p a Enter', { ran: 'Berlin Paris', text: 'Paris' }, LATE],
+  // Issues 540 and 542: the keys after an Escape meet the closed list, which opens again from its selected item. Base UI 1.9.0
+  // gives the first arrow to the closing list at 120 ms a key and ends on Bern (12 of 12 runs, 2026-12-20,
+  // artifacts/release-readiness/probes/baseui-select-1.9.0); WebAssembly does either, by when the key comes.
+  ['select', 'Enter ArrowDown Escape ArrowDown ArrowDown Enter', { ran: 'Lima', wasm: /^(Lima|Bern)$/ }, LATE],
+  // A key during the exit of the list a choice closed meets that list in Base UI too: the Enter that opens the list again, and
+  // the letter that a closed Combobox types after the text its value gives back. The Enter is lost then: the arrow behind it
+  // opens the list on Lima, and the last Enter chooses Lima again. Base UI 1.9.0 ends so in 11 of 12 runs at 120 ms a key,
+  // its focus on the closing list until the exit ends (SelectPopup.tsx:482); there the Enter in the exit chooses Lima once
+  // more as well (2026-12-20, artifacts/release-readiness/probes/baseui-select-1.9.0).
+  ['select', 'Enter ArrowDown Enter Enter ArrowDown Enter', { ran: /^Lima( Lisbon| Lima)?$/ }, LATE],
+  ['menu', 'Enter Escape ArrowDown ArrowUp ArrowUp Enter', { ran: 'two' }, LATE],
+  ['file', 'Enter ArrowRight Escape ArrowLeft Enter Enter', { ran: 'new' }, LATE],
+  ['chips', 'l Enter l Escape ArrowUp Enter', { ran: 'Paris', open: 'reopened' }, LATE],
+  ['combobox', 'b Enter b ArrowDown Enter', { ran: /^(Berlin)?$/ }, LATE],
+  // The closing list gives the input back the text of its value, which has none.
+  ['combobox', 'b ArrowDown Escape Enter', { text: '' }, LATE],
+  ['autocomplete', 'b ArrowDown Escape Enter', { text: 'b' }, LATE],
+  // The owner's list of 2026-12-19: Shift+Home behind an Enter selects the text, and the letter after it replaces it.
+  ['autocomplete', 'b e Enter Shift+Home x', { open: 'again', hidden: true, text: 'x' }, LATE],
 ];
 
 // Past 300 ms a submenu's item runs some fifteen one-way delays after the first key, later than an assertion waits.
@@ -106,8 +130,9 @@ for (const { delay, pace } of [
   test.describe(`${pace} ms a key, ${delay} ms one way`, () => {
     test.beforeEach(({ mode }) => test.skip(mode === 'wasm' && delay > 0, 'no circuit'));
 
-    for (const [list, keys, { ran = '', open, hidden = false, text, focus = list }, changed] of rows) {
+    for (const [list, keys, { ran: ranOnServer = '', wasm, open, hidden = false, text, focus = list }, changed] of rows) {
       test(`${list}: ${keys}`, sameOnRc2(!changed.includes(`${pace}/${delay}`)), async ({ page, mode }) => {
+        const ran = mode === 'wasm' && wasm !== undefined ? wasm : ranOnServer;
         const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay });
         const trigger = page.locator(`#${list}`);
         await popupScripts(page);

@@ -3703,13 +3703,21 @@ describe('list navigation rows without a Base UI title (port)', () => {
       harness.popup.updateSession({ session: { dismiss: {} } });
       const waits = (): boolean => holdListKey(harness.reference, new KeyboardEvent('keydown', { key: 'Enter', cancelable: true }), () => {});
       keyDown(harness.reference, 'ArrowDown');
-      expect(waits()).toBe(true);
+      // No key waits for this open: behind one, the Escape would wait too (issue 540).
       keyDown(harness.reference, 'Escape');
       expect(waits()).toBe(false);
       if (when === 'a text asked for another') {
         expectListOpen(harness.reference, true);
       } else if (when === 'an arrow key asked for another') {
+        // The arrow waits behind the Escape until C# has answered its close (issue 540), and runs then where the focus is.
+        harness.reference.focus();
         keyDown(harness.reference, 'ArrowDown');
+        expect(waits()).toBe(false);
+        declines = (opens: boolean): boolean => opens;
+        harness.popup.runRequests();
+        await settle();
+        await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+        await settle();
       } else if (when === 'a press asked for another') {
         fireClick(harness.reference);
       } else {
@@ -3926,16 +3934,27 @@ describe('list navigation rows without a Base UI title (port)', () => {
       }
     });
 
-    it.each(open)('port: after %s run on no later open once Escape was pressed', { tags: ['coverage'] }, async (_, request) => {
+    // Issue 540: in Base UI the keys meet the open list in order, the Escape after them too. It took the open back at once, so a
+    // menu bar's Escape behind an arrow that switched menus closed the first menu, and the keys after it ran on the second.
+    it.each(open)('port: after %s an Escape waits with them, and runs after them', { tags: ['coverage'] }, async (_, request) => {
       const { harness, chosen, commit } = pending();
       request(harness);
-      ['ArrowDown', 'Enter', 'Escape'].forEach((key) => keyDown(harness.reference, key));
-      commit();
-      await waitFor(() => {
-        expect(harness.floating).not.toBeNull();
-      });
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      expect(chosen).toEqual([]);
+      const escapes: boolean[] = [];
+      const onKeyDown = (event: KeyboardEvent): void => void (event.key === 'Escape' && escapes.push(event.isTrusted));
+      document.addEventListener('keydown', onKeyDown);
+      try {
+        ['ArrowDown', 'Enter', 'Escape'].forEach((key) => keyDown(harness.reference, key));
+        const asked = harness.openRequests.length;
+        expect(escapes).toEqual([]);
+        commit();
+        await waitFor(() => {
+          expect(chosen).toEqual(['item-1']);
+        });
+        expect(escapes).toHaveLength(1);
+        expect(harness.openRequests.length).toBeGreaterThanOrEqual(asked);
+      } finally {
+        document.removeEventListener('keydown', onKeyDown);
+      }
     });
 
     // The third review of the fixes, 2026-12-16: the Enter came before the Tab, so in Base UI its item had run by then. The

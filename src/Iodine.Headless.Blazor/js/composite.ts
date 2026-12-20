@@ -32,6 +32,7 @@ import {
   getSession,
   isDialogSession,
   hasMovedOn,
+  holdBehindEscape,
   isOpenTakenBack,
   isTypeableElement,
   isVirtualClick,
@@ -46,6 +47,7 @@ import {
   openingTriggerOf,
   releaseSession,
   requestListOpen,
+  setEscapeKeyHolder,
   type CloseBehindKeptKeys,
   type InteractionSession,
   type ListMovedOn,
@@ -1477,7 +1479,7 @@ interface AttachedElement extends HTMLElement {
   [listKeyHold]?: (event: KeyboardEvent, replay: (open: boolean) => void) => boolean;
   [typedListOpen]?: (expected: boolean | 'answered' | 'declined', highlightsFirst: boolean, again: boolean) => void;
   [heldKeysKeep]?: () => void;
-  [heldKeyQuery]?: (event: KeyboardEvent) => boolean;
+  [heldKeyQuery]?: (event: KeyboardEvent | null) => boolean;
   [submenuArrival]?: () => void;
   [listHighlightClear]?: (event: Event | undefined) => boolean;
 }
@@ -2469,6 +2471,15 @@ export function holdListKey(element: Element | null | undefined, event: Keyboard
  */
 export function isListKeyHeld(element: Element, event: KeyboardEvent): boolean {
   return (element as AttachedElement)[heldKeyQuery]?.(event) === true;
+}
+
+/**
+ * Tells whether the list holds any key for an open or an attach that has not come.
+ * @param element The element with an attached reference list handle.
+ * @returns Whether it holds one.
+ */
+export function listHoldsKeys(element: Element): boolean {
+  return (element as AttachedElement)[heldKeyQuery]?.(null) === true;
 }
 
 /**
@@ -4103,6 +4114,38 @@ function dropsHeldKeys(event: KeyboardEvent, list: CompositeListOptions): boolea
   return event.key === TAB || event.key === 'Escape';
 }
 
+// Issue 540: in Base UI the keys pressed after the one that opens a list meet the open list in order, so an Escape behind them
+// closes what they left, such as the next menu of a bar an arrow switched to. Behind the keys an open list holds, an Escape
+// waits with them, wherever it is pressed: the popup's dismissal asks first (setEscapeKeyHolder), as it hears the trigger's
+// keydown before the list does. It is stopped until it runs, as a new keydown where the focus is then; the keys behind it
+// wait for its close (holdBehindEscape). With no key held, it takes the open back at once, as before.
+function holdEscapeBehindKeys(state: ListState, event: KeyboardEvent): boolean {
+  const last = state.heldKeys.at(-1);
+  if (
+    last === undefined ||
+    !state.heldOpen ||
+    event.key !== 'Escape' ||
+    isComposingKey(event) ||
+    replayedKeys.get(event)?.list === state ||
+    state.heldKeys.length >= MAX_HELD_KEYS ||
+    last.handle.list().virtual === true ||
+    state.heldKeys.some((held) => held.event === event)
+  ) {
+    return false;
+  }
+  event.stopImmediatePropagation();
+  const { handle } = last;
+  const run = (held: KeyboardEvent): void => {
+    if (state.floating === null) {
+      replayOn(handle.element, state, held);
+    } else {
+      replayOnHighlight(state, held);
+    }
+  };
+  pushHeldKey(state, { handle, event, run, followers: [], typeahead: false });
+  return true;
+}
+
 // Drops the held keys and their bound.
 function dropHeldKeys(state: ListState): void {
   state.heldKeys = [];
@@ -4167,6 +4210,7 @@ function holdForTrigger(state: ListState, session: InteractionSession, trigger: 
 // Holds one more key; the first starts the bound on the wait.
 function pushHeldKey(state: ListState, key: HeldKey): void {
   state.heldKeys.push(key);
+  setEscapeKeyHolder(key.handle.session, (event) => holdEscapeBehindKeys(state, event));
   if (state.heldBound === null) {
     boundHeldKeys(state, key.handle);
     awaitsShow(state, key.handle.session);
@@ -4251,6 +4295,9 @@ function holdKey(state: ListState, handle: ListHandle, dispatch: KeyDispatch, ru
     return false;
   }
   const kind = heldKindOf(state, handle, event, open);
+  if (kind === null && open && holdEscapeBehindKeys(state, event)) {
+    return true;
+  }
   if (kind === null) {
     // A closed list's held characters only wait for its items, so they survive the keys the list leaves alone, such as the
     // Tab that moves on; an open drops them.
@@ -4455,6 +4502,9 @@ function holdPressedKey(state: ListState, handle: ListHandle, event: KeyboardEve
     if (event.target !== handle.element && !itemOfEvent(state, event)) {
       return false;
     }
+    if (kind === null && holdEscapeBehindKeys(state, event)) {
+      return true;
+    }
     if (kind === null && !activates) {
       if (dropsHeldKeys(event, handle.list())) {
         dropHeldKeys(state);
@@ -4556,6 +4606,9 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
       follower(state.heldOpen);
     }
     const rest = held.slice(position + 1);
+    if (key.event.key === 'Escape' && holdBehindEscape(ownerDocument(key.handle.element), rest.map(({ event }) => event))) {
+      return;
+    }
     if (!state.heldOpen && openingTriggerOf(session) !== null) {
       // The key asked for the open, again after C# declined one: the rest wait for it.
       beginHolding(state, true);
@@ -4591,12 +4644,15 @@ function runKeysWhereFocusWent(state: ListState, keys: readonly HeldKey[], befor
   if (!doc || !state.heldOpen || now === before || !isOutside(state, now)) {
     return false;
   }
-  for (const { event } of keys) {
+  for (const [position, { event }] of keys.entries()) {
     const focused = activeElement(doc) as AttachedElement | null;
     if (!isHTMLElement(focused) || !(focused[listKeyHold] || focused.closest('[role="menu"]'))) {
       break;
     }
     replayOn(focused, state, event);
+    if (event.key === 'Escape' && holdBehindEscape(doc, keys.slice(position + 1).map((key) => key.event))) {
+      break;
+    }
   }
   return true;
 }
@@ -5352,7 +5408,7 @@ function attachList(
   };
   if (!isFloating) {
     element[listKeyHold] = (event, replay) => holdFollowedKey(state, handle, event, replay);
-    element[heldKeyQuery] = (event) => state.heldKeys.some((held) => held.event === event);
+    element[heldKeyQuery] = (event) => (event === null ? state.heldKeys.length > 0 : state.heldKeys.some((held) => held.event === event));
     element[heldKeysKeep] = () => {
       state.heldForEnter = state.heldKeys.length;
     };

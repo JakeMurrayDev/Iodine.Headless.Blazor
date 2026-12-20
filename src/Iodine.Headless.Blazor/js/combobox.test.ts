@@ -13,12 +13,11 @@ import {
   createAttach,
   isTypedInput,
   resolveCommittedValue,
-  submitImplicitly,
   type ComboboxInputChange,
   type ComboboxOptions,
 } from './combobox';
 import { FOCUS_OUT_CLOSE_REPORT, attach as attachFocusManager, resetFocusManagerState } from './focus-manager';
-import { resetInteractionsForTest } from './interactions';
+import { resetInteractionsForTest, submitImplicitly } from './interactions';
 import { detectPlatform } from './platform';
 import type { TwinHandle } from './twin';
 import { resetFrameScheduler } from './transitions';
@@ -2084,6 +2083,25 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       return { harness, handle, fake, input: harness.reference as HTMLInputElement, clicks, allowOpen, show };
     }
 
+    // Issue 540 (decided by the owner 2026-12-20): Base UI's typed change clears the highlight (CMB-KEY-17), so an Enter typed
+    // before the query's open with nothing to highlight closes the list. It waited two more round trips for the list's attach.
+    it.each([
+      ['nothing can highlight an item', {}, 1],
+      ['the typed change highlights the first item', { autoHighlight: 'input-change' as const }, 0],
+    ])('port: an Enter typed before the open of the query goes once C# answered the query, without the list\'s attach, when %s', (_, extra, closes) => {
+      const { harness, input, fake, allowOpen, show } = typed(extra, () => false);
+      typeInto(input, 'p');
+      const enter = keyDown(input, 'Enter');
+      expect([enter.defaultPrevented, fake.reported('OnEnterClose').length]).toEqual([true, 0]);
+
+      allowOpen();
+      harness.popup.setOpen(true, 'input-change');
+      harness.showList();
+      show(1);
+
+      expect(fake.reported('OnEnterClose').length).toBe(closes);
+    });
+
     it.each([
       ['before the query\'s answer', true],
       ['after the query\'s answer', false],
@@ -2645,6 +2663,32 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         expect([harness.popup.changes.slice(asked).map((change) => change.open), clicks, fake.reported('OnEnterClose').length]).toEqual([[true], [], 1]);
       });
 
+      // The owner's list of 2026-12-19: Shift with Home or End selects the text from the caret, as typed. Held behind an
+      // Enter and run again, it moved the caret and selected nothing.
+      it.each([
+        ['Shift+Home', ['Shift+Home'], [0, 2, 'backward']],
+        ['Home, then Shift+End', ['Home', 'Shift+End'], [0, 2, 'forward']],
+      ] as const)('port: %s behind an Enter selects the text as typed once the Enter has run', (_, keys, selection) => {
+        const list = typed();
+        const { harness, input } = list;
+        typeInto(input, 'p');
+        typeInto(input, 'pa');
+        keyDown(input, 'Enter');
+        const held = keys.map((name) => {
+          const [shift, key] = name.startsWith('Shift+') ? [true, name.slice(6)] : [false, name];
+          const event = new KeyboardEvent('keydown', { key, shiftKey: shift, bubbles: true, cancelable: true, composed: true });
+          input.dispatchEvent(event);
+          return event.defaultPrevented;
+        });
+        arrive(list);
+        expect([held, input.selectionStart, input.selectionEnd]).toEqual([keys.map(() => true), 2, 2]);
+
+        harness.setOpen(false);
+        list.handle.update(options({ open: false, inputAck: 2, keyAck: 1 }));
+
+        expect([input.value, input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual(['pa', ...selection]);
+      });
+
       it('port: an Escape after an Enter that chooses an item waits for it', () => {
         const list = typed();
         const { input, clicks, fake } = list;
@@ -2675,6 +2719,30 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         harness.setOpen(true);
         list.handle.update(options({ open: true, mounted: true, listId: `${harness.popup.token}-floating`, valueRevision: 1, inputAck: 2, keyAck: 1 }));
         expect(clicks).toEqual(['apple', 'lemon']);
+      });
+
+      // Issue 540 (decided by the owner 2026-12-20): an Escape behind a letter that waited for an Enter is the popup's that the
+      // letter opens, as in Base UI. It waited for the input's own answer to the letter, a round trip after the open showed.
+      it('port: an Escape behind a letter typed after an Enter closes the popup the letter opens as it shows, before the input\'s update', async () => {
+        const list = typed();
+        const { harness, input, fake } = list;
+        harness.popup.updateSession({ session: { dismiss: {} } });
+        typeInto(input, 'p');
+        ['Enter', 'm', 'Escape'].forEach((key) => keyDown(input, key));
+        arrive(list);
+        harness.setOpen(false);
+        list.handle.update(options({ open: false, listId: `${harness.popup.token}-floating`, value: '', valueRevision: 1, inputAck: 1, keyAck: 1 }));
+        expect([input.value, harness.floating]).toEqual(['m', null]);
+
+        const asked = harness.popup.changes.length;
+        harness.setItems(['lemon', 'lime']);
+        harness.showList();
+        harness.setOpen(true);
+        input.setAttribute('aria-expanded', 'true');
+        await Promise.resolve();
+
+        const closes = harness.popup.changes.slice(asked).filter(({ open }) => !open).map(({ details }) => details.reason);
+        expect([closes, fake.reported('OnClear').length]).toEqual([['escape-key'], 0]);
       });
 
       // The popup of the last choice was closing: its list took the arrow before C# had sent it the query's items and selection,

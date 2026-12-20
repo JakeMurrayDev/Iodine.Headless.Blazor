@@ -3690,6 +3690,66 @@ describe('useDismiss', () => {
       });
     });
 
+    // Issue 540 (ADR 04 Amendments 2026-12-20): Base UI's Escape closes the popup before the next keydown, which meets what the
+    // close left: the trigger, or the closing list during its exit. On Server the close was a round trip away, and the keys
+    // pressed behind the Escape chose in the popup still open.
+    it('port: on Server the keys pressed behind an Escape wait for its close, then run in order where the focus is', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      const floating = element('div');
+      floating.tabIndex = -1;
+      popup.attachFloating(floating);
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(`${event.key}@trigger`));
+      floating.addEventListener('keydown', (event) => seen.push(`${event.key}@popup`));
+      floating.focus();
+
+      keyDown(floating);
+      const held = [keyDown(floating, { key: 'ArrowDown' }), keyDown(floating, { key: 'Enter' })];
+      expect([held.map((event) => event.defaultPrevented), seen]).toEqual([[true, true], ['Escape@popup']]);
+
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      expect([popup.open, seen]).toEqual([false, ['Escape@popup']]);
+      floating.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(seen).toEqual(['Escape@popup', 'ArrowDown@trigger', 'Enter@trigger']);
+    });
+
+    // The Combobox's titles of reopening during the close animation: in Base UI a letter typed into the input after the Escape
+    // meets the closing popup and opens it again, its text kept. Held until the exit had ended, the text the close gives back
+    // was written over it.
+    it('port: on Server a letter typed into a field behind an Escape types at once, unless keys are held before it', () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const floating = element('div');
+      popup.attachFloating(floating);
+      const field = element('input');
+      field.focus();
+
+      keyDown(field);
+      const letter = keyDown(field, { key: 'a' });
+      const arrow = keyDown(field, { key: 'ArrowDown' });
+      const next = keyDown(field, { key: 'b' });
+
+      expect([letter.defaultPrevented, arrow.defaultPrevented, next.defaultPrevented]).toEqual([false, true, true]);
+    });
+
+    it('port: on WebAssembly the keys behind an Escape run at once, its close committed in it', () => {
+      const popup = harness({ open: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const floating = element('div');
+      popup.attachFloating(floating);
+
+      keyDown(floating);
+      const arrow = keyDown(floating, { key: 'ArrowDown' });
+
+      expect([popup.open, arrow.defaultPrevented]).toEqual([false, false]);
+    });
+
     it('port: on Server a session that requested a close stays disarmed until C# answers, so a second Escape before the answer requests nothing', async () => {
       const popup = harness({ open: true, commit: false });
       popup.attachSession({ session: { dismiss: {} } });
