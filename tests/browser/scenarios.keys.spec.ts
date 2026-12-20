@@ -270,3 +270,55 @@ test.describe('behind an Enter', () => {
     });
   }
 });
+
+test.describe('a press behind an Enter', () => {
+  // Issue 547: a press right behind the Enter that chooses, elsewhere or on the Select's own button, then letters. In Base UI
+  // the Enter's choice commits before the press's events arrive, so the press meets the list it closed: elsewhere it takes the
+  // focus, and the letters go there; on the button it opens the list again, and the letters move its highlight. On Server the
+  // press closed the list before the choice reached C#, or landed on the list still shown, and the letters chose another item.
+  // The keys come from the closed button (`closed`), or from the list once it has the focus (`open`). Without a delay each row
+  // is coverage on both modes. With one, the rows are those where the press meets the list the Enter waits in or the list
+  // still shown: a press elsewhere that comes before the list shows takes the focus out of it, and the keys the list holds up
+  // to the Enter run before the close, as since 2026-12-16 (`composite-list.test.ts`); a press that comes after the close
+  // meets the closed list.
+  const rows: (readonly [start: 'closed' | 'open', target: 'notes' | 'select', pace: number, delay: number])[] = [
+    ...(['closed', 'open'] as const).flatMap((start) => (['notes', 'select'] as const).flatMap((target) => [15, 120].map((pace) => [start, target, pace, 0] as const))),
+    ...[50, 100, 300].flatMap((delay) => [15, 120].map((pace) => ['closed', 'select', pace, delay] as const)),
+    ['closed', 'notes', 120, 50],
+    ...(['notes', 'select'] as const).flatMap((target) => [[15, 50], [15, 100], [120, 100], [15, 300], [120, 300]].map(([pace, delay]) => ['open', target, pace!, delay!] as const)),
+  ];
+  for (const [start, target, pace, delay] of rows) {
+    const keys = start === 'closed' ? 'Enter ArrowDown Enter' : 'ArrowDown Enter';
+    const where = target === 'notes' ? 'elsewhere' : 'on its button';
+    test(`a press ${where} right behind the Enter that chooses keeps the choice, and the letters after it go where it went: ${start}: ${keys}: ${pace} ms a key, ${delay} ms one way`, sameOnRc2(delay === 0), async ({ page, mode }) => {
+      test.skip(mode === 'wasm' && delay > 0, 'no circuit');
+      const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay });
+      await popupScripts(page);
+      const trigger = page.locator('#select');
+      const box = (await page.locator(`#${target}`).boundingBox())!;
+      await trigger.focus();
+      if (start === 'open') {
+        await page.keyboard.press('Enter');
+        await expect(page.locator('.sc-popup:visible [role="option"]:focus')).toHaveText('Bern');
+      }
+      for (const key of [...keys.split(' '), 'press', 'p', 'a']) {
+        await (key === 'press' ? page.mouse.click(box.x + box.width / 2, box.y + box.height / 2) : page.keyboard.press(key));
+        await page.waitForTimeout(pace);
+      }
+      const ran = page.getByLabel('Ran', { exact: true });
+      await expect(ran).toContainText('Lima');
+      if (target === 'notes') {
+        await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS.closed);
+        await expect(page.locator('.sc-popup:visible')).toHaveCount(0);
+        await expect(page.locator('#notes')).toBeFocused();
+        await expect(page.locator('#notes')).toHaveValue('pa');
+      } else {
+        await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS.again);
+        await expect(page.locator('.sc-popup:visible [role="option"]:focus')).toHaveText('Paris');
+      }
+      await expect(ran).toHaveText('Lima');
+      await expect(trigger).toHaveText('Lima');
+      await expectNoProblems(page, scenario);
+    });
+  }
+});
