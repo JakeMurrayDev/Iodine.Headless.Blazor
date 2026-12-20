@@ -5,7 +5,7 @@ import { expectNoProblems, openScenario, popupScripts, sameOnRc2 } from './scena
 // each key meets the open list of the one before it; on Server the open takes several round trips, and a key that met the
 // page half open closed the list again, was lost, or ran another item. Each row has to end as it does on WebAssembly.
 
-type List = 'menu' | 'menu-div' | 'select' | 'select-div' | 'combobox' | 'combobox-auto' | 'autocomplete' | 'chips' | 'select-several' | 'combobox-refuses' | 'menu-refuses' | 'file' | 'edit';
+type List = 'menu' | 'menu-div' | 'menu-handle' | 'select' | 'select-div' | 'combobox' | 'combobox-auto' | 'autocomplete' | 'chips' | 'select-several' | 'combobox-refuses' | 'menu-refuses' | 'file' | 'edit';
 type Ending = {
   /** What ran or was chosen, in order. */
   ran?: string | RegExp;
@@ -36,6 +36,8 @@ type Ending = {
 const LATE = ['15/100', '120/100', '120/300'];
 // With a delay of 100 ms the open had come by the second key.
 const LATEST = ['15/100', '120/300'];
+// And the cell without a delay, on both render modes.
+const EVERY = ['120/0', ...LATE];
 const OPENS = { still: /^\+[a-z]+$/, again: /^\+[a-z]+ -[a-z]+ \+[a-z]+$/, reopened: /^\+[a-z]+( -[a-z]+ \+[a-z]+){2,}$/, closed: /^\+[a-z]+ (.* )?-[a-z]+$/ };
 const rows: [List, string, Ending, string[]][] = [
   ['menu', 'Space Space', { ran: 'one' }, LATE],
@@ -118,6 +120,15 @@ const rows: [List, string, Ending, string[]][] = [
   ['autocomplete', 'b ArrowDown Escape Enter', { text: 'b' }, LATE],
   // The owner's list of 2026-12-19: Shift+Home behind an Enter selects the text, and the letter after it replaces it.
   ['autocomplete', 'b e Enter Shift+Home x', { open: 'again', hidden: true, text: 'x' }, LATE],
+  // Issue 546: a trigger connected through a Handle, rendered before its Root, takes the keys as one inside its Root does.
+  // In rc.2 it never joined the menu's list, on either render mode: an arrow opened nothing, the open highlighted no item,
+  // and on Server the keys pressed while the menu opened were not held for it. The Tab moves on from the trigger.
+  ['menu-handle', 'Enter Tab', { focus: 'notes' }, []],
+  ['menu-handle', 'ArrowDown Tab', { focus: 'notes' }, EVERY],
+  ['menu-handle', 'Enter ArrowDown Tab', { focus: 'notes' }, ['120/100']],
+  ['menu-handle', 'ArrowDown Shift+Tab', {}, EVERY],
+  ['menu-handle', 'Enter ArrowDown Enter', { ran: 'two' }, EVERY],
+  ['menu-handle', 'Enter ArrowDown Enter Tab', { ran: 'two', focus: null }, EVERY],
 ];
 
 // Past 300 ms a submenu's item runs some fifteen one-way delays after the first key, later than an assertion waits.
@@ -202,6 +213,7 @@ test.describe('behind an Enter', () => {
     ['select', 'Enter ArrowDown Enter Tab', 'menu-div'],
     ['select-several', 'Enter p Enter Tab', 'chips'],
     ['menu', 'Enter ArrowDown Enter Tab', 'select'],
+    ['menu-handle', 'Enter ArrowDown Enter Tab', 'notes'],
   ] as const) {
     test(`the list that opens late leaves the focus on the control a Tab reached: ${list}: ${keys}`, async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay: 100 });

@@ -184,6 +184,19 @@
     </MenuRoot>
 </Menubar>
 
+@* Issue 546: a Menu whose trigger is outside its Root, connected through a Handle. *@
+<MenuTrigger TPayload="NoPayload" Handle="@menuHandle" id="menu-handle">Menu handle</MenuTrigger>
+<MenuRoot TPayload="NoPayload" Handle="@menuHandle" OnOpenChange="@(change => Opened("handle", change.Value))">
+    <MenuPortal>
+        <MenuPositioner>
+            <MenuPopup class="sc sc-popup">
+                <MenuItem class="sc-item" @onclick="@(() => Ran("one"))">One</MenuItem>
+                <MenuItem class="sc-item" @onclick="@(() => Ran("two"))">Two</MenuItem>
+            </MenuPopup>
+        </MenuPositioner>
+    </MenuPortal>
+</MenuRoot>
+
 <input id="notes" aria-label="Notes" />
 
 <output aria-label="Ran">@string.Join(' ', ran)</output>
@@ -195,6 +208,7 @@
     private static readonly string[] s_names = ["Berlin", "Bergen", "Bern", "Lima", "Lisbon", "Manila", "Paris"];
     private static readonly LabeledValue<string>[] s_cities = [.. s_names.Select(static name => new LabeledValue<string>(name, name))];
 
+    private readonly MenuHandle<NoPayload> menuHandle = new();
     private readonly List<string> ran = [];
     private readonly List<string> opens = [];
 

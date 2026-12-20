@@ -91,6 +91,7 @@ internal sealed class CompositeRootBehavior : IDisposable
     private int shadowedItems;
     private string? lateId;
     private ListNavigationContext? list;
+    private ListNavigationContext? attachedList;
     private CompositeListRole listRole;
 
     // The list's options with this handle's typeahead, kept while neither changes (ADR 16 rule 7).
@@ -429,7 +430,7 @@ internal sealed class CompositeRootBehavior : IDisposable
             return;
         }
 
-        if (handle is not null)
+        if (handle is not null && ReferenceEquals(attachedList, list))
         {
             await FlushAsync();
             return;
@@ -457,6 +458,20 @@ internal sealed class CompositeRootBehavior : IDisposable
         attaching = true;
         try
         {
+            // Issue 546: the module joins a list handle to its list's session at the attach, and an update does not move it.
+            // A part whose list changed after it attached (a menu trigger whose handle went over to another root) leaves the
+            // old session and attaches again in the new one.
+            if (handle is { } left)
+            {
+                handle = null;
+                sentOptions = null;
+                await left.DisposeAsync();
+                if (disposed)
+                {
+                    return;
+                }
+            }
+
             if (list is not null)
             {
                 // A list handle attaches after the session's handle, so the module reads the session's committed state.
@@ -467,6 +482,7 @@ internal sealed class CompositeRootBehavior : IDisposable
                 }
             }
 
+            attachedList = list;
             CompositeOptions options = BuildOptions(attach: true);
 
             // A list handle's element-typed options name the list's references by index.
@@ -488,6 +504,13 @@ internal sealed class CompositeRootBehavior : IDisposable
         }
 
         attachedSignal.Complete();
+
+        // A render that changed the list while the attach was in flight found it running: the next one attaches again.
+        if (!ReferenceEquals(attachedList, list))
+        {
+            stateChanged();
+            return;
+        }
 
         // Registrations that arrived while the attach was in flight.
         await FlushAsync();
