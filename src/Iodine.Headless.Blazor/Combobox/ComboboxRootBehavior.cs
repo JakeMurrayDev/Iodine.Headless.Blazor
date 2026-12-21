@@ -271,7 +271,7 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
         navigation.Enabled = !state.Disabled;
         navigation.LoopFocus = inputs.LoopFocus;
         navigation.AllowEscape = inputs.LoopFocus && inputs.AutoHighlight == ComboboxAutoHighlightMode.Off;
-        navigation.FocusItemOnOpen = FocusItemOnOpen(store);
+        navigation.FocusItemOnOpen = store.FocusItemOnOpen;
         navigation.FocusItemOnHover = inputs.HighlightItemOnHover;
         navigation.ResetOnPointerLeave = !inputs.KeepHighlight;
         navigation.Orientation = inputs.Grid ? "horizontal" : "vertical";
@@ -555,15 +555,12 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
 
         // AriaCombobox.tsx:1425-1426 derives it at every render; the store's flag moves between parameter sets, and every
         // open commits through here before the list's options are flushed.
-        list.FocusItemOnOpen = FocusItemOnOpen(store);
+        list.FocusItemOnOpen = store.FocusItemOnOpen;
         if (inputs.Virtualized && state.HasItems)
         {
             list.ItemCount = state.FilteredCount;
         }
     }
-
-    private bool? FocusItemOnOpen(ComboboxStore<TValue> store) =>
-        store.QueryChangedAfterOpen || (store.State.SelectionMode == ComboboxSelectionMode.None && inputs.AutoHighlight == ComboboxAutoHighlightMode.Off) ? false : null;
 
     private InteractionsDismissOptions Dismiss(ComboboxStore<TValue> store)
     {

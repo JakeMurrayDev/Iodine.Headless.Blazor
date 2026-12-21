@@ -873,6 +873,33 @@ test.describe('<Combobox.Root />', () => {
       });
     }
 
+    // Issue 541: Base UI highlights a typed query's first item in that change's commit, and a text emptied after it keeps the place
+    // (AriaCombobox.tsx:1104-1113, 1123-1189), so the keys around the Backspace move on from it. On Server the emptied text reached
+    // C# before the query's highlight, and those keys started from no item.
+    for (const { keys, chosen, pace } of [
+      { keys: ['ArrowDown', 'i', 'Backspace', 'ArrowDown', 'Enter'], chosen: 'Oslo', pace: 40 },
+      { keys: ['b', 'Backspace', 'Enter'], chosen: 'Bern', pace: 75 },
+      { keys: ['b', 'ArrowDown', 'Backspace', 'Enter'], chosen: 'Oslo', pace: 75 },
+    ]) {
+      test(`port: ${keys.join(', ')} ${pace} ms apart choose the item the emptied text kept highlighted, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        if (mode === 'server') {
+          await delayCircuit(page, 50);
+        }
+        await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, animations: '1' });
+        const field = page.getByRole('combobox');
+        await field.focus();
+        for (const [index, key] of keys.entries()) {
+          await page.keyboard.press(key);
+          if (index < keys.length - 1) {
+            await page.waitForTimeout(pace);
+          }
+        }
+
+        await expect(page.getByRole('listbox')).toHaveCount(0);
+        await expect(field).toHaveValue(chosen);
+      });
+    }
+
     // Where the page renders the items itself, C# learns them from the page, so its highlight comes after the answer to the text.
     test('port: Enter right after B, e in an open popup whose page renders the items chooses the first one, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
       if (mode === 'server') {
@@ -891,6 +918,34 @@ test.describe('<Combobox.Root />', () => {
       await expect(field).toHaveValue('Bern');
     });
 
+    // Issue 545. Base UI renders the items a page filters itself in the change's commit, so an Enter right after a corrected text meets
+    // its items. On Server the input's acknowledgement went before the render of the page's items, and the Enter was lost, closed the
+    // list on no item and submitted the form, or took the first item of the text before.
+    for (const { keys, uncontrolledText } of [
+      { keys: ['B', 'e', 'r', 'Backspace', 'i', 'Enter'], uncontrolledText: false },
+      { keys: ['B', 'e', 'x', 'Backspace', 'i', 'Enter'], uncontrolledText: true },
+    ]) {
+      test(`port: ${keys.join(', ')} 20 ms apart in a popup whose page renders the items ${uncontrolledText ? 'and leaves the text to the root ' : ''}choose a match of the new text, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        if (mode === 'server') {
+          await delayCircuit(page, 50);
+        }
+        const box = await gotoRoot(page, mode, { case: 'manual', items: 'Bern|Berlin|Beirut', autoHighlight: true, form: true, animations: '1', ...(uncontrolledText ? { uncontrolledText: true } : {}) });
+        const field = page.getByRole('combobox');
+        await field.click();
+        await expect(page.getByRole('option')).toHaveCount(3);
+        let due = Date.now();
+        for (const key of keys) {
+          await page.keyboard.press(key);
+          due += 20;
+          await page.waitForTimeout(Math.max(0, due - Date.now()));
+        }
+
+        await expect(page.getByRole('listbox')).toHaveCount(0);
+        await expect(field).toHaveValue('Beirut');
+        expect(await box.getAttribute('data-submits')).toBeNull();
+      });
+    }
+
     // The review of the fix above, 2026-12-17. On Server the arrow reached C# before the close had ended, and the whole list started
     // from the place the chosen item had in the filtered one (CMB-STA-25).
     test('port: Enter, ArrowDown and Enter keep the item the first Enter chose, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
@@ -908,6 +963,32 @@ test.describe('<Combobox.Root />', () => {
       await expect(page.getByRole('listbox')).toHaveCount(0);
       await expect(field).toHaveValue('Oslo');
     });
+
+    // Issue 544. With `FilteredItems` no change of the items flushed the list's options after the close's end, so on Server the open
+    // of the arrow reached the page before them, with the open's focus off since the text was typed, and the list opened on no item.
+    // At 75 ms the arrow of WebAssembly can come while the close still animates, a reopen that Base UI starts on no item.
+    for (const pace of [75, 200]) {
+      test(`port: with FilteredItems, l, Enter, ArrowDown and Enter ${pace} ms apart choose the first item twice, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        test.skip(pace !== 200 && mode !== 'server', 'WebAssembly has no circuit to delay; its title runs at 200 ms.');
+        if (mode === 'server') {
+          await delayCircuit(page, 50);
+        }
+        const box = await gotoRoot(page, mode, { case: 'filtered', items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, form: true, animations: '1' });
+        const field = page.getByRole('combobox');
+        await field.focus();
+        for (const [index, key] of ['l', 'Enter', 'ArrowDown', 'Enter'].entries()) {
+          await page.keyboard.press(key);
+          if (index < 3) {
+            await page.waitForTimeout(pace);
+          }
+        }
+
+        await expect.poll(() => recorded(box, 'data-value-changes')).toEqual(['Oslo:item-press', 'Oslo:item-press']);
+        await expect(page.getByRole('listbox')).toHaveCount(0);
+        await expect(field).toHaveValue('Oslo');
+        expect(await box.getAttribute('data-submits')).toBeNull();
+      });
+    }
 
     // The fourth review of the lost messages, 2026-12-17. On Server the arrow reached C# behind the Backspace, the list opened on the
     // item whose text was just deleted, and the Enter chose it again (CMB-STA-25).

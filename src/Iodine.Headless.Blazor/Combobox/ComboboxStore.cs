@@ -116,8 +116,14 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     /// <summary>Gets a value indicating whether a list part is mounted, shown or not.</summary>
     public bool HasListPart => renderedLists.Count > 0;
 
+    /// <summary>Gets a value indicating whether a mounted list shows items the page renders itself, with neither items nor filtered items on the root.</summary>
+    public bool PageRendersListItems => renderedLists.Count > 0 && !KnowsCandidates;
+
     /// <summary>Gets a task that completes once the latest input change's handler has run.</summary>
     public abstract Task InputChangeSettled { get; }
+
+    /// <summary>Gets a value indicating whether the root has the candidates itself, from its items or filtered items.</summary>
+    protected abstract bool KnowsCandidates { get; }
 
     /// <summary>Gets a value indicating whether pressing the input opens the popup.</summary>
     public abstract bool OpenOnInputClick { get; }
@@ -701,6 +707,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     public override bool OpenOnInputClick => inputs.OpenOnInputClick;
 
     /// <inheritdoc />
+    protected override bool KnowsCandidates => HasStoreCandidates;
+
+    /// <inheritdoc />
     public override ComboboxAriaAutoComplete AriaAutoComplete => inputs.AriaAutoComplete;
 
     /// <inheritdoc />
@@ -751,8 +760,10 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     /// <summary>Gets the query the filter would use: the trimmed input text, or the frozen close query while closed.</summary>
     public string Query => !IsOpen && closeQuery is not null ? closeQuery : State.InputValue.Trim();
 
-    /// <summary>Gets a value indicating whether a query was typed since the popup opened.</summary>
-    public bool QueryChangedAfterOpen => queryChangedAfterOpen;
+    /// <summary>Gets the list navigation's <c>focusItemOnOpen</c> (AriaCombobox.tsx:1425-1426).</summary>
+    /// <value><see langword="false"/> once a query was typed since the open, and in None mode without AutoHighlight; otherwise <see langword="null"/>, <c>auto</c>.</value>
+    public bool? FocusItemOnOpen =>
+        queryChangedAfterOpen || (State.SelectionMode == ComboboxSelectionMode.None && inputs.AutoHighlight == ComboboxAutoHighlightMode.Off) ? false : null;
 
     /// <summary>Gets the notification of the parts whose template reads the root's items or selection.</summary>
     public ReceivedData Data { get; } = new();
@@ -881,9 +892,19 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         // ComboboxInput.tsx:230-238 (the Combobox audit's F7, 2026-12-01): a composition's end only writes the text, as typed
         // input; onChange's follow-ups (the single clear, the open, the highlight's clear) belong to the `input` events.
         // Base UI's post-commit effects run after the whole handler, its highlight clear included (ComboboxInput.tsx:311-316).
-        Task handling = compositionEnd
-            ? RunHandlerAsync(() => SetInputValueCoreAsync(text, CreateDetails(EventReason.InputChange, @event), typed: true, seq))
-            : RunHandlerAsync(() => HandleInputChangeCoreAsync(text, typed, composing, @event, seq));
+        // Issue 541: Base UI highlights a typed text's first item in that change's commit (AriaCombobox.tsx:1104-1113), and a
+        // text emptied after it keeps the place (:1123-1189), so the next arrow moves on from it and Enter chooses it. Here the
+        // highlight waits for the batch boundary, a round trip after the render on Server, and an emptied text typed within
+        // that time took the request over. The earlier text's highlight is placed first, as its commit placed it, where the
+        // emptied text leaves the popup open (ComboboxInput.tsx:296-306); the reconciliation after it reports the item there.
+        bool keepsOpen = text.Length != 0 || State.InputInsidePopup || inputs.OpenOnInputClick;
+        Task earlier = (typed || compositionEnd) && !composing && !handlingEvent && keepsOpen && text.Trim().Length == 0 ? PlaceQueryHighlightAsync() : Task.CompletedTask;
+        Task handling = RunInputChangeAsync(text, typed, composing, @event, seq, compositionEnd);
+        if (!earlier.IsCompleted)
+        {
+            handling = Task.WhenAll(earlier, handling);
+        }
+
         inputChangeHandling = handling;
         return handling;
     }
@@ -1763,8 +1784,22 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     private async Task HandleUnmountCleanupAsync()
     {
         // AriaCombobox.tsx:952-992 (handleUnmountCleanup); onOpenChangeComplete(false) is the lifecycle's.
+        bool queryChanged = queryChangedAfterOpen;
         queryChangedAfterOpen = false;
         closeQuery = null;
+
+        // Issue 544: Base UI's list navigation takes a focusItemOnOpen that changes while closed (useListNavigation.ts:378-387), so
+        // the next open by a key highlights the selected item. Where the cleanup changes no state of the root, as with
+        // FilteredItems, the root's options went with its next render, which on Server reaches the page after an open the user
+        // asked for meanwhile: the list then opened on no item. They go now; the rest of the cleanup does not wait for them, as
+        // keys typed within that round trip would otherwise reach C# before it.
+        Task focusSent = Task.CompletedTask;
+        if (queryChanged && listBehavior is not null)
+        {
+            listBehavior.FocusItemOnOpen = FocusItemOnOpen;
+            focusSent = listBehavior.FlushAsync();
+        }
+
         await SetIndicesAsync(null, null, fromModule: false, clearSelectedIndex: State.SelectionMode == ComboboxSelectionMode.None);
         if (Multiple && State.InputValue.Length != 0 && !hadInputClear)
         {
@@ -1791,6 +1826,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
 
         RefreshDerivation(State);
+        await focusSent;
     }
 
     private async Task HandleInterruptedReopenAsync(bool isInputChange)
@@ -2223,6 +2259,32 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
     }
 
+    // RunHandlerAsync for a typed change, with its arguments in the state machine rather than in a closure and its delegate: every
+    // keystroke runs it, and the field issue 541 added to the input's options is paid for here (decision record 16; the
+    // per-keystroke budget of combobox.virtualize.spec.ts).
+    private async Task RunInputChangeAsync(string text, bool typed, bool composing, EventSnapshot @event, int seq, bool compositionEnd)
+    {
+        handlingEvent = true;
+        try
+        {
+            await (compositionEnd
+                ? SetInputValueCoreAsync(text, CreateDetails(EventReason.InputChange, @event), typed: true, seq)
+                : HandleInputChangeCoreAsync(text, typed, composing, @event, seq));
+        }
+        finally
+        {
+            handlingEvent = false;
+        }
+
+        await RunLabelSyncAsync();
+
+        if (highlightDeferred)
+        {
+            highlightDeferred = false;
+            await ResolvePendingHighlightAsync();
+        }
+    }
+
     private async Task HandleInputChangeCoreAsync(string text, bool typed, bool composing, EventSnapshot @event, int report)
     {
         // ComboboxInput.tsx:240-317 (onChange; the composition branch keeps the text uncommitted).
@@ -2311,6 +2373,33 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
     }
 
+    // Issue 541: the typed query's highlight, placed ahead of the emptied text that follows it (HandleInputChangeAsync). The module
+    // is asked for the place at once; the reconciliation after the emptied text reports the item there.
+    private Task PlaceQueryHighlightAsync() =>
+        pendingHighlight is { HasQuery: true } && TakeQueryHighlight(CandidateValues()) ? MoveActiveIndexAsync(0) : Task.CompletedTask;
+
+    // AriaCombobox.tsx:1104-1113: whether a typed query's pending highlight resolves to the first item now; a request that resolves
+    // either way is consumed, one waiting for its results or for a controlled open stays.
+    private bool TakeQueryHighlight(IReadOnlyList<TValue> candidates)
+    {
+        // Design point 9 of M5 track 11 (settled by the orchestrator 2026-11-12): nor is an inline highlight restored after the
+        // focus left the input, unless the highlight is always on.
+        bool blurredInline = State.Inline && inputs.AutoHighlight != ComboboxAutoHighlightMode.Always && inlineInputFocused == false;
+        if (inputs.AutoHighlight == ComboboxAutoHighlightMode.Off || State.InputValue.Trim().Length == 0 || blurredInline)
+        {
+            pendingHighlight = null;
+            return false;
+        }
+
+        if ((IsOpen || State.Inline) && (candidates.Count > 0 || (!State.HasItems && !HasFilteredItemsInput)))
+        {
+            pendingHighlight = null;
+            return true;
+        }
+
+        return false;
+    }
+
     private async Task ResolvePendingHighlightAsync()
     {
         if (handlingEvent)
@@ -2357,16 +2446,8 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             bool navigable = IsOpen || State.Inline;
             if (pending.HasQuery)
             {
-                // AriaCombobox.tsx:1104-1113 (design point 9 of M5 track 11, settled by the orchestrator 2026-11-12): nor is an
-                // inline highlight restored after the focus left the input, unless the highlight is always on.
-                bool blurredInline = State.Inline && inputs.AutoHighlight != ComboboxAutoHighlightMode.Always && inlineInputFocused == false;
-                if (inputs.AutoHighlight == ComboboxAutoHighlightMode.Off || State.InputValue.Trim().Length == 0 || blurredInline)
+                if (TakeQueryHighlight(candidates))
                 {
-                    pendingHighlight = null;
-                }
-                else if (navigable && (candidates.Count > 0 || (!State.HasItems && !HasFilteredItemsInput)))
-                {
-                    pendingHighlight = null;
                     await MoveActiveIndexAsync(0);
                 }
             }

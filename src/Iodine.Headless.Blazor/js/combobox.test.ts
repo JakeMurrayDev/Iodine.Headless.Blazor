@@ -2501,6 +2501,69 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect(clicks).toEqual(['pineapple']);
     });
 
+    // Issue 541: under autoHighlight a text that empties the open list keeps its highlight (AriaCombobox.tsx:1123-1189), so the
+    // keys around it move on from the place Base UI had then. The arrow an unattached list held for the query was dropped with the
+    // Backspace, and an arrow typed after the Backspace ran again from no item once the items changed.
+    it('port: an arrow the list holds for a query\'s open moves on from its first item over the items an emptied text leaves, under autoHighlight', () => {
+      let attached = false;
+      const { harness, input, clicks, show } = typed({ autoHighlight: 'input-change' }, () => attached);
+      typeInto(input, 'p');
+      harness.setItems(['apple', 'pineapple']);
+      harness.showList();
+      show(1);
+      harness.popup.setOpen(true, 'input-change');
+      keyDown(input, 'ArrowDown');
+      keyDown(input, 'Backspace');
+      typeInto(input, '');
+      keyDown(input, 'Enter');
+
+      attached = true;
+      harness.setOpen(true);
+      harness.setItems(['apple', 'banana', 'pineapple']);
+      show(2);
+      expect(clicks).toEqual(['banana']);
+    });
+
+    it('port: an arrow typed after a text that emptied the open list keeps the place it reached, under autoHighlight', () => {
+      const { harness, input, clicks, show } = typed({ autoHighlight: 'input-change' });
+      typeInto(input, 'p');
+      harness.setItems(['apple', 'pineapple']);
+      harness.showList();
+      show(1);
+      harness.setOpen(true);
+      harness.update({ highlight: { index: 0, revision: 1 } });
+      keyDown(input, 'Backspace');
+      typeInto(input, '');
+      keyDown(input, 'ArrowDown');
+      keyDown(input, 'Enter');
+
+      harness.setItems(['apple', 'banana', 'pineapple']);
+      show(2);
+      expect(clicks).toEqual(['banana']);
+    });
+
+    // Without autoHighlight every typed change clears the highlight (ComboboxInput.tsx:311-316): the arrow held before the
+    // emptied text goes with it, and the Enter closes the list.
+    it('port: an arrow the list holds for a query\'s open goes with an emptied text without autoHighlight', { tags: ['coverage'] }, () => {
+      let attached = false;
+      const { harness, input, clicks, fake, show } = typed({}, () => attached);
+      typeInto(input, 'p');
+      harness.setItems(['apple', 'pineapple']);
+      harness.showList();
+      show(1);
+      harness.popup.setOpen(true, 'input-change');
+      keyDown(input, 'ArrowDown');
+      keyDown(input, 'Backspace');
+      typeInto(input, '');
+      keyDown(input, 'Enter');
+
+      attached = true;
+      harness.setOpen(true);
+      harness.setItems(['apple', 'banana', 'pineapple']);
+      show(2);
+      expect([clicks, fake.reported('OnEnterClose').length]).toEqual([[], 1]);
+    });
+
     // A controlled `Open` that stays false answers the arrow's open with a close of a popup that never opened.
     it('port: an Enter behind the arrow whose open the application left closed is the form\'s', async () => {
       const { harness, input } = typed({ autoHighlight: 'input-change' });

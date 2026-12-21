@@ -98,6 +98,9 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
     // The number of the last Enter that ran (ComboboxOptions.KeyAck).
     private int keyAck;
 
+    // Issue 545: whether the acknowledgement of a typed report waits for a render of the input, after the page's items.
+    private bool ackAfterRender;
+
     private bool syncAfterItems;
 
     // The bound on that wait (the independent review of the F6 follow-up): a List that has not rendered the items by then no
@@ -462,6 +465,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             }
         }
 
+        ackAfterRender = false;
         Task twinSync = SyncTwinAsync(element);
         await Task.WhenAll(interactionsSync, referenceSync, twinSync);
     }
@@ -492,7 +496,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             syncAfterItems = true;
             itemsRenderBound ??= (services.Clock ?? TimeProvider.System).CreateTimer(OnItemsRenderBound, null, s_itemsRenderBoundTime, Timeout.InfiniteTimeSpan);
         }
-        else
+        else if (!ackAfterRender)
         {
             sentValue = state.InputValue;
             sentValueRevision = state.InputRevision;
@@ -523,6 +527,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
                 ComboboxAutoHighlightMode.Always => "always",
                 _ => null,
             },
+            Emptied = root.OpenOnInputClick ? null : "close",
             Open = state.Lifecycle.EffectiveOpen,
             Mounted = state.Lifecycle.Mounted,
             Rtl = Rtl,
@@ -735,6 +740,20 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
     {
         if (!disposed && sync.Handle is not null)
         {
+            // Issue 545: Base UI renders the items a page filters itself in the change's commit, so a key after the text meets them.
+            // C# cannot know whether the text changes them; the page renders them from its handler, before this commit, and the
+            // acknowledgement follows a render of the input's own, so it reaches the page after them, as an Enter's does.
+            if (Store.PageRendersListItems && Store.InputAck != sentInputAck)
+            {
+                if (!ackAfterRender)
+                {
+                    ackAfterRender = true;
+                    services.RequestRender();
+                }
+
+                return;
+            }
+
             _ = Observe(SyncTwinAsync(lastElement));
         }
     }

@@ -101,6 +101,7 @@ export interface ComboboxOptions extends TwinOptions {
   keyAck?: number;
   selection?: string | null;
   autoHighlight?: 'input-change' | 'always' | null;
+  emptied?: 'close' | null;
   open?: boolean;
   mounted?: boolean;
   rtl?: boolean;
@@ -301,13 +302,23 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   let actsAtText = 0;
   // Whether the popup's list was on the page as the last text was typed.
   let listAtText = false;
+  // The number of the last text that emptied the input and kept the list's highlight where it was (issue 541), or 0.
+  let placeKeptAt = 0;
 
   const report = (text: string, typed: boolean, isComposing: boolean, event: Event, compositionEnd = false): void => {
     if (!isComposing) {
       seq = ++inputSeqs;
       reportedText = text;
       withheld = null;
-      openPending = typed && text.trim() !== '' && !options.readOnly && !options.disabled;
+      // Issue 541: a text emptied while the open an earlier one asked for is on its way does not take that open back. In Base
+      // UI the popup is open by then, and only a root that does not open on an input press closes it (ComboboxInput.tsx:
+      // 296-306), whose keys then meet the closed input as before.
+      const stays = text !== '' || options.insidePopup === true || options.emptied !== 'close';
+      const keepsOpen = typed && openPending && !options.open && !escaped && !options.inline && stays;
+      // Under autoHighlight the open list keeps its highlight for an emptied text (AriaCombobox.tsx:1123-1189).
+      const keepsPlace = typed && text.trim() === '' && options.open === true && !escaped && stays && options.autoHighlight != null;
+      openPending = (typed && text.trim() !== '' && !options.readOnly && !options.disabled) || keepsOpen;
+      placeKeptAt = keepsPlace || (keepsOpen && text.trim() === '' && options.autoHighlight != null) ? seq : 0;
       openingSeq = seq;
       escaped = false;
       lastEnter = null;
@@ -320,7 +331,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         behindEnter = [];
       }
       if (!channel.synchronous) {
-        expectListOpen(element, openPending && !options.open, options.autoHighlight != null);
+        // The keys held for that open stay for an emptied text under autoHighlight, whose highlight stays where they move it
+        // (AriaCombobox.tsx:1123-1189); a text with a query highlights its first item again, and without autoHighlight every
+        // typed change clears the highlight (ComboboxInput.tsx:311-316).
+        expectListOpen(element, keepsPlace ? 'kept' : openPending && !options.open, options.autoHighlight != null, keepsOpen && text.trim() === '' && options.autoHighlight != null);
       }
     }
     const payload: ComboboxInputChange = { text, typed, composing: isComposing, seq, event: eventInfo(event) };
@@ -820,7 +834,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     const pointed = enter?.pointed != null && enter.pointed === activeId && doc.getElementById(activeId) !== null;
     const chooses = first && (lastTyped || options.autoHighlight === 'always') && enter !== undefined && !pointed && !moved;
     if (shown && (keys.length > 0 || chooses)) {
-      if (first || !activeId || doc.getElementById(activeId) === null || itemsBefore !== listItems()) {
+      // Issue 541: the arrows after a text that kept the highlight's place moved on from it, as Base UI's do on the items the text
+      // left; their place stands although the items changed under it.
+      const kept = ack !== 0 && ack === placeKeptAt;
+      if (first || !activeId || doc.getElementById(activeId) === null || (!kept && itemsBefore !== listItems())) {
         highlightListEdge(element, first ? 'first' : null, undefined);
         for (const { key } of keys) {
           const replay = new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true, composed: true });

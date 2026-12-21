@@ -1483,7 +1483,7 @@ interface AttachedElement extends HTMLElement {
   [listItemHighlight]?: (item: Element, event: Event | undefined) => boolean;
   [listMoveFrom]?: (item: Element, event: KeyboardEvent) => boolean;
   [listKeyHold]?: (event: KeyboardEvent, replay: (open: boolean) => void) => boolean;
-  [typedListOpen]?: (expected: boolean | 'answered' | 'declined', highlightsFirst: boolean, again: boolean) => void;
+  [typedListOpen]?: (expected: boolean | 'answered' | 'declined' | 'kept', highlightsFirst: boolean, again: boolean) => void;
   [heldKeysKeep]?: () => void;
   [heldKeyQuery]?: (event: KeyboardEvent | null) => boolean;
   [heldChoiceQuery]?: () => boolean;
@@ -2505,11 +2505,12 @@ export function listHoldsChoice(element: Element): boolean {
  * declined the open they wait for: then they act on the closed input. A list still there from the last open has that one's
  * items and selected item, so the keys wait until C# has answered the text too.
  * @param element The input with an attached reference list handle.
- * @param expected Whether the open is on its way, or C#'s answer to the text: `'answered'` with it, `'declined'` without.
+ * @param expected Whether the open is on its way, or C#'s answer to the text: `'answered'` with it, `'declined'` without;
+ * `'kept'` for a text that empties the open list and keeps its highlight, so the keys held stay and wait for its items too.
  * @param highlightsFirst Whether the list then opens with its first item highlighted, which the held keys move on from.
  * @param again Whether the list may have heard of this open already: the keys it holds for it stay.
  */
-export function expectListOpen(element: Element, expected: boolean | 'answered' | 'declined', highlightsFirst = false, again = false): void {
+export function expectListOpen(element: Element, expected: boolean | 'answered' | 'declined' | 'kept', highlightsFirst = false, again = false): void {
   (element as AttachedElement)[typedListOpen]?.(expected, highlightsFirst, again);
 }
 
@@ -4146,9 +4147,11 @@ function heldKindOf(state: ListState, handle: ListHandle, event: KeyboardEvent, 
 // Whether a key the open list cannot hold drops the keys it holds, as their replay would follow it: one that closes the list
 // or leaves it, and on an input any key but Enter, as a typed character changes the items the keys would move over. Enter is
 // the input's own, and waits there for the query. Another key, such as PageDown, does nothing to a list in Base UI either.
+// Issue 541: a deletion is left to the text it makes, which the input tells of (expectListOpen): one that empties the input
+// keeps the highlight under autoHighlight, so the keys before it keep their place.
 function dropsHeldKeys(event: KeyboardEvent, list: CompositeListOptions): boolean {
   if (list.virtual === true) {
-    return event.key !== 'Enter' && !MODIFIER_ONLY_KEYS.has(event.key);
+    return event.key !== 'Enter' && event.key !== 'Backspace' && event.key !== 'Delete' && !MODIFIER_ONLY_KEYS.has(event.key);
   }
   return event.key === TAB || event.key === 'Escape';
 }
@@ -5456,6 +5459,14 @@ function attachList(
       state.heldForEnter = state.heldKeys.length;
     };
     element[typedListOpen] = (expected, highlightsFirst, again) => {
+      // Issue 541: under autoHighlight an emptied text keeps the highlight (AriaCombobox.tsx:1123-1189, ComboboxInput.tsx:
+      // 311-316), so the keys typed before it, which Base UI ran in the list the text before showed, move on from the place
+      // they would have reached: they stay, from the first item still, and now wait for the emptied text's items.
+      if (expected === 'kept') {
+        state.heldForText = state.heldKeys.length > 0;
+        expectTypedOpen(session, null);
+        return;
+      }
       const awaited = again && state.heldForText;
       state.heldForText = expected === true;
       if (expected === 'answered') {
