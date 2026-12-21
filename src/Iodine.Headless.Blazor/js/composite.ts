@@ -1468,6 +1468,9 @@ const heldKeysKeep = Symbol('iodine.composite.held-keys-keep');
 const heldKeyQuery = Symbol('iodine.composite.held-key-query');
 // Issue 547: a reference list handle tells, on its element, whether it holds an Enter or a Space that runs an item.
 const heldChoiceQuery = Symbol('iodine.composite.held-choice-query');
+// The review of the issue 541, 544 and 545 fixes (2026-12-21): a reference list handle tells, on its element, what its list
+// shows highlighted, for an input whose text follows the highlight (Autocomplete's Mode Both or Inline).
+const shownHighlightQuery = Symbol('iodine.composite.shown-highlight-query');
 const submenuArrival = Symbol('iodine.composite.submenu-arrival');
 
 // The Select audit's F1 (2026-12-01; ADR 04 Amendments 2026-12-01): a list handle publishes, on its element, the clear of
@@ -1487,6 +1490,7 @@ interface AttachedElement extends HTMLElement {
   [heldKeysKeep]?: () => void;
   [heldKeyQuery]?: (event: KeyboardEvent | null) => boolean;
   [heldChoiceQuery]?: () => boolean;
+  [shownHighlightQuery]?: () => number | null | 'opening';
   [submenuArrival]?: () => void;
   [listHighlightClear]?: (event: Event | undefined) => boolean;
 }
@@ -2497,6 +2501,17 @@ export function listHoldsKeys(element: Element): boolean {
  */
 export function listHoldsChoice(element: Element): boolean {
   return (element as AttachedElement)[heldChoiceQuery]?.() === true;
+}
+
+/**
+ * Tells what the list of a reference shows highlighted: `'opening'` while an open the reference asked for awaits C#, or the
+ * list's attach, or keys wait for either (`holdListKey` holds a key then); otherwise the highlighted index, or `null` for none
+ * or a closed list.
+ * @param element The element with an attached reference list handle, such as Autocomplete's input.
+ * @returns What it shows; `undefined` without such a handle.
+ */
+export function listShownHighlight(element: Element): number | null | 'opening' | undefined {
+  return (element as AttachedElement)[shownHighlightQuery]?.();
 }
 
 /**
@@ -5387,6 +5402,7 @@ function attachList(
       delete element[heldKeysKeep];
       delete element[heldKeyQuery];
       delete element[heldChoiceQuery];
+      delete element[shownHighlightQuery];
       delete element[listHighlightClear];
       for (const [type, listener, capture] of listeners) {
         element.removeEventListener(type, listener, capture);
@@ -5458,6 +5474,8 @@ function attachList(
     element[heldKeysKeep] = () => {
       state.heldForEnter = state.heldKeys.length;
     };
+    element[shownHighlightQuery] = () =>
+      holdingOpenOf(state, handle) === true || state.heldKeys.length > 0 ? 'opening' : isOpen(state, session) ? state.activeIndex : null;
     element[typedListOpen] = (expected, highlightsFirst, again) => {
       // Issue 541: under autoHighlight an emptied text keeps the highlight (AriaCombobox.tsx:1123-1189, ComboboxInput.tsx:
       // 311-316), so the keys typed before it, which Base UI ran in the list the text before showed, move on from the place

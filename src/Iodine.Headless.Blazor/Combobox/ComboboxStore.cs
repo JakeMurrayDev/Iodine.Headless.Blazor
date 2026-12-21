@@ -41,6 +41,8 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
     private bool inputFocusPending;
 
+    private int highlightCallbacks;
+
     /// <summary>Occurs when a part that the session's options read registered or left, such as an empty state.</summary>
     public event Action? SessionInputsChanged;
 
@@ -52,6 +54,11 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
     /// <summary>Occurs after a close by focus-out or an outside press while the input is inside the popup, for the field's touched state.</summary>
     public event Action? ClosedFromInsidePopup;
+
+    // The review of the issue 541, 544 and 545 fixes (2026-12-21): the input sends the highlighted index with the text a highlight
+    // writes (ComboboxOptions.Highlighted); while a highlight's callbacks run, the text may not be written yet.
+    /// <summary>Occurs when the callbacks of the highlights reported last have run, and the label a highlight fills the input with is written.</summary>
+    public event Action? HighlightAnswered;
 
     /// <summary>Initializes a new instance of the <see cref="ComboboxStore"/> class.</summary>
     /// <param name="state">The initial state.</param>
@@ -162,6 +169,9 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
     /// <summary>Gets a value indicating whether a highlight writes the item's label into the input, an Autocomplete's inline completion.</summary>
     public abstract bool HighlightFillsInput { get; }
+
+    /// <summary>Gets a value indicating whether the callbacks of a highlight run, which may still write its label into the input.</summary>
+    public bool HighlightCallbacksRunning => highlightCallbacks > 0;
 
     /// <summary>Gets the name the value is submitted under, the root's or its field's.</summary>
     public abstract string? Name { get; }
@@ -435,6 +445,18 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
     /// <summary>Raises <see cref="ItemsRendered"/> once the completion the input's acknowledgement waited for is written (<see cref="CompletionPending"/>).</summary>
     protected void NotifyCompletionWritten() => ItemsRendered?.Invoke();
+
+    /// <summary>Counts a highlight whose callbacks run from here, until <see cref="EndHighlightCallbacks"/>.</summary>
+    protected void BeginHighlightCallbacks() => highlightCallbacks++;
+
+    /// <summary>Ends what <see cref="BeginHighlightCallbacks"/> began; the last to end raises <see cref="HighlightAnswered"/>.</summary>
+    protected void EndHighlightCallbacks()
+    {
+        if (--highlightCallbacks == 0)
+        {
+            HighlightAnswered?.Invoke();
+        }
+    }
 
     /// <inheritdoc />
     protected override ComboboxStoreState ApplyOpenChange(ComboboxStoreState state, bool open, OpenChangeEventDetails details)
@@ -1779,21 +1801,39 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
     private async Task SetIndicesAsync(int? activeIndex, EventSnapshot? @event, bool fromModule, bool clearSelectedIndex = false)
     {
-        ComboboxStoreState state = State;
-        if (state.ActiveIndex != activeIndex || (clearSelectedIndex && state.SelectedIndex is not null))
+        // The review of the issue 541, 544 and 545 fixes (2026-12-21): where the highlight fills the input, the index the input
+        // sends waits from the write on for the label the emission writes (ComboboxOptions.Highlighted).
+        bool fills = inputs.HighlightFillsInput;
+        if (fills)
         {
-            Write(state with { ActiveIndex = activeIndex, SelectedIndex = clearSelectedIndex ? null : state.SelectedIndex });
+            BeginHighlightCallbacks();
         }
 
-        // A request equal to the module's mirror is not sent: on Server a typed change's clear, answered a round trip late,
-        // would otherwise overwrite a highlight the user moved since (the mirror already shows none for the typing). The mirror
-        // counts a request still on its way, which the module applies after the report it last sent (the root-a race, 2026-12-21).
-        if (!fromModule && requestHighlight is not null && listBehavior?.ExpectedHighlightedIndex != activeIndex)
+        try
         {
-            await requestHighlight(activeIndex);
-        }
+            ComboboxStoreState state = State;
+            if (state.ActiveIndex != activeIndex || (clearSelectedIndex && state.SelectedIndex is not null))
+            {
+                Write(state with { ActiveIndex = activeIndex, SelectedIndex = clearSelectedIndex ? null : state.SelectedIndex });
+            }
 
-        await EmitHighlightAsync(activeIndex, @event);
+            // A request equal to the module's mirror is not sent: on Server a typed change's clear, answered a round trip late,
+            // would otherwise overwrite a highlight the user moved since (the mirror already shows none for the typing). The mirror
+            // counts a request still on its way, which the module applies after the report it last sent (the root-a race, 2026-12-21).
+            if (!fromModule && requestHighlight is not null && listBehavior?.ExpectedHighlightedIndex != activeIndex)
+            {
+                await requestHighlight(activeIndex);
+            }
+
+            await EmitHighlightAsync(activeIndex, @event);
+        }
+        finally
+        {
+            if (fills)
+            {
+                EndHighlightCallbacks();
+            }
+        }
     }
 
     // Base UI's `store.set('activeIndex', …)` in the post-commit highlight (AriaCombobox.tsx:1104-1202): the index moves, and
@@ -1839,7 +1879,23 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             return Task.CompletedTask;
         }
 
-        return callback(value, new HighlightEventDetails(HighlightReason.From(@event), index, @event));
+        HighlightEventDetails details = new(HighlightReason.From(@event), index, @event);
+        return inputs.HighlightFillsInput ? InvokeFillingHighlightedAsync(callback, value, details) : callback(value, details);
+    }
+
+    // The review of the issue 541, 544 and 545 fixes (2026-12-21): counted from before the callback, whose synchronous part can
+    // write the label.
+    private async Task InvokeFillingHighlightedAsync(Func<TValue?, HighlightEventDetails, Task> callback, TValue? value, HighlightEventDetails details)
+    {
+        BeginHighlightCallbacks();
+        try
+        {
+            await callback(value, details);
+        }
+        finally
+        {
+            EndHighlightCallbacks();
+        }
     }
 
     private ChangeEventDetails CreateDetails(EventReason reason, EventSnapshot? @event, bool? isItemPress = null) =>

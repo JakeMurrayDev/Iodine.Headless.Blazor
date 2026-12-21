@@ -95,6 +95,9 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
 
     private int sentInputAck;
 
+    // The review of the issue 541, 544 and 545 fixes (2026-12-21): the highlighted index the sent value follows (ComboboxOptions.Highlighted).
+    private int sentHighlighted = -1;
+
     // The number of the last Enter that ran (ComboboxOptions.KeyAck).
     private int keyAck;
 
@@ -168,6 +171,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         {
             store.InputValueCommitted -= OnInputValueCommitted;
             store.ItemsRendered -= OnItemsRendered;
+            store.HighlightAnswered -= OnHighlightAnswered;
             itemsRenderBound?.Dispose();
             itemsRenderBound = null;
         }
@@ -211,6 +215,9 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         subscription.Select(static state => state.SubmitRevision);
         // AUT-KEY-07 (design point 1 (ii)): in None mode the closed Escape's fallback follows the activated value.
         subscription.Select(static state => state.SelectionMode == ComboboxSelectionMode.None ? state.SelectionRevision : 0);
+        // The review of the issue 541, 544 and 545 fixes (2026-12-21): where the highlight fills the input, the index the value
+        // follows goes with it (ComboboxOptions.Highlighted), also when the label is the text the input shows already.
+        subscription.Select(static (state, root) => root.HighlightFillsInput ? state.ActiveIndex : null, Store);
         store.SetInputInsidePopup(insidePopup);
         twin = new ComboboxTwin(services.JSRuntime);
         twin.InputChanged += change => ConsumerTasks.Observe(services.InvokeAsync, () => Store.HandleInputChangeAsync(change.Text, change.Typed, change.Composing, change.Event, change.Seq, change.CompositionEnd), services.DispatchException);
@@ -223,6 +230,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         // ADR 04 Amendments 2026-11-03 (6): a committed text reaches the module's writer without a render of the input.
         store.InputValueCommitted += OnInputValueCommitted;
         store.ItemsRendered += OnItemsRendered;
+        store.HighlightAnswered += OnHighlightAnswered;
         twin.EnterCloseRequested += (snapshot, number) => ConsumerTasks.Observe(services.InvokeAsync, () => CloseByEnterAsync(snapshot, number), services.DispatchException);
         twin.EnterRan += AcknowledgeEnter;
         twin.DismissPressed += snapshot => ConsumerTasks.Observe(
@@ -502,6 +510,10 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             sentValue = state.InputValue;
             sentValueRevision = state.InputRevision;
             sentInputAck = root.InputAck;
+            if (!root.HighlightCallbacksRunning)
+            {
+                sentHighlighted = state.ActiveIndex ?? -1;
+            }
         }
 
         ComboboxOptions options = new()
@@ -530,6 +542,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             },
             Emptied = root.OpenOnInputClick ? null : "close",
             Completion = root.HighlightFillsInput && root.AutoHighlight != ComboboxAutoHighlightMode.Off ? "label" : null,
+            Highlighted = root.HighlightFillsInput ? sentHighlighted : null,
             Open = state.Lifecycle.EffectiveOpen,
             Mounted = state.Lifecycle.Mounted,
             Rtl = Rtl,
@@ -756,6 +769,15 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
                 return;
             }
 
+            _ = Observe(SyncTwinAsync(lastElement));
+        }
+    }
+
+    // The review of the issue 541, 544 and 545 fixes (2026-12-21): the highlighted index goes once its label is written.
+    private void OnHighlightAnswered()
+    {
+        if (!disposed && sync.Handle is not null && Store.HighlightFillsInput)
+        {
             _ = Observe(SyncTwinAsync(lastElement));
         }
     }
