@@ -899,9 +899,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         // emptied text leaves the popup open (ComboboxInput.tsx:296-306); the reconciliation after it reports the item there.
         bool keepsOpen = text.Length != 0 || State.InputInsidePopup || inputs.OpenOnInputClick;
         Task earlier = (typed || compositionEnd) && !composing && !handlingEvent && keepsOpen && text.Trim().Length == 0 ? PlaceQueryHighlightAsync() : Task.CompletedTask;
-        Task handling = compositionEnd
-            ? RunHandlerAsync(() => SetInputValueCoreAsync(text, CreateDetails(EventReason.InputChange, @event), typed: true, seq))
-            : RunHandlerAsync(() => HandleInputChangeCoreAsync(text, typed, composing, @event, seq));
+        Task handling = RunInputChangeAsync(text, typed, composing, @event, seq, compositionEnd);
         if (!earlier.IsCompleted)
         {
             handling = Task.WhenAll(earlier, handling);
@@ -2246,6 +2244,32 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         try
         {
             await handler();
+        }
+        finally
+        {
+            handlingEvent = false;
+        }
+
+        await RunLabelSyncAsync();
+
+        if (highlightDeferred)
+        {
+            highlightDeferred = false;
+            await ResolvePendingHighlightAsync();
+        }
+    }
+
+    // RunHandlerAsync for a typed change, with its arguments in the state machine rather than in a closure and its delegate: every
+    // keystroke runs it, and the field issue 541 added to the input's options is paid for here (decision record 16; the
+    // per-keystroke budget of combobox.virtualize.spec.ts).
+    private async Task RunInputChangeAsync(string text, bool typed, bool composing, EventSnapshot @event, int seq, bool compositionEnd)
+    {
+        handlingEvent = true;
+        try
+        {
+            await (compositionEnd
+                ? SetInputValueCoreAsync(text, CreateDetails(EventReason.InputChange, @event), typed: true, seq)
+                : HandleInputChangeCoreAsync(text, typed, composing, @event, seq));
         }
         finally
         {
