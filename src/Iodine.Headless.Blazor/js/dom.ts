@@ -1421,6 +1421,16 @@ export function cutoutPolygon(rect: { left: number; top: number; right: number; 
 // before any hit test and before its positioner's handle attaches; the positioner's own cut then follows each pass.
 const CUTOUT_ATTRIBUTE = 'data-iodine-cutout';
 
+/**
+ * Tells the id of the element a backdrop is cut out for: a Select's backdrop names its trigger. Issue 547: Select's trigger
+ * finds its backdrop by it before the Positioner's handle has attached (`select`).
+ * @param element The element.
+ * @returns The id, or `null` for an element that is no such backdrop.
+ */
+export function backdropCutoutId(element: Element): string | null {
+  return element.getAttribute(CUTOUT_ATTRIBUTE);
+}
+
 // The infrastructure audit's F8 (2026-12-01, ADR 16): the observer exists only while a user holds it (a `popup` handle, a
 // menu trigger's `interactions` handle), so a page with no popup left pays nothing for its insertions.
 interface BackdropObserver {

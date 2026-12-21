@@ -20,6 +20,7 @@ import { isElementDisabled } from './button';
 import { clearListHighlight, listHoldsChoice } from './composite';
 import {
   activeElement,
+  backdropCutoutId,
   contains,
   getCssDimensions,
   getMaxScrollOffset,
@@ -37,7 +38,7 @@ import {
 } from './dom';
 import { decide } from './decide';
 import { eventInfo } from './event-info';
-import { behindEscapeKindOf, isVirtualClick, keptKeyOf, onFocusLeftBehindClose, runKeyBehindEscape, type KeptKey } from './interactions';
+import { behindEscapeKindOf, isVirtualClick, keptKeyOf, onFocusLeftBehindClose, runKeyBehindEscape, swallowKeyUps, type KeptKey } from './interactions';
 import { platform } from './platform';
 import { setAligned } from './positioning';
 import { observeOpenInput } from './transitions';
@@ -411,9 +412,11 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
   let wasOpen = false;
   const pointerTypes = new WeakMap<Element, string>();
   const pressedItems = new WeakSet<Element>();
-  // Issue 547: the number of the last activation a key made here (an Enter's click on an item), which a press waits behind
-  // until C# acknowledges it (`activationAck`).
-  let keyActivation = 0;
+  // Issue 547: the number of the activation a key made here (an Enter's click on an item) that a press waits behind, until
+  // C# has acknowledged it (`activationAck`) and the page shows the close it made; 0 when there is none. The review of the
+  // fix (2026-12-21, F2): one the connection lost is no longer waited for (`stopLostWatch`).
+  let keyChoice = 0;
+  let stopLostWatch = (): void => {};
 
   const popupElement = (): HTMLElement | null => resolve(options.popup);
   const listElement = (): HTMLElement | null => resolve(options.list);
@@ -888,10 +891,37 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
     }
     decide(twin, ACTIVATE_POINT, event, 'run');
     activations += 1;
+    const number = activations;
+    const delivery = twin.report('OnActivate', { ...activation, number, event: eventInfo(event) });
     if (byKey) {
-      keyActivation = activations;
+      keyChoice = number;
+      stopLostWatch();
+      // An activation the connection took is acknowledged never: the press waiting behind it goes with it, and the next one
+      // goes on at once.
+      stopLostWatch = twin.whenLost(delivery, () => {
+        if (keyChoice === number) {
+          keyChoice = 0;
+          dropPressHolds(element, resolve(options.trigger));
+        }
+      });
     }
-    twin.report('OnActivate', { ...activation, number: activations, event: eventInfo(event) });
+  };
+
+  // Whether the choice a key made here is still under way, and forgets it once it is over: C# has acknowledged it, and the
+  // page shows the close it made (an update can come in the batch before that render), or C# kept the list open. The review
+  // of the fix (2026-12-21, F4): only such a choice holds a press, not the render of every open, which shows the list open a
+  // round trip before its update says so.
+  const keyChoicePending = (): boolean => {
+    if (keyChoice === 0) {
+      return false;
+    }
+    if ((options.activationAck ?? 0) < keyChoice || (!received.open && element.matches(PART_OPEN_SELECTOR))) {
+      return true;
+    }
+    keyChoice = 0;
+    stopLostWatch();
+    stopLostWatch = () => {};
+    return false;
   };
 
   const onPointerOver = (event: PointerEvent) => {
@@ -1023,6 +1053,8 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
   // A popup whose exit ended just before the reopen is still `hidden`: its `transitions` handle shows it in an observer of its
   // own, which can run after this one. The placement measures it, so it waits for the observers of the same render.
   const stopObserving = observeOpenInput(element, PART_OPEN_SELECTOR, () => {
+    // Issue 547: the close a choice made shows; the next open is not that choice's.
+    keyChoicePending();
     queueMicrotask(() => {
       const next = asShown();
       if (!disposed && (next.open !== options.open || next.mounted !== options.mounted)) {
@@ -1071,6 +1103,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       }
       sync();
       // Issue 547: the acknowledgement of a choice a press waits behind.
+      keyChoicePending();
       checkPressHold(element);
     },
     dispose() {
@@ -1103,7 +1136,8 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       positioners.delete(state);
       pressOwners.delete(state);
       delete element[positionerHandle];
-      // A press that waits behind this Select's choice goes on to what is there now.
+      // A press that waits behind this Select's choice is dropped with it.
+      stopLostWatch();
       releasePressHold(state);
       stopHearingPresses();
     },
@@ -1122,16 +1156,15 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
     updateArrowVisibility,
     scheduleArrowVisibility,
     choicePending() {
-      // A choice C# has run waits until the page shows the close it made, which can come in a later batch than the update.
-      const closing = !received.open && element.matches(PART_OPEN_SELECTOR);
-      if ((options.activationAck ?? 0) >= keyActivation && !closing) {
-        const trigger = resolve(options.trigger);
-        if (trigger === null || !listHoldsChoice(trigger)) {
-          return false;
-        }
-      }
       // WebAssembly runs the choice inside the key's dispatch.
-      return !twin.synchronous;
+      if (twin.synchronous) {
+        return false;
+      }
+      if (keyChoicePending()) {
+        return true;
+      }
+      const trigger = resolve(options.trigger);
+      return trigger !== null && listHoldsChoice(trigger);
     },
     owns(target) {
       if (contains(element, target) || contains(resolve(options.trigger), target)) {
@@ -1204,10 +1237,12 @@ interface PressHold {
   readonly owner: PressOwner;
   readonly presses: HeldPress[];
   readonly keys: { readonly key: KeptKey; up: boolean }[];
-  /** Whether a key dropped the hold: its presses' events are still kept from the page, and nothing runs again. */
+  /**
+   * Whether the hold was dropped: by a key the page cannot run again, by the loss of the choice with the connection, at the
+   * channel's bound, or as its Select left. Its presses' events are still kept from the page until they end, and nothing
+   * runs again.
+   */
   dropped: boolean;
-  /** Whether the wait ended without the choice: the channel's bound, or the Select left. */
-  released: boolean;
   frame: number;
   stopBound: () => void;
 }
@@ -1222,6 +1257,10 @@ let replaying = false;
 // Only the person's own input waits: the keys a list runs again and the clicks its Enter makes on an item are the choice
 // itself. jsdom dispatches no trusted event, so there every event stands for the person's.
 const isPersons = (event: Event): boolean => event.isTrusted || platform.env.jsdom;
+
+// A modal Select's internal backdrop names the trigger it is cut out for (SEL-STR-07, `dom`'s cut-out).
+const isBackdropOf = (trigger: Element, candidate: Element | null): boolean =>
+  candidate !== null && trigger.id !== '' && candidate.getAttribute('role') === 'presentation' && backdropCutoutId(candidate) === trigger.id;
 
 const isHeldPressKind = (event: PointerEvent): boolean =>
   event.button === 0 && event.isPrimary !== false && (event.pointerType === 'mouse' || event.pointerType === 'pen');
@@ -1313,10 +1352,14 @@ function hearPresses(win: Window): () => void {
       }
       const keys = (hold ?? run)!.keys;
       if (kind === 'leave' || keys.length >= MAX_KEYS_BEHIND_PRESS) {
-        keys.length = 0;
         if (hold !== undefined) {
-          hold.dropped = true;
-          checkHold(hold);
+          dropHold(hold);
+        } else {
+          const pressed = keys.filter(({ up }) => !up).map(({ key }) => key);
+          keys.length = 0;
+          if (pressed.length > 0) {
+            swallowKeyUps(win, pressed);
+          }
         }
         return;
       }
@@ -1373,12 +1416,11 @@ function hearPresses(win: Window): () => void {
 }
 
 function startPressHold(win: Window, owner: PressOwner, press: HeldPress): void {
-  const hold: PressHold = { win, owner, presses: [press], keys: [], dropped: false, released: false, frame: 0, stopBound: () => {} };
+  const hold: PressHold = { win, owner, presses: [press], keys: [], dropped: false, frame: 0, stopBound: () => {} };
   pressHolds.set(win, hold);
-  hold.stopBound = owner.whenAnswering(() => {
-    hold.released = true;
-    checkHold(hold);
-  });
+  // The review of the fix (2026-12-21, F1): once the wait has gone wrong, what the press would meet is not what the person saw;
+  // on a list C# never closed it chose the item under it. The press and the keys are dropped.
+  hold.stopBound = owner.whenAnswering(() => dropHold(hold));
   // The list runs the Enter it holds without a word to this module, so the hold looks again at each frame.
   const look = (): void => {
     if (pressHolds.get(win) === hold) {
@@ -1401,15 +1443,40 @@ function checkPressHold(element: Element): void {
 }
 
 /**
- * Lets the press that waits behind a part's choice go on, as the part leaves.
+ * Drops the press that waits behind a part's choice, as the part leaves.
  * @param owner The part.
  */
 function releasePressHold(owner: PressOwner): void {
   const hold = pressHolds.get(ownerWindow(owner.element));
   if (hold?.owner === owner) {
-    hold.released = true;
-    checkHold(hold);
+    dropHold(hold);
   }
+}
+
+/**
+ * Drops the press that waits behind one Select's choice, which the connection lost: its Positioner's, or its trigger's.
+ * @param positioner The Positioner's element.
+ * @param trigger The trigger, when known.
+ */
+function dropPressHolds(positioner: Element, trigger: Element | null): void {
+  const hold = pressHolds.get(ownerWindow(positioner));
+  if (hold !== undefined && (hold.owner.element === positioner || hold.owner.element === trigger)) {
+    dropHold(hold);
+  }
+}
+
+// Drops a hold: nothing of it is made again, and the keyups of the keys it held that are still down are the page's no more,
+// as behind an Escape (`endEscapeHold`).
+function dropHold(hold: PressHold): void {
+  if (!hold.dropped) {
+    hold.dropped = true;
+    const pressed = hold.keys.filter(({ up }) => !up).map(({ key }) => key);
+    hold.keys.length = 0;
+    if (pressed.length > 0) {
+      swallowKeyUps(hold.win, pressed);
+    }
+  }
+  checkHold(hold);
 }
 
 // Ends the hold once its presses are over and the choice has committed, and makes them again, unless a key dropped them.
@@ -1417,7 +1484,7 @@ function checkHold(hold: PressHold): void {
   if (pressHolds.get(hold.win) !== hold || !hold.presses.every((press) => press.settled)) {
     return;
   }
-  if (!hold.dropped && !hold.released && hold.owner.choicePending()) {
+  if (!hold.dropped && hold.owner.choicePending()) {
     return;
   }
   pressHolds.delete(hold.win);
@@ -1716,7 +1783,19 @@ function attachTrigger(element: SelectElement, initial: SelectOptions, twinRefer
       }
       return listHoldsChoice(element) && !twin.synchronous;
     },
-    owns: (target) => contains(element, target),
+    // The review of the fix (2026-12-21, F3): on the list's first open the backdrop and the Positioner show before the
+    // Positioner's handle attaches, so the trigger owns them too: the backdrop cut out for it, and the Positioner after it.
+    owns: (target) => {
+      if (contains(element, target)) {
+        return true;
+      }
+      for (let node: Element | null = target; node !== null; node = node.parentElement) {
+        if (isBackdropOf(element, node) || isBackdropOf(element, node.previousElementSibling)) {
+          return true;
+        }
+      }
+      return false;
+    },
     whenAnswering: (callback) => twin.whenAnswering(callback),
   };
   pressOwners.add(pressOwner);

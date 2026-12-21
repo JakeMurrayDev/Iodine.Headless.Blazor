@@ -3272,8 +3272,13 @@ function endEscapeHold(hold: EscapeHold): void {
   }
 }
 
-// Swallows the next keyup of each key, until a blur of the window, after which they never come.
-function swallowKeyUps(win: Window, keys: KeptKey[]): void {
+/**
+ * Swallows the next keyup of each key, until a blur of the window, after which they never come: the keyups of held keys that
+ * are dropped. Issue 547: also those of the keys behind a press that waited for a Select's choice (`select`).
+ * @param win The window.
+ * @param keys The keys still down.
+ */
+export function swallowKeyUps(win: Window, keys: KeptKey[]): void {
   const pending = [...keys];
   const stop = (): void => {
     win.removeEventListener('keyup', onKeyUp, true);
