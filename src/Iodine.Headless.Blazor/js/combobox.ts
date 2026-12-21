@@ -26,6 +26,7 @@ import { activeElement, closest, contains, getTarget, isHTMLElement, isMouseWith
 import { eventInfo } from './event-info';
 import { dropReferenceFocusOut, noteReferenceFocusOut } from './focus-manager';
 import {
+  holdBehindEscape,
   isInteractiveElement,
   isOpenAt,
   keptKeyOf,
@@ -315,6 +316,13 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // the last text that completes and of the last that closes, or 0.
   let completingSeq = 0;
   let closingSeq = 0;
+  // Whether the keys behind such a letter went to the hold of an Escape among them, which waits for the typed text back.
+  let escapedOnCompletion = false;
+  // Whether an arrow moved the highlight since the last Escape or emptied text: its completion, which Base UI writes in the
+  // arrow's commit, is a round trip away here, and a letter typed meanwhile met the text before it. Such a letter's own
+  // completion is not waited for, so the keys behind it are not run on a text Base UI would not show (not covered: the wait for
+  // the arrow's completion itself).
+  let navigatedSinceText = false;
 
   const report = (text: string, typed: boolean, isComposing: boolean, event: Event, compositionEnd = false): void => {
     if (!isComposing) {
@@ -332,8 +340,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       openPending = (typed && text.trim() !== '' && !options.readOnly && !options.disabled) || keepsOpen;
       placeKeptAt = keepsPlace || (keepsOpen && text.trim() === '' && options.autoHighlight != null) ? seq : 0;
       openingSeq = seq;
-      completingSeq = typed && !channel.synchronous && options.completion === 'label' && !options.readOnly && text.trim() !== '' ? seq : 0;
+      completingSeq = typed && !channel.synchronous && options.completion === 'label' && !options.readOnly && text.trim() !== '' && !navigatedSinceText ? seq : 0;
+      navigatedSinceText &&= text.trim() !== '';
       closingSeq = closes && !channel.synchronous ? seq : 0;
+      escapedOnCompletion = false;
       escaped = false;
       lastEnter = null;
       lastTyped = typed;
@@ -539,6 +549,14 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         if (element.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true, composed: true }))) {
           runKeyDefault(element, key);
         }
+        // The review of issues 541, 544 and 545 (2026-12-21; settled by that fix, not by the owner, who may overturn it): an
+        // Escape run here, behind a letter whose completion the input now shows, starts the hold of the keys behind it on
+        // Server. A letter first behind it would type at once, onto the completion the unmount takes back a round trip later,
+        // where Base UI's unmount follows the close within a frame without an exit animation: the rest wait for that text.
+        if (key.key === 'Escape' && keys.length > 0 && unmountWritesText() && holdBehindEscape(doc, keys.map((kept) => new KeyboardEvent('keydown', { ...kept })))) {
+          escapedOnCompletion = true;
+          keys.length = 0;
+        }
       }
     } finally {
       releasing = false;
@@ -586,6 +604,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   const onKeyDownCapture = (event: KeyboardEvent): void => {
     if (holdBehindEnter(event)) {
       return;
+    }
+    if (getTarget(event) === element && options.completion === 'label') {
+      navigatedSinceText = (navigatedSinceText || event.key === 'ArrowDown' || event.key === 'ArrowUp') && event.key !== 'Escape';
     }
     keyDownAtStart = event;
     mountedAtStart = isMounted() || openedForText();
@@ -970,7 +991,15 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // exit animation comes a round trip after the page shows the end. The keys held behind an Escape wait for that update, only
   // where the unmount writes another text. A single Combobox's value label is C#'s to know, and not waited for.
   const unmountWritesText = (): boolean => (options.selection === 'none' ? element.value !== reportedText : options.multiple === true && element.value !== '');
-  const stopCloseWitness = setCloseWitness(element, () => !options.mounted || !unmountWritesText());
+  // The keys this input held behind a completing letter and handed to the Escape's hold wait for the text itself: the update
+  // that says the popup unmounted can come before the one that clears the completion (the review of issues 541, 544 and 545).
+  const stopCloseWitness = setCloseWitness(element, () => {
+    if (unmountWritesText()) {
+      return !escapedOnCompletion && !options.mounted;
+    }
+    escapedOnCompletion = false;
+    return true;
+  });
   element.addEventListener('focusout', onFocusOut);
   element.addEventListener('focusin', onFocusIn);
   element.addEventListener('compositionstart', onCompositionStart);
