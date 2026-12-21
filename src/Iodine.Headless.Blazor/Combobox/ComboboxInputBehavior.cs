@@ -168,6 +168,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         {
             store.InputValueCommitted -= OnInputValueCommitted;
             store.ItemsRendered -= OnItemsRendered;
+            store.UnmountCleanupEnded -= OnUnmountCleanupEnded;
             itemsRenderBound?.Dispose();
             itemsRenderBound = null;
         }
@@ -223,6 +224,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         // ADR 04 Amendments 2026-11-03 (6): a committed text reaches the module's writer without a render of the input.
         store.InputValueCommitted += OnInputValueCommitted;
         store.ItemsRendered += OnItemsRendered;
+        store.UnmountCleanupEnded += OnUnmountCleanupEnded;
         twin.EnterCloseRequested += (snapshot, number) => ConsumerTasks.Observe(services.InvokeAsync, () => CloseByEnterAsync(snapshot, number), services.DispatchException);
         twin.EnterRan += AcknowledgeEnter;
         twin.DismissPressed += snapshot => ConsumerTasks.Observe(
@@ -529,7 +531,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             },
             Emptied = root.OpenOnInputClick ? null : "close",
             Open = state.Lifecycle.EffectiveOpen,
-            Mounted = state.Lifecycle.Mounted,
+            Mounted = state.Lifecycle.Mounted || root.UnmountCleanupPending,
             Rtl = Rtl,
             InputId = id,
             DismissId = state.ElementIds.StartDismiss,
@@ -754,6 +756,16 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
                 return;
             }
 
+            _ = Observe(SyncTwinAsync(lastElement));
+        }
+    }
+
+    // The update that says the popup unmounted goes once the unmount's cleanup has given the input its text (ADR 04 Amendments
+    // 2026-12-21).
+    private void OnUnmountCleanupEnded()
+    {
+        if (!disposed && sync.Handle is not null)
+        {
             _ = Observe(SyncTwinAsync(lastElement));
         }
     }
