@@ -225,6 +225,56 @@ test.describe('<Autocomplete.Root />', () => {
     });
   }
 
+  // The review of the issue 541, 544 and 545 fixes (2026-12-21): with mode="both" an arrow writes its item's label into the
+  // input in its own commit, so the keys after it edit that label, as on WebAssembly: ArrowDown opens the list on Bern and
+  // writes "Bern", the Backspace leaves "Ber", `l` empties the list, the next Backspace brings Bern and Bergen back, and the
+  // last arrow moves on to Bergen. On Server the label came a round trip or two after the arrow, and the keys typed meanwhile
+  // edited the text before it: Enter chose Bern or Lima, or (l, the arrows and a Backspace) Oslo, where WebAssembly chooses
+  // Lisbon, or the form submitted.
+  for (const pace of [35, 75, 130]) {
+    test(`port: mode="both" with autoHighlight: ArrowDown, Backspace, l, ArrowDown, Backspace, ArrowDown and Enter ${pace} ms apart choose Bergen and submit nothing, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      const fixture = await goto(page, mode, { autoHighlight: 'true', items: 'cities', mode: 'both' });
+      await watchSubmits(page);
+      await input(page).focus();
+      const keys = ['ArrowDown', 'Backspace', 'l', 'ArrowDown', 'Backspace', 'ArrowDown', 'Enter'];
+      for (const [index, key] of keys.entries()) {
+        await page.keyboard.press(key);
+        if (index < keys.length - 1) {
+          await page.waitForTimeout(pace);
+        }
+      }
+
+      await expect.poll(async () => (await recorded(fixture, 'data-value-changes')).at(-1)).toBe('Bergen:item-press');
+      await expect(page.getByRole('listbox')).toBeHidden();
+      await expect(input(page)).toHaveValue('Bergen');
+      expect(await submitted(page)).toEqual([]);
+    });
+
+    test(`port: mode="both" with autoHighlight: l, ArrowDown, ArrowDown, Backspace, Enter and Enter ${pace} ms apart choose Lisbon, which the second Enter submits, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      const fixture = await goto(page, mode, { autoHighlight: 'true', items: 'cities', mode: 'both' });
+      await watchSubmits(page);
+      await input(page).focus();
+      const keys = ['l', 'ArrowDown', 'ArrowDown', 'Backspace', 'Enter', 'Enter'];
+      for (const [index, key] of keys.entries()) {
+        await page.keyboard.press(key);
+        if (index < keys.length - 1) {
+          await page.waitForTimeout(pace);
+        }
+      }
+
+      await expect.poll(() => submitted(page)).toEqual(['Lisbon']);
+      expect((await recorded(fixture, 'data-value-changes')).at(-1)).toBe('Lisbon:item-press');
+      await expect(page.getByRole('listbox')).toBeHidden();
+      await expect(input(page)).toHaveValue('Lisbon');
+    });
+  }
+
   // Issue 543: Base UI gives the typed text back as the list closes, which without an exit animation is the Escape's commit.
   // On Server it came a round trip later, and a Backspace right after the Escape shortened the completion.
   test('port: mode="both": a Backspace right after the Escape shortens the typed text, not the completion, 100 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {

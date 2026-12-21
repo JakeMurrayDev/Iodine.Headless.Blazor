@@ -1080,6 +1080,36 @@ test.describe('<Combobox.Root />', () => {
       expect(await box.getAttribute('data-submits')).toBeNull();
     });
 
+    // The review of the issue 541, 544 and 545 fixes (2026-12-21): in Base UI the letter after the Backspace opens the popup in
+    // its commit, and the Escape right after closes it and gives the input the selected value's text back, none; Enter then
+    // submits the form, as on WebAssembly. On Server the second Escape came while the letter's open was on its way and the
+    // popup the first Escape closed was still on the page: the letter's open came after the Escape, and Enter chose Oslo.
+    // WebAssembly records no value change. On Server the Backspace after the first Escape still empties the typed b, as the
+    // Escape before the open (the Autocomplete audit's F3) and the hold of the keys behind an Escape run it before the text the
+    // close gives back, and the emptied text clears the value, none here: those two are fixed apart (2026-12-21).
+    for (const pace of [35, 75, 130]) {
+      test(`port: b, Escape, Backspace, l, Escape and Enter ${pace} ms apart choose nothing and submit the form, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        if (mode === 'server') {
+          await delayCircuit(page, 50);
+        }
+        const box = await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, form: true });
+        const field = page.getByRole('combobox');
+        await field.focus();
+        const keys = ['b', 'Escape', 'Backspace', 'l', 'Escape', 'Enter'];
+        for (const [index, key] of keys.entries()) {
+          await page.keyboard.press(key);
+          if (index < keys.length - 1) {
+            await page.waitForTimeout(pace);
+          }
+        }
+
+        await expect(box).toHaveAttribute('data-submits', /./);
+        await expect(page.getByRole('listbox')).toHaveCount(0);
+        await expect(field).toHaveValue('');
+        expect(await box.getAttribute('data-value-changes')).toBeNull();
+      });
+    }
+
     test('highlights the first matching item after IME composition', async ({ page, mode }) => {
       await gotoRoot(page, mode, { items: 'apple|banana|cherry', autoHighlight: true, openOnInputClick: false });
 
