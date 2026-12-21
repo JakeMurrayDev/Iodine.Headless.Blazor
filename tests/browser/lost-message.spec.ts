@@ -569,3 +569,43 @@ for (const [list, target, lost] of cases) {
     }
   });
 }
+
+// A flake of 2026-12-21: with C#'s answer to the Enter's activation lost, the connection gives it back only at the reconnect,
+// and then the acknowledgement came in the Positioner's update that shows the close, ahead of the one that tells the trigger
+// the list closed. The press made again there, seconds after the click, read the list open and closed it, and the letters
+// behind it chose on the closed button (`Lima Paris Paris`, once in six). C#'s answer never came: the press and the letters
+// are dropped, and nothing is made again after the reconnect, whenever it comes.
+for (const target of ['trigger', 'backdrop'] as const) {
+  const where = target === 'trigger' ? 'on its button' : 'elsewhere';
+  test(`port: a press ${where} held behind the Enter that chooses, whose answer the connection gave back a second later, is dropped with the letters after it`, async ({ page }) => {
+    const circuit = await open(page, 'scenario-keys');
+    const trigger = page.locator('#select');
+    const box = (await page.locator(target === 'trigger' ? '#select' : '#notes').boundingBox())!;
+    await page.evaluate(() => {
+      window.addEventListener('pointerdown', (event) => {
+        if (!event.isTrusted) {
+          document.body.dataset.made = `${Number(document.body.dataset.made ?? 0) + 1}`;
+        }
+      }, true);
+    });
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    await expect(shown(page).getByRole('option', { name: 'Bern' })).toBeFocused();
+    await page.waitForTimeout(2_500);
+
+    circuit.lose('answer');
+    for (const key of ['ArrowDown', 'Enter', 'press', 'p', 'a']) {
+      await (key === 'press' ? page.mouse.click(box.x + box.width / 2, box.y + box.height / 2) : page.keyboard.press(key));
+      await page.waitForTimeout(60);
+    }
+    await page.waitForTimeout(1_000);
+    await circuit.drop();
+    await expect(page.getByLabel('Ran', { exact: true })).toHaveText('Lima');
+    await page.waitForTimeout(3_000);
+
+    await expect(page.getByLabel('Ran', { exact: true })).toHaveText('Lima');
+    await expect(trigger).toHaveText('Lima');
+    await expect(page.locator('#notes')).toHaveValue('');
+    await expect(page.locator('body')).not.toHaveAttribute('data-made');
+  });
+}

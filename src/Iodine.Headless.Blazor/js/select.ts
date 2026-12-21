@@ -48,6 +48,7 @@ import {
   parseOptions,
   resolveElement,
   resolveReference,
+  type Delivery,
   type DotNetTwin,
   type TwinCaptures,
   type TwinChannel,
@@ -414,8 +415,10 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
   const pressedItems = new WeakSet<Element>();
   // Issue 547: the number of the activation a key made here (an Enter's click on an item) that a press waits behind, until
   // C# has acknowledged it (`activationAck`) and the page shows the close it made; 0 when there is none. The review of the
-  // fix (2026-12-21, F2): one the connection lost is no longer waited for (`stopLostWatch`).
+  // fix (2026-12-21, F2): one the connection lost is no longer waited for (`stopLostWatch`). Its report's delivery tells
+  // whether C#'s answer to it came.
   let keyChoice = 0;
+  let keyDelivery: Delivery = { received: true };
   let stopLostWatch = (): void => {};
 
   const popupElement = (): HTMLElement | null => resolve(options.popup);
@@ -895,6 +898,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
     const delivery = twin.report('OnActivate', { ...activation, number, event: eventInfo(event) });
     if (byKey) {
       keyChoice = number;
+      keyDelivery = delivery;
       stopLostWatch();
       // An activation the connection took is acknowledged never: the press waiting behind it goes with it, and the next one
       // goes on at once.
@@ -911,17 +915,33 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
   // page shows the close it made (an update can come in the batch before that render), or C# kept the list open. The review
   // of the fix (2026-12-21, F4): only such a choice holds a press, not the render of every open, which shows the list open a
   // round trip before its update says so.
+  //
+  // A flake of 2026-12-21: C#'s answer to the activation's report comes a round trip before the acknowledgement, which
+  // needs the render the choice made and its own update. An acknowledgement without that answer comes after a reconnect
+  // that gave back neither the answer nor the updates the connection lost: C#'s next update, which shows the close and
+  // acknowledges the choice at once, came before the one that tells the trigger the list closed, and the press made again
+  // there read the list open. The press and the keys behind it are dropped, as at the bound.
   const keyChoicePending = (): boolean => {
     if (keyChoice === 0) {
       return false;
     }
-    if ((options.activationAck ?? 0) < keyChoice || (!received.open && element.matches(PART_OPEN_SELECTOR))) {
+    const acknowledged = (options.activationAck ?? 0) >= keyChoice;
+    if (acknowledged && !keyDelivery.received) {
+      forgetKeyChoice();
+      dropPressHolds(element, resolve(options.trigger));
+      return false;
+    }
+    if (!acknowledged || (!received.open && element.matches(PART_OPEN_SELECTOR))) {
       return true;
     }
+    forgetKeyChoice();
+    return false;
+  };
+
+  const forgetKeyChoice = (): void => {
     keyChoice = 0;
     stopLostWatch();
     stopLostWatch = () => {};
-    return false;
   };
 
   const onPointerOver = (event: PointerEvent) => {
