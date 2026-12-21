@@ -28,6 +28,7 @@ import { dropReferenceFocusOut, noteReferenceFocusOut } from './focus-manager';
 import {
   isInteractiveElement,
   isOpenAt,
+  isOpenForEscapeAt,
   keptKeyOf,
   keptKindOf,
   type KeptKey,
@@ -562,12 +563,16 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // it attached first; the document's capture phase runs before both, so the value is recorded there.
   let keyDownAtStart: KeyboardEvent | null = null;
   let mountedAtStart = false;
+  // The review's finding 1 (ADR 04 Amendments 2026-12-21): Base UI's popup mounts in the commit of the key or press that opens
+  // it. On Server this handle's update says so once the open's render is done, two round trips after an arrow key or a press;
+  // a popup the session has opened, or counts as opening, is mounted meanwhile, and its Escape is not the closed one's.
+  const opensForEscape = (): boolean => !options.inline && isOpenForEscapeAt(element);
   const onKeyDownCapture = (event: KeyboardEvent): void => {
     if (holdBehindEnter(event)) {
       return;
     }
     keyDownAtStart = event;
-    mountedAtStart = isMounted() || openedForText();
+    mountedAtStart = isMounted() || openedForText() || (event.key === 'Escape' && opensForEscape());
   };
 
   const handleKey = (event: KeyboardEvent): void => {

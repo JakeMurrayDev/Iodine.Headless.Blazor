@@ -2986,6 +2986,23 @@ export function setCloseWitness(element: Element, sawEnd: () => boolean): () => 
 }
 
 /**
+ * Tells whether a popup whose trigger or reference is the element (Combobox's input) is open for an Escape: C# has opened it,
+ * or a press or a list's key asked for the open and C# has not answered (`isOpenForDismissal`). Base UI's popup is mounted
+ * from that key's commit; on Server the element's own update says so two round trips later (the review's finding 1, ADR 04
+ * Amendments 2026-12-21).
+ * @param element The element.
+ * @returns Whether such a session is open or opening.
+ */
+export function isOpenForEscapeAt(element: Element): boolean {
+  for (const record of sessions.values()) {
+    if ((record.open || isOpenForDismissal(record)) && (record.domReferenceElement === element || record.triggerElements.hasElement(element))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Tells whether C# has opened a popup whose trigger or reference is the element (Combobox's input), from the session's relay,
  * which can come ahead of the element's own update.
  * @param element The element.
