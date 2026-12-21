@@ -516,3 +516,56 @@ test('port: the item a click chose shows in the input of a Combobox whose text t
 
   await expect(input).toHaveValue('Paris');
 });
+
+// The review of issue 547's fix, 2026-12-21 (F1). A press right behind the Enter that chooses waits for C#'s acknowledgement of
+// that choice. With the activation (`report`) or C#'s answer (`answer`) lost, the wait ends at the channel's bound, eight seconds
+// or so after the press, and the press was made again there: on the list still open, where it chose Bern, or took Bern out of
+// a Select of several values, or it closed the list seconds later. Now the press and the keys behind it are dropped when the
+// wait has gone wrong: the choice is the one C# ran, or none, never another item.
+/** Past the bound of the wait, from the reconnect: questions from five seconds after the press, four answered in a row. */
+const PAST_BOUND = 5_000;
+
+// On a Select of several values the Enter keeps the list open, and the point of its button is under the list's Bern: a press
+// there takes Bern out, on WebAssembly too, so only the press whose activation was lost has one ending there.
+const cases = [
+  ['select', 'trigger', 'report'],
+  ['select', 'trigger', 'answer'],
+  ['select', 'backdrop', 'report'],
+  ['select', 'backdrop', 'answer'],
+  ['select-several', 'trigger', 'report'],
+  ['select-several', 'backdrop', 'report'],
+  ['select-several', 'backdrop', 'answer'],
+] as const;
+for (const [list, target, lost] of cases) {
+  const where = target === 'trigger' ? 'on its button' : 'elsewhere';
+  const what = lost === 'report' ? 'activation' : 'answer';
+  test(`port: a press ${where} held behind the Enter that chooses on ${list}, whose ${what} the connection took, chooses no other item`, lost === 'answer' ? { tag: ['@coverage'] } : {}, async ({ page }) => {
+    const circuit = await open(page, 'scenario-keys');
+    const trigger = page.locator(`#${list}`);
+    const box = (await page.locator(target === 'trigger' ? `#${list}` : '#notes').boundingBox())!;
+    const text = await trigger.textContent();
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    await expect(shown(page).getByRole('option', { name: 'Bern' })).toBeFocused();
+    await page.waitForTimeout(2_500);
+
+    circuit.lose(lost);
+    for (const key of ['ArrowDown', 'Enter', 'press', 'p', 'a']) {
+      await (key === 'press' ? page.mouse.click(box.x + box.width / 2, box.y + box.height / 2) : page.keyboard.press(key));
+      await page.waitForTimeout(60);
+    }
+    await page.waitForTimeout(PAST_QUESTION);
+    await circuit.drop();
+    await page.waitForTimeout(PAST_BOUND);
+
+    const ran = page.getByLabel('Ran', { exact: true });
+    if (lost === 'report') {
+      // Nothing ran, and nothing made the press again: the list is as the lost Enter left it.
+      await expect(ran).toHaveText('');
+      await expect(trigger).toHaveText(text!);
+      await expect(shown(page)).toBeVisible();
+    } else {
+      await expect(ran).toHaveText(list === 'select' ? 'Lima' : 'Bern+Lima');
+    }
+  });
+}

@@ -1,3 +1,4 @@
+import { holdCircuit } from './helpers';
 import { expect, test } from './helpers/test';
 import { expectNoProblems, openScenario, popupScripts, sameOnRc2 } from './scenarios.helpers';
 
@@ -348,6 +349,86 @@ test.describe('a press behind an Enter', () => {
         await (key === 'press' ? page.mouse.click(box.x + box.width / 2, box.y + box.height / 2) : page.keyboard.press(key));
         await page.waitForTimeout(pace);
       }
+      const ran = page.getByLabel('Ran', { exact: true });
+      await expect(ran).toContainText('Lima');
+      if (target === 'notes') {
+        await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS.closed);
+        await expect(page.locator('.sc-popup:visible')).toHaveCount(0);
+        await expect(page.locator('#notes')).toBeFocused();
+        await expect(page.locator('#notes')).toHaveValue('pa');
+      } else {
+        await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS.again);
+        if (delay === 0 && pace === 15) {
+          // The review of the fix, 2026-12-21 (F8): the press opens the list again a frame later (FLT-PTR-02), and a letter
+          // 15 ms behind it can come first and choose Paris on the closed button, as in Base UI 1.9.0 (6 runs of 6). Where
+          // nothing waits for C#, WebAssembly and a Server that answered the Enter before the press, either comes; the rows
+          // with a delay hold the press, and the letters always meet the list.
+          const ending = async (): Promise<string> => `${await ran.textContent()} | ${await trigger.textContent()} | ${(await page.locator('.sc-popup:visible [role="option"]:focus').allTextContents()).join()}`;
+          await expect.poll(ending).toMatch(/^(Lima \| Lima \| Paris|Lima Paris \| Paris \| .+)$/);
+          await expectNoProblems(page, scenario);
+          return;
+        }
+        await expect(page.locator('.sc-popup:visible [role="option"]:focus')).toHaveText('Paris');
+      }
+      await expect(ran).toHaveText('Lima');
+      await expect(trigger).toHaveText('Lima');
+      await expectNoProblems(page, scenario);
+    });
+  }
+
+  // The review of the fix, 2026-12-21 (F4): on Server every open shows the list a round trip before the Positioner's update
+  // says it is open, and a press on the list then was held as if behind a choice, and made again later as an untrusted event.
+  // No key chose anything here: the press goes to the item at once, as a trusted event.
+  test('port: a click on an item of a list opened by mouse, as it shows, goes to the item at once: 100 ms one way', async ({ page, mode }) => {
+    test.skip(mode === 'wasm', 'no circuit');
+    const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay: 100 });
+    await popupScripts(page);
+    const trigger = page.locator('#select');
+    // The first open attaches the Positioner; the second is the one whose update comes after its render.
+    await trigger.click();
+    await expect(page.locator('.sc-popup:visible [role="option"]:focus')).toHaveText('Bern');
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.sc-popup:visible')).toHaveCount(0);
+    await page.evaluate(() => {
+      window.addEventListener('pointerdown', (event) => document.body.setAttribute('data-presses', `${document.body.getAttribute('data-presses') ?? ''}${event.isTrusted ? 'trusted' : 'made'} `), true);
+    });
+    await trigger.click();
+    const paris = page.locator('.sc-popup [role="option"]', { hasText: 'Paris' });
+    await expect(paris).toBeVisible();
+    const box = (await paris.boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(page.getByLabel('Ran', { exact: true })).toHaveText('Paris');
+    await expect(page.locator('body')).toHaveAttribute('data-presses', 'trusted trusted ');
+    await expectNoProblems(page, scenario);
+  });
+
+  // The review of the fix, 2026-12-21 (F3): on a list's first open the popup and its backdrop show a round trip or more before
+  // the Positioner's handle attaches, and the list holds its keys until then. The press on the backdrop wasn't held: it closed
+  // the list, the Enter it held never ran, and the focus went to the page's body. The circuit holds C#'s messages from the
+  // Positioner's attach on, so the press always comes in that window.
+  for (const target of ['notes', 'select'] as const) {
+    const where = target === 'notes' ? 'elsewhere' : 'on its button';
+    test(`port: a press ${where} right behind the Enter that chooses, before the list's Positioner has attached, keeps the choice, and the letters after it go where it went`, target === 'select' ? { tag: '@coverage' } : {}, async ({ page, mode }) => {
+      test.skip(mode === 'wasm', 'no circuit');
+      const hold = await holdCircuit(page, { from: (text) => text.includes('BeginInvokeJS') && text.includes('\\u0022part\\u0022:\\u0022positioner\\u0022') });
+      const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1' });
+      await popupScripts(page);
+      const trigger = page.locator('#select');
+      const box = (await page.locator(`#${target}`).boundingBox())!;
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      await trigger.focus();
+      hold.arm();
+      await page.keyboard.press('Enter');
+      await hold.opened();
+      // The list shows, and a press there meets what covers the page: the backdrop, or the trigger in its cut-out.
+      await expect(page.locator('.sc-popup')).toBeAttached();
+      await expect.poll(() => page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('[role]')?.getAttribute('role') ?? null, point)).toBe(target === 'notes' ? 'presentation' : 'combobox');
+      for (const key of ['ArrowDown', 'Enter', 'press', 'p', 'a']) {
+        await (key === 'press' ? page.mouse.click(point.x, point.y) : page.keyboard.press(key));
+        await page.waitForTimeout(15);
+      }
+      await hold.release();
+      await hold.released();
       const ran = page.getByLabel('Ran', { exact: true });
       await expect(ran).toContainText('Lima');
       if (target === 'notes') {

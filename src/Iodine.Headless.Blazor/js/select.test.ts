@@ -1056,7 +1056,7 @@ describe('select module: press and release (port titles)', () => {
 describe('select module: a press behind a choice made by a key (port titles)', () => {
   const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => queueMicrotask(resolve)));
 
-  function render(synchronous = false) {
+  function render(synchronous = false, { loseActivation = false } = {}) {
     const trigger = document.createElement('button');
     const notes = document.createElement('input');
     const backdrop = document.createElement('div');
@@ -1087,7 +1087,11 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     }
     // The list's Enter on the highlighted item: a click no press made.
     item.focus();
+    if (loseActivation) {
+      fake.line.set('down');
+    }
     item.click();
+    fake.line.set('up');
     heard.length = 0;
     return {
       trigger,
@@ -1189,6 +1193,110 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     vi.useRealTimers();
     await frame();
     expect(heard).toEqual(['mousedown']);
+  });
+
+  // The review of the fix, 2026-12-21 (F1): the wait ended at the channel's bound and made the press again, on the list C#
+  // had not closed, where it chose the item under it.
+  it('port: on Server a press held behind a choice C# never acknowledges is dropped with the keys behind it once the wait has gone wrong', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { trigger, item, heard, putUnder } = render();
+      putUnder(item);
+      press(trigger);
+      const ups: string[] = [];
+      const onKeyUp = (event: KeyboardEvent): void => void ups.push(event.key);
+      window.addEventListener('keyup', onKeyUp);
+      try {
+        item.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', code: 'KeyP', bubbles: true, cancelable: true }));
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(heard).toEqual([]);
+
+        // The keyup of the key held then is the page's no more; the next key is.
+        item.dispatchEvent(new KeyboardEvent('keyup', { key: 'p', code: 'KeyP', bubbles: true, cancelable: true }));
+        const next = type(item, 'a');
+        expect([ups, next.defaultPrevented, heard]).toEqual([['a'], false, ['item keydown a']]);
+      } finally {
+        window.removeEventListener('keyup', onKeyUp);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // The review of the fix, 2026-12-21 (F2): nothing told the Positioner that an activation the connection took would never be
+  // acknowledged, and every later press waited for the bound.
+  it('port: on Server once an activation is known lost with the connection, the press held behind it is dropped and the next one goes on at once', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { trigger, item, heard, putUnder } = render(false, { loseActivation: true });
+      putUnder(item);
+      press(trigger);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(heard).toEqual([]);
+
+      press(trigger);
+      expect(heard).toEqual(['trigger pointerdown', 'trigger mousedown', 'trigger pointerup', 'trigger mouseup', 'trigger click']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // The review of the fix, 2026-12-21 (F4): every open on Server shows the list a round trip before the Positioner's update
+  // says it is open, and the press on it waited then too, with no choice made by a key.
+  it('port: on Server a press on a list that shows open before its update goes on at once, with no choice made by a key', () => {
+    const trigger = document.createElement('button');
+    const positioner = document.createElement('div');
+    const popup = document.createElement('div');
+    const item = document.createElement('div');
+    item.setAttribute('role', 'option');
+    item.id = 'item-paris';
+    popup.append(item);
+    positioner.append(popup);
+    document.body.append(trigger, positioner);
+    handles.push(attach(positioner, JSON.stringify({ part: POSITIONER_PART, open: false, mounted: true, trigger: 0, popup: 1 }), createFakeTwin().twin, [trigger, popup]));
+    positioner.setAttribute('data-open', '');
+    const heard: string[] = [];
+    item.addEventListener('pointerdown', () => heard.push('item pointerdown'));
+    press(item);
+    expect(heard).toEqual(['item pointerdown']);
+  });
+
+  it('port: on Server a press on the list as it opens again after an acknowledged choice goes on at once', () => {
+    const { item, fake, heard, acknowledge } = render();
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
+    // The next open's render, a round trip before its update.
+    item.closest('div:not([role])')!.parentElement!.setAttribute('data-open', '');
+    press(item);
+    expect(heard.slice(0, 1)).toEqual(['item pointerdown']);
+  });
+
+  // The review of the fix, 2026-12-21 (F3): on a list's first open the popup and its backdrop show before the Positioner's handle
+  // attaches; only the Positioner owned the backdrop, so a press there closed the list without the Enter it held.
+  it('port: on Server a press on the backdrop or the popup of a list whose Positioner has not attached waits while the list holds the Enter that chooses', async () => {
+    const trigger = document.createElement('button');
+    trigger.id = 'select-547';
+    const backdrop = document.createElement('div');
+    backdrop.setAttribute('role', 'presentation');
+    backdrop.setAttribute('data-iodine-cutout', trigger.id);
+    const positioner = document.createElement('div');
+    const option = document.createElement('div');
+    positioner.append(option);
+    const notes = document.createElement('input');
+    document.body.append(trigger, notes, backdrop, positioner);
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => notes });
+    handles.push(attach(trigger, JSON.stringify({ part: TRIGGER_PART, open: true }), createFakeTwin().twin, []));
+    const heard: string[] = [];
+    for (const [element, name] of [[backdrop, 'backdrop'], [option, 'option'], [notes, 'notes']] as const) {
+      element.addEventListener('mousedown', () => heard.push(name));
+    }
+    heldChoice.value = true;
+    press(backdrop);
+    press(option);
+    expect(heard).toEqual([]);
+
+    heldChoice.value = false;
+    await frame();
+    expect([heard, document.activeElement]).toEqual([['notes', 'notes'], notes]);
   });
 
   it('port: on WebAssembly a press right behind an Enter that chose goes on at once, the choice committed inside the key', () => {
