@@ -97,7 +97,7 @@ public sealed class ComboboxTwinContractTests
         await using ComboboxTwin twin = new(context.JSInterop.JSRuntime);
         List<string> received = [];
         twin.InputChanged += change => received.Add($"input:{change.Text}:{change.Typed}:{change.Composing}:{change.Seq}:{change.CompositionEnd}");
-        twin.ClearRequested += request => received.Add($"clear:{request.Index}:{request.Event.Key}:{request.PendingOpen}");
+        twin.ClearRequested += request => received.Add($"clear:{request.Index}:{request.Event.Key}:{request.PendingOpen}:{request.Number}");
         twin.RemoveRequested += request => received.Add($"remove:{request.Index}");
         twin.OpenCanceled += snapshot => received.Add($"cancel:{snapshot.Type}");
         twin.DismissPressed += snapshot => received.Add($"dismiss:{snapshot.Type}");
@@ -113,7 +113,7 @@ public sealed class ComboboxTwinContractTests
         twin.OnInputChange($$"""{"text":"ab","typed":true,"composing":false,"event":{{KeyJson}}}""");
         twin.OnInputChange($$"""{"text":"abc","typed":true,"composing":false,"seq":7,"compositionEnd":true,"event":{{KeyJson}}}""");
         twin.OnClear($$"""{"index":-1,"event":{{KeyJson}}}""");
-        twin.OnClear($$"""{"index":-1,"pendingOpen":true,"event":{{KeyJson}}}""");
+        twin.OnClear($$"""{"index":-1,"pendingOpen":true,"event":{{KeyJson}},"number":5}""");
         twin.OnRemove($$"""{"index":2,"event":{{KeyJson}}}""");
         twin.OnCancelOpen(KeyJson);
         twin.OnDismiss(KeyJson);
@@ -128,7 +128,7 @@ public sealed class ComboboxTwinContractTests
         twin.OnKeyHandled(KeyJson);
         twin.OnBlur(KeyJson);
 
-        Assert.Equal(["input:ab:True:False:0:False", "input:abc:True:False:7:True", "clear:-1:Escape:False", "clear:-1:Escape:True", "remove:2", "cancel:keydown", "dismiss:keydown", "selection:Escape", "selection:", "ran:3", "enter:Escape:0", "enter:Escape:4", "press:keydown", "open:Escape", "link:#a", "link:end", "key:Escape", "blur:keydown"], received);
+        Assert.Equal(["input:ab:True:False:0:False", "input:abc:True:False:7:True", "clear:-1:Escape:False:0", "clear:-1:Escape:True:5", "remove:2", "cancel:keydown", "dismiss:keydown", "selection:Escape", "selection:", "ran:3", "enter:Escape:0", "enter:Escape:4", "press:keydown", "open:Escape", "link:#a", "link:end", "key:Escape", "blur:keydown"], received);
     }
 
     // ADR 04 Amendments 2026-11-11 (the Chip's consumer handlers, option (a) settled by the orchestrator 2026-11-11): a Chip with

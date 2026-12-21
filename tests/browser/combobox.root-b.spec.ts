@@ -1242,5 +1242,104 @@ test.describe('<Combobox.Root />', () => {
       const pythonOption = page.getByRole('option', { name: 'Python' });
       await expect(field).toHaveAttribute('aria-activedescendant', (await pythonOption.getAttribute('id'))!);
     });
+
+    // The keys behind an Escape before the typed open (ADR 04 Amendments 2026-12-21). Base UI opens the popup in the typed change's
+    // handler, so the Escape closes it in its own commit and the next keys meet the closed input with the text of its value. On
+    // Server the Escape came before that open and was C#'s to run (the Autocomplete audit's F3), and the typed text stayed until
+    // then: a Backspace emptied it, which cleared Bern (`null:input-clear`), a letter joined it, and an Enter chose Oslo. At
+    // 130 ms the list has shown before the Escape, which the dismissal closes (the rows below). A letter right behind that
+    // Escape types onto the typed text there, as in Base UI during a close animation ("bx" where WebAssembly, with none, gives
+    // "x"): listed, not covered.
+    for (const { keys, text, defaultValue, paces, form } of [
+      { keys: ['ControlOrMeta+a', 'l', 'Escape', 'Backspace'], text: 'Ber', defaultValue: 'Bern', paces: [35, 75, 130], form: false },
+      { keys: ['ControlOrMeta+a', 'b', 'Escape', 'Backspace', 'l', 'Escape', 'Enter'], text: 'Bern', defaultValue: 'Bern', paces: [35, 75, 130], form: true },
+      { keys: ['b', 'Escape', 'x'], text: 'x', defaultValue: undefined, paces: [35, 75], form: false },
+    ]) {
+      for (const pace of paces) {
+        test(`port: ${keys.join(', ')} ${pace} ms apart ${defaultValue ? `keep ${defaultValue}` : 'type onto the closed input'}${form ? ' and submit the form' : ''}, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+          if (mode === 'server') {
+            await delayCircuit(page, 50);
+          }
+          const box = await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, defaultValue, form, animations: '1' });
+          const field = page.getByRole('combobox');
+          await field.focus();
+          for (const key of keys) {
+            await page.keyboard.press(key);
+            await page.waitForTimeout(pace);
+          }
+
+          await expect(field).toHaveValue(text);
+          if (form) {
+            await expect(box).toHaveAttribute('data-submits', /./);
+          }
+          await settle(box);
+          await expect(field).toHaveValue(text);
+          expect(await recorded(box, 'data-value-changes')).toEqual([]);
+        });
+      }
+    }
+
+    // The same keys slower, the list open before the Escape, which the dismissal closes: a single Combobox's text comes back
+    // at the unmount, in the input's own update, which on Server trails the render that removed the popup. The Backspace held
+    // behind the Escape ran once the page showed the end, before that update, emptied the typed text and cleared Bern.
+    for (const pace of [130, 250]) {
+      test(`port: ControlOrMeta+a, b, Escape and Backspace ${pace} ms apart, the list open, keep Bern, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        if (mode === 'server') {
+          await delayCircuit(page, 50);
+        }
+        const box = await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, defaultValue: 'Bern' });
+        const field = page.getByRole('combobox');
+        await field.focus();
+        for (const key of ['ControlOrMeta+a', 'b', 'Escape', 'Backspace']) {
+          await page.keyboard.press(key);
+          await page.waitForTimeout(pace);
+        }
+
+        await expect(field).toHaveValue('Ber');
+        await settle(box);
+        await expect(field).toHaveValue('Ber');
+        expect(await recorded(box, 'data-value-changes')).toEqual([]);
+      });
+    }
+
+    // The same with the input's own updates trailing the rest of the circuit by 80 ms, as they can (a busy server, a slow
+    // frame): the base ran the Backspace once the session said the popup unmounted, before the input's update gave it Bern
+    // back, in every run.
+    test('port: ControlOrMeta+a, b, the list open, Escape, Backspace keep Bern when the input\'s updates trail the popup\'s, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await page.routeWebSocket(/_blazor/, (socket) => {
+          const server = socket.connectToServer();
+          socket.onMessage((message) => {
+            setTimeout(() => server.send(message), 50);
+          });
+          let inputDue = 0;
+          server.onMessage((message) => {
+            const text = typeof message === 'string' ? message : message.toString('latin1');
+            // The input's options, a JSON string inside the interop call's arguments, its quotes escaped.
+            if (text.includes('\\u0022part\\u0022:\\u0022input\\u0022')) {
+              inputDue = Math.max(inputDue, Date.now() + 130);
+              setTimeout(() => socket.send(message), inputDue - Date.now());
+              return;
+            }
+            setTimeout(() => socket.send(message), 50);
+          });
+        });
+      }
+      const box = await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, defaultValue: 'Bern' });
+      const field = page.getByRole('combobox');
+      await field.focus();
+      await page.keyboard.press('ControlOrMeta+a');
+      await page.keyboard.press('b');
+      await expect(page.getByRole('listbox')).toBeVisible();
+      await page.waitForTimeout(300);
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(30);
+      await page.keyboard.press('Backspace');
+
+      await expect(field).toHaveValue('Ber');
+      await settle(box);
+      await expect(field).toHaveValue('Ber');
+      expect(await recorded(box, 'data-value-changes')).toEqual([]);
+    });
   });
 });

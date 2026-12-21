@@ -339,6 +339,68 @@ public sealed class ComboboxInputTests : IDisposable
         Assert.Equal([(true, EventReason.InputChange), (false, EventReason.EscapeKey)], cut.Instance.OpenChanges);
     }
 
+    // The keys behind that Escape (ADR 04 Amendments 2026-12-21): the module holds them until C# has run it, so the answer comes
+    // with the close, as an Enter's does.
+    [Fact(DisplayName = "port: an Escape reported during a typed open is acknowledged with the closed popup, also while the consumer's handler runs")]
+    [Trait("Requirement", "CMB-DIS-02")]
+    public async Task An_escape_reported_during_a_typed_open_is_acknowledged_with_the_closed_popup()
+    {
+        TaskCompletionSource gate = new();
+        IRenderedComponent<ComboboxHarness> cut = test.Context.Render<ComboboxHarness>(p => p.Add(x => x.RootParameters, new Dictionary<string, object?>
+        {
+            ["Items"] = (IReadOnlyList<string>)["apple", "banana"],
+            ["OnOpenChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<bool>>(this, (ValueChangeEventArgs<bool> args) => args.Value ? Task.CompletedTask : gate.Task),
+        }));
+        ComboboxTwin twin = test.TwinOf(ComboboxTwin.InputPart);
+        await cut.InvokeAsync(() => twin.OnInputChange($$"""{"text":"ap","typed":true,"composing":false,"seq":1,"event":{{ComboboxTestContext.InputEvent}}}"""));
+        await test.EchoAsync(cut);
+        Assert.DoesNotContain("\"keyAck\"", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
+
+        await cut.InvokeAsync(() => twin.OnClear($$"""{"index":-1,"pendingOpen":true,"event":{{ComboboxTestContext.Key("Escape")}},"number":1}"""));
+
+        cut.WaitForAssertion(() => Assert.Contains("\"keyAck\":1", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal));
+        Assert.Contains("\"open\":false", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
+        await cut.InvokeAsync(gate.SetResult);
+    }
+
+    // The keys behind an Escape (ADR 04 Amendments 2026-12-21): Base UI unmounts the popup and gives a single input its value's
+    // label in one commit. Here the unmount's cleanup awaits the list's handles for the highlight it clears, and the input's
+    // update said unmounted with the typed text in that time: the keys the page held behind the Escape ran onto it, and a
+    // Backspace emptied it and cleared the value.
+    [Fact(DisplayName = "port: the input's update says the popup unmounted only once the unmount's cleanup has given it its value's label")]
+    [Trait("Requirement", "CMB-STA-30")]
+    public async Task The_input_update_says_unmounted_once_the_cleanup_gave_it_its_label()
+    {
+        IRenderedComponent<ComboboxHarness> cut = test.Context.Render<ComboboxHarness>(p => p.Add(x => x.RootParameters, new Dictionary<string, object?>
+        {
+            ["Items"] = (IReadOnlyList<string>)["apple", "banana"],
+            ["DefaultValue"] = "apple",
+        }));
+        await test.EchoAsync(cut);
+        await test.TypeAsync(cut, "b");
+        string bananaId = cut.FindAll("[role=option]").Single(option => option.TextContent.Contains("banana", StringComparison.Ordinal)).Id!;
+        JSRuntimeInvocation list = test.Snap(test.Composite, "attach").Last(invocation => invocation.Arguments[1] is string options && options.Contains("\"virtual\":true", StringComparison.Ordinal));
+        CompositeTwin listTwin = ((DotNetObjectReference<CompositeTwin>)list.Arguments[2]!).Value;
+        await cut.InvokeAsync(() => listTwin.OnListHighlight($$"""{"index":1,"itemId":"{{bananaId}}","event":{{ComboboxTestContext.Key("ArrowDown")}},"revision":1000}"""));
+        await test.DismissAsync(cut, "escape-key");
+        // The highlight's clear reaches the list's handles a round trip later.
+        JSRuntimeInvocationHandler clear = test.CompositeHandle.SetupVoid("update", invocation => invocation.Arguments[0] is string json && json.Contains("\"highlight\":{\"revision\":", StringComparison.Ordinal));
+
+        await cut.InvokeAsync(() => cut.Instance.Root!.Store.CompleteTransitionAsync(false));
+        string whileCleared = test.LastOptions(ComboboxTwin.InputPart);
+        await cut.InvokeAsync(clear.SetVoidResult);
+        // The update goes from the cleanup's continuation, with no render of its own.
+        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!test.LastOptions(ComboboxTwin.InputPart).Contains("\"mounted\":false", StringComparison.Ordinal) && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10, Xunit.TestContext.Current.CancellationToken);
+        }
+
+        Assert.Contains("\"mounted\":true", whileCleared, StringComparison.Ordinal);
+        Assert.Contains("\"mounted\":false", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
+        Assert.Contains("\"value\":\"apple\"", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
+    }
+
     [Fact(DisplayName = "port: an inline input keeps its field's state")]
     [Trait("Requirement", "CMB-STA-05")]
     public void An_inline_input_keeps_its_fields_state()

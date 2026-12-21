@@ -98,7 +98,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
     // The review of the issue 541, 544 and 545 fixes (2026-12-21): the highlighted index the sent value follows (ComboboxOptions.Highlighted).
     private int sentHighlighted = -1;
 
-    // The number of the last Enter that ran (ComboboxOptions.KeyAck).
+    // The number of the last Enter, or Escape before a typed open, that ran (ComboboxOptions.KeyAck).
     private int keyAck;
 
     // Issue 545: whether the acknowledgement of a typed report waits for a render of the input, after the page's items.
@@ -172,6 +172,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             store.InputValueCommitted -= OnInputValueCommitted;
             store.ItemsRendered -= OnItemsRendered;
             store.HighlightAnswered -= OnHighlightAnswered;
+            store.UnmountCleanupEnded -= OnUnmountCleanupEnded;
             itemsRenderBound?.Dispose();
             itemsRenderBound = null;
         }
@@ -228,6 +229,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         store.InputValueCommitted += OnInputValueCommitted;
         store.ItemsRendered += OnItemsRendered;
         store.HighlightAnswered += OnHighlightAnswered;
+        store.UnmountCleanupEnded += OnUnmountCleanupEnded;
         twin.EnterCloseRequested += (snapshot, number) => ConsumerTasks.Observe(services.InvokeAsync, () => CloseByEnterAsync(snapshot, number), services.DispatchException);
         twin.EnterRan += AcknowledgeEnter;
         twin.DismissPressed += snapshot => ConsumerTasks.Observe(
@@ -541,7 +543,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             Completion = root.HighlightFillsInput && root.AutoHighlight != ComboboxAutoHighlightMode.Off ? "label" : null,
             Highlighted = root.HighlightFillsInput ? sentHighlighted : null,
             Open = state.Lifecycle.EffectiveOpen,
-            Mounted = state.Lifecycle.Mounted,
+            Mounted = state.Lifecycle.Mounted || root.UnmountCleanupPending,
             Rtl = Rtl,
             InputId = id,
             DismissId = state.ElementIds.StartDismiss,
@@ -708,21 +710,29 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
     // The Autocomplete audit's F3 (2026-12-01; CMB-DIS-02, AUT-KEY-06): an Escape that came before the typed open reached the
     // module is the open popup's when C# has opened it by now: it closes with escape-key and keeps the text. Otherwise, and for
     // the closed Escape, the text and the value are cleared (CMB-KEY-05).
+    // The keys pressed after such an Escape wait in the module until C# has run it (ADR 04 Amendments 2026-12-21): its number
+    // is acknowledged as an Enter's, after the renders it caused.
     private async Task EscapeAsync(ComboboxRequest request)
     {
         ComboboxStore root = Store;
-
-        // The independent review (2026-12-01): the module reported the Escape after the typed change, so it is decided after
-        // that change's handler, which may still be awaiting a consumer callback before its open request. WhenAny: the
-        // handler's own observer reports its exception.
-        await Task.WhenAny(root.InputChangeSettled);
-        if (request.PendingOpen && root.IsOpen)
+        try
         {
-            await root.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.EscapeKey, request.Event));
-            return;
-        }
+            // The independent review (2026-12-01): the module reported the Escape after the typed change, so it is decided after
+            // that change's handler, which may still be awaiting a consumer callback before its open request. WhenAny: the
+            // handler's own observer reports its exception.
+            await Task.WhenAny(root.InputChangeSettled);
+            if (request.PendingOpen && root.IsOpen)
+            {
+                await root.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.EscapeKey, request.Event));
+                return;
+            }
 
-        await root.ClearByEscapeAsync(request.Event);
+            await root.ClearByEscapeAsync(request.Event);
+        }
+        finally
+        {
+            AcknowledgeEnter(request.Number);
+        }
     }
 
     private async Task CloseByEnterAsync(EventSnapshot snapshot, int number)
@@ -776,6 +786,16 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
     {
         ComboboxStore root = Store;
         if (!disposed && sync.Handle is not null && root.HighlightFillsInput && !syncAfterItems && !ackAfterRender && !root.ItemsRenderPending && !root.CompletionPending)
+        {
+            _ = Observe(SyncTwinAsync(lastElement));
+        }
+    }
+
+    // The update that says the popup unmounted goes once the unmount's cleanup has given the input its text (ADR 04 Amendments
+    // 2026-12-21).
+    private void OnUnmountCleanupEnded()
+    {
+        if (!disposed && sync.Handle is not null)
         {
             _ = Observe(SyncTwinAsync(lastElement));
         }

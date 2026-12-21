@@ -39,6 +39,9 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
     private int popupParts;
 
+    // The unmount's cleanups that have started and not given the input its text (UnmountCleanupPending).
+    private int unmountCleanups;
+
     private bool inputFocusPending;
 
     private int highlightCallbacks;
@@ -59,6 +62,9 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     // writes (ComboboxOptions.Highlighted); while a highlight's callbacks run, the text may not be written yet.
     /// <summary>Occurs when the callbacks of the highlights reported last have run, and the label a highlight fills the input with is written.</summary>
     public event Action? HighlightAnswered;
+
+    /// <summary>Occurs when the unmount's cleanup has given the input its text, for the input's update.</summary>
+    public event Action? UnmountCleanupEnded;
 
     /// <summary>Initializes a new instance of the <see cref="ComboboxStore"/> class.</summary>
     /// <param name="state">The initial state.</param>
@@ -143,6 +149,13 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
     /// <summary>Gets a value indicating whether a mounted list shows items the page renders itself, with neither items nor filtered items on the root.</summary>
     public bool PageRendersListItems => renderedLists.Count > 0 && !KnowsCandidates;
+
+    // CMB-STA-30, ADR 04 Amendments 2026-12-21: Base UI unmounts and gives the input its text in one commit.
+    /// <summary>
+    /// Gets a value indicating whether the popup has unmounted and the unmount's cleanup has not yet given the input its text;
+    /// the input's update says the popup unmounted once both are done.
+    /// </summary>
+    public bool UnmountCleanupPending => unmountCleanups > 0;
 
     /// <summary>Gets a task that completes once the latest input change's handler has run.</summary>
     public abstract Task InputChangeSettled { get; }
@@ -456,6 +469,16 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
         {
             HighlightAnswered?.Invoke();
         }
+    }
+
+    /// <summary>Notes that the unmount's cleanup is to run (<see cref="UnmountCleanupPending"/>), before the unmount's record is written.</summary>
+    protected void BeginUnmountCleanup() => unmountCleanups++;
+
+    /// <summary>Notes that the unmount's cleanup has given the input its text, raising <see cref="UnmountCleanupEnded"/>.</summary>
+    protected void EndUnmountCleanup()
+    {
+        unmountCleanups--;
+        UnmountCleanupEnded?.Invoke();
     }
 
     /// <inheritdoc />
@@ -1785,6 +1808,17 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     /// <summary>Applies a controlled value the consumer changed between parameter sets.</summary>
     public void OnControlledSelectionChanged() => OnSelectionCommitted();
 
+    /// <inheritdoc />
+    /// <remarks>
+    /// The record is written, and rendered, before <see cref="OnUnmount"/> runs the cleanup; the cleanup is noted first, so no
+    /// update of the input says the popup unmounted before the cleanup has given it its text.
+    /// </remarks>
+    private protected override ComboboxStoreState WithUnmounted(ComboboxStoreState state, in PopupLifecycleState lifecycle)
+    {
+        BeginUnmountCleanup();
+        return base.WithUnmounted(state, lifecycle);
+    }
+
     private async Task MaybeOpenOnInputAsync(string trimmed, bool opens, bool autoHighlight, EventSnapshot @event)
     {
         if (State.ReadOnly || State.Disabled || trimmed.Length == 0 || !opens)
@@ -1914,38 +1948,50 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         // asked for meanwhile: the list then opened on no item. They go now; the rest of the cleanup does not wait for them, as
         // keys typed within that round trip would otherwise reach C# before it.
         Task focusSent = Task.CompletedTask;
-        if (queryChanged && listBehavior is not null)
-        {
-            listBehavior.FocusItemOnOpen = FocusItemOnOpen;
-            focusSent = listBehavior.FlushAsync();
-        }
 
-        await SetIndicesAsync(null, null, fromModule: false, clearSelectedIndex: State.SelectionMode == ComboboxSelectionMode.None);
-        if (Multiple && State.InputValue.Length != 0 && !hadInputClear)
+        // The keys behind an Escape (ADR 04 Amendments 2026-12-21): the highlight's clear waits for the list's handles, and a
+        // consumer's handler may be awaited here, so a render goes out before the input has its text. The input's update says
+        // the popup unmounted only from the end of these writes (UnmountCleanupPending, begun in WithUnmounted).
+        try
         {
-            await SetInputValueAsync(string.Empty, CreateDetails(EventReason.InputClear, null));
-        }
-
-        if (Single)
-        {
-            if (State.InputInsidePopup)
+            if (queryChanged && listBehavior is not null)
             {
-                if (State.InputValue.Length != 0)
+                listBehavior.FocusItemOnOpen = FocusItemOnOpen;
+                focusSent = listBehavior.FlushAsync();
+            }
+
+            await SetIndicesAsync(null, null, fromModule: false, clearSelectedIndex: State.SelectionMode == ComboboxSelectionMode.None);
+            if (Multiple && State.InputValue.Length != 0 && !hadInputClear)
+            {
+                await SetInputValueAsync(string.Empty, CreateDetails(EventReason.InputClear, null));
+            }
+
+            if (Single)
+            {
+                if (State.InputInsidePopup)
                 {
-                    await SetInputValueAsync(string.Empty, CreateDetails(EventReason.InputClear, null));
+                    if (State.InputValue.Length != 0)
+                    {
+                        await SetInputValueAsync(string.Empty, CreateDetails(EventReason.InputClear, null));
+                    }
+                }
+                else
+                {
+                    string label = singlePresent ? LabelOf(valueState.Value) : string.Empty;
+                    if (!string.Equals(State.InputValue, label, StringComparison.Ordinal))
+                    {
+                        await SetInputValueAsync(label, CreateDetails(label.Length == 0 ? EventReason.InputClear : EventReason.None, null));
+                    }
                 }
             }
-            else
-            {
-                string label = singlePresent ? LabelOf(valueState.Value) : string.Empty;
-                if (!string.Equals(State.InputValue, label, StringComparison.Ordinal))
-                {
-                    await SetInputValueAsync(label, CreateDetails(label.Length == 0 ? EventReason.InputClear : EventReason.None, null));
-                }
-            }
+
+            RefreshDerivation(State);
+        }
+        finally
+        {
+            EndUnmountCleanup();
         }
 
-        RefreshDerivation(State);
         await focusSent;
     }
 
