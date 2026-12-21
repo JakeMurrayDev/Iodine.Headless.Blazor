@@ -1793,11 +1793,13 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         // Issue 544: Base UI's list navigation takes a focusItemOnOpen that changes while closed (useListNavigation.ts:378-387), so
         // the next open by a key highlights the selected item. Where the cleanup changes no state of the root, as with
         // FilteredItems, the root's options went with its next render, which on Server reaches the page after an open the user
-        // asked for meanwhile: the list then opened on no item. They go now.
+        // asked for meanwhile: the list then opened on no item. They go now; the rest of the cleanup does not wait for them, as
+        // keys typed within that round trip would otherwise reach C# before it.
+        Task focusSent = Task.CompletedTask;
         if (queryChanged && listBehavior is not null)
         {
             listBehavior.FocusItemOnOpen = FocusItemOnOpen;
-            await listBehavior.FlushAsync();
+            focusSent = listBehavior.FlushAsync();
         }
 
         await SetIndicesAsync(null, null, fromModule: false, clearSelectedIndex: State.SelectionMode == ComboboxSelectionMode.None);
@@ -1826,6 +1828,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
 
         RefreshDerivation(State);
+        await focusSent;
     }
 
     private async Task HandleInterruptedReopenAsync(bool isInputChange)
