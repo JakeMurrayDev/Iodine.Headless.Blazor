@@ -1509,6 +1509,80 @@ describe('an Enter before the popup list attaches (port)', () => {
   });
 });
 
+// The review's finding 1 (ADR 04 Amendments 2026-12-21): Base UI's popup is mounted from the commit of the arrow key or press
+// that opens it. On Server C# sends the input's own update, which says so, once the open's render is done: two round trips
+// after the key. An Escape meanwhile is the open popup's in Base UI and closes it; it ran the closed Escape's clear (CMB-KEY-05),
+// and the value went.
+describe('an Escape on the popup C# opened again (port)', () => {
+  const cleanups: Array<() => void> = [];
+
+  afterEach(() => {
+    for (const cleanup of cleanups.splice(0)) {
+      cleanup();
+    }
+    resetInteractionsForTest();
+    resetFocusManagerState();
+    resetFrameScheduler();
+  });
+
+  // A closed input with a value, its last update from the close: unmounted, and no list to name.
+  function setup(session: NonNullable<ListHarnessOptions['session']> = {}): { harness: ListHarness; input: HTMLInputElement; handle: TwinHandle; fake: FakeTwin } {
+    const harness = createListHarness({ reference: 'input', floatingRole: 'listbox', items: ['apple', 'banana'], itemAttributes: () => ({ role: 'option' }), list: { virtual: true, focusItemOnOpen: false }, session });
+    cleanups.push(() => harness.dispose());
+    const input = harness.reference as HTMLInputElement;
+    input.value = 'banana';
+    input.setAttribute('aria-expanded', 'false');
+    const fake = createFakeTwin();
+    const handle = createAttach(desktop)(input, options({ open: false, mounted: false, hasValue: true }), fake.twin);
+    handles.push(handle);
+    input.focus();
+    return { harness, input, handle, fake };
+  }
+
+  function keyDown(target: Element, key: string): KeyboardEvent {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, composed: true });
+    target.dispatchEvent(event);
+    return event;
+  }
+
+  it('port: on Server an Escape behind the arrow key whose open awaits C# clears nothing', () => {
+    // The request's commit has not arrived yet, so C# has not answered it either.
+    const { harness, input, fake } = setup({ onOpenChange: (open, details) => (open ? details.cancel() : undefined) });
+    harness.popup.answering = false;
+    keyDown(input, 'ArrowDown');
+
+    keyDown(input, 'Escape');
+
+    // The close is the open popup's; the input asks for no clear.
+    expect([harness.popup.changes.map(({ open }) => open), fake.reported('OnClear').length]).toEqual([[true], 0]);
+  });
+
+  it('port: on Server an Escape while the page shows the popup C# opened, before the input\'s update says so, clears nothing', () => {
+    const { harness, input, fake } = setup();
+    // The open's render: the session's open, the list, the input's `aria-expanded`; not yet the input's update.
+    harness.setOpen(true);
+    input.setAttribute('aria-expanded', 'true');
+
+    keyDown(input, 'Escape');
+
+    expect(fake.reported('OnClear')).toHaveLength(0);
+  });
+
+  // CMB-KEY-05 stays: once the page shows the popup closed, the Escape is the closed one's, before the input's update too.
+  it('port: on Server an Escape once the page shows the popup closed again clears, the input\'s update still on its way', { tags: ['coverage'] }, () => {
+    const { harness, input, handle, fake } = setup();
+    harness.setOpen(true);
+    input.setAttribute('aria-expanded', 'true');
+    handle.update(options({ open: true, mounted: true, hasValue: true, listId: `${harness.popup.token}-floating` }));
+    harness.setOpen(false);
+    input.setAttribute('aria-expanded', 'false');
+
+    keyDown(input, 'Escape');
+
+    expect(fake.reported('OnClear')).toHaveLength(1);
+  });
+});
+
 // The Combobox audit's F6 (ADR 01's row "CMB-FOC-03, CMB-API-51, AUT-FOC-01", amended 2026-12-02): Base UI focuses the input
 // inside the popup in the open's commit (FloatingFocusManager's initial focus), so the keys typed right after a Trigger press
 // go into it. The port's input exists once C#'s open renders; meanwhile the trigger keeps those keys and replays them into
