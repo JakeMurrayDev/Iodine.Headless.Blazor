@@ -3936,6 +3936,47 @@ describe('useDismiss', () => {
       expect(letter.defaultPrevented).toBe(false);
     });
 
+    // The keys behind an Escape (ADR 04 Amendments 2026-12-21): a single Combobox's input gets its value's label back at the
+    // unmount, after the exit animation, so a letter right behind the Escape meets the typed text there (Base UI's close
+    // animation); the keys held behind the Escape still wait for that label.
+    it('port: on Server a letter right behind an Escape types at once into a field whose text comes back at the unmount, and the keys held behind it wait for that text', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true } });
+      const field = element('input') as HTMLInputElement;
+      popup.attachTrigger(field);
+      const floating = element('div');
+      popup.attachFloating(floating);
+      let fieldSawEnd = false;
+      const stop = setCloseWitness(field, () => fieldSawEnd, () => false);
+      field.value = 'b';
+      field.focus();
+      const seen: string[] = [];
+      field.addEventListener('keydown', (event) => seen.push(`${event.key}:${field.value}`));
+
+      keyDown(field);
+      const letter = keyDown(field, { key: 'x' });
+      const backspace = keyDown(field, { key: 'Backspace' });
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      popup.updateSession({ session: { mounted: false } });
+      floating.remove();
+      await vi.advanceTimersByTimeAsync(50);
+      const beforeText = [...seen];
+
+      fieldSawEnd = true;
+      field.value = 'Bern';
+      await vi.advanceTimersByTimeAsync(50);
+      stop();
+
+      expect([letter.defaultPrevented, backspace.defaultPrevented, beforeText, seen, field.value]).toEqual([
+        false,
+        true,
+        ['Escape:b', 'x:b'],
+        ['Escape:b', 'x:b', 'Backspace:Bern'],
+        'Ber',
+      ]);
+    });
+
     it('port: on Server a session that requested a close stays disarmed until C# answers, so a second Escape before the answer requests nothing', async () => {
       const popup = harness({ open: true, commit: false });
       popup.attachSession({ session: { dismiss: {} } });

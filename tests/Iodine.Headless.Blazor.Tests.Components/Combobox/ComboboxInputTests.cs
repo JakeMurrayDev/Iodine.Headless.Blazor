@@ -339,6 +339,30 @@ public sealed class ComboboxInputTests : IDisposable
         Assert.Equal([(true, EventReason.InputChange), (false, EventReason.EscapeKey)], cut.Instance.OpenChanges);
     }
 
+    // The keys behind that Escape (ADR 04 Amendments 2026-12-21): the module holds them until C# has run it, so the answer comes
+    // with the close, as an Enter's does.
+    [Fact(DisplayName = "port: an Escape reported during a typed open is acknowledged with the closed popup, also while the consumer's handler runs")]
+    [Trait("Requirement", "CMB-DIS-02")]
+    public async Task An_escape_reported_during_a_typed_open_is_acknowledged_with_the_closed_popup()
+    {
+        TaskCompletionSource gate = new();
+        IRenderedComponent<ComboboxHarness> cut = test.Context.Render<ComboboxHarness>(p => p.Add(x => x.RootParameters, new Dictionary<string, object?>
+        {
+            ["Items"] = (IReadOnlyList<string>)["apple", "banana"],
+            ["OnOpenChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<bool>>(this, (ValueChangeEventArgs<bool> args) => args.Value ? Task.CompletedTask : gate.Task),
+        }));
+        ComboboxTwin twin = test.TwinOf(ComboboxTwin.InputPart);
+        await cut.InvokeAsync(() => twin.OnInputChange($$"""{"text":"ap","typed":true,"composing":false,"seq":1,"event":{{ComboboxTestContext.InputEvent}}}"""));
+        await test.EchoAsync(cut);
+        Assert.DoesNotContain("\"keyAck\"", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
+
+        await cut.InvokeAsync(() => twin.OnClear($$"""{"index":-1,"pendingOpen":true,"event":{{ComboboxTestContext.Key("Escape")}},"number":1}"""));
+
+        cut.WaitForAssertion(() => Assert.Contains("\"keyAck\":1", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal));
+        Assert.Contains("\"open\":false", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
+        await cut.InvokeAsync(gate.SetResult);
+    }
+
     // The keys behind an Escape (ADR 04 Amendments 2026-12-21): Base UI unmounts the popup and gives a single input its value's
     // label in one commit. Here the unmount's cleanup awaits the list's handles for the highlight it clears, and the input's
     // update said unmounted with the typed text in that time: the keys the page held behind the Escape ran onto it, and a

@@ -95,7 +95,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
 
     private int sentInputAck;
 
-    // The number of the last Enter that ran (ComboboxOptions.KeyAck).
+    // The number of the last Enter, or Escape before a typed open, that ran (ComboboxOptions.KeyAck).
     private int keyAck;
 
     // Issue 545: whether the acknowledgement of a typed report waits for a render of the input, after the page's items.
@@ -698,21 +698,29 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
     // The Autocomplete audit's F3 (2026-12-01; CMB-DIS-02, AUT-KEY-06): an Escape that came before the typed open reached the
     // module is the open popup's when C# has opened it by now: it closes with escape-key and keeps the text. Otherwise, and for
     // the closed Escape, the text and the value are cleared (CMB-KEY-05).
+    // The keys pressed after such an Escape wait in the module until C# has run it (ADR 04 Amendments 2026-12-21): its number
+    // is acknowledged as an Enter's, after the renders it caused.
     private async Task EscapeAsync(ComboboxRequest request)
     {
         ComboboxStore root = Store;
-
-        // The independent review (2026-12-01): the module reported the Escape after the typed change, so it is decided after
-        // that change's handler, which may still be awaiting a consumer callback before its open request. WhenAny: the
-        // handler's own observer reports its exception.
-        await Task.WhenAny(root.InputChangeSettled);
-        if (request.PendingOpen && root.IsOpen)
+        try
         {
-            await root.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.EscapeKey, request.Event));
-            return;
-        }
+            // The independent review (2026-12-01): the module reported the Escape after the typed change, so it is decided after
+            // that change's handler, which may still be awaiting a consumer callback before its open request. WhenAny: the
+            // handler's own observer reports its exception.
+            await Task.WhenAny(root.InputChangeSettled);
+            if (request.PendingOpen && root.IsOpen)
+            {
+                await root.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.EscapeKey, request.Event));
+                return;
+            }
 
-        await root.ClearByEscapeAsync(request.Event);
+            await root.ClearByEscapeAsync(request.Event);
+        }
+        finally
+        {
+            AcknowledgeEnter(request.Number);
+        }
     }
 
     private async Task CloseByEnterAsync(EventSnapshot snapshot, int number)

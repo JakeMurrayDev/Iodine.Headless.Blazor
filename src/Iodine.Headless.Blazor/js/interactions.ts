@@ -2968,17 +2968,20 @@ export function setEscapeKeyHolder(session: InteractionSession, holder: (event: 
 }
 
 // Issue 543: the fields that get their text back in their own update, after the render that ends a popup they control.
-const closeWitnesses = new Set<{ readonly element: Element; readonly sawEnd: () => boolean }>();
+const closeWitnesses = new Set<{ readonly element: Element; readonly sawEnd: () => boolean; readonly textAtClose: () => boolean }>();
 
 /**
  * Names a field that gets its text back in its own update after the render that ends a popup whose trigger or reference it
  * is (a Combobox's input): on Server the keys held behind an Escape wait for that update too, so they meet that text.
  * @param element The field.
  * @param sawEnd Whether the field's last update shows the popup ended.
+ * @param textAtClose Whether Base UI gives the field its text back in the close's commit (an Autocomplete's, a multiple
+ * Combobox's), so a letter typed right behind the Escape waits for it too. A single Combobox's comes back at the unmount, after
+ * the exit animation, and a letter typed during the close meets the typed text (ADR 04 Amendments 2026-12-21).
  * @returns Removes it.
  */
-export function setCloseWitness(element: Element, sawEnd: () => boolean): () => void {
-  const entry = { element, sawEnd };
+export function setCloseWitness(element: Element, sawEnd: () => boolean, textAtClose: () => boolean = () => true): () => void {
+  const entry = { element, sawEnd, textAtClose };
   closeWitnesses.add(entry);
   return () => {
     closeWitnesses.delete(entry);
@@ -3248,8 +3251,8 @@ export function closeWitnessSawEndForTest(element: Element): boolean | undefined
 // Whether the field a key types into is still to get its text back from a close (the review's finding 2, 2026-12-21).
 function awaitsOwnText(event: KeyboardEvent): boolean {
   const target = getTarget(event);
-  for (const { element, sawEnd } of closeWitnesses) {
-    if (element === target && !sawEnd()) {
+  for (const { element, sawEnd, textAtClose } of closeWitnesses) {
+    if (element === target && textAtClose() && !sawEnd()) {
       return true;
     }
   }
