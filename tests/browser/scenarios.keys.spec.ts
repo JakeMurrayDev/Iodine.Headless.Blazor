@@ -323,6 +323,44 @@ test.describe('an Escape on the list opened again', () => {
   }
 });
 
+// The review's finding 2 (ADR 04 Amendments 2026-12-21): a letter typed right behind the Escape that closes a list typed at
+// once, onto the text the input still showed: a multiple Combobox's query, which the close clears in Base UI before the letter
+// comes ("lx", not "x"). It waits now while the input is still to get its text back. A single Combobox's input, which gets
+// the text of its value from C# and names none, still takes the letter at once ("bx" on Server, "x" on WebAssembly; the
+// known limitation of 2026-12-21), and so does an input that shows the typed text.
+test.describe('a letter behind an Escape', () => {
+  for (const { delay, pace } of [
+    { delay: 0, pace: 60 },
+    { delay: 50, pace: 60 },
+    { delay: 100, pace: 15 },
+    { delay: 100, pace: 120 },
+    { delay: 300, pace: 60 },
+    { delay: 300, pace: 250 },
+  ]) {
+    for (const [list, keys, text, coverage] of [
+      ['chips', 'l shown Escape x', 'x', false],
+      ['autocomplete', 'b shown Escape x', 'bx', true],
+    ] as const) {
+      test(`${list}: ${keys}, ${pace} ms a key, ${delay} ms one way`, delay === 0 || coverage ? { tag: '@coverage' } : {}, async ({ page, mode }) => {
+        test.skip(mode === 'wasm' && delay > 0, 'no circuit');
+        const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay });
+        await popupScripts(page);
+        await page.locator(`#${list}`).focus();
+
+        await pressKeys(page, list, keys, pace, delay);
+
+        // The letter opens the list again; no city has an x, and the page hides a list without items.
+        await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS.again);
+        await expect(page.locator(`#${list}`)).toHaveValue(text);
+        await expect(page.locator('.sc-popup:visible')).toHaveCount(0);
+        await expect(page.getByLabel('Ran', { exact: true })).toHaveText('');
+        await expect(page.locator(`#${list}`)).toHaveValue(text);
+        await expectNoProblems(page, scenario);
+      });
+    }
+  }
+});
+
 test.describe('behind an Enter', () => {
   test.beforeEach(({ mode }) => test.skip(mode === 'wasm', 'no circuit'));
 

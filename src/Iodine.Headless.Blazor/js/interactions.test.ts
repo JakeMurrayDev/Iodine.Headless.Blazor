@@ -3884,6 +3884,58 @@ describe('useDismiss', () => {
       expect([beforeText, seen, field.value]).toEqual([['Escape:banana'], ['Escape:banana', 'Backspace:b'], '']);
     });
 
+    // The review's finding 2 (ADR 04 Amendments 2026-12-21): a letter typed into the field right behind the Escape typed at
+    // once, onto the completion the field still showed, which became typed text ("bananax"); in Base UI the close gives the
+    // typed text back first, and the letter follows it ("bx"). It waits while that field's update is still to come.
+    it('port: on Server a letter typed behind an Escape into a field that gets its text back waits for that text, and types onto it', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true } });
+      const field = element('input') as HTMLInputElement;
+      popup.attachTrigger(field);
+      const floating = element('div');
+      popup.attachFloating(floating);
+      let fieldSawEnd = false;
+      const stop = setCloseWitness(field, () => fieldSawEnd);
+      field.value = 'banana';
+      field.focus();
+      const seen: string[] = [];
+      field.addEventListener('keydown', (event) => seen.push(`${event.key}:${field.value}`));
+
+      keyDown(field);
+      const letter = keyDown(field, { key: 'x' });
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      popup.updateSession({ session: { mounted: false } });
+      floating.remove();
+      await vi.advanceTimersByTimeAsync(50);
+      const beforeText = [...seen];
+
+      fieldSawEnd = true;
+      field.value = 'b';
+      await vi.advanceTimersByTimeAsync(50);
+      stop();
+
+      expect([letter.defaultPrevented, beforeText, seen, field.value]).toEqual([true, ['Escape:banana'], ['Escape:banana', 'x:b'], 'bx']);
+    });
+
+    // A field whose update has given its text back already, or that gets none (a single Combobox's), takes the letter at once,
+    // as the Combobox's titles of reopening during the close animation need.
+    it('port: on Server a letter typed behind an Escape into a field whose update gave its text back types at once', { tags: ['coverage'] }, () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true } });
+      const field = element('input') as HTMLInputElement;
+      popup.attachTrigger(field);
+      popup.attachFloating(element('div'));
+      const stop = setCloseWitness(field, () => true);
+      field.focus();
+
+      keyDown(field);
+      const letter = keyDown(field, { key: 'x' });
+      stop();
+
+      expect(letter.defaultPrevented).toBe(false);
+    });
+
     it('port: on Server a session that requested a close stays disarmed until C# answers, so a second Escape before the answer requests nothing', async () => {
       const popup = harness({ open: true, commit: false });
       popup.attachSession({ session: { dismiss: {} } });
