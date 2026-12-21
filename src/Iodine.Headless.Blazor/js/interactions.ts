@@ -2929,7 +2929,8 @@ function closeOnEscapeKeyDown(record: SessionRecord, event: KeyboardEvent): void
 // pressed meanwhile met the closing list: it moved its highlight, chose its item or ran its command, and a Backspace shortened
 // the completed text. So the keys pressed behind an Escape whose close is in flight wait, in order, on the window, before any
 // listener of the page hears them, with their keyups. Once C# has answered the close and the popup has ended on the page
-// (removed, unmounted by C# after its exit animation, or hidden with the focus out of it), they run as new keydowns and keyups
+// (removed, unmounted by C# after its exit animation, or hidden with the focus out of it), and a field that gets its text back
+// after that render (a Combobox's input, `setCloseWitness`) has had its own update, they run as new keydowns and keyups
 // on the element that has the focus then, each with the default action of a typed key where no listener prevented it. The
 // keys pressed until then wait too, also where C# answered before them: a committed close returns the focus once the popup's
 // exit animation has ended, and a key during it met the closing list. A key that opens a list again is held there as any key
@@ -2964,6 +2965,24 @@ const escapeKeyHolders = new WeakMap<SessionRecord, (event: KeyboardEvent) => bo
  */
 export function setEscapeKeyHolder(session: InteractionSession, holder: (event: KeyboardEvent) => boolean): void {
   escapeKeyHolders.set(session as SessionRecord, holder);
+}
+
+// Issue 543: the fields that get their text back in their own update, after the render that ends a popup they control.
+const closeWitnesses = new Set<{ readonly element: Element; readonly sawEnd: () => boolean }>();
+
+/**
+ * Names a field that gets its text back in its own update after the render that ends a popup whose trigger or reference it
+ * is (a Combobox's input): on Server the keys held behind an Escape wait for that update too, so they meet that text.
+ * @param element The field.
+ * @param sawEnd Whether the field's last update shows the popup ended.
+ * @returns Removes it.
+ */
+export function setCloseWitness(element: Element, sawEnd: () => boolean): () => void {
+  const entry = { element, sawEnd };
+  closeWitnesses.add(entry);
+  return () => {
+    closeWitnesses.delete(entry);
+  };
 }
 
 /**
@@ -3189,9 +3208,33 @@ function isCloseEnded(record: SessionRecord, doc: Document, focused: Element | n
   if (floating === null || !floating.isConnected) {
     // The review of 2026-12-20, finding 1: a Combobox's positioner lets go of its floating handle in the close's commit, and
     // C# keeps the popup mounted through its exit animation, which the session's `mounted` and `ending` say.
-    return !record.mounted && !record.ending;
+    return !record.mounted && !record.ending && fieldsSawEnd(record);
   }
-  return closest(floating, '[hidden]') !== null && !contains(floating, focused);
+  return closest(floating, '[hidden]') !== null && !contains(floating, focused) && fieldsSawEnd(record);
+}
+
+/**
+ * Tells what a field named by `setCloseWitness` says, for the tests.
+ * @param element The field.
+ * @returns Whether it saw the end, or `undefined` when it is not named.
+ */
+export function closeWitnessSawEndForTest(element: Element): boolean | undefined {
+  for (const { element: named, sawEnd } of closeWitnesses) {
+    if (named === element) {
+      return sawEnd();
+    }
+  }
+  return undefined;
+}
+
+// Whether every field that gets its text back after the session's popup has ended (a Combobox's input) has had that update.
+function fieldsSawEnd(record: SessionRecord): boolean {
+  for (const { element, sawEnd } of closeWitnesses) {
+    if ((record.domReferenceElement === element || record.triggerElements.hasElement(element)) && !sawEnd()) {
+      return false;
+    }
+  }
+  return true;
 }
 
 // Waits for every closed popup to end on the page, then runs the keys: the render that ends it also gives a Combobox's input

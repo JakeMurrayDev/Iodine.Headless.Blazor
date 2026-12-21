@@ -34,6 +34,7 @@ import {
   PASSING_KEYS,
   runKeyDefault,
   runKeptKeys,
+  setCloseWitness,
   submitImplicitly,
   watchPressRequest,
 } from './interactions';
@@ -291,6 +292,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   let releasing = false;
   // Whether the last text was typed (autofill and a spelling correction highlight nothing), and the user's highlights before it.
   let lastTyped = false;
+  // The text of the last report: the person's, which an Autocomplete's unmount gives back in place of its completion.
+  let reportedText = initial.value ?? element.value;
   // Whether Escape was pressed after the last text: the open that text asked for is not what an Enter waits for then.
   let escapedSinceText = false;
   // Whether the page showed the popup open by the last update that said so: an `aria-expanded` of `false` is a close from there.
@@ -302,6 +305,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   const report = (text: string, typed: boolean, isComposing: boolean, event: Event, compositionEnd = false): void => {
     if (!isComposing) {
       seq = ++inputSeqs;
+      reportedText = text;
       withheld = null;
       openPending = typed && text.trim() !== '' && !options.readOnly && !options.disabled;
       openingSeq = seq;
@@ -922,6 +926,12 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
   });
   expandedObserver.observe(element, { attributes: true, attributeFilter: ['aria-expanded'] });
+  // Issue 543: the popup's unmount gives the input another text (an Autocomplete's typed text in place of its completion, a
+  // multiple's typed text cleared) in this handle's update, which can trail the render that removed the popup, and with an
+  // exit animation comes a round trip after the page shows the end. The keys held behind an Escape wait for that update, only
+  // where the unmount writes another text. A single Combobox's value label is C#'s to know, and not waited for.
+  const unmountWritesText = (): boolean => (options.selection === 'none' ? element.value !== reportedText : options.multiple === true && element.value !== '');
+  const stopCloseWitness = setCloseWitness(element, () => !options.mounted || !unmountWritesText());
   element.addEventListener('focusout', onFocusOut);
   element.addEventListener('focusin', onFocusIn);
   element.addEventListener('compositionstart', onCompositionStart);
@@ -1016,6 +1026,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       behindEnter = [];
       stopTextWatch?.();
       stopEnterWait?.();
+      stopCloseWitness();
       expandedObserver.disconnect();
       element.removeEventListener('focusout', onFocusOut);
       element.removeEventListener('focusin', onFocusIn);

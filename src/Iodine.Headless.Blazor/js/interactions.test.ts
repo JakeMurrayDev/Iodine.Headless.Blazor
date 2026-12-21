@@ -15,6 +15,7 @@ import {
   getNodeAncestors,
   getNodeChildren,
   getSession,
+  setCloseWitness,
   setOutsidePressGate,
   isTopmostOpenSession,
   nameRelayTrigger,
@@ -3848,6 +3849,39 @@ describe('useDismiss', () => {
       const nextUp = dispatch(trigger, new KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true, cancelable: true }));
 
       expect([seen, ownUp.defaultPrevented, nextUp.defaultPrevented]).toEqual([['Space up@trigger', 'Space up@trigger'], true, false]);
+    });
+
+    // Issue 543: an Autocomplete's input gets the typed text back in its own update, which follows the render that removes the
+    // closed popup. The keys ran in a frame between the two, and a Backspace shortened the completion ("banan", not "").
+    it('port: on Server the keys behind an Escape wait for the update of a field that gets its text back once the popup has ended', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true } });
+      const field = element('input') as HTMLInputElement;
+      popup.attachTrigger(field);
+      const floating = element('div');
+      popup.attachFloating(floating);
+      let fieldSawEnd = false;
+      const stop = setCloseWitness(field, () => fieldSawEnd);
+      field.value = 'banana';
+      field.focus();
+      const seen: string[] = [];
+      field.addEventListener('keydown', (event) => seen.push(`${event.key}:${field.value}`));
+
+      keyDown(field);
+      keyDown(field, { key: 'Backspace' });
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      popup.updateSession({ session: { mounted: false } });
+      floating.remove();
+      await vi.advanceTimersByTimeAsync(50);
+      const beforeText = [...seen];
+
+      fieldSawEnd = true;
+      field.value = 'b';
+      await vi.advanceTimersByTimeAsync(50);
+      stop();
+
+      expect([beforeText, seen, field.value]).toEqual([['Escape:banana'], ['Escape:banana', 'Backspace:b'], '']);
     });
 
     it('port: on Server a session that requested a close stays disarmed until C# answers, so a second Escape before the answer requests nothing', async () => {

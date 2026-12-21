@@ -18,7 +18,7 @@ import {
   resetInputSeqsForTest,
 } from './combobox';
 import { FOCUS_OUT_CLOSE_REPORT, attach as attachFocusManager, resetFocusManagerState } from './focus-manager';
-import { resetInteractionsForTest, submitImplicitly } from './interactions';
+import { closeWitnessSawEndForTest, resetInteractionsForTest, submitImplicitly } from './interactions';
 import { detectPlatform } from './platform';
 import type { TwinHandle } from './twin';
 import { resetFrameScheduler } from './transitions';
@@ -58,6 +58,44 @@ function typeInto(input: HTMLInputElement, text: string, inputType = 'insertText
   input.value = text;
   input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType }));
 }
+
+// Issue 543 (ADR 04 Amendments 2026-12-21): on Server the popup's unmount gives the input another text (an Autocomplete's typed
+// text in place of its completion, a multiple's typed text cleared) in this handle's update, after the render that removed the
+// popup. The keys held behind an Escape wait for that update, and only where the unmount writes another text: with an exit
+// animation it comes a round trip after the page shows the end.
+describe('the text the unmount gives back, for the keys behind an Escape', () => {
+  it('port: an Autocomplete input that shows a completion it did not type says the popup ended once its update shows it unmounted, with the typed text', () => {
+    const { input, handle } = setupInput('', { selection: 'none', open: true, mounted: true });
+    typeInto(input, 'b');
+    handle.update(options({ selection: 'none', open: true, mounted: true, value: 'banana', valueRevision: 1, inputAck: 1 }));
+    handle.update(options({ selection: 'none', open: false, mounted: true, value: 'banana', valueRevision: 1, inputAck: 1 }));
+    const whileMounted = [input.value, closeWitnessSawEndForTest(input)];
+
+    handle.update(options({ selection: 'none', open: false, mounted: false, value: 'b', valueRevision: 2, inputAck: 1 }));
+
+    expect([whileMounted, input.value, closeWitnessSawEndForTest(input)]).toEqual([['banana', false], 'b', true]);
+  });
+
+  it('port: an input whose unmount writes no other text says the popup ended while it is still mounted: a multiple one already empty, an Autocomplete showing its typed text', () => {
+    const multiple = setupInput('', { multiple: true, open: false, mounted: true });
+    const autocomplete = setupInput('', { selection: 'none', open: true, mounted: true });
+    typeInto(autocomplete.input, 'b');
+    autocomplete.handle.update(options({ selection: 'none', open: false, mounted: true, value: 'b', valueRevision: 1, inputAck: 1 }));
+
+    expect([closeWitnessSawEndForTest(multiple.input), closeWitnessSawEndForTest(autocomplete.input)]).toEqual([true, true]);
+  });
+
+  it('port: a multiple input whose typed text the unmount clears says the popup ended only once its update shows it unmounted', () => {
+    const { input, handle } = setupInput('', { multiple: true, open: true, mounted: true });
+    typeInto(input, 'l');
+    handle.update(options({ multiple: true, open: false, mounted: true, value: 'l', valueRevision: 1, inputAck: 1 }));
+    const whileMounted = closeWitnessSawEndForTest(input);
+
+    handle.update(options({ multiple: true, open: false, mounted: false, value: '', valueRevision: 2, inputAck: 1 }));
+
+    expect([whileMounted, closeWitnessSawEndForTest(input)]).toEqual([false, true]);
+  });
+});
 
 describe('the input', () => {
   // Issue 247 (design point 10c-4 (b) of M6 track 10, chosen by the user 2026-11-24): the input notes a focus-out while its
