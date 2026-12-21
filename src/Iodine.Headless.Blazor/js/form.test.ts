@@ -13,6 +13,7 @@ import {
   type FormControlOptions,
   type FormControlReport,
   type FormLabelOptions,
+  resetInputRevisionsForTest,
 } from './form';
 import type { DotNetTwin, TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin, type FakeTwinOptions } from './test-support/fake-twin';
@@ -20,6 +21,7 @@ import { createFakeTwin, type FakeTwin, type FakeTwinOptions } from './test-supp
 const handles: TwinHandle[] = [];
 
 afterEach(() => {
+  resetInputRevisionsForTest();
   for (const handle of handles.splice(0)) {
     handle.dispose();
   }
@@ -407,6 +409,29 @@ describe('control', () => {
       ['input', 'a', 1],
       ['input', 'ab', 2],
     ]);
+  });
+
+  // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): a part given another element by `Render` keeps its C#
+  // half, which takes each input revision once, and gets a new handle; numbered from one again, its keystrokes were dropped.
+  it("port: a handle attached for a part's new element numbers its input reports after the old handle's", () => {
+    const old = input('<input id="control" value="" />');
+    const first = attachControl(old, { controlled: true, value: '' });
+    type(old, 'a');
+    type(old, 'ab');
+    const last = first.fake.reported<FormControlReport>('OnControlReport').at(-1)!.revision;
+    first.handle.dispose();
+
+    const element = input('<input id="control" value="ab" />');
+    const { handle, fake } = attachControl(element, { controlled: true, value: 'ab', valueRevision: last });
+    type(element, 'abc');
+    const [report] = fake.reported<FormControlReport>('OnControlReport').filter((r) => r.type === 'input');
+    expect(report!.revision).toBeGreaterThan(last);
+
+    // C#'s answer to an earlier keystroke is still not written over the new one.
+    handle.update(controlJson({ controlled: true, value: 'ab', valueRevision: last }));
+    expect(element.value).toBe('abc');
+    handle.update(controlJson({ controlled: true, value: 'abc', valueRevision: report!.revision }));
+    expect(element.value).toBe('abc');
   });
 
   it('does not write a controlled value older than the last input it reported', () => {

@@ -314,10 +314,12 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     void ITwinHandleOwner<TOptions>.Move(TwinHandle<TOptions> handle, ElementReference? element, string? id)
     {
         string? key = element?.Id ?? id;
-        if (disposed || handle.IsDisposed || key is null || handle.OptionsForMove() is not { } options)
+        if (disposed || handle.IsDisposed || key is null || handle.OptionsForMove() is not { } newest)
         {
             return;
         }
+
+        TOptions options = ForMovedElement(newest);
 
         if (!string.Equals(handle.Key, key, StringComparison.Ordinal) && handles.TryGetValue(key, out TwinHandle<TOptions>? there) && !ReferenceEquals(there, handle))
         {
@@ -341,6 +343,7 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         handle.SentJson = null;
         handle.SentReferences = argument;
         handle.Remember(options, references);
+        handle.Moving();
         handle.Rebind(MoveCoreAsync(handle.Reference, element, id, options, argument, references));
     }
 
@@ -441,6 +444,14 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         return revision;
     }
 
+    // The review of the issue 549 fixes, 2026-12-20, finding 3: the renderer creates the part's new element with what the part
+    // rendered, which a module that owns a text from its attach on (the handover) froze at that attach; the module would take
+    // the difference from C#'s text for what the person typed before it listened, and report it.
+    /// <summary>Gets the options a handle attaches with to the element its part was given, from the newest it was sent.</summary>
+    /// <param name="options">The newest options the handle was sent.</param>
+    /// <returns>The options, the same by default.</returns>
+    private protected virtual TOptions ForMovedElement(TOptions options) => options;
+
     // The release-readiness work of 2026-12-16: an attach joins the dictionary when it is sent, so this also releases one that
     // still waits for its answer, which the part that sent it cannot do: it has no handle yet.
     /// <summary>Disposes the handle of every element but one, for a part that has a single element at a time.</summary>
@@ -528,7 +539,7 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     private async Task<IJSObjectReference?> MoveCoreAsync(Task<IJSObjectReference?> previous, ElementReference? element, string? id, TOptions options, object[]? argument, TwinReferences? references)
     {
         await ((Task)previous).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
-        Task? released = previous.IsCompletedSuccessfully && previous.Result is { } old ? ReleaseQuietlyAsync(old) : null;
+        Task? released = previous.IsCompletedSuccessfully && previous.Result is { } old ? ReleaseQuietlyAsync(old, InteropWatch.For(jsRuntime)) : null;
         Task<IJSObjectReference?> attached = element is { } target
             ? AttachCoreAsync(target, options, argument, TwinReferences.CaptureIds(target.Id, references), throwsWhenGone: false)
             : AttachCoreAsync(id, options, argument, TwinReferences.CaptureIds(elementCaptureId: null, references), throwsWhenGone: false);
@@ -540,11 +551,21 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
         return await attached;
     }
 
-    private static async Task ReleaseQuietlyAsync(IJSObjectReference handle)
+    // The review of the issue 549 fixes, 2026-12-20, finding 1: on Server a dispose the connection took is sent again (decision
+    // record 21); the new element's handle waits for the release, and waited for the interop's minute.
+    private static async Task ReleaseQuietlyAsync(IJSObjectReference handle, InteropWatch? watch)
     {
         try
         {
-            await handle.InvokeVoidAsync("dispose");
+            if (watch is null)
+            {
+                await handle.InvokeVoidAsync("dispose");
+            }
+            else
+            {
+                await TwinHandle<TOptions>.DisposeWatchedAsync(watch, handle);
+            }
+
             await handle.DisposeAsync();
         }
         catch (Exception exception) when (exception is JSDisconnectedException or OperationCanceledException or JSException)
@@ -763,7 +784,11 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     private Task<IJSObjectReference?> ImportAsync()
     {
         // The release-readiness work of 2026-12-17: a failed import is not kept here either, so the next attach imports again.
-        if (module is null or { IsFaulted: true } or { IsCanceled: true })
+        // The review of the issue 549 fixes, 2026-12-20, finding 6: on Server a call that asks while the circuit's import is on its
+        // way gets a completion of its own, completed in the order the calls asked (TwinModuleCache), so an export called after an
+        // attach still goes after it once the import answers (issue 189's order). Two awaits of one task do not keep that order:
+        // the second continuation runs elsewhere when no context orders it. WebAssembly imports once per twin, on one thread.
+        if (module is null or { IsFaulted: true } or { IsCanceled: true } || (!module.IsCompleted && TwinModuleCache.IsShared(jsRuntime)))
         {
             // Issue 90: the runtime reports itself to the page at its first import (development warnings only).
             RuntimePageMarker.MarkOnce(jsRuntime);

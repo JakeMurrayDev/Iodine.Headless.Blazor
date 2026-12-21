@@ -3,13 +3,14 @@
 // and the focus and blur reports with their `defaultPrevented` checks and the `input-focus` / `input-blur` decision points
 // (fallback run). 6b adds the gate, paste, wheel and scrub.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { attach, type NumberFieldInputOptions, type NumberFieldOptions } from './number-field';
+import { attach, resetInputRevisionsForTest, type NumberFieldInputOptions, type NumberFieldOptions } from './number-field';
 import type { TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin, type FakeTwinOptions } from './test-support/fake-twin';
 
 const handles: TwinHandle[] = [];
 
 afterEach(() => {
+  resetInputRevisionsForTest();
   for (const handle of handles.splice(0)) {
     handle.dispose();
   }

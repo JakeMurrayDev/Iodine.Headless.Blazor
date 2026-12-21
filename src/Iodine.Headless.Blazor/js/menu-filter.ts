@@ -337,6 +337,12 @@ const HIGHLIGHTED = 'data-highlighted';
 const NAVIGATION_KEYS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown']);
 
 // The Input (filter-dropdown/input/FilterDropdownInput.tsx; menu/input/MenuInput.tsx).
+// The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): a part given another element by `Render` keeps its C#
+// half and gets a new handle here. Numbered from one again, the new handle's edits passed for ones C# had run (`inputAck`), so
+// the keys pressed before their items rendered were not kept. The inputs of the page number their edits from one line, as the
+// composite numbers its acts (`actSequence`), so a handle numbers after the one it replaces.
+let inputSeqs = 0;
+
 function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channel: TwinChannel): TwinHandle {
   let options = initial;
   let disposed = false;
@@ -374,7 +380,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     }
     const value = input.value;
     shownValue = value;
-    seq += 1;
+    seq = ++inputSeqs;
     channel.report('OnValueChange', { value, reason: value === '' ? 'input-clear' : 'input-change', seq, event: eventInfo(event) });
   };
 

@@ -15,6 +15,7 @@ import {
   resolveCommittedValue,
   type ComboboxInputChange,
   type ComboboxOptions,
+  resetInputSeqsForTest,
 } from './combobox';
 import { FOCUS_OUT_CLOSE_REPORT, attach as attachFocusManager, resetFocusManagerState } from './focus-manager';
 import { resetInteractionsForTest, submitImplicitly } from './interactions';
@@ -28,6 +29,7 @@ import { createListHarness, type ListHarness, type ListHarnessOptions } from './
 const handles: TwinHandle[] = [];
 
 afterEach(() => {
+  resetInputSeqsForTest();
   for (const handle of handles.splice(0)) {
     handle.dispose();
   }
@@ -270,6 +272,27 @@ describe('the input', () => {
     expect(resolveCommittedValue(3, 3, 'ABC', 'abc')).toBe('ABC');
     expect(resolveCommittedValue(3, 3, 'abc', 'abc')).toBeNull();
     expect(resolveCommittedValue(0, 5, 'x', '')).toBe('x');
+  });
+
+  // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): an input given another element by `Render` keeps its
+  // C# half and gets a new handle. Numbered from one again, its texts passed for ones C# had acknowledged (`inputAck`), and an
+  // answer to the old handle's text was written over the text typed since.
+  it("port: a handle attached for a part's new element numbers its texts after the old handle's, and keeps the text typed since", () => {
+    const old = setupInput('');
+    typeInto(old.input, 'a');
+    typeInto(old.input, 'ab');
+    const last = old.fake.reported<ComboboxInputChange>('OnInputChange').at(-1)!.seq;
+    handles.splice(handles.indexOf(old.handle), 1)[0]!.dispose();
+    old.input.remove();
+
+    const { input, fake, handle } = setupInput('ab', { value: 'ab', valueRevision: 2, inputAck: last });
+    typeInto(input, 'abc');
+    const [change] = fake.reported<ComboboxInputChange>('OnInputChange');
+    expect(change!.seq).toBeGreaterThan(last);
+    handle.update(options({ value: 'AB', valueRevision: 3, inputAck: last }));
+    expect(input.value).toBe('abc');
+    handle.update(options({ value: 'ABC', valueRevision: 4, inputAck: change!.seq }));
+    expect(input.value).toBe('ABC');
   });
 
   it('port: a controlled text that transforms the typing ends on the transform of every keystroke, whatever the answers lag', () => {
@@ -2934,6 +2957,28 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
 
   it('port: an arrow after an Enter on the open list runs at once on WebAssembly', { tags: ['coverage'] }, () => {
     expect(arrowBehindEnter(true)).toEqual([['apple'], true, 1]);
+  });
+
+  // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): an input given another element by `Render` keeps its
+  // C# half, whose `keyAck` is the number of the last Enter that ran, and gets a new handle. Numbered from one again, its Enters
+  // passed for ones C# had answered, and the keys behind them ran on the list they close.
+  it("port: a handle attached for a part's new element numbers its Enters after the old handle's, so the keys behind one wait", () => {
+    const old = setupList(['apple', 'banana']);
+    keyDown(old.harness.reference, 'ArrowDown');
+    keyDown(old.harness.reference, 'Enter');
+    const answered = old.fake.reported<{ number?: number }>('OnSelectionEvent').at(-1)!.number!;
+    handles.splice(handles.indexOf(old.handle), 1)[0]!.dispose();
+
+    const { harness, handle, listId, clicks, fake } = setupList(['apple', 'banana'], { multiple: true, keyAck: answered });
+    const input = harness.reference;
+    keyDown(input, 'ArrowDown');
+    keyDown(input, 'Enter');
+    const number = fake.reported<{ number?: number }>('OnSelectionEvent').at(-1)!.number!;
+    const arrow = keyDown(input, 'ArrowDown');
+    expect([number > answered, clicks, arrow.defaultPrevented, harness.activeIndex]).toEqual([true, ['apple'], true, 0]);
+
+    handle.update(options({ open: true, mounted: true, multiple: true, listId, keyAck: number }));
+    expect(harness.activeIndex).toBe(1);
   });
 
   it('port: an Enter C# never answers holds the keys after it five seconds at most, and no typed letter is lost', async () => {

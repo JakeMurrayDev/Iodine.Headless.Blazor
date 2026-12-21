@@ -476,6 +476,32 @@ describe('the key router', () => {
     expect(document.activeElement).toBe(input);
   });
 
+  // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): an Input given another element by `Render` keeps its
+  // C# half, which echoes the newest edit it ran (`inputAck`), and gets a new handle. Numbered from one again, its edits passed
+  // for ones C# had run, so the keys pressed before their items rendered were not kept.
+  it("port: a handle attached for a part's new element numbers its edits after the old handle's", () => {
+    const harness = createListHarness({ reference: 'input', list: { virtual: true } });
+    harnesses.push(harness);
+    const old = harness.reference as HTMLInputElement;
+    const oldFake = createFakeTwin();
+    const oldHandle = attach(old, JSON.stringify({ part: 'input', menuKey: harness.popup.token, open: true, orientation: 'vertical' }), oldFake.twin);
+    old.value = 'n';
+    old.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    old.value = 'no';
+    old.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    const last = oldFake.reported<{ seq: number }>('OnValueChange').at(-1)!.seq;
+    oldHandle.dispose();
+
+    const input = document.createElement('input');
+    old.replaceWith(input);
+    const fake = createFakeTwin();
+    handles.push(attach(input, JSON.stringify({ part: 'input', menuKey: harness.popup.token, open: true, orientation: 'vertical', inputAck: last }), fake.twin));
+    input.value = 'nor';
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+
+    expect(fake.reported<{ seq: number }>('OnValueChange')[0]!.seq).toBeGreaterThan(last);
+  });
+
   // The session can be the late one: an app that opens the menu before the modules have loaded sends the Input an open
   // state that the session hears of a round trip later. The Input follows its own.
   it('port: reports an edit made before the session has heard of the open', { tags: ['coverage'] }, () => {

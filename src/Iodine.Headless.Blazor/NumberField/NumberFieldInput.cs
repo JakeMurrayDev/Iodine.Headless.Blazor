@@ -345,6 +345,7 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
                 twin.KeyDecider = null;
                 twin.PasteDecider = null;
                 twin.ChangeDecider = null;
+                twin.MovedOptions = null;
                 _ = twin.DisposeAsync().AsTask();
                 twin = null;
                 handle = null;
@@ -448,6 +449,18 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         }
     }
 
+    // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): the attach of the handle moved to the element the part
+    // was given carries what the module keeps from earlier updates, the gate, the hidden value C# holds and the version of
+    // its text, so the new element's module gates the keys, holds a submit and judges an edit as the old one did.
+    private NumberFieldOptions MovedOptions(NumberFieldOptions newest) => newest with
+    {
+        Input = sentInput ?? newest.Input,
+        Hidden = context?.Root.SerializedValue ?? newest.Hidden,
+        Version = sentVersion > 0 ? sentVersion : null,
+        Caret = null,
+        Moved = true,
+    };
+
     private NumberFieldTwin CreateTwin()
     {
         NumberFieldTwin created = new(JSRuntime)
@@ -457,6 +470,7 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
             KeyDecider = snapshot => Decide(snapshot, consumerKeyDown, keyMarker),
             PasteDecider = snapshot => Decide(snapshot, consumerPaste, pasteMarker),
             ChangeDecider = snapshot => Decide(snapshot, consumerInput, inputMarker),
+            MovedOptions = MovedOptions,
         };
         created.InputFocused += focused;
         created.InputBlurred += blurred;

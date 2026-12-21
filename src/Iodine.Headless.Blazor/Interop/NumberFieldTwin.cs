@@ -70,6 +70,12 @@ internal sealed class NumberFieldTwin(IJSRuntime jsRuntime)
     /// <value>A function that returns <see cref="DecisionPolicy.Stop"/> when a consumer vetoed the edit; <see langword="null"/> runs.</value>
     public Func<EventSnapshot, DecisionPolicy>? ChangeDecider { get; set; }
 
+    // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): an update leaves out the gate and the hidden value
+    // when they did not change, and the version of C#'s text, so the attach of a moved handle takes them from the part.
+    /// <summary>Gets or sets the function that completes the newest options sent into those a moved handle attaches with.</summary>
+    /// <value>A function of the input part; <see langword="null"/> sends the newest options as they are.</value>
+    public Func<NumberFieldOptions, NumberFieldOptions>? MovedOptions { get; set; }
+
     /// <summary>Receives a focus of the visible input.</summary>
     /// <param name="payloadJson">The JSON of a <see cref="NumberFieldFocusReport"/>.</param>
     /// <exception cref="System.Text.Json.JsonException">The payload is not valid.</exception>
@@ -134,4 +140,8 @@ internal sealed class NumberFieldTwin(IJSRuntime jsRuntime)
         };
         return decider is null ? DecisionPolicy.Run : decider(snapshot);
     }
+
+    /// <inheritdoc />
+    /// <remarks>The input's handle tells the module that its element is the one the part was given (<see cref="NumberFieldOptions.Moved"/>).</remarks>
+    private protected override NumberFieldOptions ForMovedElement(NumberFieldOptions options) => MovedOptions is { } complete ? complete(options) : options with { Moved = true };
 }

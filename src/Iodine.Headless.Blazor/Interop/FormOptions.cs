@@ -61,7 +61,7 @@ internal sealed record FormControlOptions
     // 2026-12-03); each property reads it only for its own kind of control.
     private readonly string? defaultOrCommitValue;
 
-    // ADR 16 rule 7 as above: ReportKeys and ReportFocus share one byte, the last the record has before it grows to 80.
+    // ADR 16 rule 7 as above: ReportKeys, ReportFocus and Moved share one byte, the last the record has before it grows to 80.
     private readonly Reports extraReports;
 
     /// <summary>Gets the token of the enclosing form.</summary>
@@ -156,6 +156,20 @@ internal sealed record FormControlOptions
         init => extraReports = value ? extraReports | Reports.Focus : extraReports & ~Reports.Focus;
     }
 
+    // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): the renderer created the control's new element with
+    // the value frozen at the first attach, which is no edit of the person's. In the byte of ReportKeys (ADR 16 rule 7).
+    /// <summary>Gets a value indicating whether the attach is to the element the part was given in place of its old one.</summary>
+    /// <value>
+    /// <see langword="true"/> for a moved handle's attach: the module shows the consumer's value in the element instead of taking
+    /// what it shows for an edit made before the module listened. The default, <see langword="false"/>, is not sent.
+    /// </value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Moved
+    {
+        get => (extraReports & Reports.Moved) != 0;
+        init => extraReports = value ? extraReports | Reports.Moved : extraReports & ~Reports.Moved;
+    }
+
     /// <summary>Gets a value indicating whether the control is disabled.</summary>
     /// <value>When it turns <see langword="false"/>, the module reports whether the element already has focus.</value>
     public bool Disabled { get; init; }
@@ -209,6 +223,7 @@ internal sealed record FormControlOptions
         None = 0,
         Keys = 1,
         Focus = 2,
+        Moved = 4,
     }
 }
 

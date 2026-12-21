@@ -55,6 +55,8 @@ export interface NumberFieldOptions extends TwinOptions {
    * answer waits until the `form` module wrote it into the hidden input (audit finding F7).
    */
   hidden?: string | null;
+  /** The attach of a moved handle: the element is the one the part was given, and shows `value` (issue 553). */
+  moved?: boolean;
 }
 
 /** The input role's configuration, which C# sends at attach and again only when it changes. */
@@ -336,6 +338,18 @@ function describeTyped(before: string, next: string, accepts: (ch: string, into:
   return { text: head + insert + next.slice(end), edit: { ...edit, insert } };
 }
 
+// The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): a part given another element by `Render` keeps its C#
+// half and gets a new handle here. Numbered from one again, the new handle's reports passed for ones C# had seen, which it
+// answers with its own text again, so the keystrokes typed after the change were reverted until their number passed the old
+// handle's. The inputs of the page number their reports from one line, as the composite numbers its acts (`actSequence`), so
+// a handle numbers after the one it replaces.
+let inputRevisions = 0;
+
+/** Restarts the page's line of input revisions. For tests. */
+export function resetInputRevisionsForTest(): void {
+  inputRevisions = 0;
+}
+
 // NUM-EDGE-03, UTL-EDGE-11/12: one warning per message for the page.
 const warned = new Set<string>();
 
@@ -388,6 +402,7 @@ function attachHandle(
   const twin = createTwinChannel(twinReference);
   let options = parsed as NumberFieldOptions;
   let gate: NumberFieldInputOptions = options.input ?? {};
+  // The revision of the handle's last report, from the page's line (`inputRevisions`).
   let revision = 0;
   let disposed = false;
   // The text the last write or accepted edit left: what the input showed before the next edit.
@@ -419,8 +434,9 @@ function attachHandle(
     staleUntil = at;
   };
   const nextRevision = () => {
-    expectText(revision + 1);
-    return ++revision;
+    expectText(inputRevisions + 1);
+    revision = ++inputRevisions;
+    return revision;
   };
   const onStepperPress = (event: Event) => {
     if (event.target === input && event.type === 'pointerdown' && stale() && input.value !== '') {
@@ -429,7 +445,7 @@ function attachHandle(
     }
     const controls = event.target instanceof Element ? event.target.closest('[aria-controls]')?.getAttribute('aria-controls') : null;
     if (input.id !== '' && controls?.split(/\s+/).includes(input.id)) {
-      expectText(revision + 1);
+      expectText(inputRevisions + 1);
     }
   };
   /** Gets where the person put the selection since C# last knew it, or `null`. */
@@ -619,7 +635,7 @@ function attachHandle(
   // What a key does while the input does not show C#'s text: the browser does it in the old text, where the caret can have
   // no character to pass or to remove, so C# is told of the key.
   const reportEdit = (edit: NumberFieldEdit, event: Event | undefined) => {
-    revision += 1;
+    revision = ++inputRevisions;
     send('OnInputChange', { text, edit, seen, revision, event: eventInfo(event) } satisfies NumberFieldChangeReport);
   };
   const followSelection = (event: Event) => {
@@ -738,7 +754,7 @@ function attachHandle(
       writeTextValue(input, text);
       // NumberFieldInput.tsx:237 marks the text as typed before the character check (audit finding F13): C# learns of the
       // reverted edit, so the next step parses the text shown instead of stepping from the numeric value.
-      revision += 1;
+      revision = ++inputRevisions;
       send('OnInputChange', { text, revision, rejected: true, event: eventInfo(event) } satisfies NumberFieldChangeReport);
       return;
     }
@@ -757,7 +773,7 @@ function attachHandle(
     if (edit) {
       reportEdit(edit, event);
     } else {
-      revision += 1;
+      revision = ++inputRevisions;
       send('OnInputChange', { text, seen, revision, event: eventInfo(event) } satisfies NumberFieldChangeReport);
     }
   };
@@ -858,7 +874,10 @@ function attachHandle(
   // release-readiness work 2026-12-16, the owner may overturn it): a text other than the one C# rendered was typed before
   // the module listened, so it is kept, without the characters the keydown gate would have stopped, and reported; a person
   // who already left the input left it with that text, which the blur commits.
-  const typed = describeTyped(text, inactive() ? text : input.value, (ch, into) => accepts(ch) && !repeatsSymbol(ch, into, symbols(), -1, -1));
+  // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): the element of a moved handle is the one the part was
+  // given, which the renderer created with the text frozen at the first attach: nothing typed, so the module writes C#'s text.
+  const shownBefore = inactive() || options.moved === true ? text : input.value;
+  const typed = describeTyped(text, shownBefore, (ch, into) => accepts(ch) && !repeatsSymbol(ch, into, symbols(), -1, -1));
   if (typed.text !== text) {
     writeTextValue(input, typed.text);
     text = typed.text;
