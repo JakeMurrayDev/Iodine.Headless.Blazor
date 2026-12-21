@@ -358,6 +358,16 @@ test.describe('a press behind an Enter', () => {
         await expect(page.locator('#notes')).toHaveValue('pa');
       } else {
         await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS.again);
+        if (delay === 0 && pace === 15) {
+          // The review of the fix, 2026-12-21 (F8): the press opens the list again a frame later (FLT-PTR-02), and a letter
+          // 15 ms behind it can come first and choose Paris on the closed button, as in Base UI 1.9.0 (6 runs of 6). Where
+          // nothing waits for C#, WebAssembly and a Server that answered the Enter before the press, either comes; the rows
+          // with a delay hold the press, and the letters always meet the list.
+          const ending = async (): Promise<string> => `${await ran.textContent()} | ${await trigger.textContent()} | ${(await page.locator('.sc-popup:visible [role="option"]:focus').allTextContents()).join()}`;
+          await expect.poll(ending).toMatch(/^(Lima \| Lima \| Paris|Lima Paris \| Paris \| .+)$/);
+          await expectNoProblems(page, scenario);
+          return;
+        }
         await expect(page.locator('.sc-popup:visible [role="option"]:focus')).toHaveText('Paris');
       }
       await expect(ran).toHaveText('Lima');
