@@ -32,6 +32,11 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
     private int typedMembership = -1;
 
+    // The review of issues 541, 544 and 545 (2026-12-21): whether the last List part unmounted and none has mounted since. A typed
+    // change that opens the popup again renders the input before the Portal's content, so the acknowledgement waits for the List
+    // the open mounts, as it waits for a mounted one's render.
+    private bool listUnmounted;
+
     private int popupParts;
 
     private bool inputFocusPending;
@@ -91,7 +96,7 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     // a report was on its way once C# acknowledges it, so the acknowledgement must reach the page after the List's render of
     // the items the report left; on Server an interop call goes at once while a render can wait for the acknowledgements of
     // earlier batches (just after an open, many are in flight).
-    /// <summary>Gets a value indicating whether a mounted list has not rendered the filtered items a typed report left yet.</summary>
+    /// <summary>Gets a value indicating whether a mounted list, or the list an open mounts again, has not rendered the filtered items a typed report left yet.</summary>
     public bool ItemsRenderPending
     {
         get
@@ -99,6 +104,11 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
             if (typedMembership < 0)
             {
                 return false;
+            }
+
+            if (renderedLists.Count == 0)
+            {
+                return listUnmounted && State.Lifecycle.EffectiveOpen;
             }
 
             foreach (int rendered in renderedLists.Values)
@@ -254,7 +264,13 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
     /// <summary>Counts a mounted list part, whose renders of the filtered items <see cref="ItemsRenderPending"/> follows; again for the same part, nothing.</summary>
     /// <param name="part">The list part.</param>
-    public void RegisterListPart(object part) => renderedLists.TryAdd(part, -1);
+    public void RegisterListPart(object part)
+    {
+        if (renderedLists.TryAdd(part, -1))
+        {
+            listUnmounted = false;
+        }
+    }
 
     /// <summary>Uncounts a list part that unmounted.</summary>
     /// <param name="part">The list part.</param>
@@ -269,6 +285,7 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
         if (renderedLists.Count == 0)
         {
             typedMembership = -1;
+            listUnmounted = true;
         }
 
         if (pending && !ItemsRenderPending)

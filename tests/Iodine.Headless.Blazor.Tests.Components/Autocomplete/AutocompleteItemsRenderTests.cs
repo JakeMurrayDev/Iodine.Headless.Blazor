@@ -47,6 +47,33 @@ public sealed class AutocompleteItemsRenderTests : IDisposable
         Assert.Equal((true, true, false, 1), (pendingAtFirst, pendingAtSecond, store.ItemsRenderPending, rendered));
     }
 
+    // The review of issues 541, 544 and 545 (2026-12-21): a typed text that opens the popup again once its list has unmounted
+    // renders the input before the Portal's content, so the acknowledgement went with no list registered, ahead of the list the
+    // open mounts. On Server the keys held behind an emptied text that closed the list ran there: l, Backspace, l and Enter
+    // submitted the form, where WebAssembly chooses Oslo.
+    [Fact(DisplayName = "port: a typed change that opens the popup again after its list unmounted waits for the list the open mounts")]
+    [Trait("Requirement", "CMB-KEY-02")]
+    public async Task A_typed_change_that_opens_the_popup_again_after_its_list_unmounted_waits_for_the_list_the_open_mounts()
+    {
+        IRenderedComponent<AutocompleteStoreHost> cut = test.Context.Render<AutocompleteStoreHost>();
+        ComboboxStore<string> store = cut.Instance.Root!.Store;
+        object earlier = new();
+        store.RegisterListPart(earlier);
+        store.UnregisterListPart(earlier);
+        int rendered = 0;
+        store.ItemsRendered += () => rendered++;
+
+        await cut.InvokeAsync(() => store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.InputChange, EventSnapshot.CreatePlaceholder())));
+        await cut.InvokeAsync(() => store.HandleInputChangeAsync("l", typed: true, composing: false, EventSnapshot.CreatePlaceholder(), seq: 1));
+        bool pendingWithoutList = store.ItemsRenderPending;
+        object mounted = new();
+        store.RegisterListPart(mounted);
+        bool pendingRegistered = store.ItemsRenderPending;
+        store.NoteListRendered(mounted, store.State.MembershipRevision);
+
+        Assert.Equal((true, true, false, 1), (pendingWithoutList, pendingRegistered, store.ItemsRenderPending, rendered));
+    }
+
     [Fact(DisplayName = "port: the wait for a list that never renders a typed change's items ends at the input's bound of one second")]
     [Trait("Requirement", "CMB-KEY-02")]
     public async Task The_wait_for_a_list_that_never_renders_ends_at_the_inputs_bound()
