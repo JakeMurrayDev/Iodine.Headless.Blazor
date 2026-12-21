@@ -95,6 +95,29 @@ describe('the text the unmount gives back, for the keys behind an Escape', () =>
 
     expect([whileMounted, closeWitnessSawEndForTest(input)]).toEqual([false, true]);
   });
+
+  // The keys behind an Escape (ADR 04 Amendments 2026-12-21): a single Combobox's unmount writes its value's label, and a
+  // Backspace run once the page showed the end, before that update, emptied the typed text, which cleared the value. The input
+  // takes for that label the text C# gave it with the popup unmounted.
+  it('port: a single input with a typed text says the popup ended only once its update shows it unmounted, with its value\'s label', () => {
+    const { input, handle } = setupInput('Bern', { hasValue: true, value: 'Bern', open: false, mounted: false });
+    typeInto(input, 'b');
+    handle.update(options({ hasValue: true, value: 'b', valueRevision: 1, inputAck: 1, open: true, mounted: true, listId: 'single-list' }));
+    handle.update(options({ hasValue: true, value: 'b', valueRevision: 1, inputAck: 1, open: false, mounted: true, listId: 'single-list' }));
+    const whileMounted = closeWitnessSawEndForTest(input);
+
+    handle.update(options({ hasValue: true, value: 'Bern', valueRevision: 2, inputAck: 1, open: false, mounted: false, listId: 'single-list' }));
+
+    expect([whileMounted, input.value, closeWitnessSawEndForTest(input)]).toEqual([false, 'Bern', true]);
+  });
+
+  it('port: a single input that shows the text it had closed says the popup ended while it is still mounted', { tags: ['coverage'] }, () => {
+    const { input, handle } = setupInput('Bern', { hasValue: true, value: 'Bern', open: false, mounted: false });
+    handle.update(options({ hasValue: true, value: 'Bern', open: true, mounted: true, listId: 'gone-list' }));
+    handle.update(options({ hasValue: true, value: 'Bern', open: false, mounted: true, listId: 'gone-list' }));
+
+    expect(closeWitnessSawEndForTest(input)).toBe(true);
+  });
 });
 
 describe('the input', () => {
@@ -398,7 +421,8 @@ describe('the input', () => {
 
   // The Autocomplete audit's F3 (2026-12-01): until an update shows the popup mounted, an Escape after a typed, non-blank
   // report is the open popup's (Base UI opened it in the change's handler): it is stopped and reported as such; once the
-  // popup has mounted and closed again, the closed Escape is back.
+  // popup has mounted and closed again, the closed Escape is back. C# acknowledges the pending open's Escape once it ran it
+  // (ADR 04 Amendments 2026-12-21).
   it('port: an Escape after a typed report, before the popup mounted, is reported as the pending open\'s and stopped', () => {
     const { input, fake, handle } = setupInput('', { mounted: false });
     const outside: string[] = [];
@@ -407,9 +431,10 @@ describe('the input', () => {
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     expect(fake.reported<{ pendingOpen?: boolean }>('OnClear').map((request) => request.pendingOpen)).toEqual([true]);
     expect(outside).toEqual([]);
+    const keyAck = fake.reported<{ number?: number }>('OnClear')[0]?.number ?? 0;
 
     handle.update(options({ mounted: true, open: true }));
-    handle.update(options({ mounted: false, open: false }));
+    handle.update(options({ mounted: false, open: false, keyAck }));
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     expect(fake.reported<{ pendingOpen?: boolean }>('OnClear').map((request) => request.pendingOpen)).toEqual([true, undefined]);
     expect(outside).toEqual(['bubbled']);
@@ -2832,8 +2857,9 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       next.remove();
     });
 
-    it('port: an Escape typed before the query\'s open closes it, so the keys after it choose nothing', { tags: ['coverage'] }, () => {
-      const { harness, input, clicks, show } = typed({ autoHighlight: 'input-change' });
+    // The Enter waits for C# to run the Escape (ADR 04 Amendments 2026-12-21), and runs on the closed input.
+    it('port: an Escape typed before the query\'s open closes it, so the keys after it choose nothing', () => {
+      const { harness, handle, fake, input, clicks, show } = typed({ autoHighlight: 'input-change' });
       typeInto(input, 'p');
       keyDown(input, 'ArrowDown');
       keyDown(input, 'Escape');
@@ -2843,7 +2869,10 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       harness.showList();
       show(1);
       harness.setOpen(true);
-      expect([enter.defaultPrevented, clicks, harness.activeIndex]).toEqual([false, [], null]);
+      const held = [enter.defaultPrevented, clicks.length, harness.activeIndex];
+      harness.setOpen(false);
+      handle.update(options({ open: false, mounted: false, inputAck: 1, keyAck: fake.reported<{ number?: number }>('OnClear')[0]?.number ?? 0, autoHighlight: 'input-change' }));
+      expect([held, clicks, harness.activeIndex]).toEqual([[true, 0, null], [], null]);
     });
 
     // The second review of the fixes, 2026-12-16: the Enter waited for C#'s answer to the query and the arrows for the open, each
@@ -3210,3 +3239,57 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
   });
 });
 
+
+// The keys behind the F3 Escape (ADR 04 Amendments 2026-12-21, "the keys behind an Escape before the typed open"): Base UI
+// opened the popup in the typed change's handler, so the Escape closes it in its own commit, and the next keys meet the closed
+// input with the text the close gave back. On Server the typed text stayed until C# had run the Escape, and a Backspace
+// typed meanwhile emptied it, which cleared the value of a single Combobox (`null:input-clear`).
+describe('the keys behind an Escape before the typed open (port)', () => {
+  const press = (input: HTMLInputElement, key: string): KeyboardEvent => {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+    input.dispatchEvent(event);
+    return event;
+  };
+  const texts = (fake: FakeTwin): string[] => fake.reported<ComboboxInputChange>('OnInputChange').map((change) => change.text);
+
+  it('port: on Server the keys behind an Escape before the typed open wait for C# to run it and for the text its close gives back', () => {
+    const { input, fake, handle } = setupInput('Bern', { hasValue: true, value: 'Bern', mounted: false });
+    input.focus();
+    typeInto(input, 'l');
+    press(input, 'Escape');
+    const number = fake.reported<{ number?: number }>('OnClear')[0]?.number ?? 0;
+    const backspace = press(input, 'Backspace');
+    // C# opens the popup for the text, then runs the Escape: the close, which it acknowledges with a render of its own ...
+    handle.update(options({ hasValue: true, value: 'l', valueRevision: 1, inputAck: 1, open: true, mounted: true }));
+    handle.update(options({ hasValue: true, value: 'l', valueRevision: 1, inputAck: 1, open: false, mounted: true, keyAck: number }));
+    const duringExit = input.value;
+    // ... and the unmount, which gives the input the text of its value back.
+    handle.update(options({ hasValue: true, value: 'Bern', valueRevision: 2, inputAck: 1, open: false, mounted: false, keyAck: number }));
+
+    expect([number > 0, backspace.defaultPrevented, duringExit, input.value, texts(fake)]).toEqual([true, true, 'l', 'Ber', ['l', 'Ber']]);
+  });
+
+  it('port: on Server the keys behind an Escape before the typed open type onto the text C# cleared, when it did not open the popup', () => {
+    const { input, fake, handle } = setupInput('', { mounted: false });
+    input.focus();
+    typeInto(input, 'b');
+    press(input, 'Escape');
+    const number = fake.reported<{ number?: number }>('OnClear')[0]?.number ?? 0;
+    const x = press(input, 'x');
+    handle.update(options({ value: '', valueRevision: 1, inputAck: 1, open: false, mounted: false, keyAck: number }));
+
+    expect([x.defaultPrevented, input.value, texts(fake)]).toEqual([true, 'x', ['b', 'x']]);
+  });
+
+  it('port: on Server the keys behind an Escape before the typed open run once C# has run it, where the popup stays open', () => {
+    const { input, fake, handle } = setupInput('Bern', { hasValue: true, value: 'Bern', mounted: false });
+    input.focus();
+    typeInto(input, 'l');
+    press(input, 'Escape');
+    const number = fake.reported<{ number?: number }>('OnClear')[0]?.number ?? 0;
+    const backspace = press(input, 'Backspace');
+    handle.update(options({ hasValue: true, value: 'l', valueRevision: 1, inputAck: 1, open: true, mounted: true, keyAck: number }));
+
+    expect([backspace.defaultPrevented, input.value, texts(fake)]).toEqual([true, '', ['l', '']]);
+  });
+});

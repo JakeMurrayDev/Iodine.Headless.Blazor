@@ -291,11 +291,20 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   let selectedBehindEnter = false;
   // The number of the last Enter C# heard of, from the page's line; 0 before the first.
   let sentEnters = 0;
+  // The keys behind an Escape before the typed open (ADR 04 Amendments 2026-12-21): Base UI opened the popup in the typed
+  // change's handler, so the Escape closes it in its own commit and the next keys meet the closed input with the text the
+  // close gave back. On Server C# runs that Escape (F3 below), and a key pressed meanwhile met the typed text: a Backspace
+  // emptied it, which cleared a single value, and a letter joined it. Those keys wait behind it as behind an Enter, until C#
+  // has acknowledged it and the input's update shows the text the close gives back (`closedTextBack`). The Escape's number,
+  // or 0.
+  let escapeAwaited = 0;
   let releasing = false;
   // Whether the last text was typed (autofill and a spelling correction highlight nothing), and the user's highlights before it.
   let lastTyped = false;
   // The text of the last report: the person's, which an Autocomplete's unmount gives back in place of its completion.
   let reportedText = initial.value ?? element.value;
+  // The text C# gave the input at its last update with the popup unmounted: the label a single Combobox's unmount writes back.
+  let restingText: string | null = initial.mounted ? null : reportedText;
   // Whether Escape was pressed after the last text: the open that text asked for is not what an Enter waits for then.
   let escapedSinceText = false;
   // Whether the page showed the popup open by the last update that said so: an `aria-expanded` of `false` is a close from there.
@@ -330,6 +339,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       // A text no key typed (a paste, an input method's) is there already, so the keys before it have nothing to act on.
       if (!releasing) {
         behindEnter = [];
+        escapeAwaited = 0;
       }
       if (!channel.synchronous) {
         // The keys held for that open stay for an emptied text under autoHighlight, whose highlight stays where they move it
@@ -356,6 +366,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     stopTextWatch = null;
     forgottenSeq = seq;
     openPending = false;
+    escapeAwaited = 0;
     heldEnters = [];
     expectListOpen(element, false);
     const keys = behindEnter;
@@ -445,11 +456,21 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     lastEnter !== null &&
     (heldEnters.some((held) => held.event === lastEnter) || isListKeyHeld(element, lastEnter) || (options.keyAck ?? 0) < sentEnters);
 
+  // Whether the Escape before the typed open still waits: for C#, then for the text its close gives back, unless C# kept the
+  // popup open.
+  const awaitsEscape = (): boolean => {
+    if (escapeAwaited !== 0 && (options.keyAck ?? 0) >= escapeAwaited && (options.open || closedTextBack())) {
+      escapeAwaited = 0;
+    }
+    return escapeAwaited !== 0;
+  };
+
   const boundEnterWait = (): void => {
     stopEnterWait?.();
     stopEnterWait = channel.whenAnswering(() => {
       stopEnterWait = null;
       lastEnter = null;
+      escapeAwaited = 0;
       releaseBehindEnter();
     });
   };
@@ -457,7 +478,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // Holds a key behind the last Enter, before any listener of the page hears it: a text edit, or a key the input or its list
   // acts on. Left and Right move the caret of an input, but the highlight of a grid.
   const holdBehindEnter = (event: KeyboardEvent): boolean => {
-    if (releasing || replayedKeys.has(event) || getTarget(event) !== element || !(awaitsEnter() || escapeAwaitsText(behindEnter))) {
+    if (releasing || replayedKeys.has(event) || getTarget(event) !== element || !(awaitsEnter() || awaitsEscape() || escapeAwaitsText(behindEnter))) {
       return false;
     }
     const kind = keptKindOf(event);
@@ -507,14 +528,14 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
 
   // Runs the keys behind the last Enter as new keydowns once C# answered it, up to the next Enter that has to wait.
   const releaseBehindEnter = (): void => {
-    if (releasing || behindEnter.length === 0 || awaitsEnter() || escapeAwaitsText(behindEnter)) {
+    if (releasing || behindEnter.length === 0 || awaitsEnter() || awaitsEscape() || escapeAwaitsText(behindEnter)) {
       return;
     }
     const keys = behindEnter;
     behindEnter = [];
     releasing = true;
     try {
-      while (keys.length > 0 && !awaitsEnter() && !escapeAwaitsText(keys) && activeElement(doc) === element) {
+      while (keys.length > 0 && !awaitsEnter() && !awaitsEscape() && !escapeAwaitsText(keys) && activeElement(doc) === element) {
         const key = keys.shift()!;
         if (element.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true, composed: true }))) {
           runKeyDefault(element, key);
@@ -523,7 +544,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     } finally {
       releasing = false;
     }
-    if (keys.length > 0 && (awaitsEnter() || escapeAwaitsText(keys))) {
+    if (keys.length > 0 && (awaitsEnter() || awaitsEscape() || escapeAwaitsText(keys))) {
       behindEnter = keys;
       if (stopEnterWait === null) {
         boundEnterWait();
@@ -603,7 +624,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       // change's handler, so this Escape closes the popup and keeps the text (CMB-DIS-02), and goes no further. C# closes the
       // popup when it is open by then, and runs the closed Escape's clear otherwise.
       event.stopPropagation();
-      channel.report('OnClear', { index: -1, pendingOpen: true, event: eventInfo(event) });
+      const number = numberEnter();
+      channel.report('OnClear', { index: -1, pendingOpen: true, event: eventInfo(event), number });
+      escapeAwaited = number ?? 0;
       // An Enter typed before the Escape chose its item first, so the list still runs the keys it holds.
       if (heldEnters.length === 0) {
         openPending = false;
@@ -951,9 +974,19 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // Issue 543: the popup's unmount gives the input another text (an Autocomplete's typed text in place of its completion, a
   // multiple's typed text cleared) in this handle's update, which can trail the render that removed the popup, and with an
   // exit animation comes a round trip after the page shows the end. The keys held behind an Escape wait for that update, only
-  // where the unmount writes another text. A single Combobox's value label is C#'s to know, and not waited for.
-  const unmountWritesText = (): boolean => (options.selection === 'none' ? element.value !== reportedText : options.multiple === true && element.value !== '');
-  const stopCloseWitness = setCloseWitness(element, () => !options.mounted || !unmountWritesText());
+  // where the unmount writes another text. A single Combobox's unmount writes its value's label (ADR 04 Amendments
+  // 2026-12-21, the keys behind an Escape before the typed open): C# knows that label, and the input takes for it the text it
+  // showed closed, so it waits where the text differs from that, as after a letter typed.
+  const unmountWritesText = (): boolean => {
+    if (options.selection === 'none') {
+      return element.value !== reportedText;
+    }
+    return options.multiple === true ? element.value !== '' : element.value !== restingText;
+  };
+  const closedTextBack = (): boolean => !options.mounted || !unmountWritesText();
+  // Base UI writes a single Combobox's label once the exit animation ends: a letter typed right behind the Escape meets the
+  // typed text, and opens the popup again with it (the titles that type during a close animation).
+  const stopCloseWitness = setCloseWitness(element, closedTextBack, () => options.selection === 'none' || options.multiple === true);
   element.addEventListener('focusout', onFocusOut);
   element.addEventListener('focusin', onFocusIn);
   element.addEventListener('compositionstart', onCompositionStart);
@@ -1031,7 +1064,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
           compositionText = null;
         }
       }
-      if (!awaitsEnter()) {
+      if (!options.mounted) {
+        restingText = options.value ?? element.value;
+      }
+      if (!awaitsEnter() && !awaitsEscape()) {
         selectedBehindEnter = false;
         stopEnterWait?.();
         stopEnterWait = null;

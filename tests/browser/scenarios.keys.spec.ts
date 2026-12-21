@@ -361,6 +361,36 @@ test.describe('a letter behind an Escape', () => {
   }
 });
 
+// The keys behind an Escape before the typed open (ADR 04 Amendments 2026-12-21): Base UI opens a list in its letter's change,
+// so the Escape closes it in its own commit, which clears a multiple Combobox's query, and the next letter types onto the
+// empty input. On Server the Escape came before that open, the input reported it for C# to run (the Autocomplete audit's F3),
+// and the letter typed at once onto the query ("lx", not "x").
+test.describe('a letter behind an Escape before the list shows', () => {
+  for (const { delay, pace } of [
+    { delay: 0, pace: 35 },
+    { delay: 50, pace: 35 },
+    { delay: 50, pace: 75 },
+    { delay: 100, pace: 75 },
+    { delay: 100, pace: 130 },
+  ]) {
+    test(`chips: l Escape x, ${pace} ms a key, ${delay} ms one way`, delay === 0 ? { tag: '@coverage' } : {}, async ({ page, mode }) => {
+      test.skip(mode === 'wasm' && delay > 0, 'no circuit');
+      const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay });
+      await popupScripts(page);
+      await page.locator('#chips').focus();
+
+      await pressKeys(page, 'chips', 'l Escape x', pace, delay);
+
+      // No city has an x, and the page hides a list without items.
+      await expect(page.locator('#chips')).toHaveValue('x');
+      await expect(page.locator('.sc-popup:visible')).toHaveCount(0);
+      await expectRan(page, '', delay);
+      await expect(page.locator('#chips')).toHaveValue('x');
+      await expectNoProblems(page, scenario);
+    });
+  }
+});
+
 test.describe('behind an Enter', () => {
   test.beforeEach(({ mode }) => test.skip(mode === 'wasm', 'no circuit'));
 

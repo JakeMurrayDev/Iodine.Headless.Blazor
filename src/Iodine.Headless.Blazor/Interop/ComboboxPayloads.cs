@@ -28,7 +28,11 @@ internal sealed record ComboboxInputChange(string Text, bool Typed, bool Composi
 /// Whether an Escape came while a typed open had not reached the module: C# closes the popup when it is open by then, else
 /// clears (the Autocomplete audit's F3, 2026-12-01).
 /// </param>
-internal sealed record ComboboxRequest(int Index, EventSnapshot Event, bool PendingOpen = false);
+/// <param name="Number">
+/// The number of such an Escape, which C# acknowledges once it ran it, as an Enter's (<c>KeyAck</c>); the keys pressed after it
+/// wait for that. <c>0</c> for any other request.
+/// </param>
+internal sealed record ComboboxRequest(int Index, EventSnapshot Event, bool PendingOpen = false, int Number = 0);
 
 // CMB-KEY-04 (parts.ts:46-58: the selection is attributed to the keydown) and the close without a highlight (FRM-07).
 /// <summary>The payload of a keydown the module handled.</summary>
