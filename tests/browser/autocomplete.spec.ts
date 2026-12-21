@@ -181,6 +181,29 @@ test.describe('<Autocomplete.Root />', () => {
     await expect(input(page)).toHaveValue('');
   });
 
+  // The review's finding 2 (ADR 04 Amendments 2026-12-21): a letter right after the Escape typed at once, onto the completion
+  // the input still showed, and the completion became typed text ("bananax"). Base UI gives the typed text back as the list
+  // closes, and the letter follows it.
+  for (const delay of [100, 300]) {
+    test(`port: mode="both": a letter right after the Escape types onto the typed text, not the completion, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, delay);
+      }
+      const fixture = await goto(page, mode, { mode: 'both' });
+      await typeText(page, 'b');
+      await input(page).press('ArrowDown');
+      await expect(input(page)).toHaveValue('banana');
+
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('x');
+
+      await expect.poll(() => recorded(fixture, 'data-value-changes')).toEqual(['b:input-change', 'bx:input-change']);
+      await settle(fixture);
+      await expect(input(page)).toHaveValue('bx');
+      expect(await recorded(fixture, 'data-value-changes')).toEqual(['b:input-change', 'bx:input-change']);
+    });
+  }
+
   // The Autocomplete audit's F4 (2026-12-01; AUT-STA-05, AUT-STA-12): a typed query that keeps banana first emits no
   // highlight (AriaCombobox.tsx:1213-1227), so the completion the Backspace cleared stays cleared.
   test('port: mode="both" with autoHighlight lets a Backspace shorten a completed match', async ({ page, mode }) => {

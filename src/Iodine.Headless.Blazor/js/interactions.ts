@@ -2986,6 +2986,23 @@ export function setCloseWitness(element: Element, sawEnd: () => boolean): () => 
 }
 
 /**
+ * Tells whether a popup whose trigger or reference is the element (Combobox's input) is open for an Escape: C# has opened it,
+ * or a press or a list's key asked for the open and C# has not answered (`isOpenForDismissal`). Base UI's popup is mounted
+ * from that key's commit; on Server the element's own update says so two round trips later (the review's finding 1, ADR 04
+ * Amendments 2026-12-21).
+ * @param element The element.
+ * @returns Whether such a session is open or opening.
+ */
+export function isOpenForEscapeAt(element: Element): boolean {
+  for (const record of sessions.values()) {
+    if ((record.open || isOpenForDismissal(record)) && (record.domReferenceElement === element || record.triggerElements.hasElement(element))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Tells whether C# has opened a popup whose trigger or reference is the element (Combobox's input), from the session's relay,
  * which can come ahead of the element's own update.
  * @param element The element.
@@ -3126,8 +3143,9 @@ function holdKeysBehindEscape(record: SessionRecord, event: KeyboardEvent): void
       // A second Escape right behind the first is the dismissal's own, which knows the close in flight (ADR 04 Amendments
       // 2026-12-02, 2026-12-04): it is the parent popup's, or dropped. A letter typed into a field is its text: in Base UI it
       // meets the closing popup, and a Combobox's input opens it again with the text kept. Behind other keys each waits with
-      // them.
-      if (kind === 'pass' || (current.keys.length === 0 && (keyEvent.key === 'Escape' || (kind === 'keep' && isTypedLetter(keyEvent))))) {
+      // them. A letter typed into a field still to get its text back from the close (setCloseWitness) waits too, and is typed
+      // onto that text, which Base UI gives back before the letter comes (the review's finding 2, ADR 04 Amendments 2026-12-21).
+      if (kind === 'pass' || (current.keys.length === 0 && (keyEvent.key === 'Escape' || (kind === 'keep' && isTypedLetter(keyEvent) && !awaitsOwnText(keyEvent))))) {
         return;
       }
       if (kind === 'leave' || current.keys.length >= MAX_KEYS_BEHIND_ESCAPE) {
@@ -3225,6 +3243,17 @@ export function closeWitnessSawEndForTest(element: Element): boolean | undefined
     }
   }
   return undefined;
+}
+
+// Whether the field a key types into is still to get its text back from a close (the review's finding 2, 2026-12-21).
+function awaitsOwnText(event: KeyboardEvent): boolean {
+  const target = getTarget(event);
+  for (const { element, sawEnd } of closeWitnesses) {
+    if (element === target && !sawEnd()) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // Whether every field that gets its text back after the session's popup has ended (a Combobox's input) has had that update.
