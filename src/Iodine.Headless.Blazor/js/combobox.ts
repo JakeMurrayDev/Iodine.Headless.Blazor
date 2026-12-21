@@ -102,6 +102,7 @@ export interface ComboboxOptions extends TwinOptions {
   selection?: string | null;
   autoHighlight?: 'input-change' | 'always' | null;
   emptied?: 'close' | null;
+  completion?: 'label' | null;
   open?: boolean;
   mounted?: boolean;
   rtl?: boolean;
@@ -304,6 +305,16 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   let listAtText = false;
   // The number of the last text that emptied the input and kept the list's highlight where it was (issue 541), or 0.
   let placeKeptAt = 0;
+  // The review of issues 541, 544 and 545 (2026-12-21; settled by that fix, not by the owner, who may overturn it): in Base UI
+  // a text's own commit decides what the next key meets. An Autocomplete's typed letter is completed there under autoHighlight
+  // (AriaCombobox.tsx:1104-1113, AutocompleteRoot.tsx:90-105), so a Backspace shortens the completion; a text that empties
+  // the input closes the popup there (ComboboxInput.tsx:296-306), so an arrow opens it again and Enter chooses what it
+  // highlights. On Server both come a round trip or two later, and the keys typed between them met the letter alone, or the
+  // list the text had closed, where Enter submitted the form. Those keys wait behind the text, as behind an Enter, until C#'s
+  // acknowledgement brings the completion (the store's CompletionPending), or until the page shows the close: the numbers of
+  // the last text that completes and of the last that closes, or 0.
+  let completingSeq = 0;
+  let closingSeq = 0;
 
   const report = (text: string, typed: boolean, isComposing: boolean, event: Event, compositionEnd = false): void => {
     if (!isComposing) {
@@ -314,12 +325,15 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       // UI the popup is open by then, and only a root that does not open on an input press closes it (ComboboxInput.tsx:
       // 296-306), whose keys then meet the closed input as before.
       const stays = text !== '' || options.insidePopup === true || options.emptied !== 'close';
+      const closes = typed && !stays && !options.inline && !escaped && (options.open === true || openPending || isOpenAt(element));
       const keepsOpen = typed && openPending && !options.open && !escaped && !options.inline && stays;
       // Under autoHighlight the open list keeps its highlight for an emptied text (AriaCombobox.tsx:1123-1189).
       const keepsPlace = typed && text.trim() === '' && options.open === true && !escaped && stays && options.autoHighlight != null;
       openPending = (typed && text.trim() !== '' && !options.readOnly && !options.disabled) || keepsOpen;
       placeKeptAt = keepsPlace || (keepsOpen && text.trim() === '' && options.autoHighlight != null) ? seq : 0;
       openingSeq = seq;
+      completingSeq = typed && !channel.synchronous && options.completion === 'label' && !options.readOnly && text.trim() !== '' ? seq : 0;
+      closingSeq = closes && !channel.synchronous ? seq : 0;
       escaped = false;
       lastEnter = null;
       lastTyped = typed;
@@ -449,14 +463,21 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     stopEnterWait = channel.whenAnswering(() => {
       stopEnterWait = null;
       lastEnter = null;
+      completingSeq = 0;
+      closingSeq = 0;
       releaseBehindEnter();
     });
   };
 
+  // Whether the keys typed behind the last text wait for its completion or for the close it asked for.
+  const textAwaitsAnswer = (): boolean =>
+    (completingSeq !== 0 && completingSeq === seq && answeredSeq() < seq)
+    || (closingSeq !== 0 && closingSeq === seq && (answeredSeq() < seq || (options.open !== true && isOpenAt(element))));
+
   // Holds a key behind the last Enter, before any listener of the page hears it: a text edit, or a key the input or its list
   // acts on. Left and Right move the caret of an input, but the highlight of a grid.
   const holdBehindEnter = (event: KeyboardEvent): boolean => {
-    if (releasing || replayedKeys.has(event) || getTarget(event) !== element || !(awaitsEnter() || escapeAwaitsText(behindEnter))) {
+    if (releasing || replayedKeys.has(event) || getTarget(event) !== element || !(awaitsEnter() || escapeAwaitsText(behindEnter) || textAwaitsAnswer())) {
       return false;
     }
     const kind = keptKindOf(event);
@@ -506,14 +527,14 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
 
   // Runs the keys behind the last Enter as new keydowns once C# answered it, up to the next Enter that has to wait.
   const releaseBehindEnter = (): void => {
-    if (releasing || behindEnter.length === 0 || awaitsEnter() || escapeAwaitsText(behindEnter)) {
+    if (releasing || behindEnter.length === 0 || awaitsEnter() || escapeAwaitsText(behindEnter) || textAwaitsAnswer()) {
       return;
     }
     const keys = behindEnter;
     behindEnter = [];
     releasing = true;
     try {
-      while (keys.length > 0 && !awaitsEnter() && !escapeAwaitsText(keys) && activeElement(doc) === element) {
+      while (keys.length > 0 && !awaitsEnter() && !escapeAwaitsText(keys) && !textAwaitsAnswer() && activeElement(doc) === element) {
         const key = keys.shift()!;
         if (element.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true, composed: true }))) {
           runKeyDefault(element, key);
@@ -522,7 +543,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     } finally {
       releasing = false;
     }
-    if (keys.length > 0 && (awaitsEnter() || escapeAwaitsText(keys))) {
+    if (keys.length > 0 && (awaitsEnter() || escapeAwaitsText(keys) || textAwaitsAnswer())) {
       behindEnter = keys;
       if (stopEnterWait === null) {
         boundEnterWait();
@@ -938,7 +959,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   const expandedObserver = new MutationObserver(() => {
     if (element.getAttribute('aria-expanded') !== 'true') {
       dropReferenceFocusOut(element);
-    } else if (behindEnter.length > 0) {
+    }
+    if (behindEnter.length > 0) {
       releaseBehindEnter();
     }
   });

@@ -1990,6 +1990,65 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
     expect(clicks).toEqual(['apple']);
   });
 
+  // The review of issues 541, 544 and 545 (2026-12-21): Base UI 1.9.0 completes a typed letter in its own commit under
+  // autoHighlight (AriaCombobox.tsx:1104-1113, AutocompleteRoot.tsx:90-105), so a Backspace right after it shortens the
+  // completion, and an arrow then moves on from the first match: b, Backspace, ArrowDown and Enter choose Bergen.
+  it('port: on Server the keys typed behind a letter the root completes wait for the completion, and edit it', () => {
+    const completes = { selection: 'none', autoHighlight: 'input-change', completion: 'label' } as const;
+    const { harness, handle, listId, clicks, fake } = setupList(['Bern', 'Oslo', 'Bergen'], completes);
+    const input = harness.reference as HTMLInputElement;
+    const texts = (): string[] => fake.reported<ComboboxInputChange>('OnInputChange').map((change) => change.text);
+    typeInto(input, 'b');
+    const backspace = keyDown(input, 'Backspace');
+    keyDown(input, 'ArrowDown');
+    keyDown(input, 'Enter');
+    expect([backspace.defaultPrevented, input.value, texts()]).toEqual([true, 'b', ['b']]);
+
+    // C# renders the letter's items and highlights the first, then acknowledges the letter with its completion.
+    harness.setItems(['Bern', 'Bergen']);
+    harness.update({ highlight: { index: 0, revision: 1 } });
+    handle.update(options({ ...completes, open: true, mounted: true, listId, inputAck: 1, value: 'Bern', valueRevision: 1 }));
+    expect([input.value, texts(), clicks]).toEqual(['Ber', ['b', 'Ber'], []]);
+
+    // "Ber" keeps Bern first, which C# neither highlights again nor completes (the Autocomplete audit's F4).
+    handle.update(options({ ...completes, open: true, mounted: true, listId, inputAck: 2, value: 'Ber', valueRevision: 2 }));
+    expect(clicks).toEqual(['Bergen']);
+  });
+
+  it('port: on WebAssembly the keys typed behind a letter the root completes are not held, as the completion is there', { tags: ['coverage'] }, () => {
+    const completes = { selection: 'none', autoHighlight: 'input-change', completion: 'label' } as const;
+    const { harness } = setupList(['Bern', 'Oslo', 'Bergen'], completes, true);
+    const input = harness.reference as HTMLInputElement;
+    typeInto(input, 'b');
+
+    expect(keyDown(input, 'Backspace').defaultPrevented).toBe(false);
+  });
+
+  // The same review: Base UI closes the popup in the commit of a text that empties the input (ComboboxInput.tsx:296-306), so an
+  // arrow right after it opens the list again and Enter chooses what it highlights. On Server the keys met the list the text
+  // had closed, which dropped the arrow when the close came, and the Enter then submitted the form.
+  it('port: on Server the keys typed behind a text that empties the input and closes the list wait until the page shows the close', () => {
+    const closes = { selection: 'none', autoHighlight: 'input-change', emptied: 'close' } as const;
+    const { harness, handle, listId } = setupList(['apple', 'banana', 'cherry'], closes);
+    const input = harness.reference as HTMLInputElement;
+    const heard: string[] = [];
+    input.addEventListener('keydown', (event) => heard.push(event.key));
+    typeInto(input, 'b');
+    handle.update(options({ ...closes, open: true, mounted: true, listId, inputAck: 1, value: 'b', valueRevision: 1 }));
+    typeInto(input, '');
+    const arrow = keyDown(input, 'ArrowDown');
+    keyDown(input, 'Enter');
+    expect([arrow.defaultPrevented, heard]).toEqual([true, []]);
+
+    // C# answers the text with the close, which the page's session shows a moment later.
+    handle.update(options({ ...closes, open: false, mounted: true, listId, inputAck: 2, value: '', valueRevision: 2 }));
+    const beforeClose = [...heard];
+    harness.setOpen(false);
+    handle.update(options({ ...closes, open: false, mounted: true, listId, inputAck: 2, value: '', valueRevision: 2 }));
+
+    expect([beforeClose, heard.slice(0, 1), harness.openRequests.map((request) => request.open)]).toEqual([[], ['ArrowDown'], [true]]);
+  });
+
   // The second review of the lost answers, 2026-12-17: an Enter waited five seconds at most and then chose from the items of the
   // query before. A server that is seconds behind still answers the query.
   it('port: an Enter held for a query waits for its items however long a slow server takes', async () => {

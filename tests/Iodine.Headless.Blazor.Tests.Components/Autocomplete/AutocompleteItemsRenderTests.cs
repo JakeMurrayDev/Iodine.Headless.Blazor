@@ -127,6 +127,28 @@ public sealed class AutocompleteItemsRenderTests : IDisposable
         Assert.Contains(requests, request => request.StartsWith("\"highlight\":{\"index\":0,", StringComparison.Ordinal));
     }
 
+    // The review of issues 541, 544 and 545 (2026-12-21): the same for an emptied text that closes the popup, where the root does
+    // not open on an input press (ComboboxInput.tsx:296-306). Base UI keeps the index through the close, so an arrow during its
+    // exit opens the list on the query's first item, which Enter chooses; on Server the list opened on no item, and Enter
+    // submitted the form.
+    [Fact(DisplayName = "port: a text emptied before the boundary of the query that opened the popup closes it on that query's first place")]
+    [Trait("Requirement", "CMB-KEY-02")]
+    public async Task A_text_emptied_before_the_boundary_of_the_query_that_opened_the_popup_closes_it_on_its_first_place()
+    {
+        IRenderedComponent<ComboboxHarness> cut = Render(test, open: false, openOnInputClick: false);
+        ComboboxStore<string> store = cut.Instance.Root!.Store;
+        (bool Open, int? Active) closed = default;
+
+        await ActAsync(cut, async () =>
+        {
+            await store.HandleInputChangeAsync("l", typed: true, composing: false, EventSnapshot.CreatePlaceholder(), seq: 1);
+            await store.HandleInputChangeAsync(string.Empty, typed: true, composing: false, EventSnapshot.CreatePlaceholder(), seq: 2);
+            closed = (store.State.Lifecycle.Open, store.State.ActiveIndex);
+        });
+
+        Assert.Equal((false, (int?)0), closed);
+    }
+
     // AriaCombobox.tsx:1028-1035 (closeQueryReleased), found by the same review: Enter chose Lisbon, and an arrow opened the list again
     // before the close had ended. The list started from the item at Lisbon's place in the filtered list.
     [Fact(DisplayName = "port: an open that interrupts the close of a filtered list starts from the selected item's place in the whole list")]
@@ -201,7 +223,10 @@ public sealed class AutocompleteItemsRenderTests : IDisposable
 
     private static IRenderedComponent<ComboboxHarness> RenderOpen(ComboboxTestContext context) => Render(context, open: true);
 
-    private static IRenderedComponent<ComboboxHarness> Render(ComboboxTestContext context, bool open, bool keepMounted = false, params string[] items)
+    private static IRenderedComponent<ComboboxHarness> Render(ComboboxTestContext context, bool open, bool keepMounted = false, params string[] items) =>
+        Render(context, open, openOnInputClick: true, keepMounted, items);
+
+    private static IRenderedComponent<ComboboxHarness> Render(ComboboxTestContext context, bool open, bool openOnInputClick, bool keepMounted = false, params string[] items)
     {
         Task Act(ChangeEventArgs e)
         {
@@ -230,6 +255,7 @@ public sealed class AutocompleteItemsRenderTests : IDisposable
                 ["Items"] = items.Length != 0 ? items : ["Bern", "Lima", "Lisbon", "Elis"],
                 ["DefaultOpen"] = open,
                 ["AutoHighlight"] = true,
+                ["OpenOnInputClick"] = openOnInputClick,
             }));
     }
 

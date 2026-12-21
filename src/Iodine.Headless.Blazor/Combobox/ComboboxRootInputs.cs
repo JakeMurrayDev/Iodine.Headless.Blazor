@@ -165,6 +165,11 @@ internal sealed class ComboboxRootInputs<TValue>
     /// <summary>Gets or sets the highlight callback: the highlighted value (or <see langword="default"/>) and the details.</summary>
     public Func<TValue?, HighlightEventDetails, Task>? ItemHighlighted { get; set; }
 
+    // AUT-STA-05: an Autocomplete's inline completion, which the input's acknowledgement of a typed text carries (the store's
+    // CompletionPending).
+    /// <summary>Gets or sets a value indicating whether <see cref="ItemHighlighted"/> writes the highlighted item's label into the input.</summary>
+    public bool HighlightFillsInput { get; set; }
+
     /// <summary>Gets or sets the factory of the family's change details: the reason, the event, the trigger and <c>IsItemPress</c>.</summary>
     public Func<EventReason, EventSnapshot?, EventTrigger?, bool?, ChangeEventDetails> CreateChangeDetails { get; set; } = static (reason, @event, trigger, _) => new ChangeEventDetails(reason, @event, trigger);
 
