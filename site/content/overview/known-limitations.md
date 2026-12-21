@@ -70,6 +70,7 @@ Keys pressed while a list is still opening wait for it, and then act on the list
 | Delete the last letter of a `Combobox` or an `Autocomplete` with `AutoHighlight` and press an arrow key or <kbd>Enter</kbd> at once. | The key can start from the wrong item or from none, so another item is chosen, or the form is submitted without a choice. The field shows the item it chose. |
 | Type a letter right after the <kbd>Enter</kbd> that chooses an item of an `Autocomplete`, then press <kbd>Tab</kbd> or click elsewhere. | The letter joins the text you typed, and the chosen text is lost. |
 | Move the focus from your own code while a list opens. | The list still opens and takes the focus. |
+| Click right after choosing with <kbd>Enter</kbd> in a `Select` on Blazor Server while the connection drops. | The click and the keys typed right after it do nothing. |
 
 Some interactions send many small updates. Blazor Server stops sending render batches once 10 are waiting for the browser's acknowledgement, and one press on a slider makes ten. A render of your own caused by the same press then waits for another round trip. Raising the limit removes that wait, at the cost of some server memory for each slow connection:
 
