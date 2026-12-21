@@ -209,13 +209,16 @@ const baseHandlerPrevented = new WeakSet<Event>();
 
 // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): a part given another element by `Render` keeps its C#
 // half and gets a new handle here. Numbered from one again, the new handle's texts passed for ones C# had acknowledged
-// (`inputAck`) before it had seen them. Every input of the page numbers its texts from one line, as the composite numbers its
-// acts (`actSequence`), so a handle numbers after the one it replaces.
+// (`inputAck`) before it had seen them, and its Enters for ones C# had run (`keyAck`), so the keys behind them did not wait.
+// Every input of the page numbers its texts and its Enters from a line of each, as the composite numbers its acts
+// (`actSequence`), so a handle numbers after the one it replaces.
 let inputSeqs = 0;
+let enterNumbers = 0;
 
-/** Restarts the page's line of text numbers. For tests. */
+/** Restarts the page's lines of text and Enter numbers. For tests. */
 export function resetInputSeqsForTest(): void {
   inputSeqs = 0;
+  enterNumbers = 0;
 }
 
 function isStopVerdict(verdict: DecisionPolicy): boolean {
@@ -283,7 +286,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   let lastEnter: KeyboardEvent | null = null;
   // Whether the person selected all of the text behind that Enter.
   let selectedBehindEnter = false;
-  // The Enters C# heard of.
+  // The number of the last Enter C# heard of, from the page's line; 0 before the first.
   let sentEnters = 0;
   let releasing = false;
   // Whether the last text was typed (autofill and a spelling correction highlight nothing), and the user's highlights before it.
@@ -413,7 +416,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     if (channel.synchronous) {
       return undefined;
     }
-    sentEnters += 1;
+    sentEnters = ++enterNumbers;
     boundEnterWait();
     return sentEnters;
   };
