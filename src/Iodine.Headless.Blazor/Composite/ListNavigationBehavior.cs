@@ -39,6 +39,7 @@ internal sealed class ListNavigationBehavior : IDisposable
     private CompositeListOptions? options;
     private CompositeHighlightRequest? highlightRequest;
     private int seenAct;
+    private int answeredRevision;
     private int selectedIndexAct;
     private bool enabled = true;
     private bool loopFocus;
@@ -251,6 +252,16 @@ internal sealed class ListNavigationBehavior : IDisposable
     /// <value>The id, or <see langword="null"/> while no item is highlighted.</value>
     public string? HighlightedItemId { get; private set; }
 
+    /// <summary>
+    /// Gets the highlighted index the module shows once it has C#'s last request: that request's index while no report has
+    /// answered it and the user has not highlighted since, otherwise <see cref="HighlightedIndex"/>.
+    /// </summary>
+    /// <value>The index, or <see langword="null"/> for no highlighted item.</value>
+    // The fix of the root-a race (2026-12-21): a request equal to the last report is not the module's state while an earlier
+    // request is still on its way, so a store that skips a request equal to the module's highlight compares with this.
+    internal int? ExpectedHighlightedIndex =>
+        highlightRequest is { } request && request.Revision > answeredRevision && request.Act == seenAct ? request.Index : HighlightedIndex;
+
     /// <summary>Gets the options every handle of the list sends.</summary>
     /// <value>The record, built again only after an option changed.</value>
     internal CompositeListOptions Options => options ??= Build();
@@ -369,6 +380,7 @@ internal sealed class ListNavigationBehavior : IDisposable
             return false;
         }
 
+        answeredRevision = Math.Max(answeredRevision, report.Revision);
         HighlightedIndex = report.Index;
         HighlightedItemId = report.ItemId;
         HighlightChanged?.Invoke(report);

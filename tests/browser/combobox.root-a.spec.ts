@@ -1,5 +1,5 @@
 import { type Locator } from '@playwright/test';
-import { delayCircuit, expect, test, type Page, type RenderMode } from './helpers';
+import { delayCircuit, delayCircuitMessages, expect, test, type Page, type RenderMode } from './helpers';
 import { center, clearScrollCalls, clickThrough, gotoCombobox, NEAREST, recorded, scrollCalls, spyScrollIntoView, type FixtureOptions } from './combobox.helpers';
 import { openChangeCompletes, openChanges, pressControl, settle } from './suites/popupFixture';
 
@@ -587,6 +587,31 @@ test.describe('<Combobox.Root />', () => {
         const selectedItem = page.getByRole('option', { name: 'item-080' });
         await expect(selectedItem).toHaveAttribute('data-highlighted', '');
         await expect(field).toHaveAttribute('aria-activedescendant', (await selectedItem.getAttribute('id'))!);
+      });
+
+      // The title above failed about once in a hundred runs on a busy Server (2026-12-21). A typed change whose highlight clear
+      // waited for the page's answer was overtaken by the emptied text: its second clear wrote over the restored item, and the
+      // restore, equal to the highlight the page had last reported, was not sent while the clear was still on its way. Here the
+      // page answers C#'s calls 400 ms late, so the emptied text always overtakes the typed ones. WebAssembly has no circuit.
+      test('port: restores the selected item through an externally virtualized list while the page answers late', async ({ page, mode }) => {
+        await delayCircuitMessages(page, 0, 'EndInvokeJSFromDotNet', 400);
+        const fixture = await gotoRoot(page, mode, { case: 'external-virtualized', gen: '100|item-|3', defaultValue: 'item-080' });
+
+        await page.getByTestId('trigger').click();
+        const field = input(page);
+        await expect(field).toBeFocused();
+        const selected = page.getByRole('option', { name: 'item-080' });
+        await expect(selected).toHaveAttribute('data-highlighted', '');
+
+        await field.pressSequentially('item-000');
+        await expect(page.getByRole('option', { name: 'item-000' })).toBeVisible();
+        const before = (await recorded(fixture, 'data-highlights')).length;
+
+        await clearInput(field);
+
+        await expect.poll(async () => (await recorded(fixture, 'data-highlights')).slice(before).at(-1)).toBe('item-080:none:80');
+        await expect(selected).toHaveAttribute('data-highlighted', '');
+        await expect(field).toHaveAttribute('aria-activedescendant', (await selected.getAttribute('id'))!);
       });
 
       test('fires onOpenChange once with reason item-press on mouse click', async ({ page, mode }) => {

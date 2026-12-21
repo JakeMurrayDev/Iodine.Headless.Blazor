@@ -1723,8 +1723,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
 
         // A request equal to the module's mirror is not sent: on Server a typed change's clear, answered a round trip late,
-        // would otherwise overwrite a highlight the user moved since (the mirror already shows none for the typing).
-        if (!fromModule && requestHighlight is not null && listBehavior?.HighlightedIndex != activeIndex)
+        // would otherwise overwrite a highlight the user moved since (the mirror already shows none for the typing). The mirror
+        // counts a request still on its way, which the module applies after the report it last sent (the root-a race, 2026-12-21).
+        if (!fromModule && requestHighlight is not null && listBehavior?.ExpectedHighlightedIndex != activeIndex)
         {
             await requestHighlight(activeIndex);
         }
@@ -1743,7 +1744,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
 
         // No state machine of its own (ADR 16): the request's task is the caller's to await.
-        return requestHighlight is not null && listBehavior?.HighlightedIndex != activeIndex ? requestHighlight(activeIndex) : Task.CompletedTask;
+        return requestHighlight is not null && listBehavior?.ExpectedHighlightedIndex != activeIndex ? requestHighlight(activeIndex) : Task.CompletedTask;
     }
 
     private async Task EmitHighlightAsync(int? index, EventSnapshot? @event)
@@ -2367,6 +2368,14 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
 
         await MaybeOpenOnInputAsync(text.Trim(), typed, autoHighlight, @event);
+
+        // The root-a race (2026-12-21): a change overtaken while its open or highlight clear waited for the page leaves the
+        // highlight to the newer change, which may have restored the selected item.
+        if (report != inputSeq)
+        {
+            return;
+        }
+
         if (IsOpen && State.ActiveIndex is not null && !autoHighlight)
         {
             await ClearHighlightAsync(@event);

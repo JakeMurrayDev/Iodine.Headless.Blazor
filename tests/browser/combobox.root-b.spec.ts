@@ -990,6 +990,32 @@ test.describe('<Combobox.Root />', () => {
       });
     }
 
+    // A typed change overtaken by the emptied text while its highlight clear waited for the page wrote over the restored item
+    // (combobox.root-a.spec.ts, the virtualized restore while the page answers late). Enter then met an open list with nothing
+    // highlighted and closed it with no choice; Base UI chooses the selected item again (ComboboxInput.tsx:404-418). The page
+    // answers C#'s calls 400 ms late here; WebAssembly has no circuit.
+    test('port: Enter after a cleared query chooses the selected item again and submits nothing, while the page answers late', async ({ page, mode }) => {
+      await delayCircuitMessages(page, 0, 'EndInvokeJSFromDotNet', 400);
+      const box = await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima', defaultValue: 'Oslo', popupInput: true, trigger: true, form: true });
+      await page.getByTestId('trigger').click();
+      const field = input(page);
+      await expect(field).toBeFocused();
+      const oslo = page.getByRole('option', { name: 'Oslo' });
+      await expect(oslo).toHaveAttribute('data-highlighted', '');
+
+      await field.pressSequentially('b');
+      await expect(oslo).toHaveCount(0);
+      await clearInput(field);
+
+      await expect.poll(() => lastHighlight(box)).toBe('Oslo');
+      await expect(oslo).toHaveAttribute('data-highlighted', '');
+      await page.keyboard.press('Enter');
+
+      await expect.poll(() => recorded(box, 'data-value-changes')).toEqual(['Oslo:item-press']);
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      expect(await box.getAttribute('data-submits')).toBeNull();
+    });
+
     // The fourth review of the lost messages, 2026-12-17. On Server the arrow reached C# behind the Backspace, the list opened on the
     // item whose text was just deleted, and the Enter chose it again (CMB-STA-25).
     test('port: Backspace over the chosen text, ArrowDown and Enter choose the first item and not the deleted one, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
