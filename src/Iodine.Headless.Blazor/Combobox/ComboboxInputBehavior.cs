@@ -215,9 +215,6 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         subscription.Select(static state => state.SubmitRevision);
         // AUT-KEY-07 (design point 1 (ii)): in None mode the closed Escape's fallback follows the activated value.
         subscription.Select(static state => state.SelectionMode == ComboboxSelectionMode.None ? state.SelectionRevision : 0);
-        // The review of the issue 541, 544 and 545 fixes (2026-12-21): where the highlight fills the input, the index the value
-        // follows goes with it (ComboboxOptions.Highlighted), also when the label is the text the input shows already.
-        subscription.Select(static (state, root) => root.HighlightFillsInput ? state.ActiveIndex : null, Store);
         store.SetInputInsidePopup(insidePopup);
         twin = new ComboboxTwin(services.JSRuntime);
         twin.InputChanged += change => ConsumerTasks.Observe(services.InvokeAsync, () => Store.HandleInputChangeAsync(change.Text, change.Typed, change.Composing, change.Event, change.Seq, change.CompositionEnd), services.DispatchException);
@@ -773,10 +770,12 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         }
     }
 
-    // The review of the issue 541, 544 and 545 fixes (2026-12-21): the highlighted index goes once its label is written.
+    // The review of the issue 541, 544 and 545 fixes (2026-12-21): the highlighted index goes once its label is written. While the
+    // acknowledgement is held for the items or the completion, the sync that releases it carries the index.
     private void OnHighlightAnswered()
     {
-        if (!disposed && sync.Handle is not null && Store.HighlightFillsInput)
+        ComboboxStore root = Store;
+        if (!disposed && sync.Handle is not null && root.HighlightFillsInput && !syncAfterItems && !ackAfterRender && !root.ItemsRenderPending && !root.CompletionPending)
         {
             _ = Observe(SyncTwinAsync(lastElement));
         }

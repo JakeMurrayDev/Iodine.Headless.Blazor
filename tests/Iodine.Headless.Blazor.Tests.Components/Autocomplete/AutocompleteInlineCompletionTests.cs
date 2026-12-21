@@ -126,9 +126,11 @@ public sealed class AutocompleteInlineCompletionTests : IDisposable
         Assert.Contains("\"highlighted\":-1", test.LastInputOptions(), StringComparison.Ordinal);
 
         await HighlightAsync(cut, 1, "banana", ComboboxTestContext.Key("ArrowDown"));
+        // A render meanwhile, the page's own, syncs the input while the label is still to come.
+        cut.Render();
         string beforeLabel = test.LastInputOptions();
         await cut.InvokeAsync(consumer.SetResult);
-        cut.WaitForState(() => test.LastInputOptions().Contains("\"highlighted\":1", StringComparison.Ordinal));
+        Assert.True(await test.InputSentAsync(options => options.Contains("\"highlighted\":1", StringComparison.Ordinal)));
 
         Assert.Equal(1, cut.Instance.Root!.Store.State.ActiveIndex);
         Assert.DoesNotContain("\"highlighted\":1", beforeLabel, StringComparison.Ordinal);

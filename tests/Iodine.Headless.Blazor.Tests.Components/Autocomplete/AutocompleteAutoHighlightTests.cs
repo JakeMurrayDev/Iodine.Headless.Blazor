@@ -138,7 +138,7 @@ public sealed class AutocompleteAutoHighlightTests : IDisposable
         await cut.InvokeAsync(() => twin.OnInputChange($$"""{"text":"b","typed":true,"composing":false,"seq":1,"event":{{ComboboxTestContext.InputEvent}}}"""));
         string beforeHighlight = test.LastInputOptions();
         await cut.InvokeAsync(highlight.SetVoidResult);
-        cut.WaitForState(() => test.LastInputOptions().Contains("\"inputAck\":1", StringComparison.Ordinal));
+        Assert.True(await test.InputSentAsync(options => options.Contains("\"inputAck\":1", StringComparison.Ordinal)));
 
         Assert.DoesNotContain("\"inputAck\":1", beforeHighlight, StringComparison.Ordinal);
         Assert.Contains("\"value\":\"banana\"", test.LastInputOptions(), StringComparison.Ordinal);
