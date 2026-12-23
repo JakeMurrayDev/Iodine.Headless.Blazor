@@ -3170,7 +3170,7 @@ describe('list navigation rows without a Base UI title (port)', () => {
   // The scenario suite, 2026-12-15: a submenu trigger's blur has C# clear the parent menu's highlight, so on Server the clear
   // reached the module after the user was back on the trigger, and the next ArrowUp started from the end of the menu.
   it('port: a cleared highlight C# sent before the focus came back to the item loses to it', async () => {
-    const harness = app();
+    const harness = app({ itemRegistration: (index) => ({ submenuTrigger: index === 1 }) });
     keyDown(harness.reference, 'ArrowDown');
     await waitFor(() => {
       expect(document.activeElement).toBe(harness.item(0));
@@ -3245,16 +3245,45 @@ describe('list navigation rows without a Base UI title (port)', () => {
     });
   });
 
+  // The independent review of 2026-12-23: Blazor's dialog of a lost connection takes the focus and gives it back. Counted as an act
+  // of the person, the return made the selected index C# sent afterwards older, so the keys that waited for it began at the first item.
+  it('port: the focus that comes back to the item it left is no newer than the selected index C# sends', async () => {
+    const harness = app({ items: ['Berlin', 'Bergen', 'Bern', 'Lima'], list: { typeahead: { resetMs: 750 } } });
+    keyDown(harness.reference, 'ArrowDown');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(harness.item(0));
+    });
+    const reports = harness.highlights.length;
+    const reconnecting = document.createElement('button');
+    document.body.append(reconnecting);
+    reconnecting.focus();
+    harness.item(0).focus();
+    const reported = harness.highlights.length - reports;
+
+    harness.update({ selectedIndex: 2 });
+
+    expect(reported).toBe(0);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(harness.item(2));
+    });
+    reconnecting.remove();
+  });
+
   // The review of the scenario suite, 2026-12-16: a Select's list shows a round trip before its selected index on Server. A key
   // pressed meanwhile moved from the top of the list, and Enter then chose an item the user never saw highlighted.
   describe('the keys pressed in an open list whose first order the family has not applied', () => {
     const cities = ['Bergen', 'Berlin', 'Bern', 'Lima', 'Manila'];
+    const closed = (): ListHarness =>
+      app({ items: cities, reportItems: true, floatingRole: 'listbox', itemAttributes: () => ({ role: 'option' }), list: { mountsWhileClosed: true, typeahead: { resetMs: 750 } } });
     const select = async (): Promise<{ harness: ListHarness; chosen: number[] }> => {
-      const harness = app({ items: cities, reportItems: true, floatingRole: 'listbox', itemAttributes: () => ({ role: 'option' }), list: { mountsWhileClosed: true, typeahead: { resetMs: 750 } } });
+      const harness = closed();
       keyDown(harness.reference, 'ArrowDown');
       await waitFor(() => {
         expect(document.activeElement).toBe(harness.item(0));
       });
+      return { harness, chosen: choices(harness) };
+    };
+    const choices = (harness: ListHarness): number[] => {
       const chosen: number[] = [];
       cities.forEach((_, index) => {
         const item = harness.item(index);
@@ -3266,8 +3295,9 @@ describe('list navigation rows without a Base UI title (port)', () => {
         });
         item.addEventListener('click', () => chosen.push(index));
       });
-      return { harness, chosen };
+      return chosen;
     };
+    const orders = (harness: ListHarness): number => harness.reports.filter((report) => report.method === 'OnItemsChange').length;
     const applySelected = (harness: ListHarness): void => {
       harness.update({ selectedIndex: 2 });
       harness.applyOrder();
@@ -3308,6 +3338,54 @@ describe('list navigation rows without a Base UI title (port)', () => {
       applySelected(closed.harness);
       await new Promise((resolve) => setTimeout(resolve, 50));
       expect(closed.chosen).toEqual([]);
+    });
+
+    // The independent review of 2026-12-23: a connection that dropped took the report of the items' order, and nothing sent it
+    // again, so C# never named the selected item. The keys ran after five seconds, from the top of the list.
+    it('port: choose from the selected item once the order the connection took is sent again', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const harness = closed();
+        harness.reference.focus();
+        harness.popup.line.set('down');
+        harness.setOpen(true, 'list-navigation');
+        const chosen = choices(harness);
+        await vi.advanceTimersByTimeAsync(100);
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(menu(harness), key));
+        await vi.advanceTimersByTimeAsync(3_000);
+        expect(orders(harness)).toBe(0);
+        harness.popup.line.set('up');
+        await vi.advanceTimersByTimeAsync(1_950);
+        expect([orders(harness), chosen]).toEqual([1, []]);
+
+        applySelected(harness);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(chosen).toEqual([3]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('port: choose nothing when the order is never applied, and the list works once it is', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const harness = closed();
+        harness.reference.focus();
+        harness.setOpen(true, 'list-navigation');
+        const chosen = choices(harness);
+        await vi.advanceTimersByTimeAsync(100);
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(menu(harness), key));
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect([orders(harness), chosen]).toEqual([1, []]);
+
+        applySelected(harness);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(chosen).toEqual([]);
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(document.activeElement!, key));
+        expect(chosen).toEqual([3]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 
@@ -3378,7 +3456,7 @@ describe('list navigation rows without a Base UI title (port)', () => {
   // The review of the scenario suite, 2026-12-16: the first keys after the one that opens the list come inside the request's
   // round trip, while the session is still closed. An arrow key asked for the open again and Enter took it back.
   describe('the keys pressed on a trigger whose open awaits C#', () => {
-    const pending = (list: ListHarnessOptions['list'] = {}): { harness: ListHarness; chosen: string[]; commit: () => void } => {
+    const pending = (list: ListHarnessOptions['list'] = {}): { harness: ListHarness; chosen: string[]; commit: (then?: () => void) => void } => {
       let hold = true;
       const harness = app({ list, session: { onOpenChange: (open, details) => (hold && open ? details.cancel() : undefined) } });
       // The request's commit has not arrived yet, so C# has not answered it either.
@@ -3392,9 +3470,14 @@ describe('list navigation rows without a Base UI title (port)', () => {
       };
       document.body.addEventListener('keydown', choose);
       harness.reference.focus();
-      const commit = (): void => {
+      // With `then`, what C# does before the page hears of the open: one update carries both.
+      const commit = (then?: () => void): void => {
         hold = false;
-        harness.setOpen(true, 'trigger-press');
+        harness.popup.coalesce(() => {
+          harness.setOpen(true, 'trigger-press');
+          then?.();
+        });
+        hold = then !== undefined;
       };
       return { harness, chosen, commit };
     };
@@ -3910,6 +3993,46 @@ describe('list navigation rows without a Base UI title (port)', () => {
         });
         harness.dispose();
       }
+    });
+
+    // The independent review of 2026-12-23: a focus that came back from Blazor's dialog of a lost connection closed the Select C#
+    // had just opened, and the page heard of both at once. The keys ran on the closed button: the first arrow opened the list
+    // again, and the Enter chose an item one short of the person's.
+    it.each(open)('port: after %s run on nothing once C# opened the list and closed it before the page heard of either', async (_, request) => {
+      const { harness, chosen, commit } = pending();
+      request(harness);
+      ['ArrowDown', 'ArrowDown', 'Enter'].forEach((key) => keyDown(harness.reference, key));
+      const asked = harness.popup.changes.length;
+      commit(() => {
+        harness.setOpen(false, 'none');
+        harness.popup.updateSession({ session: { ran: Number.MAX_SAFE_INTEGER } });
+      });
+      await settle();
+      expect([harness.popup.changes.slice(asked).map((change) => change.open), chosen]).toEqual([[true, false], []]);
+
+      // The next open takes its own keys.
+      request(harness);
+      keyDown(harness.reference, 'Enter');
+      commit();
+      await waitFor(() => {
+        expect(chosen).toEqual(['item-0']);
+      });
+    });
+
+    // A controlled `Open` the application left closed is relayed too, as the open it refused.
+    it.each(open)('port: after %s act on the closed trigger once the application left the list closed', { tags: ['coverage'] }, async (_, request) => {
+      const { harness, chosen, commit } = pending({ selectedIndex: 0 });
+      request(harness);
+      ['ArrowDown', 'ArrowDown', 'Enter'].forEach((key) => keyDown(harness.reference, key));
+      const asked = harness.popup.changes.length;
+      harness.setOpen(false, 'trigger-press');
+      await settle();
+      expect([harness.popup.changes.slice(asked).map((change) => change.open), chosen]).toEqual([[false, true], []]);
+
+      commit();
+      await waitFor(() => {
+        expect(chosen).toEqual(['item-1']);
+      });
     });
 
     // The release-readiness work of 2026-12-17: an open lost with the connection counts as declined once that is known. The keys

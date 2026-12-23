@@ -74,6 +74,8 @@ export interface OpenChangeRelay {
   eventType?: string | null;
   pointerType?: string | null;
   triggerId?: string | null;
+  /** Whether the change is a close; absent for an open, also for one a controlled `Open` left closed. */
+  closes?: boolean;
   /** The revision of a close C# committed before the open this relay carries, in the same batch; else absent. */
   coalescedCloseRevision?: number | null;
   /** The reason of that close. */
@@ -731,6 +733,8 @@ export interface SessionOpenChangeDetails {
   nativeEvent: Event | undefined;
   nested: boolean;
   triggerElement: Element | undefined;
+  /** Whether C# closed the popup; not set with `open: false` when a controlled `Open` refused an open. */
+  closes?: boolean;
 }
 
 // PSH-STA-33 (the trigger map)
@@ -1271,6 +1275,7 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
         nativeEvent: event,
         nested: record.nested,
         triggerElement: relay.triggerId != null ? record.triggers.get(relay.triggerId) : namedTrigger(record, open, relay.reason),
+        closes: relay.closes === true,
       };
       record.events.emit('openchange', details);
     }

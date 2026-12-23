@@ -66,6 +66,7 @@ import {
   resolveReference,
   type DotNetTwin,
   type TwinChannel,
+  type Delivery,
   type TwinHandle,
   type TwinOptions,
   type TwinCaptures,
@@ -1134,17 +1135,53 @@ export const ORDER_REPORT_CHUNK_CHARS = 8192;
 // Characters a part's envelope adds beyond its ids (`{"ids":[`, `],"publication":N,"part":N,"parts":N}`), with room.
 const ORDER_REPORT_ENVELOPE_CHARS = 96;
 
+/** A handle's order reports. */
+interface OrderReports {
+  /** Reports the ids in index order; the last report is made again when the connection took it. */
+  send(ids: string[]): void;
+  /** Whether C# has not taken the last report yet. */
+  underWay(): boolean;
+  /** Ends the watch over the last report. */
+  stop(): void;
+}
+
+// ADR 04 Amendments 2026-12-23: an order lost with a dropped connection left C# without the items' places for as long as they
+// did not change: a Select's list never learned which item is chosen, and held every key pressed in it for five seconds. The
+// order is the whole sequence, so C# takes it twice without harm.
+/**
+ * Creates the sender of a handle's order reports.
+ * @param channel The twin channel.
+ * @returns The sender.
+ */
+function createOrderReports(channel: TwinChannel): OrderReports {
+  let publication = 0;
+  let deliveries: Delivery[] = [];
+  let watches: Array<() => void> = [];
+  const stop = (): void => {
+    watches.forEach((end) => end());
+    watches = [];
+  };
+  const send = (ids: string[], again = false): void => {
+    stop();
+    publication += 1;
+    deliveries = reportItemOrder(channel, ids, publication, again);
+    watches = deliveries.map((delivery) => channel.whenLost(delivery, () => send(ids, true)));
+  };
+  return { send: (ids) => send(ids), underWay: () => deliveries.some((delivery) => !delivery.received), stop };
+}
+
 /**
  * Sends one publication's order: whole when its payload fits `ORDER_REPORT_CHUNK_CHARS`, else in parts, each with the
  * publication's number, its position and the number of parts, which C# joins in order before acting on the order.
  * @param channel The twin channel.
  * @param ids The ids in index order.
  * @param publication The publication's number, which grows with each report of the handle.
+ * @param again Whether the order was sent before.
+ * @returns The messages' deliveries.
  */
-function reportItemOrder(channel: TwinChannel, ids: string[], publication: number): void {
+function reportItemOrder(channel: TwinChannel, ids: string[], publication: number, again: boolean): Delivery[] {
   if (JSON.stringify({ ids }).length <= ORDER_REPORT_CHUNK_CHARS) {
-    channel.report('OnItemsChange', { ids });
-    return;
+    return [channel.report('OnItemsChange', { ids }, again)];
   }
   const parts: string[][] = [];
   let part: string[] = [];
@@ -1160,7 +1197,7 @@ function reportItemOrder(channel: TwinChannel, ids: string[], publication: numbe
     length += added;
   }
   parts.push(part);
-  parts.forEach((chunk, index) => channel.report('OnItemsChange', { ids: chunk, publication, part: index, parts: parts.length }));
+  return parts.map((chunk, index) => channel.report('OnItemsChange', { ids: chunk, publication, part: index, parts: parts.length }, again));
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1703,7 +1740,7 @@ function attachGroup(
   let derivedDisabledIndices: number[] = [];
   // CMP-EVT-03 (M3 track 1, E2): the id sequence last reported, so a publication that keeps it reports nothing.
   let reportedIds: string[] | null = null;
-  let publications = 0;
+  const orderReports = createOrderReports(twin);
   // CMP-STA-22's consumer-owned clause as TabsList uses it (M3 track 1, E5): what each item's last evaluation saw, the
   // highlight it saw, the items a keydown reached since their last evaluation (TabsTab.tsx's `isNavigatingRef`), and the
   // observer of the marker.
@@ -1898,8 +1935,7 @@ function attachGroup(
       return;
     }
     reportedIds = ids;
-    publications += 1;
-    reportItemOrder(twin, ids, publications);
+    orderReports.send(ids);
   });
 
   // The root's listener on each publication; a registration-only list has no highlight to adjust.
@@ -2353,6 +2389,7 @@ function attachGroup(
       }
       markerObserver?.disconnect();
       markerObserver = null;
+      orderReports.stop();
       registry.dispose();
       items = new Map();
     },
@@ -2659,6 +2696,8 @@ interface ListFloating {
   keyDown(event: KeyboardEvent): void;
   /** Whether the list mounts while closed and its family has not applied the handle's first order report yet. */
   awaitsOrder(): boolean;
+  /** Whether C# has not taken the last order report yet, on its way or lost with the connection. */
+  orderUnderWay(): boolean;
   /** Whether the list hands the key to the composite around it, a bar's arrow along the bar. */
   relays(event: KeyboardEvent): boolean;
   /** Whether C# registered the item as the trigger of a submenu. */
@@ -3528,8 +3567,9 @@ function createListState(session: InteractionSession, list: CompositeListOptions
       // The held keys belong to the open state they were pressed under. A close that comes while C# has a typed text still to
       // answer is an earlier text's, and the keys are for the open that text asks for (the review of 2026-12-17).
       if (details.open !== state.heldOpen && !(state.heldForText && !details.open)) {
-        if (!details.open && !session.open) {
-          // A controlled `Open` the application left closed: no popup closed, the open was refused, as by a cancel.
+        if (!details.open && !session.open && details.closes !== true) {
+          // A controlled `Open` the application left closed: no popup closed, the open was refused, as by a cancel. A popup C#
+          // opened and closed again before the page heard of either did close, and its keys go with it.
           queueMicrotask(() => state.onOpenDeclined());
         } else {
           dropHeldKeys(state);
@@ -4276,14 +4316,17 @@ function pushHeldKey(state: ListState, key: HeldKey): void {
 
 // The review of 2026-12-01: an attach or an order report that never comes (lost, or a list no render shows) must not hold
 // the keys for ever. Past the bound of five seconds, counted from the first key held or from the open when it came later, the
-// held keys run as they would have without the hold: against the list as it is. ADR 01 measures the attach at up to 1,246 ms
+// held keys run as they would have without the hold: against the list as it is. Not on an open list whose family never applied
+// the items' order (ADR 04 Amendments 2026-12-23): it does not know the chosen item, and they chose one counted from its top; a
+// closed list waits for an order the connection took, which is sent again. ADR 01 measures the attach at up to 1,246 ms
 // at 150 ms one way; the bound ends only a wait that has gone wrong, so a server that is seconds behind puts it off (the second
 // review of the lost answers, 2026-12-17). An open that awaits C# has a bound of its own: the keys wait as long as it does.
 function boundHeldKeys(state: ListState, handle: ListHandle): void {
   state.heldBound?.();
   state.heldBound = handle.channel.whenAnswering(() => {
     state.heldBound = null;
-    if (state.heldForText || (state.heldOpen && openingTriggerOf(handle.session) !== null)) {
+    const orderComes = !state.heldOpen && state.floating !== null && state.floating.awaitsOrder() && state.floating.orderUnderWay();
+    if (state.heldForText || orderComes || (state.heldOpen && openingTriggerOf(handle.session) !== null)) {
       boundHeldKeys(state, handle);
     } else {
       runHeldKeys(state, handle.session, true);
@@ -4618,8 +4661,9 @@ function runHeldKeys(state: ListState, session: InteractionSession, expired: boo
   const held = state.heldKeys;
   // The keys after one on a submenu's trigger are the submenu's: run here, they chose an item of this menu.
   const forSubmenu = state.heldForTrigger !== null;
+  const unordered = state.heldOpen && state.floating?.awaitsOrder() === true;
   dropHeldKeys(state);
-  if (forSubmenu || state.heldOpen !== isOpen(state, session)) {
+  if (forSubmenu || unordered || state.heldOpen !== isOpen(state, session)) {
     return;
   }
   if (state.heldOpen && state.floating !== null) {
@@ -4823,9 +4867,10 @@ function itemFocus(state: ListState, handle: ListHandle, event: FocusEvent): voi
     return;
   }
   state.forceSyncFocus = true;
-  if (state.focusLeft && state.floating?.registry.indexOf(item) === state.activeIndex && isOpen(state, handle.session)) {
+  if (state.focusLeft && state.floating?.opensSubmenu(item) === true && state.floating.registry.indexOf(item) === state.activeIndex && isOpen(state, handle.session)) {
     // MenuSubmenuTrigger.tsx:254-258 clears the parent's highlight as the focus enters the submenu, and the focus coming
     // back sets it again. C# does the first, so on Server the clear can still be on its way: the return is an act it loses to.
+    // Any other item keeps its highlight, and its focus can come back from Blazor's dialog of a lost connection, no act of the person.
     state.focusLeft = false;
     actSequence += 1;
     state.acts = actSequence;
@@ -4990,7 +5035,7 @@ function attachList(
   let items = new Map<string, AttachedItem>();
   let itemsByElement = new Map<Element, AttachedItem>();
   let reportedIds: string[] | null = null;
-  let publications = 0;
+  const orderReports = createOrderReports(channel);
   let derived: number[] = [];
 
   const deriveDisabled = (): number[] => {
@@ -5080,6 +5125,7 @@ function attachList(
       // The review of 2026-12-01: a list with no items has no order to wait for.
       awaitsOrder: () =>
         options.reportItems === true && handle.list().mountsWhileClosed === true && options.orderApplied !== true && registry.elements.length > 0,
+      orderUnderWay: () => orderReports.underWay(),
       relays: (event) =>
         handle.list().relayElement != null && event.key.startsWith('Arrow') && !isMainOrientationKey(event.key, orientationOf(handle.list())),
       opensSubmenu: (item) => itemsByElement.get(item)?.submenuTrigger === true,
@@ -5097,8 +5143,7 @@ function attachList(
         }
         if (!(reportedIds && ids.length === reportedIds.length && ids.every((id, index) => id === reportedIds![index]))) {
           reportedIds = ids;
-          publications += 1;
-          reportItemOrder(channel, ids, publications);
+          orderReports.send(ids);
         }
       }
       // Issue 261: a highlight committed against a registry that still held removed elements was computed on the
@@ -5392,6 +5437,7 @@ function attachList(
         return;
       }
       disposed = true;
+      orderReports.stop();
       delete element[attachedHandle];
       delete element[listEdgeHighlight];
       delete element[listActCount];

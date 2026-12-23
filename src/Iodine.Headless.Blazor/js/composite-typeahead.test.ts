@@ -542,6 +542,29 @@ describe('typeahead before the list attaches (port)', () => {
     expect(harness.matches.map((match) => match.index)).toEqual([0]);
   });
 
+  // The independent review of 2026-12-23: an order the connection took is sent again, so the letter waits for that one: run on
+  // the list as it is, it counted from the top, not from the chosen item.
+  it('port: the keys a closed list holds for its order wait for the one sent again once the connection took it', async () => {
+    const harness = menu({ items: ['car', 'cat', 'dog'], reportItems: true, list: { typeahead: { resetMs: 750, skip: 'attribute' }, mountsWhileClosed: true } });
+    harness.reference.focus();
+    keyDown(harness.reference, 'c');
+    await vi.advanceTimersByTimeAsync(1_000);
+    harness.popup.line.set('down');
+    harness.forceMount();
+    await vi.advanceTimersByTimeAsync(1_000);
+    harness.popup.line.set('up');
+    await vi.advanceTimersByTimeAsync(3_500);
+    expect([harness.reports.filter((report) => report.method === 'OnItemsChange').length, harness.matches]).toEqual([0, []]);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect([harness.reports.filter((report) => report.method === 'OnItemsChange').length, harness.matches]).toEqual([1, []]);
+    harness.update({ selectedIndex: 0 });
+    harness.applyOrder();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(harness.matches.map((match) => match.index)).toEqual([1]);
+  });
+
   // The second review of the lost answers, 2026-12-17: the order of a server that is seconds behind still comes.
   it('port: the keys a closed list holds for its order wait past the five seconds for a server that is seconds behind', async () => {
     const harness = menu({ items: ['car', 'cat', 'dog'], reportItems: true, list: { typeahead: { resetMs: 750, skip: 'attribute' }, mountsWhileClosed: true } });

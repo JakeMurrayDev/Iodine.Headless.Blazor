@@ -264,7 +264,7 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
         }
 
         BeforeDispatch(open, details);
-        OpenChangeRelay relay = OpenChangeRelay.From(++openChangeRevision, details.Reason, details.Event, details.Trigger?.Id);
+        OpenChangeRelay relay = OpenChangeRelay.From(++openChangeRevision, details.Reason, details.Event, details.Trigger?.Id, closes: !open);
         if (open && lastChangeClosed && State.Lifecycle.OpenChange is { } close && close.Revision > boundaryRevision)
         {
             // ADR 04 Amendments 2026-10-27 (the relay's Server semantics, item 2): a close the batch committed before this

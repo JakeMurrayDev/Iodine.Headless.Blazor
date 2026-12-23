@@ -517,6 +517,46 @@ test('port: the item a click chose shows in the input of a Combobox whose text t
   await expect(input).toHaveValue('Paris');
 });
 
+// The independent review of 2026-12-23. A Select's list shows on its first item, and C# sends the chosen item's place once the page
+// has reported the items' order, for which the keys wait. The connection took that report, nothing made it again, and past the
+// bound the arrow began at the first item: Bergen, where WebAssembly chooses Lima.
+test('port: the keys that wait for the place of the item chosen in a Select begin there after the connection dropped', async ({ page }) => {
+  const circuit = await open(page, 'scenario-keys');
+  await page.locator('#select').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'option', undefined, { polling: 'raf' });
+  circuit.lose('answer');
+  await expect(shown(page).getByRole('option', { name: 'Berlin' })).toBeFocused();
+
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await circuit.drop();
+
+  await expect(page.getByLabel('Ran', { exact: true })).toHaveText('Lima', { timeout: 15_000 });
+  await expect(page.locator('#select')).toHaveText('Lima');
+});
+
+// The same review: C# had opened the list, and the focus that Blazor's dialog of the lost connection gave back to the button closed
+// it again before the page heard of either. The keys took that for an open the app refused: the first arrow opened the list again,
+// and the Enter chose Lima, one short of WebAssembly's Lisbon. Now they go with the list, and the next letter acts.
+test('port: the keys typed for a Select that opened and closed while the connection was away choose nothing', async ({ page }) => {
+  const circuit = await open(page, 'scenario-keys');
+  await page.locator('#select').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(DELAY + 30);
+  circuit.lose('answer');
+  for (const key of ['ArrowDown', 'ArrowDown', 'Enter']) {
+    await page.keyboard.press(key);
+  }
+  await circuit.drop();
+  await page.waitForTimeout(PAST_QUESTION);
+
+  await expect(page.getByLabel('Ran', { exact: true })).toHaveText('');
+  await expect(shown(page)).toHaveCount(0);
+  await page.keyboard.press('p');
+  await expect(page.locator('#select')).toHaveText('Paris');
+});
+
 // The review of issue 547's fix, 2026-12-21 (F1). A press right behind the Enter that chooses waits for C#'s acknowledgement of
 // that choice. With the activation (`report`) or C#'s answer (`answer`) lost, the wait ends at the channel's bound, eight seconds
 // or so after the press, and the press was made again there: on the list still open, where it chose Bern, or took Bern out of
