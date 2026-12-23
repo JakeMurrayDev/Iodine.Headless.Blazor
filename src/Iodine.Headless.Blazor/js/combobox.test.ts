@@ -2,7 +2,7 @@
 // `synchronous: true` (WebAssembly) form where the paths differ. The platform is injected through `createAttach`, so the
 // Gecko and Android titles of `ComboboxInput.gecko.test.tsx` and `ComboboxInput.android.test.tsx` run here (the brief's
 // re-tag to L3 with `detectPlatform` injected). Positive titles only: each asserts the behaviour first.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CHIP_PART,
   CLEAR_POINT,
@@ -2831,48 +2831,113 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
     }
   });
 
-  // Issue 550: a value C# committed before the loss was known (an item chosen with the mouse) is written once it is known, as
-  // it is the app's; it was held back because it might have answered the lost text.
-  it('port: a value committed after the text was lost with the connection is written, and one before the loss is known is written once it is known', async () => {
-    vi.useFakeTimers();
-    try {
+  // Issue 550, as the owner settled it on 2026-12-23 (ADR 21 Amendments, "a Combobox sends its lost text again"): the text is sent
+  // again, as an Input's, and what C# committed meanwhile is not written over it. Written back, the answer to "l" made "l" of "li"
+  // five to eight seconds later.
+  describe('a text the connection took', () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    type Sent = Pick<ComboboxInputChange, 'text' | 'seq' | 'acted' | 'closed'>;
+    const texts = (fake: FakeTwin): Sent[] => fake.reported<ComboboxInputChange>('OnInputChange').map(({ text, seq, acted, closed }) => ({ text, seq, ...(acted && { acted }), ...(closed && { closed }) }));
+    function lose(text = 'b') {
       const { harness, handle, listId, fake } = setupList(['apple', 'banana']);
       const input = harness.reference as HTMLInputElement;
+      input.focus();
       fake.line.set('down');
-      typeInto(input, 'b');
+      typeInto(input, text);
+      return { harness, input, handle, listId, fake };
+    }
+    const reconnect = async (fake: FakeTwin): Promise<void> => {
+      fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(10_000);
+    };
+
+    it('port: is sent again with its number, and stays over a value C# committed before it knew', async () => {
+      const { input, handle, listId, fake } = lose();
       handle.update(options({ open: true, mounted: true, listId, value: 'early', valueRevision: 1 }));
+      await reconnect(fake);
+
+      expect([input.value, texts(fake)]).toEqual(['b', [{ text: 'b', seq: 1 }, { text: 'b', seq: 1 }]]);
+      handle.update(options({ open: true, mounted: true, listId, value: 'late', valueRevision: 2 }));
       expect(input.value).toBe('b');
+      handle.update(options({ open: true, mounted: true, listId, value: 'banana', valueRevision: 3, inputAck: 1 }));
+      expect(input.value).toBe('banana');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(texts(fake)).toHaveLength(2);
+    });
+
+    it('port: is sent again when the connection took it a second time', async () => {
+      const { fake } = lose();
       fake.line.set('up');
-      await vi.advanceTimersByTimeAsync(10_000);
-      expect(input.value).toBe('early');
-
-      handle.update(options({ open: false, listId, value: 'apple', valueRevision: 2 }));
-      expect(input.value).toBe('apple');
-
-      typeInto(input, 'applet');
-      handle.update(options({ open: false, listId, value: 'apple', valueRevision: 3 }));
-      expect(input.value).toBe('applet');
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('port: a value held back for a lost text is not written over a text typed before the loss was known', async () => {
-    vi.useFakeTimers();
-    try {
-      const { harness, handle, listId, fake } = setupList(['apple', 'banana']);
-      const input = harness.reference as HTMLInputElement;
+      await vi.advanceTimersByTimeAsync(4_900);
       fake.line.set('down');
-      typeInto(input, 'b');
-      handle.update(options({ open: true, mounted: true, listId, value: 'early', valueRevision: 1 }));
-      typeInto(input, 'ba');
-      fake.line.set('up');
-      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(3_000);
+      await reconnect(fake);
 
-      expect(input.value).toBe('ba');
-    } finally {
-      vi.useRealTimers();
-    }
+      expect(texts(fake).every(({ text, seq }) => text === 'b' && seq === 1)).toBe(true);
+      expect(texts(fake).length).toBeGreaterThan(1);
+    });
+
+    it('port: is not sent again behind a newer one', async () => {
+      const { input, fake } = lose();
+      typeInto(input, 'ba');
+      await reconnect(fake);
+
+      expect([input.value, texts(fake)]).toEqual(['ba', [{ text: 'b', seq: 1 }, { text: 'ba', seq: 2 }, { text: 'ba', seq: 2 }]]);
+    });
+
+    it('port: is not sent again when C# took it and only its answer is missing', async () => {
+      const { harness, fake } = setupList(['apple', 'banana']);
+      typeInto(harness.reference as HTMLInputElement, 'b');
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(texts(fake)).toEqual([{ text: 'b', seq: 1 }]);
+    });
+
+    it('port: is not sent again into a composition, whose end sends the text', async () => {
+      const { input, fake } = lose();
+      input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      await reconnect(fake);
+
+      expect(texts(fake)).toEqual([{ text: 'b', seq: 1 }]);
+    });
+
+    it.each<[string, (input: HTMLInputElement, harness: ListHarness) => void, Partial<Sent>]>([
+      ['pressed an item', (_, harness) => harness.item(1).click(), { acted: true }],
+      ['left the input', (input) => input.blur(), { closed: true }],
+      ['pressed Escape', (input) => keyDown(input, 'Escape'), { closed: true }],
+      ['pressed Escape behind an Enter that waited', (input) => ['Enter', 'Escape'].forEach((key) => keyDown(input, key)), { closed: true }],
+    ])('port: is sent again with the news that the person %s', async (_, act, news) => {
+      const { input, harness, handle, fake } = lose();
+      handle.update(options({ open: false }));
+      act(input, harness);
+      await reconnect(fake);
+
+      expect(texts(fake).at(-1)).toEqual({ text: 'b', seq: 1, ...news });
+    });
+
+    it('port: names itself to the Escape behind it, and not to a second one', () => {
+      const { input, fake, handle } = setupInput();
+      typeInto(input, 'b');
+      keyDown(input, 'Escape');
+      handle.update(options({ keyAck: fake.reported<{ number?: number }>('OnClear')[0]!.number! }));
+      keyDown(input, 'Escape');
+
+      expect(fake.reported<{ text?: number }>('OnClear').map(({ text }) => text)).toEqual([1, undefined]);
+    });
+
+    // The Enter of a list the text has not opened submitted the form seconds later.
+    it('port: makes the Enter pressed once it is sent again wait for its list', async () => {
+      const { input, fake } = lose();
+      await reconnect(fake);
+      const enter = keyDown(input, 'Enter');
+
+      expect([enter.defaultPrevented, fake.reported('OnEnterClose')]).toEqual([true, []]);
+    });
   });
 
   // The consumer's onKeyDown runs once for a held Enter: on Server through `OnKeyHandled` (the stopped key never reaches

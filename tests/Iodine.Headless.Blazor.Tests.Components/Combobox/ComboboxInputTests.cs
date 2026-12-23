@@ -339,6 +339,121 @@ public sealed class ComboboxInputTests : IDisposable
         Assert.Equal([(true, EventReason.InputChange), (false, EventReason.EscapeKey)], cut.Instance.OpenChanges);
     }
 
+    private static string LostText(string text, int seq, string extra = "") =>
+        $$"""{"text":"{{text}}","typed":true,"composing":false,"seq":{{seq}}{{extra}},"event":{{ComboboxTestContext.InputEvent}}}""";
+
+    private IRenderedComponent<ComboboxHarness> RenderLostText(string? defaultValue = null, bool multiple = false)
+    {
+        Dictionary<string, object?> parameters = new() { ["Items"] = (IReadOnlyList<string>)["apple", "banana"] };
+        if (multiple)
+        {
+            parameters["Multiple"] = true;
+        }
+
+        if (defaultValue is not null)
+        {
+            parameters["DefaultValue"] = defaultValue;
+        }
+
+        return test.Context.Render<ComboboxHarness>(p => p.Add(x => x.RootParameters, parameters));
+    }
+
+    // ADR 21 Amendments 2026-12-23, "a Combobox sends its lost text again": the page knows a text lost by an answered question, not
+    // by an error, so the text can have arrived while the answer to its call was lost.
+    [Fact(DisplayName = "port: a text the module sends again is made once")]
+    [Trait("Requirement", "CMB-API-09")]
+    public async Task A_text_sent_again_is_made_once()
+    {
+        List<string> texts = [];
+        IRenderedComponent<ComboboxHarness> cut = test.Context.Render<ComboboxHarness>(p => p.Add(x => x.RootParameters, new Dictionary<string, object?>
+        {
+            ["Items"] = (IReadOnlyList<string>)["apple", "banana"],
+            ["OnInputValueChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<string>>(this, args => texts.Add(args.Value)),
+        }));
+        ComboboxTwin twin = test.TwinOf(ComboboxTwin.InputPart);
+        await cut.InvokeAsync(() => twin.OnInputChange(LostText("a", 1)));
+        await cut.InvokeAsync(() => twin.OnInputChange(LostText("ap", 3)));
+        await cut.InvokeAsync(() => twin.OnInputChange(LostText("ap", 3)));
+        await cut.InvokeAsync(() => twin.OnInputChange(LostText("b", 2)));
+
+        Assert.Equal(["a", "ap"], texts);
+        Assert.Equal("ap", cut.Instance.Root!.Store.State.InputValue);
+    }
+
+    [Theory(DisplayName = "port: a text sent again after the person chose an item gives way to the choice")]
+    [Trait("Requirement", "CMB-API-09")]
+    [InlineData(false, "banana")]
+    [InlineData(true, "")]
+    public async Task A_text_sent_again_gives_way_to_a_choice(bool multiple, string text)
+    {
+        IRenderedComponent<ComboboxHarness> cut = RenderLostText(multiple: multiple);
+        ComboboxTwin twin = test.TwinOf(ComboboxTwin.InputPart);
+        ComboboxStore<string> store = (ComboboxStore<string>)cut.Instance.Root!.Store;
+        await cut.InvokeAsync(() => store.SelectAsync("banana", EventSnapshot.CreatePlaceholder()));
+        int revision = store.State.InputRevision;
+
+        await cut.InvokeAsync(() => twin.OnInputChange(LostText("a", 1, ",\"acted\":true")));
+
+        Assert.Equal((text, 1), (store.State.InputValue, store.InputAck));
+        Assert.True(store.State.InputRevision > revision);
+        Assert.False(store.IsOpen);
+
+        // Typed after the choice, the text is the newer act.
+        await cut.InvokeAsync(() => twin.OnInputChange(LostText("bananas", 2)));
+        Assert.Equal("bananas", store.State.InputValue);
+    }
+
+    [Fact(DisplayName = "port: a text sent again after a press that chose nothing is made")]
+    [Trait("Requirement", "CMB-API-09")]
+    public async Task A_text_sent_again_after_another_press_is_made()
+    {
+        IRenderedComponent<ComboboxHarness> cut = RenderLostText();
+
+        await cut.InvokeAsync(() => test.TwinOf(ComboboxTwin.InputPart).OnInputChange(LostText("b", 1, ",\"acted\":true")));
+
+        Assert.Equal(("b", true), (cut.Instance.Root!.Store.State.InputValue, cut.Instance.Root.Store.IsOpen));
+    }
+
+    // Base UI's popup, which the text opened, is closed by the focus that leaves or by Escape, and gives a single input its label.
+    [Fact(DisplayName = "port: a text sent again after the person left the input gives it its value's label back and opens nothing")]
+    [Trait("Requirement", "CMB-API-09")]
+    public async Task A_text_sent_again_after_the_person_left_gives_the_label_back()
+    {
+        IRenderedComponent<ComboboxHarness> cut = RenderLostText("apple");
+        ComboboxTwin twin = test.TwinOf(ComboboxTwin.InputPart);
+        ComboboxStore<string> store = (ComboboxStore<string>)cut.Instance.Root!.Store;
+        int revision = store.State.InputRevision;
+
+        await cut.InvokeAsync(() => twin.OnInputChange(LostText("applex", 1, ",\"closed\":true")));
+
+        Assert.Equal(("apple", 1, false), (store.State.InputValue, store.InputAck, store.IsOpen));
+        Assert.True(store.State.InputRevision > revision);
+
+        // An emptied text opens no popup whose close gives the label back: it clears the value, as in Base UI.
+        await cut.InvokeAsync(() => twin.OnInputChange(LostText(string.Empty, 2, ",\"closed\":true")));
+        Assert.Equal((string.Empty, false), (store.State.InputValue, store.State.HasSelectedValue));
+    }
+
+    // The probe of the resend, 2026-12-23: C# had never heard of the text whose popup this Escape closes in Base UI, took the
+    // Escape for the closed input's and cleared the value the person had chosen.
+    [Fact(DisplayName = "port: an Escape behind a text the connection took clears nothing")]
+    [Trait("Requirement", "CMB-KEY-05")]
+    public async Task An_escape_behind_a_lost_text_clears_nothing()
+    {
+        IRenderedComponent<ComboboxHarness> cut = RenderLostText("apple");
+        ComboboxTwin twin = test.TwinOf(ComboboxTwin.InputPart);
+        ComboboxStore<string> store = (ComboboxStore<string>)cut.Instance.Root!.Store;
+
+        await cut.InvokeAsync(() => twin.OnClear($$"""{"pendingOpen":true,"event":{{ComboboxTestContext.Key("Escape")}},"number":1,"text":2}"""));
+        Assert.Equal(("apple", true), (store.State.InputValue, store.State.HasSelectedValue));
+
+        await cut.InvokeAsync(() => twin.OnInputChange(LostText("applex", 2, ",\"closed\":true")));
+        Assert.Equal(("apple", true), (store.State.InputValue, store.State.HasSelectedValue));
+
+        await cut.InvokeAsync(() => twin.OnClear($$"""{"event":{{ComboboxTestContext.Key("Escape")}},"text":2}"""));
+        Assert.Equal((string.Empty, false), (store.State.InputValue, store.State.HasSelectedValue));
+    }
+
     // The keys behind that Escape (ADR 04 Amendments 2026-12-21): the module holds them until C# has run it, so the answer comes
     // with the close, as an Enter's does.
     [Fact(DisplayName = "port: an Escape reported during a typed open is acknowledged with the closed popup, also while the consumer's handler runs")]

@@ -166,6 +166,9 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     /// </summary>
     public bool UnmountCleanupPending => unmountCleanups > 0;
 
+    /// <summary>Gets the number of the last text received from the page.</summary>
+    public abstract int ReceivedText { get; }
+
     /// <summary>Gets a task that completes once the latest input change's handler has run.</summary>
     public abstract Task InputChangeSettled { get; }
 
@@ -229,8 +232,10 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     /// <param name="event">The <c>input</c> or <c>compositionend</c> event.</param>
     /// <param name="seq">The report's number, which the committed text acknowledges to the input's writer.</param>
     /// <param name="compositionEnd">Whether the change is a composition's end, which only writes the text.</param>
+    /// <param name="acted">Whether the person pressed something or cleared since a text that is sent again was typed.</param>
+    /// <param name="closed">Whether the person has left the input or pressed Escape since a text that is sent again was typed.</param>
     /// <returns>A task that completes when the change and its follow-ups have run.</returns>
-    public abstract Task HandleInputChangeAsync(string text, bool typed, bool composing, EventSnapshot @event, int seq = 0, bool compositionEnd = false);
+    public abstract Task HandleInputChangeAsync(string text, bool typed, bool composing, EventSnapshot @event, int seq = 0, bool compositionEnd = false, bool acted = false, bool closed = false);
 
     /// <summary>Records the keydown the next item press is attributed to, as Enter's synthetic click is, or ends the attribution.</summary>
     /// <param name="event">The keydown, or <see langword="null"/> once the synthetic click was dispatched.</param>
@@ -666,6 +671,13 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     // The number of the last input report received, which every committed text acknowledges (InputAck; audit F4).
     private int inputSeq;
 
+    // The number of the last text received that no composition was changing: the page sends a text again that the connection took,
+    // or the answer to it, and it is made once (ADR 21 Amendments 2026-12-23).
+    private int receivedText;
+
+    // Whether a choice or a clear of the person's has run since that text.
+    private bool decidedSinceText;
+
     // inputSeq when the input text was last committed (a new InputRevision).
     private int inputAck;
 
@@ -821,6 +833,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     public override bool QueryHighlightPending => inputs.AutoHighlight != ComboboxAutoHighlightMode.Off && !completionAbandoned && QueryAwaitsHighlight();
 
     /// <inheritdoc />
+    public override int ReceivedText => receivedText;
+
+    /// <inheritdoc />
     public override Task InputChangeSettled => inputChangeHandling;
 
     /// <inheritdoc />
@@ -959,6 +974,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
                 return;
             }
 
+            decidedSinceText = true;
             bool wasFiltering = State.InputValue.Trim().Length != 0;
             if (!wasFiltering)
             {
@@ -991,6 +1007,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
                 return;
             }
 
+            decidedSinceText = true;
             await RequestOpenAsync(false, ToOpenDetails(details));
         }
         finally
@@ -1002,13 +1019,38 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     }
 
     /// <inheritdoc />
-    public override Task HandleInputChangeAsync(string text, bool typed, bool composing, EventSnapshot @event, int seq = 0, bool compositionEnd = false)
+    public override Task HandleInputChangeAsync(string text, bool typed, bool composing, EventSnapshot @event, int seq = 0, bool compositionEnd = false, bool acted = false, bool closed = false)
     {
+        if (!composing && seq != 0)
+        {
+            if (seq <= receivedText)
+            {
+                return Task.CompletedTask;
+            }
+
+            bool decided = decidedSinceText;
+            receivedText = seq;
+            decidedSinceText = false;
+
+            // ADR 21 Amendments 2026-12-23: a text sent again seconds later yields to what the person did since. A choice or a clear is
+            // the newer act. And in Base UI the popup the text opened was closed by the focus that left, or by Escape: a Combobox's
+            // input has its value's label back, and an Autocomplete's keeps the text.
+            closed = closed && !IsOpen && !State.Inline && text.AsSpan().Trim().Length != 0;
+            if ((acted && decided) || (closed && State.SelectionMode != ComboboxSelectionMode.None))
+            {
+                inputSeq = seq;
+                inputAck = seq;
+                Write(State with { InputRevision = State.InputRevision + 1 });
+                NotifyInputValueCommitted();
+                return Task.CompletedTask;
+            }
+        }
+
         // The Combobox audit's F4 (2026-12-01): the newest report received; a handler whose report is older after an await is
         // superseded (the independent review, 2026-12-01), and a commit acknowledges its own report.
         inputSeq = seq;
         completionAbandoned = false;
-        completionReport = (typed || compositionEnd) && !composing && inputs.HighlightFillsInput && text.AsSpan().Trim().Length != 0 ? seq : 0;
+        completionReport = (typed || compositionEnd) && !composing && !closed && inputs.HighlightFillsInput && text.AsSpan().Trim().Length != 0 ? seq : 0;
 
         // The independent review of the audit's F1 (2026-12-01): an autofill still waiting for the items is the browser's change
         // of that moment; any later change of the input supersedes it.
@@ -1026,7 +1068,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         // the list on it, and Enter chooses it (the review of issues 541, 544 and 545, 2026-12-21; settled by that fix, not by the
         // owner, who may overturn it).
         Task earlier = (typed || compositionEnd) && !composing && !handlingEvent && text.AsSpan().Trim().Length == 0 ? PlaceQueryHighlightAsync() : Task.CompletedTask;
-        Task handling = RunInputChangeAsync(text, typed, composing, @event, seq, compositionEnd);
+        Task handling = RunInputChangeAsync(text, typed, composing, @event, seq, compositionEnd, opens: typed && !closed);
         if (!earlier.IsCompleted)
         {
             handling = Task.WhenAll(earlier, handling);
@@ -2092,6 +2134,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     {
         // ComboboxInput.tsx:347-362 (the closed Escape, one details object) and ComboboxClear.tsx:108-117 (the clear button,
         // one for the text and one for the value): the text, then the value.
+        decidedSinceText = true;
         ChangeEventDetails textDetails = CreateDetails(reason, @event);
         await SetInputValueAsync(string.Empty, textDetails);
         ChangeEventDetails details = shareDetails ? textDetails : CreateDetails(reason, @event);
@@ -2497,14 +2540,14 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     // RunHandlerAsync for a typed change, with its arguments in the state machine rather than in a closure and its delegate: every
     // keystroke runs it, and the field issue 541 added to the input's options is paid for here (decision record 16; the
     // per-keystroke budget of combobox.virtualize.spec.ts).
-    private async Task RunInputChangeAsync(string text, bool typed, bool composing, EventSnapshot @event, int seq, bool compositionEnd)
+    private async Task RunInputChangeAsync(string text, bool typed, bool composing, EventSnapshot @event, int seq, bool compositionEnd, bool opens)
     {
         handlingEvent = true;
         try
         {
             await (compositionEnd
                 ? SetInputValueCoreAsync(text, CreateDetails(EventReason.InputChange, @event), typed: true, seq)
-                : HandleInputChangeCoreAsync(text, typed, composing, @event, seq));
+                : HandleInputChangeCoreAsync(text, typed, composing, @event, seq, opens));
         }
         finally
         {
@@ -2530,7 +2573,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
     }
 
-    private async Task HandleInputChangeCoreAsync(string text, bool typed, bool composing, EventSnapshot @event, int report)
+    private async Task HandleInputChangeCoreAsync(string text, bool typed, bool composing, EventSnapshot @event, int report, bool opens)
     {
         // ComboboxInput.tsx:240-317 (onChange; the composition branch keeps the text uncommitted).
         bool autoHighlight = inputs.AutoHighlight != ComboboxAutoHighlightMode.Off;
@@ -2555,7 +2598,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         DeferInputValueCommitted();
         try
         {
-            await HandleTypedChangeAsync(text, typed, autoHighlight, @event, report);
+            await HandleTypedChangeAsync(text, typed, autoHighlight, @event, report, opens);
 
             // As SetInputValueCoreAsync does for an open list: a kept-mounted one this change opened shows its candidates already,
             // so the highlight goes with the open. At the boundary it came a round trip after the popup, and an Enter pressed
@@ -2585,7 +2628,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     }
 
     // ComboboxInput.tsx:289-317 (onChange outside a composition).
-    private async Task HandleTypedChangeAsync(string text, bool typed, bool autoHighlight, EventSnapshot @event, int report)
+    private async Task HandleTypedChangeAsync(string text, bool typed, bool autoHighlight, EventSnapshot @event, int report, bool opens)
     {
         ChangeEventDetails changeDetails = CreateDetails(EventReason.InputChange, @event);
         await SetInputValueCoreAsync(text, changeDetails, typed, report);
@@ -2611,7 +2654,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             }
         }
 
-        await MaybeOpenOnInputAsync(text.Trim(), typed, autoHighlight, @event);
+        await MaybeOpenOnInputAsync(text.Trim(), opens, autoHighlight, @event);
 
         // The root-a race (2026-12-21): a change overtaken while its open or highlight clear waited for the page leaves the
         // highlight to the newer change, which may have restored the selected item.

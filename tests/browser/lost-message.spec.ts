@@ -156,13 +156,14 @@ test('port: a swipe opens a drawer after the connection took the first one', asy
   await expect.poll(async () => (await popup.boundingBox())?.y).toBe(0);
 });
 
-test('port: the next letter opens the list and an item can be chosen after the connection took the first two', { tag: ['@coverage'] }, async ({ page }) => {
+test('port: the next letter opens the list and an item can be chosen after the connection took the first two', async ({ page }) => {
   const circuit = await open(page, 'scenario-keys');
   const input = page.locator('#combobox');
   await input.focus();
 
   await loseOne(page, circuit, () => input.pressSequentially('li'));
-  await expect(shown(page)).toHaveCount(0);
+  // The text is sent again (ADR 21 Amendments 2026-12-23).
+  await expect(shown(page).getByRole('option')).toHaveText(['Berlin', 'Lima', 'Lisbon']);
 
   await input.pressSequentially('s');
   await expect(shown(page).getByRole('option')).toHaveText(['Lisbon']);
@@ -175,9 +176,10 @@ test('port: the next letter opens the list and an item can be chosen after the c
 
 // The third review of these fixes, 2026-12-17. Where the page has a reconnect dialog, the dialog takes the focus and gives it back;
 // Blazor's own display leaves it where it is. Either way the keys typed behind a lost text must not choose from the list of another.
-for (const [display, keys, popups] of [
-  ['a dialog', ['ArrowDown', 'ArrowDown', 'Enter'], 1],
-  ['no dialog', ['ArrowDown', 'Enter', 'ArrowDown', 'Enter'], 0],
+// Since 2026-12-23 the text is sent again and opens its own list; the keys behind it are still dropped (ADR 21 Amendments).
+for (const [display, keys] of [
+  ['a dialog', ['ArrowDown', 'ArrowDown', 'Enter']],
+  ['no dialog', ['ArrowDown', 'Enter', 'ArrowDown', 'Enter']],
 ] as const) {
   test(`port: the keys behind a text that was lost choose nothing, and the item chosen next shows, on a page that reconnects with ${display}`, async ({ page }) => {
     const circuit = await open(page, 'scenario-keys');
@@ -199,17 +201,81 @@ for (const [display, keys, popups] of [
     }
     await page.waitForTimeout(PAST_QUESTION + PAST_NEXT_QUESTION);
     await expect(page.getByLabel('Ran')).toHaveText('');
-    await expect(shown(page)).toHaveCount(popups);
+    await expect(shown(page).getByRole('option')).toHaveText(['Berlin', 'Lima', 'Lisbon']);
     await expect(input).toHaveValue('li');
 
-    if (popups === 0) {
-      await page.keyboard.press('ArrowDown');
-    }
-    await shown(page).getByRole('option', { name: 'Paris' }).click();
-    await expect(page.getByLabel('Ran')).toHaveText('Paris');
-    await expect(input).toHaveValue('Paris');
+    await shown(page).getByRole('option', { name: 'Lisbon' }).click();
+    await expect(page.getByLabel('Ran')).toHaveText('Lisbon');
+    await expect(input).toHaveValue('Lisbon');
   });
 }
+
+// Issue 550's review (findings 4 and 5), settled by the owner on 2026-12-23: a Combobox sends its lost text again, as an Input does
+// (ADR 21 Amendments). Until then "li" became "l" five to eight seconds later, or stayed in the field although the application never
+// had it. Each row ends as WebAssembly does with the same keys. `before` reaches C#, `lost` does not, `after` follows the reconnect.
+const lists = { fixture: 'combobox-input', texts: 'data-input-changes' } as const;
+const cities = { fixture: 'autocomplete-root', texts: 'data-value-changes' } as const;
+for (const [title, part, query, keys, end] of [
+  ['the second letter of a controlled Combobox stays', lists, { case: 'controlled-input' }, { before: ['l'], lost: ['i'] }, { text: 'li', last: 'li:input-change' }],
+  ['a text opens the list of its items', lists, { case: 'type-open' }, { lost: ['b', 'a', 'n'] }, { text: 'ban', last: 'ban:input-change', options: ['banana'] }],
+  ['an emptied text clears the value', lists, { case: 'escape-clear' }, { lost: ['ControlOrMeta+a', 'Backspace'] }, { text: '', value: 'null:input-clear' }],
+  ['a text gives way to the value when the person leaves the Combobox', lists, { case: 'tab' }, { lost: ['b', 'a'], after: ['Tab'] }, { text: '', options: [] }],
+  ['an Escape behind the text keeps the value', lists, { case: 'escape-clear' }, { lost: ['End', 'x'], after: ['Escape'] }, { text: 'apple', value: null, options: [] }],
+  ["a text stays in an Autocomplete the person leaves and opens nothing", cities, { items: 'cities' }, { lost: ['l', 'i'], after: ['Tab'] }, { text: 'li', last: 'li:input-change', options: [] }],
+] as const satisfies readonly (readonly [string, typeof lists | typeof cities, Record<string, string>, { before?: readonly string[]; lost: readonly string[]; after?: readonly string[] }, { text: string; last?: string; value?: string | null; options?: readonly string[] }])[]) {
+  test(`port: ${title} after the connection took it`, async ({ page }) => {
+    const circuit = await droppingCircuit(page, DELAY);
+    const fixture = await gotoPopupFixture(page, 'server', part.fixture, query);
+    await page.waitForTimeout(1_500);
+    const input = page.getByTestId('input');
+    await input.focus();
+    const press = async (some: readonly string[] = []): Promise<void> => {
+      for (const key of some) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(40);
+      }
+    };
+    await press('before' in keys ? keys.before : []);
+
+    circuit.lose('report');
+    await press(keys.lost);
+    await page.waitForTimeout(500);
+    await circuit.drop();
+    await page.waitForTimeout(500);
+    if ('after' in keys) {
+      await input.focus();
+      await press(keys.after);
+    }
+    await page.waitForTimeout(PAST_QUESTION + PAST_NEXT_QUESTION);
+
+    await expect(input).toHaveValue(end.text);
+    if ('last' in end) {
+      await expect(fixture).toHaveAttribute(part.texts, new RegExp(`(^| )${end.last}$`));
+    }
+    if ('value' in end) {
+      await (end.value === null ? expect(fixture).not.toHaveAttribute('data-value-changes') : expect(fixture).toHaveAttribute('data-value-changes', end.value));
+    }
+    if ('options' in end) {
+      await expect(page.getByRole('option')).toHaveText([...end.options]);
+    }
+  });
+}
+
+// Before, the Enter found no list and submitted the form.
+test('port: Enter chooses the first item of a text the connection took, once it was sent again', async ({ page }) => {
+  const circuit = await droppingCircuit(page, DELAY);
+  const fixture = await gotoPopupFixture(page, 'server', 'combobox-root-b', { items: 'Bern|Oslo|Lima|Lisbon', form: 'true', autoHighlight: 'true' });
+  await page.waitForTimeout(1_500);
+  const input = page.getByTestId('input');
+  await input.focus();
+
+  await loseOne(page, circuit, () => input.pressSequentially('li'));
+  await page.keyboard.press('Enter');
+
+  await expect(input).toHaveValue('Lima');
+  await expect(fixture).toHaveAttribute('data-value-changes', 'Lima:item-press');
+  await expect(fixture).not.toHaveAttribute('data-submits', /./);
+});
 
 test('port: a list stays open for a person who came back to its input after a lost Escape and a press beside it', { tag: ['@coverage'] }, async ({ page }) => {
   const circuit = await open(page, 'scenario-keys');
@@ -515,6 +581,7 @@ test('port: the item a click chose shows in the input of a Combobox whose text t
   await page.waitForTimeout(PAST_QUESTION + PAST_NEXT_QUESTION);
 
   await expect(input).toHaveValue('Paris');
+  await expect(page.getByLabel('Ran')).toHaveText('Paris');
 });
 
 // The independent review of 2026-12-23. A Select's list shows on its first item, and C# sends the chosen item's place once the page

@@ -131,6 +131,10 @@ export interface ComboboxInputChange {
   seq: number;
   /** Whether the report is a composition's end, which only writes the text (ComboboxInput.tsx:230-238). */
   compositionEnd?: boolean;
+  /** For a text sent again: whether the person pressed something or cleared with Escape since it was typed. */
+  acted?: boolean;
+  /** For a text sent again: whether the person has left the input or pressed Escape since. */
+  closed?: boolean;
   event: unknown;
 }
 
@@ -296,9 +300,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // Ends the watch over the last text's report, which C# answers with `inputAck`; and the number of the last one it never will.
   let stopTextWatch: (() => void) | null = null;
   let forgottenSeq = 0;
-  // Issue 550: a value C# committed while a text of the person's was unanswered, held back as it might answer that text; written
-  // once the text turns out lost, as the app's, unless the person typed since.
-  let withheld: string | null = null;
+  // Whether the person pressed something, or cleared with Escape, since the last text.
+  let actedSinceText = false;
   const answeredSeq = (): number => Math.max(options.inputAck ?? 0, forgottenSeq);
   // The arrows run again here, which end at the input: its consumer's handlers and Blazor's had the originals.
   const replayedKeys = new WeakSet<Event>();
@@ -373,11 +376,11 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // (`highlighted`, sent with the text). Whether an arrow's label is awaited:
   let fillAwaited = false;
 
-  const report = (text: string, typed: boolean, isComposing: boolean, event: Event, compositionEnd = false): void => {
+  // `again`: the last text, whose report the connection took, with what the person did since (`resend`).
+  const report = (text: string, typed: boolean, isComposing: boolean, event: Event, compositionEnd = false, again: Pick<ComboboxInputChange, 'acted' | 'closed'> | null = null): void => {
     if (!isComposing) {
-      seq = ++inputSeqs;
+      seq = again ? seq : ++inputSeqs;
       reportedText = text;
-      withheld = null;
       // Issue 541: a text emptied while the open an earlier one asked for is on its way does not take that open back. In Base
       // UI the popup is open by then, and only a root that does not open on an input press closes it (ComboboxInput.tsx:
       // 296-306), whose keys then meet the closed input as before.
@@ -387,7 +390,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       const pendingBefore = openPending;
       // Under autoHighlight the open list keeps its highlight for an emptied text (AriaCombobox.tsx:1123-1189).
       const keepsPlace = typed && text.trim() === '' && options.open === true && !escaped && stays && options.autoHighlight != null;
-      openPending = (typed && text.trim() !== '' && !options.readOnly && !options.disabled) || keepsOpen;
+      openPending = (typed && text.trim() !== '' && !options.readOnly && !options.disabled && !again?.closed) || keepsOpen;
       placeKeptAt = keepsPlace || (keepsOpen && text.trim() === '' && options.autoHighlight != null) ? seq : 0;
       openingSeq = seq;
       completingSeq = typed && !channel.synchronous && options.completion === 'label' && !options.readOnly && text.trim() !== '' && !navigatedSinceText ? seq : 0;
@@ -403,7 +406,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       }
       lastEnter = null;
       lastTyped = typed;
-      escapedSinceText = false;
+      escapedSinceText &&= again !== null;
+      actedSinceText &&= again !== null;
       actsAtText = listHighlightActs(element);
       listAtText = isListRendered() && isOpenAt(element);
       if (!channel.synchronous) {
@@ -413,18 +417,28 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         expectListOpen(element, keepsPlace ? 'kept' : openPending && !options.open, options.autoHighlight != null, keepsOpen && text.trim() === '' && options.autoHighlight != null);
       }
     }
-    const payload: ComboboxInputChange = { text, typed, composing: isComposing, seq, event: eventInfo(event) };
+    const payload: ComboboxInputChange = { text, typed, composing: isComposing, seq, event: eventInfo(event), ...again };
     if (compositionEnd) {
       payload.compositionEnd = true;
     }
-    const delivery = channel.report('OnInputChange', payload);
+    const delivery = channel.report('OnInputChange', payload, again !== null);
     if (!isComposing) {
       stopTextWatch?.();
-      stopTextWatch = channel.whenUnanswered(delivery, forgetText);
+      stopTextWatch = channel.whenUnanswered(delivery, () => {
+        forgetText();
+        // Issue 550, settled by the owner on 2026-12-23 (ADR 21 Amendments): the text is sent again, as an Input's, with its number,
+        // and C# makes it once. Not where a newer one was written just now or a composition's end will send it, nor where C# took it.
+        // The popup it opened in Base UI was closed by the focus that left the input, or by Escape.
+        if (!delivery.received && forgottenSeq === seq && !composing) {
+          const closed = escapedSinceText || (activeElement(doc) !== element && !options.open);
+          forgottenSeq = 0;
+          report(text, typed, false, event, compositionEnd, { ...(actedSinceText && { acted: true }), ...(closed && { closed: true }) });
+        }
+      });
     }
   };
 
-  // The last text was lost with the connection, so no list of its items comes. The keys typed for that list are dropped, those
+  // The last text was lost with the connection, so no list of its items comes for the keys typed behind it. They are dropped, those
   // behind its Enter too, as a choice or a submission seconds later would meet a page nobody sees; the next ones act on what
   // the page shows. Only the text typed behind that Enter is still written, with the caret's moves: it is the person's.
   const forgetText = (): void => {
@@ -437,11 +451,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     expectListOpen(element, false);
     const keys = waitingKeys;
     waitingKeys = [];
-    if (withheld !== null && !composing && keys.length === 0) {
-      element.value = withheld;
-      compositionText = null;
-    }
-    withheld = null;
+    // An Escape among them closed the list the text opened in Base UI.
+    escapedSinceText ||= keys.some(({ key }) => key === 'Escape');
     writeKeys(keys, escaped);
   };
 
@@ -974,7 +985,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       element.scrollLeft = event.key === 'Home' ? 0 : rtl ? -scrollAmount : scrollAmount;
       return;
     }
+    // The unanswered text whose popup this Escape closes in Base UI: where the connection took it, the Escape clears nothing in C#.
+    const closes = event.key === 'Escape' && !escapedSinceText && !channel.synchronous && !options.inline && answeredSeq() < seq && lastTyped && reportedText.trim() !== '' ? { text: seq } : null;
     if (event.key === 'Escape') {
+      actedSinceText ||= escapedSinceText;
       escapedSinceText = true;
     }
     if (event.key === 'Escape' && !(event === keyDownAtStart ? mountedAtStart : isMounted()) && openPending && !options.inline && element.value !== '') {
@@ -982,7 +996,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       // change's handler, so this Escape closes the popup and keeps the text (CMB-DIS-02), and goes no further. C# closes the
       // popup when it is open by then, and runs the closed Escape's clear otherwise.
       event.stopPropagation();
-      channel.report('OnClear', { pendingOpen: true, event: eventInfo(event), number: numberReport() });
+      channel.report('OnClear', { pendingOpen: true, event: eventInfo(event), number: numberReport(), ...closes });
       // An Enter typed before the Escape chose its item first, so the list still runs the keys it holds.
       if (heldEnters.length === 0) {
         openPending = false;
@@ -997,7 +1011,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       const fallback: DecisionPolicy = options.hasValue && !options.inline ? 'stop' : 'run';
       const verdict = channel.decide(CLEAR_POINT, event, fallback);
       if (!channel.lastDecisionWasSynchronous) {
-        channel.report('OnClear', { event: eventInfo(event), number: numberReport() });
+        channel.report('OnClear', { event: eventInfo(event), number: numberReport(), ...closes });
       }
       if (isStopVerdict(verdict)) {
         event.stopPropagation();
@@ -1300,6 +1314,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
 
   const onDocumentClick = (event: MouseEvent): void => {
     const target = getTarget(event) as Element | null;
+    actedSinceText ||= target !== element;
     // CMB-STR-07: the start dismiss button, found by the id C# rendered it with, while the popup is open and modal.
     if (options.dismissId && target?.id === options.dismissId) {
       channel.report('OnDismiss', eventInfo(event));
@@ -1435,7 +1450,6 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         lastRevision = revision;
         // During a composition the input keeps the composing text; its end reports the text, which supersedes this value.
         const next = composing ? null : resolveCommittedValue(seq, answeredSeq(), options.value, element.value);
-        withheld = !composing && answeredSeq() < seq ? options.value : null;
         if (next !== null) {
           element.value = next;
           // React's tracker follows the write, so the text the composition ended on can be typed or pasted anew.

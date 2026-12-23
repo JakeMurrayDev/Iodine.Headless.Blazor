@@ -95,8 +95,8 @@ public sealed class ComboboxTwinContractTests
         using BunitContext context = new();
         await using ComboboxTwin twin = new(context.JSInterop.JSRuntime);
         List<string> received = [];
-        twin.InputChanged += change => received.Add($"input:{change.Text}:{change.Typed}:{change.Composing}:{change.Seq}:{change.CompositionEnd}");
-        twin.ClearRequested += request => received.Add($"clear:{request.Event.Key}:{request.PendingOpen}:{request.Number}");
+        twin.InputChanged += change => received.Add($"input:{change.Text}:{change.Typed}:{change.Composing}:{change.Seq}:{change.CompositionEnd}:{change.Acted}:{change.Closed}");
+        twin.ClearRequested += request => received.Add($"clear:{request.Event.Key}:{request.PendingOpen}:{request.Number}:{request.Text}");
         twin.RemoveRequested += request => received.Add($"remove:{request.ChipId}");
         twin.OpenCanceled += snapshot => received.Add($"cancel:{snapshot.Type}");
         twin.DismissPressed += snapshot => received.Add($"dismiss:{snapshot.Type}");
@@ -112,8 +112,9 @@ public sealed class ComboboxTwinContractTests
 
         twin.OnInputChange($$"""{"text":"ab","typed":true,"composing":false,"event":{{KeyJson}}}""");
         twin.OnInputChange($$"""{"text":"abc","typed":true,"composing":false,"seq":7,"compositionEnd":true,"event":{{KeyJson}}}""");
+        twin.OnInputChange($$"""{"text":"abc","typed":true,"composing":false,"seq":7,"acted":true,"closed":true,"event":{{KeyJson}}}""");
         twin.OnClear($$"""{"event":{{KeyJson}}}""");
-        twin.OnClear($$"""{"pendingOpen":true,"event":{{KeyJson}},"number":5}""");
+        twin.OnClear($$"""{"pendingOpen":true,"event":{{KeyJson}},"number":5,"text":7}""");
         twin.OnRemove($$"""{"chipId":"chip-b","event":{{KeyJson}}}""");
         twin.OnCancelOpen(KeyJson);
         twin.OnDismiss(KeyJson);
@@ -129,7 +130,7 @@ public sealed class ComboboxTwinContractTests
         twin.OnKeyHandled(KeyJson);
         twin.OnBlur(KeyJson);
 
-        Assert.Equal(["input:ab:True:False:0:False", "input:abc:True:False:7:True", "clear:Escape:False:0", "clear:Escape:True:5", "remove:chip-b", "cancel:keydown", "dismiss:keydown", "selection:Escape", "selection:", "ran:3", "enter:Escape:0", "enter:Escape:4", "wait:6", "press:keydown", "open:Escape", "link:#a", "link:end", "key:Escape", "blur:keydown"], received);
+        Assert.Equal(["input:ab:True:False:0:False:False:False", "input:abc:True:False:7:True:False:False", "input:abc:True:False:7:False:True:True", "clear:Escape:False:0:0", "clear:Escape:True:5:7", "remove:chip-b", "cancel:keydown", "dismiss:keydown", "selection:Escape", "selection:", "ran:3", "enter:Escape:0", "enter:Escape:4", "wait:6", "press:keydown", "open:Escape", "link:#a", "link:end", "key:Escape", "blur:keydown"], received);
     }
 
     // ADR 04 Amendments 2026-11-11 (the Chip's consumer handlers, option (a) settled by the orchestrator 2026-11-11): a Chip with

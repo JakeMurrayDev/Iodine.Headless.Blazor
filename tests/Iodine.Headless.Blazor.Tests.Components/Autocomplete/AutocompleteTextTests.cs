@@ -34,6 +34,28 @@ public sealed class AutocompleteTextTests : IDisposable
         Assert.Equal("ap", cut.Instance.Root!.Store.State.InputValue);
     }
 
+    // ADR 21 Amendments 2026-12-23: Base UI's popup, which the text opened, is closed by the focus that leaves or by Escape, and an
+    // Autocomplete keeps the text.
+    [Fact(DisplayName = "port: a text sent again after the person left an autocomplete's input reaches the application and opens nothing")]
+    [Trait("Requirement", "CMB-API-09")]
+    public async Task A_text_sent_again_after_the_person_left_opens_nothing()
+    {
+        List<string> texts = [];
+        List<bool> opens = [];
+        IRenderedComponent<AutocompleteHarness> cut = test.Context.Render<AutocompleteHarness>(p => p.Add(x => x.RootParameters, new Dictionary<string, object?>
+        {
+            ["Items"] = s_items,
+            ["OnValueChange"] = Microsoft.AspNetCore.Components.EventCallback.Factory.Create<ValueChangeEventArgs<string>>(this, args => texts.Add(args.Value)),
+            ["OnOpenChange"] = Microsoft.AspNetCore.Components.EventCallback.Factory.Create<ValueChangeEventArgs<bool>>(this, args => opens.Add(args.Value)),
+        }));
+
+        await cut.InvokeAsync(() => test.TwinOf(ComboboxTwin.InputPart).OnInputChange($$"""{"text":"an","typed":true,"composing":false,"seq":1,"closed":true,"event":{{ComboboxTestContext.InputEvent}}}"""));
+
+        Assert.Equal(["an"], texts);
+        Assert.Empty(opens);
+        Assert.Equal(("an", 1), (cut.Instance.Root!.Store.State.InputValue, cut.Instance.Root.Store.InputAck));
+    }
+
     [Fact(DisplayName = "port: with an inline list and no Popup, an item press does not fill the input")]
     [Trait("Requirement", "AUT-PTR-02")]
     [Trait("Requirement", "AUT-API-16")]

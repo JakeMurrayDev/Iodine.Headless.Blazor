@@ -221,7 +221,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         subscription.Select(static state => state.SelectionMode == ComboboxSelectionMode.None ? state.SelectionRevision : 0);
         store.SetInputInsidePopup(insidePopup);
         twin = new ComboboxTwin(services.JSRuntime);
-        twin.InputChanged += change => ConsumerTasks.Observe(services.InvokeAsync, () => Store.HandleInputChangeAsync(change.Text, change.Typed, change.Composing, change.Event, change.Seq, change.CompositionEnd), services.DispatchException);
+        twin.InputChanged += change => ConsumerTasks.Observe(services.InvokeAsync, () => Store.HandleInputChangeAsync(change.Text, change.Typed, change.Composing, change.Event, change.Seq, change.CompositionEnd, change.Acted, change.Closed), services.DispatchException);
         twin.ClearRequested += request => ConsumerTasks.Observe(services.InvokeAsync, () => EscapeAsync(request), services.DispatchException);
         twin.RemoveRequested += request => ConsumerTasks.Observe(services.InvokeAsync, () => Store.RemoveLastAsync(request.Event), services.DispatchException);
         twin.SelectionEventReported += snapshot => Store.SetSelectionEvent(snapshot);
@@ -734,6 +734,13 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             if (request.PendingOpen && root.IsOpen)
             {
                 await root.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.EscapeKey, request.Event));
+                return;
+            }
+
+            // ADR 21 Amendments 2026-12-23: C# never received the text whose popup this Escape closes in Base UI. There is nothing to
+            // close, and the closed input's clear would take the value the person had chosen before the text.
+            if (request.Text > root.ReceivedText)
+            {
                 return;
             }
 
