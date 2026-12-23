@@ -1,4 +1,4 @@
-import { holdCircuit, type Page } from './helpers';
+import { delayCircuitMessages, holdCircuit, type Page } from './helpers';
 import { expect, test } from './helpers/test';
 import { expectNoProblems, openScenario, popupScripts, sameOnRc2 } from './scenarios.helpers';
 
@@ -555,6 +555,43 @@ test.describe('a press behind an Enter', () => {
         await expect(page.locator('.sc-popup:visible [role="option"]:focus')).toHaveText('Paris');
       }
       await expect(ran).toHaveText('Lima');
+      await expect(trigger).toHaveText('Lima');
+      await expectNoProblems(page, scenario);
+    });
+  }
+
+  // The complete run of 2026-12-23, on a busy machine: C#'s answer to the choice and its acknowledgement came together, or the
+  // acknowledgement came before the popup's session knew of the close, or in one packet with the close. The press was lost, or
+  // it asked for a close or met the closing list, and the letters chose another item on the closed button ("Lima Paris
+  // Paris"). A busy server, or a proxy, sends its messages so.
+  for (const [start, target, pace] of [['closed', 'select', 15], ['closed', 'select', 120], ['closed', 'notes', 60], ['closed', 'notes', 120], ['open', 'select', 15], ['open', 'select', 40]] as const) {
+    const keys = start === 'closed' ? 'Enter ArrowDown Enter' : 'ArrowDown Enter';
+    const where = target === 'notes' ? 'elsewhere' : 'on its button';
+    test(`port: a press ${where} right behind the Enter that chooses keeps the choice, and the letters after it go where it went, when the server's messages come together: ${start}: ${keys}: ${pace} ms a key`, async ({ page, mode }) => {
+      test.skip(mode === 'wasm', 'no circuit');
+      await delayCircuitMessages(page, 10, 'no message has this text', 0, 40);
+      const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1' });
+      await popupScripts(page);
+      const trigger = page.locator('#select');
+      const box = (await page.locator(`#${target}`).boundingBox())!;
+      await trigger.focus();
+      if (start === 'open') {
+        await page.keyboard.press('Enter');
+        await expect(page.locator('.sc-popup:visible [role="option"]:focus')).toHaveText('Bern');
+      }
+      for (const key of [...keys.split(' '), 'press', 'p', 'a']) {
+        await (key === 'press' ? page.mouse.click(box.x + box.width / 2, box.y + box.height / 2) : page.keyboard.press(key));
+        await page.waitForTimeout(pace);
+      }
+      if (target === 'notes') {
+        await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS.closed);
+        await expect(page.locator('#notes')).toBeFocused();
+        await expect(page.locator('#notes')).toHaveValue('pa');
+      } else {
+        await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS.again);
+        await expect(page.locator('.sc-popup:visible [role="option"]:focus')).toHaveText('Paris');
+      }
+      await expect(page.getByLabel('Ran', { exact: true })).toHaveText('Lima');
       await expect(trigger).toHaveText('Lima');
       await expectNoProblems(page, scenario);
     });

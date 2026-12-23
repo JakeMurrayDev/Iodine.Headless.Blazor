@@ -13,7 +13,7 @@
 // Transcribed from Base UI v1.9.0: select/popup/SelectPopup.tsx:85-176, 195-419, 535-592; select/item/SelectItem.tsx:
 // 153-236; select/scroll-arrow/SelectScrollArrow.tsx:86-235; select/trigger/SelectTrigger.tsx:104-207; select/root/
 // SelectRoot.tsx:342-350. It composes `dom` (the aligned band, the scroll offsets, the pseudo-element bounds), `positioning`
-// (setAligned, readPlacement), `interactions` (isVirtualClick, and the keys behind a held press, issue 547), `button`
+// (setAligned, readPlacement), `interactions` (isVirtualClick, isOpenAt, and the keys behind a held press, issue 547), `button`
 // (isElementDisabled), `composite` (clearListHighlight, the scroll arrows' clear of the popup list's highlight; listHoldsChoice)
 // and `platform`.
 import { isElementDisabled } from './button';
@@ -38,7 +38,7 @@ import {
 } from './dom';
 import { decide } from './decide';
 import { eventInfo } from './event-info';
-import { behindEscapeKindOf, isVirtualClick, keptKeyOf, onFocusLeftBehindClose, runKeyBehindEscape, swallowKeyUps, type KeptKey } from './interactions';
+import { behindEscapeKindOf, isOpenAt, isVirtualClick, keptKeyOf, onFocusLeftBehindClose, runKeyBehindEscape, swallowKeyUps, type KeptKey } from './interactions';
 import { platform } from './platform';
 import { setAligned } from './positioning';
 import { observeOpenInput } from './transitions';
@@ -912,30 +912,47 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
   };
 
   // Whether the choice a key made here is still under way, and forgets it once it is over: C# has acknowledged it, and the
-  // page shows the close it made (an update can come in the batch before that render), or C# kept the list open. The review
-  // of the fix (2026-12-21, F4): only such a choice holds a press, not the render of every open, which shows the list open a
-  // round trip before its update says so.
-  //
-  // A flake of 2026-12-21: C#'s answer to the activation's report comes a round trip before the acknowledgement, which
-  // needs the render the choice made and its own update. An acknowledgement without that answer comes after a reconnect
-  // that gave back neither the answer nor the updates the connection lost: C#'s next update, which shows the close and
-  // acknowledges the choice at once, came before the one that tells the trigger the list closed, and the press made again
-  // there read the list open. The press and the keys behind it are dropped, as at the bound.
+  // page and the popup's session show the close it made, or C# kept the list open. The review of the fix (2026-12-21, F4):
+  // only such a choice holds a press, not the render of every open, which shows the list open a round trip before its update
+  // says so. The complete run of 2026-12-23: an update an earlier render sends late acknowledges the choice too, ahead of the
+  // batch that shows the close or of the update that tells the session, which the trigger reads: a press made again in between
+  // asked for a close, and the letters behind it chose on the closed trigger.
   const keyChoicePending = (): boolean => {
     if (keyChoice === 0) {
       return false;
     }
-    const acknowledged = (options.activationAck ?? 0) >= keyChoice;
-    if (acknowledged && !keyDelivery.received) {
-      forgetKeyChoice();
-      dropPressHolds(element, resolve(options.trigger));
-      return false;
-    }
-    if (!acknowledged || (!received.open && element.matches(PART_OPEN_SELECTOR))) {
+    if ((options.activationAck ?? 0) < keyChoice) {
       return true;
+    }
+    if (!keyDelivery.received) {
+      judgeAnswer();
+      return true;
+    }
+    if (!received.open) {
+      const trigger = resolve(options.trigger);
+      if (element.matches(PART_OPEN_SELECTOR) || (trigger !== null && isOpenAt(trigger))) {
+        return true;
+      }
     }
     forgetKeyChoice();
     return false;
+  };
+
+  // A flake of 2026-12-21: C# answers the activation's report before it acknowledges it. An acknowledgement without that
+  // answer comes after a reconnect that gave back neither the answer nor the updates the connection lost, seconds after the
+  // press: the press and the keys behind it are dropped, as at the bound. The answer and the acknowledgement can come in one
+  // packet, whose messages the page handles in one task, and the module knows of the answer in a microtask after them; so
+  // whether it came is judged a task later (the complete run of 2026-12-23).
+  let answerJudge: ReturnType<typeof setTimeout> | null = null;
+  const judgeAnswer = (): void => {
+    const judged = keyDelivery;
+    answerJudge ??= setTimeout(() => {
+      answerJudge = null;
+      if (keyChoice !== 0 && keyDelivery === judged && !judged.received) {
+        forgetKeyChoice();
+        dropPressHolds(element, resolve(options.trigger));
+      }
+    }, 0);
   };
 
   const forgetKeyChoice = (): void => {
@@ -1122,9 +1139,8 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
         }
       }
       sync();
-      // Issue 547: the acknowledgement of a choice a press waits behind.
+      // Issue 547: the acknowledgement of a choice a press waits behind, which the hold sees at its next frame.
       keyChoicePending();
-      checkPressHold(element);
     },
     dispose() {
       if (disposed) {
@@ -1158,6 +1174,9 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       delete element[positionerHandle];
       // A press that waits behind this Select's choice is dropped with it.
       stopLostWatch();
+      if (answerJudge !== null) {
+        clearTimeout(answerJudge);
+      }
       releasePressHold(state);
       stopHearingPresses();
     },
@@ -1441,7 +1460,9 @@ function startPressHold(win: Window, owner: PressOwner, press: HeldPress): void 
   // The review of the fix (2026-12-21, F1): once the wait has gone wrong, what the press would meet is not what the person saw;
   // on a list C# never closed it chose the item under it. The press and the keys are dropped.
   hold.stopBound = owner.whenAnswering(() => dropHold(hold));
-  // The list runs the Enter it holds without a word to this module, so the hold looks again at each frame.
+  // The list runs the Enter it holds without a word to this module, so the hold looks again at each frame. It looks nowhere
+  // else but as a press ends: the close and the acknowledgement can come in one packet, and the closed popup lets a press
+  // through only once `positioning`'s observer has seen the close, in a microtask after it (the complete run of 2026-12-23).
   const look = (): void => {
     if (pressHolds.get(win) === hold) {
       checkHold(hold);
@@ -1449,17 +1470,6 @@ function startPressHold(win: Window, owner: PressOwner, press: HeldPress): void 
     }
   };
   hold.frame = win.requestAnimationFrame(look);
-}
-
-/**
- * Looks again at the press that waits in an element's window, as C# acknowledged a choice.
- * @param element The element.
- */
-function checkPressHold(element: Element): void {
-  const hold = pressHolds.get(ownerWindow(element));
-  if (hold !== undefined) {
-    checkHold(hold);
-  }
 }
 
 /**

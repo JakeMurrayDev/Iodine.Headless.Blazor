@@ -1056,7 +1056,7 @@ describe('select module: press and release (port titles)', () => {
 describe('select module: a press behind a choice made by a key (port titles)', () => {
   const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => queueMicrotask(resolve)));
 
-  async function render(synchronous = false, { loseActivation = false } = {}) {
+  async function render(synchronous = false, { loseActivation = false, slow = false } = {}) {
     const trigger = document.createElement('button');
     const notes = document.createElement('input');
     const backdrop = document.createElement('div');
@@ -1087,11 +1087,13 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     }
     // The list's Enter on the highlighted item: a click no press made.
     item.focus();
-    if (loseActivation) {
-      fake.line.set('down');
+    if (loseActivation || slow) {
+      fake.line.set(slow ? 'slow' : 'down');
     }
     item.click();
-    fake.line.set('up');
+    if (!slow) {
+      fake.line.set('up');
+    }
     // C#'s answer to the activation's report, which comes a round trip before the acknowledgement, unless the line lost it.
     await Promise.resolve();
     heard.length = 0;
@@ -1133,11 +1135,11 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     expect([heard, letters.map((event) => event.defaultPrevented)]).toEqual([[], [true, true]]);
 
     acknowledge(activation!.number);
-    expect(heard).toEqual(['trigger pointerdown', 'trigger mousedown', 'trigger pointerup', 'trigger mouseup', 'trigger click']);
-    expect(document.activeElement).toBe(trigger);
+    await frame();
     await frame();
     await Promise.resolve();
-    expect(heard.slice(5)).toEqual(['trigger keydown p', 'trigger keydown a']);
+    expect(heard).toEqual(['trigger pointerdown', 'trigger mousedown', 'trigger pointerup', 'trigger mouseup', 'trigger click', 'trigger keydown p', 'trigger keydown a']);
+    expect(document.activeElement).toBe(trigger);
   });
 
   it('port: on Server a key pressed after the held press was made again, before the keys behind it ran, goes after them', async () => {
@@ -1257,6 +1259,62 @@ describe('select module: a press behind a choice made by a key (port titles)', (
 
     const next = type(trigger, 'n');
     expect([next.defaultPrevented, heard]).toEqual([false, ['trigger keydown n']]);
+  });
+
+  // The complete run of 2026-12-23, on a busy machine: C# sends the Positioner's next update right behind its answer when an
+  // earlier render's is still on its way, and both come in one packet, whose messages the page handles in one task. The answer
+  // is known a microtask later, so the acknowledgement seemed to come without it, and the press was dropped.
+  it('port: on Server a press held behind a choice whose answer and acknowledgement come in one packet is made again, with the letters after it', async () => {
+    const { trigger, item, fake, heard, acknowledge } = await render(false, { slow: true });
+    press(trigger);
+    const letters = ['p', 'a'].map((key) => type(item, key));
+    fake.line.set('up');
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
+    for (let i = 0; i < 4; i += 1) {
+      await frame();
+    }
+    expect(letters.map((event) => event.defaultPrevented)).toEqual([true, true]);
+    expect(heard).toEqual(['trigger pointerdown', 'trigger mousedown', 'trigger pointerup', 'trigger mouseup', 'trigger click', 'trigger keydown p', 'trigger keydown a']);
+  });
+
+  // The same run: that update acknowledges the choice and shows the list closed a round trip before the one that tells the
+  // popup's session, which the trigger reads. The press made again in between asked for a close, and the letters behind it chose
+  // on the closed trigger ("Lima Paris Paris").
+  it('port: on Server a press held behind a choice waits until the popup\'s session knows of the close too, then opens the list again', async () => {
+    const popup = createPopupHarness({ open: true });
+    const { trigger, item, fake, heard, acknowledge } = await render();
+    popup.attachSession();
+    popup.attachTrigger(trigger, { trigger: { click: {} } });
+    popup.setReference(trigger);
+    press(trigger);
+    const letters = ['p', 'a'].map((key) => type(item, key));
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
+    for (let i = 0; i < 3; i += 1) {
+      await frame();
+    }
+    expect([letters.map((event) => event.defaultPrevented), heard, popup.requests]).toEqual([[true, true], [], []]);
+
+    popup.setOpen(false, 'item-press');
+    for (let i = 0; i < 4; i += 1) {
+      await frame();
+    }
+    expect(heard).toEqual(['trigger pointerdown', 'trigger mousedown', 'trigger pointerup', 'trigger mouseup', 'trigger click', 'trigger keydown p', 'trigger keydown a']);
+    expect(popup.requests.filter(({ payload }) => 'open' in payload).map(({ payload }) => payload.open)).toEqual([true]);
+    popup.dispose();
+  });
+
+  // The same run, the close and the acknowledgement in one packet: the closed popup lets a press through once `positioning`'s
+  // observer has seen the close, a microtask after the packet. The press made again inside it chose the item over the trigger.
+  it('port: on Server a press held behind a choice is made again after the page has seen the close that came in the same packet', async () => {
+    const { trigger, item, fake, heard, putUnder, acknowledge } = await render();
+    putUnder(item);
+    press(trigger);
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
+    queueMicrotask(() => putUnder(trigger));
+    for (let i = 0; i < 3; i += 1) {
+      await frame();
+    }
+    expect(heard).toEqual(['trigger pointerdown', 'trigger mousedown', 'trigger pointerup', 'trigger mouseup', 'trigger click']);
   });
 
   // The review of the fix, 2026-12-21 (F4): every open on Server shows the list a round trip before the Positioner's update
