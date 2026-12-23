@@ -2651,24 +2651,118 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect(input.value).toBe('x');
     });
 
+    // The owner settled it on 2026-12-23: what ends the wait is what empties or removes the value, Clear, a chip's remove button and
+    // the reset of the input's form. Any other click leaves the Enter before it its choice, which Base UI's has made by then.
     it.each([
-      ['a button', '<button>Reset</button>'],
-      ['a part of a button', '<button><span>Reset</span></button>'],
-      ['a checkbox', '<input type="checkbox">'],
-    ])('port: on Server a click on %s ends the keys that wait, so none of them chooses behind it', (_, html) => {
+      ['the reset button of its form', '<button type="reset">Reset</button>', true, []],
+      ['a part of the reset button of its form', '<button type="reset"><span>Reset</span></button>', true, []],
+      ['a reset input of its form', '<input type="reset">', true, []],
+      ['the reset button of another form', '<button type="reset">Reset</button>', false, ['Bern']],
+      ['another button of its form', '<button type="button">Plain</button>', true, ['Bern']],
+      ['a checkbox', '<input type="checkbox">', true, ['Bern']],
+      ['an option of another list', '<div role="option">Other</div>', false, ['Bern']],
+    ] as const)('port: on Server a click on %s: the keys that wait choose %s', (_, html, own, expected) => {
       const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo']);
       const input = harness.reference as HTMLInputElement;
-      const app = document.createElement('div');
-      app.innerHTML = html;
-      document.body.append(app);
+      const form = document.createElement('form');
+      input.replaceWith(form);
+      form.append(input);
+      input.focus();
+      const other = document.createElement('form');
+      document.body.append(other);
+      (own ? form : other).insertAdjacentHTML('beforeend', html);
+      const control = (own ? form : other).lastElementChild as HTMLElement;
       typeInto(input, 'l');
-      ['ArrowDown', 'Enter', 'ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
-      const control = app.querySelector('span, button, input') as HTMLElement;
-      (app.querySelector('span') ?? control).click();
+      ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      (control.querySelector('span') ?? control).click();
+      clicks.length = 0;
+      answerAll(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+
+      expect([clicks, fake.reported('OnEnterClose')]).toEqual([expected, []]);
+    });
+
+    it.each(['clear', 'chip-remove'] as const)('port: on Server a click on the %s button ends the keys that wait, so none of them chooses over it', (part) => {
+      const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo']);
+      const input = harness.reference as HTMLInputElement;
+      input.id = 'the-input';
+      const button = document.createElement('button');
+      document.body.append(button);
+      handles.push(createAttach(desktop)(button, options({ part, inputId: 'the-input' }), createFakeTwin().twin));
+      typeInto(input, 'l');
+      ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      button.click();
       clicks.length = 0;
       answerAll(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
 
       expect([clicks, fake.reported('OnEnterClose')]).toEqual([[], []]);
+    });
+
+    // A Tab, or a press on another control, takes the focus while the Enter waits: `l`, Backspace, ArrowDown, Enter, Tab.
+    it.each([null, 'none'] as const)('port: on Server the keys up to an Enter still run once the focus has left, and the popup closes behind them (selection: %s)', (selection) => {
+      const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo'], { selection });
+      const input = harness.reference as HTMLInputElement;
+      const next = document.createElement('input');
+      document.body.append(next);
+      typeInto(input, 'l');
+      ['Backspace', 'ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      const closeBehindKeptKeys = getSession(harness.popup.token)!.dataRef.current[LIST_KEPT_KEYS_KEY] as CloseBehindKeptKeys;
+      next.focus();
+      const chosenAtClose: string[][] = [];
+      const waits = closeBehindKeptKeys(next, () => {
+        chosenAtClose.push([...clicks]);
+      });
+      const before = [...clicks];
+      answer(handle, fake, { selection, ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+      answerAll(handle, fake, { selection, ...state, listId, inputAck: 2, value: '', valueRevision: 2 });
+
+      expect([waits, before, clicks, chosenAtClose, input.value, document.activeElement]).toEqual([true, [], ['Bern'], [['Bern']], '', next]);
+    });
+
+    it('port: on Server a press outside behind an Enter that waits closes the popup once that Enter has chosen', () => {
+      const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo'], { multiple: true });
+      harness.popup.updateSession({ session: { dismiss: {} } });
+      const input = harness.reference as HTMLInputElement;
+      typeInto(input, 'l');
+      ['Backspace', 'ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      const closes = (): string[] => harness.popup.changes.filter(({ open }) => !open).map(({ details }) => `${details.reason} behind ${clicks.join() || 'nothing'}`);
+      for (const type of ['pointerdown', 'mousedown']) {
+        document.body.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, isPrimary: true, pointerType: 'mouse' }));
+      }
+      const before = closes();
+      answer(handle, fake, { ...state, listId, multiple: true, inputAck: 1, value: 'l', valueRevision: 1 });
+      answerAll(handle, fake, { ...state, listId, multiple: true, inputAck: 2, value: '', valueRevision: 2 });
+
+      expect([before, clicks, closes()]).toEqual([[], ['Bern'], ['outside-press behind Bern']]);
+    });
+
+    it('port: on Server the keys behind the last Enter of a Combobox the focus has left write nothing, as its close ends their query', () => {
+      const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo']);
+      const input = harness.reference as HTMLInputElement;
+      typeInto(input, 'l');
+      ['Backspace', 'ArrowDown', 'Enter', 'x'].forEach((key) => keyDown(input, key));
+      input.blur();
+      answer(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+      answerAll(handle, fake, { ...state, listId, inputAck: 2, value: '', valueRevision: 2 });
+
+      expect([clicks, input.value]).toEqual([['Bern'], '']);
+    });
+
+    it('port: on Server keys the focus came back to wait on, and the popup closes for no focus that left before', () => {
+      const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo']);
+      const input = harness.reference as HTMLInputElement;
+      typeInto(input, 'l');
+      ['Backspace', 'ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      const closeBehindKeptKeys = getSession(harness.popup.token)!.dataRef.current[LIST_KEPT_KEYS_KEY] as CloseBehindKeptKeys;
+      input.blur();
+      let closes = 0;
+      closeBehindKeptKeys(null, () => {
+        closes += 1;
+      });
+      input.focus();
+      answer(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+      answerAll(handle, fake, { ...state, listId, inputAck: 2, value: '', valueRevision: 2 });
+
+      expect([clicks, closes]).toEqual([['Bern'], 0]);
     });
 
     it('port: on Server a click beside every control leaves the keys that wait', { tags: ['coverage'] }, () => {
@@ -3056,10 +3150,17 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect([text, clicks, fake.reported('OnEnterClose')]).toEqual([`p${keys.split('Enter ')[1]!.replace(' ', '')}`, [], []]);
     });
 
-    it('port: a click on a control the focus moved to ends the wait of an Enter, and the close behind that Enter comes at once', () => {
+    it.each([
+      ['another button', 'button', 0, ['apple']],
+      ['the reset of its form', 'reset', 1, []],
+    ] as const)('port: a click on %s the focus moved to: the Enter that waits chooses before the popup closes, or never', (_, type, closesAtOnce, expected) => {
       const { harness, input, clicks, show, fake } = typed();
+      const form = document.createElement('form');
       const reset = document.createElement('button');
-      document.body.append(reset);
+      reset.type = type;
+      input.replaceWith(form);
+      form.append(input, reset);
+      input.focus();
       typeInto(input, 'p');
       ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
       const closeBehindKeptKeys = getSession(harness.popup.token)!.dataRef.current[LIST_KEPT_KEYS_KEY] as CloseBehindKeptKeys;
@@ -3070,12 +3171,13 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       reset.focus();
       const before = closes;
       reset.click();
+      const atOnce = closes;
       clicks.length = 0;
       harness.showList();
       show(1);
       harness.setOpen(true);
 
-      expect([waits, before, closes, clicks, fake.reported('OnEnterClose')]).toEqual([true, 0, 1, [], []]);
+      expect([waits, before, atOnce, closes, clicks, fake.reported('OnEnterClose')]).toEqual([true, 0, closesAtOnce, 1, expected, []]);
     });
 
     // The review of 2026-12-23: the list dropped the arrow it held for a key that does nothing to it, and the Enter behind the arrow,
@@ -3916,6 +4018,8 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         keyDown(input, 'Enter');
         input.blur();
         arrive(list);
+        list.harness.setOpen(false);
+        answerAll(list.handle, list.fake, { selection, open: false, inputAck: 1 });
         return { input, clicks: list.clicks, activeIndex: list.harness.activeIndex };
       }
 
@@ -3924,9 +4028,9 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         expect([input.value, clicks, activeIndex]).toEqual(['px', [], null]);
       });
 
-      it('port: left before C# has answered, a Combobox, which resets its text as it closes, drops the letter typed after an Enter', { tags: ['coverage'] }, () => {
+      it('port: left before C# has answered, a Combobox types the letter between two Enters too, whose text the close resets', () => {
         const { input, clicks, activeIndex } = leftEarly(null);
-        expect([input.value, clicks, activeIndex]).toEqual(['p', [], null]);
+        expect([input.value, clicks, activeIndex]).toEqual(['px', [], null]);
       });
 
       // The third review of the fixes, 2026-12-16: the letters after an Enter wait, and an edit that cannot wait ran before them,

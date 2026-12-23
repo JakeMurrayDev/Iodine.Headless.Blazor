@@ -281,3 +281,95 @@ for (const [pace, delay] of [[15, 50], [75, 100]] as const) {
     expect((await recorded(fixture, 'data-input-changes')).at(-1)).toBe('bern:input-change');
   });
 }
+
+// The second independent review of 2026-12-23. The person moves on before C# has answered the Enter: by Tab, by a click on another
+// control, or into another Combobox. Base UI's Enter has chosen by then. Here any click on a control and any Tab ended the wait of
+// that Enter, so the choice was lost without a word.
+const BEHIND = { behind: 'true' };
+const chosen = async (fixture: Locator): Promise<string> => (await recorded(fixture, 'data-value-changes')).at(-1) ?? '';
+const submits = (page: Page): Promise<string[]> => page.evaluate(() => (window as unknown as { submits: string[] }).submits);
+
+for (const [pace, delay] of [[15, 50], [130, 50], [75, 100]] as const) {
+  const speed = `${pace} ms a key, ${delay} ms each way`;
+  const slow = async (page: Page, mode: RenderMode): Promise<void> => {
+    if (mode === 'server') {
+      await delayCircuit(page, delay);
+    }
+  };
+
+  for (const [root, query, value] of [
+    ['Combobox', {}, 'Bern'],
+    ['Combobox with autoHighlight', { autoHighlight: 'true' }, 'Oslo'],
+    ['Combobox of several values with autoHighlight', { case: 'chips', autoHighlight: 'true' }, 'Oslo'],
+  ] as const) {
+    test(`port: ${root}: l Backspace ArrowDown Enter Tab chooses and moves on: ${speed}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      await slow(page, mode);
+      const fixture = await open(page, mode, combobox({ ...query, ...(root.includes('several') ? {} : BEHIND) }));
+      await type(page, 'l Backspace ArrowDown Enter Tab', pace);
+
+      await expect.poll(() => chosen(fixture)).toBe(`${value}:item-press`);
+      await page.waitForTimeout(LATER);
+      expect([await chosen(fixture), await submits(page), await input(page).getAttribute('aria-expanded')]).toEqual([`${value}:item-press`, [], 'false']);
+      await expect(input(page)).not.toBeFocused();
+    });
+  }
+
+  for (const [keys, value] of [['l ArrowDown Enter', 'Oslo'], ['l Backspace ArrowDown Enter', 'Bern'], ['l Escape ArrowDown Enter', 'Bern']] as const) {
+    test(`port: ${keys}, then Tab and Space on a checkbox: chooses and checks: ${speed}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      await slow(page, mode);
+      const fixture = await open(page, mode, combobox(BEHIND));
+      await type(page, `${keys} Tab Space`, pace);
+
+      await expect(page.getByTestId('check')).toBeChecked();
+      await expect.poll(() => chosen(fixture)).toBe(`${value}:item-press`);
+      await page.waitForTimeout(LATER);
+      expect([await chosen(fixture), await input(page).inputValue(), await submits(page)]).toEqual([`${value}:item-press`, value, []]);
+      await expect(page.getByTestId('check')).toBeFocused();
+    });
+
+    test(`port: ${keys}, then a click on another button: chooses: ${speed}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      await slow(page, mode);
+      const fixture = await open(page, mode, combobox(BEHIND));
+      const box = (await page.getByTestId('plain').boundingBox())!;
+      await type(page, keys, pace);
+      await page.waitForTimeout(pace);
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+
+      await expect.poll(() => chosen(fixture)).toBe(`${value}:item-press`);
+      await page.waitForTimeout(LATER);
+      expect([await chosen(fixture), await input(page).inputValue(), await submits(page)]).toEqual([`${value}:item-press`, value, []]);
+    });
+
+    // The form's reset is the last word, by the mouse and by the keyboard.
+    for (const by of ['a click on', 'Tab to and Space on'] as const) {
+      test(`port: ${keys}, then ${by} the form's reset leaves no value: ${speed}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        await slow(page, mode);
+        const fixture = await open(page, mode, combobox(BEHIND));
+        const box = (await page.getByTestId('reset').boundingBox())!;
+        await type(page, keys, pace);
+        await page.waitForTimeout(pace);
+        if (by === 'a click on') {
+          await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        } else {
+          await type(page, 'Tab Tab Tab Space', pace);
+        }
+        await expect.poll(() => recorded(fixture, 'data-value-changes')).toContain('null:reset');
+        await page.waitForTimeout(LATER);
+        expect([await chosen(fixture), await submits(page)]).toEqual(['null:reset', []]);
+      });
+    }
+  }
+
+  test(`port: a choice in one Combobox leaves the keys typed into the next one: ${speed}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    await slow(page, mode);
+    const fixture = await open(page, mode, combobox(BEHIND));
+    const box = (await page.getByTestId('other').boundingBox())!;
+    await type(page, 'l ArrowDown Enter', pace);
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await type(page, 'l Backspace ArrowDown Enter', pace);
+
+    await expect.poll(async () => (await recorded(fixture, 'data-other-changes')).at(-1)).toBe('Bern:item-press');
+    await page.waitForTimeout(LATER);
+    expect([await chosen(fixture), (await recorded(fixture, 'data-other-changes')).at(-1), await submits(page)]).toEqual(['Oslo:item-press', 'Bern:item-press', []]);
+  });
+}

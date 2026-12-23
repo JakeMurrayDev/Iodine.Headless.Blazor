@@ -22,7 +22,9 @@
     - `manual`, `reorder`, `dialog-inline`, `dialog-portal`: the scroll-reset titles' own renderings; `manual` with `uncontrolledText`
       leaves the text to the root;
     - `filtered`: `basic` with the `items` as `FilteredItems` and no `Items`; the input handler filters them by the text (contains, ignoring
-      case), at once or `filterDelay` milliseconds later (an awaited search).
+      case), at once or `filterDelay` milliseconds later (an awaited search);
+    - `behind`: in the form, behind the root, a checkbox, a button that does nothing, a button of type `reset`, whose form the page answers by
+      emptying the value it holds itself, and a second Combobox of the same items (`other-changes`).
     Controls carry `data-key-control` (they are never an outside press).
 *@
 <FixtureContainer Name="combobox-root-b" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync"
@@ -123,8 +125,12 @@
         }
         else
         {
-            rootParameters["OnValueChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<string>>(this, RecordValueChange);
-            if (Query("defaultValue") is { } value)
+            rootParameters["OnValueChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<string>>(this, QueryFlag("behind") == true ? HoldValue : RecordValueChange);
+            if (QueryFlag("behind") == true)
+            {
+                rootParameters["Value"] = null;
+            }
+            else if (Query("defaultValue") is { } value)
             {
                 rootParameters["DefaultValue"] = value;
             }
@@ -185,6 +191,20 @@
         {
             rootParameters["Inline"] = true;
         }
+    }
+
+    private void HoldValue(ValueChangeEventArgs<string> args)
+    {
+        rootParameters["Value"] = args.Value;
+        RecordValueChange(args);
+    }
+
+    private void RecordOtherChange(ValueChangeEventArgs<string> args) => Record("other-changes", Entry(args.Value, args.Details.Reason));
+
+    private void OnReset()
+    {
+        rootParameters["Value"] = null;
+        Record("value-changes", "null:reset");
     }
 
     private void Flag(string query, string parameter)
@@ -265,26 +285,56 @@
             builder.OpenElement(0, "form");
             builder.AddAttribute(1, "onsubmit", EventCallback.Factory.Create(this, OnSubmit));
             builder.AddEventPreventDefaultAttribute(2, "onsubmit", true);
-            builder.AddContent(3, content);
-            builder.OpenElement(4, "button");
-            builder.AddAttribute(5, "type", "submit");
-            builder.AddContent(6, "Submit");
+            if (QueryFlag("behind") == true)
+            {
+                builder.AddAttribute(3, "onreset", EventCallback.Factory.Create(this, OnReset));
+            }
+
+            builder.AddContent(4, content);
+            if (QueryFlag("behind") == true)
+            {
+                builder.AddContent(5, Behind);
+            }
+
+            builder.OpenElement(6, "button");
+            builder.AddAttribute(7, "type", "submit");
+            builder.AddContent(8, "Submit");
             builder.CloseElement();
             builder.CloseElement();
         }
         else if (QueryFlag("outer") == true)
         {
-            builder.OpenElement(7, "div");
-            builder.AddAttribute(8, "data-testid", "outer");
-            builder.AddAttribute(9, "onkeydown", EventCallback.Factory.Create<KeyboardEventArgs>(this, OnOuterKeyDown));
-            builder.AddContent(10, content);
+            builder.OpenElement(9, "div");
+            builder.AddAttribute(10, "data-testid", "outer");
+            builder.AddAttribute(11, "onkeydown", EventCallback.Factory.Create<KeyboardEventArgs>(this, OnOuterKeyDown));
+            builder.AddContent(12, content);
             builder.CloseElement();
         }
         else
         {
-            builder.AddContent(11, content);
+            builder.AddContent(13, content);
         }
     };
+
+    private RenderFragment Behind => @<text>
+        <input type="checkbox" data-testid="check" />
+        <button type="button" data-testid="plain">Plain</button>
+        <button type="reset" data-testid="reset">Reset</button>
+        <ComboboxRoot TValue="string" Items="@allItems" OnValueChange="RecordOtherChange">
+            <ComboboxInput data-testid="other" />
+            <ComboboxPortal>
+                <ComboboxPositioner>
+                    <ComboboxPopup>
+                        <ComboboxList TValue="string">
+                            <ItemContent Context="item">
+                                <ComboboxItem TValue="string" Value="@item.Value">@item.Value</ComboboxItem>
+                            </ItemContent>
+                        </ComboboxList>
+                    </ComboboxPopup>
+                </ComboboxPositioner>
+            </ComboboxPortal>
+        </ComboboxRoot>
+    </text>;
 
     private RenderFragment TriggerContent => builder =>
     {

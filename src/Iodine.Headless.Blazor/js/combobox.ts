@@ -21,7 +21,7 @@
 //   (KEY-07..10). The clear's: the press default; the chip removes': the press default and the `remove` point.
 // Transcribed from Base UI v1.9.0: combobox/input/ComboboxInput.tsx:212-430, combobox/root/AriaCombobox.tsx:681-707,
 // combobox/popup/ComboboxPopup.tsx:85-99, combobox/item/ComboboxItem.tsx:146-185, combobox/utils/parts.ts:46-58.
-import { dropListKeys, expectListOpen, highlightListEdge, holdListKey, isListKeyHeld, keepHeldKeys, listHighlightActs, listHoldsKeys, listShownHighlight } from './composite';
+import { dropListKeys, expectListOpen, highlightListEdge, holdListKey, isListKeyHeld, keepHeldKeys, listHighlightActs, listHoldsKeys, listShownHighlight, setCloseBehindOwnKeys } from './composite';
 import { activeElement, closest, contains, getTarget, isHTMLElement, isMouseWithinBounds, isScrollableY, ownerWindow, platform as runtimePlatform } from './dom';
 import { eventInfo } from './event-info';
 import { dropReferenceFocusOut, noteReferenceFocusOut } from './focus-manager';
@@ -142,6 +142,8 @@ const handleKey = Symbol('iodine.combobox.handle');
 
 // The chips container's handle keeps its chips' ids, in order, on its element, where the input's handle reads them.
 const chipIdsKey = Symbol('iodine.combobox.chipIds');
+// On the input: ends the wait of the keys that have not run (`dropWaiting`), for the click on its Clear or on a chip's remove button.
+const waitEndKey = Symbol('iodine.combobox.waitEnd');
 
 // The chips whose removal the handle reported, with the report's delivery.
 const chipRemovalsKey = Symbol('iodine.combobox.chipRemovals');
@@ -149,6 +151,7 @@ const chipRemovalsKey = Symbol('iodine.combobox.chipRemovals');
 interface ComboboxElement extends HTMLElement {
   [handleKey]?: TwinHandle;
   [chipIdsKey]?: readonly string[];
+  [waitEndKey]?: () => void;
   [chipRemovalsKey]?: Map<string, Delivery>;
 }
 
@@ -158,16 +161,6 @@ interface WaitingKey extends KeptKey {
 }
 
 const PASTE: KeptKey = { key: '', code: '', location: 0, repeat: false, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false };
-
-// What a click acts on, besides the text fields, which it only gives the focus.
-const CONTROLS = [
-  'button',
-  'a[href]',
-  'select',
-  'summary',
-  ...['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'range', 'color', 'file'].map((type) => `input[type="${type}"]`),
-  ...['button', 'link', 'checkbox', 'radio', 'switch', 'slider', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option'].map((role) => `[role="${role}"]`),
-].join();
 
 // The ids of the chips that can take the focus, in the order the page shows. On Server C#'s ids are ahead of the page's chips or
 // behind them, and a chip whose removal C# has not taken yet is still there.
@@ -339,6 +332,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   let askedHighlight: number | null = null;
   // Set while the keys that waited run.
   let running = false;
+  // The focus-out that left while an Enter waited here. The keys up to that Enter still run, as in Base UI they ran before it.
+  let left: FocusEvent | null = null;
+  // The popup's close for that focus-out, or for the press outside before it, which comes behind them (`closeBehindEnter`).
+  let closeBehind: { readonly close: () => void; readonly leaves: boolean } | null = null;
   // Whether the last text was typed (autofill and a spelling correction highlight nothing), and the user's highlights before it.
   let lastTyped = false;
   // The text of the last report: the person's, which an Autocomplete's unmount gives back in place of its completion.
@@ -458,6 +455,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     // An Escape among them closed the list the text opened in Base UI.
     escapedSinceText ||= keys.some(({ key }) => key === 'Escape');
     writeKeys(keys, escaped);
+    leaveBehindKeys();
   };
 
   // AriaCombobox.tsx:681-707: a typed change resets the list's scroll before paint, unless the list is virtualized.
@@ -579,6 +577,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       const keys = waitingKeys;
       waitingKeys = [];
       writeKeys(keys, escaped);
+      leaveBehindKeys();
     });
   };
 
@@ -736,6 +735,40 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       openPending = false;
       expectListOpen(element, false);
     }
+    leaveBehindKeys();
+  };
+  (element as ComboboxElement)[waitEndKey] = () => {
+    if (!channel.synchronous && !running) {
+      dropWaiting();
+    }
+  };
+
+  // The focus leaves the popup, or a press lands outside it, while an Enter waits here: the popup closes once, when that Enter has
+  // run, as in Base UI, where it ran first.
+  const closeBehindEnter = (close: () => void): boolean => {
+    if (channel.synchronous || running || !(heldEnters.length > 0 || waitingKeys.some(({ key }) => key === 'Enter'))) {
+      return false;
+    }
+    closeBehind ??= { close, leaves: left !== null };
+    return true;
+  };
+
+  // The keys that waited have run or are dropped, so the close behind them comes now. The focus manager of a popup that is still to
+  // open takes the note of the focus that left.
+  const leaveBehindKeys = (): void => {
+    if (waitingKeys.length > 0 || heldEnters.length > 0) {
+      return;
+    }
+    const event = left;
+    const close = closeBehind?.close;
+    left = null;
+    closeBehind = null;
+    if (event !== null && (openPending || arrowOpens || element.getAttribute('aria-expanded') === 'true')) {
+      noteReferenceFocusOut(element, event);
+    } else if (event !== null) {
+      dropReferenceFocusOut(element);
+    }
+    close?.();
   };
 
   // Writes the letters that wait as if none had waited, where the text is the value (Autocomplete). Elsewhere they are the next
@@ -763,8 +796,11 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
 
   // Edits the text and moves the caret as the keys would have. An Escape among them gives an Autocomplete its typed text back in
   // place of a completion, and so does one before them whose close C# has still to bring (`escaped`); an Enter and an arrow up
-  // or down do nothing here.
+  // or down do nothing here. In a Combobox the focus has left they are a query its close ends, so nothing is written.
   const writeKeys = (keys: readonly WaitingKey[], escaped: boolean): void => {
+    if (left !== null && options.selection !== 'none') {
+      return;
+    }
     let completed = escaped;
     for (const key of keys) {
       if ((completed || key.key === 'Escape') && options.selection === 'none' && !options.inline) {
@@ -860,7 +896,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     running = true;
     let last: WaitingKey | null = null;
     try {
-      while (waitingKeys.length > 0 && activeElement(doc) === element && canRun(waitingKeys[0]!, last)) {
+      while (waitingKeys.length > 0 && (left !== null || activeElement(doc) === element) && canRun(waitingKeys[0]!, last)) {
         const key = waitingKeys.shift()!;
         last = key;
         escapeCloses = false;
@@ -868,12 +904,19 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         if (key.pasted !== undefined || element.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true, composed: true }))) {
           runDefault(key);
         }
+        if (left !== null) {
+          // For the popup the key may open, whose focus manager has not heard the focus leave.
+          noteReferenceFocusOut(element, left);
+        }
         if (waitingKeys.length === 0) {
           break;
         }
         // An Escape that closed another popup (a dialog around the input, or the popup the input is in) leaves the rest to its own
-        // hold, which runs them where the focus is then.
-        if (key.key === 'Escape' && !escapeCloses && holdBehindEscape(doc, waitingKeys.map((kept) => new KeyboardEvent('keydown', { ...kept })))) {
+        // hold, which runs them where the focus is then: behind a focus that has left, nowhere.
+        if (left !== null && key.key === 'Escape' && !escapeCloses) {
+          writeWaitingText();
+          waitingKeys = [];
+        } else if (key.key === 'Escape' && !escapeCloses && holdBehindEscape(doc, waitingKeys.map((kept) => new KeyboardEvent('keydown', { ...kept })))) {
           waitingKeys = [];
         } else if (!typesText(key) && actedSince) {
           askWhetherDone();
@@ -891,6 +934,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       }
       lookAgain();
     }
+    leaveBehindKeys();
   };
 
   const clickHighlighted = (event: KeyboardEvent): boolean => {
@@ -1037,7 +1081,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     ) {
       event.preventDefault();
       const last = chipIdsOf(doc.getElementById(options.chipsId)).at(-1);
-      if (last !== undefined) {
+      if (left !== null) {
+        // The rest were the chip's, which takes the focus from nowhere.
+        waitingKeys = [];
+      } else if (last !== undefined) {
         const behind = waitingKeys;
         doc.getElementById(last)?.focus();
         runAtChips(behind);
@@ -1102,7 +1149,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     return false;
   };
 
-  // The submission can click the form's button, which ends no key's wait (`onDocumentClick`).
+  // What the submission does is the Enter's own, as when a key runs that waited here.
   const runEnterDefault = (event: KeyboardEvent): void => {
     const nested = running;
     running = true;
@@ -1323,11 +1370,12 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     if (options.dismissId && target?.id === options.dismissId) {
       channel.report('OnDismiss', eventInfo(event));
     }
-    // A control the person clicks (Clear, a chip's remove button, a reset of the application) may change the value, and the keys
-    // before it would then choose over that. The press on an item has a rule of its own (`onPointerDownCapture`).
-    const list = options.listId ? doc.getElementById(options.listId) : null;
-    if (!channel.synchronous && !running && closest(target, CONTROLS) !== null && !contains(list, target)) {
-      dropWaiting();
+    // The keys that wait would choose over the reset of the input's form, as over Clear and a chip's remove button, which end the
+    // wait themselves (`waitEndKey`). Any other click leaves the Enter before it its choice, as Base UI's has run by then.
+    const reset = closest(target, 'button[type="reset"], input[type="reset"]') as HTMLButtonElement | HTMLInputElement | null;
+    // An input in its popup is outside the root's form, which it can't tell then.
+    if (reset?.form != null && (reset.form === element.form || options.insidePopup === true)) {
+      (element as ComboboxElement)[waitEndKey]?.();
     }
   };
 
@@ -1338,12 +1386,23 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   const onFocusOut = (event: FocusEvent): void => {
     // An Enter typed before the focus left chose its item first, as in Base UI, so the list still runs the keys it holds.
     const chooses = heldEnters.length > 0 || (lastEnter !== null && isListKeyHeld(element, lastEnter));
-    // C# opens the popup for a typed text although the focus has left meanwhile: the note closes it, as in Base UI.
-    writeWaitingText();
-    waitingKeys = [];
+    const waits = !running && !channel.synchronous && (chooses || waitingKeys.some((key) => key.key === 'Enter'));
+    if (waits) {
+      if (options.selection !== 'none') {
+        // Behind the last Enter only a query is left, which the popup's close would end.
+        waitingKeys = waitingKeys.slice(0, waitingKeys.map((key) => key.key).lastIndexOf('Enter') + 1);
+      }
+      if (waitingKeys.length > 0 || heldEnters.length > 0) {
+        left ??= event;
+      }
+    } else {
+      // C# opens the popup for a typed text although the focus has left meanwhile: the note closes it, as in Base UI.
+      writeWaitingText();
+      waitingKeys = [];
+    }
     const opening = openPending && !channel.synchronous;
     // An Escape can no longer reach this input before its next report (the independent review, 2026-12-01).
-    if (!chooses) {
+    if (!chooses && !waits) {
       openPending = false;
       expectListOpen(element, false);
     }
@@ -1360,6 +1419,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
   };
   const onFocusIn = (): void => {
+    left = null;
+    if (closeBehind?.leaves) {
+      closeBehind = null;
+    }
     dropReferenceFocusOut(element);
   };
   // An open that ends (canceled, or closed again) before a focus manager attached drops its note.
@@ -1376,6 +1439,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // Issue 543: the popup's unmount gives the input another text in this handle's update, which can trail the render that removed
   // the popup, so this queue holds the keys behind an Escape too, with those that wait already. The keys of an input inside its
   // popup wait in the Escape's own hold, and run where the focus returns to.
+  setCloseBehindOwnKeys(element, closeBehindEnter);
   const stopOwnKeyHold = setOwnKeyHold(element, () => options.insidePopup !== true);
   element.addEventListener('focusout', onFocusOut);
   element.addEventListener('focusin', onFocusIn);
@@ -1473,6 +1537,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         reconcileKeys(moved);
       }
       runWaitingKeys();
+      leaveBehindKeys();
     },
     dispose() {
       navigationKeys = [];
@@ -1483,6 +1548,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       stopTextWatch?.();
       stopWaitBound?.();
       stopOwnKeyHold();
+      setCloseBehindOwnKeys(element, null);
+      left = null;
+      closeBehind = null;
+      delete (element as ComboboxElement)[waitEndKey];
       expandedObserver.disconnect();
       highlightObserver.disconnect();
       element.removeEventListener('focusout', onFocusOut);
@@ -2091,6 +2160,9 @@ function attachChipRemove(element: HTMLElement, initial: ComboboxOptions, channe
     if (options.disabled || options.readOnly) {
       return;
     }
+    const input: ComboboxElement | null = options.inputId ? doc.getElementById(options.inputId) : null;
+    // The keys that still wait at the input could choose the chip's item again.
+    input?.[waitEndKey]?.();
     const verdict = channel.decide(REMOVE_POINT, event, 'stop');
     if (!channel.lastDecisionWasSynchronous) {
       channel.report('OnRemove', { event: eventInfo(event) });
@@ -2102,7 +2174,7 @@ function attachChipRemove(element: HTMLElement, initial: ComboboxOptions, channe
         event.stopPropagation();
       }
     }
-    (options.inputId ? doc.getElementById(options.inputId) : null)?.focus();
+    input?.focus();
   };
   const onClick = (event: MouseEvent): void => remove(event, false);
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -2172,7 +2244,7 @@ function attachInputPress(element: HTMLElement, initial: ComboboxOptions, channe
 // that is not disabled or read-only moves the focus to the input (ComboboxClear.tsx:111), after C#'s clear is dispatched.
 function attachPressDefault(element: HTMLElement, initial: ComboboxOptions): TwinHandle {
   let options = initial;
-  const input = (): HTMLElement | null => (options.inputId ? element.ownerDocument.getElementById(options.inputId) : null);
+  const input = (): ComboboxElement | null => (options.inputId ? element.ownerDocument.getElementById(options.inputId) : null);
   // ComboboxClear.tsx:98-100: every press keeps the focus where it is.
   const onMouseDown = (event: MouseEvent): void => {
     event.preventDefault();
@@ -2181,6 +2253,8 @@ function attachPressDefault(element: HTMLElement, initial: ComboboxOptions): Twi
     if (options.disabled || options.readOnly) {
       return;
     }
+    // The keys that still wait at the input would choose over the clear.
+    input()?.[waitEndKey]?.();
     input()?.focus();
   };
   element.addEventListener('mousedown', onMouseDown);

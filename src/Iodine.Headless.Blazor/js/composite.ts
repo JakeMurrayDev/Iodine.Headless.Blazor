@@ -1504,6 +1504,7 @@ const typedListOpen = Symbol('iodine.composite.typed-list-open');
 const heldKeysKeep = Symbol('iodine.composite.held-keys-keep');
 const heldKeysDrop = Symbol('iodine.composite.held-keys-drop');
 const heldKeyQuery = Symbol('iodine.composite.held-key-query');
+const ownKeysClose = Symbol('iodine.composite.own-keys-close');
 // Issue 547: a reference list handle tells, on its element, whether it holds an Enter or a Space that runs an item.
 const heldChoiceQuery = Symbol('iodine.composite.held-choice-query');
 // The review of the issue 541, 544 and 545 fixes (2026-12-21): a reference list handle tells, on its element, what its list
@@ -1528,6 +1529,7 @@ interface AttachedElement extends HTMLElement {
   [heldKeysKeep]?: () => void;
   [heldKeysDrop]?: () => void;
   [heldKeyQuery]?: (event: KeyboardEvent | null) => boolean;
+  [ownKeysClose]?: (close: () => void) => boolean;
   [heldChoiceQuery]?: () => boolean;
   [shownHighlightQuery]?: () => number | null | 'opening';
   [submenuArrival]?: () => void;
@@ -2583,6 +2585,20 @@ export function keepHeldKeys(element: Element): void {
  */
 export function dropListKeys(element: Element): void {
   (element as AttachedElement)[heldKeysDrop]?.();
+}
+
+/**
+ * Lets an input put a close of its list's popup behind the keys that wait at the input itself, for the Enter among them that was
+ * pressed before the focus left.
+ * @param element The input with a reference list handle.
+ * @param wait Takes the close and tells whether it waits; `null` ends it.
+ */
+export function setCloseBehindOwnKeys(element: Element, wait: ((close: () => void) => boolean) | null): void {
+  if (wait === null) {
+    delete (element as AttachedElement)[ownKeysClose];
+  } else {
+    (element as AttachedElement)[ownKeysClose] = wait;
+  }
 }
 
 /**
@@ -4281,6 +4297,19 @@ function leaveHeldKeys(state: ListState): void {
 // The focus left a list that still has to run an Enter pressed before: in Base UI the item ran first, and then the list closed.
 // The list closes behind that key, once, whoever asks, and takes no focus from where the person is.
 function closeBehindKeptKeys(state: ListState, to: Element | null, close: () => void): boolean {
+  // The keys that wait at the input come behind the list's own, and can hand it an Enter to hold.
+  const behindOwn = (): void => {
+    if (!closeBehindKeptKeys(state, null, close)) {
+      close();
+    }
+  };
+  const waiting = Array.from(state.handles).find((handle) => (handle.element as AttachedElement)[ownKeysClose]?.(behindOwn) === true);
+  if (waiting !== undefined) {
+    if (to !== null) {
+      noteMovedOn(state, waiting, to);
+    }
+    return true;
+  }
   if (state.heldForEnter === 0) {
     return false;
   }

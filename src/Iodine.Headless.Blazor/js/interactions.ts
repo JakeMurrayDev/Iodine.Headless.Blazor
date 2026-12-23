@@ -3788,11 +3788,16 @@ function createSessionDismissController(context: HandleContext): Controller {
       // so a press's compatibility `mousedown` does not request again before the commit arrives. While that close is in
       // flight a second one is kept as a drop (ADR 04 Amendments 2026-12-04): Base UI's sloppy `mousedown` closes again
       // after a canceled `pointerdown` close (useDismiss.ts:368-374, 586-612), and the drop is sent once C# answers so.
-      if (!state.disarmed || record.closeInFlight !== null) {
+      const close = (): void => {
         const answeredBefore = record.answered;
-        if (requestOpenChange(record, context.channel, false, 'outside-press', event) && record.answered === answeredBefore) {
+        if ((!state.disarmed || record.closeInFlight !== null) && requestOpenChange(record, context.channel, false, 'outside-press', event) && record.answered === answeredBefore) {
           state.disarmed = true;
         }
+      };
+      // An Enter that still waits, in the list or at its input, came before the press: its item runs first (2026-12-23).
+      const waits = record.dataRef.current[LIST_KEPT_KEYS_KEY] as CloseBehindKeptKeys | undefined;
+      if (waits?.(null, () => (record.open ? close() : undefined)) !== true) {
+        close();
       }
       clearInsideReactTree(record);
     }
