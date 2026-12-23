@@ -175,7 +175,7 @@ export async function holdReports(page: Page, matches: (text: string) => boolean
 export const exitCompletion = (text: string): boolean => text.includes('OnTransitionComplete') && /open\\?":false/.test(text);
 
 /** The SignalR messages of one binary WebSocket frame, each with its VarInt length prefix. */
-function splitMessages(frame: Buffer): Buffer[] {
+export function splitMessages(frame: Buffer): Buffer[] {
   const messages: Buffer[] = [];
   let offset = 0;
   while (offset < frame.length) {

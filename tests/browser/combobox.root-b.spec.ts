@@ -1,5 +1,5 @@
 import { type Locator } from '@playwright/test';
-import { delayCircuit, delayCircuitMessages, expect, holdCircuit, isScrollLocked, test, writeClipboard, type Page, type RenderMode } from './helpers';
+import { delayCircuit, delayCircuitMessages, expect, holdCircuit, isScrollLocked, splitMessages, test, writeClipboard, type Page, type RenderMode } from './helpers';
 import { center, gotoCombobox, moveTo, recorded, touchTest, type FixtureOptions } from './combobox.helpers';
 import { settle } from './suites/popupFixture';
 
@@ -1313,15 +1313,19 @@ test.describe('<Combobox.Root />', () => {
             setTimeout(() => server.send(message), 50);
           });
           let inputDue = 0;
-          server.onMessage((message) => {
-            const text = typeof message === 'string' ? message : message.toString('latin1');
-            // The input's options, a JSON string inside the interop call's arguments, its quotes escaped.
-            if (text.includes('\\u0022part\\u0022:\\u0022input\\u0022')) {
-              inputDue = Math.max(inputDue, Date.now() + 130);
-              setTimeout(() => socket.send(message), inputDue - Date.now());
-              return;
+          server.onMessage((frame) => {
+            // One message at a time: under load the server flushes a render batch in one frame with the input's options, and a
+            // batch delayed with them came after the next one, which ends the page's rendering.
+            for (const message of typeof frame === 'string' ? [frame] : splitMessages(frame)) {
+              const text = typeof message === 'string' ? message : message.toString('latin1');
+              // The input's options, a JSON string inside the interop call's arguments, its quotes escaped.
+              if (text.includes('\\u0022part\\u0022:\\u0022input\\u0022')) {
+                inputDue = Math.max(inputDue, Date.now() + 130);
+                setTimeout(() => socket.send(message), inputDue - Date.now());
+              } else {
+                setTimeout(() => socket.send(message), 50);
+              }
             }
-            setTimeout(() => socket.send(message), 50);
           });
         });
       }
