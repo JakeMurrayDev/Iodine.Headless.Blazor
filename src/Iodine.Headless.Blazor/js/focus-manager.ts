@@ -1058,6 +1058,30 @@ export function noteGuardFocus(popup: Element, guard: Element, from: Element | n
   }
 }
 
+/**
+ * Moves the focus from a focus guard to an element. When that element is another guard, the module that listens on it may
+ * not have loaded yet, so the guard the focus came from is kept for it while the focus stands there (issue 552, ADR 04
+ * Amendments 2026-12-23).
+ * @param element The element to focus, or none.
+ * @param from The guard the focus leaves.
+ */
+export function focusFromGuard(element: FocusableElement | null | undefined, from: Element | null): void {
+  if (isFocusGuard(element)) {
+    unheardGuardFocus.set(element, from);
+    element.addEventListener('focusout', () => unheardGuardFocus.delete(element), { once: true });
+  }
+  element?.focus();
+}
+
+/**
+ * The guard {@link focusFromGuard} took the focus from, for a guard that still has it.
+ * @param guard The guard that has the focus.
+ * @returns The guard the focus came from; nothing when the focus came another way.
+ */
+export function guardFocusOrigin(guard: Element): Element | null {
+  return unheardGuardFocus.get(guard) ?? null;
+}
+
 // Issue 552 (ADR 04 Amendments 2026-12-20): Base UI arms its return focus in the commit that shows the popup
 // (FloatingFocusManager.tsx:771-952), so a popup closed before this module's handle attached returns the focus all the
 // same. The element focused before the open is not known here: the default target is the anchor, else the element focused
@@ -1705,6 +1729,15 @@ function attachHandle(
 
     const previouslyFocusedElement = activeElement(doc);
 
+    // A close C# has committed reaches the session before the batch that hides the popup, whose `data-open` `open` follows. In
+    // Base UI both are one commit, so a frame after it finds the popup closed (ADR 04 Amendments 2026-12-23).
+    let closeCommitted = false;
+    const onCommitted = (details: SessionOpenChangeDetails): void => {
+      closeCommitted = !details.open;
+    };
+    const joined = session;
+    joined?.events.on('openchange', onCommitted);
+
     let ended = false;
     let initialFocusMark: PopupInitialFocus | null = null;
     const takeInitialFocus = (hadFocusInside = contains(floatingFocusElement, activeElement(doc))): void => {
@@ -1779,7 +1812,7 @@ function attachHandle(
       const preventScroll = elToFocus === floatingFocusElement;
       const shouldFocus = (element: FocusableElement = elToFocus): boolean => {
         // A popup that closed before this runs (tabbing out of a kept-mounted popup) does not pull focus back.
-        if (!open || disposed || (session !== null && hasMovedOn(session))) {
+        if (!open || disposed || closeCommitted || (session !== null && hasMovedOn(session))) {
           return false;
         }
 
@@ -1853,6 +1886,7 @@ function attachHandle(
 
     return () => {
       ended = true;
+      joined?.events.off('openchange', onCommitted);
       stopRepick?.();
       heldInitialFocus = null;
       clearListWait();
@@ -2297,21 +2331,22 @@ function attachHandle(
     }
     const reference = domReferenceElement();
     const [beforeOutside, afterOutside] = outsideGuards(portal);
+    const guard = before ? beforeGuard() : afterGuard();
     if (before) {
       preventReturnFocus = false;
       if (isOutsideEvent(event, portal)) {
-        getNextTabbable(reference)?.focus();
+        focusFromGuard(getNextTabbable(reference), guard);
       } else {
-        (previousFocusableElement(reference) ?? beforeOutside)?.focus();
+        focusFromGuard(previousFocusableElement(reference) ?? beforeOutside, guard);
       }
     } else {
       if (options.closeOnFocusOut !== false) {
         preventReturnFocus = true;
       }
       if (isOutsideEvent(event, portal)) {
-        getPreviousTabbable(reference)?.focus();
+        focusFromGuard(getPreviousTabbable(reference), guard);
       } else {
-        (nextFocusableElement(reference) ?? afterOutside)?.focus();
+        focusFromGuard(nextFocusableElement(reference) ?? afterOutside, guard);
       }
     }
   };

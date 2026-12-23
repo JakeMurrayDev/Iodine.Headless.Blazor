@@ -80,6 +80,7 @@ const {
 } = await import('./popup');
 import type { Offset, PopupGuardFocus, PopupOptions, PopupViewportReport } from './popup';
 import { compositeKeyBoundaryOf } from './dom';
+import { focusFromGuard } from './focus-manager';
 import { resetScrollLockForTest, scrollLockCount } from './scroll-lock';
 import { resetFrameScheduler } from './transitions';
 import { registerShadowRoot, type TwinHandle } from './twin';
@@ -1283,6 +1284,34 @@ describe('the trigger guards', () => {
     const after = await run('focusTarget');
     expect(document.activeElement).toBe(after.rendered.contentGuard);
     expect(after.reports).toEqual([]);
+  });
+
+  // The popup's own guard moves a Tab out of the popup onto the focus target, which then closes.
+  it('port: a focus target that took the focus out of the popup before its listeners came closes the popup and moves on', async () => {
+    const rendered = renderGuards();
+    const twin = createFakeTwin();
+    rendered.inside.focus();
+    rendered.contentGuard.focus();
+    focusFromGuard(rendered.focusTarget, rendered.contentGuard);
+    expect(document.activeElement).toBe(rendered.focusTarget);
+
+    attachTo(rendered.trigger, triggerOptions, twin);
+    await Promise.resolve();
+
+    expect(document.activeElement).toBe(rendered.after);
+    expect(twin.reported<PopupGuardFocus>('OnGuardFocus').map((report) => report.guard)).toEqual(['after']);
+  });
+
+  it('port: a focus target reached again from the trigger forgets the Tab out of the popup', async () => {
+    const rendered = renderGuards();
+    focusFromGuard(rendered.focusTarget, rendered.contentGuard);
+    rendered.trigger.focus();
+    rendered.focusTarget.focus();
+
+    attachTo(rendered.trigger, triggerOptions, createFakeTwin());
+    await Promise.resolve();
+
+    expect(document.activeElement).toBe(rendered.contentGuard);
   });
 
   it('port: the session watches over a guard\'s close in case the connection loses it', async () => {

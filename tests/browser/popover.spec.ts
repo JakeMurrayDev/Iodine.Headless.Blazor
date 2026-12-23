@@ -1170,6 +1170,22 @@ for (const [variant, name] of [['contained', 'contained triggers'], ['detached',
       await expect(page.getByTestId('popover-popup')).toHaveCount(0);
     });
 
+    // Issue 552 (ADR 04 Amendments 2026-12-23): the trigger's guards render with the open popup, before js/popup.js has loaded
+    // on a page's first popup. The Tab stood on the guard, and the popup stayed open.
+    test('port: a Tab out of the open popup before the trigger\'s focus guards are listened to closes it and moves the focus past the trigger', async ({ page, mode }) => {
+      const stalled = await stallModule(page, 'popup');
+      await goto(page, mode, { before: 'plain', after: 'plain', defaultOpen: true, inside: 'input', afterTrigger: 'focus-target' });
+      await expect(page.getByTestId('input-inside')).toBeFocused();
+      await expect.poll(stalled.hits).toBeGreaterThan(0);
+
+      await page.keyboard.press('Tab');
+      await expect(page.locator('[data-base-ui-focus-guard]:focus')).toHaveCount(1);
+      await stalled.release();
+
+      await expect(page.getByTestId('focus-target')).toBeFocused();
+      await expect(page.getByTestId('popover-popup')).toHaveCount(0);
+    });
+
     test('moves focus to the trigger when tabbing backward from the open popup then to the popup when tabbing forward', async ({ page, mode }) => {
       await goto(page, mode, { before: 'plain', after: 'plain', defaultOpen: true, inside: 'input' });
       await expect(page.getByTestId('input-inside')).toBeFocused();

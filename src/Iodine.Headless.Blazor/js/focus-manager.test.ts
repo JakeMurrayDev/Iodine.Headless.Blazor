@@ -3717,6 +3717,34 @@ describe('FloatingFocusManager', () => {
       expect(document.activeElement).toBe(app.outside);
     });
 
+    // ADR 04 Amendments 2026-12-23: C#'s answer can come before that frame and before the batch that hides the popup. No close is
+    // in flight any more then, and the popup still shows.
+    it('port: a close C# has committed before the initial focus\'s frame keeps the focus out of the popup that still shows', async () => {
+      const app = sessionApp();
+      // A guard moved the Tab past the trigger as the handle attached, and claimed the close.
+      app.outside.focus();
+      attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
+      expect(claimSessionClose(getSession(app.popup.token)!)).not.toBeNull();
+      // The microtask that asks for the frame.
+      await Promise.resolve();
+      app.popup.setOpen(false, 'focus-out');
+      await settle();
+
+      expect(document.activeElement).toBe(app.outside);
+    });
+
+    it('port: a popup C# opened again before the initial focus\'s frame takes that focus', { tags: ['coverage'] }, async () => {
+      const app = sessionApp();
+      app.reference.focus();
+      attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
+      await Promise.resolve();
+      app.popup.setOpen(false, 'none');
+      app.popup.setOpen(true, 'none');
+      await settle();
+
+      expect(document.activeElement).toBe(app.one);
+    });
+
     // A close another module asked for, which the connection loses; the next question is answered.
     const loseClose = (token: string): void => {
       const session = getSession(token)!;

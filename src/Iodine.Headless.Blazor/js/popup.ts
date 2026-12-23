@@ -26,7 +26,7 @@
 //   around it when the option says so (2026-12-01: a mark, not a native stop; dom's stopCompositeKeyAt).
 import { activeElement, cutoutPolygon, getCssDimensions, isShadowRoot, observeBackdropInsertions, ownerDocument, ownerWindow, stopCompositeKeyAt, styleWriter, type Dimensions, type StyleLayer, isPartOpen, OVERRIDDEN_MARKER } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
-import { getTabbableNearElement, isOutsideEvent, noteGuardFocus } from './focus-manager';
+import { getTabbableNearElement, guardFocusOrigin, isOutsideEvent, noteGuardFocus } from './focus-manager';
 import { acquireSession, awaitSessionAnswer, claimSessionClose, getSession, nameRelayTrigger, releaseSession, type InteractionSession } from './interactions';
 import { platform } from './platform';
 import { readPlacement } from './positioning';
@@ -1100,8 +1100,8 @@ function attachTrigger(trigger: HTMLElement, initial: PopupOptions, channel: Twi
   const onAfter = (event: FocusEvent): void => runAfter(event, event.currentTarget as HTMLElement);
 
   // Issue 552 (ADR 04 Amendments 2026-12-23): Base UI's guards render with their handlers. Here C# renders them before this
-  // module has loaded on a page's first popup, so a Tab out of the trigger can stand on one no listener has heard. It runs
-  // once C#'s call that brought the listeners is over.
+  // module has loaded on a page's first popup, so a Tab out of the trigger, or out of the popup, can stand on one no
+  // listener has heard. It runs once C#'s call that brought the listeners is over.
   const runMissed = (): void => {
     const focused = activeElement(trigger.ownerDocument);
     const missed = guards.find((element) => element !== null && element === focused);
@@ -1110,7 +1110,7 @@ function attachTrigger(trigger: HTMLElement, initial: PopupOptions, channel: Twi
     }
     queueMicrotask(() => {
       if (guards.includes(missed) && activeElement(trigger.ownerDocument) === missed) {
-        (missed === guards[0] ? runBefore : runAfter)(new FocusEvent('focusin', { relatedTarget: trigger }), missed);
+        (missed === guards[0] ? runBefore : runAfter)(new FocusEvent('focusin', { relatedTarget: guardFocusOrigin(missed) ?? trigger }), missed);
       }
     });
   };
