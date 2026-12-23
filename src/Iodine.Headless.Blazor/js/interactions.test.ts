@@ -5717,6 +5717,32 @@ describe('port: a trigger request in flight (Server)', () => {
     expect(presses(popup)).toEqual([true, true]);
   });
 
+  // The owner's list of 2026-12-24, 1 e (ADR 04 Amendments 2026-12-24, "a close asked for counts as closed for the trigger"): Enter, Escape
+  // and a press on the trigger. The press read the popup as open while the Escape's close was on its way, and closed it once more.
+  it.each([
+    ['pressed on the open popup', true],
+    ['pressed while its open was on its way', false],
+  ])('port: a press on the trigger behind an Escape C# has not answered opens the popup again, and the next one closes it: an Escape %s', (_, committed) => {
+    const options = { commit: committed };
+    const popup = harness(options);
+    popup.attachSession({ session: { dismiss: {} } });
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    press(button);
+    options.commit = false;
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    if (!committed) {
+      // C# commits the open, with the close still to run.
+      options.commit = true;
+      popup.setOpen(true, 'trigger-press', button.id, 'click');
+      options.commit = false;
+    }
+    press(button);
+    press(button);
+
+    expect([summary(popup).filter(([method]) => method === 'OnRequest'), presses(popup)]).toEqual([[['OnRequest', false, 'escape-key']], [true, true, false]]);
+  });
+
   // The second independent review of 2026-12-23: `l`, Escape, a press on a Combobox's Trigger, ArrowDown, Enter. The close's relay
   // ended the count of the press asked for after it, so the arrow and the Enter met a closed list and the form submitted.
   it('port: a press whose open C# has still to run stays the opening one when the close asked for before it commits', () => {
@@ -5736,6 +5762,48 @@ describe('port: a trigger request in flight (Server)', () => {
     popup.setOpen(true, 'trigger-press');
 
     expect([presses(popup).at(-1), whileOpen, behindClose, openingTriggerOf(session)]).toEqual([true, null, button, null]);
+  });
+
+  // The same with the dismissal's own close (2026-12-24): C# moves its answered counter for that close, which the page took for a
+  // refusal of the press behind it. The arrow and the Enter behind the press then met a closed list, and an Escape closed nothing.
+  it('port: C#\'s answer to an Escape leaves the press made behind it the opening one', async () => {
+    const options = { commit: true, channelAnswers: true, deferred: true };
+    const popup = harness(options);
+    popup.attachSession({ session: { dismiss: {} } });
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    const session = getSession(popup.token)!;
+    popup.setOpen(true, 'trigger-press', button.id);
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    options.commit = false;
+    press(button);
+    options.commit = true;
+    popup.runRequests();
+    await Promise.resolve();
+
+    expect([popup.open, presses(popup).at(-1), openingTriggerOf(session)]).toEqual([false, true, button]);
+  });
+
+  it('port: an Escape behind a press that opens the popup again is sent while the close before that press awaits C#', () => {
+    const popup = harness({ commit: false });
+    popup.attachSession({ session: { dismiss: {} } });
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    const escape = () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    press(button);
+    escape();
+    // A second one closes nothing more.
+    escape();
+    press(button);
+    escape();
+    escape();
+
+    expect(popup.requests.map(({ method, payload }) => [method, payload.open])).toEqual([
+      ['OnPress', true],
+      ['OnRequest', false],
+      ['OnPress', true],
+      ['OnRequest', false],
+    ]);
   });
 
   // `l` ArrowDown Enter `x` Tab in an Autocomplete, 2026-12-23: the letter that waited for the Enter opens the popup once the focus has

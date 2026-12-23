@@ -3592,8 +3592,10 @@ function createListState(session: InteractionSession, list: CompositeListOptions
     // FLT-STA-02: the session emits before it applies the state, so the effects read the emitted value.
     onOpenChange: (details) => {
       // The held keys belong to the open state they were pressed under. A close that comes while C# has a typed text still to
-      // answer is an earlier text's, and the keys are for the open that text asks for (the review of 2026-12-17).
-      if (details.open !== state.heldOpen && !(state.heldForText && !details.open)) {
+      // answer is an earlier text's, and the keys are for the open that text asks for (the review of 2026-12-17). So are those
+      // behind a press that opens the list again, whose earlier close commits now (ADR 04 Amendments 2026-12-24).
+      const earlier = !details.open && (state.heldForText || ((session.open || details.closes === true) && openingTriggerOf(session) !== null));
+      if (details.open !== state.heldOpen && !earlier) {
         if (!details.open && !session.open && details.closes !== true) {
           // A controlled `Open` the application left closed: no popup closed, the open was refused, as by a cancel. A popup C#
           // opened and closed again before the page heard of either did close, and its keys go with it.

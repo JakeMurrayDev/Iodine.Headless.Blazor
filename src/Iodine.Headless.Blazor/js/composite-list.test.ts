@@ -3499,6 +3499,51 @@ describe('list navigation rows without a Base UI title (port)', () => {
       });
     });
 
+    // The owner's list of 2026-12-24, 1 e: a press on the trigger behind an Escape opens the list again. The commit of the earlier
+    // open or of the Escape's close dropped the keys behind that press, so they chose nothing.
+    it.each([
+      ['has come', true],
+      ['is on its way too', false],
+    ])('port: after an Escape and a press behind it wait for the list of that press, where the open before the Escape %s', async (_, committed) => {
+      let hold = true;
+      const harness = app({ session: { deferred: true, channelAnswers: true, onOpenChange: (open, details) => (hold && open ? details.cancel() : undefined) } });
+      harness.popup.answering = false;
+      const chosen: string[] = [];
+      document.body.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && event.target !== harness.reference) {
+          chosen.push((event.target as HTMLElement).id);
+        }
+      });
+      const commitOpen = (): void => {
+        hold = false;
+        harness.setOpen(true, 'trigger-press');
+        hold = true;
+      };
+      harness.popup.updateSession({ session: { dismiss: {} } });
+      harness.reference.focus();
+      fireClick(harness.reference);
+      if (committed) {
+        commitOpen();
+      }
+      keyDown(harness.reference, 'Escape');
+      harness.reference.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }));
+      fireClick(harness.reference);
+      // A list a mouse opened highlights nothing: the first arrow goes to its first item.
+      const keys = ['ArrowDown', 'ArrowDown', 'Enter'].map((key) => keyDown(harness.reference, key));
+      if (!committed) {
+        commitOpen();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      harness.popup.runRequests();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect([keys.map((event) => event.defaultPrevented), harness.popup.open, chosen]).toEqual([[true, true, true], false, []]);
+
+      commitOpen();
+      await waitFor(() => {
+        expect(chosen).toEqual([harness.item(1).id]);
+      });
+    });
+
     // The second review of the fixes, 2026-12-16: the trigger of a Select of several values has no typeahead until its list opens.
     // The letter was lost, and the Enter after it took the chosen item out of the value.
     it.each(open)('port: a letter pressed after %s waits for the open list\'s typeahead where the closed trigger has none', async (_, request) => {

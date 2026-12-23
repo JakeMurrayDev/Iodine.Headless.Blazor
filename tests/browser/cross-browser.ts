@@ -205,6 +205,11 @@ export const OMITTED: readonly { reason: string; files: readonly string[] }[] = 
   },
   {
     reason:
+      'Presses on a trigger right behind the key that closes its popup, against a slow circuit and at several speeds. They guard the order of the requests and of C#\'s answers, which no engine changes.',
+    files: ['popup.reopen.spec.ts'],
+  },
+  {
+    reason:
       'Whole pages of the families above. scenarios.data.spec.ts is the one of them that types, filters and moves the focus between popups; the others read the DevTools protocol or Chromium\'s console.',
     files: ['scenarios.keys.spec.ts', 'scenarios.lifecycle.spec.ts', 'scenarios.overlays.spec.ts', 'scenarios.pace.spec.ts', 'scenarios.settings.spec.ts'],
   },
