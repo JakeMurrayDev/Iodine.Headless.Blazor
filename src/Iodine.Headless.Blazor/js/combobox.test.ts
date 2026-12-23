@@ -1812,6 +1812,30 @@ describe('an Escape on the popup C# opened again (port)', () => {
 
     expect(fake.reported('OnClear')).toHaveLength(1);
   });
+
+  // The comparison with WebAssembly, `l D N E T`: the close of the choice was on the page and its popup's unmount not, so the Escape was
+  // that popup's, and closed and cleared nothing.
+  it('port: on Server an Escape behind a close that has come waits until the popup has gone, then clears', { tags: ['coverage'] }, async () => {
+    const { harness, input, handle, fake } = setup();
+    const list = document.createElement('div');
+    list.id = `${harness.popup.token}-floating`;
+    document.body.append(list);
+    harness.setOpen(true);
+    input.setAttribute('aria-expanded', 'true');
+    handle.update(options({ open: true, mounted: true, hasValue: true, listId: list.id }));
+    harness.setOpen(false);
+    input.setAttribute('aria-expanded', 'false');
+
+    keyDown(input, 'Escape');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(fake.reported('OnClear')).toHaveLength(0);
+
+    list.remove();
+    handle.update(options({ open: false, mounted: false, hasValue: true, listId: list.id, keyAck: fake.reported<{ number: number }>('OnKeysWait').at(-1)!.number }));
+    await vi.waitFor(() => {
+      expect(fake.reported('OnClear')).toHaveLength(1);
+    });
+  });
 });
 
 // The Combobox audit's F6 (ADR 01's row "CMB-FOC-03, CMB-API-51, AUT-FOC-01", amended 2026-12-02): Base UI focuses the input

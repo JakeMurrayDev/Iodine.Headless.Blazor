@@ -722,12 +722,12 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // Whether the popup is closing for something that came before now (ADR 04 Amendments 2026-12-24, "what comes behind a close of a
   // Combobox"): the close is on its way, or it has come and the unmount, which gives the text back, has not. In Base UI the popup
   // has gone by the next key or press, unless an exit animation runs. A text typed since opens it again, and an Escape clears the
-  // value behind a close that has come.
+  // value as soon as the page has lost the popup.
   const isClosing = (event: KeyboardEvent | null): boolean =>
     !channel.synchronous &&
     options.inline !== true &&
     options.insidePopup !== true &&
-    (awaitsCloseAt(element) || (shownOpen && !openPending && event?.key !== 'Escape' && (options.open === true || options.mounted === true) && !isOpenAt(element) && !isExitingAt(element)));
+    (awaitsCloseAt(element) || (shownOpen && !openPending && (event?.key === 'Escape' ? isMounted() : options.open === true || options.mounted === true) && !isOpenAt(element) && !isExitingAt(element)));
 
   // Whether the list has still to open, to attach or to run the keys it holds itself.
   const isListBusy = (): boolean => listShownHighlight(element) === 'opening' || listHoldsKeys(element);
