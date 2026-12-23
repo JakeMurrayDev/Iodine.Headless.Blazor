@@ -24,6 +24,7 @@
       leaves the text to the root;
     - `filtered`: `basic` with the `items` as `FilteredItems` and no `Items`; the input handler filters them by the text (contains, ignoring
       case), at once or `filterDelay` milliseconds later (an awaited search);
+    - `name`: the root's name in the form, where a submit also records the last value change the page has heard of (`saved`); `required`;
     - `behind`: in the form, behind the root, a checkbox, a button that does nothing, a button of type `reset`, whose form the page answers by
       emptying the value it holds itself, and a second Combobox of the same items (`other-changes`); with `onChoice` the page answers a choice by
       moving the focus to the button that does nothing (`focus`) or by disabling the root for 800 ms (`disable`).
@@ -140,7 +141,13 @@
             }
         }
 
+        if (Query("name") is { } name)
+        {
+            rootParameters["Name"] = name;
+        }
+
         Flag("autoHighlight", "AutoHighlight");
+        Flag("required", "Required");
         Flag("modal", "Modal");
         Flag("readOnly", "ReadOnly");
         Flag("disabled", "Disabled");
@@ -300,7 +307,15 @@
         }
     }
 
-    private void OnSubmit() => Record("submits", "x");
+    // What an application that saves in its handler has been told by then.
+    private void OnSubmit()
+    {
+        Record("submits", "x");
+        if (Query("name") is not null)
+        {
+            Record("saved", (Records.GetValueOrDefault("data-value-changes") as string)?.Split(' ')[^1] ?? "nothing");
+        }
+    }
 
     private RenderFragment Wrapped(RenderFragment content) => builder =>
     {
@@ -322,21 +337,22 @@
 
             builder.OpenElement(6, "button");
             builder.AddAttribute(7, "type", "submit");
-            builder.AddContent(8, "Submit");
+            builder.AddAttribute(8, "data-testid", "submit");
+            builder.AddContent(9, "Submit");
             builder.CloseElement();
             builder.CloseElement();
         }
         else if (QueryFlag("outer") == true)
         {
-            builder.OpenElement(9, "div");
-            builder.AddAttribute(10, "data-testid", "outer");
-            builder.AddAttribute(11, "onkeydown", EventCallback.Factory.Create<KeyboardEventArgs>(this, OnOuterKeyDown));
-            builder.AddContent(12, content);
+            builder.OpenElement(10, "div");
+            builder.AddAttribute(11, "data-testid", "outer");
+            builder.AddAttribute(12, "onkeydown", EventCallback.Factory.Create<KeyboardEventArgs>(this, OnOuterKeyDown));
+            builder.AddContent(13, content);
             builder.CloseElement();
         }
         else
         {
-            builder.AddContent(13, content);
+            builder.AddContent(14, content);
         }
     };
 

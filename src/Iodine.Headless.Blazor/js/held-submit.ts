@@ -1,12 +1,13 @@
 // A submit that came before C#'s answer (the field and form audit's F7, 2026-12-01; the release-readiness work 2026-12-16,
-// the owner may overturn it), for the modules of the fields whose hidden input posts a value C# keeps: `number-field` and
-// `otp-field`. Base UI's hidden input takes each keystroke's value in the keystroke's own commit; here C#'s answer writes it,
-// a round trip later on Server, so a submit that came first (Enter right after typing) posted and validated the value before.
+// the owner may overturn it), for the modules of the fields whose hidden input posts a value C# keeps: `number-field`,
+// `otp-field` and, since 2026-12-24, `combobox`. Base UI's hidden input takes each keystroke's value in the keystroke's own commit;
+// here C#'s answer writes it, a round trip later on Server, so a submit that came first (Enter right after typing) posted and
+// validated the value before.
 //
 // The fields of a document or shadow root share one hold (the second round of the typing review, R2-1): a submit waits while
 // any field of its form is behind, and goes once. A hold of each field's own let the first field's answer send the form with
 // the second field's old value. Which form a field is in is asked when it matters, so a field can join, leave or move. The
-// build puts this file into one chunk, which both modules import.
+// build puts this file into one chunk, which the modules import.
 import { ownerWindow } from './dom';
 
 /** Marks a form while the `form` module issues a submission C# has confirmed, with the values it confirmed. */
@@ -136,7 +137,7 @@ export function holdSubmits(element: Element, field: PostingField): SubmitHold {
   const root: EventTarget = rootNode.nodeType === 11 ? rootNode : ownerWindow(element);
   let tree = trees.get(root);
   if (tree === undefined) {
-    tree = watch(root);
+    tree = watch(root, ownerWindow(element));
     trees.set(root, tree);
   }
   const { fields, settle, submit, stop } = tree;
@@ -155,7 +156,7 @@ export function holdSubmits(element: Element, field: PostingField): SubmitHold {
   };
 }
 
-function watch(root: EventTarget): FieldTree {
+function watch(root: EventTarget, win: Window): FieldTree {
   const fields = new Set<PostingField>();
   const held = new Map<HTMLFormElement, HeldSubmit>();
   const waits = (form: HTMLFormElement, by: PostingField | null) => {
@@ -230,8 +231,21 @@ function watch(root: EventTarget): FieldTree {
       submit.left = true;
     }
   };
+  // A Combobox waits for keys its list holds as well, and the list says nothing when it has run or dropped them: while a submit is
+  // held, the fields are asked at each frame.
+  let looking = 0;
+  const look = () => {
+    looking = win.requestAnimationFrame(() => {
+      settle();
+      if (held.size > 0) {
+        look();
+      }
+    });
+  };
   const hold = (form: HTMLFormElement, submit: HeldSubmit) => {
     held.set(form, submit);
+    win.cancelAnimationFrame(looking);
+    look();
     root.addEventListener('keydown', onLeave, true);
     root.addEventListener('pointerdown', onLeave, true);
   };
@@ -292,6 +306,7 @@ function watch(root: EventTarget): FieldTree {
     stop() {
       root.removeEventListener('click', onClick, true);
       root.removeEventListener('submit', onSubmit, true);
+      win.cancelAnimationFrame(looking);
       check();
     },
   };

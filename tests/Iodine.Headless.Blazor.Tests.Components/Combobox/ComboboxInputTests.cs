@@ -591,4 +591,31 @@ public sealed class ComboboxInputTests : IDisposable
 
         Assert.True(cut.Find("[data-testid=input]").HasAttribute("data-touched"));
     }
+
+    // ADR 04 Amendments 2026-12-24, "a submission waits for the value a Combobox posts": the hidden input tells which form that is. An
+    // input inside the popup stands in the portal, and one of a root with `Form` in any other form or in none.
+    [Theory(DisplayName = "port: the attach carries the root's hidden input where the input's own form can be another one")]
+    [Trait("Requirement", "CMB-FRM-02")]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(false, false, false)]
+    public async Task The_attach_carries_the_roots_hidden_input_where_the_forms_can_differ(bool inside, bool form, bool carried)
+    {
+        Dictionary<string, object?> root = new() { ["Name"] = "fruit", ["Items"] = (IReadOnlyList<string>)["apple"] };
+        if (form)
+        {
+            root["Form"] = "order";
+        }
+
+        IRenderedComponent<ComboboxHarness> cut = test.Context.Render<ComboboxHarness>(p => p.Add(x => x.RootParameters, root).Add(x => x.InputInsidePopup, inside));
+        if (inside)
+        {
+            await cut.InvokeAsync(() => cut.Instance.Root!.Store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.TriggerPress)));
+        }
+
+        JSRuntimeInvocation attach = test.Snap(test.Combobox, "attach").Last(invocation => invocation.Arguments[1] is string options && options.Contains("\"part\":\"input\"", StringComparison.Ordinal));
+
+        Assert.Equal(carried, ((string)attach.Arguments[1]!).Contains("\"submitFormElement\":0", StringComparison.Ordinal));
+        Assert.Equal(carried ? 1 : 0, (attach.Arguments[3] as object[])?.Length ?? 0);
+    }
 }

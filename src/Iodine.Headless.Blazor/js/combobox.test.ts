@@ -4495,3 +4495,197 @@ describe('the keys behind an Escape before the typed open (port)', () => {
     expect([backspace.defaultPrevented, input.value, texts(fake)]).toEqual([true, '', ['l', '']]);
   });
 });
+
+// The owner's list of 2026-12-24, 1 a (ADR 04 Amendments 2026-12-24, "a submission waits for the value a Combobox posts"): Base UI has
+// chosen, cleared or removed by the time a form is submitted. On Server C# does it a round trip later, so Save right behind the Enter
+// sent the text and the value from before, and C# heard of the submit before the choice.
+describe('a submission behind what changes the value (port)', () => {
+  interface FormSetup {
+    form: HTMLFormElement;
+    input: HTMLInputElement;
+    save: HTMLButtonElement;
+    fake: FakeTwin;
+    handle: TwinHandle;
+    /** The buttons the form was submitted with. */
+    submits: (string | undefined)[];
+  }
+
+  function setupForm(value: string, overrides: Partial<ComboboxOptions> = {}, synchronous = false): FormSetup {
+    const form = document.createElement('form');
+    const input = Object.assign(document.createElement('input'), { value, id: 'the-input' });
+    const list = document.createElement('div');
+    list.id = 'the-list';
+    list.innerHTML = '<div id="oslo" role="option">Oslo</div>';
+    const save = Object.assign(document.createElement('button'), { type: 'submit', name: 'save' });
+    form.append(input, save);
+    document.body.append(form, list);
+    const submits: (string | undefined)[] = [];
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      submits.push((event.submitter as HTMLButtonElement | null)?.name);
+    });
+    const fake = createFakeTwin({ synchronous });
+    const handle = createAttach(desktop)(input, options(overrides), fake.twin);
+    handles.push(handle);
+    input.focus();
+    return { form, input, save, fake, handle, submits };
+  }
+
+  const open = { open: true, mounted: true, listId: 'the-list' } as const;
+  const key = (input: HTMLInputElement, name: string): boolean => input.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, composed: true }));
+  function part(name: 'clear' | 'chip-remove' | 'chips', element: HTMLElement, setup: FormSetup, overrides: Partial<ComboboxOptions> = {}): void {
+    document.body.append(element);
+    handles.push(attach(element, options({ part: name, inputId: 'the-input', ...overrides }), createFakeTwin().twin));
+    expect(setup.input.isConnected).toBe(true);
+  }
+
+  const acts: [string, Partial<ComboboxOptions>, (setup: FormSetup) => void][] = [
+    ['an Enter that chose an item', open, ({ input }) => {
+      input.setAttribute('aria-activedescendant', 'oslo');
+      key(input, 'Enter');
+    }],
+    ['an Escape that cleared the closed input', { hasValue: true }, ({ input }) => key(input, 'Escape')],
+    ['a text that emptied the input', { hasValue: true }, ({ input }) => typeInto(input, '')],
+    ['the letter after a text that emptied the input', { hasValue: true }, ({ input }) => ['', 'l'].forEach((text) => typeInto(input, text))],
+    ['a Backspace that removes the last chip', { multiple: true, hasValue: true, chipsId: 'the-chips' }, ({ input }) => {
+      input.value = '';
+      key(input, 'Backspace');
+    }],
+    ['a press on an item', open, () => document.getElementById('oslo')!.click()],
+    ['a press on Clear', { hasValue: true }, (setup) => {
+      const clear = document.createElement('button');
+      part('clear', clear, setup);
+      clear.click();
+    }],
+    ['a press on a chip\'s remove button', { multiple: true, hasValue: true }, (setup) => {
+      const remove = document.createElement('button');
+      part('chip-remove', remove, setup);
+      remove.click();
+    }],
+    ['a Delete on a chip', { multiple: true, hasValue: true }, (setup) => {
+      const chips = document.createElement('div');
+      chips.innerHTML = '<div id="chip" tabindex="-1"></div>';
+      part('chips', chips, setup, { chipIds: ['chip'] });
+      chips.firstElementChild!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+    }],
+  ];
+
+  it.each(acts)('port: on Server a submission behind %s waits for C#, and goes once with its button', (_title, state, act) => {
+    const setup = setupForm('Bern', state);
+    act(setup);
+    setup.save.click();
+    const meanwhile = [...setup.submits];
+    const texts = setup.fake.reported('OnInputChange').length;
+    answer(setup.handle, setup.fake, { inputAck: texts });
+    answer(setup.handle, setup.fake, { inputAck: texts });
+
+    expect([meanwhile, setup.submits]).toEqual([[], ['save']]);
+  });
+
+  it.each(acts)('port: on WebAssembly a submission behind %s goes at once', { tags: ['coverage'] }, (_title, state, act) => {
+    const setup = setupForm('Bern', state, true);
+    act(setup);
+    setup.save.click();
+
+    expect(setup.submits).toEqual(['save']);
+  });
+
+  it('port: on Server a submission waits for the Enter that still waits itself', () => {
+    const { input, save, fake, handle, submits } = setupForm('');
+    const clicks: string[] = [];
+    document.getElementById('oslo')!.addEventListener('click', () => clicks.push('Oslo'));
+    handle.update(options(open));
+    typeInto(input, 'l');
+    input.setAttribute('aria-activedescendant', 'oslo');
+    key(input, 'Enter');
+    save.click();
+    const before = [clicks.length, submits.length];
+    answer(handle, fake, { ...open, inputAck: 1 });
+    const chosen = [clicks.length, submits.length];
+    answer(handle, fake, { inputAck: 1 });
+
+    expect([before, chosen, clicks.length, submits]).toEqual([[0, 0], [1, 0], 1, ['save']]);
+  });
+
+  it.each([
+    ['nothing', {}, () => {}],
+    ['a typed text', {}, ({ input }) => typeInto(input, 'l')],
+    ['an arrow', open, ({ input }) => key(input, 'ArrowDown')],
+    ['an Escape on the open popup', open, ({ input }) => key(input, 'Escape')],
+    ['an Enter that chose nothing', open, ({ input }) => key(input, 'Enter')],
+    ['a text that emptied an Autocomplete, which posts it', { selection: 'none' }, ({ input }) => typeInto(input, '')],
+    ['an answered choice', open, ({ input, handle, fake }) => {
+      input.setAttribute('aria-activedescendant', 'oslo');
+      key(input, 'Enter');
+      answer(handle, fake, {});
+    }],
+  ] satisfies [string, Partial<ComboboxOptions>, (setup: FormSetup) => void][])('port: on Server a submission behind %s goes at once', { tags: ['coverage'] }, (_title, state, act) => {
+    const setup = setupForm('', state);
+    act(setup);
+    setup.save.click();
+
+    expect(setup.submits).toEqual(['save']);
+  });
+
+  it('port: on Server a submission of another form goes at once', { tags: ['coverage'] }, () => {
+    const { input, form, save, submits } = setupForm('', open);
+    const other = document.createElement('form');
+    other.append(save);
+    other.addEventListener('submit', (event) => {
+      event.preventDefault();
+      submits.push('other');
+    });
+    form.after(other);
+    input.setAttribute('aria-activedescendant', 'oslo');
+    key(input, 'Enter');
+    save.click();
+
+    expect(submits).toEqual(['other']);
+  });
+
+  it('port: on Server a submission waits where the input is inside the popup, outside the form of the hidden input', () => {
+    const { form, save, submits } = setupForm('');
+    const hidden = document.createElement('input');
+    form.append(hidden);
+    const input = document.createElement('input');
+    document.body.append(input);
+    const fake = createFakeTwin();
+    const inside = { insidePopup: true, submitFormElement: 0, ...open } as const;
+    const handle = createAttach(desktop)(input, options(inside), fake.twin, [hidden]);
+    handles.push(handle);
+    input.setAttribute('aria-activedescendant', 'oslo');
+    key(input, 'Enter');
+    save.click();
+    const meanwhile = [...submits];
+    handle.update(options({ ...inside, keyAck: askedNumber(fake) }), [hidden]);
+
+    expect([meanwhile, submits]).toEqual([[], ['save']]);
+  });
+
+  it('port: on Server the submission an item press asks for goes with the selection, ahead of the Enter\'s answer', () => {
+    const { input, handle, submits } = setupForm('', open);
+    input.setAttribute('aria-activedescendant', 'oslo');
+    key(input, 'Enter');
+    handle.update(options({ submitRevision: 1 }));
+
+    expect(submits).toEqual([undefined]);
+  });
+
+  it('port: on Server a submission goes at the bound when the connection took the choice before it', async () => {
+    vi.useFakeTimers();
+    try {
+      const { input, save, fake, submits } = setupForm('', open);
+      input.setAttribute('aria-activedescendant', 'oslo');
+      fake.line.set('down');
+      key(input, 'Enter');
+      save.click();
+      const meanwhile = [...submits];
+      fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(30_000);
+
+      expect([meanwhile, submits]).toEqual([[], ['save']]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -1,0 +1,79 @@
+import type { Page } from '@playwright/test';
+import { delayCircuit } from './helpers';
+import { recorded } from './combobox.helpers';
+import { expect, test } from './helpers/test';
+
+// A form submitted right behind what changes a Combobox's value (ADR 04 Amendments 2026-12-24, "a submission waits for the value a
+// Combobox posts"). In Base UI the value has changed by then. On Server C# changes it a round trip later: the form sent the value and
+// the text from before, and the application heard of the submission before the choice. The submission waits for that answer.
+
+const CITIES = 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis';
+
+/** The root, the keys and presses (`@<test id>`, `#<name>` for a chip's remove button, `%<name>` for an option; `~<test id>` waits for the focus there), what the form sends and what C# has heard by then. */
+const rows: [Record<string, string>, string, string, string][] = [
+  [{}, 'l ArrowDown Enter @submit', 'city=Oslo', 'Oslo:item-press'],
+  [{}, 'l ArrowDown Enter Tab Enter', 'city=Oslo', 'Oslo:item-press'],
+  [{}, 'l ArrowDown Enter Enter', 'city=Oslo', 'Oslo:item-press'],
+  [{ required: 'true' }, 'l ArrowDown Enter @submit', 'city=Oslo', 'Oslo:item-press'],
+  [{ autoHighlight: 'true' }, 'l Enter @submit', 'city=Oslo', 'Oslo:item-press'],
+  [{}, 'l ArrowDown %Lima @submit', 'city=Lima', 'Lima:item-press'],
+  [{ defaultValue: 'Bern' }, 'ControlOrMeta+a Backspace @submit', 'city=', 'null:input-clear'],
+  [{ defaultValue: 'Bern' }, 'Escape @submit', 'city=', 'null:escape-key'],
+  [{ defaultValue: 'Bern', clear: 'true' }, '@clear @submit', 'city=', 'null:clear-press'],
+  [{ popupInput: 'true', trigger: 'true' }, '@trigger ~input l ArrowDown Enter @submit', 'city=Oslo', 'Oslo:item-press'],
+  [{ case: 'chips', defaultValues: 'Bern' }, 'l ArrowDown Enter @submit', 'city=Bern&city=Oslo', 'Bern,Oslo:item-press'],
+  [{ case: 'chips', defaultValues: 'Bern,Oslo' }, 'Backspace @submit', 'city=Bern', 'Bern:none'],
+  [{ case: 'chips', defaultValues: 'Bern,Oslo' }, 'ArrowLeft Delete @submit', 'city=Bern', 'Bern:none'],
+  [{ case: 'chips', defaultValues: 'Bern,Oslo' }, '#Bern @submit', 'city=Oslo', 'Oslo:chip-remove-press'],
+];
+
+/** What the form sent, as the browser would send it: behind the library's own listeners. */
+async function watchSubmits(page: Page): Promise<() => Promise<string[]>> {
+  await page.evaluate(() => {
+    const sent: string[] = [];
+    (window as unknown as { sent: string[] }).sent = sent;
+    window.addEventListener('submit', (event) => {
+      sent.push([...new FormData(event.target as HTMLFormElement).entries()].map(([name, value]) => `${name}=${String(value)}`).join('&'));
+    });
+  });
+  return () => page.evaluate(() => (window as unknown as { sent: string[] }).sent);
+}
+
+for (const [query, steps, sent, heard] of rows) {
+  for (const [pace, delay] of [[30, 50], [75, 100], [220, 100]] as const) {
+    const root = Object.entries(query).map(([name, value]) => `${name}=${value}`).join(' ') || 'one value';
+    test(`port: ${root}: ${steps}: the form sends "${sent}": ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, delay);
+      }
+      await page.goto(`/${mode}/combobox-root-b?${new URLSearchParams({ items: CITIES, form: 'true', name: 'city', ...query })}`);
+      const fixture = page.locator('[data-fixture="combobox-root-b"][data-interactive="true"][data-attached="true"]');
+      await expect(fixture).toBeAttached();
+      const submits = await watchSubmits(page);
+      if (query['popupInput'] === undefined) {
+        await page.getByTestId('input').focus();
+      }
+      for (const step of steps.split(' ')) {
+        if (step.startsWith('@')) {
+          await page.getByTestId(step.slice(1)).click();
+        } else if (step.startsWith('#')) {
+          await page.getByRole('button', { name: `Remove ${step.slice(1)}` }).click();
+        } else if (step.startsWith('~')) {
+          await expect(page.getByTestId(step.slice(1))).toBeFocused();
+        } else if (step.startsWith('%')) {
+          await page.getByRole('option', { name: step.slice(1), exact: true }).click();
+        } else {
+          await page.keyboard.press(step);
+        }
+        // The person's time, not the page's.
+        await page.waitForTimeout(pace);
+      }
+
+      await expect.poll(submits).toEqual([sent]);
+      await expect.poll(() => recorded(fixture, 'data-saved')).toEqual([heard]);
+      // Nothing more comes of it.
+      await page.waitForTimeout(3 * delay);
+      expect([await submits(), await recorded(fixture, 'data-saved')]).toEqual([[sent], [heard]]);
+    });
+  }
+}

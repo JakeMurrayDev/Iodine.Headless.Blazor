@@ -558,11 +558,12 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             InputId = id,
             DismissId = state.ElementIds.StartDismiss,
             SubmitRevision = state.SubmitRevision == 0 ? null : state.SubmitRevision,
-            SubmitFormElement = state.SubmitRevision != 0 && root.HiddenInput is not null ? 0 : null,
+            SubmitFormElement = (state.SubmitRevision != 0 || insidePopup || root.Form is not null) && root.HiddenInput is not null ? 0 : null,
             DecidesKeyDown = consumerKeyDown.IsHandler,
             FocusOnAttach = sync.Handle is null && root.TakeInputFocus(),
         };
-        // The hidden input travels with the update that moves the submit revision (AriaCombobox.tsx:945-948).
+        // The hidden input travels with the update that moves the submit revision (AriaCombobox.tsx:945-948), and with each one where
+        // the form it posts in need not be the input's own.
         TwinReferences? references = null;
         if (options.SubmitFormElement is not null && root.HiddenInput is { } hidden)
         {

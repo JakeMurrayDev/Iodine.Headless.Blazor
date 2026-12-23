@@ -25,6 +25,7 @@ import { dropListKeys, expectListOpen, highlightListEdge, holdListKey, isListKey
 import { activeElement, closest, contains, getTarget, isHTMLElement, isMouseWithinBounds, isScrollableY, ownerWindow, platform as runtimePlatform } from './dom';
 import { eventInfo } from './event-info';
 import { dropAwaitedFocusOut, dropReferenceFocusOut, noteReferenceFocusOut } from './focus-manager';
+import { holdSubmits } from './held-submit';
 import {
   holdBehindEscape,
   insertText,
@@ -145,6 +146,9 @@ const chipIdsKey = Symbol('iodine.combobox.chipIds');
 // On the input: ends the wait of the keys that have not run (`dropWaiting`), for the click on its Clear or on a chip's remove button.
 const waitEndKey = Symbol('iodine.combobox.waitEnd');
 
+/** Where an input keeps what another part calls when C# has yet to change the value for a key or a press on that part. */
+const valueChangeKey = Symbol('iodine.combobox.valueChange');
+
 // The chips whose removal the handle reported, with the report's delivery.
 const chipRemovalsKey = Symbol('iodine.combobox.chipRemovals');
 
@@ -152,6 +156,7 @@ interface ComboboxElement extends HTMLElement {
   [handleKey]?: TwinHandle;
   [chipIdsKey]?: readonly string[];
   [waitEndKey]?: () => void;
+  [valueChangeKey]?: (change: 'reported' | 'click') => void;
   [chipRemovalsKey]?: Map<string, Delivery>;
 }
 
@@ -262,7 +267,7 @@ function isStopVerdict(verdict: DecisionPolicy): boolean {
 // The input's handle
 // ---------------------------------------------------------------------------------------------------------------
 
-function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channel: TwinChannel, platform: Platform): TwinHandle {
+function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channel: TwinChannel, platform: Platform, initialReferences?: TwinReferences | null): TwinHandle {
   let options = initial;
   let composing = false;
   let compositionText: string | null = null;
@@ -327,6 +332,14 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   let forgottenNumber = 0;
   // Whether a key has acted on the input since that report, so its acknowledgement says nothing of what that key did.
   let actedSince = false;
+  // The value the form posts is C#'s (ADR 04 Amendments 2026-12-24, "a submission waits for the value a Combobox posts"): the number
+  // of the last report that changes it, and the last text that emptied the input, which clears a single selection.
+  let valueNumber = 0;
+  let clearedSeq = 0;
+  // Set while an Enter clicks its item, which it reports itself.
+  let choosing = false;
+  // The root's hidden input, sent where the input's own form can be another one.
+  let hidden = resolveReference<HTMLInputElement>(initialReferences, initial.submitFormElement);
   // Whether an Escape went to the open popup, whose close and text C# has still to bring.
   let escapeCloses = false;
   // Whether an arrow asked for the open of the closed popup, until the keys behind it have run.
@@ -403,6 +416,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       navigatedSinceText &&= text.trim() !== '';
       closingSeq = closes && !channel.synchronous ? seq : 0;
       emptiedSeq = typed && text.trim() === '' && !options.inline && !channel.synchronous && (options.open === true || pendingBefore || isOpenAt(element)) ? seq : 0;
+      if (text === '' && options.selection !== 'none' && options.multiple !== true && options.insidePopup !== true) {
+        clearedSeq = seq;
+      }
       escaped = false;
       // A text no key typed (a shortcut's edit, an undo, an input method's) is there already, so the keys that wait have nothing to
       // act on: an Enter among them, here or in the list, would submit this text or choose from its list.
@@ -544,6 +560,39 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   };
 
   const answeredNumber = (): number => Math.max(options.keyAck ?? 0, forgottenNumber);
+
+  // Whether the value the form posts has still to change for a key, a text or a press C# has not answered.
+  const valueAwaited = (): boolean => answeredNumber() < valueNumber || answeredSeq() < clearedSeq;
+
+  const postingForm = (): HTMLFormElement | null => hidden?.form ?? element.form;
+
+  // In Base UI the choice before a submission has been made, so on Server the form's submission waits for it: for the keys that
+  // wait here, for an Enter the list holds, and for C#'s answer. The submission of a key that runs now is that key's.
+  const submits = channel.synchronous
+    ? null
+    : holdSubmits(element, {
+        form: postingForm,
+        behind: () => !running && (heldEnters.length > 0 || waitingKeys.length > 0 || valueAwaited() || (lastEnter !== null && isListKeyHeld(element, lastEnter))),
+      });
+
+  // A press on an item or on Clear, or a chip's removal, changes the value as well: C# is asked to say when it has. The question
+  // has a number of its own, so no key waits for it. A press C# hears of from Blazor comes first; Blazor listens on the document.
+  const valueChanges = (change: 'reported' | 'click'): void => {
+    if (submits === null || postingForm() === null) {
+      return;
+    }
+    const number = (valueNumber = ++enterNumbers);
+    const ask = (): void => {
+      channel.report('OnKeysWait', { event: null, number });
+    };
+    if (change === 'click') {
+      ownerWindow(element).addEventListener('click', ask, { once: true });
+    } else {
+      ask();
+    }
+    boundWait();
+  };
+  (element as ComboboxElement)[valueChangeKey] = valueChanges;
   // Whether C# has acknowledged every numbered report.
   const answered = (): boolean => answeredNumber() >= sentNumber;
 
@@ -569,7 +618,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // Forgets all that keys wait for: its answer is lost, or has not come by the bound.
   const forgetAwaited = (): void => {
     lastEnter = null;
-    forgottenNumber = sentNumber;
+    forgottenNumber = Math.max(sentNumber, valueNumber);
     completingSeq = 0;
     closingSeq = 0;
     emptiedSeq = 0;
@@ -966,8 +1015,14 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     // parts.ts:46-58 (clickHighlightedItem): the selection is attributed to the keydown for the click only; the second report
     // ends the attribution, so a click that selected nothing leaves none for a later selection.
     channel.report('OnSelectionEvent', { event: eventInfo(event) });
-    item.click();
+    choosing = true;
+    try {
+      item.click();
+    } finally {
+      choosing = false;
+    }
     channel.report('OnSelectionEvent', { event: null, number: numberEnter() });
+    valueNumber = sentNumber;
     return true;
   };
 
@@ -1079,6 +1134,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       const verdict = channel.decide(CLEAR_POINT, event, fallback);
       if (!channel.lastDecisionWasSynchronous) {
         channel.report('OnClear', { event: eventInfo(event), number: numberReport(), ...closes });
+        valueNumber = sentNumber;
       }
       if (isStopVerdict(verdict)) {
         event.stopPropagation();
@@ -1088,6 +1144,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     if (event.key === 'Backspace' && element.value === '' && options.multiple && options.hasValue && options.chipsId) {
       channel.report('OnRemove', { event: eventInfo(event) });
       askWhetherDone();
+      valueNumber = sentNumber;
       return;
     }
     // CMB-KEY-07 (ComboboxInput.tsx:149-168): the key toward the previous chip at the input's start focuses the last chip.
@@ -1385,6 +1442,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   const onDocumentClick = (event: MouseEvent): void => {
     const target = getTarget(event) as Element | null;
     actedSinceText ||= target !== element;
+    const list = choosing || !options.listId ? null : doc.getElementById(options.listId);
+    if (list !== null && itemOf(list, target) !== null) {
+      valueChanges('click');
+    }
     // CMB-STR-07: the start dismiss button, found by the id C# rendered it with, while the popup is open and modal.
     if (options.dismissId && target?.id === options.dismissId) {
       channel.report('OnDismiss', eventInfo(event));
@@ -1558,11 +1619,13 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       // ComboboxItem.tsx:150-158, AriaCombobox.tsx:945-948: an item press of a root that submits on item click submits, once
       // its selection rendered (which this update follows), the hidden validation input's form, else the input's.
       const submit = options.submitRevision ?? 0;
+      hidden = resolveReference<HTMLInputElement>(references, options.submitFormElement);
       if (submit !== lastSubmit) {
         lastSubmit = submit;
-        const hidden = resolveReference<HTMLInputElement>(references, options.submitFormElement);
-        const form = hidden?.form ?? element.form;
-        if (form && typeof form.requestSubmit === 'function') {
+        const form = postingForm();
+        if (submits !== null) {
+          submits.submit((request) => request());
+        } else if (form && typeof form.requestSubmit === 'function') {
           form.requestSubmit();
         }
       }
@@ -1581,7 +1644,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         if (options.open !== true && options.mounted !== true) {
           escapeCloses = false;
         }
-        if (!awaitsEnter() && answered()) {
+        if (!awaitsEnter() && answered() && !valueAwaited()) {
           stopWaitBound?.();
           stopWaitBound = null;
         }
@@ -1591,8 +1654,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       }
       runWaitingKeys();
       leaveBehindKeys();
+      submits?.settle();
     },
     dispose() {
+      submits?.dispose();
       navigationKeys = [];
       navigatedItems = null;
       heldEnters = [];
@@ -1605,6 +1670,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       left = null;
       closeBehind = null;
       delete (element as ComboboxElement)[waitEndKey];
+      delete (element as ComboboxElement)[valueChangeKey];
       expandedObserver.disconnect();
       highlightObserver.disconnect();
       element.removeEventListener('focusout', onFocusOut);
@@ -2131,6 +2197,7 @@ function attachChips(element: ComboboxElement, initial: ComboboxOptions, channel
       const { id } = node;
       const removal = channel.report('OnRemove', { chipId: id, event: eventInfo(event) });
       removals.set(id, removal);
+      ((options.inputId ? doc.getElementById(options.inputId) : null) as ComboboxElement | null)?.[valueChangeKey]?.('reported');
       // A chip whose removal the connection lost is still there and takes the keys again.
       channel.whenUnanswered(removal, () => {
         if (removals.get(id) === removal) {
@@ -2221,6 +2288,7 @@ function attachChipRemove(element: HTMLElement, initial: ComboboxOptions, channe
     const verdict = channel.decide(REMOVE_POINT, event, 'stop');
     if (!channel.lastDecisionWasSynchronous) {
       channel.report('OnRemove', { event: eventInfo(event) });
+      input?.[valueChangeKey]?.('reported');
     }
     if (isStopVerdict(verdict)) {
       if (isKey) {
@@ -2310,6 +2378,7 @@ function attachPressDefault(element: HTMLElement, initial: ComboboxOptions): Twi
     }
     // The keys that still wait at the input would choose over the clear.
     input()?.[waitEndKey]?.();
+    input()?.[valueChangeKey]?.('click');
     input()?.focus();
   };
   element.addEventListener('mousedown', onMouseDown);
@@ -2335,7 +2404,7 @@ function attachPressDefault(element: HTMLElement, initial: ComboboxOptions): Twi
  * @returns The `attach` function.
  */
 export function createAttach(platform: Platform): typeof attach {
-  return (elementOrId, optionsJson, twinReference, _references, captures) => {
+  return (elementOrId, optionsJson, twinReference, references, captures) => {
     const element = resolveElement(elementOrId, captures?.[0]) as ComboboxElement;
     const existing = element[handleKey];
     if (existing) {
@@ -2346,7 +2415,7 @@ export function createAttach(platform: Platform): typeof attach {
     let handle: TwinHandle;
     switch (options.part ?? INPUT_PART) {
       case INPUT_PART:
-        handle = attachInput(element as HTMLInputElement, options, channel, platform);
+        handle = attachInput(element as HTMLInputElement, options, channel, platform, references);
         break;
       case POPUP_PART:
         handle = attachPopup(element, options, channel);
@@ -2390,7 +2459,7 @@ export function createAttach(platform: Platform): typeof attach {
  * @param elementOrId The element, or its id when the part has no element reference.
  * @param optionsJson The `ComboboxOptions` JSON.
  * @param twinReference The twin's object reference.
- * @param _references The references, which this module names none of.
+ * @param references The references: the root's hidden input, where the input's own form can be another one.
  * @param captures The capture ids C# sends beside the element, which find it inside a shadow root.
  * @returns The handle with `update(optionsJson)` and `dispose()`; the live handle when the element is already attached.
  */
@@ -2398,10 +2467,10 @@ function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
-  _references?: TwinReferences,
+  references?: TwinReferences,
   captures?: TwinCaptures,
 ): TwinHandle {
-  return createAttach(runtimePlatform)(elementOrId, optionsJson, twinReference, _references, captures);
+  return createAttach(runtimePlatform)(elementOrId, optionsJson, twinReference, references, captures);
 }
 
 // Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.

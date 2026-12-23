@@ -41,14 +41,14 @@ internal sealed class ComboboxHandleSync<TTwin, TOptions>
     /// <param name="twin">The part's twin.</param>
     /// <param name="target">The part's element.</param>
     /// <param name="options">The part's current options.</param>
-    /// <param name="references">The elements the options name, sent with an update; or <see langword="null"/>.</param>
+    /// <param name="references">The elements the options name, or <see langword="null"/>.</param>
     /// <returns>A task that completes when the module has the newest options.</returns>
     public Task SyncAsync(TTwin twin, Microsoft.AspNetCore.Components.ElementReference target, TOptions options, TwinReferences? references = null)
     {
         if (Handle is null && attaching is null)
         {
             sent = options;
-            attaching = twin.AttachAsync(target, options).AsTask();
+            attaching = twin.AttachAsync(target, options, references).AsTask();
         }
 
         return SyncCoreAsync(options, references);
