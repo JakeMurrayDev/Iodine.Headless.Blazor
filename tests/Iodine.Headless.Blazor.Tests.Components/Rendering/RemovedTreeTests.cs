@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Bunit;
 using Iodine.Headless.Blazor.Interop;
@@ -619,6 +620,63 @@ public sealed class RemovedTreeTests
 
         Assert.True(parts > 0 && problems.IsEmpty, $"{parts} parts, {problems.Count} problems:\n{string.Join('\n', problems.Order(StringComparer.Ordinal))}");
     }
+
+    // The complete run of 2026-12-23, a fault of the issue 553 fix: a callback that renders nothing (a collapsible's panel that
+    // its page takes out as it closes) counted as another element. The handles moved to an element that was not there, and the
+    // module, which reports the end of a close it has nothing to animate for, never reported it.
+    [Fact(DisplayName = "port: the behaviors of a part whose RenderFunction renders nothing stay as they are, and follow the next element it renders")]
+    [Trait("Requirement", "ADR04-element-change")]
+    public async Task The_behaviors_of_a_part_whose_render_function_renders_nothing_stay_and_follow_the_next_element()
+    {
+        ConcurrentBag<string> problems = [];
+        int parts = 0;
+        await Parallel.ForEachAsync(await PartsWithAsync(nameof(Button.RenderFunction)), Xunit.TestContext.Current.CancellationToken, async (part, _) =>
+        {
+            Type callback = part.Part.GetProperty(nameof(Button.RenderFunction))!.PropertyType;
+            object?[] values = ParameterPool.ValuesOf(part.Part.GetProperty(nameof(Button.RenderFunction))!, null)!;
+            Dictionary<string, object?> first = new(StringComparer.Ordinal) { [nameof(Button.RenderFunction)] = values[0] };
+            Dictionary<string, object?> nothing = new(StringComparer.Ordinal) { [nameof(Button.RenderFunction)] = RendersNothing(callback) };
+            Dictionary<string, object?> second = new(StringComparer.Ordinal) { [nameof(Button.RenderFunction)] = values[1] };
+            RecordingRuntime runtime = new();
+            await using BunitContext context = Context(runtime, new Instances(), new FailureLog());
+            IRenderedComponent<RemovableTree> cut = Mount(context, part.Mount, part.Path, first);
+            cut.Render();
+            await SettleAsync(cut, runtime);
+            string[] ids = [.. cut.FindAll("section[id]").Select(static element => element.Id!)];
+            RecordingRuntime.Handle[] before = [.. ids.SelectMany(runtime.Behaviors.HandlesOn)];
+            if (before.Length == 0)
+            {
+                return;
+            }
+
+            Interlocked.Increment(ref parts);
+            cut.Render(p => p.Add(x => x.Given, nothing));
+            await SettleAsync(cut, runtime);
+            RecordingRuntime.Handle[] without = [.. ids.SelectMany(runtime.Behaviors.HandlesOn)];
+            // The probe of an avatar's image is on its root's element and leaves with the image, which the root's content holds.
+            if (part.Part != typeof(AvatarRoot) && (!without.SequenceEqual(before) || Array.Exists(before, static handle => handle.Disposed)))
+            {
+                problems.Add($"{part.Mount}, {part.Part.Name}: [{string.Join(", ", without.Select(static handle => handle.Module))}] while it renders nothing, [{string.Join(", ", before.Select(static handle => $"{handle.Module}{(handle.Disposed ? " (released)" : string.Empty)}"))}] before");
+            }
+
+            cut.Render(p => p.Add(x => x.Given, second));
+            await SettleAsync(cut, runtime);
+            RecordingRuntime.Handle[] after = [.. cut.FindAll("article[id]").Select(static element => element.Id!).SelectMany(runtime.Behaviors.HandlesOn)];
+            if (Array.Exists(before, handle => !handle.Disposed) || after.Length < before.Length)
+            {
+                problems.Add($"{part.Mount}, {part.Part.Name}: [{string.Join(", ", after.Select(static handle => handle.Module))}] on the next element, [{string.Join(", ", before.Where(static handle => !handle.Disposed).Select(static handle => handle.Module))}] still on the first");
+            }
+        });
+
+        Assert.True(parts > 0 && problems.IsEmpty, $"{parts} parts, {problems.Count} problems:\n{string.Join('\n', problems.Order(StringComparer.Ordinal))}");
+
+        // A `RenderFragment<RenderProps<TState>>` of the part's state that adds no frame.
+        static Delegate RendersNothing(Type callback) =>
+            typeof(RemovedTreeTests).GetMethod(nameof(NoElement), BindingFlags.NonPublic | BindingFlags.Static)!
+                .MakeGenericMethod(callback.GetGenericArguments()[0]).CreateDelegate(callback);
+    }
+
+    private static RenderFragment NoElement<TProps>(TProps props) => static _ => { };
 
     [Theory(DisplayName = "port: a tree whose circuit is gone is removed without an error")]
     [Trait("Requirement", "ADR16-11")]
