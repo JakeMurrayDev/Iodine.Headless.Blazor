@@ -9,7 +9,8 @@
     (`value:reason:index`), plus here `input-item-presses` (the `IsItemPress` of each input change), `outer-escapes` (an Escape keydown that reached the
     wrapping div), `submits` (the form's submit). The query, for every case:
     - `items` (`|`-separated; absent for none; `emptyItems` for an empty list), `multiple` with `defaultValues` (`,`-separated), `defaultValue`, `defaultOpen`,
-      `autoHighlight`, `modal`, `readOnly`, `disabled`, `openOnInputClick` (`false`), `cancelItemPress` (the input handler cancels an item press's change);
+      `autoHighlight`, `modal`, `readOnly`, `disabled`, `openOnInputClick` (`false`), `cancelItemPress` (the input handler cancels an item press's change),
+      `refuse` (`open`: the page cancels an open a text asks for; `escape`: a close an Escape asks for);
     - `basic` (the default case): the Input (outside the popup, or in it with `popupInput`), a Trigger with `trigger` (its text is the root's ComboboxValue with
       `triggerValue`), a Clear with `clear`, a Portal > Positioner > Popup > List (the `items` as the root's, or `static` children), `empty` (a ComboboxEmpty), `animated` (the popup's
       class), `inline` (no popup), `outer` (a wrapping div that records Escape), `form` (a form around the root with a submit button), `listStyle`,
@@ -103,7 +104,7 @@
             }
         }
 
-        rootParameters["OnOpenChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<bool>>(this, RecordOpenChange);
+        rootParameters["OnOpenChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<bool>>(this, HandleOpenChange);
         rootParameters["OnOpenChangeComplete"] = EventCallback.Factory.Create<bool>(this, RecordOpenChangeComplete);
         rootParameters["OnInputValueChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<string>>(this, HandleInputChange);
         rootParameters["OnItemHighlighted"] = EventCallback.Factory.Create<ComboboxItemHighlightedEventArgs<string>>(this, RecordHighlight);
@@ -226,6 +227,16 @@
         {
             rootParameters[parameter] = true;
         }
+    }
+
+    private void HandleOpenChange(ValueChangeEventArgs<bool> args)
+    {
+        if (args.Details.Reason == Query("refuse") switch { "open" => EventReason.InputChange, "escape" => EventReason.EscapeKey, _ => null })
+        {
+            args.Details.Cancel();
+        }
+
+        RecordOpenChange(args);
     }
 
     // The consumer's cancel and write come before the records, which render the fixture: a render inside the handler that still

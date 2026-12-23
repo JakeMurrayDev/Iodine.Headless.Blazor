@@ -555,6 +555,13 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
   };
 
+  // The popup an Escape closed before it showed (`escaped`) is closing: its unmount has still to give the text back, so the keys
+  // behind that Escape wait for it, as behind one that met the open popup. No popup, no wait: C# refused the open.
+  const endEarlyEscape = (): void => {
+    escapeCloses ||= escaped && !channel.synchronous && options.mounted === true;
+    escaped = false;
+  };
+
   // Whether the last Enter has still to run, here or in the list, or C# to answer it.
   const awaitsEnter = (): boolean =>
     lastEnter !== null && (heldEnters.some((held) => held.event === lastEnter) || isListKeyHeld(element, lastEnter) || answeredNumber() < enterNumber);
@@ -1462,7 +1469,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   const expandedObserver = new MutationObserver(() => {
     if (element.getAttribute('aria-expanded') !== 'true') {
       // The popup the Escape closed has gone, and the next one's Enter is its own, also where C# sends no update between the two.
-      escaped = false;
+      endEarlyEscape();
       dropReferenceFocusOut(element);
     }
     runWaitingKeys();
@@ -1538,8 +1545,12 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         expectListOpen(element, 'answered');
       }
       const moved = listHighlightActs(element) !== acts;
-      if (!options.open && (options.inputAck ?? 0) >= openingSeq) {
+      if (options.open && answered()) {
+        // The application refused the Escape's close, so an Enter is the open list's again.
         escaped = false;
+      }
+      if (!options.open && (options.inputAck ?? 0) >= openingSeq) {
+        endEarlyEscape();
         if (left === null) {
           dropAwaitedFocusOut(element);
         }

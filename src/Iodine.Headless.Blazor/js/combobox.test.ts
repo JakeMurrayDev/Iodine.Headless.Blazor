@@ -4414,6 +4414,59 @@ describe('the keys behind an Escape before the typed open (port)', () => {
     expect([number > 0, backspace.defaultPrevented, duringExit, input.value, texts(fake)]).toEqual([true, true, 'l', 'Ber', ['l', 'Ber']]);
   });
 
+  // The third review of the last fixes, 2026-12-24. The Escape's close was answered, and nothing said that the popup's unmount had still to
+  // give the text back: an ArrowDown and an Enter pressed in that round trip met the closed input, and the Enter submitted the form.
+  it('port: on Server a key pressed once C# has closed the popup of an Escape before the typed open waits for the unmount', () => {
+    const { input, fake, handle } = setupInput('', { mounted: false });
+    input.focus();
+    typeInto(input, 'l');
+    press(input, 'Escape');
+    const keyAck = fake.reported<{ number?: number }>('OnClear')[0]?.number ?? 0;
+    handle.update(options({ value: '', inputAck: 0, open: true, mounted: true }));
+    handle.update(options({ value: 'l', valueRevision: 1, inputAck: 1, open: false, mounted: true, keyAck }));
+    const behind = [press(input, 'Enter'), press(input, 'x')].map((event) => event.defaultPrevented);
+    const meanwhile = input.value;
+    answerAll(handle, fake, { value: '', valueRevision: 2, inputAck: 1, open: false, mounted: false });
+
+    expect([behind, meanwhile, input.value]).toEqual([[true, true], 'l', 'x']);
+  });
+
+  it.each([
+    ['whose open the application refused', [{ open: false, mounted: false }]],
+    ['whose popup has gone', [{ open: true, mounted: true }, { open: false, mounted: true }, { open: false, mounted: false }]],
+    ['whose close the application refused', [{ open: true, mounted: true }]],
+  ] satisfies [string, Partial<ComboboxOptions>[]][])('port: on Server a key pressed behind an Escape before the typed open, %s, waits for nothing', { tags: ['coverage'] }, (_title, states) => {
+    const { input, fake, handle } = setupInput('', { mounted: false });
+    input.focus();
+    typeInto(input, 'l');
+    press(input, 'Escape');
+    const keyAck = fake.reported<{ number?: number }>('OnClear')[0]?.number ?? 0;
+    states.forEach((state) => handle.update(options({ value: 'l', valueRevision: 1, inputAck: 1, keyAck, ...state })));
+
+    expect(press(input, 'x').defaultPrevented).toBe(false);
+  });
+
+  it('port: on Server an Enter behind an Escape before the typed open, whose close the application refused, chooses from the list that stays', () => {
+    const { input, fake, handle } = setupInput('', { mounted: false });
+    const clicks: string[] = [];
+    const list = document.createElement('div');
+    list.innerHTML = '<div id="oslo" role="option">Oslo</div>';
+    list.addEventListener('click', (event) => clicks.push((event.target as Element).textContent ?? ''));
+    document.body.append(list);
+    input.focus();
+    typeInto(input, 'l');
+    press(input, 'Escape');
+    const keyAck = fake.reported<{ number?: number }>('OnClear')[0]?.number ?? 0;
+    handle.update(options({ value: 'l', valueRevision: 1, inputAck: 1, open: true, mounted: true }));
+    handle.update(options({ value: 'l', valueRevision: 1, inputAck: 1, open: true, mounted: true, keyAck }));
+    input.setAttribute('aria-expanded', 'true');
+    input.setAttribute('aria-activedescendant', 'oslo');
+    const enter = press(input, 'Enter');
+
+    list.remove();
+    expect([enter.defaultPrevented, clicks]).toEqual([true, ['Oslo']]);
+  });
+
   it('port: on Server the keys behind an Escape before the typed open type onto the text C# cleared, when it did not open the popup', () => {
     const { input, fake, handle } = setupInput('', { mounted: false });
     input.focus();

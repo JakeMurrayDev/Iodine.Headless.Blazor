@@ -431,3 +431,31 @@ for (const [pace, delay] of [[90, 50], [150, 50], [90, 100], [150, 100]] as cons
     });
   }
 }
+
+// The third review of the last fixes, 2026-12-24. An Escape before the list has shown closes it as it opens. C# answers that close a round
+// trip before the list's unmount gives the text back, and the keys pressed between the two met the closed input: the Enter submitted "l".
+// Where the application refuses that close, every later Enter submitted the form instead of choosing.
+const PAUSED: [string, Root, Ending][] = [
+  ['Combobox', combobox(), { text: 'Bern', value: 'Bern:item-press' }],
+  ['Combobox with autoHighlight', combobox({ autoHighlight: 'true' }), { text: 'Bern', value: 'Bern:item-press' }],
+  ['Combobox with Lima selected', combobox({ defaultValue: 'Lima' }), { text: 'Lima', value: 'Lima:item-press' }],
+  ['Combobox of several values', combobox({ case: 'chips' }), { text: '', value: 'Bern:item-press', open: true, chips: 'Bern' }],
+  ['Combobox whose application refuses the open a text asks for', combobox({ refuse: 'open' }), { text: '', value: 'null:escape-key', submits: [''] }],
+  ['Combobox whose application refuses the close an Escape asks for', combobox({ refuse: 'escape' }), { text: 'Oslo', value: 'Oslo:item-press' }],
+  ['mode="list"', autocomplete('list'), { text: 'l', value: 'l:input-change', submits: ['l'] }],
+  ['mode="both" with autoHighlight', autocomplete('both', { autoHighlight: 'true' }), { text: 'Oslo', value: 'Oslo:item-press' }],
+];
+for (const [name, root, ending] of PAUSED) {
+  for (const [delay, pause] of [[50, 300], [100, 450], [100, 600], [150, 750]] as const) {
+    test(`port: ${name}: l Escape, ${pause} ms, ArrowDown Enter: ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, delay);
+      }
+      const fixture = await open(page, mode, root);
+      await type(page, 'l Escape', 30);
+      await page.waitForTimeout(pause);
+      await type(page, 'ArrowDown Enter', 30);
+      await endsAs(page, fixture, ending, LATER);
+    });
+  }
+}
