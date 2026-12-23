@@ -50,7 +50,7 @@ On Blazor Server your C# runs at the other end of a network connection. The libr
 
 ### Keys and clicks that come early
 
-Keys pressed while a list is still opening wait for it, and then act on the list in the order they were pressed. If the connection lost the press that opens the list, the keys after it do nothing. Keys pressed right behind an <kbd>Escape</kbd> wait for the popup to close, and then act where the focus has gone; a letter typed into a field goes at once, unless the close gives the field back its own text (an `Autocomplete` that completes its text, a `Combobox` with chips): then it waits for that text. A press on the trigger of a popup waits in the same way until the trigger's script has loaded. Some early input is still lost or acts on something else. Most of it needs a connection with a delay of about 100 ms each way and someone who presses keys without a pause.
+Keys pressed while a list is still opening wait for it, and then act on the list in the order they were pressed. If the connection lost the press that opens the list, or the list closed while the connection was away, the keys after it do nothing. Keys pressed right behind an <kbd>Escape</kbd> wait for the popup to close, and then act where the focus has gone; a letter typed into a field goes at once, except in a `Combobox` or an `Autocomplete`: there it waits for the text that the close gives back. A press on the trigger of a popup waits in the same way until the trigger's script has loaded. Some early input is still lost or acts on something else. Most of it needs a connection with a delay of about 100 ms each way and someone who presses keys without a pause.
 
 | What you do | What happens |
 |---|---|
@@ -62,13 +62,13 @@ Keys pressed while a list is still opening wait for it, and then act on the list
 | Press <kbd>Tab</kbd> right after the arrow key that opens a `Combobox`. | The focus moves on, but the list opens and stays open until <kbd>Escape</kbd> or a press outside. |
 | Press <kbd>Tab</kbd> right after the <kbd>Enter</kbd> that chooses an item in a `Menubar`, in a submenu, or in a list at the end of a dialog. | The focus returns to the list's button instead of moving on. In a submenu the item may not run. |
 | Choose two items of a `Combobox` with chips and press <kbd>Tab</kbd>, all without a pause. | Only the first item is added. |
+| Delete the text of a `Combobox`, press an arrow key, <kbd>Enter</kbd> and <kbd>Tab</kbd>, all without a pause. | The focus moves on and the item isn't chosen. |
 | Open, close and open a submenu without a pause. | The next keys act on the parent menu, and can choose one of its items. |
 | Press <kbd>Enter</kbd> right after a letter typed in the filter of a `Menu`. | It runs the item that is highlighted on the page, which can still be the one from before that letter. With nothing highlighted, nothing runs. |
 | Type in a `Combobox` or an `Autocomplete` whose page sets `FilteredItems` after an awaited search, and press <kbd>Enter</kbd> before the results arrive. This also happens in WebAssembly. | With `AutoHighlight`, <kbd>Enter</kbd> chooses the first item of the results before the new text, as Base UI does. |
 | Open a `Combobox` with `FilteredItems` again with an arrow key while its list is still closing, in WebAssembly. | The list can open with no highlighted item, and <kbd>Enter</kbd> then submits the form. |
-| Type a letter within about two round trips of the <kbd>Enter</kbd> that closes a `Combobox` without a choice, or right after the <kbd>Escape</kbd> that closes the open list of a `Combobox` without chips. | The letter joins the text you typed, so the next choice can find no item. In WebAssembly the old text is gone first. |
+| Type a letter within about two round trips of the <kbd>Enter</kbd> that closes a `Combobox` without a choice. | The letter joins the text you typed, so the next choice can find no item. In WebAssembly the old text is gone first. |
 | Press <kbd>Escape</kbd> right after the arrow key or press that opens a `Combobox` whose `OnOpenChange` cancels the open. | The value stays. In WebAssembly, <kbd>Escape</kbd> clears it, as on a closed field. |
-| Delete the last letter of a `Combobox` or an `Autocomplete` with `AutoHighlight` and press an arrow key or <kbd>Enter</kbd> at once. | The key can start from the wrong item or from none, so another item is chosen, or the form is submitted without a choice. The field shows the item it chose. |
 | Type a letter right after the <kbd>Enter</kbd> that chooses an item of an `Autocomplete`, then press <kbd>Tab</kbd> or click elsewhere. | The letter joins the text you typed, and the chosen text is lost. |
 | Move the focus from your own code while a list opens. | The list still opens and takes the focus. |
 | Click right after choosing with <kbd>Enter</kbd> in a `Select` on Blazor Server while the connection drops. | The click and the keys typed right after it do nothing. |
