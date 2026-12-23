@@ -15,7 +15,8 @@
       class), `inline` (no popup), `outer` (a wrapping div that records Escape), `form` (a form around the root with a submit button), `listStyle`,
       `itemStyle`, `positionerWidth` (`full` or a length), `viewport` (`scroll`, `clip`: the wrappers of the scroll-reset titles);
     - `grid`: `rows` (rows `|`-separated, items `,`-separated, an item `value~label`), `groups`, `rtl`;
-    - `chips`: a Chips with a chip per selected value (a ChipRemove each) and the Input in it, then the popup;
+    - `chips`: a Chips with a chip per selected value (a ChipRemove each) and the Input in it, then the popup; `keyed` (`false`) leaves out the
+      chips' `@key`, so Blazor gives a chip that stays the next one's value;
     - `manual`, `reorder`, `dialog-inline`, `dialog-portal`: the scroll-reset titles' own renderings; `manual` with `uncontrolledText`
       leaves the text to the root;
     - `filtered`: `basic` with the `items` as `FilteredItems` and no `Items`; the input handler filters them by the text (contains, ignoring
@@ -443,7 +444,7 @@
                 <ValuesContent Context="selected">
                     @foreach (string value in selected)
                     {
-                        <ComboboxChip @key="value" aria-label="@value">
+                        <ComboboxChip @key="@(QueryFlag("keyed") == false ? null : value)" aria-label="@value">
                             @value
                             <ComboboxChipRemove aria-label="@($"Remove {value}")" />
                         </ComboboxChip>

@@ -30,6 +30,11 @@ internal sealed class ComboboxChipsBehavior : IAsyncDisposable
 
     private string[] chipIds = [];
 
+    // The element the handle is attached to, or being attached to.
+    private ElementReference? attachedTo;
+
+    private bool idsOnTheWay;
+
     private string? id;
 
     private bool disposed;
@@ -73,6 +78,11 @@ internal sealed class ComboboxChipsBehavior : IAsyncDisposable
             store.SetElementIds(ids => ids.Chips == own ? ids with { Chips = null } : ids);
         }
 
+        if (store?.Chips == context)
+        {
+            store.Chips = null;
+        }
+
         list.Dispose();
         if (twin is not null)
         {
@@ -86,12 +96,13 @@ internal sealed class ComboboxChipsBehavior : IAsyncDisposable
     public void Subscribe(ComboboxStore? cascaded, Func<ComboboxStore, SelectorSubscription<ComboboxStoreState>> subscribe)
     {
         store = ComboboxParts.RequireRoot(cascaded, services.Family);
+        store.Chips = context;
         SelectorSubscription<ComboboxStoreState> subscription = subscribe(store);
         subscription.Select(static state => state.HasSelectedValue);
         subscription.Select(static state => state.Disabled);
         subscription.Select(static state => state.ReadOnly);
         subscription.Select(static state => state.ElementIds.Input);
-        list.ItemsChanged += services.RequestRender;
+        list.ItemsChanged += OnOrderReported;
         twin = new ComboboxTwin(services.JSRuntime) { Decider = press.Decide };
         twin.InputPressed += snapshot => ConsumerTasks.Observe(services.InvokeAsync, () => OnInputPressAsync(snapshot), services.DispatchException);
         twin.RemoveRequested += request => ConsumerTasks.Observe(services.InvokeAsync, () => RemoveAsync(request), services.DispatchException);
@@ -162,21 +173,46 @@ internal sealed class ComboboxChipsBehavior : IAsyncDisposable
         await Task.WhenAll(listed, SyncTwinAsync(element));
     }
 
+    // The page moves the focus to a chip by these ids, so they go out right behind the render that shows the chips: a render of the
+    // container's own would send them once the page has acknowledged it, a round trip later. Many chips share one update.
     private void OnChipsChanged()
     {
-        string[] next = context.OrderedIds();
-        if (!next.AsSpan().SequenceEqual(chipIds))
+        if (attachedTo is not null && !idsOnTheWay)
         {
-            chipIds = next;
-            services.RequestRender();
+            idsOnTheWay = true;
+            ConsumerTasks.Observe(services.InvokeAsync, SendIdsAsync, services.DispatchException);
         }
+    }
+
+    private async Task SendIdsAsync()
+    {
+        await Task.Yield();
+        idsOnTheWay = false;
+        await SyncTwinAsync(attachedTo);
+    }
+
+    private void OnOrderReported()
+    {
+        foreach (ComboboxChipContext chip in context.InOrder)
+        {
+            Store.RecordShownValue(context, chip);
+        }
+
+        ConsumerTasks.Observe(services.InvokeAsync, () => SyncTwinAsync(attachedTo), services.DispatchException);
     }
 
     private async Task SyncTwinAsync(ElementReference? element)
     {
-        if (twin is null || element is not { } target)
+        if (disposed || twin is null || element is not { } target)
         {
             return;
+        }
+
+        attachedTo = target;
+        string[] ids = context.OrderedIds();
+        if (!ids.AsSpan().SequenceEqual(chipIds))
+        {
+            chipIds = ids;
         }
 
         ComboboxStoreState state = Store.State;
@@ -206,8 +242,11 @@ internal sealed class ComboboxChipsBehavior : IAsyncDisposable
     private async Task RemoveAsync(ComboboxRequest request)
     {
         ComboboxStore root = Store;
-        await root.ClearHighlightAsync(request.Event);
-        await root.RemoveAtAsync(request.Index, EventReason.None, request.Event);
+        if (context.Find(request.ChipId) is { } chip)
+        {
+            await root.ClearHighlightAsync(request.Event);
+            await root.RemoveChipAsync(chip, EventReason.None, request.Event);
+        }
     }
 }
 
@@ -308,6 +347,7 @@ internal sealed class ComboboxChipBehavior : IDisposable
     /// <param name="attributes">The part's attributes.</param>
     public void AddPartAttributes(AttributeList attributes)
     {
+        context.RendersOnTheWay++;
         ComboboxStoreState state = Store.State;
         attributes.Set("tabindex", "-1");
         if (state.Disabled)
@@ -338,7 +378,17 @@ internal sealed class ComboboxChipBehavior : IDisposable
     /// <summary>Sends the chip's element to the registry.</summary>
     /// <param name="element">The chip's element.</param>
     /// <returns>A task that completes when the registry has it.</returns>
-    public Task AfterRenderAsync(ElementReference? element) => disposed || item is null ? Task.CompletedTask : Task.WhenAll(item.AfterRenderAsync(element), SyncTwinAsync(element));
+    public Task AfterRenderAsync(ElementReference? element)
+    {
+        if (disposed || item is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        context.RendersOnTheWay--;
+        Store.RecordShownValue(chips!, context);
+        return Task.WhenAll(item.AfterRenderAsync(element), SyncTwinAsync(element));
+    }
 
     /// <summary>Determines whether the consumer's handler for an event renders on the element.</summary>
     /// <param name="eventName">The event's attribute name.</param>
@@ -393,7 +443,7 @@ internal sealed class ComboboxChipBehavior : IDisposable
 
     private void OnIndexChanged()
     {
-        context.SetIndex(item!.Index);
+        context.Index = item!.Index;
         chips!.Changed();
     }
 }
@@ -453,11 +503,6 @@ internal sealed class ComboboxChipRemoveBehavior : IAsyncDisposable
         }
 
         disposed = true;
-        if (chip is not null)
-        {
-            chip.IndexChanged -= services.RequestRender;
-        }
-
         button.Dispose();
         if (twin is not null)
         {
@@ -474,13 +519,12 @@ internal sealed class ComboboxChipRemoveBehavior : IAsyncDisposable
     {
         store = ComboboxParts.RequireRoot(cascaded, services.Family);
         chip = chipContext ?? throw ComboboxParts.MissingChip(services.Family);
-        chip.IndexChanged += services.RequestRender;
         SelectorSubscription<ComboboxStoreState> subscription = subscribe(store);
         subscription.Select(static state => state.Disabled);
         subscription.Select(static state => state.ReadOnly);
         subscription.Select(static state => state.ElementIds.Input);
         twin = new ComboboxTwin(services.JSRuntime) { Decider = Decide };
-        twin.RemoveRequested += request => ConsumerTasks.Observe(services.InvokeAsync, () => RemoveReportedAsync(request.Index, request.Event), services.DispatchException);
+        twin.RemoveRequested += request => ConsumerTasks.Observe(services.InvokeAsync, () => RemoveReportedAsync(request.Event), services.DispatchException);
     }
 
     /// <summary>Applies the part's parameters.</summary>
@@ -551,7 +595,6 @@ internal sealed class ComboboxChipRemoveBehavior : IAsyncDisposable
             Disabled = Disabled,
             ReadOnly = state.ReadOnly,
             InputId = state.ElementIds.Input,
-            Index = chip!.Index,
         };
         await sync.SyncAsync(twin, target, options);
     }
@@ -570,7 +613,7 @@ internal sealed class ComboboxChipRemoveBehavior : IAsyncDisposable
             return DecisionPolicy.Run;
         }
 
-        Task<ChangeEventDetails?> removing = Store.RemoveAtAsync(chip!.Index, EventReason.ChipRemovePress, snapshot);
+        Task<ChangeEventDetails?> removing = Store.RemoveChipAsync(chip!, EventReason.ChipRemovePress, snapshot);
         if (!removing.IsCompleted)
         {
             _ = Observe(removing);
@@ -582,14 +625,14 @@ internal sealed class ComboboxChipRemoveBehavior : IAsyncDisposable
 
     // On Server the decision falls back to the module's stop and the removal is reported: the consumer's onClick runs first,
     // a round trip late, and its PreventBaseUIHandler() still keeps the chip (ADR 04 Amendments 2026-11-10).
-    private async Task RemoveReportedAsync(int index, EventSnapshot @event)
+    private async Task RemoveReportedAsync(EventSnapshot @event)
     {
         if (!Removes || (IsClick(@event) && await clickHandlers.RunAsync("onclick", FieldConsumerHandlers.ToMouseEventArgs(@event))))
         {
             return;
         }
 
-        await Store.RemoveAtAsync(index, EventReason.ChipRemovePress, @event);
+        await Store.RemoveChipAsync(chip!, EventReason.ChipRemovePress, @event);
     }
 
     private static bool IsClick(EventSnapshot snapshot) => string.Equals(snapshot.Type, "click", StringComparison.Ordinal);

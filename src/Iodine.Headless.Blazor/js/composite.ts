@@ -5475,7 +5475,8 @@ function attachList(
       state.heldForEnter = state.heldKeys.length;
     };
     element[shownHighlightQuery] = () =>
-      holdingOpenOf(state, handle) === true || state.heldKeys.length > 0 ? 'opening' : isOpen(state, session) ? state.activeIndex : null;
+      // The initial highlight of an open can wait for the list's items: until it is there, the list has still to open.
+      holdingOpenOf(state, handle) === true || state.heldKeys.length > 0 || (state.initialSync !== null && isOpen(state, session)) ? 'opening' : isOpen(state, session) ? state.activeIndex : null;
     element[typedListOpen] = (expected, highlightsFirst, again) => {
       // Issue 541: under autoHighlight an emptied text keeps the highlight (AriaCombobox.tsx:1123-1189, ComboboxInput.tsx:
       // 311-316), so the keys typed before it, which Base UI ran in the list the text before showed, move on from the place

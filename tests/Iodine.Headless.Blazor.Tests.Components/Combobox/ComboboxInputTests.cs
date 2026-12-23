@@ -330,7 +330,7 @@ public sealed class ComboboxInputTests : IDisposable
         ComboboxTwin twin = test.TwinOf(ComboboxTwin.InputPart);
 
         await cut.InvokeAsync(() => twin.OnInputChange($$"""{"text":"ap","typed":true,"composing":false,"seq":1,"event":{{ComboboxTestContext.InputEvent}}}"""));
-        await cut.InvokeAsync(() => twin.OnClear($$"""{"index":-1,"pendingOpen":true,"event":{{ComboboxTestContext.Key("Escape")}}}"""));
+        await cut.InvokeAsync(() => twin.OnClear($$"""{"pendingOpen":true,"event":{{ComboboxTestContext.Key("Escape")}}}"""));
         await cut.InvokeAsync(gate.SetResult);
 
         ComboboxStore store = cut.Instance.Root!.Store;
@@ -356,11 +356,71 @@ public sealed class ComboboxInputTests : IDisposable
         await test.EchoAsync(cut);
         Assert.DoesNotContain("\"keyAck\"", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
 
-        await cut.InvokeAsync(() => twin.OnClear($$"""{"index":-1,"pendingOpen":true,"event":{{ComboboxTestContext.Key("Escape")}},"number":1}"""));
+        await cut.InvokeAsync(() => twin.OnClear($$"""{"pendingOpen":true,"event":{{ComboboxTestContext.Key("Escape")}},"number":1}"""));
 
         cut.WaitForAssertion(() => Assert.Contains("\"keyAck\":1", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal));
         Assert.Contains("\"open\":false", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
         await cut.InvokeAsync(gate.SetResult);
+    }
+
+    // The keys that wait at the input (ADR 04 Amendments 2026-12-23): the module asks whether C# is done with all it reported, and
+    // runs the next key at the answer, which has to follow the open that a text before it asks for.
+    [Fact(DisplayName = "port: the question of the keys that wait at the input is answered with the popup the text before it opened, also while the consumer's handlers run")]
+    [Trait("Requirement", "CMB-KEY-02")]
+    public async Task The_question_of_the_keys_that_wait_is_answered_with_the_popup_the_text_before_it_opened()
+    {
+        TaskCompletionSource gate = new();
+        IRenderedComponent<ComboboxHarness> cut = test.Context.Render<ComboboxHarness>(p => p.Add(x => x.RootParameters, new Dictionary<string, object?>
+        {
+            ["Items"] = (IReadOnlyList<string>)["apple", "banana"],
+            ["OnInputValueChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<string>>(this, (ValueChangeEventArgs<string> _) => gate.Task),
+            ["OnOpenChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<bool>>(this, (ValueChangeEventArgs<bool> _) => gate.Task),
+        }));
+        ComboboxTwin twin = test.TwinOf(ComboboxTwin.InputPart);
+        await cut.InvokeAsync(() => twin.OnInputChange($$"""{"text":"ap","typed":true,"composing":false,"seq":1,"event":{{ComboboxTestContext.InputEvent}}}"""));
+        await test.EchoAsync(cut);
+        Assert.DoesNotContain("\"keyAck\"", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
+
+        await cut.InvokeAsync(() => twin.OnKeysWait("""{"event":null,"number":1}"""));
+
+        cut.WaitForAssertion(() => Assert.Contains("\"keyAck\":1", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal));
+        Assert.Contains("\"inputAck\":1", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
+        Assert.Contains("\"open\":true", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
+        await cut.InvokeAsync(gate.SetResult);
+    }
+
+    // The clear of a highlight that a typed text asks for is a round trip to the list's module, and the key behind the text meets the
+    // cleared list in Base UI.
+    [Fact(DisplayName = "port: the question of the keys that wait behind a text is answered once the text's handler has cleared the highlight")]
+    [Trait("Requirement", "CMB-KEY-02")]
+    public async Task The_question_of_the_keys_that_wait_is_answered_once_the_highlight_is_cleared()
+    {
+        IRenderedComponent<ComboboxHarness> cut = test.Context.Render<ComboboxHarness>(p => p.Add(x => x.RootParameters, new Dictionary<string, object?>
+        {
+            ["Items"] = (IReadOnlyList<string>)["apple", "banana"],
+        }));
+        await test.EchoAsync(cut);
+        await test.TypeAsync(cut, "a");
+        string bananaId = cut.FindAll("[role=option]").Single(option => option.TextContent.Contains("banana", StringComparison.Ordinal)).Id!;
+        JSRuntimeInvocation list = test.Snap(test.Composite, "attach").Last(invocation => invocation.Arguments[1] is string options && options.Contains("\"virtual\":true", StringComparison.Ordinal));
+        CompositeTwin listTwin = ((DotNetObjectReference<CompositeTwin>)list.Arguments[2]!).Value;
+        await cut.InvokeAsync(() => listTwin.OnListHighlight($$"""{"index":1,"itemId":"{{bananaId}}","event":{{ComboboxTestContext.Key("ArrowDown")}},"revision":1000}"""));
+        JSRuntimeInvocationHandler clear = test.CompositeHandle.SetupVoid("update", invocation => invocation.Arguments[0] is string json && json.Contains("\"highlight\":{\"revision\":", StringComparison.Ordinal));
+        ComboboxTwin twin = test.TwinOf(ComboboxTwin.InputPart);
+        await cut.InvokeAsync(() => twin.OnInputChange($$"""{"text":"an","typed":true,"composing":false,"seq":90,"event":{{ComboboxTestContext.InputEvent}}}"""));
+
+        await cut.InvokeAsync(() => twin.OnKeysWait("""{"event":null,"number":1}"""));
+        string whileCleared = test.LastOptions(ComboboxTwin.InputPart);
+        await cut.InvokeAsync(clear.SetVoidResult);
+        // The update goes from the handler's continuation, which no render of the harness follows.
+        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+        while (!test.LastOptions(ComboboxTwin.InputPart).Contains("\"keyAck\":1", StringComparison.Ordinal) && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10, Xunit.TestContext.Current.CancellationToken);
+        }
+
+        Assert.DoesNotContain("\"keyAck\"", whileCleared, StringComparison.Ordinal);
+        Assert.Contains("\"keyAck\":1", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
     }
 
     // The keys behind an Escape (ADR 04 Amendments 2026-12-21): Base UI unmounts the popup and gives a single input its value's

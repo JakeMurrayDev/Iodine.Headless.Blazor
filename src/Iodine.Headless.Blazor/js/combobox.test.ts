@@ -18,7 +18,7 @@ import {
   resetInputSeqsForTest,
 } from './combobox';
 import { FOCUS_OUT_CLOSE_REPORT, attach as attachFocusManager, resetFocusManagerState } from './focus-manager';
-import { closeWitnessSawEndForTest, resetInteractionsForTest, submitImplicitly } from './interactions';
+import { resetInteractionsForTest, submitImplicitly } from './interactions';
 import { detectPlatform } from './platform';
 import type { TwinHandle } from './twin';
 import { resetFrameScheduler } from './transitions';
@@ -59,64 +59,177 @@ function typeInto(input: HTMLInputElement, text: string, inputType = 'insertText
   input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType }));
 }
 
-// Issue 543 (ADR 04 Amendments 2026-12-21): on Server the popup's unmount gives the input another text (an Autocomplete's typed
-// text in place of its completion, a multiple's typed text cleared) in this handle's update, after the render that removed the
-// popup. The keys held behind an Escape wait for that update, and only where the unmount writes another text: with an exit
-// animation it comes a round trip after the page shows the end.
-describe('the text the unmount gives back, for the keys behind an Escape', () => {
-  it('port: an Autocomplete input that shows a completion it did not type says the popup ended once its update shows it unmounted, with the typed text', () => {
-    const { input, handle } = setupInput('', { selection: 'none', open: true, mounted: true });
-    typeInto(input, 'b');
-    handle.update(options({ selection: 'none', open: true, mounted: true, value: 'banana', valueRevision: 1, inputAck: 1 }));
-    handle.update(options({ selection: 'none', open: false, mounted: true, value: 'banana', valueRevision: 1, inputAck: 1 }));
-    const whileMounted = [input.value, closeWitnessSawEndForTest(input)];
+// The number of the last report that asks C# for an acknowledgement (`keyAck`).
+function askedNumber(fake: FakeTwin): number {
+  const names = ['OnClear', 'OnSelectionEvent', 'OnEnterClose', 'OnKeysWait'];
+  return Math.max(0, ...names.flatMap((name) => fake.reported<{ number?: number }>(name).map((request) => request.number ?? 0)));
+}
 
-    handle.update(options({ selection: 'none', open: false, mounted: false, value: 'b', valueRevision: 2, inputAck: 1 }));
+// C#'s update with the state it has, which acknowledges every report until now.
+function answer(handle: TwinHandle, fake: FakeTwin, state: Partial<ComboboxOptions>): void {
+  handle.update(options({ ...state, keyAck: askedNumber(fake) }));
+}
 
-    expect([whileMounted, input.value, closeWitnessSawEndForTest(input)]).toEqual([['banana', false], 'b', true]);
+// The same, again as long as a key that ran on it asks anew: C#'s state does not change with those keys.
+function answerAll(handle: TwinHandle, fake: FakeTwin, state: Partial<ComboboxOptions>): void {
+  let number: number;
+  do {
+    number = askedNumber(fake);
+    answer(handle, fake, state);
+  } while (askedNumber(fake) > number);
+}
+
+// A key as the browser runs it: its keydown, and the letter it types where nothing prevented that.
+function typeKey(input: HTMLInputElement, key: string): boolean {
+  const prevented = !input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, composed: true }));
+  if (!prevented) {
+    typeInto(input, key === 'Backspace' ? input.value.slice(0, -1) : `${input.value}${key}`, key === 'Backspace' ? 'deleteContentBackward' : 'insertText');
+  }
+  return prevented;
+}
+
+// Issue 543 (ADR 04 Amendments 2026-12-21 and 2026-12-23): on Server the popup's unmount gives the input another text (an
+// Autocomplete's typed text in place of its completion, a multiple's typed text cleared, a single one's label) in this handle's
+// update, a round trip or more after the Escape. The input holds the keys behind the Escape until that update.
+describe('the keys behind an Escape on the open popup (port)', () => {
+  const cleanups: Array<() => void> = [];
+
+  afterEach(() => {
+    for (const cleanup of cleanups.splice(0)) {
+      cleanup();
+    }
+    resetInteractionsForTest();
   });
 
-  it('port: an input whose unmount writes no other text says the popup ended while it is still mounted: a multiple one already empty, an Autocomplete showing its typed text', () => {
-    const multiple = setupInput('', { multiple: true, open: false, mounted: true });
-    const autocomplete = setupInput('', { selection: 'none', open: true, mounted: true });
-    typeInto(autocomplete.input, 'b');
-    autocomplete.handle.update(options({ selection: 'none', open: false, mounted: true, value: 'b', valueRevision: 1, inputAck: 1 }));
+  // An open popup of C#'s whose input shows `value`, with `typed` typed into it.
+  function setupOpen(typed: string, state: Partial<ComboboxOptions>): { input: HTMLInputElement; fake: FakeTwin; handle: TwinHandle; popup: ReturnType<typeof createPopupHarness>; floating: HTMLElement; press: (key: string) => KeyboardEvent } {
+    const popup = createPopupHarness({ open: true, deferred: true });
+    cleanups.push(() => popup.dispose());
+    popup.attachSession({ session: { dismiss: {}, mounted: true } });
+    const input = document.createElement('input');
+    document.body.append(input);
+    popup.attachTrigger(input);
+    const floating = document.createElement('div');
+    document.body.append(floating);
+    popup.attachFloating(floating);
+    const fake = createFakeTwin();
+    const handle = createAttach(desktop)(input, options({ ...state, open: true, mounted: true, value: '' }), fake.twin);
+    handles.push(handle);
+    input.focus();
+    typeInto(input, typed);
+    handle.update(options({ ...state, open: true, mounted: true, inputAck: 1, valueRevision: 1 }));
+    const press = (key: string): KeyboardEvent => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, composed: true });
+      input.dispatchEvent(event);
+      return event;
+    };
+    return { input, fake, handle, popup, floating, press };
+  }
 
-    expect([closeWitnessSawEndForTest(multiple.input), closeWitnessSawEndForTest(autocomplete.input)]).toEqual([true, true]);
+  it.each([
+    ['an Autocomplete whose highlight fills the input', 'b', { selection: 'none', value: 'banana' }, 'b', 'bx'],
+    ['an Autocomplete that shows the typed text', 'b', { selection: 'none', value: 'b' }, 'b', 'bx'],
+    ['an input of several values', 'l', { multiple: true, value: 'l' }, '', 'x'],
+    ['an input of several values with no text', '', { multiple: true, value: '' }, '', 'x'],
+    ['a single input', 'b', { hasValue: true, value: 'b' }, 'Bern', 'Bernx'],
+  ] as const)('port: on Server a letter behind an Escape on %s waits for the update that shows the popup unmounted, and types onto its text', async (_, typed, state, after, text) => {
+    vi.useFakeTimers();
+    try {
+      const { input, fake, handle, popup, floating, press } = setupOpen(typed, state);
+      press('Escape');
+      const letter = press('x');
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      // C# has answered the Escape with the close, and the popup is still mounted.
+      answer(handle, fake, { ...state, open: false, mounted: true, inputAck: 1, valueRevision: 1 });
+      await vi.advanceTimersByTimeAsync(50);
+      const whileMounted = input.value;
+
+      popup.updateSession({ session: { mounted: false } });
+      floating.remove();
+      answer(handle, fake, { ...state, open: false, mounted: false, inputAck: 1, value: after, valueRevision: 2 });
+
+      expect([letter.defaultPrevented, whileMounted, input.value]).toEqual([true, state.value, text]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it('port: a multiple input whose typed text the unmount clears says the popup ended only once its update shows it unmounted', () => {
-    const { input, handle } = setupInput('', { multiple: true, open: true, mounted: true });
-    typeInto(input, 'l');
-    handle.update(options({ multiple: true, open: false, mounted: true, value: 'l', valueRevision: 1, inputAck: 1 }));
-    const whileMounted = closeWitnessSawEndForTest(input);
+  // Base UI gives an Autocomplete and a root of several values their text in the Escape's own commit, and a single input its
+  // label once the exit animation has ended: a letter typed during that animation opens the popup again with the typed text.
+  // Another key would meet the closing list and act on its highlight, so it waits for the popup to go (the review of 2026-12-20).
+  it.each([
+    ['a single input takes a letter', 'x', { hasValue: true, value: 'b' }, 'bx'],
+    ['a single input keeps a Backspace waiting', 'Backspace', { hasValue: true, value: 'b' }, 'b'],
+    ['an Autocomplete keeps a letter waiting', 'x', { selection: 'none', value: 'banana' }, 'banana'],
+  ] as const)('port: on Server %s while the popup an Escape closed runs its exit animation', (_, key, state, text) => {
+    const { input, fake, handle, popup, floating, press } = setupOpen('b', state);
+    floating.getAnimations = () => [{ playState: 'running' } as Animation];
+    press('Escape');
+    press(key);
+    popup.runRequests();
+    answer(handle, fake, { ...state, open: false, mounted: true, inputAck: 1, valueRevision: 1 });
 
-    handle.update(options({ multiple: true, open: false, mounted: false, value: '', valueRevision: 2, inputAck: 1 }));
-
-    expect([whileMounted, closeWitnessSawEndForTest(input)]).toEqual([false, true]);
+    expect(input.value).toBe(text);
   });
 
-  // The keys behind an Escape (ADR 04 Amendments 2026-12-21): a single Combobox's unmount writes its value's label, and a
-  // Backspace run once the page showed the end, before that update, emptied the typed text, which cleared the value. The input
-  // takes for that label the text C# gave it with the popup unmounted.
-  it('port: a single input with a typed text says the popup ended only once its update shows it unmounted, with its value\'s label', () => {
-    const { input, handle } = setupInput('Bern', { hasValue: true, value: 'Bern', open: false, mounted: false });
-    typeInto(input, 'b');
-    handle.update(options({ hasValue: true, value: 'b', valueRevision: 1, inputAck: 1, open: true, mounted: true, listId: 'single-list' }));
-    handle.update(options({ hasValue: true, value: 'b', valueRevision: 1, inputAck: 1, open: false, mounted: true, listId: 'single-list' }));
-    const whileMounted = closeWitnessSawEndForTest(input);
+  // CMB-KEY-05: Base UI's Escape on a popup that is closing finds it mounted and clears nothing; once it has unmounted, the Escape
+  // is the closed input's. The exit can be over before C#'s answer comes, so the page says which of the two it was.
+  it.each([
+    ['clears nothing while the popup runs its exit animation', true, 0],
+    ['clears once the popup has gone without one', false, 1],
+  ] as const)('port: on Server a second Escape right behind the one that closes the popup %s', async (_, animated, clears) => {
+    vi.useFakeTimers();
+    try {
+      for (const state of [{ hasValue: true, value: 'Bern' }, { selection: 'none', hasValue: true, value: 'Bern' }, { multiple: true, hasValue: true, value: '' }] as const) {
+        const { fake, handle, popup, floating, press } = setupOpen('', state);
+        const list = document.createElement('div');
+        list.id = 'escaped-list';
+        floating.append(list);
+        handle.update(options({ ...state, listId: list.id, open: true, mounted: true, inputAck: 1, valueRevision: 1 }));
+        floating.getAnimations = () => (animated ? [{ playState: 'running' } as Animation] : []);
+        ['Escape', 'Escape'].forEach((key) => press(key));
+        // The page shows the close, and the exit ends, before C# has answered.
+        popup.runRequests();
+        await vi.advanceTimersByTimeAsync(50);
+        floating.getAnimations = () => [];
+        await vi.advanceTimersByTimeAsync(50);
+        popup.updateSession({ session: { mounted: false } });
+        floating.remove();
+        answerAll(handle, fake, { ...state, open: false, mounted: false, inputAck: 1, valueRevision: 1 });
 
-    handle.update(options({ hasValue: true, value: 'Bern', valueRevision: 2, inputAck: 1, open: false, mounted: false, listId: 'single-list' }));
-
-    expect([whileMounted, input.value, closeWitnessSawEndForTest(input)]).toEqual([false, 'Bern', true]);
+        expect([state, fake.reported('OnClear').length]).toEqual([state, clears]);
+        resetInputSeqsForTest();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it('port: a single input that shows the text it had closed says the popup ended while it is still mounted', { tags: ['coverage'] }, () => {
-    const { input, handle } = setupInput('Bern', { hasValue: true, value: 'Bern', open: false, mounted: false });
-    handle.update(options({ hasValue: true, value: 'Bern', open: true, mounted: true, listId: 'gone-list' }));
-    handle.update(options({ hasValue: true, value: 'Bern', open: false, mounted: true, listId: 'gone-list' }));
+  // The Escape's own hold (interactions) runs the keys behind it where the focus returns to: an input inside the popup leaves
+  // the page with it.
+  it('port: on Server an input inside the popup leaves the keys behind its Escape to the hold that Escape started', async () => {
+    vi.useFakeTimers();
+    try {
+      const { input, popup, floating, press } = setupOpen('b', { insidePopup: true, value: 'b' });
+      const trigger = document.createElement('button');
+      document.body.append(trigger);
+      const heard: string[] = [];
+      trigger.addEventListener('keydown', (event) => heard.push(event.key));
+      press('Escape');
+      const arrow = press('ArrowDown');
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      popup.updateSession({ session: { mounted: false } });
+      input.remove();
+      floating.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
 
-    expect(closeWitnessSawEndForTest(input)).toBe(true);
+      expect([arrow.defaultPrevented, heard]).toEqual([true, ['ArrowDown']]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
@@ -454,6 +567,7 @@ describe('the input', () => {
     expect(fake.reported<{ pendingOpen?: boolean }>('OnClear').map((request) => request.pendingOpen)).toEqual([undefined]);
     expect(outside).toEqual(['bubbled']);
 
+    answer(handle, fake, { value: '', valueRevision: 2, inputAck: 1, open: false, mounted: false });
     typeInto(input, 'zzz');
     input.dispatchEvent(new FocusEvent('focusout'));
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
@@ -486,16 +600,22 @@ describe('the input', () => {
     expect(outside).toEqual([]);
   });
 
-  it('port: on Server the Escape after a close clears once the popup list left the document, though the update still says mounted', () => {
+  it('port: on Server the Escape behind the one that closed the popup clears once the update says the popup unmounted', () => {
     const list = document.createElement('div');
     list.id = 'gone-list';
     document.body.append(list);
-    const { input, fake } = setupInput('apple', { hasValue: true, mounted: true, listId: 'gone-list' });
+    const { input, fake, handle } = setupInput('apple', { hasValue: true, mounted: true, listId: 'gone-list' });
+    input.focus();
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     expect(fake.reported('OnClear')).toHaveLength(0);
     list.remove();
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    expect(fake.reported('OnClear')).toHaveLength(1);
+    answer(handle, fake, { hasValue: true, open: false, mounted: true, listId: 'gone-list' });
+    const whileMounted = fake.reported('OnClear').length;
+
+    answer(handle, fake, { hasValue: true, open: false, mounted: false, listId: 'gone-list' });
+
+    expect([whileMounted, fake.reported('OnClear').length]).toEqual([0, 1]);
   });
 
   it('port: on Server the closed Escape lets the keydown bubble when there is nothing to clear, or the root is inline', () => {
@@ -1219,10 +1339,10 @@ describe('the chips keys', () => {
     document.body.append(chips, input);
     const fake = createFakeTwin();
     handles.push(attach(chips, options({ part: 'chips', inputId: 'the-input', chipIds: ['chip-a', 'chip-b', 'chip-c'], ...overrides }), fake.twin));
-    remove.forEach((button, index) => {
+    remove.forEach((button) => {
       const removeFake = createFakeTwin({ synchronous });
       removeFakes.push(removeFake);
-      handles.push(attach(button, options({ part: 'chip-remove', inputId: 'the-input', index, ...overrides }), removeFake.twin));
+      handles.push(attach(button, options({ part: 'chip-remove', inputId: 'the-input', ...overrides }), removeFake.twin));
     });
     return { chips, chip: chip as Three<HTMLElement>, remove: remove as Three<HTMLButtonElement>, input, fake, removeFakes: removeFakes as Three<FakeTwin> };
   }
@@ -1287,15 +1407,42 @@ describe('the chips keys', () => {
     expect(document.activeElement).toBe(chip[0]);
   });
 
-  it('port: Backspace or Delete on a chip reports its removal and moves the focus to the chip that takes its place', () => {
+  it('port: Backspace or Delete on a chip reports its removal and moves the focus to the chip that takes its place', async () => {
     const { chip, fake } = setupChips();
     chip[1].focus();
     const backspace = key(chip[1], 'Backspace');
     const afterMiddle = document.activeElement;
+    await fake.line.send(() => undefined);
     chip[2].focus();
     key(chip[2], 'Delete');
     expect([backspace.defaultPrevented, afterMiddle, document.activeElement]).toEqual([true, chip[2], chip[1]]);
-    expect(fake.reported<{ index: number }>('OnRemove').map((report) => report.index)).toEqual([1, 2]);
+    expect(fake.reported<{ chipId: string }>('OnRemove').map((report) => report.chipId)).toEqual(['chip-b', 'chip-c']);
+  });
+
+  // C#'s ids come round trips behind a removal (ADR 04 Amendments 2026-12-23): Base UI's next key meets the chips that are left.
+  it('port: on Server a second Backspace or Delete on the chips passes over the chip whose removal is on its way', async () => {
+    const { chip, fake } = setupChips();
+    chip[2].focus();
+    key(chip[2], 'Backspace');
+    const afterLast = document.activeElement;
+    key(chip[1], 'Backspace');
+    const afterBoth = document.activeElement;
+    const removed = fake.reported<{ chipId: string }>('OnRemove').map((report) => report.chipId);
+    // An application that keeps the chips: once C# has answered they are chips as before.
+    await fake.line.send(() => undefined);
+    key(chip[0], 'ArrowRight');
+    expect([afterLast, afterBoth, removed, document.activeElement]).toEqual([chip[1], chip[0], ['chip-c', 'chip-b'], chip[1]]);
+  });
+
+  it('port: on Server the keys pass over a chip C# has named and the page does not show yet', () => {
+    const { chips, chip } = setupChips({ chipIds: ['chip-a', 'chip-b', 'chip-c', 'chip-d'] });
+    const input = document.getElementById('the-input') as HTMLInputElement;
+    handles.push(createAttach(desktop)(input, options({ part: 'input', multiple: true, hasValue: true, chipsId: chips.id }), createFakeTwin().twin));
+    input.focus();
+    key(input, 'ArrowLeft');
+    const last = document.activeElement;
+    key(chip[2], 'ArrowRight');
+    expect([last, document.activeElement]).toEqual([chip[2], input]);
   });
 
   it('port: Enter, Space and a printable key on a chip move the focus to the input; ArrowDown also asks for the open', () => {
@@ -1331,13 +1478,13 @@ describe('the chips keys', () => {
     expect([event.defaultPrevented, document.activeElement]).toEqual([true, chip[2]]);
   });
 
-  it('port: Backspace in an empty input reports the removal with the number of rendered chips', () => {
+  it('port: Backspace in an empty input reports the removal', () => {
     const { chips } = setupChips();
     const input = document.getElementById('the-input') as HTMLInputElement;
     const fake = createFakeTwin();
     handles.push(createAttach(desktop)(input, options({ part: 'input', multiple: true, hasValue: true, chipsId: chips.id }), fake.twin));
     key(input, 'Backspace');
-    expect(fake.reported<{ index: number }>('OnRemove').map((report) => report.index)).toEqual([3]);
+    expect(fake.reported('OnRemove')).toHaveLength(1);
   });
 
   it('port: a chip remove button asks the remove point, reports on Server and stops the click by default', () => {
@@ -1346,8 +1493,7 @@ describe('the chips keys', () => {
     document.body.addEventListener('click', () => bubbled++);
     remove[1].click();
     const enter = key(remove[2], 'Enter');
-    expect(removeFakes[1].reported<{ index: number }>('OnRemove').map((report) => report.index)).toEqual([1]);
-    expect(removeFakes[2].reported<{ index: number }>('OnRemove').map((report) => report.index)).toEqual([2]);
+    expect(removeFakes.map((twin) => twin.reported('OnRemove').length)).toEqual([0, 1, 1]);
     expect([bubbled, enter.defaultPrevented]).toEqual([0, true]);
   });
 
@@ -2128,11 +2274,11 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
     // C# renders the letter's items and highlights the first, then acknowledges the letter with its completion.
     harness.setItems(['Bern', 'Bergen']);
     harness.update({ highlight: { index: 0, revision: 1 } });
-    handle.update(options({ ...completes, open: true, mounted: true, listId, inputAck: 1, value: 'Bern', valueRevision: 1 }));
+    answer(handle, fake, { ...completes, open: true, mounted: true, listId, inputAck: 1, value: 'Bern', valueRevision: 1 });
     expect([input.value, texts(), clicks]).toEqual(['Ber', ['b', 'Ber'], []]);
 
     // "Ber" keeps Bern first, which C# neither highlights again nor completes (the Autocomplete audit's F4).
-    handle.update(options({ ...completes, open: true, mounted: true, listId, inputAck: 2, value: 'Ber', valueRevision: 2 }));
+    answerAll(handle, fake, { ...completes, open: true, mounted: true, listId, inputAck: 2, value: 'Ber', valueRevision: 2 });
     expect(clicks).toEqual(['Bergen']);
   });
 
@@ -2167,7 +2313,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
     handle.update(options({ ...fills, open: true, mounted: true, listId, highlighted: 0, value: 'Bern', valueRevision: 1 }));
     expect([input.value, texts()]).toEqual(['Bern', []]);
 
-    handle.update(options({ ...fills, open: true, mounted: true, listId, highlighted: 1, value: 'Oslo', valueRevision: 2 }));
+    answer(handle, fake, { ...fills, open: true, mounted: true, listId, highlighted: 1, value: 'Oslo', valueRevision: 2 });
     expect([input.value, texts()]).toEqual(['Osl', ['Osl']]);
   });
 
@@ -2206,26 +2352,27 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       document.body.append(floating);
       popup.attachFloating(floating);
       const completes = { selection: 'none', autoHighlight: 'input-change', completion: 'label' } as const;
-      const handle = createAttach(desktop)(input, options({ ...completes, open: true, mounted: true }), createFakeTwin().twin);
+      const fake = createFakeTwin();
+      const handle = createAttach(desktop)(input, options({ ...completes, open: true, mounted: true }), fake.twin);
       handles.push(handle);
       input.focus();
       typeInto(input, 'l');
       ['Escape', 'l', 'Enter'].forEach((key) => keyDown(input, key));
 
       // C# acknowledges the letter with its completion: the Escape runs and asks for the close.
-      handle.update(options({ ...completes, open: true, mounted: true, inputAck: 1, value: 'Oslo', valueRevision: 1 }));
+      answer(handle, fake, { ...completes, open: true, mounted: true, inputAck: 1, value: 'Oslo', valueRevision: 1 });
       const afterCompletion = input.value;
 
-      // The close commits and the popup leaves the page. The input's update that says it unmounted can come before the one that
-      // gives the typed text back, which clears the completion a render later.
+      // The close commits and the popup leaves the page. The input's update says it unmounted once it brings the typed text, and
+      // C# answers the Escape before that.
       popup.runRequests();
       await vi.advanceTimersByTimeAsync(0);
       popup.updateSession({ session: { mounted: false } });
       floating.remove();
-      handle.update(options({ ...completes, open: false, mounted: false, inputAck: 1, value: 'Oslo', valueRevision: 1 }));
+      answer(handle, fake, { ...completes, open: false, mounted: true, inputAck: 1, value: 'Oslo', valueRevision: 1 });
       await vi.advanceTimersByTimeAsync(50);
       const beforeText = input.value;
-      handle.update(options({ ...completes, open: false, mounted: false, inputAck: 1, value: 'l', valueRevision: 2 }));
+      answer(handle, fake, { ...completes, open: false, mounted: false, inputAck: 1, value: 'l', valueRevision: 2 });
       await vi.advanceTimersByTimeAsync(50);
 
       expect([afterCompletion, beforeText, input.value]).toEqual(['Oslo', 'Oslo', 'll']);
@@ -2239,7 +2386,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
   // had closed, which dropped the arrow when the close came, and the Enter then submitted the form.
   it('port: on Server the keys typed behind a text that empties the input and closes the list wait until the page shows the close', () => {
     const closes = { selection: 'none', autoHighlight: 'input-change', emptied: 'close' } as const;
-    const { harness, handle, listId } = setupList(['apple', 'banana', 'cherry'], closes);
+    const { harness, handle, listId, fake } = setupList(['apple', 'banana', 'cherry'], closes);
     const input = harness.reference as HTMLInputElement;
     const heard: string[] = [];
     input.addEventListener('keydown', (event) => heard.push(event.key));
@@ -2251,12 +2398,185 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
     expect([arrow.defaultPrevented, heard]).toEqual([true, []]);
 
     // C# answers the text with the close, which the page's session shows a moment later.
-    handle.update(options({ ...closes, open: false, mounted: true, listId, inputAck: 2, value: '', valueRevision: 2 }));
+    answer(handle, fake, { ...closes, open: false, mounted: true, listId, inputAck: 2, value: '', valueRevision: 2 });
     const beforeClose = [...heard];
     harness.setOpen(false);
-    handle.update(options({ ...closes, open: false, mounted: true, listId, inputAck: 2, value: '', valueRevision: 2 }));
+    answer(handle, fake, { ...closes, open: false, mounted: false, listId, inputAck: 2, value: '', valueRevision: 2 });
 
     expect([beforeClose, heard.slice(0, 1), harness.openRequests.map((request) => request.open)]).toEqual([[], ['ArrowDown'], [true]]);
+  });
+
+  // ADR 04 Amendments 2026-12-23, "the keys that wait at a Combobox's input run one by one": Base UI runs each key in a commit of
+  // its own, so the next one meets what it left. On Server the keys that waited ran back to back, and a key that could not wait
+  // dropped the ones before it.
+  describe('one by one', () => {
+    const state = { open: true, mounted: true } as const;
+
+    it('port: on Server a key behind one that waited waits until C# has answered that one', () => {
+      const fills = { selection: 'none', highlighted: -1 } as const;
+      const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo', 'Lisbon'], fills);
+      const input = harness.reference as HTMLInputElement;
+      ['ArrowDown', 'Backspace', 'ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+
+      // C# answers the arrow with its label: the Backspace edits it, and the keys behind it wait for the text's own answer.
+      answer(handle, fake, { ...fills, ...state, listId, highlighted: 0, value: 'Bern', valueRevision: 1 });
+      const afterLabel = [input.value, harness.activeIndex, clicks.length];
+      harness.setItems(['Bern', 'Bergen']);
+      harness.update({ highlight: { index: null, revision: 1 } });
+      answer(handle, fake, { ...fills, ...state, listId, highlighted: -1, inputAck: 1, value: 'Ber', valueRevision: 2 });
+      const afterText = [harness.activeIndex, clicks.length];
+      answer(handle, fake, { ...fills, ...state, listId, highlighted: 0, inputAck: 1, value: 'Bern', valueRevision: 3 });
+
+      expect([afterLabel, afterText, clicks]).toEqual([['Ber', 0, 0], [0, 0], ['Bern']]);
+    });
+
+    it('port: on Server a letter behind an arrow whose label is awaited is not lost when a key that moves the caret or a select-all follows', () => {
+      const fills = { selection: 'none', highlighted: -1 } as const;
+      for (const [follows, selection] of [
+        [new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }), [4, 4]],
+        [new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true }), [0, 5]],
+      ] as const) {
+        const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo'], fills);
+        const input = harness.reference as HTMLInputElement;
+        ['ArrowDown', 'x'].forEach((key) => keyDown(input, key));
+        input.dispatchEvent(follows);
+
+        const answered = { ...fills, ...state, listId, highlighted: 0, value: 'Bern', valueRevision: 1 } as const;
+        answer(handle, fake, answered);
+        answerAll(handle, fake, { ...answered, inputAck: 1 });
+
+        expect([follows.key, input.value, input.selectionStart, input.selectionEnd]).toEqual([follows.key, 'Bernx', ...selection]);
+        resetInputSeqsForTest();
+      }
+    });
+
+    it('port: on Server a press on an item drops the keys that wait, so they do not edit the text it chooses', () => {
+      const fills = { selection: 'none', highlighted: -1 } as const;
+      const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo'], fills);
+      const input = harness.reference as HTMLInputElement;
+      ['ArrowDown', 'i'].forEach((key) => keyDown(input, key));
+      harness.item(1).dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
+
+      // C# answers the arrow before the press on the item, which closes the popup.
+      answerAll(handle, fake, { ...fills, ...state, listId, highlighted: 0, value: 'Bern', valueRevision: 1 });
+      const beforeChoice = input.value;
+      harness.setOpen(false);
+      answerAll(handle, fake, { ...fills, open: false, mounted: false, listId, highlighted: -1, value: 'Oslo', valueRevision: 2 });
+
+      expect([beforeChoice, input.value, fake.reported('OnInputChange')]).toEqual(['Bern', 'Oslo', []]);
+    });
+
+    it('port: on Server an arrow behind a text that emptied the input of an open list waits for C#, which knows where the highlight is', () => {
+      const { harness, handle, listId, clicks, fake } = setupList(['Bern', 'Oslo', 'Elis'], { autoHighlight: 'input-change' });
+      const input = harness.reference as HTMLInputElement;
+      typeKey(input, 'l');
+      answer(handle, fake, { ...state, listId, autoHighlight: 'input-change', inputAck: 1, value: 'l', valueRevision: 1 });
+      typeKey(input, 'Backspace');
+      const held = ['ArrowDown', 'Enter'].map((key) => keyDown(input, key).defaultPrevented);
+      harness.update({ highlight: { index: 0, revision: 1 } });
+      answer(handle, fake, { ...state, listId, autoHighlight: 'input-change', inputAck: 2, value: '', valueRevision: 2 });
+      const reached = harness.activeIndex;
+      answer(handle, fake, { ...state, listId, autoHighlight: 'input-change', inputAck: 2, value: '', valueRevision: 2 });
+
+      expect([held, reached, clicks]).toEqual([[true, true], 1, ['Oslo']]);
+    });
+
+    it('port: on Server a key behind a chip\'s removal waits until C# has removed it', () => {
+      const chips = document.createElement('div');
+      chips.id = 'waiting-chips';
+      chips.innerHTML = '<span role="listitem" id="chip-a"></span><span role="listitem" id="chip-b"></span>';
+      document.body.append(chips);
+      const { input, fake, handle } = setupInput('', { multiple: true, hasValue: true, chipsId: chips.id });
+      input.focus();
+      keyDown(input, 'Backspace');
+      const escape = keyDown(input, 'Escape');
+      const waited = [fake.reported('OnRemove').length, fake.reported('OnClear').length];
+      answer(handle, fake, { multiple: true, hasValue: false, chipsId: chips.id });
+
+      expect([escape.defaultPrevented, waited, fake.reported('OnClear').length]).toEqual([true, [1, 0], 1]);
+    });
+
+    // In Base UI the key toward the chips moves the focus in its own commit, so the next one is the chip's.
+    it('port: on Server the keys behind an ArrowLeft that waited are the chip\'s it moves to, until one is the input\'s again', () => {
+      const chips = document.createElement('div');
+      chips.id = 'waiting-chips';
+      chips.innerHTML = '<span id="chip-a" tabindex="-1"></span><span id="chip-b" tabindex="-1"></span>';
+      document.body.append(chips);
+      const { input, fake, handle } = setupInput('', { multiple: true, hasValue: true, chipsId: chips.id });
+      input.id = 'waiting-input';
+      chips.append(input);
+      const chipsFake = createFakeTwin();
+      handles.push(attach(chips, options({ part: 'chips', inputId: input.id, chipIds: ['chip-a', 'chip-b'] }), chipsFake.twin));
+      input.focus();
+      keyDown(input, 'Backspace');
+      ['ArrowLeft', 'Backspace', 'x', 'y'].forEach((key) => keyDown(input, key));
+      const waited = [document.activeElement === input, chipsFake.reported('OnRemove').length, input.value];
+      answer(handle, fake, { multiple: true, hasValue: true, chipsId: chips.id });
+      const typed = input.value;
+      answer(handle, fake, { multiple: true, hasValue: true, chipsId: chips.id, open: false, mounted: false, inputAck: 1, value: 'x', valueRevision: 1 });
+
+      expect([waited, typed, chipsFake.reported<{ chipId: string }>('OnRemove').map((report) => report.chipId), document.activeElement === input, input.value]).toEqual([[true, 0, ''], 'x', ['chip-b'], true, 'xy']);
+    });
+
+    it('port: on Server the keys that wait for an item the input never names go on once C# was asked for it', () => {
+      const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo'], { highlighted: -1, selection: 'none' });
+      const input = harness.reference as HTMLInputElement;
+      ['ArrowDown', 'x'].forEach((key) => keyDown(input, key));
+      const unnamed = { selection: 'none', ...state, listId, highlighted: 0, value: 'Bern', valueRevision: 1 } as const;
+      input.removeAttribute('aria-activedescendant');
+      answer(handle, fake, unnamed);
+      const asked = input.value;
+      input.removeAttribute('aria-activedescendant');
+      answer(handle, fake, unnamed);
+
+      expect([asked, input.value, clicks]).toEqual(['Bern', 'Bernx', []]);
+    });
+
+    it('port: on Server the keys C# never answers end their wait at the bound: their text is written, and none of them chooses or submits', async () => {
+      vi.useFakeTimers();
+      try {
+        const { harness, handle, listId, clicks, fake } = setupList(['Bern', 'Oslo'], { selection: 'none', highlighted: -1 });
+        const input = harness.reference as HTMLInputElement;
+        ['ArrowDown', 'x', 'ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+        await vi.advanceTimersByTimeAsync(30_000);
+        const written = input.value;
+        answerAll(handle, fake, { selection: 'none', ...state, listId, highlighted: 0, inputAck: 1, value: 'x', valueRevision: 1 });
+
+        expect([written, input.value, clicks, fake.reported('OnEnterClose')]).toEqual(['x', 'x', [], []]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([
+      ['the focus leaves', async (input: HTMLInputElement) => input.blur()],
+      ['the wait ends at its bound', async () => vi.advanceTimersByTimeAsync(30_000)],
+    ] as const)('port: on Server a letter behind an Escape is written onto the typed text, not onto the completion, when %s before C# gave it back', async (_, end) => {
+      vi.useFakeTimers();
+      try {
+        const completes = { selection: 'none', autoHighlight: 'input-change', completion: 'label' } as const;
+        const { harness, handle, listId, fake } = setupList(['Oslo', 'Lima'], completes);
+        const input = harness.reference as HTMLInputElement;
+        typeKey(input, 'l');
+        answerAll(handle, fake, { ...completes, ...state, listId, inputAck: 1, value: 'Oslo', valueRevision: 1 });
+        const completed = input.value;
+        ['Escape', 'l'].forEach((key) => keyDown(input, key));
+        const waits = input.value;
+        await end(input);
+
+        expect([completed, waits, input.value]).toEqual(['Oslo', 'Oslo', 'll']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('port: on WebAssembly no key waits', { tags: ['coverage'] }, () => {
+      const { harness } = setupList(['Bern', 'Oslo'], { selection: 'none', highlighted: -1 }, true);
+      const input = harness.reference as HTMLInputElement;
+      const waits = ['ArrowDown', 'x', 'ArrowLeft', 'Backspace', 'ArrowUp'].map((key) => keyDown(input, key).defaultPrevented);
+
+      expect(waits).toEqual([true, false, false, false, true]);
+    });
   });
 
   // The second review of the lost answers, 2026-12-17: an Enter waited five seconds at most and then chose from the items of the
@@ -2428,7 +2748,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       };
       const show = (ack: number): void => {
         allowOpen();
-        handle.update(options({ open: true, mounted: true, listId, inputAck: ack, ...extra }));
+        answer(handle, fake, { open: true, mounted: true, listId, inputAck: ack, ...extra });
       };
       return { harness, handle, fake, input: harness.reference as HTMLInputElement, clicks, allowOpen, show };
     }
@@ -2439,7 +2759,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
     // as the Backspace and the letter edited the empty text, where WebAssembly chooses Bergen.
     it('port: on Server the keys typed behind an arrow that opens the list of a root whose highlight fills the input wait for the open and its label', () => {
       const fills = { selection: 'none', highlighted: -1 } as const;
-      const { harness, handle, input, show } = typed(fills);
+      const { harness, handle, fake, input, show } = typed(fills);
       const listId = `${harness.popup.token}-floating`;
       keyDown(input, 'ArrowDown');
       const keys = [keyDown(input, 'Backspace'), keyDown(input, 'l')];
@@ -2450,7 +2770,10 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       harness.update({ highlight: { index: 0, revision: 1 } });
       harness.setOpen(true);
       expect([input.getAttribute('aria-activedescendant') !== null, input.value]).toEqual([true, '']);
-      handle.update(options({ ...fills, open: true, mounted: true, listId, highlighted: 0, value: 'apple', valueRevision: 1 }));
+      const state = { ...fills, open: true, mounted: true, listId, highlighted: 0, value: 'apple', valueRevision: 1 } as const;
+      answer(handle, fake, state);
+      expect(input.value).toBe('appl');
+      answer(handle, fake, { ...state, inputAck: 1 });
 
       expect(input.value).toBe('appll');
     });
@@ -2710,24 +3033,44 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect(clicks).toEqual(chosen);
     });
 
-    // The page can show the popup closed ahead of the input's update, which the wait for the list's items delays (the same day).
-    for (const [does, expandedAtUpdate, held] of [
-      ['passes an Enter to the form once the page shows the popup closed', 'true', false],
-      ['holds an Enter when the update came ahead of the page that shows the popup open', 'false', true],
-    ] as const) {
-      it(`port: an input whose update is on its way ${does}`, { tags: held ? ['coverage'] : [] }, () => {
-        const { harness, input, clicks, show } = typed({ autoHighlight: 'input-change' });
-        typeInto(input, 'p');
-        harness.showList();
-        input.setAttribute('aria-expanded', expandedAtUpdate);
-        show(1);
-        harness.setOpen(true);
-        typeInto(input, 'pi');
-        keyDown(input, 'Escape');
-        input.setAttribute('aria-expanded', 'false');
-        expect([keyDown(input, 'Enter').defaultPrevented, clicks]).toEqual([held, []]);
-      });
-    }
+    // The page can show the popup closed ahead of the input's update, which the wait for the list's items delays (the same day):
+    // the Enter waits for that update, and is the closed input's then.
+    it('port: an Enter behind an Escape is the form\'s once the input\'s update says the popup closed, which the page shows before', () => {
+      const { harness, handle, fake, input, clicks, show } = typed({ autoHighlight: 'input-change' });
+      const form = document.createElement('form');
+      let submits = 0;
+      form.requestSubmit = () => void (submits += 1);
+      input.before(form);
+      form.append(input);
+      input.focus();
+      typeInto(input, 'p');
+      harness.showList();
+      input.setAttribute('aria-expanded', 'true');
+      show(1);
+      harness.setOpen(true);
+      typeInto(input, 'pi');
+      keyDown(input, 'Escape');
+      input.setAttribute('aria-expanded', 'false');
+      const held = [keyDown(input, 'Enter').defaultPrevented, submits];
+
+      harness.setOpen(false);
+      answer(handle, fake, { autoHighlight: 'input-change', open: false, mounted: false, inputAck: 2 });
+
+      expect([held, submits, clicks]).toEqual([[true, 0], 1, []]);
+    });
+
+    it('port: an input whose update is on its way holds an Enter when the update came ahead of the page that shows the popup open', { tags: ['coverage'] }, () => {
+      const { harness, input, clicks, show } = typed({ autoHighlight: 'input-change' });
+      typeInto(input, 'p');
+      harness.showList();
+      input.setAttribute('aria-expanded', 'false');
+      show(1);
+      harness.setOpen(true);
+      typeInto(input, 'pi');
+      keyDown(input, 'Escape');
+      input.setAttribute('aria-expanded', 'false');
+      expect([keyDown(input, 'Enter').defaultPrevented, clicks]).toEqual([true, []]);
+    });
 
     // Within the round trip between the page's close and the input's update, a letter typed since asks for an open of its own.
     it.each([
@@ -2736,7 +3079,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       ['an Escape', 'before', 'Enter', ['apple']],
       ['an Escape', 'after', 'ArrowDown and Enter', ['pineapple']],
     ])('port: after %s, a letter typed %s the page shows the popup closed keeps %s for its own popup', (how, when, keys, chosen) => {
-      const { harness, handle, input, clicks, show } = typed({ autoHighlight: 'input-change' });
+      const { harness, handle, fake, input, clicks, show } = typed({ autoHighlight: 'input-change' });
       typeInto(input, 'b');
       harness.setItems(['banana']);
       harness.showList();
@@ -2747,25 +3090,31 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       if (how === 'an Escape') {
         keyDown(input, 'Escape');
       } else {
-        typeInto(input, '');
+        typeKey(input, 'Backspace');
         ack = 2;
       }
       if (when === 'before') {
-        typeInto(input, 'p');
+        typeKey(input, 'p');
       }
       harness.popup.answering = false;
       harness.setOpen(false);
       input.setAttribute('aria-expanded', 'false');
       if (when === 'after') {
-        typeInto(input, 'p');
+        typeKey(input, 'p');
       }
       const prevented = keys.split(' and ').map((key) => keyDown(input, key).defaultPrevented);
-      handle.update(options({ open: false, inputAck: ack, autoHighlight: 'input-change' }));
+      answer(handle, fake, { open: false, inputAck: ack, autoHighlight: 'input-change' });
       harness.setItems(['apple', 'pineapple']);
       harness.showList();
       input.setAttribute('aria-expanded', 'true');
       show(ack + 1);
       harness.setOpen(true);
+      if (how === 'an Escape') {
+        // The keys waited behind the Escape, so C# has highlighted the letter's first item before they run.
+        harness.update({ highlight: { index: 0, revision: 1 } });
+      }
+      show(ack + 1);
+      show(ack + 1);
       expect([prevented.includes(false), clicks]).toEqual([false, chosen]);
     });
 
@@ -2804,12 +3153,13 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       show(1);
       harness.popup.setOpen(true, 'input-change');
       keyDown(input, 'ArrowDown');
-      keyDown(input, 'Backspace');
-      typeInto(input, '');
+      typeKey(input, 'Backspace');
       keyDown(input, 'Enter');
 
       attached = true;
       harness.setOpen(true);
+      show(1);
+      expect(input.value).toBe('');
       harness.setItems(['apple', 'banana', 'pineapple']);
       show(2);
       expect(clicks).toEqual(['banana']);
@@ -2823,12 +3173,12 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       show(1);
       harness.setOpen(true);
       harness.update({ highlight: { index: 0, revision: 1 } });
-      keyDown(input, 'Backspace');
-      typeInto(input, '');
+      typeKey(input, 'Backspace');
       keyDown(input, 'ArrowDown');
       keyDown(input, 'Enter');
 
       harness.setItems(['apple', 'banana', 'pineapple']);
+      show(2);
       show(2);
       expect(clicks).toEqual(['banana']);
     });
@@ -2844,12 +3194,14 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       show(1);
       harness.popup.setOpen(true, 'input-change');
       keyDown(input, 'ArrowDown');
-      keyDown(input, 'Backspace');
-      typeInto(input, '');
+      typeKey(input, 'Backspace');
       keyDown(input, 'Enter');
 
       attached = true;
       harness.setOpen(true);
+      show(1);
+      // C# clears the highlight with the text.
+      harness.update({ highlight: { index: null, revision: 1 } });
       harness.setItems(['apple', 'banana', 'pineapple']);
       show(2);
       expect([clicks, fake.reported('OnEnterClose').length]).toEqual([[], 1]);
@@ -3098,7 +3450,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         harness.popup.answering = false;
         harness.setOpen(false);
         const asked = harness.popup.changes.length;
-        list.handle.update(options({ open: false, inputAck: 1, keyAck: 1 }));
+        answer(list.handle, fake, { open: false, inputAck: 1 });
         expect([harness.popup.changes.slice(asked).map((change) => change.open), clicks, fake.reported('OnEnterClose').length]).toEqual([[true], [], 1]);
       });
 
@@ -3109,7 +3461,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         ['Home, then Shift+End', ['Home', 'Shift+End'], [0, 2, 'forward']],
       ] as const)('port: %s behind an Enter selects the text as typed once the Enter has run', (_, keys, selection) => {
         const list = typed();
-        const { harness, input } = list;
+        const { harness, input, fake } = list;
         typeInto(input, 'p');
         typeInto(input, 'pa');
         keyDown(input, 'Enter');
@@ -3123,7 +3475,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         expect([held, input.selectionStart, input.selectionEnd]).toEqual([keys.map(() => true), 2, 2]);
 
         harness.setOpen(false);
-        list.handle.update(options({ open: false, inputAck: 2, keyAck: 1 }));
+        answerAll(list.handle, fake, { open: false, inputAck: 2 });
 
         expect([input.value, input.selectionStart, input.selectionEnd, input.selectionDirection]).toEqual(['pa', ...selection]);
       });
@@ -3137,7 +3489,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         expect([keys.map((event) => event.defaultPrevented), clicks, fake.reported('OnClear').length]).toEqual([[true, true, true], ['apple'], 0]);
 
         list.harness.setOpen(false);
-        list.handle.update(options({ open: false, hasValue: true, inputAck: 1, keyAck: 1 }));
+        answer(list.handle, fake, { open: false, hasValue: true, inputAck: 1 });
         expect([clicks, fake.reported('OnClear').length]).toEqual([['apple'], 1]);
       });
 
@@ -3151,12 +3503,12 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
 
         // C# chose the item, emptied the input of a root of several values and closed the popup.
         harness.setOpen(false);
-        list.handle.update(options({ open: false, value: '', valueRevision: 1, inputAck: 1, keyAck: 1 }));
+        answer(list.handle, fake, { open: false, value: '', valueRevision: 1, inputAck: 1 });
         expect([clicks, input.value, fake.reported('OnInputChange').at(-1)]).toEqual([['apple'], 'm', expect.objectContaining({ text: 'm', typed: true })]);
         harness.setItems(['lemon', 'lime']);
         harness.showList();
         harness.setOpen(true);
-        list.handle.update(options({ open: true, mounted: true, listId: `${harness.popup.token}-floating`, valueRevision: 1, inputAck: 2, keyAck: 1 }));
+        answerAll(list.handle, fake, { open: true, mounted: true, listId: `${harness.popup.token}-floating`, valueRevision: 1, inputAck: 2 });
         expect(clicks).toEqual(['apple', 'lemon']);
       });
 
@@ -3170,7 +3522,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         ['Enter', 'm', 'Escape'].forEach((key) => keyDown(input, key));
         arrive(list);
         harness.setOpen(false);
-        list.handle.update(options({ open: false, listId: `${harness.popup.token}-floating`, value: '', valueRevision: 1, inputAck: 1, keyAck: 1 }));
+        answer(list.handle, fake, { open: false, listId: `${harness.popup.token}-floating`, value: '', valueRevision: 1, inputAck: 1 });
         expect([input.value, harness.floating]).toEqual(['m', null]);
 
         const asked = harness.popup.changes.length;
@@ -3188,15 +3540,16 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       // and the arrow moved on from the item chosen last.
       it('port: the keys after a letter typed while the last popup closes wait for the list of its query', async () => {
         const list = typed();
-        const { harness, input, clicks } = list;
-        const { handle } = list;
+        const { harness, input, clicks, handle, fake } = list;
         typeInto(input, 'p');
         ['ArrowDown', 'Enter', 'm', 'ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
         arrive(list);
         harness.update({ selectedIndex: 0 });
         harness.popup.setOpen(false);
         const listId = `${harness.popup.token}-floating`;
-        handle.update(options({ open: false, mounted: true, listId, value: '', valueRevision: 1, inputAck: 1, keyAck: 1 }));
+        // The popup's exit animation runs: the letter meets the closing popup and opens it again.
+        harness.floating!.getAnimations = () => [{ playState: 'running' } as Animation];
+        answer(handle, fake, { open: false, mounted: true, listId, value: '', valueRevision: 1, inputAck: 1 });
         expect([clicks, input.value]).toEqual([['apple'], 'm']);
 
         harness.popup.setOpen(true, 'none');
@@ -3204,7 +3557,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         expect(harness.activeIndex).toBe(null);
         harness.setItems(['lemon', 'lime']);
         harness.update({ selectedIndex: undefined, selectedIndexAct: Number.MAX_SAFE_INTEGER });
-        handle.update(options({ open: true, mounted: true, listId, valueRevision: 1, inputAck: 2, keyAck: 1 }));
+        answerAll(handle, fake, { open: true, mounted: true, listId, valueRevision: 1, inputAck: 2 });
         expect(clicks).toEqual(['apple', 'lemon']);
       });
 
@@ -3232,10 +3585,32 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       });
 
       // The third review of the fixes, 2026-12-16: the letters after an Enter wait, and an edit that cannot wait ran before them,
-      // so `x`, ArrowLeft, `y` gave `xy` at the wrong place and a select-all left the letters out.
+      // so `x`, ArrowLeft, `y` gave `xy` at the wrong place and a select-all left the letters out. The keys that move the caret and
+      // the select-all wait with the letters since (ADR 04 Amendments 2026-12-23).
       it.each([
-        ['an arrow that moves the caret', (input: HTMLInputElement) => void keyDown(input, 'ArrowLeft')],
-        ['a shortcut', (input: HTMLInputElement) => void input.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true }))],
+        ['ArrowLeft', {}, [2, 2]],
+        ['ArrowRight', {}, [3, 3]],
+        ['ArrowLeft', { shiftKey: true }, [2, 3]],
+        ['a', { ctrlKey: true }, [0, 3]],
+        ['a', { metaKey: true }, [0, 3]],
+      ] as const)('port: %s with %o behind an Enter and letters waits with them, and acts on their text', (key, modifiers, selection) => {
+        const list = typed({ selection: 'none' });
+        const { input, handle, fake } = list;
+        typeInto(input, 'p');
+        ['Enter', 'x', 'y'].forEach((letter) => keyDown(input, letter));
+        const event = new KeyboardEvent('keydown', { key, ...modifiers, bubbles: true, cancelable: true, composed: true });
+        input.dispatchEvent(event);
+        const held = [event.defaultPrevented, input.value];
+        arrive(list);
+        list.harness.setOpen(false);
+        answer(handle, fake, { selection: 'none', open: false, inputAck: 1 });
+        answerAll(handle, fake, { selection: 'none', open: false, inputAck: 3 });
+
+        expect([held, input.value, input.selectionStart, input.selectionEnd]).toEqual([[true, 'p'], 'pxy', ...selection]);
+      });
+
+      it.each([
+        ['a shortcut', (input: HTMLInputElement) => void input.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }))],
         ['an input method', (input: HTMLInputElement) => void input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Process', keyCode: 229, which: 229, bubbles: true, cancelable: true } as KeyboardEventInit))],
         ['a paste by the pointer', (input: HTMLInputElement) => void input.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', bubbles: true, cancelable: true }))],
       ])('port: the letters that wait behind an Enter are in an Autocomplete\'s text before %s edits it', (name, edit) => {
@@ -3475,13 +3850,17 @@ describe('the keys behind an Escape before the typed open (port)', () => {
 
   it('port: on Server the keys behind an Escape before the typed open run once C# has run it, where the popup stays open', () => {
     const { input, fake, handle } = setupInput('Bern', { hasValue: true, value: 'Bern', mounted: false });
+    const popup = createPopupHarness();
+    popup.attachSession();
+    popup.attachTrigger(input);
     input.focus();
     typeInto(input, 'l');
     press(input, 'Escape');
-    const number = fake.reported<{ number?: number }>('OnClear')[0]?.number ?? 0;
     const backspace = press(input, 'Backspace');
-    handle.update(options({ hasValue: true, value: 'l', valueRevision: 1, inputAck: 1, open: true, mounted: true, keyAck: number }));
+    popup.setOpen(true, 'input-change');
+    answer(handle, fake, { hasValue: true, value: 'l', valueRevision: 1, inputAck: 1, open: true, mounted: true });
 
+    popup.dispose();
     expect([backspace.defaultPrevented, input.value, texts(fake)]).toEqual([true, '', ['l', '']]);
   });
 });

@@ -200,6 +200,11 @@ export const OMITTED: readonly { reason: string; files: readonly string[] }[] = 
   },
   {
     reason:
+      'Keys typed against a slow circuit in every form of a Combobox and an Autocomplete, each sequence at several speeds. They guard the order of the keys and of C#\'s answers, which no engine changes, and passed on Firefox and WebKit on 2026-12-23.',
+    files: ['combobox.keys.spec.ts'],
+  },
+  {
+    reason:
       'Whole pages of the families above. scenarios.data.spec.ts is the one of them that types, filters and moves the focus between popups; the others read the DevTools protocol or Chromium\'s console.',
     files: ['scenarios.keys.spec.ts', 'scenarios.lifecycle.spec.ts', 'scenarios.overlays.spec.ts', 'scenarios.pace.spec.ts', 'scenarios.settings.spec.ts'],
   },

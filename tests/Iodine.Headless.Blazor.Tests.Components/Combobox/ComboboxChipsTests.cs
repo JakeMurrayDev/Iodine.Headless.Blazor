@@ -94,9 +94,63 @@ public sealed class ComboboxChipsTests : IDisposable
     public async Task Backspace_on_a_chip_removes_its_value()
     {
         IRenderedComponent<ComboboxHarness> cut = Render(new() { ["Multiple"] = true, ["DefaultValues"] = (IReadOnlyList<string>)s_values });
+        string cherry = cut.Find("[data-testid=chip-cherry]").Id!;
+        await ReportOrderAsync(cut, cut.Find("[data-testid=chip-apple]").Id!, cherry);
         ComboboxTwin chips = test.TwinOf(ComboboxTwin.ChipsPart);
 
-        await cut.InvokeAsync(() => chips.OnRemove($$"""{"index":1,"event":{{ComboboxTestContext.Key("Backspace")}}}"""));
+        await cut.InvokeAsync(() => chips.OnRemove($$"""{"chipId":"{{cherry}}","event":{{ComboboxTestContext.Key("Backspace")}}}"""));
+
+        (IReadOnlyList<string> values, EventReason reason) = Assert.Single(cut.Instance.ValuesChanges);
+        Assert.Equal(["apple"], values);
+        Assert.Equal(EventReason.None, reason);
+    }
+
+    // ComboboxChip.tsx:62-80 and ComboboxChipRemove.tsx:76-90 read the chip's index in the last commit. Here the page reports the
+    // chips' new order a round trip after a removal, and a second key or press before that is about the chip it is on.
+    [Theory(DisplayName = "port: a second removal before the page has reported the chips' new order removes the chip it is on")]
+    [Trait("Requirement", "CMB-KEY-09")]
+    [Trait("Requirement", "CMB-PTR-10")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_second_removal_before_the_new_order_removes_its_own_chip(bool key)
+    {
+        string[] values = ["apple", "banana", "cherry"];
+        IRenderedComponent<ComboboxHarness> cut = Render(new() { ["Multiple"] = true, ["DefaultValues"] = (IReadOnlyList<string>)values }, chips: null, followsSelection: true);
+        string[] ids = [.. values.Select(value => cut.Find($"[data-testid=chip-{value}]").Id!)];
+        await ReportOrderAsync(cut, ids);
+        ComboboxTwin chips = test.TwinOf(ComboboxTwin.ChipsPart);
+        List<ComboboxTwin> removes = RemoveTwins();
+
+        for (int i = 0; i < 2; i++)
+        {
+            string id = ids[i];
+            ComboboxTwin remove = removes[i];
+            await cut.InvokeAsync(() =>
+            {
+                if (key)
+                {
+                    chips.OnRemove($$"""{"chipId":"{{id}}","event":{{ComboboxTestContext.Key("Delete")}}}""");
+                }
+                else
+                {
+                    remove.OnRemove($$"""{"event":{{ComboboxTestContext.Click}}}""");
+                }
+            });
+        }
+
+        Assert.Equal([["banana", "cherry"], ["cherry"]], cut.Instance.ValuesChanges.Select(change => change.Item1));
+    }
+
+    // ComboboxInput.tsx:369-391 reads the chips its last commit rendered. The page learns of a chip round trips after the chip
+    // shows, so it reports no count (ADR 04 Amendments 2026-12-23).
+    [Fact(DisplayName = "port: Backspace in the empty input removes the last chip C# has rendered, also before the page has reported it")]
+    [Trait("Requirement", "CMB-KEY-07")]
+    public async Task Backspace_in_the_input_removes_the_last_rendered_chip()
+    {
+        IRenderedComponent<ComboboxHarness> cut = Render(new() { ["Multiple"] = true, ["DefaultValues"] = (IReadOnlyList<string>)s_values });
+        ComboboxTwin input = test.TwinOf(ComboboxTwin.InputPart);
+
+        await cut.InvokeAsync(() => input.OnRemove($$"""{"event":{{ComboboxTestContext.Key("Backspace")}}}"""));
 
         (IReadOnlyList<string> values, EventReason reason) = Assert.Single(cut.Instance.ValuesChanges);
         Assert.Equal(["apple"], values);
@@ -123,10 +177,9 @@ public sealed class ComboboxChipsTests : IDisposable
     {
         IRenderedComponent<ComboboxHarness> cut = Render(new() { ["Multiple"] = true, ["DefaultValues"] = (IReadOnlyList<string>)s_values });
         await ReportOrderAsync(cut, cut.Find("[data-testid=chip-apple]").Id!, cut.Find("[data-testid=chip-cherry]").Id!);
-        Assert.Contains(RemoveOptions(), options => options.Contains("\"index\":0", StringComparison.Ordinal));
         ComboboxTwin remove = RemoveTwins()[0];
 
-        await cut.InvokeAsync(() => remove.OnRemove($$"""{"index":0,"event":{{ComboboxTestContext.Click}}}"""));
+        await cut.InvokeAsync(() => remove.OnRemove($$"""{"event":{{ComboboxTestContext.Click}}}"""));
 
         (IReadOnlyList<string> values, EventReason reason) = Assert.Single(cut.Instance.ValuesChanges);
         Assert.Equal(["cherry"], values);
@@ -241,7 +294,7 @@ public sealed class ComboboxChipsTests : IDisposable
         await ReportOrderAsync(cut, cut.Find("[data-testid=chip-apple]").Id!, cut.Find("[data-testid=chip-cherry]").Id!);
 
         await cut.InvokeAsync(() => RemoveTwins()[0].Decide(ComboboxTwin.RemovePoint, ComboboxTestContext.Click));
-        await cut.InvokeAsync(() => RemoveTwins()[0].OnRemove($$"""{"index":0,"event":{{ComboboxTestContext.Click}}}"""));
+        await cut.InvokeAsync(() => RemoveTwins()[0].OnRemove($$"""{"event":{{ComboboxTestContext.Click}}}"""));
 
         Assert.Empty(cut.Instance.ValuesChanges);
         Assert.NotNull(cut.Find("[data-testid=chip-apple]"));
@@ -438,37 +491,45 @@ public sealed class ComboboxChipsTests : IDisposable
         return twins;
     }
 
-    private IRenderedComponent<ComboboxHarness> Render(Dictionary<string, object?> root, IReadOnlyList<string>? chips = null, Func<string, IReadOnlyDictionary<string, object>?>? chipAttributes = null)
+    private IRenderedComponent<ComboboxHarness> Render(Dictionary<string, object?> root, IReadOnlyList<string>? chips = null, Func<string, IReadOnlyDictionary<string, object>?>? chipAttributes = null, bool followsSelection = false)
     {
-        IReadOnlyList<string> values = chips ?? s_values;
         void Extra(RenderTreeBuilder builder)
         {
             builder.OpenComponent<ComboboxChips>(0);
             builder.AddComponentParameter(1, "data-testid", "chips");
-            builder.AddComponentParameter(2, "ChildContent", (RenderFragment)(inner =>
-            {
-                foreach (string value in values)
+            builder.AddComponentParameter(2, "ChildContent", followsSelection
+                ? inner =>
                 {
-                    inner.OpenComponent<ComboboxChip>(0);
-                    inner.SetKey(value);
-                    inner.AddComponentParameter(1, "data-testid", "chip-" + value);
-                    if (chipAttributes?.Invoke(value) is { } attributes)
-                    {
-                        inner.AddMultipleAttributes(1, attributes);
-                    }
-
-                    inner.AddComponentParameter(2, "ChildContent", (RenderFragment)(chip =>
-                    {
-                        chip.AddContent(0, value);
-                        chip.OpenComponent<ComboboxChipRemove>(1);
-                        chip.AddComponentParameter(2, "data-testid", "remove-" + value);
-                        chip.CloseComponent();
-                    }));
+                    inner.OpenComponent<ComboboxValue<string>>(0);
+                    inner.AddComponentParameter(1, nameof(ComboboxValue<>.ValuesContent), (RenderFragment<IReadOnlyList<string>>)ChipsOf);
                     inner.CloseComponent();
                 }
-            }));
+                : ChipsOf(chips ?? s_values));
             builder.CloseComponent();
         }
+
+        RenderFragment ChipsOf(IReadOnlyList<string> values) => inner =>
+        {
+            foreach (string value in values)
+            {
+                inner.OpenComponent<ComboboxChip>(0);
+                inner.SetKey(value);
+                inner.AddComponentParameter(1, "data-testid", "chip-" + value);
+                if (chipAttributes?.Invoke(value) is { } attributes)
+                {
+                    inner.AddMultipleAttributes(1, attributes);
+                }
+
+                inner.AddComponentParameter(2, "ChildContent", (RenderFragment)(chip =>
+                {
+                    chip.AddContent(0, value);
+                    chip.OpenComponent<ComboboxChipRemove>(1);
+                    chip.AddComponentParameter(2, "data-testid", "remove-" + value);
+                    chip.CloseComponent();
+                }));
+                inner.CloseComponent();
+            }
+        };
 
         return test.Context.Render<ComboboxHarness>(p => p.Add(x => x.RootParameters, root).Add(x => x.Extra, (RenderFragment)Extra));
     }

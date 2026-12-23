@@ -2929,9 +2929,9 @@ function closeOnEscapeKeyDown(record: SessionRecord, event: KeyboardEvent): void
 // pressed meanwhile met the closing list: it moved its highlight, chose its item or ran its command, and a Backspace shortened
 // the completed text. So the keys pressed behind an Escape whose close is in flight wait, in order, on the window, before any
 // listener of the page hears them, with their keyups. Once C# has answered the close and the popup has ended on the page
-// (removed, unmounted by C# after its exit animation, or hidden with the focus out of it), and a field that gets its text back
-// after that render (a Combobox's input, `setCloseWitness`) has had its own update, they run as new keydowns and keyups
-// on the element that has the focus then, each with the default action of a typed key where no listener prevented it. The
+// (removed, unmounted by C# after its exit animation, or hidden with the focus out of it), they run as new keydowns and keyups
+// on the element that has the focus then, each with the default action of a typed key where no listener prevented it. A
+// Combobox's input holds the keys behind its own popup's Escape itself (`setOwnKeyHold`). The
 // keys pressed until then wait too, also where C# answered before them: a committed close returns the focus once the popup's
 // exit animation has ended, and a key during it met the closing list. A key that opens a list again is held there as any key
 // that opens it. A key the page cannot run again in the same way (Tab, a shortcut, an input method's) and a press drop the
@@ -2967,24 +2967,21 @@ export function setEscapeKeyHolder(session: InteractionSession, holder: (event: 
   escapeKeyHolders.set(session as SessionRecord, holder);
 }
 
-// Issue 543: the fields that get their text back in their own update, after the render that ends a popup they control.
-const closeWitnesses = new Set<{ readonly element: Element; readonly sawEnd: () => boolean; readonly textAtClose: () => boolean }>();
+// The fields that hold the keys behind the Escape that closes their own popup themselves (ADR 04 Amendments 2026-12-23).
+const ownKeyHolds = new Map<Element, () => boolean>();
 
 /**
- * Names a field that gets its text back in its own update after the render that ends a popup whose trigger or reference it
- * is (a Combobox's input): on Server the keys held behind an Escape wait for that update too, so they meet that text.
+ * Names a field that holds the keys pressed behind an Escape itself while the Escape closes only the field's own popup: a
+ * Combobox's input, which has one queue for every key that waits, and gets its text back in its own update after the render
+ * that ends the popup.
  * @param element The field.
- * @param sawEnd Whether the field's last update shows the popup ended.
- * @param textAtClose Whether Base UI gives the field its text back in the close's commit (an Autocomplete's, a multiple
- * Combobox's), so a letter typed right behind the Escape waits for it too. A single Combobox's comes back at the unmount, after
- * the exit animation, and a letter typed during the close meets the typed text (ADR 04 Amendments 2026-12-21).
+ * @param holds Whether it holds them now.
  * @returns Removes it.
  */
-export function setCloseWitness(element: Element, sawEnd: () => boolean, textAtClose: () => boolean = () => true): () => void {
-  const entry = { element, sawEnd, textAtClose };
-  closeWitnesses.add(entry);
+export function setOwnKeyHold(element: Element, holds: () => boolean): () => void {
+  ownKeyHolds.set(element, holds);
   return () => {
-    closeWitnesses.delete(entry);
+    ownKeyHolds.delete(element);
   };
 }
 
@@ -3014,6 +3011,24 @@ export function isOpenForEscapeAt(element: Element): boolean {
 export function isOpenAt(element: Element): boolean {
   for (const record of sessions.values()) {
     if (record.open && (record.domReferenceElement === element || record.triggerElements.hasElement(element))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Tells whether a closed popup whose trigger or reference is the element (Combobox's input) still runs its exit animation.
+ * @param element The element.
+ * @returns Whether an animation runs on or in such a popup.
+ */
+export function isExitingAt(element: Element): boolean {
+  for (const record of sessions.values()) {
+    if (
+      !record.open &&
+      (record.domReferenceElement === element || record.triggerElements.hasElement(element)) &&
+      record.floatingElement?.getAnimations?.({ subtree: true }).some((animation) => animation.playState === 'running') === true
+    ) {
       return true;
     }
   }
@@ -3142,13 +3157,14 @@ function holdKeysBehindEscape(record: SessionRecord, event: KeyboardEvent): void
       if (runBehindEscape.has(keyEvent) || !isBehindEscape(current, keyEvent)) {
         return;
       }
+      if (isHeldByField(current, keyEvent)) {
+        return;
+      }
       const kind = behindEscapeKindOf(keyEvent);
       // A second Escape right behind the first is the dismissal's own, which knows the close in flight (ADR 04 Amendments
       // 2026-12-02, 2026-12-04): it is the parent popup's, or dropped. A letter typed into a field is its text: in Base UI it
-      // meets the closing popup, and a Combobox's input opens it again with the text kept. Behind other keys each waits with
-      // them. A letter typed into a field still to get its text back from the close (setCloseWitness) waits too, and is typed
-      // onto that text, which Base UI gives back before the letter comes (the review's finding 2, ADR 04 Amendments 2026-12-21).
-      if (kind === 'pass' || (current.keys.length === 0 && (keyEvent.key === 'Escape' || (kind === 'keep' && isTypedLetter(keyEvent) && !awaitsOwnText(keyEvent))))) {
+      // meets the closing popup. Behind other keys each waits with them.
+      if (kind === 'pass' || (current.keys.length === 0 && (keyEvent.key === 'Escape' || (kind === 'keep' && isTypedLetter(keyEvent))))) {
         return;
       }
       if (kind === 'leave' || current.keys.length >= MAX_KEYS_BEHIND_ESCAPE) {
@@ -3229,48 +3245,22 @@ function isCloseEnded(record: SessionRecord, doc: Document, focused: Element | n
   if (floating === null || !floating.isConnected) {
     // The review of 2026-12-20, finding 1: a Combobox's positioner lets go of its floating handle in the close's commit, and
     // C# keeps the popup mounted through its exit animation, which the session's `mounted` and `ending` say.
-    return !record.mounted && !record.ending && fieldsSawEnd(record);
+    return !record.mounted && !record.ending;
   }
-  return closest(floating, '[hidden]') !== null && !contains(floating, focused) && fieldsSawEnd(record);
+  return closest(floating, '[hidden]') !== null && !contains(floating, focused);
 }
 
-/**
- * Tells what a field named by `setCloseWitness` says, for the tests.
- * @param element The field.
- * @returns Whether it saw the end, or `undefined` when it is not named.
- */
-export function closeWitnessSawEndForTest(element: Element): boolean | undefined {
-  for (const { element: named, sawEnd } of closeWitnesses) {
-    if (named === element) {
-      return sawEnd();
-    }
-  }
-  return undefined;
+// Whether the field a key goes to holds it itself: every Escape the hold is for closed that field's own popup.
+function isHeldByField(hold: EscapeHold, event: KeyboardEvent): boolean {
+  const target = getTarget(event) as Element | null;
+  return (
+    target !== null &&
+    ownKeyHolds.get(target)?.() === true &&
+    [...hold.sessions.keys()].every((record) => record.domReferenceElement === target || record.triggerElements.hasElement(target))
+  );
 }
 
-// Whether the field a key types into is still to get its text back from a close (the review's finding 2, 2026-12-21).
-function awaitsOwnText(event: KeyboardEvent): boolean {
-  const target = getTarget(event);
-  for (const { element, sawEnd, textAtClose } of closeWitnesses) {
-    if (element === target && textAtClose() && !sawEnd()) {
-      return true;
-    }
-  }
-  return false;
-}
-
-// Whether every field that gets its text back after the session's popup has ended (a Combobox's input) has had that update.
-function fieldsSawEnd(record: SessionRecord): boolean {
-  for (const { element, sawEnd } of closeWitnesses) {
-    if ((record.domReferenceElement === element || record.triggerElements.hasElement(element)) && !sawEnd()) {
-      return false;
-    }
-  }
-  return true;
-}
-
-// Waits for every closed popup to end on the page, then runs the keys: the render that ends it also gives a Combobox's input
-// back its text, in the same batch. A popup that has not ended by the channel's bound (its removal lost with the connection,
+// Waits for every closed popup to end on the page, then runs the keys. A popup that has not ended by the channel's bound (its removal lost with the connection,
 // or one the application keeps shown) drops them.
 function awaitCloseBehindEscape(hold: EscapeHold): void {
   if (escapeHolds.get(hold.doc) !== hold) {

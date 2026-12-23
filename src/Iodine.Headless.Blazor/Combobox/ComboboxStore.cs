@@ -144,6 +144,15 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     /// <summary>Gets a value indicating whether the inline completion a typed text's first match brings has still to be written.</summary>
     public abstract bool CompletionPending { get; }
 
+    // ADR 04 Amendments 2026-12-23: Base UI highlights the first match in the commit of the typed text, so the key behind the text
+    // meets it. Where the text changes the items of a list that is mounted, C# highlights at the root's next boundary, which on
+    // Server comes a round trip after the render, so the answer to the keys that wait at the input waits for it.
+    /// <summary>Gets a value indicating whether the highlight of a typed text's first match has still to be asked for.</summary>
+    public abstract bool QueryHighlightPending { get; }
+
+    /// <summary>Gets or sets the chips of the mounted Chips part; <see langword="null"/> without one.</summary>
+    public ComboboxChipsContext? Chips { get; set; }
+
     /// <summary>Gets a value indicating whether a list part is mounted, shown or not.</summary>
     public bool HasListPart => renderedLists.Count > 0;
 
@@ -239,17 +248,21 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     public abstract Task HandleAutofillAsync(string text, EventSnapshot @event);
 
     /// <summary>Removes the last selected value, as Backspace in an empty input does.</summary>
-    /// <param name="renderedChips">The number of rendered chips.</param>
     /// <param name="event">The native event.</param>
     /// <returns>A task that completes when the request has run.</returns>
-    public abstract Task RemoveLastAsync(int renderedChips, EventSnapshot @event);
+    public abstract Task RemoveLastAsync(EventSnapshot @event);
 
-    /// <summary>Removes the selected value at <paramref name="index"/>, as a chip's remove button or key does.</summary>
-    /// <param name="index">The chip's index.</param>
+    /// <summary>Removes the value the page shows in a chip, as the chip's remove button or key does.</summary>
+    /// <param name="chip">The chip.</param>
     /// <param name="reason">The request's reason.</param>
     /// <param name="event">The native event.</param>
     /// <returns>A task that completes with the request's details.</returns>
-    public abstract Task<ChangeEventDetails?> RemoveAtAsync(int index, EventReason reason, EventSnapshot @event);
+    public abstract Task<ChangeEventDetails?> RemoveChipAsync(ComboboxChipContext chip, EventReason reason, EventSnapshot @event);
+
+    /// <summary>Records the value the page shows in a chip, once it has acknowledged the chip's last render.</summary>
+    /// <param name="chips">The chips.</param>
+    /// <param name="chip">The chip.</param>
+    public abstract void RecordShownValue(ComboboxChipsContext chips, ComboboxChipContext chip);
 
     /// <summary>Selects the item the closed trigger's typeahead matched, as Base UI's <c>onMatch</c> does.</summary>
     /// <param name="index">The matched index.</param>
@@ -338,7 +351,7 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     /// <summary>Stops waiting for the lists' render of the filtered items a typed report left, and for its completion, past the input's bound.</summary>
     public void AbandonItemsRender()
     {
-        bool completion = CompletionPending;
+        bool completion = CompletionPending || QueryHighlightPending;
         if (typedMembership < 0 && !completion)
         {
             return;
@@ -456,7 +469,10 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     /// <summary>Stops waiting for the completion of the latest typed text, past the input's bound (<see cref="CompletionPending"/>).</summary>
     protected abstract void AbandonCompletion();
 
-    /// <summary>Raises <see cref="ItemsRendered"/> once the completion the input's acknowledgement waited for is written (<see cref="CompletionPending"/>).</summary>
+    /// <summary>
+    /// Raises <see cref="ItemsRendered"/> once the completion or the highlight the input's acknowledgements waited for is there
+    /// (<see cref="CompletionPending"/>, <see cref="QueryHighlightPending"/>).
+    /// </summary>
     protected void NotifyCompletionWritten() => ItemsRendered?.Invoke();
 
     /// <summary>Counts a highlight whose callbacks run from here, until <see cref="EndHighlightCallbacks"/>.</summary>
@@ -685,6 +701,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
     private bool completionAbandoned;
 
+    // Whether the chips that show a value show the ones at their positions, for one order of the chips and one selection.
+    private (ComboboxChipContext[]? Order, IReadOnlyList<TValue>? Values, bool Matches) checkedOrder;
+
     private (bool Emitted, TValue? Value, int Index) lastHighlight;
 
     private string syncedLabel = string.Empty;
@@ -796,7 +815,10 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     /// <inheritdoc />
     public override bool CompletionPending =>
         inputs.HighlightFillsInput && inputs.AutoHighlight != ComboboxAutoHighlightMode.Off && !completionAbandoned
-        && ((completionReport != 0 && completionReport == inputSeq) || completionSettling || (pendingHighlight is { HasQuery: true } && (IsOpen || State.Inline) && (HasStoreCandidates ? filtered.Flat.Count : renderedValues.Length) > 0));
+        && ((completionReport != 0 && completionReport == inputSeq) || completionSettling || QueryAwaitsHighlight());
+
+    /// <inheritdoc />
+    public override bool QueryHighlightPending => inputs.AutoHighlight != ComboboxAutoHighlightMode.Off && !completionAbandoned && QueryAwaitsHighlight();
 
     /// <inheritdoc />
     public override Task InputChangeSettled => inputChangeHandling;
@@ -1099,17 +1121,21 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     }
 
     /// <inheritdoc />
-    public override async Task RemoveLastAsync(int renderedChips, EventSnapshot @event)
+    public override async Task RemoveLastAsync(EventSnapshot @event)
     {
-        // ComboboxInput.tsx:364-385: Backspace into an empty input removes the last rendered chip's value.
+        // ComboboxInput.tsx:369-391: Backspace into an empty input removes the last rendered chip's value. The chips are the ones
+        // C# has rendered: the page learns of a chip a round trip after it shows (ADR 04 Amendments 2026-12-23).
         IReadOnlyList<TValue> current = SelectedValues;
         if (!Multiple || current.Count == 0)
         {
             return;
         }
 
+        int renderedChips = Chips?.Count ?? 0;
         int removal = renderedChips > 0 ? renderedChips - 1 : current.Count - 1;
-        TValue[] next = new TValue[current.Count - 1];
+
+        // An application that renders more chips than values removes nothing, as Base UI's filter does.
+        TValue[] next = new TValue[removal < current.Count ? current.Count - 1 : current.Count];
         for (int i = 0, j = 0; i < current.Count; i++)
         {
             if (i != removal)
@@ -1123,7 +1149,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     }
 
     /// <inheritdoc />
-    public override async Task<ChangeEventDetails?> RemoveAtAsync(int index, EventReason reason, EventSnapshot @event)
+    public override async Task<ChangeEventDetails?> RemoveChipAsync(ComboboxChipContext chip, EventReason reason, EventSnapshot @event)
     {
         IReadOnlyList<TValue> current = SelectedValues;
         if (!Multiple)
@@ -1131,11 +1157,21 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             return null;
         }
 
+        int index = -1;
+        if (chip.ShowsValue)
+        {
+            TValue shown = (TValue)chip.ShownValue!;
+            for (int i = 0; i < current.Count && index < 0; i++)
+            {
+                index = ItemEquality.Compare(current[i], shown, inputs.IsItemEqualToValue) ? i : -1;
+            }
+        }
+
         ChangeEventDetails details = CreateDetails(reason, @event);
 
         // ComboboxChipRemove.tsx:76-90: the selection is filtered by the chip's index and set whatever the index holds, so a chip
         // whose value is already gone reports the unchanged selection (and its allowPropagation() still counts).
-        if (index < 0 || index >= current.Count)
+        if (index < 0)
         {
             await SetSelectedValuesAsync([.. current], details);
             return details;
@@ -1152,6 +1188,32 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
         await SetSelectedValuesAsync(next, details);
         return details;
+    }
+
+    // Base UI removes the value at the chip's index in its last commit (ComboboxChip.tsx:62-80, ComboboxChipRemove.tsx:76-90). On
+    // Server the page shows an older render until it acknowledges the last one, and reports a new order later still, so a key or
+    // press right behind another removal removed the next chip's value. The chip therefore keeps the value the page shows in it.
+    /// <inheritdoc />
+    public override void RecordShownValue(ComboboxChipsContext chips, ComboboxChipContext chip)
+    {
+        if (chip.RendersOnTheWay > 0)
+        {
+            return;
+        }
+
+        ComboboxChipContext[] order = chips.InOrder;
+        IReadOnlyList<TValue> values = SelectedValues;
+        bool known = chip.Position < values.Count && order[chip.Position] == chip;
+
+        // A chip the list has not reported yet may stand anywhere. Behind the others, where a choice adds it, those still show the
+        // values at their positions; otherwise no chip's value is known until the report.
+        if (known && order[^1].Index < 0 && !ShowTheirValues(order, values))
+        {
+            known = chip.ShowsValue && ItemEquality.Compare(values[chip.Position], (TValue)chip.ShownValue!, inputs.IsItemEqualToValue);
+        }
+
+        chip.ShowsValue = known;
+        chip.ShownValue = known ? values[chip.Position] : null;
     }
 
     // ComboboxTrigger.tsx:116-121: valuesRef[index] with the reason none; an index without a value selects nothing. valuesRef
@@ -2584,6 +2646,26 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         return false;
     }
 
+    private bool ShowTheirValues(ComboboxChipContext[] order, IReadOnlyList<TValue> values)
+    {
+        if (!ReferenceEquals(checkedOrder.Order, order) || !ReferenceEquals(checkedOrder.Values, values))
+        {
+            bool matches = true;
+            for (int i = 0; matches && i < order.Length; i++)
+            {
+                matches = !order[i].ShowsValue || (i < values.Count && ItemEquality.Compare(values[i], (TValue)order[i].ShownValue!, inputs.IsItemEqualToValue));
+            }
+
+            checkedOrder = (order, values, matches);
+        }
+
+        return checkedOrder.Matches;
+    }
+
+    // Whether a typed query's pending highlight resolves at the next boundary: its list is there and has a match.
+    private bool QueryAwaitsHighlight() =>
+        pendingHighlight is { HasQuery: true } && (IsOpen || State.Inline) && (HasStoreCandidates ? filtered.Flat.Count : renderedValues.Length) > 0;
+
     private async Task ResolvePendingHighlightAsync()
     {
         if (handlingEvent)
@@ -2592,8 +2674,10 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             return;
         }
 
-        // CompletionPending: the input's acknowledgement held for the completion goes once it is written, or once none comes.
+        // CompletionPending, QueryHighlightPending: the input's acknowledgements held for the completion and for the highlight go
+        // once they are there, or once none comes.
         bool completing = CompletionPending;
+        bool highlighting = QueryHighlightPending;
         try
         {
             DiscardClosedQueryHighlight();
@@ -2638,7 +2722,15 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
                     {
                         // The reconciliation below emits the item, which an Autocomplete writes into the input.
                         completionSettling = inputs.HighlightFillsInput;
-                        await MoveActiveIndexAsync(0);
+                        Task moved = MoveActiveIndexAsync(0);
+                        if (highlighting && !completionSettling)
+                        {
+                            // The module has been asked for the highlight, and hears the acknowledgement after it.
+                            highlighting = false;
+                            NotifyCompletionWritten();
+                        }
+
+                        await moved;
                     }
                 }
                 else if (State.InputValue.Trim().Length == 0)
@@ -2735,7 +2827,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         finally
         {
             completionSettling = false;
-            if (completing && !CompletionPending)
+            if ((completing && !CompletionPending) || (highlighting && !QueryHighlightPending))
             {
                 NotifyCompletionWritten();
             }

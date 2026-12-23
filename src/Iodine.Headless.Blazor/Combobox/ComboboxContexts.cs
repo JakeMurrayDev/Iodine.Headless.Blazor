@@ -75,6 +75,9 @@ internal sealed class ComboboxChipsContext
 
     private readonly Action changed;
 
+    // The chips by position, with each chip's position set; dropped when a chip joins, leaves or changes its index.
+    private ComboboxChipContext[]? order;
+
     /// <summary>Initializes a new instance of the <see cref="ComboboxChipsContext"/> class.</summary>
     /// <param name="list">The composite list the chips register in.</param>
     /// <param name="changed">Called when a chip joins, leaves, or changes its id or index.</param>
@@ -87,6 +90,13 @@ internal sealed class ComboboxChipsContext
     /// <summary>Gets the composite list the chips register in.</summary>
     public CompositeListContext List { get; }
 
+    /// <summary>Gets the number of chips that are rendered.</summary>
+    public int Count => chips.Count;
+
+    /// <summary>Gets the chips in order: by the index the composite list reported, then those it has not reported yet, as they joined.</summary>
+    /// <value>The chips; the same array until a chip joins, leaves or changes its index.</value>
+    public ComboboxChipContext[] InOrder => order ??= Order();
+
     // A deterministic measure of the registry's bookkeeping, which ComboboxChipsRegistryScalingTests reads instead of a wall
     // time (the StoreScalingTests precedent, ADR 05 Amendments 2026-12-01).
     /// <summary>Gets the number of list slots the chip registry's bookkeeping has touched since the context was created.</summary>
@@ -98,6 +108,7 @@ internal sealed class ComboboxChipsContext
     public void Add(ComboboxChipContext chip)
     {
         chips.Add(chip);
+        order = null;
         changed();
     }
 
@@ -107,64 +118,70 @@ internal sealed class ComboboxChipsContext
     {
         if (chips.Remove(chip))
         {
+            order = null;
             changed();
         }
     }
 
     /// <summary>Records that a chip's id or index changed.</summary>
-    public void Changed() => changed();
-
-    /// <summary>Gets the ids of the chips the composite list has indexed, in index order.</summary>
-    /// <returns>The ids; an unindexed chip is left out.</returns>
-    public string[] OrderedIds()
+    public void Changed()
     {
-        List<ComboboxChipContext> indexed = [];
+        order = null;
+        changed();
+    }
+
+    /// <summary>Finds a chip by its id.</summary>
+    /// <param name="id">The id the chip renders.</param>
+    /// <returns>The chip, or <see langword="null"/> when it is no longer rendered.</returns>
+    public ComboboxChipContext? Find(string? id) => Array.Find(InOrder, chip => string.Equals(chip.Id, id, StringComparison.Ordinal));
+
+    /// <summary>Gets the ids of the chips in order.</summary>
+    /// <returns>The ids; a chip without one is left out.</returns>
+    public string[] OrderedIds() => [.. InOrder.Where(static chip => chip.Id is not null).Select(static chip => chip.Id!)];
+
+    private ComboboxChipContext[] Order()
+    {
+        List<ComboboxChipContext> indexed = new(chips.Count);
+        List<ComboboxChipContext> others = [];
         foreach (ComboboxChipContext chip in chips)
         {
-            if (chip.Index >= 0 && chip.Id is not null)
-            {
-                indexed.Add(chip);
-            }
+            (chip.Index >= 0 ? indexed : others).Add(chip);
         }
 
         indexed.Sort(static (left, right) => left.Index.CompareTo(right.Index));
-        string[] ids = new string[indexed.Count];
-        for (int i = 0; i < ids.Length; i++)
+        ComboboxChipContext[] ordered = [.. indexed, .. others];
+        for (int i = 0; i < ordered.Length; i++)
         {
-            ids[i] = indexed[i].Id!;
+            ordered[i].Position = i;
         }
 
-        return ids;
+        return ordered;
     }
 }
 
 /// <summary>The state a chip shares with its remove button.</summary>
 internal sealed class ComboboxChipContext : IRegistrationSlot
 {
-    /// <summary>Occurs when the chip's index changes.</summary>
-    public event Action? IndexChanged;
-
     /// <summary>Gets or sets the id the chip renders.</summary>
     public string? Id { get; set; }
 
-    /// <summary>Gets the chip's index among the chips, or -1 before the list indexed it.</summary>
-    public int Index { get; private set; } = -1;
+    /// <summary>Gets or sets the index the composite list reported, or -1 before it did; behind the render after a removal.</summary>
+    public int Index { get; set; } = -1;
+
+    /// <summary>Gets or sets the chip's position among the chips that are rendered.</summary>
+    public int Position { get; set; }
+
+    /// <summary>Gets or sets the number of the chip's renders the page has not acknowledged.</summary>
+    public int RendersOnTheWay { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the value the page shows in the chip is known.</summary>
+    public bool ShowsValue { get; set; }
+
+    /// <summary>Gets or sets the value the page shows in the chip, while <see cref="ShowsValue"/>.</summary>
+    public object? ShownValue { get; set; }
 
     /// <inheritdoc />
     public int RegistrationSlot { get; set; } = -1;
-
-    /// <summary>Records the chip's index and notifies the listeners when it changed.</summary>
-    /// <param name="index">The index the composite list reported.</param>
-    public void SetIndex(int index)
-    {
-        if (index == Index)
-        {
-            return;
-        }
-
-        Index = index;
-        IndexChanged?.Invoke();
-    }
 }
 
 // combobox/positioner/ComboboxPositionerContext.tsx: the family's own positioner context. The shared PositionerContext is

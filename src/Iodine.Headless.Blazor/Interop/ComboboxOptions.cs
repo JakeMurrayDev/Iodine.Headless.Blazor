@@ -61,8 +61,8 @@ internal sealed record ComboboxOptions : TwinOptions
     public int InputAck { get; init; }
 
     /// <summary>
-    /// Gets the number of the last Enter, or Escape before a typed open, C# ran, in an update that follows its renders; the keys
-    /// pressed after it wait for that.
+    /// Gets the number of the last numbered report C# is done with (an Enter, an Escape on the closed input, or the question of keys
+    /// that wait), in an update that follows its renders; the next of those keys runs then.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int KeyAck { get; init; }
@@ -114,10 +114,6 @@ internal sealed record ComboboxOptions : TwinOptions
     /// <summary>Gets the ids of the chips in order, which a chips container's handle keeps for the chip keys and the input.</summary>
     /// <value>The ids, or <see langword="null"/> for a part other than the chips container.</value>
     public IReadOnlyList<string>? ChipIds { get; init; }
-
-    /// <summary>Gets the index of a chip remove button's chip, which its handle reports with a removal.</summary>
-    /// <value>The index, or <see langword="null"/> for a part other than a chip remove button.</value>
-    public int? Index { get; init; }
 
     /// <summary>Gets the id of the internal dismiss button beside the handle's element, whose press closes the popup.</summary>
     /// <value>The id, or <see langword="null"/> while none renders.</value>
