@@ -3,6 +3,7 @@
 // handles are attached to a DOM built as the parts render it (a positioner around a popup, a list and items with
 // `role="option"`, the arrows), with the geometry stubbed as Base UI's test stubs it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { endListPlacement, setListPlacement } from './composite';
 import { styleWriter } from './dom';
 import { attach as attachFocusManager } from './focus-manager';
 import { claimSessionClose, getSession, noteDroppedClose } from './interactions';
@@ -28,7 +29,12 @@ vi.mock('./positioning', async (importOriginal) => ({
 const heldChoice = vi.hoisted(() => ({ value: null as boolean | null }));
 vi.mock('./composite', async (importOriginal) => {
   const original = await importOriginal<typeof import('./composite')>();
-  return { ...original, listHoldsChoice: (element: Element) => heldChoice.value ?? original.listHoldsChoice(element) };
+  return {
+    ...original,
+    setListPlacement: vi.fn(original.setListPlacement),
+    endListPlacement: vi.fn(original.endListPlacement),
+    listHoldsChoice: (element: Element) => heldChoice.value ?? original.listHoldsChoice(element),
+  };
 });
 
 const DEFAULT_ITEM_OFFSETS = [0, 40, 80, 120, 160, 200, 240, 280, 320, 360];
@@ -368,7 +374,7 @@ describe('select module: aligned placement (port titles)', () => {
     return item;
   }
 
-  function alignedPlacement(items: string[] = [], overrides: Record<string, unknown> = {}) {
+  function alignedPlacement(items: string[] = [], overrides: Record<string, unknown> = {}, synchronous = false) {
     Object.defineProperty(document.documentElement, 'clientHeight', { value: 800, configurable: true });
     Object.defineProperty(document.documentElement, 'clientWidth', { value: 1000, configurable: true });
     const trigger = document.createElement('button');
@@ -379,7 +385,7 @@ describe('select module: aligned placement (port titles)', () => {
     document.body.append(trigger, positioner);
     trigger.getBoundingClientRect = () => new DOMRect(100, 200, 160, 40);
     positioner.getBoundingClientRect = () => new DOMRect(110, 240, 180, 120);
-    const fake = createFakeTwin();
+    const fake = createFakeTwin({ synchronous });
     // C# has joined the order report of the rendered items, unless `overrides` says otherwise.
     const firstItemId = items.length > 0 ? option(items[0]!).id : null;
     const options = { part: POSITIONER_PART, open: true, mounted: true, alignItemWithTrigger: true, trigger: 0, popup: 1, selectedTextId: 'text-a', firstItemId, ...overrides };
@@ -400,6 +406,54 @@ describe('select module: aligned placement (port titles)', () => {
     expect(vi.mocked(setAligned)).not.toHaveBeenCalled();
     update({ open: true, mounted: true, touchOpened: true });
     expect(vi.mocked(setAligned).mock.calls).toEqual([[positioner, false]]);
+  });
+
+  // SEL-POS-10 (ADR 04 Amendments 2026-12-24): what the list's held keys wait for on Server.
+  describe('port: the first highlight of the list', () => {
+    const text = document.createElement('span');
+    const aligned = (overrides: Record<string, unknown> = {}, synchronous = false) => {
+      vi.mocked(setListPlacement).mockClear();
+      vi.mocked(endListPlacement).mockClear();
+      const placed = alignedPlacement(['Item 0', 'Item 1'], { highlightItemOnHover: true, selectedTextId: null, firstTextId: 'text-a', ...overrides }, synchronous);
+      const placement = vi.mocked(setListPlacement).mock.calls[0]?.[1] ?? null;
+      return { ...placed, state: () => [placement?.awaited(), placement?.highlightsFirst, vi.mocked(endListPlacement).mock.calls.length > 0] };
+    };
+
+    beforeEach(() => {
+      text.id = 'text-a';
+      document.body.append(text);
+    });
+
+    it('waits for the placement over the trigger, which makes it', () => {
+      const { update, placements, state } = aligned({ firstItemId: null });
+      expect([placements(), ...state()]).toEqual([0, true, false, false]);
+
+      update({ firstItemId: 'item-0' });
+      expect([placements(), ...state()]).toEqual([1, false, true, true]);
+      update({ open: false, mounted: false });
+      expect(state().slice(0, 2)).toEqual([false, false]);
+    });
+
+    it.each<[string, Record<string, unknown>]>([
+      ['a touch opened', { touchOpened: true }],
+      ['the application places beside its trigger', { alignItemWithTrigger: false }],
+      ['highlights nothing on hover', { highlightItemOnHover: false }],
+    ])('does not wait in a popup that %s', (_, overrides) => {
+      const { state } = aligned(overrides);
+      expect(state()).toEqual([false, false, true]);
+    });
+
+    it('does not wait once the placement fell back beside the trigger', () => {
+      const { update, state } = aligned({ firstItemId: null });
+      document.querySelector('button')!.getBoundingClientRect = () => new DOMRect(100, 10, 160, 40);
+      update({ firstItemId: 'item-0' });
+      expect(state()).toEqual([false, false, true]);
+    });
+
+    it('stays with C# on WebAssembly', () => {
+      expect(aligned({}, true).placements()).toBe(1);
+      expect([vi.mocked(setListPlacement).mock.calls, vi.mocked(endListPlacement).mock.calls]).toEqual([[], []]);
+    });
   });
 
   // The 1.0.0 readiness work, 2026-12-17: on Server C#'s options of a reopen come a round trip after the render that shows it,

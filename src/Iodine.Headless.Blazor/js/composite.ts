@@ -1503,6 +1503,8 @@ const listKeyHold = Symbol('iodine.composite.list-key-hold');
 const typedListOpen = Symbol('iodine.composite.typed-list-open');
 const heldKeysKeep = Symbol('iodine.composite.held-keys-keep');
 const heldKeysDrop = Symbol('iodine.composite.held-keys-drop');
+const listPlacement = Symbol('iodine.composite.list-placement');
+const listPlacementEnd = Symbol('iodine.composite.list-placement-end');
 const heldKeyQuery = Symbol('iodine.composite.held-key-query');
 const ownKeysClose = Symbol('iodine.composite.own-keys-close');
 // Issue 547: a reference list handle tells, on its element, whether it holds an Enter or a Space that runs an item.
@@ -1528,6 +1530,8 @@ interface AttachedElement extends HTMLElement {
   [typedListOpen]?: (expected: boolean | 'answered' | 'declined' | 'kept', highlightsFirst: boolean, again: boolean) => void;
   [heldKeysKeep]?: () => void;
   [heldKeysDrop]?: () => void;
+  [listPlacement]?: ListPlacement;
+  [listPlacementEnd]?: () => void;
   [heldKeyQuery]?: (event: KeyboardEvent | null) => boolean;
   [ownKeysClose]?: (close: () => void) => boolean;
   [heldChoiceQuery]?: () => boolean;
@@ -2602,6 +2606,36 @@ export function setCloseBehindOwnKeys(element: Element, wait: ((close: () => voi
   }
 }
 
+/** The first placement of an open, which can highlight the list's first item (SEL-POS-10). */
+export interface ListPlacement {
+  /** Whether the placement is still to come: the list then holds its keys while no item is highlighted or selected. */
+  readonly awaited: () => boolean;
+  /** Whether the placement made the first item the highlighted one, and the list has not taken that yet. */
+  highlightsFirst: boolean;
+}
+
+/**
+ * Lets the first placement of an open decide where the keys of the list inside the element start.
+ * @param element An element around the list, its Positioner.
+ * @param placement The placement; `null` ends it.
+ */
+export function setListPlacement(element: Element, placement: ListPlacement | null): void {
+  if (placement === null) {
+    delete (element as AttachedElement)[listPlacement];
+  } else {
+    (element as AttachedElement)[listPlacement] = placement;
+  }
+}
+
+/**
+ * Tells the list whose floating handle is attached to the element that its open is placed, or won't be: it takes the highlight of the
+ * placement and runs the keys it held for it.
+ * @param element The list's floating element.
+ */
+export function endListPlacement(element: Element | null): void {
+  (element as AttachedElement | null)?.[listPlacementEnd]?.();
+}
+
 /**
  * Clears the highlight of the list whose handle is attached to the element, as the consumer setting the active index to
  * `null` does: the highlight is written and reported, and the navigation cursor follows only the effect's own reset (the
@@ -3616,9 +3650,14 @@ function createListState(session: InteractionSession, list: CompositeListOptions
         state.emittingOpen = null;
       }
       // The keys pressed while the open awaited C#: a list that was mounted all along is ready with the session's update.
-      if (details.open && state.heldKeys.length > 0) {
-        boundHeldKeys(state, handle);
-        queueMicrotask(() => replayHeldKeys(state, handle.session));
+      if (details.open && (state.heldKeys.length > 0 || placementOf(state, handle) !== null)) {
+        if (state.heldKeys.length > 0) {
+          boundHeldKeys(state, handle);
+        }
+        queueMicrotask(() => {
+          takePlacement(state, handle);
+          replayHeldKeys(state, handle.session);
+        });
       }
     },
     // The second review of the fixes, 2026-12-16: an application can refuse one open and allow the next. The keys pressed for
@@ -4192,7 +4231,7 @@ function holdingOpenOf(state: ListState, handle: ListHandle): boolean | null {
   }
   const waits = state.floating === null || state.floating.awaitsOrder() || (state.heldForText && state.heldKeys.length > 0);
   if (isOpen(state, handle.session)) {
-    return waits || isLeftClosed(state.floating!.element) ? true : null;
+    return waits || isLeftClosed(state.floating!.element) || placementOf(state, handle)?.awaited() === true ? true : null;
   }
   const list = handle.list();
   if (list.mountsWhileClosed !== true || list.typeahead == null || list.typeahead.labels != null) {
@@ -4397,6 +4436,33 @@ function awaitsShow(state: ListState, session: InteractionSession): boolean {
     waitForShow(state, state.heldKeys[0]!.handle, floating.element, () => !isLeftClosed(floating.element), () => replayHeldKeys(state, session));
   }
   return true;
+}
+
+// SEL-POS-10 (ADR 04 Amendments 2026-12-24, "a Select's first highlight comes with its placement"): the placement of the Positioner around
+// the list, where no item is highlighted or selected.
+function placementOf(state: ListState, handle: ListHandle): ListPlacement | null {
+  if (state.activeIndex !== null || selectedIndexOf(handle.list()) !== null) {
+    return null;
+  }
+  for (let element: AttachedElement | null = state.floating?.element ?? null; element !== null; element = element.parentElement) {
+    if (element[listPlacement] !== undefined) {
+      return element[listPlacement];
+    }
+  }
+  return null;
+}
+
+// Highlights the first item for a placement that did so. It can come before the session's open, and after the open's initial highlight
+// began to wait for the items.
+function takePlacement(state: ListState, handle: ListHandle): void {
+  if (!isOpen(state, handle.session) || state.initialSync !== null) {
+    return;
+  }
+  const placement = placementOf(state, handle);
+  if (placement?.highlightsFirst === true) {
+    placement.highlightsFirst = false;
+    highlightListEdge(state.floating!.element, 'first', undefined);
+  }
 }
 
 // Drops held keys pressed under another open state; the list now holds keys under `open`.
@@ -4701,7 +4767,7 @@ function runHeldKeys(state: ListState, session: InteractionSession, expired: boo
   if (!expired && (state.floating === null || state.initialSync !== null || state.heldForTrigger !== null || state.heldForText || state.floating.awaitsOrder() || (state.heldOpen && openingTriggerOf(session) !== null))) {
     return;
   }
-  if (!expired && awaitsShow(state, session)) {
+  if (!expired && (awaitsShow(state, session) || (state.heldOpen && isOpen(state, session) && placementOf(state, state.heldKeys[0]!.handle)?.awaited() === true))) {
     return;
   }
   const held = state.heldKeys;
@@ -4714,6 +4780,7 @@ function runHeldKeys(state: ListState, session: InteractionSession, expired: boo
   }
   if (state.heldOpen && state.floating !== null) {
     const { element, list } = held[0]!.handle;
+    takePlacement(state, held[0]!.handle);
     if (list().virtual !== true) {
       settleHighlight(state, held[0]!.handle);
     } else if (state.heldFromFirst && state.activeIndex === null) {
@@ -5409,6 +5476,7 @@ function attachList(
   applyHighlightRequest(state, handle);
   if (registry) {
     syncOpenAndMount(state, handle);
+    takePlacement(state, handle);
     replayHeldKeys(state, session);
   } else {
     session.dataRef.current.orientation = orientationOf(handle.list());
@@ -5493,6 +5561,7 @@ function attachList(
       delete element[typedListOpen];
       delete element[heldKeysKeep];
       delete element[heldKeysDrop];
+      delete element[listPlacementEnd];
       delete element[heldKeyQuery];
       delete element[heldChoiceQuery];
       delete element[shownHighlightQuery];
@@ -5599,6 +5668,12 @@ function attachList(
       }
       state.heldFromFirst = expected === true && highlightsFirst;
       expectTypedOpen(session, expected === true ? element : null);
+    };
+  }
+  if (isFloating) {
+    element[listPlacementEnd] = () => {
+      takePlacement(state, handle);
+      replayHeldKeys(state, session);
     };
   }
   element[listHighlightClear] = (event) => {

@@ -17,7 +17,7 @@
 // (isElementDisabled), `composite` (clearListHighlight, the scroll arrows' clear of the popup list's highlight; listHoldsChoice)
 // and `platform`.
 import { isElementDisabled } from './button';
-import { clearListHighlight, listHoldsChoice } from './composite';
+import { clearListHighlight, endListPlacement, listHoldsChoice, setListPlacement, type ListPlacement } from './composite';
 import {
   activeElement,
   backdropCutoutId,
@@ -431,6 +431,17 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
 
   const candidate = (): boolean => Boolean(options.mounted && options.alignItemWithTrigger && !options.touchOpened && !fellBack);
 
+  // SEL-POS-10 (ADR 04 Amendments 2026-12-24, "a Select's first highlight comes with its placement"): on Server C# hears of the placement a
+  // round trip later, so the page highlights the first item itself, and the list's keys wait for the placement that decides it. The
+  // open's render can have come since the last sync.
+  const placement: ListPlacement = {
+    awaited: () => {
+      const now = asShown();
+      return Boolean(now.open && now.alignItemWithTrigger && now.highlightItemOnHover && !now.touchOpened) && !fellBack && !(options.open && initialPlaced);
+    },
+    highlightsFirst: false,
+  };
+
   // SEL-STA-29: the arrows' visibility, reported once per change and written on the attached arrows. While unmounted the
   // flags stay reset (the unmount clears them, `clearArrows`), as Base UI's store keeps them until the next placement.
   const updateArrowVisibility = () => {
@@ -498,6 +509,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
     reachedMaxHeight = false;
     placementKey = null;
     placedItems = [];
+    placement.highlightsFirst = false;
   };
 
   // SEL-POS-07's port note of 2026-12-12: C# resolves the texts the placement measures against the order report it last
@@ -673,6 +685,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       if (fallback || isPinchZoomed) {
         fellBack = true;
         stopAligned();
+        endListPlacement(popup);
         twin.report('OnAlignedChange', { aligned: false });
         return;
       }
@@ -706,6 +719,10 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       updateArrowVisibility();
 
       // SEL-POS-10: C# asks list navigation for the first item when nothing is selected or highlighted.
+      if (!twin.synchronous) {
+        placement.highlightsFirst = options.highlightItemOnHover === true;
+        endListPlacement(popup);
+      }
       twin.report('OnPlaced', {});
     } finally {
       restoreTransformStyles();
@@ -1085,6 +1102,10 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
     }
     syncScrollListener();
     syncResize();
+    // An open that takes no placement of its own any more, such as one during the exit.
+    if (!twin.synchronous && options.open && !placement.awaited()) {
+      endListPlacement(popupElement());
+    }
   };
 
   // A popup whose exit ended just before the reopen is still `hidden`: its `transitions` handle shows it in an observer of its
@@ -1101,6 +1122,10 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       }
     });
   });
+
+  if (!twin.synchronous) {
+    setListPlacement(element, placement);
+  }
 
   let previousItemsRevision = options.itemsRevision ?? 0;
   const handle: TwinHandle = {
@@ -1155,6 +1180,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       }
       clearHoldTimer();
       stopObserving();
+      setListPlacement(element, null);
       element.removeEventListener('pointerover', onPointerOver);
       element.removeEventListener('pointerdown', onPointerDown);
       element.removeEventListener('pointermove', onPointerMove);

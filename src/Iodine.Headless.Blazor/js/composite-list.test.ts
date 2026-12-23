@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   attach,
   clearListHighlight,
+  endListPlacement,
   highlightListEdge,
   highlightListItem,
   expectListOpen,
@@ -18,6 +19,7 @@ import {
   moveListHighlightFrom,
   NAVIGATE_POINT,
   relayKeyboardEvent,
+  setListPlacement,
   skipListNavigation,
   type CompositeListHighlightReport,
   type CompositeListTwinHandle,
@@ -3456,9 +3458,9 @@ describe('list navigation rows without a Base UI title (port)', () => {
   // The review of the scenario suite, 2026-12-16: the first keys after the one that opens the list come inside the request's
   // round trip, while the session is still closed. An arrow key asked for the open again and Enter took it back.
   describe('the keys pressed on a trigger whose open awaits C#', () => {
-    const pending = (list: ListHarnessOptions['list'] = {}): { harness: ListHarness; chosen: string[]; commit: (then?: () => void) => void } => {
+    const pending = (list: ListHarnessOptions['list'] = {}, container?: HTMLElement): { harness: ListHarness; chosen: string[]; commit: (then?: () => void) => void } => {
       let hold = true;
-      const harness = app({ list, session: { onOpenChange: (open, details) => (hold && open ? details.cancel() : undefined) } });
+      const harness = app({ list, ...(container ? { container } : {}), session: { onOpenChange: (open, details) => (hold && open ? details.cancel() : undefined) } });
       // The request's commit has not arrived yet, so C# has not answered it either.
       harness.popup.answering = false;
       const chosen: string[] = [];
@@ -3541,6 +3543,61 @@ describe('list navigation rows without a Base UI title (port)', () => {
       commitOpen();
       await waitFor(() => {
         expect(chosen).toEqual([harness.item(1).id]);
+      });
+    });
+
+    // SEL-POS-10: a placement over the trigger highlights the first item, and on Server C# heard of it a round trip later: the keys
+    // behind the press started above the first item, and chose the one before WebAssembly's.
+    it.each([
+      ['behind the open', false, false],
+      ['before the list attaches', true, false],
+      ['before the page hears of the open, in a list kept mounted', true, true],
+    ])('port: after a press start at the first item where the placement of the list highlights it, placed %s', async (_, early, kept) => {
+      const positioner = document.createElement('div');
+      document.body.append(positioner);
+      const { harness, chosen, commit } = pending({ focusItemOnOpen: false }, positioner);
+      const placement = { awaited: () => !placed, highlightsFirst: false };
+      let placed = false;
+      setListPlacement(positioner, placement);
+      if (kept) {
+        harness.forceMount();
+        harness.applyOrder();
+      }
+      const place = (): void => {
+        placed = true;
+        placement.highlightsFirst = true;
+        endListPlacement(harness.floating);
+      };
+      fireClick(harness.reference);
+      keyDown(harness.reference, 'ArrowDown');
+      keyDown(harness.reference, 'Enter');
+      if (early) {
+        place();
+      }
+      commit();
+      if (!early) {
+        await settle();
+        await settle();
+        expect(chosen).toEqual([]);
+        place();
+      }
+      await waitFor(() => {
+        expect(chosen).toEqual(['item-1']);
+      });
+      expect(placement.highlightsFirst).toBe(false);
+    });
+
+    it('port: after a press run on an open list that takes no placement, or already has a highlight', async () => {
+      const positioner = document.createElement('div');
+      document.body.append(positioner);
+      const { harness, chosen, commit } = pending({ selectedIndex: 1 }, positioner);
+      setListPlacement(positioner, { awaited: () => true, highlightsFirst: false });
+      fireClick(harness.reference);
+      keyDown(harness.reference, 'ArrowDown');
+      keyDown(harness.reference, 'Enter');
+      commit();
+      await waitFor(() => {
+        expect(chosen).toEqual(['item-2']);
       });
     });
 

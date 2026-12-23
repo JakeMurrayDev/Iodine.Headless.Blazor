@@ -27,14 +27,30 @@ const REOPENED: [string, Record<string, string>, string, Ending][] = [
   ['Select with Bern selected', { case: 'select', value: 'Bern' }, 'Enter Escape @trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press' }],
 ];
 
+// SEL-POS-10 (ADR 04 Amendments 2026-12-24, "a Select's first highlight comes with its placement"): a Select over its trigger highlights its
+// first item once it is placed. On Server C# made that highlight a round trip later, so the keys behind the press started above the first
+// item and chose the one before. With less time between the steps WebAssembly's own list is not there yet for the first key.
+const PLACED: typeof REOPENED = [
+  ['Select', { case: 'select' }, '@trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press' }],
+  ['Select', { case: 'select' }, '@trigger ArrowDown ArrowDown Enter', { open: false, ran: 'Lima:item-press' }],
+  ['Select', { case: 'select' }, '@trigger Enter', { open: false, ran: 'Bern:item-press' }],
+  ['Select', { case: 'select' }, 'Enter Escape @trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press' }],
+];
+
+// The time between two steps and the delay each way, in ms.
+const ROWS = [
+  ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),
+  ...PLACED.map((row) => [row, [[110, 50], [110, 100], [150, 100], [220, 100]]] as const),
+];
+
 async function endOf(page: Page): Promise<Ending> {
   const fixture = page.locator('[data-fixture="form-comparison"]');
   const ran = (await fixture.getAttribute('data-clicks')) || (await fixture.getAttribute('data-value-changes'));
   return { open: (await page.getByTestId('trigger').getAttribute('aria-expanded')) === 'true', ...(ran && { ran }) };
 }
 
-for (const [name, query, steps, ending] of REOPENED) {
-  for (const [pace, delay] of [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]] as const) {
+for (const [[name, query, steps, ending], speeds] of ROWS) {
+  for (const [pace, delay] of speeds as readonly (readonly [number, number])[]) {
     test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
       const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
       await page.goto(`/${mode}/form-comparison?${new URLSearchParams(query)}`);
