@@ -105,6 +105,48 @@ public sealed class ComboboxChipsTests : IDisposable
         Assert.Equal(EventReason.None, reason);
     }
 
+    // AriaCombobox.tsx:1592-1610: React renders the root, and with it an input per value, at every change of the values. The page here
+    // renders nothing for the change (it takes no callback), so only the library's own render can bring the form up to date.
+    [Theory(DisplayName = "port: the form has the values that are left after a removal, and is required again after the last")]
+    [Trait("Requirement", "CMB-DOM-19")]
+    [Trait("Requirement", "CMB-API-28")]
+    [InlineData("Backspace in the input", "apple")]
+    [InlineData("Delete on a chip", "cherry")]
+    [InlineData("a press on a chip's remove button", "cherry")]
+    [InlineData("Escape in the closed input", "")]
+    public async Task The_form_has_the_values_that_are_left_after_a_removal(string by, string left)
+    {
+        IRenderedComponent<ComboboxHarness> cut = Render(new() { ["Multiple"] = true, ["Name"] = "fruit", ["Required"] = true, ["DefaultValues"] = (IReadOnlyList<string>)s_values }, chips: null, followsSelection: true);
+        string apple = cut.Find("[data-testid=chip-apple]").Id!;
+        await ReportOrderAsync(cut, apple, cut.Find("[data-testid=chip-cherry]").Id!);
+        string[] Posted() => [.. cut.FindAll("input[name=fruit]").Select(input => input.GetAttribute("value")!)];
+        IElement Main() => cut.Find("input[aria-hidden=true]");
+        Assert.Equal(s_values, Posted());
+        Assert.False(Main().HasAttribute("required"));
+
+        await cut.InvokeAsync(() =>
+        {
+            switch (by)
+            {
+                case "Backspace in the input":
+                    test.TwinOf(ComboboxTwin.InputPart).OnRemove($$"""{"event":{{ComboboxTestContext.Key("Backspace")}}}""");
+                    break;
+                case "Delete on a chip":
+                    test.TwinOf(ComboboxTwin.ChipsPart).OnRemove($$"""{"chipId":"{{apple}}","event":{{ComboboxTestContext.Key("Delete")}}}""");
+                    break;
+                case "a press on a chip's remove button":
+                    RemoveTwins()[0].OnRemove($$"""{"event":{{ComboboxTestContext.Click}}}""");
+                    break;
+                default:
+                    test.TwinOf(ComboboxTwin.InputPart).OnClear($$"""{"event":{{ComboboxTestContext.Key("Escape")}}}""");
+                    break;
+            }
+        });
+
+        Assert.Equal(left.Length == 0 ? [] : [left], Posted());
+        Assert.Equal(left.Length == 0, Main().HasAttribute("required"));
+    }
+
     // ComboboxChip.tsx:62-80 and ComboboxChipRemove.tsx:76-90 read the chip's index in the last commit. Here the page reports the
     // chips' new order a round trip after a removal, and a second key or press before that is about the chip it is on.
     [Theory(DisplayName = "port: a second removal before the page has reported the chips' new order removes the chip it is on")]
