@@ -24,7 +24,8 @@
     - `filtered`: `basic` with the `items` as `FilteredItems` and no `Items`; the input handler filters them by the text (contains, ignoring
       case), at once or `filterDelay` milliseconds later (an awaited search);
     - `behind`: in the form, behind the root, a checkbox, a button that does nothing, a button of type `reset`, whose form the page answers by
-      emptying the value it holds itself, and a second Combobox of the same items (`other-changes`).
+      emptying the value it holds itself, and a second Combobox of the same items (`other-changes`); with `onChoice` the page answers a choice by
+      moving the focus to the button that does nothing (`focus`) or by disabling the root for 800 ms (`disable`).
     Controls carry `data-key-control` (they are never an outside press).
 *@
 <FixtureContainer Name="combobox-root-b" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync"
@@ -43,6 +44,7 @@
 
 @code {
     private readonly Dictionary<string, object?> rootParameters = [];
+    private ElementReference plain;
     private IReadOnlyList<string> allItems = [];
     private ComboboxRoot<string>? root;
     private ComboboxInput? input;
@@ -125,9 +127,10 @@
         }
         else
         {
-            rootParameters["OnValueChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<string>>(this, QueryFlag("behind") == true ? HoldValue : RecordValueChange);
+            rootParameters["OnValueChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<string>>(this, RecordValueChange);
             if (QueryFlag("behind") == true)
             {
+                rootParameters["OnValueChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<string>>(this, HoldValue);
                 rootParameters["Value"] = null;
             }
             else if (Query("defaultValue") is { } value)
@@ -193,10 +196,20 @@
         }
     }
 
-    private void HoldValue(ValueChangeEventArgs<string> args)
+    private async Task HoldValue(ValueChangeEventArgs<string> args)
     {
         rootParameters["Value"] = args.Value;
         RecordValueChange(args);
+        if (Query("onChoice") == "focus")
+        {
+            await plain.FocusAsync();
+        }
+        else if (Query("onChoice") == "disable")
+        {
+            rootParameters["Disabled"] = true;
+            await Task.Delay(800);
+            rootParameters["Disabled"] = false;
+        }
     }
 
     private void RecordOtherChange(ValueChangeEventArgs<string> args) => Record("other-changes", Entry(args.Value, args.Details.Reason));
@@ -318,7 +331,7 @@
 
     private RenderFragment Behind => @<text>
         <input type="checkbox" data-testid="check" />
-        <button type="button" data-testid="plain">Plain</button>
+        <button type="button" data-testid="plain" @ref="plain">Plain</button>
         <button type="reset" data-testid="reset">Reset</button>
         <ComboboxRoot TValue="string" Items="@allItems" OnValueChange="RecordOtherChange">
             <ComboboxInput data-testid="other" />

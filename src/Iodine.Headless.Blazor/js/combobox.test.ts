@@ -2706,6 +2706,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       typeInto(input, 'l');
       ['Backspace', 'ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
       const closeBehindKeptKeys = getSession(harness.popup.token)!.dataRef.current[LIST_KEPT_KEYS_KEY] as CloseBehindKeptKeys;
+      keyDown(input, 'Tab');
       next.focus();
       const chosenAtClose: string[][] = [];
       const waits = closeBehindKeptKeys(next, () => {
@@ -2740,6 +2741,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       const input = harness.reference as HTMLInputElement;
       typeInto(input, 'l');
       ['Backspace', 'ArrowDown', 'Enter', 'x'].forEach((key) => keyDown(input, key));
+      keyDown(input, 'Tab');
       input.blur();
       answer(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
       answerAll(handle, fake, { ...state, listId, inputAck: 2, value: '', valueRevision: 2 });
@@ -2753,6 +2755,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       typeInto(input, 'l');
       ['Backspace', 'ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
       const closeBehindKeptKeys = getSession(harness.popup.token)!.dataRef.current[LIST_KEPT_KEYS_KEY] as CloseBehindKeptKeys;
+      keyDown(input, 'Tab');
       input.blur();
       let closes = 0;
       closeBehindKeptKeys(null, () => {
@@ -4057,29 +4060,106 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         expect(clicks).toEqual(['apple', 'lemon']);
       });
 
-      function leftEarly(selection: string | null): { input: HTMLInputElement; clicks: string[]; activeIndex: number | null } {
+      type Move = (input: HTMLInputElement, next: HTMLElement, other: HTMLElement) => void | Promise<void>;
+      const byTab: Move = (input, next) => {
+        keyDown(input, 'Tab');
+        next.focus();
+      };
+
+      async function leftEarly(selection: string | null, move: Move): Promise<{ input: HTMLInputElement; clicks: string[]; activeIndex: number | null }> {
         const list = typed({ selection });
         const { input } = list;
+        const [next, other] = [document.createElement('input'), document.createElement('input')];
+        document.body.append(next, other);
         input.focus();
         typeInto(input, 'p');
         keyDown(input, 'Enter');
         keyDown(input, 'x');
         keyDown(input, 'Enter');
-        input.blur();
+        await move(input, next, other);
         arrive(list);
         list.harness.setOpen(false);
-        answerAll(list.handle, list.fake, { selection, open: false, inputAck: 1 });
+        answerAll(list.handle, list.fake, { selection, open: false, disabled: input.disabled, inputAck: 1 });
         return { input, clicks: list.clicks, activeIndex: list.harness.activeIndex };
       }
 
-      it('port: left before C# has answered, an Autocomplete keeps the letter typed after an Enter', () => {
-        const { input, clicks, activeIndex } = leftEarly('none');
+      it('port: left before C# has answered, an Autocomplete keeps the letter typed after an Enter', async () => {
+        const { input, clicks, activeIndex } = await leftEarly('none', byTab);
         expect([input.value, clicks, activeIndex]).toEqual(['px', [], null]);
       });
 
-      it('port: left before C# has answered, a Combobox types the letter between two Enters too, whose text the close resets', () => {
-        const { input, clicks, activeIndex } = leftEarly(null);
-        expect([input.value, clicks, activeIndex]).toEqual(['px', [], null]);
+      // Found on 2026-12-23, in the fix that keeps these keys: a page that answers a choice by moving the focus, or by disabling the
+      // input, got a second choice in the field it had left, or its form submitted. In Base UI the keys behind the choice go to the new
+      // place, or nowhere. The popup's close resets the text the person's move leaves.
+      it.each<[string, string, Move]>([
+        ['a Tab moves the focus', 'px', byTab],
+        ['a press moves the focus', 'px', (_, next) => {
+          next.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+          next.focus();
+        }],
+        ['the window loses the focus', 'px', (input) => {
+          input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+        }],
+        ['the application moves the focus', 'p', (_, next) => next.focus()],
+        ['the application moves the focus behind a Tab', 'p', async (input, next, other) => {
+          await byTab(input, next, other);
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          other.focus();
+        }],
+      ])('port: on Server, when %s, the keys behind the Enter of a Combobox leave the text %s', async (_, expected, move) => {
+        const { input, clicks, activeIndex } = await leftEarly(null, move);
+        expect([input.value, clicks, activeIndex]).toEqual([expected, [], null]);
+      });
+
+      // A timer of no delay after a click let Chrome run other work before the next paint: on every page with a Combobox, a letter
+      // right behind a press on a Select's button then came before the list the press opens, and chose on the closed button.
+      it('port: on Server a Tab, a press or a click starts no timer while no key waits', () => {
+        const { input } = typed();
+        input.focus();
+        const timers = vi.spyOn(globalThis, 'setTimeout');
+        const started = (): number => {
+          timers.mockClear();
+          keyDown(document.body, 'Tab');
+          document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+          document.body.click();
+          return timers.mock.calls.length;
+        };
+        const idle = started();
+        typeInto(input, 'p');
+        ['Enter', 'x', 'Enter'].forEach((key) => keyDown(input, key));
+        const waiting = started();
+        timers.mockRestore();
+
+        expect([idle, waiting > 0]).toEqual([0, true]);
+      });
+
+      it.each([
+        ['disabled', 0],
+        ['left as it is', 1],
+      ] as const)('port: on Server an Enter behind another, left by a Tab, meets an input the application has %s: %i submissions', (does, expected) => {
+        const list = typed();
+        const { input, handle, fake } = list;
+        const form = document.createElement('form');
+        form.innerHTML = '<button type="submit">Save</button>';
+        input.replaceWith(form);
+        form.prepend(input);
+        let submits = 0;
+        form.addEventListener('submit', (event) => {
+          event.preventDefault();
+          submits += 1;
+        });
+        input.focus();
+        typeInto(input, 'p');
+        ['Enter', 'x', 'Enter'].forEach((key) => keyDown(input, key));
+        void byTab(input, form.querySelector('button')!, form);
+        arrive(list);
+        list.harness.setOpen(false);
+        // The first Enter's own, without a highlight.
+        const before = submits;
+        answerAll(handle, fake, { open: false, disabled: does === 'disabled', inputAck: 1 });
+        answerAll(handle, fake, { open: false, disabled: does === 'disabled', inputAck: 2 });
+
+        expect([before, submits - before]).toEqual([1, expected]);
       });
 
       // The third review of the fixes, 2026-12-16: the letters after an Enter wait, and an edit that cannot wait ran before them,

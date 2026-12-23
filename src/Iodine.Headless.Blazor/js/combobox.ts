@@ -160,6 +160,9 @@ interface WaitingKey extends KeptKey {
   readonly pasted?: string;
 }
 
+// The events in which the browser moves the focus for the person: a Tab's keydown, a press, and the click on a label.
+const MOVES = ['keydown', 'mousedown', 'click'] as const;
+
 const PASTE: KeptKey = { key: '', code: '', location: 0, repeat: false, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false };
 
 // The ids of the chips that can take the focus, in the order the page shows. On Server C#'s ids are ahead of the page's chips or
@@ -334,6 +337,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   let running = false;
   // The focus-out that left while an Enter waited here. The keys up to that Enter still run, as in Base UI they ran before it.
   let left: FocusEvent | null = null;
+  // Set in the event of a Tab or a press, in which the browser moves the focus for the person (`onPersonMoves`).
+  let personMoves = false;
   // The popup's close for that focus-out, or for the press outside before it, which comes behind them (`closeBehindEnter`).
   let closeBehind: { readonly close: () => void; readonly leaves: boolean } | null = null;
   // Whether the last text was typed (autofill and a spelling correction highlight nothing), and the user's highlights before it.
@@ -885,6 +890,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
 
   // Runs the keys that wait as new keydowns, each once the one before it has settled.
   const runWaitingKeys = (): void => {
+    if (options.disabled) {
+      // The keys behind the one the application answered by disabling the input reach nothing in Base UI.
+      waitingKeys = [];
+    }
     if (running || waitingKeys.length === 0 || !canRun(waitingKeys[0]!, null)) {
       return;
     }
@@ -1389,7 +1398,11 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   const onFocusOut = (event: FocusEvent): void => {
     // An Enter typed before the focus left chose its item first, as in Base UI, so the list still runs the keys it holds.
     const chooses = heldEnters.length > 0 || (lastEnter !== null && isListKeyHeld(element, lastEnter));
-    const waits = !running && !channel.synchronous && (chooses || waitingKeys.some((key) => key.key === 'Enter'));
+    // Only the person's own move comes behind the keys that wait. When the application moves the focus, or disables the input, it
+    // answers a key, and in Base UI the ones behind that key went where the focus is then. A window that loses the focus keeps the
+    // input its active element.
+    const moves = personMoves || (activeElement(doc) === element && !element.disabled);
+    const waits = moves && !running && !channel.synchronous && (chooses || waitingKeys.some((key) => key.key === 'Enter'));
     if (waits) {
       if (options.selection !== 'none') {
         // Behind the last Enter only a query is left, which the popup's close would end.
@@ -1411,6 +1424,23 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
     if (opening || element.getAttribute('aria-expanded') === 'true') {
       noteLeft(event);
+    }
+  };
+  const onPersonMoves = (event: Event): void => {
+    // Only while a key waits: a timer after a click lets the browser run other work before the next paint, on the whole page.
+    const waits = waitingKeys.length > 0 || heldEnters.length > 0 || left !== null || (lastEnter !== null && isListKeyHeld(element, lastEnter));
+    if (waits && !running && (event.type !== 'keydown' || (event as KeyboardEvent).key === 'Tab')) {
+      personMoves = true;
+      setTimeout(() => {
+        personMoves = false;
+      }, 0);
+    }
+  };
+  // The person has left, and now the application moves the focus on: the keys that wait are not this input's any more.
+  const onDocumentFocusIn = (event: FocusEvent): void => {
+    if (left !== null && !personMoves && !running && getTarget(event) !== element) {
+      waitingKeys = [];
+      leaveBehindKeys();
     }
   };
   // A press on an item while keys wait chooses that item; run behind the press, the keys would edit or replace the choice.
@@ -1470,6 +1500,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   doc.addEventListener('keydown', onKeyDownCapture, true);
   doc.addEventListener('pointerdown', onPointerDownCapture, true);
   doc.addEventListener('click', onDocumentClick, true);
+  if (!channel.synchronous) {
+    MOVES.forEach((type) => doc.addEventListener(type, onPersonMoves, true));
+    doc.addEventListener('focusin', onDocumentFocusIn, true);
+  }
   // A chip's arrow key opened the popup and focused an input that had not mounted yet (ComboboxChip.tsx); it takes the focus
   // as it attaches.
   if (initial.focusOnAttach) {
@@ -1573,6 +1607,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       doc.removeEventListener('keydown', onKeyDownCapture, true);
       doc.removeEventListener('pointerdown', onPointerDownCapture, true);
       doc.removeEventListener('click', onDocumentClick, true);
+      MOVES.forEach((type) => doc.removeEventListener(type, onPersonMoves, true));
+      doc.removeEventListener('focusin', onDocumentFocusIn, true);
     },
   };
 }

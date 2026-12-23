@@ -373,6 +373,21 @@ for (const [pace, delay] of [[15, 50], [130, 50], [75, 100]] as const) {
     }
   }
 
+  // The application answers the choice by moving the focus or by disabling the input: in Base UI the keys behind it go there, or nowhere.
+  for (const onChoice of ['focus', 'disable'] as const) {
+    for (const keys of ['ArrowDown Enter', 'b ArrowDown Enter', 'ArrowDown Enter Tab', 'Tab']) {
+      test(`port: l ArrowDown Enter ${keys}, the application answers the choice with ${onChoice}: chooses once: ${speed}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        await slow(page, mode);
+        const fixture = await open(page, mode, combobox({ ...BEHIND, onChoice }));
+        await type(page, `l ArrowDown Enter ${keys}`, pace);
+
+        await expect.poll(() => chosen(fixture)).toBe('Oslo:item-press');
+        await page.waitForTimeout(LATER);
+        expect([await recorded(fixture, 'data-value-changes'), await input(page).inputValue(), await submits(page)]).toEqual([['Oslo:item-press'], 'Oslo', []]);
+      });
+    }
+  }
+
   test(`port: a choice in one Combobox leaves the keys typed into the next one: ${speed}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
     await slow(page, mode);
     const fixture = await open(page, mode, combobox(BEHIND));
