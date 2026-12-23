@@ -1255,6 +1255,36 @@ describe('the trigger guards', () => {
     expect(report?.event.type).toBe('focusin');
   });
 
+  // Issue 552 (ADR 04 Amendments 2026-12-23): C# renders the guards with the open popup, before this module has loaded on a
+  // page's first popup. A Tab in that time stands on a guard no listener has heard.
+  it.each(['attach', 'update'] as const)('port: a guard that took the focus before its listeners came runs with the %s that brings them', async (call) => {
+    const run = async (name: 'preGuard' | 'focusTarget') => {
+      document.body.replaceChildren();
+      const rendered = renderGuards();
+      const twin = createFakeTwin();
+      const handle = call === 'update' ? attachTo(rendered.trigger, { ...triggerOptions, trigger: { guards: false, popupId: 'popup' } }, twin) : null;
+      rendered.trigger.focus();
+      rendered[name].focus();
+      expect(document.activeElement).toBe(rendered[name]);
+      if (handle !== null) {
+        handle.update(JSON.stringify(triggerOptions));
+      } else {
+        attachTo(rendered.trigger, triggerOptions, twin);
+      }
+      await Promise.resolve();
+      return { rendered, reports: twin.reported<PopupGuardFocus>('OnGuardFocus').map((report) => report.guard) };
+    };
+
+    const before = await run('preGuard');
+    expect(document.activeElement).toBe(before.rendered.before);
+    expect(before.reports).toEqual(['before']);
+
+    // From the trigger, the focus target leads into the popup, whose own guard decides.
+    const after = await run('focusTarget');
+    expect(document.activeElement).toBe(after.rendered.contentGuard);
+    expect(after.reports).toEqual([]);
+  });
+
   it('port: the session watches over a guard\'s close in case the connection loses it', async () => {
     const rendered = renderGuards();
     const twin = createFakeTwin();

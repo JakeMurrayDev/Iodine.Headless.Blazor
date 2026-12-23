@@ -1862,6 +1862,20 @@ describe('FloatingFocusManager', () => {
         expect(testId).not.toBe('reference');
         expect((await run(true))?.getAttribute('data-testid')).toBe(testId);
       });
+
+      // ADR 04 Amendments 2026-12-23: the trigger's guard waits for the trigger's own handle, which the page may load later.
+      it.each(['after', 'before'] as const)('port: the initial focus leaves a Tab that stands on the guard %s the trigger', async (side) => {
+        const app = renderApp({ modal: false });
+        const guard = insideGuard();
+        app.reference[side](guard);
+        app.reference.focus();
+        guard.focus();
+
+        app.open();
+        await settle();
+
+        expect(document.activeElement).toBe(guard);
+      });
     });
   });
 

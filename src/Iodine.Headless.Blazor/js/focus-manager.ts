@@ -989,6 +989,11 @@ function isInsideGuard(element: Element | null): element is HTMLElement {
   );
 }
 
+/** Whether an element is the sibling right before or after another. */
+function isBeside(element: Element, other: Element | null): boolean {
+  return other !== null && (other.previousElementSibling === element || other.nextElementSibling === element);
+}
+
 function isFocusGuard(element: Element | null | undefined): element is HTMLElement {
   return isHTMLElement(element) && element.hasAttribute(FOCUS_GUARD_ATTRIBUTE);
 }
@@ -1783,6 +1788,11 @@ function attachHandle(
         }
 
         const currentActiveElement = activeElement(doc);
+        // Issue 552 (ADR 04 Amendments 2026-12-23): a Tab out of the trigger that stands on the trigger's own guard waits for
+        // the trigger's handle, which runs the guard's focus once it has loaded.
+        if (isFocusGuard(currentActiveElement) && isBeside(currentActiveElement, domReferenceElement())) {
+          return false;
+        }
         const focusMovedInside =
           currentActiveElement !== element && contains(floatingFocusElement, currentActiveElement);
 

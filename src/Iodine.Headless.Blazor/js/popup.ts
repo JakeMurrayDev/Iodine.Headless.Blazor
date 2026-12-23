@@ -24,7 +24,7 @@
 //   triggers once the positioner's animations finish (POP-ANI-07; C# writes `trigger-change`).
 // - The Popup (POP-KEY-12, DLG-KEY-09): the composite keys' `keydown` is marked at the popup for the composite handlers
 //   around it when the option says so (2026-12-01: a mark, not a native stop; dom's stopCompositeKeyAt).
-import { cutoutPolygon, getCssDimensions, isShadowRoot, observeBackdropInsertions, ownerDocument, ownerWindow, stopCompositeKeyAt, styleWriter, type Dimensions, type StyleLayer, isPartOpen, OVERRIDDEN_MARKER } from './dom';
+import { activeElement, cutoutPolygon, getCssDimensions, isShadowRoot, observeBackdropInsertions, ownerDocument, ownerWindow, stopCompositeKeyAt, styleWriter, type Dimensions, type StyleLayer, isPartOpen, OVERRIDDEN_MARKER } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
 import { getTabbableNearElement, isOutsideEvent, noteGuardFocus } from './focus-manager';
 import { acquireSession, awaitSessionAnswer, claimSessionClose, getSession, nameRelayTrigger, releaseSession, type InteractionSession } from './interactions';
@@ -1079,21 +1079,40 @@ function attachTrigger(trigger: HTMLElement, initial: PopupOptions, channel: Twi
     }
   };
 
-  const onBefore = (event: FocusEvent): void => closeAndFocus(event, event.currentTarget as HTMLElement, 'before', -1);
+  const runBefore = (event: FocusEvent, guard: HTMLElement): void => closeAndFocus(event, guard, 'before', -1);
 
-  const onAfter = (event: FocusEvent): void => {
+  const runAfter = (event: FocusEvent, guard: HTMLElement): void => {
     const container = positioner();
     if (container !== null && isOutsideEvent(event, container)) {
       const inside = container.querySelector<HTMLElement>(`[${FOCUS_GUARD}]`);
       const popup = options.popupId ? findById(trigger, options.popupId) : null;
       // Issue 552 (ADR 04 Amendments 2026-12-20): the popup's focus manager may attach after this focus.
       if (inside !== null && popup !== null) {
-        noteGuardFocus(popup, inside, event.currentTarget as Element);
+        noteGuardFocus(popup, inside, guard);
       }
       inside?.focus();
       return;
     }
-    closeAndFocus(event, event.currentTarget as HTMLElement, 'after', 1);
+    closeAndFocus(event, guard, 'after', 1);
+  };
+
+  const onBefore = (event: FocusEvent): void => runBefore(event, event.currentTarget as HTMLElement);
+  const onAfter = (event: FocusEvent): void => runAfter(event, event.currentTarget as HTMLElement);
+
+  // Issue 552 (ADR 04 Amendments 2026-12-23): Base UI's guards render with their handlers. Here C# renders them before this
+  // module has loaded on a page's first popup, so a Tab out of the trigger can stand on one no listener has heard. It runs
+  // once C#'s call that brought the listeners is over.
+  const runMissed = (): void => {
+    const focused = activeElement(trigger.ownerDocument);
+    const missed = guards.find((element) => element !== null && element === focused);
+    if (!missed) {
+      return;
+    }
+    queueMicrotask(() => {
+      if (guards.includes(missed) && activeElement(trigger.ownerDocument) === missed) {
+        (missed === guards[0] ? runBefore : runAfter)(new FocusEvent('focusin', { relatedTarget: trigger }), missed);
+      }
+    });
   };
 
   const sync = (): void => {
@@ -1114,6 +1133,7 @@ function attachTrigger(trigger: HTMLElement, initial: PopupOptions, channel: Twi
         element.removeAttribute('aria-hidden');
       }
     }
+    runMissed();
   };
 
   const release = (): void => {
