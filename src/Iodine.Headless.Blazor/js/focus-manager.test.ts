@@ -12,6 +12,7 @@ import {
   enableFocusInside,
   enqueueFocus,
   getTabbableNearElement,
+  hearTriggerGuard,
   isTabbable,
   markOthers,
   dropReferenceFocusOut,
@@ -1875,6 +1876,26 @@ describe('FloatingFocusManager', () => {
         await settle();
 
         expect(document.activeElement).toBe(guard);
+      });
+
+      // The second review of 2026-12-23: the focus stayed on such a guard for good, as nobody was going to run it. A Select has no
+      // trigger guards, so the one beside its trigger is the portal's; and a Popover's own had run while the portal hid the popup.
+      it.each([
+        ['the portal\'s own guard beside the trigger', (guard: HTMLElement) => guard.setAttribute('data-type', 'outside')],
+        ['a trigger\'s guard that its handle has run', hearTriggerGuard],
+      ] as const)('port: the initial focus takes a Tab that stands on %s', async (_, prepare) => {
+        const app = renderApp({ modal: false });
+        const guard = insideGuard();
+        guard.removeAttribute('data-type');
+        prepare(guard);
+        app.reference.after(guard);
+        app.reference.focus();
+        guard.focus();
+
+        app.open();
+        await settle();
+
+        expect(app.floating.contains(document.activeElement)).toBe(true);
       });
     });
   });

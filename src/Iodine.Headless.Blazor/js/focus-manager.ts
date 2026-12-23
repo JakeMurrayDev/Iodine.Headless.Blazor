@@ -994,6 +994,25 @@ function isBeside(element: Element, other: Element | null): boolean {
   return other !== null && (other.previousElementSibling === element || other.nextElementSibling === element);
 }
 
+// The guards of a trigger whose handle listens to them.
+const heardTriggerGuards = new WeakSet<Element>();
+
+/**
+ * Marks a trigger's focus guard as one its handle listens to, so that nobody waits for that handle to run it.
+ * @param guard The guard.
+ */
+export function hearTriggerGuard(guard: Element): void {
+  heardTriggerGuards.add(guard);
+}
+
+/**
+ * Whether an element is the trigger's own guard whose handle has not loaded yet. The portal's guard, which stands beside the
+ * trigger where that has none (a Select's), and a guard that has run are left to the initial focus.
+ */
+function awaitsTriggerHandle(element: Element | null, trigger: Element | null): boolean {
+  return isFocusGuard(element) && isBeside(element, trigger) && element.getAttribute('data-type') !== 'outside' && !heardTriggerGuards.has(element);
+}
+
 function isFocusGuard(element: Element | null | undefined): element is HTMLElement {
   return isHTMLElement(element) && element.hasAttribute(FOCUS_GUARD_ATTRIBUTE);
 }
@@ -1823,7 +1842,7 @@ function attachHandle(
         const currentActiveElement = activeElement(doc);
         // Issue 552 (ADR 04 Amendments 2026-12-23): a Tab out of the trigger that stands on the trigger's own guard waits for
         // the trigger's handle, which runs the guard's focus once it has loaded.
-        if (isFocusGuard(currentActiveElement) && isBeside(currentActiveElement, domReferenceElement())) {
+        if (awaitsTriggerHandle(currentActiveElement, domReferenceElement())) {
           return false;
         }
         const focusMovedInside =

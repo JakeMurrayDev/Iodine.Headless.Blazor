@@ -26,7 +26,7 @@
 //   around it when the option says so (2026-12-01: a mark, not a native stop; dom's stopCompositeKeyAt).
 import { activeElement, cutoutPolygon, getCssDimensions, isShadowRoot, observeBackdropInsertions, ownerDocument, ownerWindow, stopCompositeKeyAt, styleWriter, type Dimensions, type StyleLayer, isPartOpen, OVERRIDDEN_MARKER } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
-import { getTabbableNearElement, guardFocusOrigin, isOutsideEvent, noteGuardFocus } from './focus-manager';
+import { getTabbableNearElement, guardFocusOrigin, hearTriggerGuard, isOutsideEvent, noteGuardFocus } from './focus-manager';
 import { acquireSession, awaitSessionAnswer, claimSessionClose, getSession, nameRelayTrigger, releaseSession, type InteractionSession } from './interactions';
 import { platform } from './platform';
 import { readPlacement } from './positioning';
@@ -1126,6 +1126,9 @@ function attachTrigger(trigger: HTMLElement, initial: PopupOptions, channel: Twi
     guards[0]?.addEventListener('focusin', onBefore);
     guards[1]?.addEventListener('focusin', onAfter);
     for (const element of guards) {
+      if (element !== null) {
+        hearTriggerGuard(element);
+      }
       // FocusGuard.tsx:16-24: VoiceOver's virtual cursor fires focus only on a WebKit `role="button"` element.
       if (element !== null && !swapped.has(element) && platform.screenReader.voiceOver && platform.engine.webkit) {
         swapped.add(element);

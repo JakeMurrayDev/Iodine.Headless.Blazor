@@ -1,5 +1,5 @@
 // L4 for docs/components/select.md (M5 track 9, issue 173): Server then WebAssembly.
-import { delayCircuit, expect, test, throttleCpu } from './helpers';
+import { delayCircuit, expect, Fixture, fixtureUrl, stallModule, test, throttleCpu } from './helpers';
 import { waitForPositioned } from './helpers/positioner';
 import { popupConformanceTests } from './suites/popupConformanceTests';
 import { gotoPopupFixture, settle } from './suites/popupFixture';
@@ -123,3 +123,24 @@ test.describe('Select: keyboard open', () => {
   });
 });
 
+// The second review of issue 552's fix (ADR 04 Amendments 2026-12-23): a Select's trigger has no focus guards of its own, so the
+// guard beside it is the portal's. A Tab before the focus manager had loaded stood on it, and the focus stayed there for good.
+test('port: a Tab out of the trigger before the focus manager has loaded ends in the open list', async ({ page, mode }) => {
+  const stalled = await stallModule(page, 'focus-manager');
+  await page.goto(fixtureUrl(mode, 'select-focus'), { waitUntil: 'commit' });
+  await page.locator(Fixture.started).waitFor({ state: 'attached' });
+  await page.locator(Fixture.interactive('select-focus')).first().waitFor({ state: 'attached' });
+  const trigger = page.getByRole('combobox');
+  await trigger.click();
+  await expect(page.getByTestId('popup')).toBeVisible();
+  await expect.poll(stalled.hits).toBeGreaterThan(0);
+  await page.keyboard.press('Tab');
+  await expect(page.locator('[data-base-ui-focus-guard]:focus')).toHaveCount(1);
+  await stalled.release();
+
+  await expect(page.getByTestId('popup')).toBeFocused();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('outside-target')).toBeFocused();
+  await expect(page.locator(Fixture.container('select-focus'))).toHaveAttribute('data-open-changes', 'true:trigger-press false:focus-out');
+});

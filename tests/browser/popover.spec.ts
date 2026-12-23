@@ -1186,6 +1186,23 @@ for (const [variant, name] of [['contained', 'contained triggers'], ['detached',
       await expect(page.getByTestId('popover-popup')).toHaveCount(0);
     });
 
+    // The second review of the same fix: the trigger's guard had run, but the portal still hid the popup, so the focus stayed on it.
+    test('port: a Tab out of the trigger before the portal has loaded ends in the open popup', async ({ page, mode }) => {
+      const stalled = await stallModule(page, 'portal');
+      await goto(page, mode, { before: 'plain', after: 'plain', inside: 'input', afterTrigger: 'focus-target' });
+      await page.getByTestId('trigger').click();
+      await expect(page.getByTestId('trigger')).toHaveAttribute('aria-expanded', 'true');
+      await expect.poll(stalled.hits).toBeGreaterThan(0);
+      await page.keyboard.press('Tab');
+      await expect(page.locator('[data-base-ui-focus-guard]:focus')).toHaveCount(1);
+      await stalled.release();
+
+      await expect(page.getByTestId('input-inside')).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(page.getByTestId('focus-target')).toBeFocused();
+      await expect(page.getByTestId('popover-popup')).toHaveCount(0);
+    });
+
     test('moves focus to the trigger when tabbing backward from the open popup then to the popup when tabbing forward', async ({ page, mode }) => {
       await goto(page, mode, { before: 'plain', after: 'plain', defaultOpen: true, inside: 'input' });
       await expect(page.getByTestId('input-inside')).toBeFocused();
