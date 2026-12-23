@@ -597,6 +597,37 @@ test.describe('a press behind an Enter', () => {
     });
   }
 
+  // The review of the grouped messages' fix, 2026-12-23: the press made again opens the list a frame later, and a letter that
+  // came within that frame, the first behind the press, met the closed button and chose Paris (7 runs of 18 at 110 to 130 ms a
+  // key and 50 ms one way). Here the page's frames come late from that press on, so the letter always comes first.
+  test('port: a letter that comes as a held press on the button is made again meets the list the press opens: 120 ms a key, 50 ms one way', async ({ page, mode }) => {
+    test.skip(mode === 'wasm', 'no circuit');
+    const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay: 50 });
+    await popupScripts(page);
+    const trigger = page.locator('#select');
+    const box = (await trigger.boundingBox())!;
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.sc-popup:visible [role="option"]:focus')).toHaveText('Bern');
+    await page.evaluate(() => {
+      const nextFrame = window.requestAnimationFrame.bind(window);
+      window.addEventListener('pointerdown', (event) => {
+        if (!event.isTrusted) {
+          window.requestAnimationFrame = (callback) => window.setTimeout(() => nextFrame(callback), 150);
+        }
+      }, true);
+    });
+    for (const key of ['ArrowDown', 'Enter', 'press', 'p', 'a']) {
+      await (key === 'press' ? page.mouse.click(box.x + box.width / 2, box.y + box.height / 2) : page.keyboard.press(key));
+      await page.waitForTimeout(120);
+    }
+    await expect(page.locator('.sc-popup:visible [role="option"]:focus')).toHaveText('Paris');
+    await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS.again);
+    await expect(page.getByLabel('Ran', { exact: true })).toHaveText('Lima');
+    await expect(trigger).toHaveText('Lima');
+    await expectNoProblems(page, scenario);
+  });
+
   // The review of the fix, 2026-12-21 (F4): on Server every open shows the list a round trip before the Positioner's update
   // says it is open, and a press on the list then was held as if behind a choice, and made again later as an untrusted event.
   // No key chose anything here: the press goes to the item at once, as a trusted event.

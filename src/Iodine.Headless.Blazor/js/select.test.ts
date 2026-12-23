@@ -1056,6 +1056,14 @@ describe('select module: press and release (port titles)', () => {
 describe('select module: a press behind a choice made by a key (port titles)', () => {
   const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => queueMicrotask(resolve)));
 
+  // The keys behind a press made again run a frame after it, and the module keeps them for the window: a title that ends sooner
+  // would leave its frame to the next one.
+  afterEach(async () => {
+    vi.useRealTimers();
+    await frame();
+    await frame();
+  });
+
   async function render(synchronous = false, { loseActivation = false, slow = false } = {}) {
     const trigger = document.createElement('button');
     const notes = document.createElement('input');
@@ -1152,6 +1160,28 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     await frame();
     await Promise.resolve();
     expect(heard.slice(5)).toEqual(['trigger keydown p', 'trigger keydown a']);
+  });
+
+  // The review of the grouped messages' fix, 2026-12-23: the press opens the list a frame after it was made again, and a letter
+  // that came within that frame, with no key held before it, met the closed trigger, whose typeahead chose another item.
+  it('port: on Server a letter pressed right after the held press was made again, with no key behind the press, waits for the list the press opens', async () => {
+    const { trigger, fake, heard, acknowledge } = await render();
+    press(trigger);
+    let letters: KeyboardEvent[] = [];
+    let heardAtOnce: string[] = [];
+    trigger.addEventListener('click', () => queueMicrotask(() => {
+      letters = ['p', 'a'].map((key) => type(trigger, key));
+      heardAtOnce = heard.slice(5);
+    }));
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
+    await vi.waitFor(() => expect(letters).toHaveLength(2));
+    expect([letters.map((event) => event.defaultPrevented), heardAtOnce]).toEqual([[true, true], []]);
+
+    await frame();
+    await Promise.resolve();
+    expect(heard.slice(5)).toEqual(['trigger keydown p', 'trigger keydown a']);
+    // The keys after them are the page's again.
+    expect([type(trigger, 'r').defaultPrevented, heard.at(-1)]).toEqual([false, 'trigger keydown r']);
   });
 
   it('port: on Server a press on the backdrop right behind an Enter that chose waits for C#, then gives the page under it the focus and the letters', async () => {
@@ -1253,6 +1283,8 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     press(trigger);
     const letters = ['p', 'a'].map((key) => type(item, key));
     acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
+    // Whether the answer came is known a task after the acknowledgement, which a frame can come before.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     await frame();
     await Promise.resolve();
     expect([letters.map((event) => event.defaultPrevented), heard]).toEqual([[true, true], []]);

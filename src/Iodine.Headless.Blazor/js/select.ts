@@ -1528,12 +1528,10 @@ function checkHold(hold: PressHold): void {
       runPress(hold.win.document, press);
     }
   }
-  if (hold.keys.length === 0) {
-    return;
-  }
   // The keys come in the frame after the press, as a trigger's press opens its popup in the next frame (FLT-PTR-02), and then
   // one at a time, each a microtask after the one before, as behind an Escape (a menu bar moves the focus a microtask after
-  // its key). A key pressed before they have all run goes after them.
+  // its key). A key pressed before they have all run goes after them; so does one that comes within that frame when none was
+  // held, which chose an item on the trigger, still closed (the review of 2026-12-23).
   const run = { keys: hold.keys.splice(0) };
   keyRuns.set(hold.win, run);
   const next = (): void => {
