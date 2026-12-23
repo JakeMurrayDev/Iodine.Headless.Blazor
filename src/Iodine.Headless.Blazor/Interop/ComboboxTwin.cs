@@ -84,7 +84,8 @@ internal sealed class ComboboxTwin(IJSRuntime jsRuntime)
     public event Action<int>? EnterRan;
 
     /// <summary>Occurs when keys at the input wait until C# is done with all the page reported before, with the question's number, on Server.</summary>
-    public event Action<int>? KeysWaiting;
+    /// <remarks>The second number is the one to acknowledge with the text a press leaves, or <c>0</c>.</remarks>
+    public event Action<int, int>? KeysWaiting;
 
     /// <summary>Occurs when a press on the input group or the chips focused the input, Base UI's <c>input-press</c>.</summary>
     public event Action<EventSnapshot>? InputPressed;
@@ -143,7 +144,11 @@ internal sealed class ComboboxTwin(IJSRuntime jsRuntime)
     /// <summary>Receives the question whether C# is done with all the page reported until now, as keys at the input wait for it.</summary>
     /// <param name="payloadJson">The JSON of a <see cref="ComboboxKeyReport"/>.</param>
     [JSInvokable]
-    public void OnKeysWait(string payloadJson) => KeysWaiting?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.ComboboxKeyReport).Number);
+    public void OnKeysWait(string payloadJson)
+    {
+        ComboboxKeyReport question = Deserialize(payloadJson, IodineJsonContext.Default.ComboboxKeyReport);
+        KeysWaiting?.Invoke(question.Number, question.Text);
+    }
 
     /// <summary>Receives a press inside a link of an item before its click is dispatched, and its end after it.</summary>
     /// <param name="payloadJson">The JSON of a <see cref="ComboboxLinkPress"/>.</param>

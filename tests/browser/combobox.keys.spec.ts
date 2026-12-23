@@ -463,7 +463,7 @@ for (const [name, root, ending] of PAUSED) {
 // The owner's list of 2026-12-24, 1 b, d and e (ADR 04 Amendments 2026-12-24, "what comes behind a close of a Combobox"). In Base UI a popup that
 // a press outside, a Tab or a second press on the Trigger closes has gone by the next key or press, with the text that opened it. On Server
 // the keys and the press that opens it again met the closing list and its text: they chose another item or submitted the form. The steps
-// are keys, and presses as `@<test id>`.
+// are keys, and presses as `@<test id>` or, on an item, as `=<its text>`.
 const REOPENED: [string, Root, string, Ending][] = [
   ['Combobox', combobox(BEHIND), 'l @plain @input ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
   ['Combobox', combobox(BEHIND), 'l Tab Shift+Tab ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
@@ -497,7 +497,7 @@ const LEFT: [string, Root, string, Ending][] = [
   ['Combobox', combobox(BEHIND), 'l ArrowDown Enter Escape Tab', { text: '', value: 'null:escape-key' }],
   ['Combobox', combobox(BEHIND), 'l ArrowDown Enter ControlOrMeta+a Backspace Tab', { text: '', value: 'null:input-clear' }],
   ['Combobox', combobox(BEHIND), 'l ArrowDown Enter Backspace Tab', { text: 'Oslo', value: 'Oslo:item-press' }],
-  ['Combobox with Bern selected', combobox({ ...BEHIND, defaultValue: 'Bern' }), 'l e Backspace Escape Tab', { text: '', value: '' }],
+  ['Combobox with Bern selected', combobox({ ...BEHIND, defaultValue: 'Bern' }), 'ControlOrMeta+a l e Backspace Escape Tab', { text: 'Bern', value: '' }],
   ['Combobox of several values with Bern selected', combobox({ ...BEHIND, case: 'chips', defaultValues: 'Bern' }), 'l ArrowDown Enter Backspace Tab', { text: '', value: 'Bern:none', chips: 'Bern' }],
   ['Combobox of several values with Bern selected', combobox({ ...BEHIND, case: 'chips', defaultValues: 'Bern' }), 'l ArrowDown Enter Escape Tab', { text: '', value: ':escape-key', chips: '' }],
   ['mode="list"', autocomplete('list'), 'l ArrowDown Enter Escape Tab', { text: '', value: ':escape-key' }],
@@ -505,7 +505,18 @@ const LEFT: [string, Root, string, Ending][] = [
   ['mode="both" with autoHighlight', autocomplete('both', { autoHighlight: 'true' }), 'l ArrowDown Backspace Tab', { text: 'Lim', value: 'Lim:input-change' }],
   ['Combobox of several values with Bern selected', combobox({ ...BEHIND, case: 'chips', defaultValues: 'Bern' }), 'l ArrowDown Enter ArrowDown Enter Tab', { text: '', value: 'Oslo:item-press', chips: 'Oslo' }],
 ];
-for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT]) {
+
+// The same rule for a press that changes the value (ADR 04 Amendments 2026-12-24, "the keys behind a press that changes the value wait for
+// C#"): the letter typed right behind Clear edited the text Clear had still to empty, and one behind an item the text before the choice.
+const CLEARED: [string, Root, string, Ending][] = [
+  ['Combobox with a Clear and Bern selected', combobox({ ...BEHIND, clear: 'true', defaultValue: 'Bern' }), '@clear l ArrowDown Enter', { text: 'Oslo', value: 'Oslo:item-press' }],
+  ['Combobox', combobox(BEHIND), 'l =Lima ControlOrMeta+a l ArrowDown Enter', { text: 'Oslo', value: 'Oslo:item-press' }],
+  ['Combobox', combobox(BEHIND), 'l =Lima Backspace Tab', { text: 'Lima', value: 'Lima:item-press' }],
+  ['Combobox', combobox(BEHIND), 'l =Lima ArrowDown ArrowDown Enter', { text: 'Lisbon', value: 'Lisbon:item-press' }],
+  ['Combobox of several values with Bern selected', combobox({ ...BEHIND, case: 'chips', defaultValues: 'Bern' }), 'l =Lima b ArrowDown Enter', { text: '', value: 'Lima:item-press', chips: 'Lima' }],
+  ['mode="list"', autocomplete('list'), 'l =Oslo x Tab', { text: 'Oslox', value: 'Oslox:input-change' }],
+];
+for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ...CLEARED]) {
   for (const [pace, delay] of [[75, 50], [150, 50], [90, 100], [220, 100]] as const) {
     test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
       if (mode === 'server') {
@@ -513,7 +524,11 @@ for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT]) {
       }
       const fixture = await open(page, mode, root);
       for (const step of steps.split(' ')) {
-        await (step.startsWith('@') ? page.getByTestId(step.slice(1)).click() : page.keyboard.press(step));
+        if (step.startsWith('=')) {
+          await page.getByRole('option', { name: step.slice(1), exact: true }).click();
+        } else {
+          await (step.startsWith('@') ? page.getByTestId(step.slice(1)).click() : page.keyboard.press(step));
+        }
         // The person's time, not the page's.
         await page.waitForTimeout(pace);
       }

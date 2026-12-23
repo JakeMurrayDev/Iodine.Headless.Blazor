@@ -504,6 +504,25 @@ public sealed class ComboboxInputTests : IDisposable
         await cut.InvokeAsync(gate.SetResult);
     }
 
+    // ADR 04 Amendments 2026-12-24, "the keys behind a press that changes the value wait for C#": a letter waits only for the text the press
+    // leaves, which goes to the page ahead of the renders the other keys wait for.
+    [Fact(DisplayName = "port: the question behind a press that changes the value is answered with the text the press leaves first, then once its renders are done")]
+    [Trait("Requirement", "CMB-PTR-07")]
+    public async Task The_question_behind_a_press_is_answered_with_the_text_first()
+    {
+        IRenderedComponent<ComboboxHarness> cut = test.Context.Render<ComboboxHarness>(p => p.Add(x => x.RootParameters, new Dictionary<string, object?>
+        {
+            ["Items"] = (IReadOnlyList<string>)["apple", "banana"],
+        }));
+        await test.EchoAsync(cut);
+        ComboboxTwin twin = test.TwinOf(ComboboxTwin.InputPart);
+
+        await cut.InvokeAsync(() => twin.OnKeysWait("""{"event":null,"number":2,"text":1}"""));
+
+        cut.WaitForAssertion(() => Assert.Contains("\"keyAck\":2", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal));
+        Assert.Single(test.Updates(ComboboxTwin.InputPart), static options => options.Contains("\"keyAck\":1", StringComparison.Ordinal));
+    }
+
     // The clear of a highlight that a typed text asks for is a round trip to the list's module, and the key behind the text meets the
     // cleared list in Base UI.
     [Fact(DisplayName = "port: the question of the keys that wait behind a text is answered once the text's handler has cleared the highlight")]

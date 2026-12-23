@@ -235,7 +235,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         store.UnmountCleanupEnded += OnUnmountCleanupEnded;
         twin.EnterCloseRequested += (snapshot, number) => ConsumerTasks.Observe(services.InvokeAsync, () => CloseByEnterAsync(snapshot, number), services.DispatchException);
         twin.EnterRan += AcknowledgeKey;
-        twin.KeysWaiting += number => ConsumerTasks.Observe(services.InvokeAsync, () => AnswerWaitingKeysAsync(number), services.DispatchException);
+        twin.KeysWaiting += (number, text) => ConsumerTasks.Observe(services.InvokeAsync, () => AnswerWaitingKeysAsync(number, text), services.DispatchException);
         twin.DismissPressed += snapshot => ConsumerTasks.Observe(
             services.InvokeAsync,
             () => Store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.ClosePress, snapshot, new EventTrigger(Store.State.ElementIds.StartDismiss, null))),
@@ -766,9 +766,16 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
     }
 
     // ADR 04 Amendments 2026-12-23: the key that waits at the input meets what the reports before it left, a text's own handler,
-    // its open or close and the highlight of its first match included.
-    private async Task AnswerWaitingKeysAsync(int number)
+    // its open or close and the highlight of its first match included. A letter behind a press needs no more than the text the press
+    // leaves, so that goes ahead of the renders.
+    private async Task AnswerWaitingKeysAsync(int number, int text)
     {
+        if (text > keyAck && !disposed && !ackAfterRender && !Store.ItemsRenderPending && !Store.CompletionPending)
+        {
+            keyAck = text;
+            _ = Observe(SyncTwinAsync(lastElement));
+        }
+
         await Task.WhenAny(Store.InputChangeSettled);
         if (Store.QueryHighlightPending && !disposed)
         {

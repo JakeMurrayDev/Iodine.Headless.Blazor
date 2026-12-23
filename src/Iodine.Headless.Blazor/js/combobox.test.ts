@@ -17,6 +17,7 @@ import {
   type ComboboxOptions,
   resetInputSeqsForTest,
 } from './combobox';
+import { listShownHighlight } from './composite';
 import { FOCUS_OUT_CLOSE_REPORT, attach as attachFocusManager, resetFocusManagerState } from './focus-manager';
 import { awaitsCloseAt, claimSessionClose, type CloseBehindKeptKeys, getSession, LIST_KEPT_KEYS_KEY, resetInteractionsForTest, submitImplicitly, takeReferenceFocusOut } from './interactions';
 import { detectPlatform } from './platform';
@@ -2695,6 +2696,44 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       answerAll(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
 
       expect([clicks, fake.reported('OnEnterClose')]).toEqual([[], []]);
+    });
+
+    // ADR 04 Amendments 2026-12-24, "the keys behind a press that changes the value wait for C#": C# answers with the text the press leaves
+    // first, and once its renders are on the page after that.
+    it('port: on Server a letter behind a press that changes the value waits for the text that press leaves, and an arrow for all it changes', () => {
+      const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo']);
+      const input = harness.reference as HTMLInputElement;
+      input.id = 'the-input';
+      const button = document.createElement('button');
+      document.body.append(button);
+      handles.push(createAttach(desktop)(button, options({ part: 'clear', inputId: 'the-input' }), createFakeTwin().twin));
+      button.click();
+      const { number, text } = fake.reported<{ number: number; text: number }>('OnKeysWait').at(-1)!;
+      input.focus();
+      const waited = [typeKey(input, 'l'), input.value];
+      const cleared = { ...state, listId, value: 'Lima', valueRevision: 1 };
+      handle.update(options({ ...cleared, keyAck: text }));
+      const typed = input.value;
+      const before = listShownHighlight(input);
+      keyDown(input, 'ArrowDown');
+      const held = listShownHighlight(input) === before;
+      answerAll(handle, fake, { ...cleared, inputAck: 1 });
+
+      expect([number - text, waited[1], typed, held, listShownHighlight(input) === before]).toEqual([1, '', 'Limal', true, false]);
+    });
+
+    // The popup's list can come a round trip behind the open: Blazor holds a render back while ten are unacknowledged. The Enter then
+    // closed the popup and submitted at once, and the arrow before it opened the popup again.
+    it('port: on Server an Enter on a popup whose list is still to come waits for the answer to the text before it', () => {
+      const { harness, handle, fake } = setupList(['Bern', 'Oslo']);
+      const input = harness.reference as HTMLInputElement;
+      typeInto(input, 'x');
+      answer(handle, fake, { ...state, listId: null });
+      const waits = keyDown(input, 'Enter').defaultPrevented;
+      const early = fake.reported('OnEnterClose').length;
+      answer(handle, fake, { ...state, listId: null, inputAck: 1, value: 'x', valueRevision: 1 });
+
+      expect([waits, early, fake.reported('OnEnterClose').length]).toEqual([true, 0, 1]);
     });
 
     // A Tab, or a press on another control, takes the focus while the Enter waits: `l`, Backspace, ArrowDown, Enter, Tab.

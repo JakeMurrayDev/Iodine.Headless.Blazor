@@ -598,15 +598,23 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         behind: () => !running && (heldEnters.length > 0 || waitingKeys.length > 0 || valueAwaited() || (lastEnter !== null && isListKeyHeld(element, lastEnter))),
       });
 
-  // A press on an item or on Clear, or a chip's removal, changes the value as well: C# is asked to say when it has. The question
-  // has a number of its own, so no key waits for it. A press C# hears of from Blazor comes first; Blazor listens on the document.
+  // A press on an item or on Clear, or a chip's removal, changes the value as well: C# is asked to say when it has, and the keys behind
+  // the press wait for that. A letter waits only for the text the press leaves, which C# answers first, with the number before.
+  // A press C# hears of from Blazor comes first; Blazor listens on the document.
+  let pressNumber = 0;
   const valueChanges = (change: 'reported' | 'click'): void => {
-    if (submits === null || postingForm() === null) {
+    if (channel.synchronous) {
       return;
     }
+    const text = ++enterNumbers;
     const number = (valueNumber = ++enterNumbers);
     const ask = (): void => {
-      channel.report('OnKeysWait', { event: null, number });
+      if (number > sentNumber) {
+        sentNumber = number;
+        pressNumber = number;
+      }
+      actedSince = false;
+      channel.report('OnKeysWait', { event: null, number, text });
     };
     if (change === 'click') {
       ownerWindow(element).addEventListener('click', ask, { once: true });
@@ -618,6 +626,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   (element as ComboboxElement)[valueChangeKey] = valueChanges;
   // Whether C# has acknowledged every numbered report.
   const answered = (): boolean => answeredNumber() >= sentNumber;
+  const answeredFor = (typesText: boolean): boolean => answered() || (typesText && sentNumber === pressNumber && answeredNumber() >= pressNumber - 1);
 
   // Asks C# to acknowledge all the page has reported until now, the highlights and texts that have no number too.
   const askWhetherDone = (): void => {
@@ -711,7 +720,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
 
   // Whether all that the keys and texts until now asked for is on the page, so the next key meets what Base UI's would.
   const settled = (key: WaitingKey): boolean =>
-    answered() && answeredSeq() >= seq && !openPending && heldEnters.length === 0 && !awaitsEnter() && !textAwaitsAnswer() && !arrowAwaitsFill() && !isListBusy() && isPopupSettled(key);
+    answeredFor(typesText(key)) && answeredSeq() >= seq && !openPending && heldEnters.length === 0 && !awaitsEnter() && !textAwaitsAnswer() && !arrowAwaitsFill() && !isListBusy() && isPopupSettled(key);
 
   const isPlain = (key: { ctrlKey: boolean; metaKey: boolean; altKey: boolean }): boolean => !key.ctrlKey && !key.metaKey && !key.altKey;
   const isVerticalArrow = (key: string): boolean => key === 'ArrowDown' || key === 'ArrowUp';
@@ -727,7 +736,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     // On macOS Ctrl+A moves the caret.
     return event.key.toLowerCase() === 'a' && (platform.os.mac ? event.metaKey && !event.ctrlKey : event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
   };
-  const typesText = (key: WaitingKey): boolean => key.pasted !== undefined || (Array.from(key.key).length === 1 && !key.ctrlKey && !key.metaKey);
+  const typesText = (key: Pick<WaitingKey, 'key' | 'ctrlKey' | 'metaKey' | 'pasted'>): boolean => key.pasted !== undefined || (Array.from(key.key).length === 1 && !key.ctrlKey && !key.metaKey);
 
   // Whether a key, or a pasted text or a press (`null`), would meet what is still to come, with no key waiting before it.
   const meetsUnsettled = (event: KeyboardEvent | null): boolean => {
@@ -737,7 +746,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     if (channel.synchronous) {
       return false;
     }
-    if (!answered() || escapeCloses || textAwaitsAnswer() || isClosing(event)) {
+    if (!answeredFor(event !== null && typesText(event)) || escapeCloses || textAwaitsAnswer() || isClosing(event)) {
       return true;
     }
     if (event === null) {
@@ -1243,9 +1252,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       lastEnter = event;
     }
     const pending = (!options.open || shownClosed) && !options.inline && openPending && !channel.synchronous;
-    if (event.key === 'Enter' && answeredSeq() < seq && (pending || (options.open && isListShown()))) {
+    if (event.key === 'Enter' && answeredSeq() < seq && (pending || (options.open && (!options.inline || isListRendered())))) {
       // The F6 follow-up: the query's items have not rendered yet; the Enter waits for C#'s acknowledgement. So does one
-      // pressed before the open the query asked for, which Base UI's Enter finds open.
+      // pressed before the open the query asked for, which Base UI's Enter finds open. The popup's list can come behind the open:
+      // Blazor holds a render back while ten are unacknowledged.
       const submits = !event.defaultPrevented;
       stopEvent(event);
       const pointed = listHighlightActs(element) !== actsAtText ? element.getAttribute('aria-activedescendant') : null;
