@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { FAULTS, kindOf, report, type Kind, type Run } from './compare';
 import { cellsOf, listNames, withPauses } from './lists';
@@ -31,6 +34,30 @@ describe('the comparison with WebAssembly', () => {
     const wanted = [run(), run({ fields: { input: 'Bern' }, records: bern, submits: ['city=Bern'] })];
 
     expect([kindOf(run(wanted[1]), wanted), kindOf(run(), []), kindOf(run(), [run({ failed: 'Error' })])]).toEqual(['same', 'unknown', 'unknown']);
+  });
+
+  it('names a run whose step found nothing on WebAssembly either', () => {
+    const empty = run({ note: 'Error: nothing at click:plain' });
+
+    expect([kindOf(empty, [empty, empty]), kindOf(run(), [run(), empty]), kindOf(run({ submits: [] }), [empty])]).toEqual(['empty', 'same', 'unsent']);
+  });
+
+  // 46 cells pressed buttons their page did not have, and ended alike on both.
+  it('finds what each root asks for and each step presses on the page of the root', () => {
+    const fixtures = join(dirname(fileURLToPath(import.meta.url)), '..', 'Iodine.Headless.Blazor.Fixtures.Client');
+    const files = readdirSync(fixtures, { recursive: true, encoding: 'utf8' }).filter((file) => /^(?!bin|obj).*\.razor$/.test(file)).map((file) => readFileSync(join(fixtures, file), 'utf8'));
+    // Markup and code; the head of a file only documents.
+    const pageOf = (name: string): string => files.filter((text) => text.includes(`Name="${name}"`)).join('\n').replace(/@\*.*?\*@/gs, '');
+    const missing = listNames().flatMap(cellsOf).flatMap(({ root, steps }) => {
+      const page = pageOf(root.page);
+      return [
+        // Every page reads `case` in its base class, and the host reads `animations`.
+        ...Object.entries(root.query ?? {}).filter(([name, value]) => name !== 'animations' && !page.includes(name === 'case' ? `"${value}"` : `("${name}"`)).map(([name, value]) => `${name}=${value}`),
+        ...[...steps.matchAll(/@(?:click|tap|call|focus):([\w-]+)/g)].map(([, id]) => id!).filter((id) => !page.includes(`data-testid="${id}"`)),
+      ].map((name) => `${root.page}: ${name}`);
+    });
+
+    expect([...new Set(missing)]).toEqual([]);
   });
 
   it('counts a change to the value the page starts with as none', () => {

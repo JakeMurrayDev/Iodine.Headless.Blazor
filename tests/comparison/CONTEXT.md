@@ -30,7 +30,7 @@ Two runs at a time need two values of `--name`, and `--keep-wasm` on one of them
 ## Human check
 
 - Every sequence that counts as a fault is fixed, or stands with its reason in `site/content/overview/known-limitations.md`.
-- Look at the count of `the run failed` before the others. A page that doesn't start, or a step with nothing to act on, proves nothing.
+- Look at the counts of `the run failed` and `a step with nothing to act on` before the others. A page that doesn't start proves nothing. Neither does a press on something that isn't there on WebAssembly either. `compare.test.ts` checks that the pages have every option and test id the lists name.
 - A computer busy with other work makes WebAssembly late too, and its ends are what counts as right. Run the tool alone, and repeat a surprising row with `--only`.
 - A new sequence that shows a fault gets a row in `tests/browser/`, which fails before the fix.
 - A change to `compare.ts` keeps `compare.test.ts` (vitest) right: a wrong kind hides a fault.

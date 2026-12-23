@@ -6,8 +6,10 @@
 @*
     The `combobox-comparison` page of the comparison with WebAssembly (tests/comparison/CONTEXT.md): a root in a form, among the controls a person goes
     to before and after it. No spec visits it. The query:
-    - `case`: a single Combobox (the default), `dialog` (that one in an open Dialog), `chips` (several `values`, `,`-separated) or `auto` (an Autocomplete,
-      with `mode`); `items` (`|`-separated), `value`, `autoHighlight`, `rtl`, `textarea` (the field is one), `second` (another Combobox behind the first);
+    - `case`: a single Combobox (the default), `dialog` (that one in an open Dialog), `inside` (its input is in the popup, behind the Trigger), `chips` (several
+      `values`, `,`-separated) or `auto` (an Autocomplete, with `mode`); `items` (`|`-separated), `value`, `autoHighlight`, `rtl`, `textarea` (the field is one), `second` (another Combobox behind the first),
+      `beside` (behind it a button whose `onclick` in C# moves the focus to the first field, one that does so in JavaScript, and the triggers of a Dialog, a
+      Menu and a Popover), `hop` (`app` or `js`: the next field passes the focus on to the first one, from C# or from JavaScript);
     - what the application does: `moveFocus` (`text` or `value`: it answers that change by moving the focus to the first field), `busy` (`disabled` or
       `readonly`, for `busyMs` after a choice), `own` (it keeps this value instead of the chosen one), `cancelValue`, `upper` (it writes the text in capitals);
     - `chips`: `keyed` (`false`, `index`, `text` or the value), `wrap` (a chip component of the page's own that takes only the text), `byPrefix` (values
@@ -95,12 +97,55 @@
                     </DialogPortal>
                 </DialogRoot>
             }
+            else if (Case == "inside")
+            {
+                <ComboboxRoot TValue="string" @ref="root" Name="city" Items="items" Value="chosen" OnValueChange="OnValueAsync" OnInputValueChange="OnText" AutoHighlight="@(QueryFlag("autoHighlight") == true)" OnOpenChange="RecordOpenChange">
+                    <ComboboxTrigger data-testid="trigger">Open</ComboboxTrigger>
+                    <ComboboxPortal>
+                        <ComboboxPositioner data-testid="positioner" style="position: relative; z-index: 1">
+                            <ComboboxPopup data-testid="popup">
+                                <ComboboxInput data-testid="input" />
+                                <ComboboxList TValue="string" data-testid="list">
+                                    <ItemContent Context="item">
+                                        <ComboboxItem @key="item.Value" Value="item.Value">@item.Value</ComboboxItem>
+                                    </ItemContent>
+                                </ComboboxList>
+                            </ComboboxPopup>
+                        </ComboboxPositioner>
+                    </ComboboxPortal>
+                </ComboboxRoot>
+            }
             else
             {
                 @Single
             }
         }
+        @if (Query("hop") == "app")
+        {
+            <input data-testid="hop" @onfocus="@(async () => { Record("app", "hop"); await other.FocusAsync(); })" />
+        }
+        else if (Query("hop") == "js")
+        {
+            <input data-testid="hop" onfocus="document.querySelector('[data-testid=other]').focus()" />
+        }
         <input type="checkbox" data-testid="check" />
+        @if (QueryFlag("beside") == true)
+        {
+            <button type="button" data-testid="goother" @onclick="@(async () => { Record("app", "goother"); await other.FocusAsync(); })">Go</button>
+            <button type="button" data-testid="jsother" onclick="document.querySelector('[data-testid=other]').focus()">Go in JavaScript</button>
+            <DialogRoot TPayload="NoPayload" OnOpenChange="@(args => Record("dialog", args.Value ? "open" : "close"))">
+                <DialogTrigger data-testid="db">Dialog</DialogTrigger>
+                <DialogPortal><DialogPopup data-testid="dpop" aria-label="Dialog"><input data-testid="din" /></DialogPopup></DialogPortal>
+            </DialogRoot>
+            <MenuRoot TPayload="NoPayload" OnOpenChange="@(args => Record("menu", args.Value ? "open" : "close"))">
+                <MenuTrigger data-testid="mb">Menu</MenuTrigger>
+                <MenuPortal><MenuPositioner style="position: relative; z-index: 1"><MenuPopup data-testid="mpop"><MenuItem data-testid="mitem">One</MenuItem></MenuPopup></MenuPositioner></MenuPortal>
+            </MenuRoot>
+            <PopoverRoot TPayload="NoPayload" OnOpenChange="@(args => Record("popover", args.Value ? "open" : "close"))">
+                <PopoverTrigger data-testid="pb">Popover</PopoverTrigger>
+                <PopoverPortal><PopoverPositioner style="position: relative; z-index: 1"><PopoverPopup data-testid="ppop"><button type="button" data-testid="pin">In</button></PopoverPopup></PopoverPositioner></PopoverPortal>
+            </PopoverRoot>
+        }
         @if (QueryFlag("second") == true)
         {
             <ComboboxRoot TValue="string" @ref="root2" Name="city2" Items="items" Value="second" OnValueChange="@(args => { second = args.Value; Record("app", "second=" + second); })">
