@@ -28,6 +28,7 @@ import {
   noteInitialFocusArmed,
   isSessionCloseInFlight,
   OPEN_DECLINED_EVENT,
+  awaitsCloseAt,
   dropAwaitedFocusOut,
   manageReferenceFocusOut,
   noteReferenceFocusOut,
@@ -37,6 +38,7 @@ import {
   subscribeCloseSettled,
   takeReferenceFocusOut,
   type CollapsedReopen,
+  setPressGate,
   setSessionPositionReference,
   type SessionNode,
   type SessionOpenChangeDetails,
@@ -5806,6 +5808,55 @@ describe('port: a trigger request in flight (Server)', () => {
     ]);
   });
 
+  // ADR 04 Amendments 2026-12-24, "what comes behind a close of a Combobox": the input holds the press, which then toggles the popup it
+  // finds, and not the one the page showed as it was made.
+  it.each([
+    ['opens the popup that has closed since', true, false, true],
+    ['closes the popup that has opened since', false, true, false],
+  ])('port: a press on the trigger that waited at the input %s', (_, before, after, asks) => {
+    const options = { commit: true };
+    const popup = harness(options);
+    popup.attachSession();
+    const input = element('input');
+    popup.attachTrigger(input);
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    if (before) {
+      popup.setOpen(true, 'trigger-press', button.id);
+    }
+    const waiting: (() => void)[] = [];
+    const stop = setPressGate(input, (press) => waiting.push(press) === 1);
+    press(button);
+    const early = presses(popup);
+    if (after) {
+      popup.setOpen(true, 'trigger-press', button.id, 'click');
+    } else {
+      popup.setOpen(false, 'focus-out');
+    }
+    waiting[0]!();
+    const late = presses(popup);
+    stop();
+    press(button);
+
+    expect([early, late, presses(popup).length]).toEqual([[], [asks], 2]);
+  });
+
+  it('port: a popup is about to close for the focus that left its input, also once it is back, until its focus manager takes the note', () => {
+    const popup = harness();
+    popup.attachSession();
+    const input = element('input');
+    popup.attachTrigger(input);
+    const closes: boolean[] = [awaitsCloseAt(input)];
+    noteReferenceFocusOut(input, new FocusEvent('focusout', { relatedTarget: element('button') }), { awaitsOpen: true, stands: true });
+    closes.push(awaitsCloseAt(input));
+    input.focus();
+    closes.push(awaitsCloseAt(input));
+    const note = takeReferenceFocusOut(input);
+    closes.push(awaitsCloseAt(input));
+
+    expect([closes, note?.returned]).toEqual([[false, true, true, false], true]);
+  });
+
   // `l` ArrowDown Enter `x` Tab in an Autocomplete, 2026-12-23: the letter that waited for the Enter opens the popup once the focus has
   // left, and a late word of the close before it dropped the note that closes it, so the list stayed open.
   it('port: the note of a focus that left an input outlasts an earlier popup, while the open its text asked for is on its way', () => {
@@ -5816,7 +5867,7 @@ describe('port: a trigger request in flight (Server)', () => {
     // The focus manager of the popup that has just closed.
     manageReferenceFocusOut(input, 1);
     const noted = (awaitsOpen: boolean) => {
-      noteReferenceFocusOut(input, new FocusEvent('focusout', { relatedTarget: element('button') }), awaitsOpen);
+      noteReferenceFocusOut(input, new FocusEvent('focusout', { relatedTarget: element('button') }), { awaitsOpen });
       popup.updateSession({});
     };
 

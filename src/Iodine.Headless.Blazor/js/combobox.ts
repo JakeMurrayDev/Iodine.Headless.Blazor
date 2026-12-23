@@ -24,12 +24,14 @@
 import { dropListKeys, expectListOpen, highlightListEdge, holdListKey, isListKeyHeld, keepHeldKeys, listHighlightActs, listHoldsKeys, listShownHighlight, setCloseBehindOwnKeys } from './composite';
 import { activeElement, closest, contains, getTarget, isHTMLElement, isMouseWithinBounds, isScrollableY, ownerWindow, platform as runtimePlatform } from './dom';
 import { eventInfo } from './event-info';
-import { dropAwaitedFocusOut, dropReferenceFocusOut, noteReferenceFocusOut } from './focus-manager';
+import { dropAwaitedFocusOut, dropReferenceFocusOut, noteReferenceFocusOut, returnReferenceFocus } from './focus-manager';
 import { holdSubmits } from './held-submit';
 import {
+  awaitsCloseAt,
   holdBehindEscape,
   insertText,
-  isClosingAt, isExitingAt,
+  isClosingAt,
+  isExitingAt,
   isInteractiveElement,
   isOpenAt,
   isOpenForEscapeAt,
@@ -37,9 +39,11 @@ import {
   keptKindOf,
   type KeptKey,
   PASSING_KEYS,
+  type PressGate,
   runKeyDefault,
   runKeptKeys,
   setOwnKeyHold,
+  setPressGate,
   watchPressRequest,
 } from './interactions';
 import type { Platform } from './platform';
@@ -146,6 +150,9 @@ const chipIdsKey = Symbol('iodine.combobox.chipIds');
 // On the input: ends the wait of the keys that have not run (`dropWaiting`), for the click on its Clear or on a chip's remove button.
 const waitEndKey = Symbol('iodine.combobox.waitEnd');
 
+/** On the input: holds the press on another part that opens the popup behind the keys that wait, or tells that it need not wait. */
+const pressGateKey = Symbol('iodine.combobox.pressGate');
+
 /** Where an input keeps what another part calls when C# has yet to change the value for a key or a press on that part. */
 const valueChangeKey = Symbol('iodine.combobox.valueChange');
 
@@ -157,18 +164,20 @@ interface ComboboxElement extends HTMLElement {
   [chipIdsKey]?: readonly string[];
   [waitEndKey]?: () => void;
   [valueChangeKey]?: (change: 'reported' | 'click') => void;
+  [pressGateKey]?: PressGate;
   [chipRemovalsKey]?: Map<string, Delivery>;
 }
 
-// What waits at the input: a key, or a pasted text, which no key names.
+// What waits at the input: a key, or a pasted text or a press on the input or the Trigger, which no key names.
 interface WaitingKey extends KeptKey {
   readonly pasted?: string;
+  readonly press?: () => void;
 }
 
 // The events in which the browser moves the focus for the person: a Tab's keydown, a press, and the click on a label.
 const MOVES = ['keydown', 'mousedown', 'click'] as const;
 
-const PASTE: KeptKey = { key: '', code: '', location: 0, repeat: false, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false };
+const NO_KEY: KeptKey = { key: '', code: '', location: 0, repeat: false, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false };
 
 // The ids of the chips that can take the focus, in the order the page shows. On Server C#'s ids are ahead of the page's chips or
 // behind them, and a chip whose removal C# has not taken yet is still there.
@@ -348,10 +357,18 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   let askedHighlight: number | null = null;
   // Set while the keys that waited run.
   let running = false;
+  // Set once the person is back at the input, until they leave again or that close is done: what waits here came behind the close for the press
+  // or the focus that left. `enter`: but for an Enter from before, which closes the popup itself, so that close has nothing left to do.
+  let cameBack: 'enter' | 'free' | null = null;
+  // The element outside the input that the last press was on, until the focus moves.
+  let pressedOutside: Element | null = null;
   // The focus-out that left while an Enter waited here. The keys up to that Enter still run, as in Base UI they ran before it.
   let left: FocusEvent | null = null;
   // Set in the event of a Tab or a press, in which the browser moves the focus for the person (`onPersonMoves`).
   let personMoves = false;
+  // Whether the person's last act was one that can move the focus: a Tab or a press. A dialog that takes the focus by itself, as the
+  // one that tells of a lost connection, ends nothing when it gives it back.
+  let actMoves = false;
   // The popup's close for that focus-out, or for the press outside before it, which comes behind them (`closeBehindEnter`).
   let closeBehind: { readonly close: () => void; readonly leaves: boolean } | null = null;
   // Whether the last text was typed (autofill and a spelling correction highlight nothing), and the user's highlights before it.
@@ -363,6 +380,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // Whether the page showed the popup open by the last update that said so: an `aria-expanded` of `false` is a close from there.
   let shownExpanded = false;
   let actsAtText = 0;
+  // Whether the session has opened the popup that is mounted.
+  let shownOpen = false;
   // Whether the popup's list was shown as the last text was typed; one that closes is shown again by the open the text asks for.
   let listAtText = false;
   // The number of the last text that emptied the input and kept the list's highlight where it was (issue 541), or 0.
@@ -658,6 +677,16 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     return fillAwaited;
   };
 
+  // Whether the popup is closing for something that came before now (ADR 04 Amendments 2026-12-24, "what comes behind a close of a
+  // Combobox"): the close is on its way, or it has come and the unmount, which gives the text back, has not. In Base UI the popup
+  // has gone by the next key or press, unless an exit animation runs. A text typed since opens it again, and an Escape clears the
+  // value behind a close that has come.
+  const isClosing = (event: KeyboardEvent | null): boolean =>
+    !channel.synchronous &&
+    options.inline !== true &&
+    options.insidePopup !== true &&
+    (awaitsCloseAt(element) || (shownOpen && !openPending && event?.key !== 'Escape' && (options.open === true || options.mounted === true) && !isOpenAt(element) && !isExitingAt(element)));
+
   // Whether the list has still to open, to attach or to run the keys it holds itself.
   const isListBusy = (): boolean => listShownHighlight(element) === 'opening' || listHoldsKeys(element);
 
@@ -670,10 +699,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     if (options.inline || options.insidePopup) {
       return true;
     }
-    if ((options.open === true) !== isOpenAt(element)) {
+    if ((options.open === true) !== isOpenAt(element) || awaitsCloseAt(element)) {
       return false;
     }
-    return options.open === true || options.mounted !== true || (typesText(key) && !(escapeCloses && (options.selection === 'none' || options.multiple === true)) && isExitingAt(element));
+    return options.open === true || options.mounted !== true || ((key.press !== undefined || (typesText(key) && !(escapeCloses && (options.selection === 'none' || options.multiple === true)))) && isExitingAt(element));
   };
 
   // Whether all that the keys and texts until now asked for is on the page, so the next key meets what Base UI's would.
@@ -696,7 +725,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   };
   const typesText = (key: WaitingKey): boolean => key.pasted !== undefined || (Array.from(key.key).length === 1 && !key.ctrlKey && !key.metaKey);
 
-  // Whether a key, or a pasted text (`null`), would meet what is still to come, with no key waiting before it.
+  // Whether a key, or a pasted text or a press (`null`), would meet what is still to come, with no key waiting before it.
   const meetsUnsettled = (event: KeyboardEvent | null): boolean => {
     if (awaitsEnter()) {
       return true;
@@ -704,7 +733,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     if (channel.synchronous) {
       return false;
     }
-    if (!answered() || escapeCloses || textAwaitsAnswer()) {
+    if (!answered() || escapeCloses || textAwaitsAnswer() || isClosing(event)) {
       return true;
     }
     if (event === null) {
@@ -771,6 +800,15 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     lookAgain();
   };
 
+  // A press on the input or the Trigger behind keys that wait, or behind a close, toggles the popup they leave.
+  const holdPress: PressGate = (press) => {
+    if (running || options.disabled || options.inline || options.insidePopup || !(waitingKeys.length > 0 || meetsUnsettled(null))) {
+      return false;
+    }
+    wait({ ...NO_KEY, press });
+    return true;
+  };
+
   // The list attaches, and an exit animation ends, without a word to this handle, so while keys wait it looks at each frame.
   let looking = 0;
   const lookAgain = (): void => {
@@ -807,21 +845,29 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // The focus leaves the popup, or a press lands outside it, while an Enter waits here: the popup closes once, when that Enter has
   // run, as in Base UI, where it ran first.
   const closeBehindEnter = (close: () => void): boolean => {
-    if (channel.synchronous || running || !(heldEnters.length > 0 || waitingKeys.some(({ key }) => key === 'Enter'))) {
+    if (channel.synchronous || running || cameBack === 'free' || !(heldEnters.length > 0 || waitingKeys.some(({ key }) => key === 'Enter'))) {
       return false;
+    }
+    if (cameBack === 'enter') {
+      return true;
     }
     closeBehind ??= { close, leaves: left !== null };
     return true;
   };
 
   // Notes a focus that left for the popup's focus manager, or for that of the popup a text typed before it still opens.
-  const noteLeft = (event: FocusEvent): void => noteReferenceFocusOut(element, event, element.getAttribute('aria-expanded') !== 'true');
+  // The close stands when the focus comes back, as Base UI's had come by then.
+  const noteLeft = (event: FocusEvent): void =>
+    noteReferenceFocusOut(element, event, { awaitsOpen: element.getAttribute('aria-expanded') !== 'true', stands: actMoves && left === null && options.insidePopup !== true, pressed: pressedOutside });
 
   // The keys that waited have run or are dropped, so the close behind them comes now. The focus manager of a popup that is still to
   // open takes the note of the focus that left.
   const leaveBehindKeys = (): void => {
     if (waitingKeys.length > 0 || heldEnters.length > 0) {
       return;
+    }
+    if (cameBack === 'enter' || !awaitsCloseAt(element)) {
+      cameBack = null;
     }
     const event = left;
     const close = closeBehind?.close;
@@ -871,7 +917,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         element.value = reportedText;
       }
       completed = false;
-      if (key.key !== 'Enter' && key.key !== 'Escape') {
+      if (key.key !== 'Enter' && key.key !== 'Escape' && key.press === undefined) {
         runDefault(key);
       }
     }
@@ -898,7 +944,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
 
   // The default action of a key that runs again. An untrusted keydown moves no caret and selects nothing.
   const runDefault = (key: WaitingKey): void => {
-    if (key.pasted !== undefined) {
+    if (key.press !== undefined) {
+      key.press();
+      actedSince = true;
+    } else if (key.pasted !== undefined) {
       insertText(element, key.pasted);
     } else if (key.ctrlKey || key.metaKey) {
       element.select();
@@ -964,12 +1013,12 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     running = true;
     let last: WaitingKey | null = null;
     try {
-      while (waitingKeys.length > 0 && (left !== null || activeElement(doc) === element) && canRun(waitingKeys[0]!, last)) {
+      while (waitingKeys.length > 0 && (left !== null || activeElement(doc) === element || waitingKeys[0]!.press !== undefined) && canRun(waitingKeys[0]!, last)) {
         const key = waitingKeys.shift()!;
         last = key;
         escapeCloses = false;
         arrowOpens = false;
-        if (key.pasted !== undefined || element.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true, composed: true }))) {
+        if (key.pasted !== undefined || key.press !== undefined || element.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true, composed: true }))) {
           runDefault(key);
         }
         if (left !== null) {
@@ -1484,7 +1533,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       writeWaitingText();
       waitingKeys = [];
     }
-    const opening = openPending && !channel.synchronous;
+    // The open a text, an arrow key or a press asked for.
+    const opening = !channel.synchronous && options.inline !== true && (openPending || isOpenForEscapeAt(element));
     // An Escape can no longer reach this input before its next report (the independent review, 2026-12-01).
     if (!chooses && !waits) {
       openPending = false;
@@ -1493,8 +1543,12 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     if (opening || element.getAttribute('aria-expanded') === 'true') {
       noteLeft(event);
     }
+    cameBack = null;
   };
   const onPersonMoves = (event: Event): void => {
+    if (!running) {
+      actMoves = event.type !== 'keydown' || (event as KeyboardEvent).key === 'Tab';
+    }
     // Only while a key waits: a timer after a click lets the browser run other work before the next paint, on the whole page.
     const waits = waitingKeys.length > 0 || heldEnters.length > 0 || left !== null || (lastEnter !== null && isListKeyHeld(element, lastEnter));
     if (waits && !running && (event.type !== 'keydown' || (event as KeyboardEvent).key === 'Tab')) {
@@ -1513,6 +1567,13 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   };
   // A press on an item while keys wait chooses that item; run behind the press, the keys would edit or replace the choice.
   const onPointerDownCapture = (event: PointerEvent): void => {
+    const pressed = getTarget(event) as Element | null;
+    if (contains(element, pressed)) {
+      pressedOutside = null;
+    } else {
+      pressedOutside = pressed;
+      cameBack = null;
+    }
     const list = options.listId ? doc.getElementById(options.listId) : null;
     if (waitingKeys.length > 0 && !awaitsEnter() && list !== null && contains(list, getTarget(event) as Element | null)) {
       waitingKeys = [];
@@ -1520,11 +1581,16 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
   };
   const onFocusIn = (): void => {
-    left = null;
-    if (closeBehind?.leaves) {
+    pressedOutside = null;
+    if (left !== null) {
+      left = null;
       closeBehind = null;
+      cameBack = 'enter';
+      dropReferenceFocusOut(element);
+    } else {
+      cameBack ??= 'free';
+      returnReferenceFocus(element);
     }
-    dropReferenceFocusOut(element);
   };
   // An open that ends (canceled, or closed again) before a focus manager attached drops its note.
   const expandedObserver = new MutationObserver(() => {
@@ -1544,6 +1610,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // popup wait in the Escape's own hold, and run where the focus returns to.
   setCloseBehindOwnKeys(element, closeBehindEnter);
   const stopOwnKeyHold = setOwnKeyHold(element, () => options.insidePopup !== true);
+  const stopPressGate = channel.synchronous ? null : setPressGate(element, holdPress);
+  (element as ComboboxElement)[pressGateKey] = holdPress;
   element.addEventListener('focusout', onFocusOut);
   element.addEventListener('focusin', onFocusIn);
   element.addEventListener('compositionstart', onCompositionStart);
@@ -1556,7 +1624,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     if (event.inputType === 'insertFromPaste' && event.data !== null && event.cancelable && (waitingKeys.length > 0 || meetsUnsettled(null))) {
       event.preventDefault();
       // The browser puts a paste of several lines on the one line of an input.
-      wait({ ...PASTE, pasted: element.localName === 'textarea' ? event.data : event.data.replace(/\r\n|[\r\n]/g, ' ') });
+      wait({ ...NO_KEY, pasted: element.localName === 'textarea' ? event.data : event.data.replace(/\r\n|[\r\n]/g, ' ') });
       return;
     }
     writeWaitingText();
@@ -1583,6 +1651,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       const wasOpen = options.open;
       options = parseOptions<ComboboxOptions>(optionsJson);
       shownExpanded = options.open === true && element.getAttribute('aria-expanded') === 'true';
+      shownOpen = options.mounted === true && (shownOpen || isOpenAt(element));
       if ((options.inputAck ?? 0) >= seq) {
         stopTextWatch?.();
         stopTextWatch = null;
@@ -1612,7 +1681,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       }
       if (!options.open && (options.inputAck ?? 0) >= openingSeq) {
         endEarlyEscape();
-        if (left === null) {
+        if (left === null && !isOpenForEscapeAt(element)) {
           dropAwaitedFocusOut(element);
         }
       }
@@ -1666,6 +1735,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       stopTextWatch?.();
       stopWaitBound?.();
       stopOwnKeyHold();
+      stopPressGate?.();
+      delete (element as ComboboxElement)[pressGateKey];
       setCloseBehindOwnKeys(element, null);
       left = null;
       closeBehind = null;
@@ -2350,7 +2421,12 @@ function attachInputPress(element: HTMLElement, initial: ComboboxOptions, channe
     }
     const input = options.inputId ? doc.getElementById(options.inputId) : null;
     input?.focus();
-    channel.report('OnInputPress', eventInfo(event));
+    const press = (): void => {
+      channel.report('OnInputPress', eventInfo(event));
+    };
+    if (channel.synchronous || (input as ComboboxElement | null)?.[pressGateKey]?.(press) !== true) {
+      press();
+    }
   };
   element.addEventListener('mousedown', onMouseDown);
   return {

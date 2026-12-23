@@ -18,7 +18,7 @@ import {
   resetInputSeqsForTest,
 } from './combobox';
 import { FOCUS_OUT_CLOSE_REPORT, attach as attachFocusManager, resetFocusManagerState } from './focus-manager';
-import { claimSessionClose, type CloseBehindKeptKeys, getSession, LIST_KEPT_KEYS_KEY, resetInteractionsForTest, submitImplicitly } from './interactions';
+import { awaitsCloseAt, claimSessionClose, type CloseBehindKeptKeys, getSession, LIST_KEPT_KEYS_KEY, resetInteractionsForTest, submitImplicitly, takeReferenceFocusOut } from './interactions';
 import { detectPlatform } from './platform';
 import type { TwinHandle } from './twin';
 import { resetFrameScheduler } from './transitions';
@@ -3790,6 +3790,71 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    // The owner's list of 2026-12-24, 1 b (ADR 04 Amendments 2026-12-24, "what comes behind a close of a Combobox"): `l`, a click on a
+    // button, back to the field, ArrowDown, Enter chose from the list of the l, which Base UI had closed with the click.
+    it.each([
+      ['key', 'ArrowDown'],
+      ['press on its group', 'press'],
+    ] as const)('port: a %s behind a focus that left while the open was on its way, and came back, waits until that popup has gone', (_, act) => {
+      const { harness, handle, fake, input, show } = typed();
+      input.id = 'the-input';
+      const button = document.createElement('button');
+      const group = document.createElement('div');
+      document.body.append(button, group);
+      const groupTwin = createFakeTwin();
+      handles.push(attach(group, options({ part: 'input-group', inputId: 'the-input' }), groupTwin.twin));
+      const acted = (): number => harness.openRequests.length + groupTwin.reported('OnInputPress').length;
+      typeInto(input, 'p');
+      keyDown(input, 'Tab');
+      button.focus();
+      if (act === 'press') {
+        group.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      } else {
+        input.focus();
+        keyDown(input, act);
+      }
+      const states = [acted()];
+      harness.showList();
+      harness.setOpen(true);
+      show(1);
+      states.push(acted());
+      // The popup's focus manager takes the note, and C# runs the close it asks for.
+      const note = takeReferenceFocusOut(input);
+      harness.setOpen(false);
+      const listId = `${harness.popup.token}-floating`;
+      answer(handle, fake, { open: false, mounted: true, listId, inputAck: 1 });
+      states.push(acted());
+      answer(handle, fake, { open: false, mounted: false, listId, inputAck: 1, value: '', valueRevision: 1 });
+      states.push(acted());
+
+      expect([states, note?.returned, harness.activeIndex]).toEqual([[0, 0, 0, 1], true, null]);
+    });
+
+    // The same amendment: `ArrowDown` Tab left the list open behind the focus.
+    it.each([
+      ['opens the popup, for its focus manager to close it', true],
+      ['declines the open, and is dropped then', false],
+    ] as const)('port: a focus that leaves while the open an arrow key asked for is on its way is noted until C# %s', (_, opens) => {
+      const { harness, handle, fake, input, show } = typed();
+      const button = document.createElement('button');
+      document.body.append(button);
+      keyDown(input, 'ArrowDown');
+      keyDown(input, 'Tab');
+      button.focus();
+      // A late update of the input, from before the arrow, ends nothing.
+      answer(handle, fake, { open: false });
+      const pending = awaitsCloseAt(input);
+      if (opens) {
+        harness.showList();
+        show(0);
+        harness.setOpen(true, 'list-navigation');
+      } else {
+        harness.popup.updateSession({ session: { answered: 1 } });
+      }
+
+      expect([harness.openRequests.length, pending, takeReferenceFocusOut(input)?.stands]).toEqual([1, true, opens ? true : undefined]);
     });
 
     // The list on the page hears of the open before the input hears of C#'s answer, which came with it.

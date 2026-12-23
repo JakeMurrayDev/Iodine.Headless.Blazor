@@ -2178,7 +2178,8 @@ export function subscribeListFloating(session: InteractionSession, listener: () 
 // of an anchor no live focus-manager handle manages is noted here while its popup is open: by each trigger handle of a
 // session (below), and by a component module whose own element is the anchor (the combobox input). The next handle's first
 // open sync takes the note and replays the close if Base UI's would have closed (the focus is still outside, and the
-// focus-out had a related target). A focus-in of the anchor, or the open ending before any handle attached, drops it.
+// focus-out had a related target). A focus-in of the anchor, or the open ending before any handle attached, drops it; the
+// combobox input's stands although the focus returns (ADR 04 Amendments 2026-12-24), and what comes behind the return waits.
 
 /** A focus-out of an anchor no focus-manager handle observed. */
 export interface ReferenceFocusOut {
@@ -2188,10 +2189,24 @@ export interface ReferenceFocusOut {
   readonly relatedTarget: Element | null;
   /** Whether the popup it closes is still to open, for the text typed before it: no word of an earlier popup drops it. */
   readonly awaitsOpen: boolean;
+  /** Whether the close comes although the focus has returned, as in Base UI, where it came first. */
+  readonly stands: boolean;
+  /** Whether the focus has returned to the anchor of a note that stands. */
+  readonly returned: boolean;
+}
+
+/** What a component module knows of the focus-out it notes. */
+export interface ReferenceFocusOutNote {
+  /** Whether the popup it closes is still to open, whatever handle still manages the one before it. */
+  readonly awaitsOpen?: boolean;
+  /** Whether the close comes although the focus returns meanwhile. */
+  readonly stands?: boolean;
+  /** The element outside that was pressed, where the press gave the focus to nothing. */
+  readonly pressed?: Element | null;
 }
 
 const managedReferences = new Map<Element, number>();
-const pendingFocusOuts = new WeakMap<Element, ReferenceFocusOut>();
+const pendingFocusOuts = new WeakMap<Element, ReferenceFocusOut & { readonly source: FocusEvent }>();
 
 /**
  * Counts a focus-manager handle managing an anchor (its focus-out listener is live), or one letting it go.
@@ -2214,11 +2229,27 @@ export function manageReferenceFocusOut(reference: Element | null, delta: 1 | -1
  * Notes a focus-out of a popup's anchor that no live focus-manager handle observes, for the next handle to replay.
  * @param reference The anchor focus left.
  * @param event The `focusout` event.
- * @param awaitsOpen Whether the popup it closes is still to open, whatever handle still manages the one before it.
+ * @param note What the caller knows of it.
  */
-export function noteReferenceFocusOut(reference: Element, event: FocusEvent, awaitsOpen = false): void {
-  if (awaitsOpen || !managedReferences.has(reference)) {
-    pendingFocusOuts.set(reference, { event: eventInfo(event), relatedTarget: event.relatedTarget instanceof Element ? event.relatedTarget : null, awaitsOpen });
+export function noteReferenceFocusOut(reference: Element, event: FocusEvent, { awaitsOpen = false, stands = false, pressed = null }: ReferenceFocusOutNote = {}): void {
+  const noted = pendingFocusOuts.get(reference);
+  if ((!awaitsOpen && managedReferences.has(reference)) || (noted?.source === event && noted.stands && !stands)) {
+    return;
+  }
+  const relatedTarget = event.relatedTarget instanceof Element ? event.relatedTarget : pressed;
+  pendingFocusOuts.set(reference, { event: eventInfo(event), relatedTarget, awaitsOpen, stands, returned: false, source: event });
+}
+
+/**
+ * Tells of the focus that returned to an anchor: the noted focus-out is dropped, unless it stands.
+ * @param reference The anchor.
+ */
+export function returnReferenceFocus(reference: Element): void {
+  const note = pendingFocusOuts.get(reference);
+  if (note?.stands) {
+    pendingFocusOuts.set(reference, { ...note, returned: true });
+  } else {
+    pendingFocusOuts.delete(reference);
   }
 }
 
@@ -2260,19 +2291,23 @@ function createAnchorFocusOutController(context: HandleContext): Controller {
   const element = context.element as HTMLElement;
   const isOpenAnchor = (): boolean =>
     (effectiveOpen(record) && effectiveReference(record) === element) || element.getAttribute('aria-expanded') === 'true';
+  // C# answered what asked for the open before the focus left without opening, so nothing is left to close.
+  const onOpenDeclined = (): void => dropAwaitedFocusOut(element);
+  record.events.on(OPEN_DECLINED_EVENT, onOpenDeclined);
   const cleanup = mergeCleanups(
     listen(element, 'focusout', (event: FocusEvent) => {
       if (isOpenAnchor() && !unarmedBarOpens.has(record)) {
         noteReferenceFocusOut(element, event);
       }
     }),
-    listen(element, 'focusin', () => dropReferenceFocusOut(element)),
+    listen(element, 'focusin', () => returnReferenceFocus(element)),
     // The open ended (committed closed, or C# answered the press without opening) before a handle took the note.
     onSessionChange(record, () => {
       if (!record.open && record.inFlight === null && pendingFocusOuts.get(element)?.awaitsOpen !== true) {
         dropReferenceFocusOut(element);
       }
     }),
+    () => record.events.off(OPEN_DECLINED_EVENT, onOpenDeclined),
   );
   return { dispose: cleanup };
 }
@@ -3121,6 +3156,61 @@ export function isClosingAt(element: Element): boolean {
   for (const record of sessions.values()) {
     if (record.open && awaitsClose(record) && (record.domReferenceElement === element || record.triggerElements.hasElement(element))) {
       return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Tells whether the popup whose trigger or reference is the element (Combobox's input) is about to close for something that came
+ * before now: a close C# has still to answer, also of a popup whose open is on its way, or a focus-out or a press outside that
+ * waits for the popup's handles.
+ * @param element The element.
+ * @returns Whether such a close is on its way.
+ */
+export function awaitsCloseAt(element: Element): boolean {
+  if (pendingFocusOuts.get(element)?.stands) {
+    return true;
+  }
+  for (const record of sessions.values()) {
+    if (record.domReferenceElement !== element && !record.triggerElements.hasElement(element)) {
+      continue;
+    }
+    if (awaitsClose(record) || (record.slots.get('dismiss') as DismissState | undefined)?.pendingPresses.some(({ event }) => isPressOutside(record, event)) === true) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Whether a recorded press lies outside the triggers and the reference; whether it lies in the popup is judged once that attaches.
+function isPressOutside(record: SessionRecord, event: Event): boolean {
+  const target = getTarget(event) as Element | null;
+  return !contains(record.domReferenceElement, target) && !record.triggerElements.hasMatchingElement((trigger) => contains(trigger, target));
+}
+
+/** Takes an opening press that would meet what C# has still to answer, with what makes it then, and tells whether it waits. */
+export type PressGate = (press: () => void) => boolean;
+
+const pressGates = new Map<Element, PressGate>();
+
+/**
+ * Lets a component module hold the presses that open or close the popup of its element behind the keys that wait there.
+ * @param element The element, a trigger or the reference of the popup's session.
+ * @param gate Takes a press.
+ * @returns Ends it.
+ */
+export function setPressGate(element: Element, gate: PressGate): () => void {
+  pressGates.set(element, gate);
+  return () => {
+    pressGates.delete(element);
+  };
+}
+
+function holdPress(record: SessionRecord, press: () => void): boolean {
+  for (const [element, gate] of pressGates) {
+    if (record.domReferenceElement === element || record.triggerElements.hasElement(element)) {
+      return gate(press);
     }
   }
   return false;
@@ -4433,7 +4523,16 @@ function createClickController(context: HandleContext): Controller {
   // orchestrator 2026-10-27); iOS's empty type is touch.
   const classify = (event: MouseEvent): PressInteractionType => classifyClick(event, lastPressPointerType) || (platform.os.ios ? 'touch' : '');
 
-  const press = (nextOpen: boolean, event: MouseEvent, target: HTMLElement, deferred: boolean) => {
+  const press = (nextOpen: boolean, event: MouseEvent, target: HTMLElement, deferred: boolean, interactionType = classify(event)): void => {
+    // Behind a close that is on its way, or keys that wait, the press meets what they leave (ADR 04 Amendments 2026-12-24).
+    const again = (): void => {
+      if (cleanup !== null) {
+        press(nextOpenFor(event), event, target, true, interactionType);
+      }
+    };
+    if (!channel.synchronous && holdPress(record, again)) {
+      return;
+    }
     const options = clickOptions();
     const reason = options?.reason ?? 'trigger-press';
     const pressed = target === element ? element : target;
@@ -4443,7 +4542,7 @@ function createClickController(context: HandleContext): Controller {
       open: nextOpen,
       reason,
       triggerId: triggerIdOf(record, pressed),
-      interactionType: classify(event),
+      interactionType,
       ...(deferred ? { deferred } : {}),
       request: number,
     };
@@ -4514,6 +4613,15 @@ function createClickController(context: HandleContext): Controller {
     return false;
   };
 
+  // useClick.ts:125-160: a click also closes what a key opened.
+  const nextOpenFor = (event: MouseEvent): boolean =>
+    getNextOpen(
+      openForPress(record),
+      element,
+      event,
+      (type) => type === 'click' || type === 'mousedown' || (event.type === 'click' && (type === 'keydown' || type === 'keyup')),
+    );
+
   // Base UI's `isOpenedByThisTrigger`, from the effective state: C#'s options say it a round trip after the change.
   const openedHere = () => openForPress(record) && effectiveReference(record) === element;
 
@@ -4542,7 +4650,7 @@ function createClickController(context: HandleContext): Controller {
     if (event.button !== 0 || eventOption === 'click' || (isMouseLikePointerType(type, true) && options?.ignoreMouse)) {
       return;
     }
-    const nextOpen = getNextOpen(openForPress(record), element, event, (openEventType) => openEventType === 'click' || openEventType === 'mousedown');
+    const nextOpen = nextOpenFor(event);
     markPressRequest(record, event);
     const target = getTarget(event);
     const isTypeable = isTypeableElement(target);
@@ -4592,12 +4700,7 @@ function createClickController(context: HandleContext): Controller {
     if (isMouseLikePointerType(type, true) && options?.ignoreMouse) {
       return;
     }
-    const nextOpen = getNextOpen(
-      openForPress(record),
-      element,
-      event,
-      (openEventType) => openEventType === 'click' || openEventType === 'mousedown' || openEventType === 'keydown' || openEventType === 'keyup',
-    );
+    const nextOpen = nextOpenFor(event);
     markPressRequest(record, event);
     setOpenWithTouchDelay(nextOpen, event, element, type);
     lastPressPointerType = '';

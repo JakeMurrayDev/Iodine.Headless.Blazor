@@ -1030,7 +1030,7 @@ function nearestInsideGuard(element: Element, direction: 'previousElementSibling
 // CMB-STA-21), generalized by the review of 2026-12-03 (ADR 04 Amendments 2026-12-03): a focus-out of a popup's anchor that
 // no live handle observes is noted in the `interactions` module, by each trigger handle and by the combobox input, and the
 // next handle's first open sync takes the note. Re-exported for the combobox input, which imports them from here.
-export { dropAwaitedFocusOut, dropReferenceFocusOut, noteReferenceFocusOut } from './interactions';
+export { dropAwaitedFocusOut, dropReferenceFocusOut, noteReferenceFocusOut, returnReferenceFocus } from './interactions';
 
 // Feature-detects `focus({ preventScroll })` by focusing a detached element with a getter (FLT-FOC-08).
 function supportsPreventScroll(doc: Document): boolean {
@@ -2283,7 +2283,7 @@ function attachHandle(
     // The first open sync consumes the note whether or not it replays it. It replays what Base UI's listener would have
     // closed (FLT-FOC-11, the review of 2026-12-03, item 3): a non-modal manager or an untrapped combobox, a focus-out
     // whose related target is unrelated to the popup (FLT-ALG-22: a registered trigger, the tree, an inside element are
-    // not), and the focus still outside. Base UI's previously-focused exception is not read: the return-focus effect of
+    // not), and the focus still outside, or back at an input whose note stands (ADR 04 Amendments 2026-12-24). Base UI's previously-focused exception is not read: the return-focus effect of
     // this late attach has just recorded the element the focus moved to, which Base UI's commit-time effect never saw.
     const pendingFocusOut = open && reference !== null ? takeReferenceFocusOut(reference) : undefined;
     if (pendingFocusOut !== undefined && reference !== null) {
@@ -2295,12 +2295,10 @@ function attachHandle(
         (untrapped || !modal) &&
         relatedTarget !== null &&
         isUnrelatedTarget(relatedTarget, reference, floating, portal) &&
-        !contains(reference, focused) &&
-        !contains(floating, focused) &&
-        !contains(portal, focused)
+        (pendingFocusOut.returned || (!contains(reference, focused) && !contains(floating, focused) && !contains(portal, focused)))
       ) {
         preventReturnFocus = true;
-        requestFocusOutClose(pendingFocusOut.event, focused, false);
+        requestFocusOutClose(pendingFocusOut.event, pendingFocusOut.returned ? relatedTarget : focused, false);
       }
     }
   };

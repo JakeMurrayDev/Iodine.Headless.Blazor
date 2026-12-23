@@ -18,6 +18,7 @@ import {
   dropReferenceFocusOut,
   noteGuardFocus,
   noteReferenceFocusOut,
+  returnReferenceFocus,
   resetFocusManagerState,
   returnFocus,
   tabbable,
@@ -2054,6 +2055,24 @@ describe('FloatingFocusManager', () => {
       const reopened = app.open();
       await settle();
       expect(reopened.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(0);
+    });
+
+    // ADR 04 Amendments 2026-12-24, "what comes behind a close of a Combobox": in Base UI the popup had closed by the time the focus came
+    // back to the input. Here its handle attaches after that, and the list stayed open with the text's items for the next keys.
+    it.each([
+      ['closes a popup', {}, 1],
+      ['whose target the press named closes a popup', { related: null, pressed: true }, 1],
+      ['leaves a popup open that does not close on focus-out', { closeOnFocusOut: false }, 0],
+    ] as const)('port: a noted focus-out that stands %s although the focus is back at the reference', async (_, { related = undefined, pressed = false, closeOnFocusOut = true }: { related?: null; pressed?: boolean; closeOnFocusOut?: boolean }, closes) => {
+      const app = renderApp({ modal: false });
+      app.last.focus();
+      noteReferenceFocusOut(app.reference, new FocusEvent('focusout', { relatedTarget: related === null ? null : app.last }), { stands: true, pressed: pressed ? app.last : null });
+      app.reference.focus();
+      returnReferenceFocus(app.reference);
+      const manager = app.open({ initialFocus: false, closeOnFocusOut });
+      await settle();
+
+      expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(closes);
     });
 
     // Issue 247: the first open sync consumes a noted focus-out whether or not it replays it, so a handle that does not close

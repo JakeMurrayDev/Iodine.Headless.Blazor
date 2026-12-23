@@ -26,8 +26,9 @@
       case), at once or `filterDelay` milliseconds later (an awaited search);
     - `name`: the root's name in the form, where a submit also records the last value change the page has heard of (`saved`); `required`;
     - `behind`: in the form, behind the root, a checkbox, a button that does nothing, a button of type `reset`, whose form the page answers by
-      emptying the value it holds itself, and a second Combobox of the same items (`other-changes`); with `onChoice` the page answers a choice by
-      moving the focus to the button that does nothing (`focus`) or by disabling the root for 800 ms (`disable`).
+      emptying the value it holds itself (`defaultValue` to begin with), and a second Combobox of the same items (`other-changes`); with
+      `onChoice` the page answers a choice by moving the focus to the button that does nothing (`focus`) or by disabling the root for 800 ms
+      (`disable`).
     Controls carry `data-key-control` (they are never an outside press).
 *@
 <FixtureContainer Name="combobox-root-b" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync"
@@ -133,7 +134,7 @@
             if (QueryFlag("behind") == true)
             {
                 rootParameters["OnValueChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<string>>(this, HoldValue);
-                rootParameters["Value"] = null;
+                rootParameters["Value"] = Query("defaultValue");
             }
             else if (Query("defaultValue") is { } value)
             {

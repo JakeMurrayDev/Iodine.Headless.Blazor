@@ -459,3 +459,40 @@ for (const [name, root, ending] of PAUSED) {
     });
   }
 }
+
+// The owner's list of 2026-12-24, 1 b, d and e (ADR 04 Amendments 2026-12-24, "what comes behind a close of a Combobox"). In Base UI a popup that
+// a press outside, a Tab or a second press on the Trigger closes has gone by the next key or press, with the text that opened it. On Server
+// the keys and the press that opens it again met the closing list and its text: they chose another item or submitted the form. The steps
+// are keys, and presses as `@<test id>`.
+const REOPENED: [string, Root, string, Ending][] = [
+  ['Combobox', combobox(BEHIND), 'l @plain @input ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
+  ['Combobox', combobox(BEHIND), 'l Tab Shift+Tab ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
+  ['Combobox', combobox(BEHIND), 'l ArrowDown Enter @plain @input ArrowDown ArrowDown Enter', { text: 'Lisbon', value: 'Lisbon:item-press' }],
+  ['Combobox with autoHighlight', combobox({ ...BEHIND, autoHighlight: 'true' }), 'l @plain @input ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
+  ['Combobox with Bern selected', combobox({ ...BEHIND, defaultValue: 'Bern' }), 'ControlOrMeta+a l @plain @input ArrowDown Enter', { text: 'Oslo', value: 'Oslo:item-press' }],
+  ['Combobox with a Trigger', combobox({ ...BEHIND, trigger: 'true' }), 'l Tab @trigger ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
+  ['Combobox with a Trigger', combobox({ ...BEHIND, trigger: 'true' }), 'l Escape @trigger ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
+  ['Combobox with a Trigger', combobox({ ...BEHIND, trigger: 'true' }), 'l Escape @trigger l ArrowDown Enter', { text: 'Oslo', value: 'Oslo:item-press' }],
+  ['Combobox with a Trigger', combobox({ ...BEHIND, trigger: 'true' }), 'l Escape @trigger Tab', { text: '', value: '' }],
+  ['Combobox', combobox(BEHIND), 'ArrowDown Tab', { text: '', value: '' }],
+  ['Combobox with a Trigger', combobox({ ...BEHIND, trigger: 'true' }), '@trigger Tab', { text: '', value: '' }],
+  ['Combobox', combobox(BEHIND), 'ArrowDown Tab Shift+Tab l ArrowDown Enter', { text: 'Oslo', value: 'Oslo:item-press' }],
+  ['Combobox with a Trigger', combobox({ ...BEHIND, trigger: 'true' }), '@trigger @trigger ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
+  ['Combobox with a Trigger', combobox({ ...BEHIND, trigger: 'true' }), '@trigger @trigger ArrowDown ArrowDown Enter', { text: 'Oslo', value: 'Oslo:item-press' }],
+];
+for (const [name, root, steps, ending] of REOPENED) {
+  for (const [pace, delay] of [[75, 50], [150, 50], [90, 100], [220, 100]] as const) {
+    test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, delay);
+      }
+      const fixture = await open(page, mode, root);
+      for (const step of steps.split(' ')) {
+        await (step.startsWith('@') ? page.getByTestId(step.slice(1)).click() : page.keyboard.press(step));
+        // The person's time, not the page's.
+        await page.waitForTimeout(pace);
+      }
+      await endsAs(page, fixture, ending, LATER);
+    });
+  }
+}
