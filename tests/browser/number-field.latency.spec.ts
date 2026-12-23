@@ -257,9 +257,8 @@ interface Submits {
 
 async function openForm(page: Page, mode: RenderMode, delay: number, query: string): Promise<Submits> {
   test.skip(mode === 'wasm' && delay > 0, 'WebAssembly has no circuit to delay.');
-  if (delay > 0) {
-    await delayCircuit(page, delay);
-  }
+  // The fields attach without the delay: a code and a number take six round trips, 4.8 s of the assertion's 5 s at 400 ms each way.
+  const circuit = delay > 0 ? await delayCircuit(page, 0) : null;
   // The last listener of the page: what nobody prevented is posted.
   await page.addInitScript(() => {
     const posts: string[] = [];
@@ -276,6 +275,9 @@ async function openForm(page: Page, mode: RenderMode, delay: number, query: stri
   const fixture = page.locator('[data-fixture="number-field-submit"][data-interactive="true"]');
   await fixture.waitFor();
   await expect(fixture).toHaveAttribute('data-attached', 'true');
+  if (circuit) {
+    circuit.oneWayMs = delay;
+  }
   return {
     fixture,
     async expectPosts(posts, submits) {

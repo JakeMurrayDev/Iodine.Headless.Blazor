@@ -22,16 +22,23 @@ interface Field {
 /** A key's name, `=` and the text to type, or a gesture. */
 type Act = string | ((field: Field) => Promise<void>);
 
-/** Opens the fixture over the delayed circuit and waits only until a person can see the field. */
-async function open(page: Page, mode: RenderMode, delay: number, name: string, query: string): Promise<Field> {
+/**
+ * Opens the fixture over the delayed circuit and waits only until a person can see the field, or, with `attached`, until its
+ * module listens. That attach runs without the delay: it takes six round trips, 4.8 s of the assertion's 5 s at 400 ms each way.
+ */
+async function open(page: Page, mode: RenderMode, delay: number, name: string, query: string, attached = false): Promise<Field> {
   test.skip(mode === 'wasm' && delay > 0, 'WebAssembly has no circuit to delay.');
-  if (delay > 0) {
-    await delayCircuit(page, delay);
-  }
+  const circuit = delay > 0 ? await delayCircuit(page, attached ? 0 : delay) : null;
   await page.goto(`/${mode}/${name}${query}`, { waitUntil: 'commit' });
   const fixture = page.locator(`[data-fixture="${name}"][data-interactive="true"]`);
   const slot = (index: number): Locator => fixture.getByTestId(`slot-${index}`);
   await slot(0).waitFor();
+  if (attached) {
+    await expect(fixture).toHaveAttribute('data-attached', 'true');
+    if (circuit) {
+      circuit.oneWayMs = delay;
+    }
+  }
   return { fixture, slot };
 }
 
@@ -52,8 +59,7 @@ async function act(page: Page, field: Field, acts: readonly Act[], pace = PACE):
 
 /** Opens a native form around a field and gives what it submitted, at once and after a further round trip. */
 async function openForm(page: Page, mode: RenderMode, delay: number, query: string): Promise<{ field: Field; expectSubmits: (codes: string[]) => Promise<void> }> {
-  const field = await open(page, mode, delay, 'otp-field-autosubmit', query);
-  await expect(field.fixture).toHaveAttribute('data-attached', 'true');
+  const field = await open(page, mode, delay, 'otp-field-autosubmit', query, true);
   await field.slot(0).focus();
   await page.waitForTimeout(200 + 4 * delay);
   const submits = () => page.evaluate(() => (window as unknown as { otpSubmits?: string[] }).otpSubmits ?? []);
@@ -138,8 +144,7 @@ const reviewed: (Omit<Sequence, 'heldTo'> & { completes: string; held?: string[]
 for (const [delay, pace] of [[0, 250], [100, 15], [100, 120], [400, 15], [400, 120]] as const) {
   for (const { name, field: where, acts, held = ['0/250'], ...expected } of reviewed) {
     test(`port: ${name}: ${delay} ms each way, ${pace} ms a key`, { tag: held.includes(`${delay}/${pace}`) ? ['@coverage'] : [] }, async ({ page, mode }) => {
-      const field = await open(page, mode, delay, where.fixture, where.query);
-      await expect(field.fixture).toHaveAttribute('data-attached', 'true');
+      const field = await open(page, mode, delay, where.fixture, where.query, true);
       await field.slot(0).focus();
       await page.waitForTimeout(200 + 4 * delay);
 
@@ -153,9 +158,8 @@ for (const [delay, pace] of [[0, 250], [100, 15], [100, 120], [400, 15], [400, 1
 for (const delay of DELAYS) {
   for (const { name, field: where, acts, heldTo = 0, ...expected } of sequences) {
     test(`port: ${name}, ${delay} ms each way`, { tag: delay <= heldTo ? ['@coverage'] : [] }, async ({ page, mode }) => {
-      const field = await open(page, mode, delay, where.fixture, where.query);
+      const field = await open(page, mode, delay, where.fixture, where.query, true);
       // The module listens: these titles are about what follows an answered attach.
-      await expect(field.fixture).toHaveAttribute('data-attached', 'true');
       await field.slot(0).focus();
       await page.waitForTimeout(PACE);
 
@@ -191,8 +195,7 @@ for (const delay of DELAYS) {
   // app refused one (OTP-STA-01, note of 2026-12-16): under latency the next edit can be made on a refused value, and the app
   // judges it again. What it asks for and where focus ends depend on that; the value the field shows does not.
   test(`port: edits the app refuses leave the value the app kept, ${delay} ms each way`, { tag: ['@coverage'] }, async ({ page, mode }) => {
-    const field = await open(page, mode, delay, refusing.fixture, refusing.query);
-    await expect(field.fixture).toHaveAttribute('data-attached', 'true');
+    const field = await open(page, mode, delay, refusing.fixture, refusing.query, true);
     await field.slot(0).focus();
 
     await act(page, field, ['End', '=3', 'Backspace', '=9']);
@@ -204,8 +207,7 @@ for (const delay of DELAYS) {
   // ADR 05: an EditForm's submit reaches C# right behind the digits, and a circuit that still waits for the page's
   // acknowledgements holds the renders of the last ones back. The form judges the whole code.
   test(`port: a code submitted right after its last digit is whole, ${delay} ms each way`, { tag: ['@coverage'] }, async ({ page, mode }) => {
-    const field = await open(page, mode, delay, 'otp-field-editcontext', '');
-    await expect(field.fixture).toHaveAttribute('data-attached', 'true');
+    const field = await open(page, mode, delay, 'otp-field-editcontext', '', true);
     await field.slot(0).focus();
 
     await page.keyboard.type('123456', { delay: 80 });

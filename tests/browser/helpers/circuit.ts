@@ -3,20 +3,27 @@ import type { RenderMode } from './test';
 
 const textOf = (message: string | Buffer): string => (typeof message === 'string' ? message : message.toString('latin1'));
 
+/** The one-way delay of a circuit, which a test may raise while the page runs (`delayCircuit`). */
+export interface CircuitDelay {
+  oneWayMs: number;
+}
+
 /**
  * Adds a one-way delay to the Blazor Server circuit's WebSocket in each direction (ADR 06 §2: CDP network emulation
- * does not delay it). Messages keep their order in each direction.
+ * does not delay it). Messages keep their order in each direction, also when the delay is raised later.
  */
-export async function delayCircuit(page: Page, oneWayMs: number): Promise<void> {
+export async function delayCircuit(page: Page, oneWayMs: number): Promise<CircuitDelay> {
+  const delay: CircuitDelay = { oneWayMs };
   await page.routeWebSocket(/_blazor/, (socket) => {
     const server = socket.connectToServer();
     socket.onMessage((message) => {
-      setTimeout(() => server.send(message), oneWayMs);
+      setTimeout(() => server.send(message), delay.oneWayMs);
     });
     server.onMessage((message) => {
-      setTimeout(() => socket.send(message), oneWayMs);
+      setTimeout(() => socket.send(message), delay.oneWayMs);
     });
   });
+  return delay;
 }
 
 /**
