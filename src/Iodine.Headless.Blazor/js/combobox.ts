@@ -374,7 +374,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // Whether a Tab brought the focus here and nothing has acted on the text since, so all of it is selected.
   let tabbedIn = false;
   // The popup's close for that focus-out, or for the press outside before it, which comes behind them (`closeBehindEnter`).
-  let closeBehind: { readonly close: () => void; readonly leaves: boolean } | null = null;
+  let closeBehind: (() => void) | null = null;
   // Whether the last text was typed (autofill and a spelling correction highlight nothing), and the user's highlights before it.
   let lastTyped = false;
   // The text of the last report: the person's, which an Autocomplete's unmount gives back in place of its completion.
@@ -795,6 +795,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     if (waitingKeys.length < MAX_KEPT_KEYS) {
       waitingKeys.push(key);
     }
+    if (options.selection === 'none' && changesValue(key)) {
+      // The arrows the list still holds run before it, also once the focus has left.
+      keepHeldKeys(element);
+    }
     if (waitingKeys.length === 1 && (actedSince || answered())) {
       askWhetherDone();
     }
@@ -846,16 +850,21 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
   };
 
+  // Whether a key that waits can change the value, so it still runs once the focus has left: an Enter, an Escape on the closed input, and an
+  // edit that removes a chip or empties the text. The text of an Autocomplete is its value, and an edit of it edits the text
+  // that the keys before leave: a completion, a choice.
+  const changesValue = (key: WaitingKey): boolean => ['Enter', 'Escape', 'Backspace', 'Delete'].includes(key.key) || (options.selection === 'none' && typesText(key));
+
   // The focus leaves the popup, or a press lands outside it, while an Enter waits here: the popup closes once, when that Enter has
   // run, as in Base UI, where it ran first.
   const closeBehindEnter = (close: () => void): boolean => {
-    if (channel.synchronous || running || cameBack === 'free' || !(heldEnters.length > 0 || waitingKeys.some(({ key }) => key === 'Enter'))) {
+    if (channel.synchronous || running || cameBack === 'free' || !(heldEnters.length > 0 || waitingKeys.some(changesValue))) {
       return false;
     }
     if (cameBack === 'enter') {
       return true;
     }
-    closeBehind ??= { close, leaves: left !== null };
+    closeBehind ??= close;
     return true;
   };
 
@@ -874,7 +883,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       cameBack = null;
     }
     const event = left;
-    const close = closeBehind?.close;
+    const close = closeBehind;
     left = null;
     closeBehind = null;
     if (event !== null && (openPending || arrowOpens || element.getAttribute('aria-expanded') === 'true')) {
@@ -1524,12 +1533,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     // answers a key, and in Base UI the ones behind that key went where the focus is then. A window that loses the focus keeps the
     // input its active element.
     const moves = personMoves || (activeElement(doc) === element && !element.disabled);
-    const waits = moves && !running && !channel.synchronous && (chooses || waitingKeys.some((key) => key.key === 'Enter'));
+    const waits = moves && !running && !channel.synchronous && (chooses || waitingKeys.some(changesValue));
     if (waits) {
-      if (options.selection !== 'none') {
-        // Behind the last Enter only a query is left, which the popup's close would end.
-        waitingKeys = waitingKeys.slice(0, waitingKeys.map((key) => key.key).lastIndexOf('Enter') + 1);
-      }
+      // Behind the last of them only a query or a highlight is left, which the popup's close would end.
+      waitingKeys = waitingKeys.slice(0, waitingKeys.map(changesValue).lastIndexOf(true) + 1);
       if (waitingKeys.length > 0 || heldEnters.length > 0) {
         left ??= event;
       }
@@ -1600,11 +1607,18 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
   };
   // An open that ends (canceled, or closed again) before a focus manager attached drops its note.
+  let observedExpanded = element.getAttribute('aria-expanded');
   const expandedObserver = new MutationObserver(() => {
     if (element.getAttribute('aria-expanded') !== 'true') {
       // The popup the Escape closed has gone, and the next one's Enter is its own, also where C# sends no update between the two.
       endEarlyEscape();
       dropReferenceFocusOut(element);
+    }
+    const expanded = element.getAttribute('aria-expanded');
+    if (expanded !== observedExpanded) {
+      observedExpanded = expanded;
+      // The close of the popup before: the keys that still wait can have opened it again, and its own close comes behind them then.
+      closeBehind = null;
     }
     runWaitingKeys();
   });

@@ -2571,7 +2571,8 @@ export function expectListOpen(element: Element, expected: boolean | 'answered' 
 }
 
 /**
- * Tells the list of an input that an Enter waits behind the keys it holds, so the keys run although the focus leaves the input.
+ * Tells the list of an input that an Enter, or an edit of an Autocomplete's text, waits behind the keys it holds, so the keys run
+ * although the focus leaves the input.
  * @param element The input with an attached reference list handle.
  */
 export function keepHeldKeys(element: Element): void {

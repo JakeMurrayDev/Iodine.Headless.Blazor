@@ -490,7 +490,22 @@ const SELECTED: [string, Root, string, Ending][] = [
   ['Combobox with autoHighlight', combobox({ ...BEHIND, autoHighlight: 'true' }), 'l Enter Tab Shift+Tab b Enter', { text: 'Bern', value: 'Bern:item-press' }],
   ['mode="list"', autocomplete('list'), 'l ArrowDown Enter Tab Shift+Tab e ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
 ];
-for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED]) {
+
+// The same list, 1 e (ADR 04 Amendments 2026-12-24, "the keys that change the value run although the focus has left"): a Tab behind them
+// dropped those that waited for the Enter before them.
+const LEFT: [string, Root, string, Ending][] = [
+  ['Combobox', combobox(BEHIND), 'l ArrowDown Enter Escape Tab', { text: '', value: 'null:escape-key' }],
+  ['Combobox', combobox(BEHIND), 'l ArrowDown Enter ControlOrMeta+a Backspace Tab', { text: '', value: 'null:input-clear' }],
+  ['Combobox', combobox(BEHIND), 'l ArrowDown Enter Backspace Tab', { text: 'Oslo', value: 'Oslo:item-press' }],
+  ['Combobox with Bern selected', combobox({ ...BEHIND, defaultValue: 'Bern' }), 'l e Backspace Escape Tab', { text: '', value: '' }],
+  ['Combobox of several values with Bern selected', combobox({ ...BEHIND, case: 'chips', defaultValues: 'Bern' }), 'l ArrowDown Enter Backspace Tab', { text: '', value: 'Bern:none', chips: 'Bern' }],
+  ['Combobox of several values with Bern selected', combobox({ ...BEHIND, case: 'chips', defaultValues: 'Bern' }), 'l ArrowDown Enter Escape Tab', { text: '', value: ':escape-key', chips: '' }],
+  ['mode="list"', autocomplete('list'), 'l ArrowDown Enter Escape Tab', { text: '', value: ':escape-key' }],
+  ['mode="both" with autoHighlight', autocomplete('both', { autoHighlight: 'true' }), 'l i Tab', { text: 'Osloi', value: 'Osloi:input-change' }],
+  ['mode="both" with autoHighlight', autocomplete('both', { autoHighlight: 'true' }), 'l ArrowDown Backspace Tab', { text: 'Lim', value: 'Lim:input-change' }],
+  ['Combobox of several values with Bern selected', combobox({ ...BEHIND, case: 'chips', defaultValues: 'Bern' }), 'l ArrowDown Enter ArrowDown Enter Tab', { text: '', value: 'Oslo:item-press', chips: 'Oslo' }],
+];
+for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT]) {
   for (const [pace, delay] of [[75, 50], [150, 50], [90, 100], [220, 100]] as const) {
     test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
       if (mode === 'server') {
