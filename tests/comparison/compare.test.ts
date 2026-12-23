@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+import { FAULTS, kindOf, report, type Kind, type Run } from './compare';
+import { cellsOf, listNames, withPauses } from './lists';
+
+// What WebAssembly ends on: Oslo chosen and submitted, the list closed.
+const run = (changes: Partial<Run> = {}): Run => ({
+  list: 'typed', name: 'one value', steps: 'l D N N', mode: 'server', speed: [15, 50], start: 'null',
+  fields: { input: 'Oslo' }, records: { 'value-changes': 'Oslo:item-press', value: 'Oslo' }, chips: '', submits: ['city=Oslo'], open: [], focus: 'input', errors: [], ...changes,
+});
+const bern = { 'value-changes': 'Bern:item-press', value: 'Bern' };
+
+describe('the comparison with WebAssembly', () => {
+  it.each<[Kind, string, Partial<Run>]>([
+    ['same', 'the same end', {}],
+    ['rest', 'another focus', { focus: '' }],
+    ['rest', 'another callback', { records: { ...run().records, 'open-changes': 'true:input-change' } }],
+    ['other', 'another item', { fields: { input: 'Bern' }, records: bern, submits: ['city=Bern'] }],
+    ['other', 'the right item after another one', { records: { 'value-changes': 'Bern:item-press Oslo:item-press', value: 'Oslo' } }],
+    ['submit', 'the form submitted twice', { submits: ['city=Oslo', 'city=Oslo'] }],
+    ['submit', 'the form submitted with the value from before', { submits: ['city='] }],
+    ['lost', 'no item', { fields: { input: 'l' }, records: { 'value-changes': '', value: 'null' }, submits: [] }],
+    ['unsent', 'no submission', { submits: [] }],
+    ['text', 'another text', { fields: { input: 'Osl' } }],
+    ['open', 'the list left open', { open: ['input'] }],
+    ['failed', 'a run that failed', { failed: 'Error: closed' }],
+  ])('sorts as "%s" a run with %s', (kind, _, changes) => {
+    expect(kindOf(run(changes), [run({ mode: 'wasm' })])).toBe(kind);
+  });
+
+  it('takes each of the ends WebAssembly has for the same keys, and none without one', () => {
+    const wanted = [run(), run({ fields: { input: 'Bern' }, records: bern, submits: ['city=Bern'] })];
+
+    expect([kindOf(run(wanted[1]), wanted), kindOf(run(), []), kindOf(run(), [run({ failed: 'Error' })])]).toEqual(['same', 'unknown', 'unknown']);
+  });
+
+  it('counts a change to the value the page starts with as none', () => {
+    const wanted = [run({ start: '5', records: { 'value-changes': '' }, submits: [] })];
+
+    expect(kindOf(run({ start: '5', records: { 'value-changes': '5:input-change' }, submits: [] }), wanted)).toBe('rest');
+  });
+
+  it('fails for a fault alone, and names its sequence and speed', () => {
+    const wanted = [run({ mode: 'wasm' })];
+    const faulty = report(wanted, new Map([['now', [run(), run({ speed: [75, 100], submits: [] })]]]), FAULTS);
+    const clean = report(wanted, new Map([['now', [run(), run({ focus: '' })]]]), FAULTS);
+
+    expect([faulty.faults, clean.faults, /typed: one value: l D N N\n.*WebAssembly: .*\n +now: 1 of 2, at 75\/100/.test(faulty.text)]).toEqual([true, false, true]);
+  });
+
+  it('has a root and a speed for each sequence of every list, and puts a pause behind each key but the last', () => {
+    expect(listNames().flatMap(cellsOf).every((cell) => cell.root.page !== '' && cell.speeds.length > 0)).toBe(true);
+    expect(withPauses('l D N', [150, 900])).toEqual(['l @wait:150 D N', 'l @wait:900 D N', 'l D @wait:150 N', 'l D @wait:900 N']);
+  });
+});

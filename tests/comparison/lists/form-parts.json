@@ -1,0 +1,142 @@
+{
+  "about": "Select, Menu, Popover, Dialog, NumberField and the check boxes in a form: keys and presses right behind an open, a choice, a step or a refused change.",
+  "speeds": [
+    [30, 50],
+    [75, 50],
+    [110, 100],
+    [150, 100],
+    [220, 100]
+  ],
+  "repeat": 2,
+  "roots": {
+    "select": { "page": "form-comparison", "query": { "case": "select" }, "focus": "trigger" },
+    "select value=Bern": { "page": "form-comparison", "query": { "case": "select", "value": "Bern" }, "focus": "trigger" },
+    "select multiple": { "page": "form-comparison", "query": { "case": "select", "multiple": "true" }, "focus": "trigger" },
+    "menu": { "page": "form-comparison", "query": { "case": "menu" }, "focus": "trigger" },
+    "menu-filter": { "page": "form-comparison", "query": { "case": "menu-filter" }, "focus": "trigger" },
+    "popover": { "page": "form-comparison", "query": { "case": "popover" }, "focus": "trigger" },
+    "dialog": { "page": "form-comparison", "query": { "case": "dialog" }, "focus": "trigger" },
+    "dialog-select": { "page": "form-comparison", "query": { "case": "dialog-select" }, "focus": "trigger" },
+    "number": { "page": "form-comparison", "query": { "case": "number" }, "focus": "input", "start": "5" },
+    "number max=6": { "page": "form-comparison", "query": { "case": "number", "max": "6" }, "focus": "input", "start": "5" },
+    "boxes": { "page": "form-comparison", "query": { "case": "boxes" }, "focus": "other" },
+    "boxes cancel": { "page": "form-comparison", "query": { "case": "boxes", "cancel": "true" }, "focus": "other" },
+    "boxes keep": { "page": "form-comparison", "query": { "case": "boxes", "keep": "true" }, "focus": "other" }
+  },
+  "cells": {
+    "select": [
+      "D D N",
+      "N D N",
+      "D D N @click:submit",
+      "D D N N D N",
+      "D D N D D N",
+      "D l N",
+      "D l i N @click:submit",
+      "D D N @click:plain",
+      "@click:trigger @item:Oslo @click:submit",
+      "@click:trigger D N @click:submit",
+      "@click:trigger @click:trigger D N",
+      "N E @click:trigger D N",
+      "D E D D N",
+      "N E N D N",
+      "D D N T",
+      "D D T",
+      "N N"
+    ],
+    "select value=Bern": [
+      "D D N @click:submit",
+      "D o N @click:submit",
+      "N E @click:trigger D N",
+      "D D N D N"
+    ],
+    "select multiple": [
+      "D D N D N @click:submit",
+      "D D N E @click:submit",
+      "D N N"
+    ],
+    "menu": [
+      "N D N",
+      "D D N",
+      "N N",
+      "N E N D N",
+      "N E @click:trigger",
+      "N E @click:trigger D N",
+      "@click:trigger @click:trigger D N",
+      "N D D R N",
+      "N D D R D N",
+      "N D D R L D N",
+      "N D D R L R D N",
+      "N D D R L R N",
+      "N D D R E",
+      "N D D R N T",
+      "N D N T",
+      "N D N @click:trigger D N",
+      "@click:trigger @item:Open @click:submit"
+    ],
+    "menu-filter": [
+      "N l N",
+      "N l D N",
+      "N o N",
+      "N l B N",
+      "N b e N",
+      "N l x N",
+      "N l E N"
+    ],
+    "popover": [
+      "N E @click:trigger",
+      "N E N",
+      "N N",
+      "@click:trigger E @click:trigger",
+      "@click:trigger @click:trigger",
+      "N @click:plain @click:trigger",
+      "N T N",
+      "N x y"
+    ],
+    "dialog": [
+      "N E @click:trigger",
+      "N E N",
+      "N N",
+      "@click:trigger E @click:trigger",
+      "N T N",
+      "N x y",
+      "N T N N"
+    ],
+    "dialog-select": [
+      "N T T D D N T",
+      "N T T D D N E",
+      "N T T D D N",
+      "N T T N D N T"
+    ],
+    "number": [
+      "@click:increment @click:submit",
+      "@click:increment @click:increment @click:submit",
+      "U @click:submit",
+      "U N",
+      "@click:increment N",
+      "7 @click:increment @click:submit",
+      "A 7 @click:submit",
+      "@click:decrement @click:increment @click:submit"
+    ],
+    "number max=6": [
+      "@click:increment @click:increment @click:submit",
+      "9 @click:submit"
+    ],
+    "boxes": [
+      "@click:checkbox @click:submit",
+      "@click:switch @click:submit",
+      "@click:large @click:submit",
+      "@click:checkbox @click:checkbox @click:submit"
+    ],
+    "boxes cancel": [
+      "@click:checkbox @click:submit",
+      "@click:switch @click:submit",
+      "@click:large @click:submit",
+      "@click:checkbox @click:checkbox @click:submit"
+    ],
+    "boxes keep": [
+      "@click:checkbox @click:submit",
+      "@click:switch @click:submit",
+      "@click:large @click:submit"
+    ]
+  }
+}

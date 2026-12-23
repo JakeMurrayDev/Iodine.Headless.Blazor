@@ -1,0 +1,49 @@
+{
+  "about": "Short sequences with a pause of 150 to 900 ms behind each of their keys: a key can come between two of the answers to the one before it.",
+  "speeds": [[30, 50], [30, 100], [30, 150]],
+  "pauses": [150, 300, 450, 600, 900],
+  "roots": {
+    "cb": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true"}},
+    "cb-auto": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "autoHighlight": "true"}},
+    "cb-def": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "defaultValue": "Bern"}},
+    "chips": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "case": "chips", "defaultValues": "Bern"}},
+    "chips-auto": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "case": "chips", "defaultValues": "Bern", "autoHighlight": "true"}},
+    "ac-list": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "list"}},
+    "ac-list-auto": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "list", "autoHighlight": "true"}},
+    "ac-both": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "both"}},
+    "ac-both-auto": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "both", "autoHighlight": "true"}},
+    "ac-both-auto-def": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "both", "autoHighlight": "true", "defaultValue": "Bern"}}
+  },
+  "cells": {
+    "cb": [
+      "l D N", "l E D N", "l B D N", "D E D N", "l i D N"
+    ],
+    "cb-auto": [
+      "l N", "l E D N", "l B N", "l i B N", "D E l N"
+    ],
+    "cb-def": [
+      "D N", "A l E D N", "D E D N", "A B D N"
+    ],
+    "chips": [
+      "l D N B", "l E D N", "L X l D N"
+    ],
+    "chips-auto": [
+      "l N B", "l E l N"
+    ],
+    "ac-list": [
+      "l D N", "l E D N"
+    ],
+    "ac-list-auto": [
+      "l N x", "l E N"
+    ],
+    "ac-both": [
+      "l D i N", "D B D N"
+    ],
+    "ac-both-auto": [
+      "l N N", "l E l N", "l D i N"
+    ],
+    "ac-both-auto-def": [
+      "A l E D N"
+    ]
+  }
+}

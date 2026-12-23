@@ -402,6 +402,8 @@ public static class FixtureCatalog
         // combobox.root-a.spec.ts
         ["combobox-root-a"] = new(typeof(ComboboxRootAL4Fixture)),
         // combobox.root-b.spec.ts
+        ["combobox-comparison"] = new(typeof(ComboboxComparisonL4Fixture)),
+        ["form-comparison"] = new(typeof(FormComparisonFixture)),
         ["combobox-root-b"] = new(typeof(ComboboxRootBL4Fixture)),
         // combobox.root-c.spec.ts
         ["combobox-root-c"] = new(typeof(ComboboxRootCL4Fixture)),

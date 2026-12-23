@@ -1,0 +1,132 @@
+{
+  "about": "What follows a choice or a letter at once: Save, a click elsewhere and back, a Tab and back, two presses on the Trigger.",
+  "speeds": [
+    [30, 50],
+    [75, 50],
+    [90, 100],
+    [120, 25],
+    [150, 50],
+    [150, 100],
+    [220, 100]
+  ],
+  "repeat": 2,
+  "roots": {
+    "one value": { "page": "combobox-comparison" },
+    "value=Bern": {
+      "page": "combobox-comparison",
+      "query": {
+        "value": "Bern"
+      }
+    },
+    "autoHighlight": {
+      "page": "combobox-comparison",
+      "query": {
+        "autoHighlight": "true"
+      }
+    },
+    "chips values=Bern": {
+      "page": "combobox-comparison",
+      "query": {
+        "case": "chips",
+        "values": "Bern"
+      }
+    },
+    "auto": {
+      "page": "combobox-comparison",
+      "query": {
+        "case": "auto"
+      }
+    },
+    "auto autoHighlight mode=both": {
+      "page": "combobox-comparison",
+      "query": {
+        "case": "auto",
+        "mode": "both",
+        "autoHighlight": "true"
+      }
+    }
+  },
+  "cells": {
+    "one value": [
+      "l D N @click:submit",
+      "l D N T T T T Enter",
+      "l D N @focus:submit Enter",
+      "l D N N",
+      "l @click:submit",
+      "l @click:plain @click:input D N",
+      "l D N @click:plain @click:input D N",
+      "l D N @click:plain @click:input l D N",
+      "l @click:check @click:input D N",
+      "l D N T Shift+Tab e D N",
+      "l D N T Shift+Tab B",
+      "l D N T Shift+Tab D N",
+      "l T Shift+Tab l D N",
+      "@click:trigger @click:trigger D N",
+      "@click:trigger @click:trigger l D N",
+      "@click:trigger @click:trigger D D N",
+      "@click:trigger D N",
+      "l E @click:trigger D N",
+      "l E @click:trigger T",
+      "l E @click:trigger l D N",
+      "l D N E T",
+      "l D N B T",
+      "l D N B D N",
+      "l D N x T",
+      "l D N @click:check @click:submit",
+      "l D @item:Bern @click:submit",
+      "@click:trigger @item:Bern @click:submit"
+    ],
+    "value=Bern": [
+      "A l D N @click:submit",
+      "A l @click:plain @click:input D N",
+      "A l D N T Shift+Tab e D N",
+      "@click:trigger @click:trigger D N",
+      "D N @click:submit",
+      "A l D N E T",
+      "@click:clear @click:submit",
+      "A X @click:submit",
+      "A X l @click:submit",
+      "A l @item:Oslo @click:submit",
+      "@click:clear l D N @click:submit"
+    ],
+    "autoHighlight": [
+      "l N @click:submit",
+      "l N T Shift+Tab l N",
+      "l N T Shift+Tab B",
+      "l @click:plain @click:input D N",
+      "@click:trigger @click:trigger D N",
+      "l N E T",
+      "l N B T"
+    ],
+    "chips values=Bern": [
+      "l D N @click:submit",
+      "l D N @click:plain @click:input D N",
+      "l D N T Shift+Tab e D N",
+      "D N D N T",
+      "l D N D N T",
+      "l D N E T",
+      "l D N B T",
+      "@remove:Bern @click:submit",
+      "B @click:submit",
+      "l D @item:Lima @click:submit"
+    ],
+    "auto": [
+      "l D N @click:submit",
+      "l D N @click:plain",
+      "l D N x @click:plain",
+      "l D N T Shift+Tab e D N",
+      "l @click:plain @click:input D N",
+      "l D N E T",
+      "l D N B T",
+      "l D @item:Bern @click:submit",
+      "A X @click:submit"
+    ],
+    "auto autoHighlight mode=both": [
+      "l N @click:submit",
+      "l N T Shift+Tab l N",
+      "l N x @click:plain",
+      "l @click:plain @click:input D N",
+      "l N B T"
+    ]
+  }
+}

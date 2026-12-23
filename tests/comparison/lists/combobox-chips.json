@@ -1,0 +1,256 @@
+{
+  "about": "Chips removed by a press, Delete or Backspace, where the application answers with the same, other or reloaded values.",
+  "speeds": [[20, 50], [120, 100]],
+  "roots": {
+    "chips values=Bern,Oslo,Lima,Elis keyed": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern,Oslo,Lima,Elis", "keyed": "true"}},
+    "chips values=Bern,Oslo,Lima,Elis keyed=false": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern,Oslo,Lima,Elis", "keyed": "false"}},
+    "chips values=Bern,Oslo,Lima,Elis keyed=index": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern,Oslo,Lima,Elis", "keyed": "index"}},
+    "chips values=Bern,Oslo,Lima,Elis keyed change=reverse": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern,Oslo,Lima,Elis", "keyed": "true", "change": "reverse"}},
+    "chips values=Bern,Oslo,Lima,Elis keyed=false change=reverse": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern,Oslo,Lima,Elis", "keyed": "false", "change": "reverse"}},
+    "chips values=Bern,Oslo,Lima,Elis keyed change=sort": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern,Oslo,Lima,Elis", "keyed": "true", "change": "sort"}},
+    "chips values=Bern,Oslo,Lima,Elis keyed=false change=sort": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern,Oslo,Lima,Elis", "keyed": "false", "change": "sort"}},
+    "chips values=Bern,Oslo,Lima,Elis keyed change=swap": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern,Oslo,Lima,Elis", "keyed": "true", "change": "swap"}},
+    "chips values=Bern,Oslo,Lima,Elis keyed=false change=swap": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern,Oslo,Lima,Elis", "keyed": "false", "change": "swap"}},
+    "chips values=Bern,Oslo,Lima,Elis keyed wrap": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern,Oslo,Lima,Elis", "keyed": "true", "wrap": "true"}},
+    "chips values=Bern,Oslo,Lima,Elis keyed=false wrap": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern,Oslo,Lima,Elis", "keyed": "false", "wrap": "true"}},
+    "chips values=Bern,Oslo,Lima,Elis change=refuse": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern,Oslo,Lima,Elis", "change": "refuse"}},
+    "chips values=Bern,Oslo,Lima,Elis change=refuseFirst": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern,Oslo,Lima,Elis", "change": "refuseFirst"}},
+    "chips values=Bern/1,Oslo/1,Bern/2,Lima/1 byPrefix items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Bern/2,Lima/1", "byPrefix": "true", "items": "Bern/1|Oslo/1|Lima/1|Elis/1", "keyed": "true"}},
+    "chips values=Bern/1,Oslo/1,Bern/2,Lima/1 byPrefix items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=false": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Bern/2,Lima/1", "byPrefix": "true", "items": "Bern/1|Oslo/1|Lima/1|Elis/1", "keyed": "false"}},
+    "chips values=Bern,Oslo,Bern,Lima keyed=false": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern,Oslo,Bern,Lima", "keyed": "false"}},
+    "chips values=Bern/1,Oslo/1,Lima/1 items=Bern/1|Oslo/1|Lima/1 keyed=index wrap": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Lima/1", "items": "Bern/1|Oslo/1|Lima/1", "keyed": "index", "wrap": "true"}},
+    "chips values=Bern/1,Oslo/1,Lima/1 items=Bern/1|Oslo/1|Lima/1 keyed=false wrap": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Lima/1", "items": "Bern/1|Oslo/1|Lima/1", "keyed": "false", "wrap": "true"}},
+    "chips values=Bern/1,Oslo/1,Lima/1 items=Bern/1|Oslo/1|Lima/1 keyed=index wrap=false": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Lima/1", "items": "Bern/1|Oslo/1|Lima/1", "keyed": "index", "wrap": "false"}},
+    "chips values=Bern/1,Oslo/1,Lima/1 items=Bern/1|Oslo/1|Lima/1 keyed=false wrap=false": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Lima/1", "items": "Bern/1|Oslo/1|Lima/1", "keyed": "false", "wrap": "false"}},
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=text wrap change=reload": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Lima/1,Elis/1", "items": "Bern/1|Oslo/1|Lima/1|Elis/1", "keyed": "text", "wrap": "true", "change": "reload"}},
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=text wrap change=reloadReverse": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Lima/1,Elis/1", "items": "Bern/1|Oslo/1|Lima/1|Elis/1", "keyed": "text", "wrap": "true", "change": "reloadReverse"}},
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=text wrap change=reloadSort": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Lima/1,Elis/1", "items": "Bern/1|Oslo/1|Lima/1|Elis/1", "keyed": "text", "wrap": "true", "change": "reloadSort"}},
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=text wrap": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Lima/1,Elis/1", "items": "Bern/1|Oslo/1|Lima/1|Elis/1", "keyed": "text", "wrap": "true"}},
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=text wrap change=reload saveMs=300": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Lima/1,Elis/1", "items": "Bern/1|Oslo/1|Lima/1|Elis/1", "keyed": "text", "wrap": "true", "change": "reload", "saveMs": "300"}},
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=index wrap change=reload": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Lima/1,Elis/1", "items": "Bern/1|Oslo/1|Lima/1|Elis/1", "keyed": "index", "wrap": "true", "change": "reload"}},
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=index wrap change=reloadReverse": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Lima/1,Elis/1", "items": "Bern/1|Oslo/1|Lima/1|Elis/1", "keyed": "index", "wrap": "true", "change": "reloadReverse"}},
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=index wrap change=reloadSort": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Lima/1,Elis/1", "items": "Bern/1|Oslo/1|Lima/1|Elis/1", "keyed": "index", "wrap": "true", "change": "reloadSort"}},
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=index wrap": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Lima/1,Elis/1", "items": "Bern/1|Oslo/1|Lima/1|Elis/1", "keyed": "index", "wrap": "true"}},
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=index wrap change=reload saveMs=300": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Lima/1,Elis/1", "items": "Bern/1|Oslo/1|Lima/1|Elis/1", "keyed": "index", "wrap": "true", "change": "reload", "saveMs": "300"}},
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=false wrap change=reload": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Lima/1,Elis/1", "items": "Bern/1|Oslo/1|Lima/1|Elis/1", "keyed": "false", "wrap": "true", "change": "reload"}},
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=false wrap change=reloadReverse": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Lima/1,Elis/1", "items": "Bern/1|Oslo/1|Lima/1|Elis/1", "keyed": "false", "wrap": "true", "change": "reloadReverse"}},
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=false wrap change=reloadSort": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Lima/1,Elis/1", "items": "Bern/1|Oslo/1|Lima/1|Elis/1", "keyed": "false", "wrap": "true", "change": "reloadSort"}},
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=false wrap": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Lima/1,Elis/1", "items": "Bern/1|Oslo/1|Lima/1|Elis/1", "keyed": "false", "wrap": "true"}},
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=false wrap change=reload saveMs=300": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern/1,Oslo/1,Lima/1,Elis/1", "items": "Bern/1|Oslo/1|Lima/1|Elis/1", "keyed": "false", "wrap": "true", "change": "reload", "saveMs": "300"}}
+  },
+  "cells": {
+    "chips values=Bern,Oslo,Lima,Elis keyed": [
+      "@remove:Bern @remove:Oslo", "@remove:Bern @remove:Oslo @remove:Lima", "@remove:Lima @remove:Bern @remove:Elis", "L L L L X X", "L L X X",
+      "L L X B", "B B", "B B B", "@remove:Oslo B", "@remove:Elis B", "@remove:Bern L X", "L B @remove:Bern", "l D N B B", "l D N L X X",
+      "@remove:Bern l D N @remove:Oslo", "@click:reverse @wait:0 @remove:Bern", "@click:reverse @wait:40 @remove:Bern",
+      "@click:reverse @wait:80 @remove:Bern", "@click:reverse @wait:120 @remove:Bern", "@click:reverse @wait:160 @remove:Bern",
+      "@click:reverse @wait:200 @remove:Bern", "@click:reverse @wait:260 @remove:Bern", "@click:reverse @wait:340 @remove:Bern",
+      "@click:reverse @wait:420 @remove:Bern", "@click:reverse @wait:520 @remove:Bern", "@click:reverse @wait:700 @remove:Bern"
+    ],
+    "chips values=Bern,Oslo,Lima,Elis keyed=false": [
+      "@remove:Bern @remove:Oslo", "@remove:Bern @remove:Oslo @remove:Lima", "@remove:Lima @remove:Bern @remove:Elis", "L L L L X X", "L L X X",
+      "L L X B", "B B", "B B B", "@remove:Oslo B", "@remove:Elis B", "@remove:Bern L X", "L B @remove:Bern", "l D N B B", "l D N L X X",
+      "@remove:Bern l D N @remove:Oslo", "@click:reverse @wait:0 @remove:Bern", "@click:reverse @wait:40 @remove:Bern",
+      "@click:reverse @wait:80 @remove:Bern", "@click:reverse @wait:120 @remove:Bern", "@click:reverse @wait:160 @remove:Bern",
+      "@click:reverse @wait:200 @remove:Bern", "@click:reverse @wait:260 @remove:Bern", "@click:reverse @wait:340 @remove:Bern",
+      "@click:reverse @wait:420 @remove:Bern", "@click:reverse @wait:520 @remove:Bern", "@click:reverse @wait:700 @remove:Bern"
+    ],
+    "chips values=Bern,Oslo,Lima,Elis keyed=index": [
+      "@remove:Bern @remove:Oslo", "@remove:Bern @remove:Oslo @remove:Lima", "@remove:Lima @remove:Bern @remove:Elis", "L L L L X X", "L L X X",
+      "L L X B", "B B", "B B B", "@remove:Oslo B", "@remove:Elis B", "@remove:Bern L X", "L B @remove:Bern", "l D N B B", "l D N L X X",
+      "@remove:Bern l D N @remove:Oslo"
+    ],
+    "chips values=Bern,Oslo,Lima,Elis keyed change=reverse": [
+      "@remove:Bern @remove:Oslo", "@remove:Bern @remove:Lima", "L L X X", "L X @remove:Bern", "B B", "l D N B"
+    ],
+    "chips values=Bern,Oslo,Lima,Elis keyed=false change=reverse": [
+      "@remove:Bern @remove:Oslo", "@remove:Bern @remove:Lima", "L L X X", "L X @remove:Bern", "B B", "l D N B"
+    ],
+    "chips values=Bern,Oslo,Lima,Elis keyed change=sort": [
+      "@remove:Bern @remove:Oslo", "@remove:Bern @remove:Lima", "L L X X", "L X @remove:Bern", "B B", "l D N B"
+    ],
+    "chips values=Bern,Oslo,Lima,Elis keyed=false change=sort": [
+      "@remove:Bern @remove:Oslo", "@remove:Bern @remove:Lima", "L L X X", "L X @remove:Bern", "B B", "l D N B"
+    ],
+    "chips values=Bern,Oslo,Lima,Elis keyed change=swap": [
+      "@remove:Bern @remove:Oslo", "@remove:Bern @remove:Lima", "L L X X", "L X @remove:Bern", "B B", "l D N B"
+    ],
+    "chips values=Bern,Oslo,Lima,Elis keyed=false change=swap": [
+      "@remove:Bern @remove:Oslo", "@remove:Bern @remove:Lima", "L L X X", "L X @remove:Bern", "B B", "l D N B"
+    ],
+    "chips values=Bern,Oslo,Lima,Elis keyed wrap": [
+      "@click:reverse @wait:0 @remove:Bern", "@click:reverse @wait:40 @remove:Bern", "@click:reverse @wait:80 @remove:Bern",
+      "@click:reverse @wait:120 @remove:Bern", "@click:reverse @wait:160 @remove:Bern", "@click:reverse @wait:200 @remove:Bern",
+      "@click:reverse @wait:260 @remove:Bern", "@click:reverse @wait:340 @remove:Bern", "@click:reverse @wait:420 @remove:Bern",
+      "@click:reverse @wait:520 @remove:Bern", "@click:reverse @wait:700 @remove:Bern"
+    ],
+    "chips values=Bern,Oslo,Lima,Elis keyed=false wrap": [
+      "@click:reverse @wait:0 @remove:Bern", "@click:reverse @wait:40 @remove:Bern", "@click:reverse @wait:80 @remove:Bern",
+      "@click:reverse @wait:120 @remove:Bern", "@click:reverse @wait:160 @remove:Bern", "@click:reverse @wait:200 @remove:Bern",
+      "@click:reverse @wait:260 @remove:Bern", "@click:reverse @wait:340 @remove:Bern", "@click:reverse @wait:420 @remove:Bern",
+      "@click:reverse @wait:520 @remove:Bern", "@click:reverse @wait:700 @remove:Bern"
+    ],
+    "chips values=Bern,Oslo,Lima,Elis change=refuse": [
+      "@remove:Bern @remove:Bern", "L X X", "L X L X", "L L L L X X", "B B", "@remove:Bern @remove:Oslo", "L X @wait:900 L X",
+      "L L L L X @wait:900 L X"
+    ],
+    "chips values=Bern,Oslo,Lima,Elis change=refuseFirst": [
+      "@remove:Bern @remove:Bern", "L X X", "L X L X", "L L L L X X", "B B", "@remove:Bern @remove:Oslo", "L X @wait:900 L X",
+      "L L L L X @wait:900 L X"
+    ],
+    "chips values=Bern/1,Oslo/1,Bern/2,Lima/1 byPrefix items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed": [
+      "@remove:Bern/2", "@remove:Bern/1", "@remove:Bern/2 @remove:Lima/1", "L L X"
+    ],
+    "chips values=Bern/1,Oslo/1,Bern/2,Lima/1 byPrefix items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=false": [
+      "@remove:Bern/2", "@remove:Bern/1", "@remove:Bern/2 @remove:Lima/1", "L L X"
+    ],
+    "chips values=Bern,Oslo,Bern,Lima keyed=false": [
+      "@remove:Bern", "L L X", "L L X X"
+    ],
+    "chips values=Bern/1,Oslo/1,Lima/1 items=Bern/1|Oslo/1|Lima/1 keyed=index wrap": [
+      "@click:bump @wait:1500 @remove:Bern @wait:1000 L X"
+    ],
+    "chips values=Bern/1,Oslo/1,Lima/1 items=Bern/1|Oslo/1|Lima/1 keyed=false wrap": [
+      "@click:bump @wait:1500 @remove:Bern @wait:1000 L X"
+    ],
+    "chips values=Bern/1,Oslo/1,Lima/1 items=Bern/1|Oslo/1|Lima/1 keyed=index wrap=false": [
+      "@click:bump @wait:1500 @remove:Bern/2 @wait:1000 L X"
+    ],
+    "chips values=Bern/1,Oslo/1,Lima/1 items=Bern/1|Oslo/1|Lima/1 keyed=false wrap=false": [
+      "@click:bump @wait:1500 @remove:Bern/2 @wait:1000 L X"
+    ],
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=text wrap change=reload": [
+      "@remove:Bern @remove:Oslo", "@remove:Bern @remove:Lima", "@remove:Lima @remove:Oslo", "L L X X", "L X @remove:Bern",
+      "@remove:Elis @remove:Bern", "B B", "@remove:Bern L X"
+    ],
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=text wrap change=reloadReverse": [
+      "@remove:Bern @remove:Oslo", "@remove:Bern @remove:Lima", "@remove:Lima @remove:Oslo", "L L X X", "L X @remove:Bern",
+      "@remove:Elis @remove:Bern", "B B", "@remove:Bern L X"
+    ],
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=text wrap change=reloadSort": [
+      "@remove:Bern @remove:Oslo", "@remove:Bern @remove:Lima", "@remove:Lima @remove:Oslo", "L L X X", "L X @remove:Bern",
+      "@remove:Elis @remove:Bern", "B B", "@remove:Bern L X"
+    ],
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=text wrap": [
+      "@click:reloadReverse @wait:0 @remove:Bern", "@click:reloadReverse @wait:0 @remove:Oslo", "@click:reloadReverse @wait:60 @remove:Bern",
+      "@click:reloadReverse @wait:60 @remove:Oslo", "@click:reloadReverse @wait:120 @remove:Bern", "@click:reloadReverse @wait:120 @remove:Oslo",
+      "@click:reloadReverse @wait:180 @remove:Bern", "@click:reloadReverse @wait:180 @remove:Oslo", "@click:reloadReverse @wait:240 @remove:Bern",
+      "@click:reloadReverse @wait:240 @remove:Oslo", "@click:reloadReverse @wait:320 @remove:Bern", "@click:reloadReverse @wait:320 @remove:Oslo",
+      "@click:reloadReverse @wait:450 @remove:Bern", "@click:reloadReverse @wait:450 @remove:Oslo", "@click:reloadReverse @wait:700 @remove:Bern",
+      "@click:reloadReverse @wait:700 @remove:Oslo", "@click:shrink @wait:0 @remove:Bern", "@click:shrink @wait:0 @remove:Oslo",
+      "@click:shrink @wait:60 @remove:Bern", "@click:shrink @wait:60 @remove:Oslo", "@click:shrink @wait:120 @remove:Bern",
+      "@click:shrink @wait:120 @remove:Oslo", "@click:shrink @wait:180 @remove:Bern", "@click:shrink @wait:180 @remove:Oslo",
+      "@click:shrink @wait:240 @remove:Bern", "@click:shrink @wait:240 @remove:Oslo", "@click:shrink @wait:320 @remove:Bern",
+      "@click:shrink @wait:320 @remove:Oslo", "@click:shrink @wait:450 @remove:Bern", "@click:shrink @wait:450 @remove:Oslo",
+      "@click:shrink @wait:700 @remove:Bern", "@click:shrink @wait:700 @remove:Oslo", "@click:grow @wait:0 @remove:Bern",
+      "@click:grow @wait:0 @remove:Oslo", "@click:grow @wait:60 @remove:Bern", "@click:grow @wait:60 @remove:Oslo",
+      "@click:grow @wait:120 @remove:Bern", "@click:grow @wait:120 @remove:Oslo", "@click:grow @wait:180 @remove:Bern",
+      "@click:grow @wait:180 @remove:Oslo", "@click:grow @wait:240 @remove:Bern", "@click:grow @wait:240 @remove:Oslo",
+      "@click:grow @wait:320 @remove:Bern", "@click:grow @wait:320 @remove:Oslo", "@click:grow @wait:450 @remove:Bern",
+      "@click:grow @wait:450 @remove:Oslo", "@click:grow @wait:700 @remove:Bern", "@click:grow @wait:700 @remove:Oslo",
+      "@click:bump @wait:0 @remove:Bern", "@click:bump @wait:0 @remove:Oslo", "@click:bump @wait:60 @remove:Bern",
+      "@click:bump @wait:60 @remove:Oslo", "@click:bump @wait:120 @remove:Bern", "@click:bump @wait:120 @remove:Oslo",
+      "@click:bump @wait:180 @remove:Bern", "@click:bump @wait:180 @remove:Oslo", "@click:bump @wait:240 @remove:Bern",
+      "@click:bump @wait:240 @remove:Oslo", "@click:bump @wait:320 @remove:Bern", "@click:bump @wait:320 @remove:Oslo",
+      "@click:bump @wait:450 @remove:Bern", "@click:bump @wait:450 @remove:Oslo", "@click:bump @wait:700 @remove:Bern",
+      "@click:bump @wait:700 @remove:Oslo", "@click:reverse @wait:0 @remove:Bern", "@click:reverse @wait:0 @remove:Oslo",
+      "@click:reverse @wait:60 @remove:Bern", "@click:reverse @wait:60 @remove:Oslo", "@click:reverse @wait:120 @remove:Bern",
+      "@click:reverse @wait:120 @remove:Oslo", "@click:reverse @wait:180 @remove:Bern", "@click:reverse @wait:180 @remove:Oslo",
+      "@click:reverse @wait:240 @remove:Bern", "@click:reverse @wait:240 @remove:Oslo", "@click:reverse @wait:320 @remove:Bern",
+      "@click:reverse @wait:320 @remove:Oslo", "@click:reverse @wait:450 @remove:Bern", "@click:reverse @wait:450 @remove:Oslo",
+      "@click:reverse @wait:700 @remove:Bern", "@click:reverse @wait:700 @remove:Oslo", "@click:grow @wait:250 @remove:Oslo",
+      "@click:grow @wait:250 @remove:Bern", "@click:reloadReverse @wait:250 @remove:Bern", "@click:reloadReverse @wait:250 @remove:Oslo"
+    ],
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=text wrap change=reload saveMs=300": [
+      "@remove:Bern @remove:Oslo", "L X X"
+    ],
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=index wrap change=reload": [
+      "@remove:Bern @remove:Oslo", "@remove:Bern @remove:Lima", "@remove:Lima @remove:Oslo", "L L X X", "L X @remove:Bern",
+      "@remove:Elis @remove:Bern", "B B", "@remove:Bern L X"
+    ],
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=index wrap change=reloadReverse": [
+      "@remove:Bern @remove:Oslo", "@remove:Bern @remove:Lima", "@remove:Lima @remove:Oslo", "L L X X", "L X @remove:Bern",
+      "@remove:Elis @remove:Bern", "B B", "@remove:Bern L X"
+    ],
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=index wrap change=reloadSort": [
+      "@remove:Bern @remove:Oslo", "@remove:Bern @remove:Lima", "@remove:Lima @remove:Oslo", "L L X X", "L X @remove:Bern",
+      "@remove:Elis @remove:Bern", "B B", "@remove:Bern L X"
+    ],
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=index wrap": [
+      "@click:reloadReverse @wait:0 @remove:Bern", "@click:reloadReverse @wait:0 @remove:Oslo", "@click:reloadReverse @wait:60 @remove:Bern",
+      "@click:reloadReverse @wait:60 @remove:Oslo", "@click:reloadReverse @wait:120 @remove:Bern", "@click:reloadReverse @wait:120 @remove:Oslo",
+      "@click:reloadReverse @wait:180 @remove:Bern", "@click:reloadReverse @wait:180 @remove:Oslo", "@click:reloadReverse @wait:240 @remove:Bern",
+      "@click:reloadReverse @wait:240 @remove:Oslo", "@click:reloadReverse @wait:320 @remove:Bern", "@click:reloadReverse @wait:320 @remove:Oslo",
+      "@click:reloadReverse @wait:450 @remove:Bern", "@click:reloadReverse @wait:450 @remove:Oslo", "@click:reloadReverse @wait:700 @remove:Bern",
+      "@click:reloadReverse @wait:700 @remove:Oslo", "@click:shrink @wait:0 @remove:Bern", "@click:shrink @wait:0 @remove:Oslo",
+      "@click:shrink @wait:60 @remove:Bern", "@click:shrink @wait:60 @remove:Oslo", "@click:shrink @wait:120 @remove:Bern",
+      "@click:shrink @wait:120 @remove:Oslo", "@click:shrink @wait:180 @remove:Bern", "@click:shrink @wait:180 @remove:Oslo",
+      "@click:shrink @wait:240 @remove:Bern", "@click:shrink @wait:240 @remove:Oslo", "@click:shrink @wait:320 @remove:Bern",
+      "@click:shrink @wait:320 @remove:Oslo", "@click:shrink @wait:450 @remove:Bern", "@click:shrink @wait:450 @remove:Oslo",
+      "@click:shrink @wait:700 @remove:Bern", "@click:shrink @wait:700 @remove:Oslo", "@click:grow @wait:0 @remove:Bern",
+      "@click:grow @wait:0 @remove:Oslo", "@click:grow @wait:60 @remove:Bern", "@click:grow @wait:60 @remove:Oslo",
+      "@click:grow @wait:120 @remove:Bern", "@click:grow @wait:120 @remove:Oslo", "@click:grow @wait:180 @remove:Bern",
+      "@click:grow @wait:180 @remove:Oslo", "@click:grow @wait:240 @remove:Bern", "@click:grow @wait:240 @remove:Oslo",
+      "@click:grow @wait:320 @remove:Bern", "@click:grow @wait:320 @remove:Oslo", "@click:grow @wait:450 @remove:Bern",
+      "@click:grow @wait:450 @remove:Oslo", "@click:grow @wait:700 @remove:Bern", "@click:grow @wait:700 @remove:Oslo",
+      "@click:bump @wait:0 @remove:Bern", "@click:bump @wait:0 @remove:Oslo", "@click:bump @wait:60 @remove:Bern",
+      "@click:bump @wait:60 @remove:Oslo", "@click:bump @wait:120 @remove:Bern", "@click:bump @wait:120 @remove:Oslo",
+      "@click:bump @wait:180 @remove:Bern", "@click:bump @wait:180 @remove:Oslo", "@click:bump @wait:240 @remove:Bern",
+      "@click:bump @wait:240 @remove:Oslo", "@click:bump @wait:320 @remove:Bern", "@click:bump @wait:320 @remove:Oslo",
+      "@click:bump @wait:450 @remove:Bern", "@click:bump @wait:450 @remove:Oslo", "@click:bump @wait:700 @remove:Bern",
+      "@click:bump @wait:700 @remove:Oslo", "@click:reverse @wait:0 @remove:Bern", "@click:reverse @wait:0 @remove:Oslo",
+      "@click:reverse @wait:60 @remove:Bern", "@click:reverse @wait:60 @remove:Oslo", "@click:reverse @wait:120 @remove:Bern",
+      "@click:reverse @wait:120 @remove:Oslo", "@click:reverse @wait:180 @remove:Bern", "@click:reverse @wait:180 @remove:Oslo",
+      "@click:reverse @wait:240 @remove:Bern", "@click:reverse @wait:240 @remove:Oslo", "@click:reverse @wait:320 @remove:Bern",
+      "@click:reverse @wait:320 @remove:Oslo", "@click:reverse @wait:450 @remove:Bern", "@click:reverse @wait:450 @remove:Oslo",
+      "@click:reverse @wait:700 @remove:Bern", "@click:reverse @wait:700 @remove:Oslo"
+    ],
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=index wrap change=reload saveMs=300": [
+      "@remove:Bern @remove:Oslo", "L X X"
+    ],
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=false wrap change=reload": [
+      "@remove:Bern @remove:Oslo", "@remove:Bern @remove:Lima", "@remove:Lima @remove:Oslo", "L L X X", "L X @remove:Bern",
+      "@remove:Elis @remove:Bern", "B B", "@remove:Bern L X"
+    ],
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=false wrap change=reloadReverse": [
+      "@remove:Bern @remove:Oslo", "@remove:Bern @remove:Lima", "@remove:Lima @remove:Oslo", "L L X X", "L X @remove:Bern",
+      "@remove:Elis @remove:Bern", "B B", "@remove:Bern L X"
+    ],
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=false wrap change=reloadSort": [
+      "@remove:Bern @remove:Oslo", "@remove:Bern @remove:Lima", "@remove:Lima @remove:Oslo", "L L X X", "L X @remove:Bern",
+      "@remove:Elis @remove:Bern", "B B", "@remove:Bern L X"
+    ],
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=false wrap": [
+      "@click:reloadReverse @wait:0 @remove:Bern", "@click:reloadReverse @wait:0 @remove:Oslo", "@click:reloadReverse @wait:60 @remove:Bern",
+      "@click:reloadReverse @wait:60 @remove:Oslo", "@click:reloadReverse @wait:120 @remove:Bern", "@click:reloadReverse @wait:120 @remove:Oslo",
+      "@click:reloadReverse @wait:180 @remove:Bern", "@click:reloadReverse @wait:180 @remove:Oslo", "@click:reloadReverse @wait:240 @remove:Bern",
+      "@click:reloadReverse @wait:240 @remove:Oslo", "@click:reloadReverse @wait:320 @remove:Bern", "@click:reloadReverse @wait:320 @remove:Oslo",
+      "@click:reloadReverse @wait:450 @remove:Bern", "@click:reloadReverse @wait:450 @remove:Oslo", "@click:reloadReverse @wait:700 @remove:Bern",
+      "@click:reloadReverse @wait:700 @remove:Oslo", "@click:shrink @wait:0 @remove:Bern", "@click:shrink @wait:0 @remove:Oslo",
+      "@click:shrink @wait:60 @remove:Bern", "@click:shrink @wait:60 @remove:Oslo", "@click:shrink @wait:120 @remove:Bern",
+      "@click:shrink @wait:120 @remove:Oslo", "@click:shrink @wait:180 @remove:Bern", "@click:shrink @wait:180 @remove:Oslo",
+      "@click:shrink @wait:240 @remove:Bern", "@click:shrink @wait:240 @remove:Oslo", "@click:shrink @wait:320 @remove:Bern",
+      "@click:shrink @wait:320 @remove:Oslo", "@click:shrink @wait:450 @remove:Bern", "@click:shrink @wait:450 @remove:Oslo",
+      "@click:shrink @wait:700 @remove:Bern", "@click:shrink @wait:700 @remove:Oslo", "@click:grow @wait:0 @remove:Bern",
+      "@click:grow @wait:0 @remove:Oslo", "@click:grow @wait:60 @remove:Bern", "@click:grow @wait:60 @remove:Oslo",
+      "@click:grow @wait:120 @remove:Bern", "@click:grow @wait:120 @remove:Oslo", "@click:grow @wait:180 @remove:Bern",
+      "@click:grow @wait:180 @remove:Oslo", "@click:grow @wait:240 @remove:Bern", "@click:grow @wait:240 @remove:Oslo",
+      "@click:grow @wait:320 @remove:Bern", "@click:grow @wait:320 @remove:Oslo", "@click:grow @wait:450 @remove:Bern",
+      "@click:grow @wait:450 @remove:Oslo", "@click:grow @wait:700 @remove:Bern", "@click:grow @wait:700 @remove:Oslo",
+      "@click:bump @wait:0 @remove:Bern", "@click:bump @wait:0 @remove:Oslo", "@click:bump @wait:60 @remove:Bern",
+      "@click:bump @wait:60 @remove:Oslo", "@click:bump @wait:120 @remove:Bern", "@click:bump @wait:120 @remove:Oslo",
+      "@click:bump @wait:180 @remove:Bern", "@click:bump @wait:180 @remove:Oslo", "@click:bump @wait:240 @remove:Bern",
+      "@click:bump @wait:240 @remove:Oslo", "@click:bump @wait:320 @remove:Bern", "@click:bump @wait:320 @remove:Oslo",
+      "@click:bump @wait:450 @remove:Bern", "@click:bump @wait:450 @remove:Oslo", "@click:bump @wait:700 @remove:Bern",
+      "@click:bump @wait:700 @remove:Oslo", "@click:reverse @wait:0 @remove:Bern", "@click:reverse @wait:0 @remove:Oslo",
+      "@click:reverse @wait:60 @remove:Bern", "@click:reverse @wait:60 @remove:Oslo", "@click:reverse @wait:120 @remove:Bern",
+      "@click:reverse @wait:120 @remove:Oslo", "@click:reverse @wait:180 @remove:Bern", "@click:reverse @wait:180 @remove:Oslo",
+      "@click:reverse @wait:240 @remove:Bern", "@click:reverse @wait:240 @remove:Oslo", "@click:reverse @wait:320 @remove:Bern",
+      "@click:reverse @wait:320 @remove:Oslo", "@click:reverse @wait:450 @remove:Bern", "@click:reverse @wait:450 @remove:Oslo",
+      "@click:reverse @wait:700 @remove:Bern", "@click:reverse @wait:700 @remove:Oslo"
+    ],
+    "chips values=Bern/1,Oslo/1,Lima/1,Elis/1 items=Bern/1|Oslo/1|Lima/1|Elis/1 keyed=false wrap change=reload saveMs=300": [
+      "@remove:Bern @remove:Oslo", "L X X"
+    ]
+  }
+}

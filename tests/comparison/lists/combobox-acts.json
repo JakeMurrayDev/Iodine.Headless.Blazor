@@ -1,0 +1,197 @@
+{
+  "about": "Clicks, touches, shortcuts, pastes, an input method and the keys after them, on a Combobox in a form with other controls.",
+  "speeds": [[20, 50], [90, 50], [90, 100], [150, 100]],
+  "roots": {
+    "auto autoHighlight": {"page": "combobox-comparison", "query": {"case": "auto", "autoHighlight": "true"}},
+    "one value": {"page": "combobox-comparison", "query": {}},
+    "chips values=Bern": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern"}},
+    "value=Bern": {"page": "combobox-comparison", "query": {"value": "Bern"}},
+    "busy=disabled busyMs=800": {"page": "combobox-comparison", "query": {"busy": "disabled", "busyMs": "800"}},
+    "busy=readonly busyMs=800": {"page": "combobox-comparison", "query": {"busy": "readonly", "busyMs": "800"}},
+    "textarea": {"page": "combobox-comparison", "query": {"textarea": "true"}},
+    "auto textarea autoHighlight": {"page": "combobox-comparison", "query": {"case": "auto", "textarea": "true", "autoHighlight": "true"}},
+    "auto": {"page": "combobox-comparison", "query": {"case": "auto"}},
+    "root-b form trigger": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "trigger": "true"}},
+    "root-b form trigger popupInput autoHighlight focus=trigger": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "trigger": "true", "popupInput": "true", "autoHighlight": "true"}, "focus": "trigger"},
+    "root-b filtered form": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "case": "filtered"}},
+    "root-b filtered form filterDelay=250": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "case": "filtered", "filterDelay": "250"}},
+    "root-b filtered form filterDelay=250 autoHighlight": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "case": "filtered", "filterDelay": "250", "autoHighlight": "true"}},
+    "root-b manual form": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "case": "manual"}},
+    "dialog": {"page": "combobox-comparison", "query": {"case": "dialog"}},
+    "dialog value=Bern": {"page": "combobox-comparison", "query": {"case": "dialog", "value": "Bern"}},
+    "chips values=Elis,Bern": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Elis,Bern"}},
+    "chips values=Elis,Oslo": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Elis,Oslo"}},
+    "second": {"page": "combobox-comparison", "query": {"second": "true"}},
+    "moveFocus=value": {"page": "combobox-comparison", "query": {"moveFocus": "value"}},
+    "moveFocus=text": {"page": "combobox-comparison", "query": {"moveFocus": "text"}},
+    "chips values=Bern,Oslo,Lima,Elis": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern,Oslo,Lima,Elis"}},
+    "chips values=Bern,Oslo,Lima,Elis rtl": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern,Oslo,Lima,Elis", "rtl": "true"}},
+    "rtl": {"page": "combobox-comparison", "query": {"rtl": "true"}},
+    "auto rtl": {"page": "combobox-comparison", "query": {"rtl": "true", "case": "auto"}},
+    "one value 26": {"page": "combobox-comparison", "query": {"items": "v0|v1|v2|v3|v4|v5|v6|v7|v8|v9|v10|v11|v12|v13|v14|v15|v16|v17|v18|v19|v20|v21|v22|v23|v24|v25|v26|v27|v28|v29|v30|v31|v32|v33|v34|v35|v36|v37|v38|v39"}},
+    "one value 27": {"page": "combobox-comparison", "query": {"items": "v0|v1|v2|v3|v4|v5|v6|v7|v8|v9|v10|v11|v12|v13|v14|v15|v16|v17|v18|v19|v20|v21|v22|v23|v24|v25|v26|v27|v28|v29|v30|v31|v32|v33|v34|v35|v36|v37|v38|v39"}},
+    "one value 28": {"page": "combobox-comparison", "query": {"items": "v0|v1|v2|v3|v4|v5|v6|v7|v8|v9|v10|v11|v12|v13|v14|v15|v16|v17|v18|v19|v20|v21|v22|v23|v24|v25|v26|v27|v28|v29|v30|v31|v32|v33|v34|v35|v36|v37|v38|v39"}},
+    "one value 29": {"page": "combobox-comparison", "query": {"items": "v0|v1|v2|v3|v4|v5|v6|v7|v8|v9|v10|v11|v12|v13|v14|v15|v16|v17|v18|v19|v20|v21|v22|v23|v24|v25|v26|v27|v28|v29|v30|v31|v32|v33|v34|v35|v36|v37|v38|v39"}},
+    "one value 30": {"page": "combobox-comparison", "query": {"items": "v0|v1|v2|v3|v4|v5|v6|v7|v8|v9|v10|v11|v12|v13|v14|v15|v16|v17|v18|v19|v20|v21|v22|v23|v24|v25|v26|v27|v28|v29|v30|v31|v32|v33|v34|v35|v36|v37|v38|v39"}},
+    "one value 31": {"page": "combobox-comparison", "query": {"items": "v0|v1|v2|v3|v4|v5|v6|v7|v8|v9|v10|v11|v12|v13|v14|v15|v16|v17|v18|v19|v20|v21|v22|v23|v24|v25|v26|v27|v28|v29|v30|v31|v32|v33|v34|v35|v36|v37|v38|v39"}},
+    "one value 32": {"page": "combobox-comparison", "query": {"items": "v0|v1|v2|v3|v4|v5|v6|v7|v8|v9|v10|v11|v12|v13|v14|v15|v16|v17|v18|v19|v20|v21|v22|v23|v24|v25|v26|v27|v28|v29|v30|v31|v32|v33|v34|v35|v36|v37|v38|v39"}},
+    "one value 33": {"page": "combobox-comparison", "query": {"items": "v0|v1|v2|v3|v4|v5|v6|v7|v8|v9|v10|v11|v12|v13|v14|v15|v16|v17|v18|v19|v20|v21|v22|v23|v24|v25|v26|v27|v28|v29|v30|v31|v32|v33|v34|v35|v36|v37|v38|v39"}},
+    "one value 34": {"page": "combobox-comparison", "query": {"items": "v0|v1|v2|v3|v4|v5|v6|v7|v8|v9|v10|v11|v12|v13|v14|v15|v16|v17|v18|v19|v20|v21|v22|v23|v24|v25|v26|v27|v28|v29|v30|v31|v32|v33|v34|v35|v36|v37|v38|v39"}},
+    "chips": {"page": "combobox-comparison", "query": {"case": "chips", "items": "v0|v1|v2|v3|v4|v5|v6|v7|v8|v9|v10|v11|v12|v13|v14|v15|v16|v17|v18|v19|v20|v21|v22|v23|v24|v25|v26|v27|v28|v29|v30|v31|v32|v33|v34|v35|v36|v37|v38|v39", "values": "v0,v1,v2,v3,v4,v5,v6,v7,v8,v9,v10,v11,v12,v13,v14,v15,v16,v17,v18,v19"}},
+    "chips values=Bern,Elis": {"page": "combobox-comparison", "query": {"case": "chips", "values": "Bern,Elis"}},
+    "beside": {"page": "combobox-comparison", "query": {"beside": "true"}}
+  },
+  "cells": {
+    "auto autoHighlight": [
+      "l N Control+a x", "l N A @paste:Oslo", "l E D N @click:clear", "l B D N @click:clear", "l N H x N", "l N Shift+Home x N", "l N F B N",
+      "l E H x", "l B H x", "D H x", "l N L Shift+ArrowLeft Shift+ArrowLeft x", "l N Alt+Backspace x", "l N x y Alt+Backspace z",
+      "l N x ControlOrMeta+ArrowLeft y", "l E x ControlOrMeta+z y", "l N b @compose:\u00e9 @wait:200 @commit:\u00e9", "l N @paste:im",
+      "l N A @paste:Lima N", "l E @paste:im N"
+    ],
+    "one value": [
+      "l D N Control+a x", "l D N A @paste:Oslo", "l D N x A @paste:Oslo", "@commit:a\ud83d\ude00 E L x", "l D N H x", "l D N Shift+Home x",
+      "l D N F B x", "l D N Shift+ArrowLeft x", "l D N L L X x", "l D N H X x", "l D N H Shift+End x", "l D N Shift+Home B", "l D N L Shift+Home x",
+      "l D N Alt+Backspace x", "l D N x y Alt+Backspace z", "l D N x ControlOrMeta+ArrowLeft y", "l D N x ControlOrMeta+Backspace o",
+      "l D N b @compose:\u00e9 @wait:200 @commit:\u00e9", "l D N @compose:\u00e9 @wait:400 @commit:\u00e9", "l B @item:Oslo", "l D N x @item:Oslo",
+      "l E l @item:Lima", "l D N Meta", "l D N Shift", "l D N ControlOrMeta+ArrowLeft", "l D N ControlOrMeta+c", "l D N Alt+ArrowLeft",
+      "l D N ControlOrMeta+b", "l D N ControlOrMeta+z", "l D N F8", "l D N T", "l D N H", "l D N PageDown", "l D N x ControlOrMeta+ArrowLeft",
+      "l D N x ControlOrMeta+b", "l D N x ControlOrMeta+z", "l D N x F8", "l D N x PageDown", "l D N @click:submit", "l D N @click:label",
+      "l D N @click:label x", "l D N @click:trigger", "l D N @click:trigger D N", "@click:trigger D N", "@click:trigger l D N",
+      "l E @click:trigger D N", "l @click:trigger D N", "@click:trigger @click:trigger l D N", "l D N T Space", "l D N T T Space", "l D N T T Enter",
+      "l D N T T T Enter", "l D N @click:plain", "l @click:plain", "l @click:plain @focus:input D N", "l D N @click:check", "l D N @click:other x y",
+      "l D N x @click:other y", "l D N x @focus:other y", "l D N @call:plain", "l B D D N @call:plain", "l D N @droptext:Oslo",
+      "l D N x @droptext:Lima", "l @droptext:isbon D N", "l D N @tapitem:Lima", "l @wait:500 D N @tapitem:Lima", "l @wait:500 B D N @tapitem:Lima",
+      "l @wait:500 D D N x @tapitem:Lima", "l @wait:500 D N @item:Lima", "l @wait:500 B D N @item:Lima", "D @wait:500 U U N @item:Lima",
+      "l @wait:500 D N B D N @item:Lima", "l D N @paste:Oslo N", "l D N A @paste:Oslo D N", "l E @paste:im D N", "l D N x @paste:im y",
+      "l D N @paste:Oslo @paste:Oslo", "l D N A X @paste:Lima N", "l D N @paste:Oslo T", "l D N @paste:Oslo @click:clear", "l B D D D N T Space",
+      "l @wait:600 E @click:trigger D N"
+    ],
+    "chips values=Bern": [
+      "l D N @paste:Oslo", "l E @paste:Oslo", "l D N b @compose:\u00e9 @wait:400 @commit:\u00e9 N", "l D N ControlOrMeta+ArrowLeft",
+      "l D N ControlOrMeta+b", "l D N ControlOrMeta+z", "l D N F8", "l D N PageDown", "l D N T Space", "l D N @tapitem:Lima",
+      "l @wait:500 D N @tapitem:Lima", "l @wait:500 B D N @tapitem:Lima", "l @wait:500 D D N x @tapitem:Lima", "l @wait:500 D N @item:Lima",
+      "l @wait:500 B D N @item:Lima", "D @wait:500 U U N @item:Lima", "l @wait:500 D N B D N @item:Lima"
+    ],
+    "value=Bern": [
+      "l B D N @click:clear", "l E D N @click:clear", "l D N @click:clear", "l E D D N @click:clear", "D N @click:clear", "A o D N @click:clear",
+      "l E D N @click:reset", "l B D N @click:reset", "l D N @click:reset", "A o E D N @wait:150 @click:clear", "A l B D N @wait:150 @click:clear",
+      "A o D N @wait:150 @click:clear", "A l B D D D N @wait:150 @click:clear", "D N @wait:150 @click:clear", "A o E D N @wait:150 @click:reset",
+      "A o E D N @wait:300 @click:clear", "A l B D N @wait:300 @click:clear", "A o D N @wait:300 @click:clear",
+      "A l B D D D N @wait:300 @click:clear", "D N @wait:300 @click:clear", "A o E D N @wait:300 @click:reset", "A o E D N @wait:500 @click:clear",
+      "A l B D N @wait:500 @click:clear", "A o D N @wait:500 @click:clear", "A l B D D D N @wait:500 @click:clear", "D N @wait:500 @click:clear",
+      "A o E D N @wait:500 @click:reset", "A o E D N @wait:800 @click:clear", "A l B D N @wait:800 @click:clear", "A o D N @wait:800 @click:clear",
+      "A l B D D D N @wait:800 @click:clear", "D N @wait:800 @click:clear", "A o E D N @wait:800 @click:reset", "A o E D N @wait:1200 @click:clear",
+      "A l B D N @wait:1200 @click:clear", "A o D N @wait:1200 @click:clear", "A l B D D D N @wait:1200 @click:clear", "D N @wait:1200 @click:clear",
+      "A o E D N @wait:1200 @click:reset", "A l B D D D N @wait:1600 @click:clear", "A l B D D D N @wait:2400 @click:clear",
+      "A l B D D D D D N @wait:1200 @click:clear", "A l B D D D D D N @wait:1600 @click:clear", "A l B D D D D D N @wait:2400 @click:clear",
+      "A l B D N @wait:1600 @click:clear", "A l B D N @wait:2400 @click:clear", "A l B D D D N @wait:300 @click:reset", "A l B D D D N @wait:300 E E",
+      "A l B D D D N @wait:900 @click:reset", "A l B D D D N @wait:900 E E", "A o E D N @click:submit", "A l B D N @droptext:Os", "A l D N T Space",
+      "A o D N T Space"
+    ],
+    "busy=disabled busyMs=800": [
+      "l D N b D N @wait:1500 @focus:input", "l D N b @wait:1500 @focus:input", "l D N E @wait:1500 @focus:input", "l D N B @wait:1500 @focus:input"
+    ],
+    "busy=readonly busyMs=800": [
+      "l D N b D N @wait:1500 @focus:input", "l D N b @wait:1500 @focus:input", "l D N E @wait:1500 @focus:input", "l D N B @wait:1500 @focus:input"
+    ],
+    "textarea": [
+      "l D N N x", "l D N Shift+Enter x", "l N x", "l E N x", "l D N L x", "l D N H x", "l D N F x"
+    ],
+    "auto textarea autoHighlight": [
+      "l N N x", "l E N x", "l N Shift+Enter x", "l N H x", "q N x", "l N U x", "l N Shift+ArrowUp x"
+    ],
+    "auto": [
+      "@commit:a\ud83d\ude00 E L x", "@commit:\ud83d\ude00 E E L x", "@commit:a\ud83d\ude00 E Shift+ArrowLeft x", "l D N @click:submit",
+      "l D N T T Space", "l D N x @droptext:Lima"
+    ],
+    "root-b form trigger": [
+      "@click:trigger l D N x", "@click:trigger l B D N", "@click:trigger D N x D N", "@click:trigger l E D N"
+    ],
+    "root-b form trigger popupInput autoHighlight focus=trigger": [
+      "@click:trigger @quiet l D N", "@click:trigger @quiet l B D N", "@click:trigger @quiet l A b D N N", "@click:trigger @quiet l L x B B i D N"
+    ],
+    "root-b filtered form": [
+      "b D N", "b N", "l B D N", "l D N B D N", "l E b D N", "b e B l D N N"
+    ],
+    "root-b filtered form filterDelay=250": [
+      "b D N", "b N", "l B D N", "l D N B D N", "l E b D N", "b e B l D N N"
+    ],
+    "root-b filtered form filterDelay=250 autoHighlight": [
+      "b D N", "b N", "l B D N", "l D N B D N", "l E b D N", "b e B l D N N"
+    ],
+    "root-b manual form": [
+      "b D N", "b N", "l B D N", "l D N B D N", "l E b D N", "b e B l D N N"
+    ],
+    "dialog": [
+      "l E E", "l E E N", "D N E E", "l D N E E", "l E D E E", "l D N E N"
+    ],
+    "dialog value=Bern": [
+      "l E E", "l E E N", "D N E E", "l D N E E", "l E D E E", "l D N E N"
+    ],
+    "chips values=Elis,Bern": [
+      "D N @wait:150 @remove:Elis", "b B D N @wait:150 @remove:Elis", "l D N @wait:150 @remove:Elis"
+    ],
+    "chips values=Elis,Oslo": [
+      "D N @wait:150 @remove:Oslo", "b B D N @wait:150 @remove:Oslo", "l D N @wait:150 @remove:Oslo"
+    ],
+    "second": [
+      "l D N T T Space", "l D N T T T l D N", "l D D D N T T T l D N", "l B D D D N T T T l D N", "l D N @click:input2 l D N",
+      "l B D D D N @click:input2 D N", "l D N T T l D N", "l D N T T e D N", "l D N T T D N"
+    ],
+    "moveFocus=value": [
+      "l D N x y"
+    ],
+    "moveFocus=text": [
+      "l D N x y"
+    ],
+    "chips values=Bern,Oslo,Lima,Elis": [
+      "B @tapremove:Bern", "B B @tapremove:Bern", "l B B @tapremove:Oslo", "@tapremove:Bern @tapremove:Oslo", "l D N @tapremove:Lima",
+      "l D N @chip:Bern", "B @chip:Bern B", "B B @chip:Bern X", "@chip:Oslo X X", "l B B @chip:Oslo X", "B B @remove:Bern"
+    ],
+    "chips values=Bern,Oslo,Lima,Elis rtl": [
+      "R X", "R R X X", "B R X", "@remove:Bern R X", "R R L X", "l B R X", "l B B R X", "R B B"
+    ],
+    "rtl": [
+      "l E L x", "l E R x", "l D N L x", "l D N R x", "l D N Shift+ArrowLeft x", "l D N Shift+ArrowRight x", "l D N H x", "l D N F x"
+    ],
+    "auto rtl": [
+      "l E L x", "l D N L x"
+    ],
+    "one value 26": [
+      "v B @hold:D:500 N"
+    ],
+    "one value 27": [
+      "v @hold:D:500 N"
+    ],
+    "one value 28": [
+      "v E @hold:D:500 N"
+    ],
+    "one value 29": [
+      "@hold:D:500 N"
+    ],
+    "one value 30": [
+      "v D N @hold:B:400"
+    ],
+    "one value 31": [
+      "a b c d N @hold:B:500"
+    ],
+    "one value 32": [
+      "v D N @hold:L:400 x"
+    ],
+    "one value 33": [
+      "v D N @hold:X:400"
+    ],
+    "one value 34": [
+      "v D N @hold:x:400 D N"
+    ],
+    "chips": [
+      "@hold:B:800", "L @hold:X:600", "v D N @hold:B:600", "@hold:L:400 X"
+    ],
+    "chips values=Bern,Elis": [
+      "l D N @paste:Oslo D N", "B @paste:Oslo D N", "B B @paste:Lima D N"
+    ],
+    "beside": [
+      "@click:pb", "l @wait:900 @click:pb", "l D N @wait:1500 @click:pb", "l @wait:900 @click:db"
+    ]
+  }
+}

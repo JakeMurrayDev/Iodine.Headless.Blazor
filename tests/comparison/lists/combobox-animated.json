@@ -1,0 +1,52 @@
+{
+  "about": "The same with a popup that fades out for 120 ms, whose exit a key can meet.",
+  "speeds": [[15, 50], [15, 100], [75, 50], [130, 100]],
+  "roots": {
+    "cb": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "animations": "1"}, "css": "[data-testid=popup]{transition:opacity 120ms}[data-testid=popup][data-starting-style],[data-testid=popup][data-ending-style]{opacity:0}"},
+    "cb-auto": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "autoHighlight": "true", "animations": "1"}, "css": "[data-testid=popup]{transition:opacity 120ms}[data-testid=popup][data-starting-style],[data-testid=popup][data-ending-style]{opacity:0}"},
+    "cb-def": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "defaultValue": "Bern", "animations": "1"}, "css": "[data-testid=popup]{transition:opacity 120ms}[data-testid=popup][data-starting-style],[data-testid=popup][data-ending-style]{opacity:0}"},
+    "cb-auto-def": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "autoHighlight": "true", "defaultValue": "Bern", "animations": "1"}, "css": "[data-testid=popup]{transition:opacity 120ms}[data-testid=popup][data-starting-style],[data-testid=popup][data-ending-style]{opacity:0}"},
+    "chips-auto": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "case": "chips", "defaultValues": "Bern", "autoHighlight": "true", "animations": "1"}, "css": "[data-testid=popup]{transition:opacity 120ms}[data-testid=popup][data-starting-style],[data-testid=popup][data-ending-style]{opacity:0}"},
+    "ac-list-auto": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "list", "autoHighlight": "true", "animations": "1"}, "css": "[data-testid=popup]{transition:opacity 120ms}[data-testid=popup][data-starting-style],[data-testid=popup][data-ending-style]{opacity:0}"},
+    "ac-both-auto": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "both", "autoHighlight": "true", "animations": "1"}, "css": "[data-testid=popup]{transition:opacity 120ms}[data-testid=popup][data-starting-style],[data-testid=popup][data-ending-style]{opacity:0}"},
+    "ac-inline-auto": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "inline", "autoHighlight": "true", "animations": "1"}, "css": "[data-testid=popup]{transition:opacity 120ms}[data-testid=popup][data-starting-style],[data-testid=popup][data-ending-style]{opacity:0}"},
+    "ac-none": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "none", "animations": "1"}, "css": "[data-testid=popup]{transition:opacity 120ms}[data-testid=popup][data-starting-style],[data-testid=popup][data-ending-style]{opacity:0}"},
+    "ac-list-auto-def": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "list", "autoHighlight": "true", "defaultValue": "Bern", "animations": "1"}, "css": "[data-testid=popup]{transition:opacity 120ms}[data-testid=popup][data-starting-style],[data-testid=popup][data-ending-style]{opacity:0}"},
+    "ac-both-auto-def": {"page": "autocomplete-root", "query": {"items": "cities", "mode": "both", "autoHighlight": "true", "defaultValue": "Bern", "animations": "1"}, "css": "[data-testid=popup]{transition:opacity 120ms}[data-testid=popup][data-starting-style],[data-testid=popup][data-ending-style]{opacity:0}"}
+  },
+  "cells": {
+    "cb": [
+      "l E l N", "l B D N", "l D E D N", "l E B D N", "l E D N N", "l i E B B D N", "D E l N", "D E D N", "l D i D N"
+    ],
+    "cb-auto": [
+      "l E l N", "l B D N", "l D E D N", "l E B D N", "l E D N N", "l i E B B D N", "D E l N", "D E D N", "l D i D N"
+    ],
+    "cb-def": [
+      "A l E B D N", "A l E D N", "B E D N", "D E B D N", "A l B D N", "A l E l N", "A l E B", "D E l N"
+    ],
+    "cb-auto-def": [
+      "A l E B D N", "A l E D N", "B E D N", "D E B D N", "A l B D N", "A l E l N", "A l E B", "D E l N"
+    ],
+    "chips-auto": [
+      "l E l N", "l B D N", "l D E D N", "l E B D N", "l E D N N", "l i E B B D N", "D E l N", "D E D N", "l D i D N"
+    ],
+    "ac-list-auto": [
+      "l E l N", "l B D N", "l D E D N", "l E B D N", "l E D N N", "l i E B B D N", "D E l N", "D E D N", "l D i D N"
+    ],
+    "ac-both-auto": [
+      "l E l N", "l B D N", "l D E D N", "l E B D N", "l E D N N", "l i E B B D N", "D E l N", "D E D N", "l D i D N"
+    ],
+    "ac-inline-auto": [
+      "l E l N", "l B D N", "l D E D N", "l E B D N", "l E D N N", "l i E B B D N", "D E l N", "D E D N", "l D i D N"
+    ],
+    "ac-none": [
+      "l E l N", "l B D N", "l D E D N", "l E B D N", "l E D N N", "l i E B B D N", "D E l N", "D E D N", "l D i D N"
+    ],
+    "ac-list-auto-def": [
+      "A l E B D N", "A l E D N", "B E D N", "D E B D N", "A l B D N", "A l E l N", "A l E B", "D E l N"
+    ],
+    "ac-both-auto-def": [
+      "A l E B D N", "A l E D N", "B E D N", "D E B D N", "A l B D N", "A l E l N", "A l E B", "D E l N"
+    ]
+  }
+}

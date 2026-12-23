@@ -114,6 +114,8 @@ Where a page-built event cannot carry what the title needs, the input is trusted
 
 Select, Combobox, Autocomplete and Menu's filter mode re-run the family rows on their own parts.
 
+The search for sequences of keys and presses that end otherwise on Server than on WebAssembly is `tests/comparison/` (its `CONTEXT.md`), a tool started by hand. A sequence it finds gets its row here.
+
 ## Cross-browser (the release-readiness work of 2026-12-15; the owner may overturn it)
 
 L4 is proven on Chromium. A risk-based part of it also runs on Playwright's Firefox and WebKit, on both render modes: projects `firefox-server`, `firefox-wasm`, `webkit-server`, `webkit-wasm` (and a warm-up for each WebAssembly one). The config has them only when `IODINE_CROSS_BROWSER` asks, so `npx playwright test`, CI's `--project server` and `--project wasm`, and the red check's listing do not see them.

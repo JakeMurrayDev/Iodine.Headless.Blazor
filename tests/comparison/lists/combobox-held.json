@@ -1,0 +1,29 @@
+{
+  "about": "A key held down and let go once the person sees what they want, or after a time.",
+  "speeds": [[60, 50], [60, 100]],
+  "repeat": 3,
+  "roots": {
+    "chips of forty values": {"page": "combobox-comparison", "query": {"case": "chips", "values": "v0,v1,v2,v3,v4,v5,v6,v7,v8,v9,v10,v11,v12,v13,v14,v15,v16,v17,v18,v19,v20,v21,v22,v23,v24,v25,v26,v27,v28,v29,v30,v31,v32,v33,v34,v35,v36,v37,v38,v39", "items": "v0|v1|v2|v3|v4|v5|v6|v7|v8|v9|v10|v11|v12|v13|v14|v15|v16|v17|v18|v19|v20|v21|v22|v23|v24|v25|v26|v27|v28|v29|v30|v31|v32|v33|v34|v35|v36|v37|v38|v39"}},
+    "forty items": {"page": "combobox-comparison", "query": {"items": "v0|v1|v2|v3|v4|v5|v6|v7|v8|v9|v10|v11|v12|v13|v14|v15|v16|v17|v18|v19|v20|v21|v22|v23|v24|v25|v26|v27|v28|v29|v30|v31|v32|v33|v34|v35|v36|v37|v38|v39"}},
+    "forty items autoHighlight mode=both": {"page": "combobox-comparison", "query": {"case": "auto", "mode": "both", "autoHighlight": "true", "items": "v0|v1|v2|v3|v4|v5|v6|v7|v8|v9|v10|v11|v12|v13|v14|v15|v16|v17|v18|v19|v20|v21|v22|v23|v24|v25|v26|v27|v28|v29|v30|v31|v32|v33|v34|v35|v36|v37|v38|v39"}},
+    "one chosen of forty": {"page": "combobox-comparison", "query": {"case": "chips", "values": "v39", "items": "v0|v1|v2|v3|v4|v5|v6|v7|v8|v9|v10|v11|v12|v13|v14|v15|v16|v17|v18|v19|v20|v21|v22|v23|v24|v25|v26|v27|v28|v29|v30|v31|v32|v33|v34|v35|v36|v37|v38|v39"}},
+    "letters": {"page": "combobox-comparison", "query": {"case": "auto", "mode": "both", "autoHighlight": "true", "items": "abcdefghijklmnopqrstuvwxyz|b"}}
+  },
+  "cells": {
+    "chips of forty values": [
+      "@holdto:B:35"
+    ],
+    "forty items": [
+      "v B @holdto:D:v5 @wait:200 N", "D @quiet @holdto:D:v5 @wait:200 N", "v @quiet E @holdto:D:v5 @wait:200 N"
+    ],
+    "forty items autoHighlight mode=both": [
+      "v B @holdto:D:v5 @wait:200 N"
+    ],
+    "one chosen of forty": [
+      "v D N @holdto:D:v5 @wait:200 N"
+    ],
+    "letters": [
+      "a b c d e f g h i j k l m n o p @hold:B:500"
+    ]
+  }
+}
