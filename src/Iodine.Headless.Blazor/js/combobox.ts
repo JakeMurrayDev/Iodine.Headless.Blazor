@@ -21,12 +21,13 @@
 //   (KEY-07..10). The clear's: the press default; the chip removes': the press default and the `remove` point.
 // Transcribed from Base UI v1.9.0: combobox/input/ComboboxInput.tsx:212-430, combobox/root/AriaCombobox.tsx:681-707,
 // combobox/popup/ComboboxPopup.tsx:85-99, combobox/item/ComboboxItem.tsx:146-185, combobox/utils/parts.ts:46-58.
-import { expectListOpen, highlightListEdge, holdListKey, isListKeyHeld, keepHeldKeys, listHighlightActs, listHoldsKeys, listShownHighlight } from './composite';
+import { dropListKeys, expectListOpen, highlightListEdge, holdListKey, isListKeyHeld, keepHeldKeys, listHighlightActs, listHoldsKeys, listShownHighlight } from './composite';
 import { activeElement, closest, contains, getTarget, isHTMLElement, isMouseWithinBounds, isScrollableY, ownerWindow, platform as runtimePlatform } from './dom';
 import { eventInfo } from './event-info';
 import { dropReferenceFocusOut, noteReferenceFocusOut } from './focus-manager';
 import {
   holdBehindEscape,
+  insertText,
   isExitingAt,
   isInteractiveElement,
   isOpenAt,
@@ -38,7 +39,6 @@ import {
   runKeyDefault,
   runKeptKeys,
   setOwnKeyHold,
-  submitImplicitly,
   watchPressRequest,
 } from './interactions';
 import type { Platform } from './platform';
@@ -147,6 +147,23 @@ interface ComboboxElement extends HTMLElement {
   [chipIdsKey]?: readonly string[];
   [chipRemovalsKey]?: Map<string, Delivery>;
 }
+
+// What waits at the input: a key, or a pasted text, which no key names.
+interface WaitingKey extends KeptKey {
+  readonly pasted?: string;
+}
+
+const PASTE: KeptKey = { key: '', code: '', location: 0, repeat: false, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false };
+
+// What a click acts on, besides the text fields, which it only gives the focus.
+const CONTROLS = [
+  'button',
+  'a[href]',
+  'select',
+  'summary',
+  ...['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'range', 'color', 'file'].map((type) => `input[type="${type}"]`),
+  ...['button', 'link', 'checkbox', 'radio', 'switch', 'slider', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option'].map((role) => `[role="${role}"]`),
+].join();
 
 // The ids of the chips that can take the focus, in order. On Server C#'s ids are ahead of the page's chips or behind them, and a
 // chip whose removal C# has not taken yet is still there.
@@ -293,7 +310,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // the first runs once all that came before is on the page (`settled`), and each of the others once the one before it is.
   // Run back to back, as until then, they chose another item, submitted another text or edited the text of before. Where no
   // key waits, a letter behind letters and an arrow over a list that shows still act at once (issue 271).
-  let waitingKeys: KeptKey[] = [];
+  let waitingKeys: WaitingKey[] = [];
   // Ends the bound of that wait, which runs from the first key that waits and again from each numbered report; `null` while
   // nothing is awaited.
   let stopWaitBound: (() => void) | null = null;
@@ -378,15 +395,22 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       closingSeq = closes && !channel.synchronous ? seq : 0;
       emptiedSeq = typed && text.trim() === '' && !options.inline && !channel.synchronous && (options.open === true || pendingBefore || isOpenAt(element)) ? seq : 0;
       escaped = false;
+      // A text no key typed (a shortcut's edit, an undo, an input method's) is there already, so the keys that wait have nothing to
+      // act on: an Enter among them, here or in the list, would submit this text or choose from its list.
+      if (!running) {
+        waitingKeys = [];
+        if (!channel.synchronous && lastEnter !== null) {
+          heldEnters = [];
+          if (isListKeyHeld(element, lastEnter)) {
+            dropListKeys(element);
+          }
+        }
+      }
       lastEnter = null;
       lastTyped = typed;
       escapedSinceText = false;
       actsAtText = listHighlightActs(element);
       listAtText = isListRendered() && isOpenAt(element);
-      // A text no key typed (a paste, an input method's) is there already, so the keys before it have nothing to act on.
-      if (!running) {
-        waitingKeys = [];
-      }
       if (!channel.synchronous) {
         // The keys held for that open stay for an emptied text under autoHighlight, whose highlight stays where they move it
         // (AriaCombobox.tsx:1123-1189); a text with a query highlights its first item again, and without autoHighlight every
@@ -454,6 +478,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     if (platform.os.android) {
       return;
     }
+    // The text an input method composes can't wait, and its items replace those the keys before it are for.
+    dropWaiting();
     composing = true;
     trackedText = element.value;
   };
@@ -570,7 +596,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // review of 2026-12-20). A letter meets the popup during its exit animation, as in Base UI, and opens it again, unless an Escape
   // closed it and the text it gives back is still to come: Base UI gives an Autocomplete and a root of several values theirs in
   // the Escape's own commit, which here comes with the unmount, and a single Combobox its label after the animation.
-  const isPopupSettled = (key: KeptKey): boolean => {
+  const isPopupSettled = (key: WaitingKey): boolean => {
     if (options.inline || options.insidePopup) {
       return true;
     }
@@ -581,7 +607,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   };
 
   // Whether all that the keys and texts until now asked for is on the page, so the next key meets what Base UI's would.
-  const settled = (key: KeptKey): boolean =>
+  const settled = (key: WaitingKey): boolean =>
     answered() && answeredSeq() >= seq && !openPending && heldEnters.length === 0 && !awaitsEnter() && !textAwaitsAnswer() && !arrowAwaitsFill() && !isListBusy() && isPopupSettled(key);
 
   const isPlain = (key: { ctrlKey: boolean; metaKey: boolean; altKey: boolean }): boolean => !key.ctrlKey && !key.metaKey && !key.altKey;
@@ -595,12 +621,13 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       return isPlain(event) && element.getAttribute('aria-haspopup') !== 'grid';
     }
-    return event.key.toLowerCase() === 'a' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
+    // On macOS Ctrl+A moves the caret.
+    return event.key.toLowerCase() === 'a' && (platform.os.mac ? event.metaKey && !event.ctrlKey : event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
   };
-  const typesText = (key: KeptKey): boolean => Array.from(key.key).length === 1 && !key.ctrlKey && !key.metaKey;
+  const typesText = (key: WaitingKey): boolean => key.pasted !== undefined || (Array.from(key.key).length === 1 && !key.ctrlKey && !key.metaKey);
 
-  // Whether a key would meet what is still to come, with no key waiting before it.
-  const meetsUnsettled = (event: KeyboardEvent): boolean => {
+  // Whether a key, or a pasted text (`null`), would meet what is still to come, with no key waiting before it.
+  const meetsUnsettled = (event: KeyboardEvent | null): boolean => {
     if (awaitsEnter()) {
       return true;
     }
@@ -609,6 +636,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
     if (!answered() || escapeCloses || textAwaitsAnswer()) {
       return true;
+    }
+    if (event === null) {
+      return arrowAwaitsFill();
     }
     if (isVerticalArrow(event.key)) {
       return emptiedSeq !== 0 && emptiedSeq === seq && answeredSeq() < seq;
@@ -635,16 +665,32 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     const kind = isCaretKey(event) ? 'keep' : keptKindOf(event);
     if (kind !== 'keep' && !(event.key.startsWith('Arrow') && element.getAttribute('aria-haspopup') === 'grid')) {
       // Another shortcut or an input method's key acts on the text at once, so the letters before it have to be there. A modifier
-      // alone does nothing yet, and a Tab's focus-out writes them.
-      if (kind === 'pass' && (event.isComposing || event.which === 229 || !PASSING_KEYS.has(event.key))) {
+      // alone does nothing yet, a Tab's focus-out writes them, and a paste waits itself (`onBeforeInput`).
+      const pastes = event.key.toLowerCase() === 'v' && (event.ctrlKey || event.metaKey);
+      if (kind === 'pass' && !pastes && (event.isComposing || event.which === 229 || !PASSING_KEYS.has(event.key))) {
         writeWaitingText();
       }
       return false;
     }
     event.preventDefault();
     event.stopImmediatePropagation();
+    // A held key repeats faster than C# answers, and its repeats would go on long after it is let go, over what the person has not
+    // seen yet. One of them waits at most, until the key is let go. A letter's repeats run together, so they end with it.
+    const key = keptKeyOf(event);
+    const last = waitingKeys.at(-1);
+    if (!key.repeat || typesText(key) || !last?.repeat || last.code !== key.code) {
+      wait(key);
+    }
+    return true;
+  };
+
+  const onKeyUp = (event: KeyboardEvent): void => {
+    waitingKeys = waitingKeys.filter((key) => !key.repeat || typesText(key) || key.code !== event.code);
+  };
+
+  const wait = (key: WaitingKey): void => {
     if (waitingKeys.length < MAX_KEPT_KEYS) {
-      waitingKeys.push(keptKeyOf(event));
+      waitingKeys.push(key);
     }
     if (waitingKeys.length === 1 && (actedSince || answered())) {
       askWhetherDone();
@@ -653,7 +699,6 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       boundWait();
     }
     lookAgain();
-    return true;
   };
 
   // The list attaches, and an exit animation ends, without a word to this handle, so while keys wait it looks at each frame.
@@ -665,6 +710,21 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         runWaitingKeys();
         lookAgain();
       });
+    }
+  };
+
+  // Ends the wait of every key that has not run, here and in the list.
+  const dropWaiting = (): void => {
+    writeWaitingText();
+    waitingKeys = [];
+    heldEnters = [];
+    navigationKeys = [];
+    navigatedItems = null;
+    fillAwaited = false;
+    dropListKeys(element);
+    if (activeElement(doc) !== element) {
+      openPending = false;
+      expectListOpen(element, false);
     }
   };
 
@@ -683,7 +743,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // Edits the text and moves the caret as the keys would have. An Escape among them gives an Autocomplete its typed text back in
   // place of a completion, and so does one before them whose close C# has still to bring (`escaped`); an Enter and an arrow up
   // or down do nothing here.
-  const writeKeys = (keys: readonly KeptKey[], escaped: boolean): void => {
+  const writeKeys = (keys: readonly WaitingKey[], escaped: boolean): void => {
     let completed = escaped;
     for (const key of keys) {
       if ((completed || key.key === 'Escape') && options.selection === 'none' && !options.inline) {
@@ -698,7 +758,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
 
   // Runs the keys that waited behind one that moved the focus to a chip: they are the chips', until one moves it back to the input,
   // where a letter is typed and the rest wait again.
-  const runAtChips = (keys: readonly KeptKey[]): void => {
+  const runAtChips = (keys: readonly WaitingKey[]): void => {
     for (const [index, key] of keys.entries()) {
       const target = activeElement(doc);
       if (target === null || target === element || !contains(options.chipsId ? doc.getElementById(options.chipsId) : null, target)) {
@@ -716,8 +776,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   };
 
   // The default action of a key that runs again. An untrusted keydown moves no caret and selects nothing.
-  const runDefault = (key: KeptKey): void => {
-    if (key.ctrlKey || key.metaKey) {
+  const runDefault = (key: WaitingKey): void => {
+    if (key.pasted !== undefined) {
+      insertText(element, key.pasted);
+    } else if (key.ctrlKey || key.metaKey) {
       element.select();
     } else if (key.key === 'ArrowLeft' || key.key === 'ArrowRight') {
       moveCaret((key.key === 'ArrowLeft') !== (options.rtl === true), key.shiftKey);
@@ -726,11 +788,16 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
   };
 
-  // The caret's move by a character; with Shift the selection grows from its anchor, the end the caret did not move last.
+  // The caret's move by a character, which can take several units of the text; with Shift the selection grows from its anchor, the
+  // end the caret did not move last.
   const moveCaret = (back: boolean, extend: boolean): void => {
     const from = element.selectionStart ?? 0;
     const to = element.selectionEnd ?? from;
-    const step = (caret: number): number => Math.max(0, Math.min(element.value.length, caret + (back ? -1 : 1)));
+    const step = (caret: number): number => {
+      const text = back ? element.value.slice(0, caret) : element.value.slice(caret);
+      const characters = Array.from(new Intl.Segmenter().segment(text), ({ segment }) => segment);
+      return back ? caret - (characters.at(-1)?.length ?? 0) : caret + (characters[0]?.length ?? 0);
+    };
     if (extend) {
       const backward = element.selectionDirection === 'backward';
       const anchor = backward ? to : from;
@@ -749,7 +816,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // Escape behind a letter C# has not answered is the popup's that the letter opens, and closes it as it shows: C#'s render and
   // relay show that open a round trip before the input's own update (decided by the owner 2026-12-20). One behind the Escape that
   // closes the popup meets the popup during its exit animation, which it leaves alone; that can be over before C#'s answer.
-  const canRun = (key: KeptKey, last: KeptKey | null): boolean =>
+  const canRun = (key: WaitingKey, last: WaitingKey | null): boolean =>
     settled(key) ||
     (key.key === 'Escape' && escapeCloses && isExitingAt(element)) ||
     (!awaitsEnter() &&
@@ -770,14 +837,14 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
     askedHighlight = null;
     running = true;
-    let last: KeptKey | null = null;
+    let last: WaitingKey | null = null;
     try {
       while (waitingKeys.length > 0 && activeElement(doc) === element && canRun(waitingKeys[0]!, last)) {
         const key = waitingKeys.shift()!;
         last = key;
         escapeCloses = false;
         arrowOpens = false;
-        if (element.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true, composed: true }))) {
+        if (key.pasted !== undefined || element.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true, composed: true }))) {
           runDefault(key);
         }
         if (waitingKeys.length === 0) {
@@ -1011,11 +1078,22 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     return false;
   };
 
+  // The submission can click the form's button, which ends no key's wait (`onDocumentClick`).
+  const runEnterDefault = (event: KeyboardEvent): void => {
+    const nested = running;
+    running = true;
+    try {
+      runKeyDefault(element, keptKeyOf(event));
+    } finally {
+      running = nested;
+    }
+  };
+
   // A held Enter once the list attached: with a highlight it clicks the item; without one it closes and, as it was
   // prevented while held, submits the form the way the browser's implicit submission would have.
   const replayEnter = (event: KeyboardEvent, submits: boolean): void => {
     if (!enterOnOpenList(event) && submits) {
-      submitImplicitly(element);
+      runEnterDefault(event);
     }
   };
 
@@ -1056,7 +1134,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     const after = seq;
     return holdEnter(event, (open) => {
       if (!open && submits) {
-        submitImplicitly(element);
+        runEnterDefault(event);
       } else if (open && answeredSeq() < after) {
         heldEnters.push({ event, submits, seq: after, pending: false, pointed: element.getAttribute('aria-activedescendant') });
       } else if (open && isListRendered()) {
@@ -1079,7 +1157,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       if (held.pending && !options.open) {
         // An arrow before it can have asked for the open again, after C# declined the typed one.
         if (!holdEnterForOpen(event, submits) && submits) {
-          submitImplicitly(element);
+          runEnterDefault(event);
         }
         continue;
       }
@@ -1214,11 +1292,17 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     navigationKeys.push({ key: keptKeyOf(event), seq: after });
   };
 
-  // CMB-STR-07: the start dismiss button, found by the id C# rendered it with, while the popup is open and modal.
   const onDocumentClick = (event: MouseEvent): void => {
     const target = getTarget(event) as Element | null;
+    // CMB-STR-07: the start dismiss button, found by the id C# rendered it with, while the popup is open and modal.
     if (options.dismissId && target?.id === options.dismissId) {
       channel.report('OnDismiss', eventInfo(event));
+    }
+    // A control the person clicks (Clear, a chip's remove button, a reset of the application) may change the value, and the keys
+    // before it would then choose over that. The press on an item has a rule of its own (`onPointerDownCapture`).
+    const list = options.listId ? doc.getElementById(options.listId) : null;
+    if (!channel.synchronous && !running && closest(target, CONTROLS) !== null && !contains(list, target)) {
+      dropWaiting();
     }
   };
 
@@ -1272,15 +1356,23 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   element.addEventListener('focusin', onFocusIn);
   element.addEventListener('compositionstart', onCompositionStart);
   element.addEventListener('compositionend', onCompositionEnd);
-  // A paste or a drop by the pointer, which no key announces.
-  const onBeforeInput = (): void => {
-    if (!running) {
-      writeWaitingText();
+  // A paste behind keys that wait waits with them; a drop by the pointer acts on the text at once.
+  const onBeforeInput = (event: InputEvent): void => {
+    if (running) {
+      return;
     }
+    if (event.inputType === 'insertFromPaste' && event.data !== null && event.cancelable && (waitingKeys.length > 0 || meetsUnsettled(null))) {
+      event.preventDefault();
+      // The browser puts a paste of several lines on the one line of an input.
+      wait({ ...PASTE, pasted: element.localName === 'textarea' ? event.data : event.data.replace(/\r\n|[\r\n]/g, ' ') });
+      return;
+    }
+    writeWaitingText();
   };
   element.addEventListener('beforeinput', onBeforeInput);
   element.addEventListener('input', onInput);
   element.addEventListener('keydown', onKeyDown);
+  element.addEventListener('keyup', onKeyUp);
   doc.addEventListener('keydown', onKeyDownCapture, true);
   doc.addEventListener('pointerdown', onPointerDownCapture, true);
   doc.addEventListener('click', onDocumentClick, true);
@@ -1376,6 +1468,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       element.removeEventListener('beforeinput', onBeforeInput);
       element.removeEventListener('input', onInput);
       element.removeEventListener('keydown', onKeyDown);
+      element.removeEventListener('keyup', onKeyUp);
       doc.removeEventListener('keydown', onKeyDownCapture, true);
       doc.removeEventListener('pointerdown', onPointerDownCapture, true);
       doc.removeEventListener('click', onDocumentClick, true);
@@ -1887,7 +1980,15 @@ function attachChips(element: ComboboxElement, initial: ComboboxOptions, channel
     } else if (event.key === 'Backspace' || event.key === 'Delete') {
       // getIndexAfterChipRemoval (parts.ts:37-40) in the old order: the next chip, else the previous one.
       stopEvent(event);
-      removals.set(node.id, channel.report('OnRemove', { chipId: node.id, event: eventInfo(event) }));
+      const { id } = node;
+      const removal = channel.report('OnRemove', { chipId: id, event: eventInfo(event) });
+      removals.set(id, removal);
+      // A chip whose removal the connection lost is still there and takes the keys again.
+      channel.whenUnanswered(removal, () => {
+        if (removals.get(id) === removal) {
+          removals.delete(id);
+        }
+      });
       next = index < ids.length - 1 ? ids[index + 1] : index > 0 ? ids[index - 1] : undefined;
     } else if (event.key === 'Enter' || event.key === ' ') {
       stopEvent(event);

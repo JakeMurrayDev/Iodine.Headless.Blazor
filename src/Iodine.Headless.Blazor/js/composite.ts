@@ -1502,6 +1502,7 @@ const listMoveFrom = Symbol('iodine.composite.list-move-from');
 const listKeyHold = Symbol('iodine.composite.list-key-hold');
 const typedListOpen = Symbol('iodine.composite.typed-list-open');
 const heldKeysKeep = Symbol('iodine.composite.held-keys-keep');
+const heldKeysDrop = Symbol('iodine.composite.held-keys-drop');
 const heldKeyQuery = Symbol('iodine.composite.held-key-query');
 // Issue 547: a reference list handle tells, on its element, whether it holds an Enter or a Space that runs an item.
 const heldChoiceQuery = Symbol('iodine.composite.held-choice-query');
@@ -1525,6 +1526,7 @@ interface AttachedElement extends HTMLElement {
   [listKeyHold]?: (event: KeyboardEvent, replay: (open: boolean) => void) => boolean;
   [typedListOpen]?: (expected: boolean | 'answered' | 'declined' | 'kept', highlightsFirst: boolean, again: boolean) => void;
   [heldKeysKeep]?: () => void;
+  [heldKeysDrop]?: () => void;
   [heldKeyQuery]?: (event: KeyboardEvent | null) => boolean;
   [heldChoiceQuery]?: () => boolean;
   [shownHighlightQuery]?: () => number | null | 'opening';
@@ -2575,6 +2577,15 @@ export function keepHeldKeys(element: Element): void {
 }
 
 /**
+ * Drops the keys the list of an input holds, and an Enter that waits behind them. A close that waits for that Enter, as the focus has
+ * left the input, comes at once.
+ * @param element The input with an attached reference list handle.
+ */
+export function dropListKeys(element: Element): void {
+  (element as AttachedElement)[heldKeysDrop]?.();
+}
+
+/**
  * Clears the highlight of the list whose handle is attached to the element, as the consumer setting the active index to
  * `null` does: the highlight is written and reported, and the navigation cursor follows only the effect's own reset (the
  * cursor stays while an item is selected). Nothing is reported when no item is highlighted.
@@ -2836,8 +2847,8 @@ interface HeldKey {
   readonly followers: Array<(open: boolean) => void>;
   /** Whether the key is a typeahead character, so a Space after it continues its search. */
   readonly typeahead: boolean;
-  /** Whether a follower closes the list: the focus left it behind this key. */
-  closes?: boolean;
+  /** Closes the list behind this key: the focus left it. */
+  closes?: () => void;
 }
 
 /** One list handle as the shared logic sees it: its element, its channel and its current options. */
@@ -4200,13 +4211,16 @@ function heldKindOf(state: ListState, handle: ListHandle, event: KeyboardEvent, 
 }
 
 // Whether a key the open list cannot hold drops the keys it holds, as their replay would follow it: one that closes the list
-// or leaves it, and on an input any key but Enter, as a typed character changes the items the keys would move over. Enter is
-// the input's own, and waits there for the query. Another key, such as PageDown, does nothing to a list in Base UI either.
+// or leaves it, and on an input a typed character, which changes the items the keys would move over, and a caret's move. Enter is
+// the input's own, and waits there for the query. Another key, such as PageDown, does nothing to a list in Base UI either: nor does
+// a shortcut to an input's list, and what it does to the text the text itself tells (the review of 2026-12-23: the Enter behind the
+// dropped keys met no highlight and submitted the form).
 // Issue 541: a deletion is left to the text it makes, which the input tells of (expectListOpen): one that empties the input
 // keeps the highlight under autoHighlight, so the keys before it keep their place.
 function dropsHeldKeys(event: KeyboardEvent, list: CompositeListOptions): boolean {
   if (list.virtual === true) {
-    return event.key !== 'Enter' && event.key !== 'Backspace' && event.key !== 'Delete' && !MODIFIER_ONLY_KEYS.has(event.key);
+    const changes = event.key === 'Escape' || event.key === TAB || Array.from(event.key).length === 1 || event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End';
+    return changes && !event.ctrlKey && !event.metaKey && !event.altKey && !isComposingKey(event);
   }
   return event.key === TAB || event.key === 'Escape';
 }
@@ -4272,8 +4286,8 @@ function closeBehindKeptKeys(state: ListState, to: Element | null, close: () => 
   }
   leaveHeldKeys(state);
   const last = state.heldKeys.at(-1)!;
-  if (last.closes !== true) {
-    last.closes = true;
+  if (last.closes === undefined) {
+    last.closes = close;
     last.followers.push(() => close());
   }
   if (to !== null) {
@@ -5446,6 +5460,7 @@ function attachList(
       delete element[listKeyHold];
       delete element[typedListOpen];
       delete element[heldKeysKeep];
+      delete element[heldKeysDrop];
       delete element[heldKeyQuery];
       delete element[heldChoiceQuery];
       delete element[shownHighlightQuery];
@@ -5519,6 +5534,11 @@ function attachList(
     element[heldChoiceQuery] = () => state.heldKeys.some(({ event, typeahead }) => !typeahead && (event.key === 'Enter' || event.key === ' ') && !event.ctrlKey && !event.metaKey && !event.altKey);
     element[heldKeysKeep] = () => {
       state.heldForEnter = state.heldKeys.length;
+    };
+    element[heldKeysDrop] = () => {
+      const close = state.heldKeys.at(-1)?.closes;
+      dropHeldKeys(state);
+      close?.();
     };
     element[shownHighlightQuery] = () =>
       // The initial highlight of an open can wait for the list's items: until it is there, the list has still to open.

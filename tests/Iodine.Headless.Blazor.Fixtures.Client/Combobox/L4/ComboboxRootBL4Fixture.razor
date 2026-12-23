@@ -11,7 +11,7 @@
     - `items` (`|`-separated; absent for none; `emptyItems` for an empty list), `multiple` with `defaultValues` (`,`-separated), `defaultValue`, `defaultOpen`,
       `autoHighlight`, `modal`, `readOnly`, `disabled`, `openOnInputClick` (`false`), `cancelItemPress` (the input handler cancels an item press's change);
     - `basic` (the default case): the Input (outside the popup, or in it with `popupInput`), a Trigger with `trigger` (its text is the root's ComboboxValue with
-      `triggerValue`), a Portal > Positioner > Popup > List (the `items` as the root's, or `static` children), `empty` (a ComboboxEmpty), `animated` (the popup's
+      `triggerValue`), a Clear with `clear`, a Portal > Positioner > Popup > List (the `items` as the root's, or `static` children), `empty` (a ComboboxEmpty), `animated` (the popup's
       class), `inline` (no popup), `outer` (a wrapping div that records Escape), `form` (a form around the root with a submit button), `listStyle`,
       `itemStyle`, `positionerWidth` (`full` or a length), `viewport` (`scroll`, `clip`: the wrappers of the scroll-reset titles);
     - `grid`: `rows` (rows `|`-separated, items `,`-separated, an item `value~label`), `groups`, `rtl`;
@@ -285,6 +285,10 @@
         @if (QueryFlag("popupInput") != true)
         {
             @InputFragment
+        }
+        @if (QueryFlag("clear") == true)
+        {
+            <ComboboxClear data-testid="clear" />
         }
         @if (QueryFlag("trigger") == true)
         {

@@ -71,6 +71,7 @@ Keys pressed while a list is still opening wait for it, and then act on the list
 | Press <kbd>Escape</kbd> right after the arrow key or press that opens a `Combobox` whose `OnOpenChange` cancels the open. | The value stays. In WebAssembly, <kbd>Escape</kbd> clears it, as on a closed field. |
 | Type a letter right after the <kbd>Enter</kbd> that chooses an item of an `Autocomplete`, then press <kbd>Tab</kbd> or click elsewhere. | The letter joins the text you typed, and the chosen text is lost. |
 | Move the focus from your own code while a list opens. | The list still opens and takes the focus. |
+| Click a button, such as `ComboboxClear`, or use a shortcut that edits the text, right after the <kbd>Enter</kbd> that chooses an item of a `Combobox` or an `Autocomplete` on Blazor Server. | The click or the shortcut acts. The item isn't chosen if the server hadn't answered yet, and the list can stay open. |
 | Click right after choosing with <kbd>Enter</kbd> in a `Select` on Blazor Server while the connection drops. | The click and the keys typed right after it do nothing. |
 
 Some interactions send many small updates. Blazor Server stops sending render batches once 10 are waiting for the browser's acknowledgement, and one press on a slider makes ten. A render of your own caused by the same press then waits for another round trip. Raising the limit removes that wait, at the cost of some server memory for each slow connection:

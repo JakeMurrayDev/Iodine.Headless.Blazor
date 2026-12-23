@@ -18,7 +18,7 @@ import {
   resetInputSeqsForTest,
 } from './combobox';
 import { FOCUS_OUT_CLOSE_REPORT, attach as attachFocusManager, resetFocusManagerState } from './focus-manager';
-import { resetInteractionsForTest, submitImplicitly } from './interactions';
+import { type CloseBehindKeptKeys, getSession, LIST_KEPT_KEYS_KEY, resetInteractionsForTest, submitImplicitly } from './interactions';
 import { detectPlatform } from './platform';
 import type { TwinHandle } from './twin';
 import { resetFrameScheduler } from './transitions';
@@ -417,7 +417,7 @@ describe('the input', () => {
         handle.update(options({ open: true, value: 'Bern', keyAck }));
         continue;
       }
-      input.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey: key === 'a', bubbles: true, cancelable: true }));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key, metaKey: key === 'a', bubbles: true, cancelable: true }));
       if (key === 'a') {
         input.select();
       }
@@ -1478,6 +1478,29 @@ describe('the chips keys', () => {
     expect([event.defaultPrevented, document.activeElement]).toEqual([true, chip[2]]);
   });
 
+  // The review of 2026-12-23: the chip whose removal the connection lost stayed passed over, so the next Delete was another chip's.
+  it('port: a chip whose removal the connection lost takes the keys again', async () => {
+    vi.useFakeTimers();
+    try {
+      const { chips, chip, fake } = setupChips();
+      const input = document.getElementById('the-input') as HTMLInputElement;
+      handles.push(createAttach(desktop)(input, options({ part: 'input', multiple: true, hasValue: true, chipsId: chips.id }), createFakeTwin().twin));
+      chip[2].focus();
+      fake.line.set('down');
+      key(chip[2], 'Delete');
+      const focused = [document.activeElement];
+      fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(30_000);
+      input.focus();
+      key(input, 'ArrowLeft');
+      focused.push(document.activeElement);
+
+      expect(focused).toEqual([chip[1], chip[2]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('port: Backspace in an empty input reports the removal', () => {
     const { chips } = setupChips();
     const input = document.getElementById('the-input') as HTMLInputElement;
@@ -2434,7 +2457,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       const fills = { selection: 'none', highlighted: -1 } as const;
       for (const [follows, selection] of [
         [new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }), [4, 4]],
-        [new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true }), [0, 5]],
+        [new KeyboardEvent('keydown', { key: 'a', metaKey: true, bubbles: true, cancelable: true }), [0, 5]],
       ] as const) {
         const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo'], fills);
         const input = harness.reference as HTMLInputElement;
@@ -2568,6 +2591,166 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    // The review of 2026-12-23. A held key repeats 30 times a second, and each repeat waited for a round trip of its own: the chips
+    // went on disappearing, and the highlight moving, for seconds after the key was let go.
+    it('port: on Server a key held down waits once, and no longer once it is let go', () => {
+      const chips = document.createElement('div');
+      chips.id = 'waiting-chips';
+      chips.innerHTML = '<span id="chip-a"></span>';
+      document.body.append(chips);
+      const many = { multiple: true, hasValue: true, chipsId: chips.id } as const;
+      const { input, fake, handle } = setupInput('', many);
+      input.focus();
+      const hold = (times: number): void => {
+        for (let i = 0; i < times; i += 1) {
+          input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', code: 'Backspace', repeat: true, bubbles: true, cancelable: true, composed: true }));
+        }
+      };
+      const removals = (): number => fake.reported('OnRemove').length;
+      keyDown(input, 'Backspace');
+      hold(10);
+      const first = removals();
+      answer(handle, fake, many);
+      const second = removals();
+      hold(10);
+      input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Backspace', code: 'Backspace', bubbles: true, cancelable: true, composed: true }));
+      answerAll(handle, fake, many);
+
+      expect([first, second, removals()]).toEqual([1, 2, 2]);
+    });
+
+    it('port: on Server the letters of a key held down, and a key pressed again and again, all wait', { tags: ['coverage'] }, () => {
+      const { input, fake, handle } = setupInput('', { multiple: true, hasValue: true, chipsId: 'none', selection: 'none' });
+      input.focus();
+      keyDown(input, 'Backspace');
+      for (const key of ['x', 'x', 'x']) {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key, code: 'KeyX', repeat: true, bubbles: true, cancelable: true, composed: true }));
+      }
+      ['Backspace', 'Backspace'].forEach((key) => keyDown(input, key));
+      input.dispatchEvent(new KeyboardEvent('keyup', { key: 'x', code: 'KeyX', bubbles: true }));
+      for (let inputAck = 1; inputAck < 6; inputAck += 1) {
+        answerAll(handle, fake, { multiple: true, hasValue: true, chipsId: 'none', selection: 'none', inputAck });
+      }
+
+      expect(input.value).toBe('x');
+    });
+
+    it.each([
+      ['a button', '<button>Reset</button>'],
+      ['a part of a button', '<button><span>Reset</span></button>'],
+      ['a checkbox', '<input type="checkbox">'],
+    ])('port: on Server a click on %s ends the keys that wait, so none of them chooses behind it', (_, html) => {
+      const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo']);
+      const input = harness.reference as HTMLInputElement;
+      const app = document.createElement('div');
+      app.innerHTML = html;
+      document.body.append(app);
+      typeInto(input, 'l');
+      ['ArrowDown', 'Enter', 'ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      const control = app.querySelector('span, button, input') as HTMLElement;
+      (app.querySelector('span') ?? control).click();
+      clicks.length = 0;
+      answerAll(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+
+      expect([clicks, fake.reported('OnEnterClose')]).toEqual([[], []]);
+    });
+
+    it('port: on Server a click beside every control leaves the keys that wait', { tags: ['coverage'] }, () => {
+      const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo']);
+      const input = harness.reference as HTMLInputElement;
+      typeInto(input, 'l');
+      ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      document.body.click();
+      clicks.length = 0;
+      answerAll(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+
+      expect(clicks).toEqual(['Bern']);
+    });
+
+    it('port: on Server a paste behind keys that wait waits with them', () => {
+      const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo']);
+      const input = harness.reference as HTMLInputElement;
+      typeInto(input, 'l');
+      ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', metaKey: true, bubbles: true, cancelable: true }));
+      const paste = new InputEvent('beforeinput', { inputType: 'insertFromPaste', data: 'Lima\nPeru', bubbles: true, cancelable: true });
+      input.dispatchEvent(paste);
+      const waits = [paste.defaultPrevented, input.value];
+      answer(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+      const chosen = [...clicks];
+      harness.setOpen(false);
+      answerAll(handle, fake, { open: false, mounted: false, listId, inputAck: 1, value: 'Bern', valueRevision: 2 });
+
+      expect([waits, chosen, input.value, fake.reported<ComboboxInputChange>('OnInputChange').at(-1)?.text]).toEqual([[true, 'l'], ['Bern'], 'Lima Peru', 'Lima Peru']);
+    });
+
+    it('port: a paste where no key waits is left to the browser', { tags: ['coverage'] }, () => {
+      const { input } = setupInput('l');
+      const paste = new InputEvent('beforeinput', { inputType: 'insertFromPaste', data: 'Lima', bubbles: true, cancelable: true });
+      input.dispatchEvent(paste);
+
+      expect(paste.defaultPrevented).toBe(false);
+    });
+
+    it('port: on Server an input method that starts ends the keys that wait, whose list its text replaces', () => {
+      const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo']);
+      const input = harness.reference as HTMLInputElement;
+      typeInto(input, 'l');
+      ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      answerAll(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+
+      expect([clicks, fake.reported('OnEnterClose')]).toEqual([[], []]);
+    });
+
+    it('port: on Server Ctrl+A selects no text on macOS, where it moves the caret', () => {
+      const { input } = setupInput('', { multiple: true, hasValue: true, chipsId: 'none' });
+      input.focus();
+      keyDown(input, 'Backspace');
+      const [control, command] = [{ ctrlKey: true }, { metaKey: true }].map((modifier) => {
+        const event = new KeyboardEvent('keydown', { key: 'a', ...modifier, bubbles: true, cancelable: true });
+        input.dispatchEvent(event);
+        return event.defaultPrevented;
+      });
+
+      expect([control, command]).toEqual([false, true]);
+    });
+
+    it('port: on Server a caret key that waited passes a whole character', () => {
+      const { input, fake, handle } = setupInput('', { multiple: true, hasValue: true, chipsId: 'none' });
+      input.focus();
+      keyDown(input, 'Backspace');
+      ['a', '\u{1F600}', 'ArrowLeft'].forEach((key) => keyDown(input, key));
+      for (let inputAck = 0; inputAck < 3; inputAck += 1) {
+        answerAll(handle, fake, { multiple: true, hasValue: true, chipsId: 'none', inputAck });
+      }
+
+      expect([input.value, input.selectionStart]).toEqual(['a\u{1F600}', 1]);
+    });
+
+    it('port: on Server an Enter in a textarea that waited adds the new line the browser would have', () => {
+      const area = document.createElement('textarea');
+      const form = document.createElement('form');
+      let submits = 0;
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        submits += 1;
+      });
+      form.append(area);
+      document.body.append(form);
+      const fake = createFakeTwin();
+      const handle = createAttach(desktop)(area, options({ multiple: true, hasValue: true, chipsId: 'none' }), fake.twin);
+      handles.push(handle);
+      area.focus();
+      keyDown(area, 'Backspace');
+      ['x', 'Enter'].forEach((key) => keyDown(area, key));
+      for (let inputAck = 0; inputAck < 3; inputAck += 1) {
+        answerAll(handle, fake, { multiple: true, hasValue: true, chipsId: 'none', inputAck });
+      }
+
+      expect([area.value, submits]).toEqual(['x\n', 0]);
     });
 
     it('port: on WebAssembly no key waits', { tags: ['coverage'] }, () => {
@@ -2719,7 +2902,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
   // The review of the fixes, 2026-12-16: an arrow typed after a query had two owners, the list's hold and the input's, and ran
   // twice; and the open that typing asks for was unknown to the list, so an arrow asked for it again.
   describe('whose list is still on its way', () => {
-    function typed(extra: Partial<ComboboxOptions> = {}, attaches = (): boolean => true): { harness: ListHarness; handle: TwinHandle; fake: FakeTwin; input: HTMLInputElement; clicks: string[]; allowOpen: () => void; show: (ack: number) => void } {
+    function typed(extra: Partial<ComboboxOptions> = {}, attaches = (): boolean => true, platform = desktop): { harness: ListHarness; handle: TwinHandle; fake: FakeTwin; input: HTMLInputElement; clicks: string[]; allowOpen: () => void; show: (ack: number) => void } {
       let hold = true;
       const harness = createListHarness({
         reference: 'input',
@@ -2733,7 +2916,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       cleanups.push(() => harness.dispose());
       harness.popup.answering = false;
       const fake = createFakeTwin();
-      const handle = createAttach(desktop)(harness.reference, options({ open: false, ...extra }), fake.twin);
+      const handle = createAttach(platform)(harness.reference, options({ open: false, ...extra }), fake.twin);
       handles.push(handle);
       const clicks: string[] = [];
       const recordClick = (event: MouseEvent): void => {
@@ -2752,6 +2935,70 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       };
       return { harness, handle, fake, input: harness.reference as HTMLInputElement, clicks, allowOpen, show };
     }
+
+    // The second check of the review's findings, 2026-12-23: a shortcut that edits the text, or an undo, is there before the Enter
+    // that waits, which then met a text it was not typed for: it submitted the form, or chose from a list the person never saw.
+    it.each([
+      ['an Enter behind an arrow', {}, 'ArrowDown Enter', '', 'deleteWordBackward'],
+      ['an Enter behind an arrow, and an undo', {}, 'ArrowDown Enter', '', 'historyUndo'],
+      ['an Enter over the first match', { autoHighlight: 'input-change' }, 'Enter', '', 'deleteWordBackward'],
+      ['an Enter over the first match of an Autocomplete', { selection: 'none', autoHighlight: 'input-change' }, 'Enter', '', 'deleteWordBackward'],
+      ['an Enter behind an arrow, where the emptied list keeps its highlight', { autoHighlight: 'input-change' }, 'ArrowDown Enter', '', 'deleteWordBackward'],
+      ['an Enter behind an arrow, and another text', { autoHighlight: 'input-change' }, 'ArrowDown Enter', 'b', 'insertReplacementText'],
+    ] satisfies [string, Partial<ComboboxOptions>, string, string, string][])('port: a text no key typed drops the Enter that waits: %s', (_title, extra, keys, text, inputType) => {
+      const { harness, handle, input, clicks, show, fake } = typed(extra);
+      typeInto(input, 'p');
+      keys.split(' ').forEach((key) => keyDown(input, key));
+      typeInto(input, text, inputType);
+      harness.showList();
+      show(1);
+      harness.setOpen(true);
+      answerAll(handle, fake, { open: true, mounted: true, listId: `${harness.popup.token}-floating`, inputAck: 2, ...extra });
+
+      expect([clicks, fake.reported('OnEnterClose')]).toEqual([[], []]);
+    });
+
+    it('port: a click on a control the focus moved to ends the wait of an Enter, and the close behind that Enter comes at once', () => {
+      const { harness, input, clicks, show, fake } = typed();
+      const reset = document.createElement('button');
+      document.body.append(reset);
+      typeInto(input, 'p');
+      ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      const closeBehindKeptKeys = getSession(harness.popup.token)!.dataRef.current[LIST_KEPT_KEYS_KEY] as CloseBehindKeptKeys;
+      let closes = 0;
+      const waits = closeBehindKeptKeys(reset, () => {
+        closes += 1;
+      });
+      reset.focus();
+      const before = closes;
+      reset.click();
+      clicks.length = 0;
+      harness.showList();
+      show(1);
+      harness.setOpen(true);
+
+      expect([waits, before, closes, clicks, fake.reported('OnEnterClose')]).toEqual([true, 0, 1, [], []]);
+    });
+
+    // The review of 2026-12-23: the list dropped the arrow it held for a key that does nothing to it, and the Enter behind the arrow,
+    // which waits here for the query, met no highlight and submitted the form.
+    it.each([
+      ['Cmd+C', { key: 'c', metaKey: true }],
+      ['Ctrl+B', { key: 'b', ctrlKey: true }],
+      ['Alt+ArrowLeft', { key: 'ArrowLeft', altKey: true }],
+      ['F8', { key: 'F8' }],
+      ['PageDown', { key: 'PageDown' }],
+    ])('port: %s behind the arrow and the Enter of a typed open leaves them their item', (_, init) => {
+      const { harness, input, clicks, show, fake } = typed();
+      typeInto(input, 'p');
+      ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      input.dispatchEvent(new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true, composed: true }));
+      harness.showList();
+      show(1);
+      harness.setOpen(true);
+
+      expect([clicks, fake.reported('OnEnterClose')]).toEqual([['apple'], []]);
+    });
 
     // The review of the issue 541, 544 and 545 fixes (2026-12-21): Base UI's open, which an arrow on the closed popup asks for,
     // highlights the first item in the arrow's commit, and writes its label into an input the highlight fills
@@ -3588,13 +3835,13 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       // so `x`, ArrowLeft, `y` gave `xy` at the wrong place and a select-all left the letters out. The keys that move the caret and
       // the select-all wait with the letters since (ADR 04 Amendments 2026-12-23).
       it.each([
-        ['ArrowLeft', {}, [2, 2]],
-        ['ArrowRight', {}, [3, 3]],
-        ['ArrowLeft', { shiftKey: true }, [2, 3]],
-        ['a', { ctrlKey: true }, [0, 3]],
-        ['a', { metaKey: true }, [0, 3]],
-      ] as const)('port: %s with %o behind an Enter and letters waits with them, and acts on their text', (key, modifiers, selection) => {
-        const list = typed({ selection: 'none' });
+        ['ArrowLeft', {}, [2, 2], desktop],
+        ['ArrowRight', {}, [3, 3], desktop],
+        ['ArrowLeft', { shiftKey: true }, [2, 3], desktop],
+        ['a', { ctrlKey: true }, [0, 3], gecko],
+        ['a', { metaKey: true }, [0, 3], desktop],
+      ] as const)('port: %s with %o behind an Enter and letters waits with them, and acts on their text', (key, modifiers, selection, platform) => {
+        const list = typed({ selection: 'none' }, undefined, platform);
         const { input, handle, fake } = list;
         typeInto(input, 'p');
         ['Enter', 'x', 'y'].forEach((letter) => keyDown(input, letter));

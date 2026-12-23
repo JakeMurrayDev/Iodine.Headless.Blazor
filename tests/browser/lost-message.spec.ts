@@ -649,3 +649,30 @@ for (const target of ['trigger', 'backdrop'] as const) {
     await expect(page.locator('body')).not.toHaveAttribute('data-made');
   });
 }
+
+// The independent review of 2026-12-23: the page passed over a chip whose removal it had reported, also once the connection had
+// lost that report, so the next Delete took out the chip before it.
+for (const keys of ['ArrowLeft Delete', 'Backspace'] as const) {
+  test(`port: a chip whose removal by ${keys} the connection took is the next one to go`, { tag: keys === 'Backspace' ? ['@coverage'] : [] }, async ({ page }) => {
+    const circuit = await droppingCircuit(page, DELAY);
+    await page.goto(`/server/combobox-root-b?${new URLSearchParams({ case: 'chips', items: 'Bern|Oslo|Lima', defaultValues: 'Bern,Oslo,Lima' })}`);
+    await expect(page.locator('[data-fixture="combobox-root-b"][data-interactive="true"][data-attached="true"]')).toBeAttached();
+    await popupScripts(page);
+    await page.waitForTimeout(1_000);
+    const chips = page.locator('[aria-label^="Remove "]');
+    const input = page.getByTestId('input');
+    const press = async (): Promise<void> => {
+      await input.focus();
+      for (const key of keys.split(' ')) {
+        await page.keyboard.press(key);
+      }
+    };
+
+    await loseOne(page, circuit, press);
+    await expect(chips).toHaveCount(3);
+
+    await press();
+    await expect(chips).toHaveCount(2);
+    await expect(page.getByLabel('Remove Lima')).toHaveCount(0);
+  });
+}

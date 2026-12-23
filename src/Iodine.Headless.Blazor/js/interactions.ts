@@ -8457,8 +8457,18 @@ function editText(field: HTMLElement, inputType: 'insertText' | 'deleteContentBa
   field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType, data }));
 }
 
+/**
+ * Inserts a text at the caret, over the selection, as typing it would.
+ * @param field The text field.
+ * @param text The text.
+ */
+export function insertText(field: HTMLElement, text: string): void {
+  editText(field, 'insertText', text);
+}
+
 // The default action of a kept key that its keydown left alone: a character, Backspace and Delete edit a text field, Home
-// and End move its caret; Enter in an input submits its form as the browser's implicit submission would (CMB-FRM-07).
+// and End move its caret; Enter in an input submits its form as the browser's implicit submission would (CMB-FRM-07), and in a
+// textarea adds a new line.
 export function runKeyDefault(target: HTMLElement, key: KeptKey): void {
   if (!isTypeableElement(target)) {
     return;
@@ -8466,6 +8476,8 @@ export function runKeyDefault(target: HTMLElement, key: KeptKey): void {
   if (key.key === 'Enter') {
     if (target instanceof HTMLInputElement) {
       submitImplicitly(target);
+    } else if (target instanceof HTMLTextAreaElement) {
+      insertText(target, '\n');
     }
   } else if (key.key === 'Backspace') {
     editText(target, 'deleteContentBackward', null);

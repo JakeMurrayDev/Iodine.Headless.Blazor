@@ -1165,6 +1165,13 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             {
                 index = ItemEquality.Compare(current[i], shown, inputs.IsItemEqualToValue) ? i : -1;
             }
+
+            // Blazor skips an application's own chip while the text it is given stays the same, so it shows another value now, at its
+            // place, and no render has told of it. While a render of the chip is on its way, the page still shows the value that is gone.
+            if (index < 0 && chip.RendersOnTheWay == 0 && Chips?.InOrder is { } order && chip.Position < order.Length && order[chip.Position] == chip && chip.Position < current.Count)
+            {
+                index = chip.Position;
+            }
         }
 
         ChangeEventDetails details = CreateDetails(reason, @event);

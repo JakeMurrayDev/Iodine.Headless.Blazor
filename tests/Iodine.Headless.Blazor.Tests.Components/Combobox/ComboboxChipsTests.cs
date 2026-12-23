@@ -141,6 +141,56 @@ public sealed class ComboboxChipsTests : IDisposable
         Assert.Equal([["banana", "cherry"], ["cherry"]], cut.Instance.ValuesChanges.Select(change => change.Item1));
     }
 
+    // The review of 2026-12-23. Blazor skips an application's own chip while the text it is given stays the same, so nothing told
+    // the chip of the new value it stands for, and no key or press removed it.
+    [Theory(DisplayName = "port: a chip that shows the same text for another value the application set removes that value")]
+    [Trait("Requirement", "CMB-KEY-09")]
+    [Trait("Requirement", "CMB-PTR-10")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_chip_that_shows_the_same_text_for_another_value_removes_that_value(bool key)
+    {
+        static RenderFragment Chips(string[] values) => builder =>
+        {
+            builder.OpenComponent<ComboboxChips>(0);
+            builder.AddComponentParameter(1, "ChildContent", (RenderFragment)(inner =>
+            {
+                for (int i = 0; i < values.Length; i++)
+                {
+                    inner.OpenComponent<NamedChip>(0);
+                    inner.SetKey(i);
+                    inner.AddComponentParameter(1, nameof(NamedChip.Name), values[i].Split('/')[0]);
+                    inner.CloseComponent();
+                }
+            }));
+            builder.CloseComponent();
+        };
+        static Dictionary<string, object?> Root(string[] values) => new() { ["Multiple"] = true, ["Values"] = (IReadOnlyList<string>)values };
+
+        string[] before = ["apple/1", "cherry/1"];
+        string[] after = ["apple/2", "cherry/2"];
+        IRenderedComponent<ComboboxHarness> cut = test.Context.Render<ComboboxHarness>(p => p.Add(x => x.RootParameters, Root(before)).Add(x => x.Extra, Chips(before)));
+        string cherry = cut.Find("[data-testid=chip-cherry]").Id!;
+        await ReportOrderAsync(cut, cut.Find("[data-testid=chip-apple]").Id!, cherry);
+        ComboboxTwin chips = test.TwinOf(ComboboxTwin.ChipsPart);
+        ComboboxTwin remove = RemoveTwins()[1];
+
+        cut.Render(p => p.Add(x => x.RootParameters, Root(after)).Add(x => x.Extra, Chips(after)));
+        await cut.InvokeAsync(() =>
+        {
+            if (key)
+            {
+                chips.OnRemove($$"""{"chipId":"{{cherry}}","event":{{ComboboxTestContext.Key("Delete")}}}""");
+            }
+            else
+            {
+                remove.OnRemove($$"""{"event":{{ComboboxTestContext.Click}}}""");
+            }
+        });
+
+        Assert.Equal(["apple/2"], Assert.Single(cut.Instance.ValuesChanges).Values);
+    }
+
     // ComboboxInput.tsx:369-391 reads the chips its last commit rendered. The page learns of a chip round trips after the chip
     // shows, so it reports no count (ADR 04 Amendments 2026-12-23).
     [Fact(DisplayName = "port: Backspace in the empty input removes the last chip C# has rendered, also before the page has reported it")]
@@ -532,6 +582,26 @@ public sealed class ComboboxChipsTests : IDisposable
         };
 
         return test.Context.Render<ComboboxHarness>(p => p.Add(x => x.RootParameters, root).Add(x => x.Extra, (RenderFragment)Extra));
+    }
+
+    // An application's own chip: Blazor renders it again only for another name.
+    private sealed class NamedChip : ComponentBase
+    {
+        [Parameter]
+        public string Name { get; set; } = "";
+
+        protected override void BuildRenderTree(RenderTreeBuilder builder)
+        {
+            builder.OpenComponent<ComboboxChip>(0);
+            builder.AddComponentParameter(1, "data-testid", "chip-" + Name);
+            builder.AddComponentParameter(2, "ChildContent", (RenderFragment)(chip =>
+            {
+                chip.AddContent(0, Name);
+                chip.OpenComponent<ComboboxChipRemove>(1);
+                chip.CloseComponent();
+            }));
+            builder.CloseComponent();
+        }
     }
 
     // A JS runtime for one title: the held module's import stays pending until Release; every other import resolves at once.

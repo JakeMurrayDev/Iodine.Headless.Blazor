@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { delayCircuit } from './helpers';
+import { delayCircuit, writeClipboard } from './helpers';
 import { recorded } from './combobox.helpers';
 import { expect, test, type RenderMode } from './helpers/test';
 
@@ -19,6 +19,7 @@ const combobox = (query: Record<string, string> = {}): Root => ({ fixture: 'comb
 const autocomplete = (mode: string, query: Record<string, string> = {}): Root => ({ fixture: 'autocomplete-root', query: { items: 'cities', mode, ...query } });
 
 const ROOTS = {
+  Combobox: combobox(),
   'Combobox with autoHighlight': combobox({ autoHighlight: 'true' }),
   'Combobox with Bern selected': combobox({ defaultValue: 'Bern' }),
   'Combobox of several values with Bern selected': combobox({ case: 'chips', defaultValues: 'Bern' }),
@@ -67,6 +68,11 @@ const rows: [keyof typeof ROOTS, string, Ending][] = [
   ['Combobox of several values with Bern selected and autoHighlight', 'l Enter ArrowLeft Backspace', { text: '', value: 'Bern:none', chips: 'Bern' }],
   ['Combobox of several values with Bern, Oslo and Lima selected', 'ArrowLeft ArrowLeft ArrowLeft Delete Delete', { text: '', value: 'Lima:none', chips: 'Lima' }],
   ['Combobox of several values with Bern, Oslo and Lima selected', 'ArrowLeft Backspace Backspace', { text: '', value: 'Bern:none', chips: 'Bern' }],
+  // A key that means nothing to the input leaves the arrow and the Enter before it alone; a shortcut that edits the text ends an
+  // Enter's wait, which would submit the form or choose from a list nobody saw.
+  ['Combobox', 'l ArrowDown Enter PageDown', { text: 'Oslo', value: 'Oslo:item-press' }],
+  ['Combobox', 'l ArrowDown Enter F8', { text: 'Oslo', value: 'Oslo:item-press' }],
+  ['mode="list" with autoHighlight', 'l Enter ControlOrMeta+Backspace x', { text: 'x', value: 'x:input-change', open: true }],
 ];
 
 const input = (page: Page): Locator => page.getByTestId('input');
@@ -181,4 +187,96 @@ for (const root of ['mode="inline"', 'mode="both" with autoHighlight'] as const)
       await endsAs(page, fixture, { text: 'Oslo', value: 'Oslo:item-press' }, 3 * delay);
     });
   }
+}
+
+// The independent review of 2026-12-23. A held key repeats faster than C# answers. Its repeats waited, and went on removing chips
+// or moving the highlight for seconds after the key was let go, so the Enter chose another item than the person had stopped at.
+const MANY = Array.from({ length: 40 }, (_, index) => `v${index}`);
+const REPEAT = 33;
+
+async function hold(page: Page, key: string, until: () => Promise<boolean>): Promise<void> {
+  do {
+    await page.keyboard.down(key);
+    // The keyboard's own repeat.
+    await page.waitForTimeout(REPEAT);
+  } while (!(await until()));
+  await page.keyboard.up(key);
+}
+
+for (const delay of [50, 100]) {
+  test(`port: a Backspace held on the chips and let go removes no more of them: ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    if (mode === 'server') {
+      await delayCircuit(page, delay);
+    }
+    await open(page, mode, combobox({ case: 'chips', items: MANY.join('|'), defaultValues: MANY.join(',') }));
+    const chips = page.locator('[aria-label^="Remove "]');
+    await hold(page, 'Backspace', async () => (await chips.count()) <= 35);
+    const left = await chips.count();
+    await page.waitForTimeout(1_500);
+    // The one that was on its way.
+    expect(await chips.count()).toBeGreaterThanOrEqual(left - 1);
+  });
+
+  test(`port: an ArrowDown held behind an emptied text and let go stays on its item, which Enter chooses: ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    if (mode === 'server') {
+      await delayCircuit(page, delay);
+    }
+    const fixture = await open(page, mode, combobox({ items: MANY.join('|') }));
+    await type(page, 'v Backspace', 60);
+    const highlighted = page.locator('[role=option][data-highlighted]');
+    const at = async (): Promise<string> => (await highlighted.allTextContents()).join();
+    await hold(page, 'ArrowDown', async () => /^v([5-9]|\d\d)$/.test(await at()));
+    const seen = await at();
+    await page.waitForTimeout(4 * delay);
+    expect(await at()).toBe(seen);
+    await page.keyboard.press('Enter');
+    await endsAs(page, fixture, { text: seen, value: `${seen}:item-press` }, 3 * delay);
+  });
+}
+
+// What the person clicks after the keys is the last word: the keys that still wait then choose nothing over it.
+// Their choice came up to a second behind the click.
+const LATER = 1_500;
+for (const [pace, delay] of [[15, 50], [75, 100]] as const) {
+  for (const keys of ['l ArrowDown Enter', 'l Backspace ArrowDown Enter', 'l Escape ArrowDown Enter']) {
+    test(`port: Clear pressed right behind ${keys} leaves no value: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, delay);
+      }
+      const fixture = await open(page, mode, combobox({ defaultValue: 'Lima', clear: 'true' }));
+      const box = (await page.getByTestId('clear').boundingBox())!;
+      await type(page, `ControlOrMeta+a ${keys}`, pace);
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await page.waitForTimeout(LATER);
+      expect((await recorded(fixture, 'data-value-changes')).at(-1)).toMatch(/^null:/);
+      await expect(input(page)).toHaveValue('');
+    });
+  }
+
+  test(`port: the remove button of a chip pressed right behind l ArrowDown Enter removes it for good: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    if (mode === 'server') {
+      await delayCircuit(page, delay);
+    }
+    const fixture = await open(page, mode, ROOTS['Combobox of several values with Bern, Oslo and Lima selected']);
+    const box = (await page.getByLabel('Remove Oslo').boundingBox())!;
+    await type(page, 'l ArrowDown Enter', pace);
+    // The Enter takes Oslo out itself where it has run, and the press then meets no Oslo.
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForTimeout(LATER);
+    expect((await recorded(fixture, 'data-value-changes')).at(-1)).not.toContain('Oslo');
+  });
+
+  test(`port: a paste behind a select-all that waits replaces the text: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode, browserName }) => {
+    test.skip(browserName !== 'chromium', 'the clipboard needs a click or a permission in the other browsers');
+    if (mode === 'server') {
+      await delayCircuit(page, delay);
+    }
+    const fixture = await open(page, mode, combobox());
+    await writeClipboard(page, 'bern');
+    await type(page, 'l ArrowDown ControlOrMeta+a ControlOrMeta+v', pace);
+    await expect(input(page)).toHaveValue('bern');
+    await page.waitForTimeout(6 * delay);
+    await expect(input(page)).toHaveValue('bern');
+    expect((await recorded(fixture, 'data-input-changes')).at(-1)).toBe('bern:input-change');
+  });
 }
