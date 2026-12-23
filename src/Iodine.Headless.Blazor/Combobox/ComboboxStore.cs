@@ -32,12 +32,19 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
     private int typedMembership = -1;
 
+    // The review of issues 541, 544 and 545 (2026-12-21): whether the last List part unmounted and none has mounted since. A typed
+    // change that opens the popup again renders the input before the Portal's content, so the acknowledgement waits for the List
+    // the open mounts, as it waits for a mounted one's render.
+    private bool listUnmounted;
+
     private int popupParts;
 
     // The unmount's cleanups that have started and not given the input its text (UnmountCleanupPending).
     private int unmountCleanups;
 
     private bool inputFocusPending;
+
+    private int highlightCallbacks;
 
     /// <summary>Occurs when a part that the session's options read registered or left, such as an empty state.</summary>
     public event Action? SessionInputsChanged;
@@ -50,6 +57,11 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
     /// <summary>Occurs after a close by focus-out or an outside press while the input is inside the popup, for the field's touched state.</summary>
     public event Action? ClosedFromInsidePopup;
+
+    // The review of the issue 541, 544 and 545 fixes (2026-12-21): the input sends the highlighted index with the text a highlight
+    // writes (ComboboxOptions.Highlighted); while a highlight's callbacks run, the text may not be written yet.
+    /// <summary>Occurs when the callbacks of the highlights reported last have run, and the label a highlight fills the input with is written.</summary>
+    public event Action? HighlightAnswered;
 
     /// <summary>Occurs when the unmount's cleanup has given the input its text, for the input's update.</summary>
     public event Action? UnmountCleanupEnded;
@@ -97,7 +109,7 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     // a report was on its way once C# acknowledges it, so the acknowledgement must reach the page after the List's render of
     // the items the report left; on Server an interop call goes at once while a render can wait for the acknowledgements of
     // earlier batches (just after an open, many are in flight).
-    /// <summary>Gets a value indicating whether a mounted list has not rendered the filtered items a typed report left yet.</summary>
+    /// <summary>Gets a value indicating whether a mounted list, or the list an open mounts again, has not rendered the filtered items a typed report left yet.</summary>
     public bool ItemsRenderPending
     {
         get
@@ -105,6 +117,11 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
             if (typedMembership < 0)
             {
                 return false;
+            }
+
+            if (renderedLists.Count == 0)
+            {
+                return listUnmounted && State.Lifecycle.EffectiveOpen;
             }
 
             foreach (int rendered in renderedLists.Values)
@@ -118,6 +135,14 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
             return false;
         }
     }
+
+    // The review of issues 541, 544 and 545 (2026-12-21; settled by that fix, not by the owner, who may overturn it): Base UI
+    // writes an Autocomplete's inline completion in the commit of the typed text (AriaCombobox.tsx:1104-1113, AutocompleteRoot.tsx:
+    // 90-105), so the key after a letter edits the completion. Here the completion follows the list's answer to the highlight,
+    // a round trip after the typed report on Server, so the input's acknowledgement, which releases the keys typed behind the
+    // text, waits for it as it waits for the items (ItemsRenderPending), within the same bound.
+    /// <summary>Gets a value indicating whether the inline completion a typed text's first match brings has still to be written.</summary>
+    public abstract bool CompletionPending { get; }
 
     /// <summary>Gets a value indicating whether a list part is mounted, shown or not.</summary>
     public bool HasListPart => renderedLists.Count > 0;
@@ -154,6 +179,12 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
     /// <summary>Gets when the engine highlights the first item by itself.</summary>
     public abstract ComboboxAutoHighlightMode AutoHighlight { get; }
+
+    /// <summary>Gets a value indicating whether a highlight writes the item's label into the input, an Autocomplete's inline completion.</summary>
+    public abstract bool HighlightFillsInput { get; }
+
+    /// <summary>Gets a value indicating whether the callbacks of a highlight run, which may still write its label into the input.</summary>
+    public bool HighlightCallbacksRunning => highlightCallbacks > 0;
 
     /// <summary>Gets the name the value is submitted under, the root's or its field's.</summary>
     public abstract string? Name { get; }
@@ -256,7 +287,13 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
     /// <summary>Counts a mounted list part, whose renders of the filtered items <see cref="ItemsRenderPending"/> follows; again for the same part, nothing.</summary>
     /// <param name="part">The list part.</param>
-    public void RegisterListPart(object part) => renderedLists.TryAdd(part, -1);
+    public void RegisterListPart(object part)
+    {
+        if (renderedLists.TryAdd(part, -1))
+        {
+            listUnmounted = false;
+        }
+    }
 
     /// <summary>Uncounts a list part that unmounted.</summary>
     /// <param name="part">The list part.</param>
@@ -271,6 +308,7 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
         if (renderedLists.Count == 0)
         {
             typedMembership = -1;
+            listUnmounted = true;
         }
 
         if (pending && !ItemsRenderPending)
@@ -297,15 +335,21 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
         }
     }
 
-    /// <summary>Stops waiting for the lists' render of the filtered items a typed report left, past the input's bound.</summary>
+    /// <summary>Stops waiting for the lists' render of the filtered items a typed report left, and for its completion, past the input's bound.</summary>
     public void AbandonItemsRender()
     {
-        if (typedMembership < 0)
+        bool completion = CompletionPending;
+        if (typedMembership < 0 && !completion)
         {
             return;
         }
 
         typedMembership = -1;
+        if (completion)
+        {
+            AbandonCompletion();
+        }
+
         ItemsRendered?.Invoke();
     }
 
@@ -408,6 +452,24 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
     /// <summary>Raises <see cref="ClosedFromInsidePopup"/>.</summary>
     protected void NotifyClosedFromInsidePopup() => ClosedFromInsidePopup?.Invoke();
+
+    /// <summary>Stops waiting for the completion of the latest typed text, past the input's bound (<see cref="CompletionPending"/>).</summary>
+    protected abstract void AbandonCompletion();
+
+    /// <summary>Raises <see cref="ItemsRendered"/> once the completion the input's acknowledgement waited for is written (<see cref="CompletionPending"/>).</summary>
+    protected void NotifyCompletionWritten() => ItemsRendered?.Invoke();
+
+    /// <summary>Counts a highlight whose callbacks run from here, until <see cref="EndHighlightCallbacks"/>.</summary>
+    protected void BeginHighlightCallbacks() => highlightCallbacks++;
+
+    /// <summary>Ends what <see cref="BeginHighlightCallbacks"/> began; the last to end raises <see cref="HighlightAnswered"/>.</summary>
+    protected void EndHighlightCallbacks()
+    {
+        if (--highlightCallbacks == 0)
+        {
+            HighlightAnswered?.Invoke();
+        }
+    }
 
     /// <summary>Notes that the unmount's cleanup is to run (<see cref="UnmountCleanupPending"/>), before the unmount's record is written.</summary>
     protected void BeginUnmountCleanup() => unmountCleanups++;
@@ -615,6 +677,14 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
     private bool highlightDeferred;
 
+    // CompletionPending: the typed report whose handler runs, the typed query's first item taken and its completion not yet
+    // written, and whether the input's bound gave up waiting for the latest typed text's completion.
+    private int completionReport;
+
+    private bool completionSettling;
+
+    private bool completionAbandoned;
+
     private (bool Emitted, TValue? Value, int Index) lastHighlight;
 
     private string syncedLabel = string.Empty;
@@ -724,6 +794,11 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     public override int InputAck => inputAck;
 
     /// <inheritdoc />
+    public override bool CompletionPending =>
+        inputs.HighlightFillsInput && inputs.AutoHighlight != ComboboxAutoHighlightMode.Off && !completionAbandoned
+        && ((completionReport != 0 && completionReport == inputSeq) || completionSettling || (pendingHighlight is { HasQuery: true } && (IsOpen || State.Inline) && (HasStoreCandidates ? filtered.Flat.Count : renderedValues.Length) > 0));
+
+    /// <inheritdoc />
     public override Task InputChangeSettled => inputChangeHandling;
 
     /// <inheritdoc />
@@ -740,6 +815,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
     /// <inheritdoc />
     public override ComboboxAutoHighlightMode AutoHighlight => inputs.AutoHighlight;
+
+    /// <inheritdoc />
+    public override bool HighlightFillsInput => inputs.HighlightFillsInput;
 
     /// <inheritdoc />
     public override bool InputControlled => inputValueState.IsControlled;
@@ -907,6 +985,8 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         // The Combobox audit's F4 (2026-12-01): the newest report received; a handler whose report is older after an await is
         // superseded (the independent review, 2026-12-01), and a commit acknowledges its own report.
         inputSeq = seq;
+        completionAbandoned = false;
+        completionReport = (typed || compositionEnd) && !composing && inputs.HighlightFillsInput && text.AsSpan().Trim().Length != 0 ? seq : 0;
 
         // The independent review of the audit's F1 (2026-12-01): an autofill still waiting for the items is the browser's change
         // of that moment; any later change of the input supersedes it.
@@ -918,10 +998,12 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         // Issue 541: Base UI highlights a typed text's first item in that change's commit (AriaCombobox.tsx:1104-1113), and a
         // text emptied after it keeps the place (:1123-1189), so the next arrow moves on from it and Enter chooses it. Here the
         // highlight waits for the batch boundary, a round trip after the render on Server, and an emptied text typed within
-        // that time took the request over. The earlier text's highlight is placed first, as its commit placed it, where the
-        // emptied text leaves the popup open (ComboboxInput.tsx:296-306); the reconciliation after it reports the item there.
-        bool keepsOpen = text.Length != 0 || State.InputInsidePopup || inputs.OpenOnInputClick;
-        Task earlier = (typed || compositionEnd) && !composing && !handlingEvent && keepsOpen && text.Trim().Length == 0 ? PlaceQueryHighlightAsync() : Task.CompletedTask;
+        // that time took the request over. The earlier text's highlight is placed first, as its commit placed it; where the
+        // emptied text leaves the popup open (ComboboxInput.tsx:296-306), the reconciliation after it reports the item there.
+        // Where the emptied text closes the popup, Base UI keeps the index through the close, so an arrow during the exit opens
+        // the list on it, and Enter chooses it (the review of issues 541, 544 and 545, 2026-12-21; settled by that fix, not by the
+        // owner, who may overturn it).
+        Task earlier = (typed || compositionEnd) && !composing && !handlingEvent && text.AsSpan().Trim().Length == 0 ? PlaceQueryHighlightAsync() : Task.CompletedTask;
         Task handling = RunInputChangeAsync(text, typed, composing, @event, seq, compositionEnd);
         if (!earlier.IsCompleted)
         {
@@ -1714,6 +1796,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     }
 
     /// <inheritdoc />
+    protected override void AbandonCompletion() => completionAbandoned = true;
+
+    /// <inheritdoc />
     protected override void OnUnmount()
     {
         base.OnUnmount();
@@ -1750,20 +1835,39 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
     private async Task SetIndicesAsync(int? activeIndex, EventSnapshot? @event, bool fromModule, bool clearSelectedIndex = false)
     {
-        ComboboxStoreState state = State;
-        if (state.ActiveIndex != activeIndex || (clearSelectedIndex && state.SelectedIndex is not null))
+        // The review of the issue 541, 544 and 545 fixes (2026-12-21): where the highlight fills the input, the index the input
+        // sends waits from the write on for the label the emission writes (ComboboxOptions.Highlighted).
+        bool fills = inputs.HighlightFillsInput;
+        if (fills)
         {
-            Write(state with { ActiveIndex = activeIndex, SelectedIndex = clearSelectedIndex ? null : state.SelectedIndex });
+            BeginHighlightCallbacks();
         }
 
-        // A request equal to the module's mirror is not sent: on Server a typed change's clear, answered a round trip late,
-        // would otherwise overwrite a highlight the user moved since (the mirror already shows none for the typing).
-        if (!fromModule && requestHighlight is not null && listBehavior?.HighlightedIndex != activeIndex)
+        try
         {
-            await requestHighlight(activeIndex);
-        }
+            ComboboxStoreState state = State;
+            if (state.ActiveIndex != activeIndex || (clearSelectedIndex && state.SelectedIndex is not null))
+            {
+                Write(state with { ActiveIndex = activeIndex, SelectedIndex = clearSelectedIndex ? null : state.SelectedIndex });
+            }
 
-        await EmitHighlightAsync(activeIndex, @event);
+            // A request equal to the module's mirror is not sent: on Server a typed change's clear, answered a round trip late,
+            // would otherwise overwrite a highlight the user moved since (the mirror already shows none for the typing). The mirror
+            // counts a request still on its way, which the module applies after the report it last sent (the root-a race, 2026-12-21).
+            if (!fromModule && requestHighlight is not null && listBehavior?.ExpectedHighlightedIndex != activeIndex)
+            {
+                await requestHighlight(activeIndex);
+            }
+
+            await EmitHighlightAsync(activeIndex, @event);
+        }
+        finally
+        {
+            if (fills)
+            {
+                EndHighlightCallbacks();
+            }
+        }
     }
 
     // Base UI's `store.set('activeIndex', …)` in the post-commit highlight (AriaCombobox.tsx:1104-1202): the index moves, and
@@ -1777,7 +1881,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
 
         // No state machine of its own (ADR 16): the request's task is the caller's to await.
-        return requestHighlight is not null && listBehavior?.HighlightedIndex != activeIndex ? requestHighlight(activeIndex) : Task.CompletedTask;
+        return requestHighlight is not null && listBehavior?.ExpectedHighlightedIndex != activeIndex ? requestHighlight(activeIndex) : Task.CompletedTask;
     }
 
     private async Task EmitHighlightAsync(int? index, EventSnapshot? @event)
@@ -1809,7 +1913,23 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             return Task.CompletedTask;
         }
 
-        return callback(value, new HighlightEventDetails(HighlightReason.From(@event), index, @event));
+        HighlightEventDetails details = new(HighlightReason.From(@event), index, @event);
+        return inputs.HighlightFillsInput ? InvokeFillingHighlightedAsync(callback, value, details) : callback(value, details);
+    }
+
+    // The review of the issue 541, 544 and 545 fixes (2026-12-21): counted from before the callback, whose synchronous part can
+    // write the label.
+    private async Task InvokeFillingHighlightedAsync(Func<TValue?, HighlightEventDetails, Task> callback, TValue? value, HighlightEventDetails details)
+    {
+        BeginHighlightCallbacks();
+        try
+        {
+            await callback(value, details);
+        }
+        finally
+        {
+            EndHighlightCallbacks();
+        }
     }
 
     private ChangeEventDetails CreateDetails(EventReason reason, EventSnapshot? @event, bool? isItemPress = null) =>
@@ -2329,6 +2449,16 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             highlightDeferred = false;
             await ResolvePendingHighlightAsync();
         }
+
+        // CompletionPending: the handler and the highlight it resolved ran; a query whose list has still to render waits on.
+        if (seq != 0 && completionReport == seq)
+        {
+            completionReport = 0;
+            if (!CompletionPending)
+            {
+                NotifyCompletionWritten();
+            }
+        }
     }
 
     private async Task HandleInputChangeCoreAsync(string text, bool typed, bool composing, EventSnapshot @event, int report)
@@ -2413,6 +2543,14 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
 
         await MaybeOpenOnInputAsync(text.Trim(), typed, autoHighlight, @event);
+
+        // The root-a race (2026-12-21): a change overtaken while its open or highlight clear waited for the page leaves the
+        // highlight to the newer change, which may have restored the selected item.
+        if (report != inputSeq)
+        {
+            return;
+        }
+
         if (IsOpen && State.ActiveIndex is not null && !autoHighlight)
         {
             await ClearHighlightAsync(@event);
@@ -2454,138 +2592,153 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             return;
         }
 
-        DiscardClosedQueryHighlight();
-
-        // AriaCombobox.tsx:1088-1093: a kept-mounted dialog hides its inline list on close, so a pending query-clear restore is
-        // discarded before it can overwrite the cleared highlight or report an item of the unfiltered list.
-        if (!IsOpen && State.Inline && ListInsideOtherPopup)
+        // CompletionPending: the input's acknowledgement held for the completion goes once it is written, or once none comes.
+        bool completing = CompletionPending;
+        try
         {
-            pendingHighlight = null;
-            return;
-        }
+            DiscardClosedQueryHighlight();
 
-        // AriaCombobox.tsx:1089-1235, the post-commit highlight: the typed query's first item, the clear's restore, and the
-        // reconciliation of an index the filtered list no longer holds. The microtask of :1138 maps to this boundary (ADR 01
-        // decision 3: no C# microtasks; its purpose is "after every write of this commit"). Base UI's effect runs when its
-        // dependencies change (:1229-1241), so this runs when they moved since the last run; the rendered registry stands
-        // for the items that register in Base UI's commit and reach C# with the module's order report here.
-        HighlightDependencies dependencies = new(
-            State.ActiveIndex,
-            inputs.AutoHighlight,
-            State.HasItems,
-            HasFilteredItemsInput,
-            State.MembershipRevision,
-            State.Inline,
-            IsOpen,
-            State.InputValue,
-            renderedValues,
-            pendingHighlight is not null);
-        if (resolvedFor == dependencies)
-        {
-            return;
-        }
-
-        resolvedFor = dependencies;
-        IReadOnlyList<TValue> candidates = CandidateValues();
-        if (pendingHighlight is { } pending)
-        {
-            bool navigable = IsOpen || State.Inline;
-            if (pending.HasQuery)
+            // AriaCombobox.tsx:1088-1093: a kept-mounted dialog hides its inline list on close, so a pending query-clear restore is
+            // discarded before it can overwrite the cleared highlight or report an item of the unfiltered list.
+            if (!IsOpen && State.Inline && ListInsideOtherPopup)
             {
-                if (TakeQueryHighlight(candidates))
-                {
-                    await MoveActiveIndexAsync(0);
-                }
-            }
-            else if (State.InputValue.Trim().Length == 0)
-            {
-                // Base UI's restore runs after the commit in which the items registered (AriaCombobox.tsx:1089-1235); the
-                // rendered registry reaches C# with the module's order report, which can follow this boundary. A selection
-                // the registry does not hold yet waits for the next report, once, and nothing is reconciled against the old
-                // order; after that report the restore resolves, consumed when the selection is still absent.
-                bool selectionPresent = Multiple ? SelectedValues.Count > 0 : Single && singlePresent;
-                if (navigable && selectionPresent && !State.HasItems && !HasFilteredItemsInput && !pending.HasToggledValue && restoreWaitedOn is null
-                    && FindSelectedIndexIn(candidates) is null)
-                {
-                    restoreWaitedOn = renderedValues;
-                    return;
-                }
-
-                if (ReferenceEquals(restoreWaitedOn, renderedValues))
-                {
-                    return;
-                }
-
-                restoreWaitedOn = null;
                 pendingHighlight = null;
+                return;
+            }
 
-                // AriaCombobox.tsx:1129-1137 (design point 11 of M5 track 11, settled by the orchestrator 2026-11-12): the first-item
-                // reset of an always-highlighted Autocomplete is synchronous in Base UI, before a directly rendered list closes,
-                // so a list with no Popup part, which stays visible after the clear's close, takes it too.
-                if ((navigable || !PopupMounted) && inputs.AutoHighlight == ComboboxAutoHighlightMode.Always && !pending.Selection
-                    && State.SelectionMode == ComboboxSelectionMode.None)
+            // AriaCombobox.tsx:1089-1235, the post-commit highlight: the typed query's first item, the clear's restore, and the
+            // reconciliation of an index the filtered list no longer holds. The microtask of :1138 maps to this boundary (ADR 01
+            // decision 3: no C# microtasks; its purpose is "after every write of this commit"). Base UI's effect runs when its
+            // dependencies change (:1229-1241), so this runs when they moved since the last run; the rendered registry stands
+            // for the items that register in Base UI's commit and reach C# with the module's order report here.
+            HighlightDependencies dependencies = new(
+                State.ActiveIndex,
+                inputs.AutoHighlight,
+                State.HasItems,
+                HasFilteredItemsInput,
+                State.MembershipRevision,
+                State.Inline,
+                IsOpen,
+                State.InputValue,
+                renderedValues,
+                pendingHighlight is not null);
+            if (resolvedFor == dependencies)
+            {
+                return;
+            }
+
+            resolvedFor = dependencies;
+            IReadOnlyList<TValue> candidates = CandidateValues();
+            if (pendingHighlight is { } pending)
+            {
+                bool navigable = IsOpen || State.Inline;
+                if (pending.HasQuery)
                 {
-                    await MoveActiveIndexAsync(0);
-                }
-
-                if (navigable)
-                {
-
-                    bool hasSelection = Multiple ? SelectedValues.Count > 0 : Single && singlePresent;
-                    if (hasSelection)
+                    if (TakeQueryHighlight(candidates))
                     {
-                        int toggled = pending.HasToggledValue ? ItemEquality.FindItemIndex(Slots(candidates), pending.ToggledValue!, inputs.IsItemEqualToValue) : -1;
-                        int? next = toggled != -1 ? toggled : FindSelectedIndexIn(candidates);
-                        await MoveActiveIndexAsync(next);
-                    }
-                    else if (pending.Selection)
-                    {
-                        await MoveActiveIndexAsync(null);
-                    }
-                    else if (inputs.AutoHighlight == ComboboxAutoHighlightMode.Always)
-                    {
+                        // The reconciliation below emits the item, which an Autocomplete writes into the input.
+                        completionSettling = inputs.HighlightFillsInput;
                         await MoveActiveIndexAsync(0);
                     }
                 }
-            }
-        }
-
-        if (!IsOpen && !State.Inline)
-        {
-            return;
-        }
-
-        // AriaCombobox.tsx:1192-1227 (the Autocomplete audit's F4, 2026-12-01): the paths above write the index only, as Base
-        // UI's `store.set('activeIndex', …)` does; this reconciliation emits once, when the highlighted item changed.
-        if (State.ActiveIndex is not int active)
-        {
-            if (inputs.AutoHighlight == ComboboxAutoHighlightMode.Always && candidates.Count > 0)
-            {
-                await MoveActiveIndexAsync(0);
-                active = 0;
-            }
-            else
-            {
-                // Base UI's emitHighlight(undefined, -1) is a no-op when nothing was emitted; checked here, so the common
-                // path calls no async method (ADR 16).
-                if (lastHighlight.Emitted)
+                else if (State.InputValue.Trim().Length == 0)
                 {
-                    await EmitHighlightAsync(null, null);
-                }
+                    // Base UI's restore runs after the commit in which the items registered (AriaCombobox.tsx:1089-1235); the
+                    // rendered registry reaches C# with the module's order report, which can follow this boundary. A selection
+                    // the registry does not hold yet waits for the next report, once, and nothing is reconciled against the old
+                    // order; after that report the restore resolves, consumed when the selection is still absent.
+                    bool selectionPresent = Multiple ? SelectedValues.Count > 0 : Single && singlePresent;
+                    if (navigable && selectionPresent && !State.HasItems && !HasFilteredItemsInput && !pending.HasToggledValue && restoreWaitedOn is null
+                        && FindSelectedIndexIn(candidates) is null)
+                    {
+                        restoreWaitedOn = renderedValues;
+                        return;
+                    }
 
+                    if (ReferenceEquals(restoreWaitedOn, renderedValues))
+                    {
+                        return;
+                    }
+
+                    restoreWaitedOn = null;
+                    pendingHighlight = null;
+
+                    // AriaCombobox.tsx:1129-1137 (design point 11 of M5 track 11, settled by the orchestrator 2026-11-12): the first-item
+                    // reset of an always-highlighted Autocomplete is synchronous in Base UI, before a directly rendered list closes,
+                    // so a list with no Popup part, which stays visible after the clear's close, takes it too.
+                    if ((navigable || !PopupMounted) && inputs.AutoHighlight == ComboboxAutoHighlightMode.Always && !pending.Selection
+                        && State.SelectionMode == ComboboxSelectionMode.None)
+                    {
+                        await MoveActiveIndexAsync(0);
+                    }
+
+                    if (navigable)
+                    {
+
+                        bool hasSelection = Multiple ? SelectedValues.Count > 0 : Single && singlePresent;
+                        if (hasSelection)
+                        {
+                            int toggled = pending.HasToggledValue ? ItemEquality.FindItemIndex(Slots(candidates), pending.ToggledValue!, inputs.IsItemEqualToValue) : -1;
+                            int? next = toggled != -1 ? toggled : FindSelectedIndexIn(candidates);
+                            await MoveActiveIndexAsync(next);
+                        }
+                        else if (pending.Selection)
+                        {
+                            await MoveActiveIndexAsync(null);
+                        }
+                        else if (inputs.AutoHighlight == ComboboxAutoHighlightMode.Always)
+                        {
+                            await MoveActiveIndexAsync(0);
+                        }
+                    }
+                }
+            }
+
+            if (!IsOpen && !State.Inline)
+            {
                 return;
             }
-        }
 
-        if (active >= candidates.Count && (State.HasItems || HasFilteredItemsInput))
-        {
-            await SetIndicesAsync(null, null, fromModule: false);
-            return;
-        }
+            // AriaCombobox.tsx:1192-1227 (the Autocomplete audit's F4, 2026-12-01): the paths above write the index only, as Base
+            // UI's `store.set('activeIndex', …)` does; this reconciliation emits once, when the highlighted item changed.
+            if (State.ActiveIndex is not int active)
+            {
+                if (inputs.AutoHighlight == ComboboxAutoHighlightMode.Always && candidates.Count > 0)
+                {
+                    await MoveActiveIndexAsync(0);
+                    active = 0;
+                }
+                else
+                {
+                    // Base UI's emitHighlight(undefined, -1) is a no-op when nothing was emitted; checked here, so the common
+                    // path calls no async method (ADR 16).
+                    if (lastHighlight.Emitted)
+                    {
+                        await EmitHighlightAsync(null, null);
+                    }
 
-        if (active < candidates.Count && (!lastHighlight.Emitted || lastHighlight.Index != active || !ItemEquality.Compare(candidates[active], lastHighlight.Value!, inputs.IsItemEqualToValue)))
+                    return;
+                }
+            }
+
+            if (active >= candidates.Count && (State.HasItems || HasFilteredItemsInput))
+            {
+                await SetIndicesAsync(null, null, fromModule: false);
+                return;
+            }
+
+            if (active < candidates.Count && (!lastHighlight.Emitted || lastHighlight.Index != active || !ItemEquality.Compare(candidates[active], lastHighlight.Value!, inputs.IsItemEqualToValue)))
+            {
+                await EmitHighlightAsync(active, null);
+            }
+        }
+        finally
         {
-            await EmitHighlightAsync(active, null);
+            completionSettling = false;
+            if (completing && !CompletionPending)
+            {
+                NotifyCompletionWritten();
+            }
         }
     }
 

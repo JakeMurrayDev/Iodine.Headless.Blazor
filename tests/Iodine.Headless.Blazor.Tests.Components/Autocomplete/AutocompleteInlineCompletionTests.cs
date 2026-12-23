@@ -111,6 +111,44 @@ public sealed class AutocompleteInlineCompletionTests : IDisposable
         Assert.Equal("banana", Text(cut));
     }
 
+    // The review of the issue 541, 544 and 545 fixes (2026-12-21): Base UI writes the label an arrow highlights in the arrow's
+    // commit (AutocompleteRoot.tsx:90-105). On Server the keys typed behind the arrow wait until C# answered the highlight the
+    // list shows, so the input sends the index with the label, and not before the consumer's OnItemHighlighted let it be written.
+    [Fact(DisplayName = "port: the input of a root whose highlight fills it sends the highlighted index once its label is written")]
+    [Trait("Requirement", "AUT-STA-05")]
+    public async Task The_input_sends_the_highlighted_index_once_its_label_is_written()
+    {
+        TaskCompletionSource consumer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Dictionary<string, object?> parameters = Parameters(AutocompleteMode.Both);
+        parameters["OnItemHighlighted"] = EventCallback.Factory.Create<AutocompleteItemHighlightedEventArgs<string>>(this, _ => consumer.Task);
+        IRenderedComponent<AutocompleteHarness> cut = test.Context.Render<AutocompleteHarness>(p => p.Add(x => x.RootParameters, parameters));
+        await TypeAsync(cut, "a");
+        Assert.Contains("\"highlighted\":-1", test.LastInputOptions(), StringComparison.Ordinal);
+
+        await HighlightAsync(cut, 1, "banana", ComboboxTestContext.Key("ArrowDown"));
+        // A render meanwhile, the page's own, syncs the input while the label is still to come.
+        cut.Render();
+        string beforeLabel = test.LastInputOptions();
+        await cut.InvokeAsync(consumer.SetResult);
+        Assert.True(await test.InputSentAsync(options => options.Contains("\"highlighted\":1", StringComparison.Ordinal)));
+
+        Assert.Equal(1, cut.Instance.Root!.Store.State.ActiveIndex);
+        Assert.DoesNotContain("\"highlighted\":1", beforeLabel, StringComparison.Ordinal);
+        Assert.Contains("\"value\":\"banana\"", test.LastInputOptions(), StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "port: the input of a root whose highlight does not fill it sends no highlighted index")]
+    [Trait("Requirement", "AUT-STA-05")]
+    public async Task The_input_of_a_root_whose_highlight_does_not_fill_it_sends_no_highlighted_index()
+    {
+        IRenderedComponent<AutocompleteHarness> cut = Render(AutocompleteMode.List);
+        await TypeAsync(cut, "a");
+
+        await HighlightAsync(cut, 1, "banana", ComboboxTestContext.Key("ArrowDown"));
+
+        Assert.DoesNotContain("\"highlighted\"", test.LastInputOptions(), StringComparison.Ordinal);
+    }
+
     private static Dictionary<string, object?> Parameters(AutocompleteMode mode) =>
         new() { ["Items"] = s_items, ["DefaultOpen"] = true, ["Mode"] = mode };
 

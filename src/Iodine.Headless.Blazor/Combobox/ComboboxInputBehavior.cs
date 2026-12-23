@@ -95,6 +95,9 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
 
     private int sentInputAck;
 
+    // The review of the issue 541, 544 and 545 fixes (2026-12-21): the highlighted index the sent value follows (ComboboxOptions.Highlighted).
+    private int sentHighlighted = -1;
+
     // The number of the last Enter, or Escape before a typed open, that ran (ComboboxOptions.KeyAck).
     private int keyAck;
 
@@ -168,6 +171,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         {
             store.InputValueCommitted -= OnInputValueCommitted;
             store.ItemsRendered -= OnItemsRendered;
+            store.HighlightAnswered -= OnHighlightAnswered;
             store.UnmountCleanupEnded -= OnUnmountCleanupEnded;
             itemsRenderBound?.Dispose();
             itemsRenderBound = null;
@@ -224,6 +228,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         // ADR 04 Amendments 2026-11-03 (6): a committed text reaches the module's writer without a render of the input.
         store.InputValueCommitted += OnInputValueCommitted;
         store.ItemsRendered += OnItemsRendered;
+        store.HighlightAnswered += OnHighlightAnswered;
         store.UnmountCleanupEnded += OnUnmountCleanupEnded;
         twin.EnterCloseRequested += (snapshot, number) => ConsumerTasks.Observe(services.InvokeAsync, () => CloseByEnterAsync(snapshot, number), services.DispatchException);
         twin.EnterRan += AcknowledgeEnter;
@@ -491,8 +496,9 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         ComboboxStoreState state = root.State;
 
         // The F6 follow-up: while a list has not rendered the filtered items, the module keeps the text, the revision and the
-        // acknowledgement it has, and the newer ones go once the list has rendered them.
-        bool holdAck = sync.Handle is not null && root.ItemsRenderPending;
+        // acknowledgement it has, and the newer ones go once the list has rendered them; an Autocomplete's, also until the
+        // completion of the typed text is written (the store's CompletionPending, 2026-12-21).
+        bool holdAck = sync.Handle is not null && (root.ItemsRenderPending || root.CompletionPending);
         if (holdAck)
         {
             syncAfterItems = true;
@@ -503,6 +509,10 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             sentValue = state.InputValue;
             sentValueRevision = state.InputRevision;
             sentInputAck = root.InputAck;
+            if (!root.HighlightCallbacksRunning)
+            {
+                sentHighlighted = state.ActiveIndex ?? -1;
+            }
         }
 
         ComboboxOptions options = new()
@@ -530,6 +540,8 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
                 _ => null,
             },
             Emptied = root.OpenOnInputClick ? null : "close",
+            Completion = root.HighlightFillsInput && root.AutoHighlight != ComboboxAutoHighlightMode.Off ? "label" : null,
+            Highlighted = root.HighlightFillsInput ? sentHighlighted : null,
             Open = state.Lifecycle.EffectiveOpen,
             Mounted = state.Lifecycle.Mounted || root.UnmountCleanupPending,
             Rtl = Rtl,
@@ -764,6 +776,17 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
                 return;
             }
 
+            _ = Observe(SyncTwinAsync(lastElement));
+        }
+    }
+
+    // The review of the issue 541, 544 and 545 fixes (2026-12-21): the highlighted index goes once its label is written. While the
+    // acknowledgement is held for the items or the completion, the sync that releases it carries the index.
+    private void OnHighlightAnswered()
+    {
+        ComboboxStore root = Store;
+        if (!disposed && sync.Handle is not null && root.HighlightFillsInput && !syncAfterItems && !ackAfterRender && !root.ItemsRenderPending && !root.CompletionPending)
+        {
             _ = Observe(SyncTwinAsync(lastElement));
         }
     }

@@ -1551,8 +1551,8 @@ describe('an Escape on the popup C# opened again (port)', () => {
   });
 
   // A closed input with a value, its last update from the close: unmounted, and no list to name.
-  function setup(session: NonNullable<ListHarnessOptions['session']> = {}): { harness: ListHarness; input: HTMLInputElement; handle: TwinHandle; fake: FakeTwin } {
-    const harness = createListHarness({ reference: 'input', floatingRole: 'listbox', items: ['apple', 'banana'], itemAttributes: () => ({ role: 'option' }), list: { virtual: true, focusItemOnOpen: false }, session });
+  function setup(session: NonNullable<ListHarnessOptions['session']> = {}, keepMounted = false): { harness: ListHarness; input: HTMLInputElement; handle: TwinHandle; fake: FakeTwin } {
+    const harness = createListHarness({ reference: 'input', floatingRole: 'listbox', items: ['apple', 'banana'], itemAttributes: () => ({ role: 'option' }), list: { virtual: true, focusItemOnOpen: false }, session, keepMounted });
     cleanups.push(() => harness.dispose());
     const input = harness.reference as HTMLInputElement;
     input.value = 'banana';
@@ -1591,6 +1591,28 @@ describe('an Escape on the popup C# opened again (port)', () => {
     keyDown(input, 'Escape');
 
     expect(fake.reported('OnClear')).toHaveLength(0);
+  });
+
+  // The review of the issue 541, 544 and 545 fixes (2026-12-21): in Base UI a typed text opens the popup in its own commit, so an
+  // Escape right after it closes that popup. On Server the popup an earlier text opened can still be on the page, closing after
+  // an earlier Escape: the Escape went to it, the text's open came after it, and b, Escape, Backspace, l, Escape and Enter
+  // chose Oslo where WebAssembly submits the form. It is the Escape before the typed open arrived (the Autocomplete audit's F3).
+  it('port: on Server an Escape behind a typed text whose open awaits C#, while an earlier popup is still closing, is left to C#', () => {
+    const { harness, input, handle, fake } = setup({}, true);
+    const listId = `${harness.popup.token}-floating`;
+    harness.setOpen(true);
+    input.setAttribute('aria-expanded', 'true');
+    handle.update(options({ open: true, mounted: true, hasValue: true, listId }));
+    // The earlier Escape's close: the session is closed, the popup still on the page for its exit.
+    harness.setOpen(false);
+    input.setAttribute('aria-expanded', 'false');
+    handle.update(options({ open: false, mounted: true, hasValue: true, listId }));
+    const mounted = document.getElementById(listId) !== null;
+    typeInto(input, 'l');
+
+    keyDown(input, 'Escape');
+
+    expect([mounted, fake.reported<{ pendingOpen?: boolean }>('OnClear').map((request) => request.pendingOpen)]).toEqual([true, [true]]);
   });
 
   // CMB-KEY-05 stays: once the page shows the popup closed, the Escape is the closed one's, before the input's update too.
@@ -2089,6 +2111,154 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
     expect(clicks).toEqual(['apple']);
   });
 
+  // The review of issues 541, 544 and 545 (2026-12-21): Base UI 1.9.0 completes a typed letter in its own commit under
+  // autoHighlight (AriaCombobox.tsx:1104-1113, AutocompleteRoot.tsx:90-105), so a Backspace right after it shortens the
+  // completion, and an arrow then moves on from the first match: b, Backspace, ArrowDown and Enter choose Bergen.
+  it('port: on Server the keys typed behind a letter the root completes wait for the completion, and edit it', () => {
+    const completes = { selection: 'none', autoHighlight: 'input-change', completion: 'label' } as const;
+    const { harness, handle, listId, clicks, fake } = setupList(['Bern', 'Oslo', 'Bergen'], completes);
+    const input = harness.reference as HTMLInputElement;
+    const texts = (): string[] => fake.reported<ComboboxInputChange>('OnInputChange').map((change) => change.text);
+    typeInto(input, 'b');
+    const backspace = keyDown(input, 'Backspace');
+    keyDown(input, 'ArrowDown');
+    keyDown(input, 'Enter');
+    expect([backspace.defaultPrevented, input.value, texts()]).toEqual([true, 'b', ['b']]);
+
+    // C# renders the letter's items and highlights the first, then acknowledges the letter with its completion.
+    harness.setItems(['Bern', 'Bergen']);
+    harness.update({ highlight: { index: 0, revision: 1 } });
+    handle.update(options({ ...completes, open: true, mounted: true, listId, inputAck: 1, value: 'Bern', valueRevision: 1 }));
+    expect([input.value, texts(), clicks]).toEqual(['Ber', ['b', 'Ber'], []]);
+
+    // "Ber" keeps Bern first, which C# neither highlights again nor completes (the Autocomplete audit's F4).
+    handle.update(options({ ...completes, open: true, mounted: true, listId, inputAck: 2, value: 'Ber', valueRevision: 2 }));
+    expect(clicks).toEqual(['Bergen']);
+  });
+
+  // The same review: an arrow's completion is a round trip away on Server too, so a letter typed right after it met the text
+  // before it, not the completion Base UI shows. Holding the keys behind that letter for its own completion ran them on another
+  // item's label: v, i, Backspace, v, Enter chose Lima where WebAssembly chooses Bern. They are not held there.
+  it('port: on Server the keys typed behind a letter that follows an arrow of a root that completes are not held', () => {
+    const completes = { selection: 'none', autoHighlight: 'input-change', completion: 'label' } as const;
+    const { harness } = setupList(['Bern', 'Oslo', 'Lima'], completes);
+    const input = harness.reference as HTMLInputElement;
+    keyDown(input, 'ArrowDown');
+    typeInto(input, 'i');
+
+    expect(keyDown(input, 'Backspace').defaultPrevented).toBe(false);
+  });
+
+  // The review of the issue 541, 544 and 545 fixes (2026-12-21): in Base UI an arrow writes its item's label into the input of a
+  // root whose highlight fills it (AutocompleteRoot.tsx:90-105) in the arrow's own commit, so a key right after it edits that
+  // label. On Server the label is a round trip away: the keys typed meanwhile edited the text before it, and l, ArrowDown,
+  // ArrowDown, Backspace, Enter chose Oslo where WebAssembly chooses Lisbon.
+  it('port: on Server the keys typed behind an arrow of a root whose highlight fills the input wait for its label, and edit it', () => {
+    const fills = { selection: 'none', highlighted: -1 } as const;
+    const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo', 'Lisbon'], fills);
+    const input = harness.reference as HTMLInputElement;
+    const texts = (): string[] => fake.reported<ComboboxInputChange>('OnInputChange').map((change) => change.text);
+    keyDown(input, 'ArrowDown');
+    keyDown(input, 'ArrowDown');
+    const backspace = keyDown(input, 'Backspace');
+    expect([harness.activeIndex, backspace.defaultPrevented, input.value]).toEqual([1, true, '']);
+
+    // C# answers the first arrow's highlight: the second arrow's is still to come.
+    handle.update(options({ ...fills, open: true, mounted: true, listId, highlighted: 0, value: 'Bern', valueRevision: 1 }));
+    expect([input.value, texts()]).toEqual(['Bern', []]);
+
+    handle.update(options({ ...fills, open: true, mounted: true, listId, highlighted: 1, value: 'Oslo', valueRevision: 2 }));
+    expect([input.value, texts()]).toEqual(['Osl', ['Osl']]);
+  });
+
+  it('port: on WebAssembly the keys typed behind an arrow of a root whose highlight fills the input are not held, as the label is there', { tags: ['coverage'] }, () => {
+    const fills = { selection: 'none', highlighted: -1 } as const;
+    const { harness } = setupList(['Bern', 'Oslo', 'Lisbon'], fills, true);
+    const input = harness.reference as HTMLInputElement;
+    keyDown(input, 'ArrowDown');
+
+    expect(keyDown(input, 'Backspace').defaultPrevented).toBe(false);
+  });
+
+  it('port: on WebAssembly the keys typed behind a letter the root completes are not held, as the completion is there', { tags: ['coverage'] }, () => {
+    const completes = { selection: 'none', autoHighlight: 'input-change', completion: 'label' } as const;
+    const { harness } = setupList(['Bern', 'Oslo', 'Bergen'], completes, true);
+    const input = harness.reference as HTMLInputElement;
+    typeInto(input, 'b');
+
+    expect(keyDown(input, 'Backspace').defaultPrevented).toBe(false);
+  });
+
+  // The same review: an Escape among the keys held behind such a letter runs once the completion is there, and starts the hold
+  // of the keys behind it (interactions). A letter behind an Escape types at once there, onto the completion, which the popup's
+  // unmount takes back a round trip later on Server: l, Escape, l and Enter gave "Oslol" and submitted, where Base UI, whose
+  // unmount follows the close within a frame without an exit animation, and WebAssembly type "ll" and choose Lille.
+  it('port: on Server the keys held behind a completed letter and an Escape wait for the text the unmount gives back', async () => {
+    vi.useFakeTimers();
+    try {
+      const popup = createPopupHarness({ open: true, deferred: true });
+      cleanups.push(() => popup.dispose());
+      popup.attachSession({ session: { dismiss: {}, mounted: true } });
+      const input = document.createElement('input');
+      document.body.append(input);
+      popup.attachTrigger(input);
+      const floating = document.createElement('div');
+      document.body.append(floating);
+      popup.attachFloating(floating);
+      const completes = { selection: 'none', autoHighlight: 'input-change', completion: 'label' } as const;
+      const handle = createAttach(desktop)(input, options({ ...completes, open: true, mounted: true }), createFakeTwin().twin);
+      handles.push(handle);
+      input.focus();
+      typeInto(input, 'l');
+      ['Escape', 'l', 'Enter'].forEach((key) => keyDown(input, key));
+
+      // C# acknowledges the letter with its completion: the Escape runs and asks for the close.
+      handle.update(options({ ...completes, open: true, mounted: true, inputAck: 1, value: 'Oslo', valueRevision: 1 }));
+      const afterCompletion = input.value;
+
+      // The close commits and the popup leaves the page. The input's update that says it unmounted can come before the one that
+      // gives the typed text back, which clears the completion a render later.
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      popup.updateSession({ session: { mounted: false } });
+      floating.remove();
+      handle.update(options({ ...completes, open: false, mounted: false, inputAck: 1, value: 'Oslo', valueRevision: 1 }));
+      await vi.advanceTimersByTimeAsync(50);
+      const beforeText = input.value;
+      handle.update(options({ ...completes, open: false, mounted: false, inputAck: 1, value: 'l', valueRevision: 2 }));
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect([afterCompletion, beforeText, input.value]).toEqual(['Oslo', 'Oslo', 'll']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // The same review: Base UI closes the popup in the commit of a text that empties the input (ComboboxInput.tsx:296-306), so an
+  // arrow right after it opens the list again and Enter chooses what it highlights. On Server the keys met the list the text
+  // had closed, which dropped the arrow when the close came, and the Enter then submitted the form.
+  it('port: on Server the keys typed behind a text that empties the input and closes the list wait until the page shows the close', () => {
+    const closes = { selection: 'none', autoHighlight: 'input-change', emptied: 'close' } as const;
+    const { harness, handle, listId } = setupList(['apple', 'banana', 'cherry'], closes);
+    const input = harness.reference as HTMLInputElement;
+    const heard: string[] = [];
+    input.addEventListener('keydown', (event) => heard.push(event.key));
+    typeInto(input, 'b');
+    handle.update(options({ ...closes, open: true, mounted: true, listId, inputAck: 1, value: 'b', valueRevision: 1 }));
+    typeInto(input, '');
+    const arrow = keyDown(input, 'ArrowDown');
+    keyDown(input, 'Enter');
+    expect([arrow.defaultPrevented, heard]).toEqual([true, []]);
+
+    // C# answers the text with the close, which the page's session shows a moment later.
+    handle.update(options({ ...closes, open: false, mounted: true, listId, inputAck: 2, value: '', valueRevision: 2 }));
+    const beforeClose = [...heard];
+    harness.setOpen(false);
+    handle.update(options({ ...closes, open: false, mounted: true, listId, inputAck: 2, value: '', valueRevision: 2 }));
+
+    expect([beforeClose, heard.slice(0, 1), harness.openRequests.map((request) => request.open)]).toEqual([[], ['ArrowDown'], [true]]);
+  });
+
   // The second review of the lost answers, 2026-12-17: an Enter waited five seconds at most and then chose from the items of the
   // query before. A server that is seconds behind still answers the query.
   it('port: an Enter held for a query waits for its items however long a slow server takes', async () => {
@@ -2262,6 +2432,28 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       };
       return { harness, handle, fake, input: harness.reference as HTMLInputElement, clicks, allowOpen, show };
     }
+
+    // The review of the issue 541, 544 and 545 fixes (2026-12-21): Base UI's open, which an arrow on the closed popup asks for,
+    // highlights the first item in the arrow's commit, and writes its label into an input the highlight fills
+    // (AutocompleteRoot.tsx:90-105). ArrowDown, Backspace, l, ArrowDown, Backspace, ArrowDown and Enter chose Bern on Server,
+    // as the Backspace and the letter edited the empty text, where WebAssembly chooses Bergen.
+    it('port: on Server the keys typed behind an arrow that opens the list of a root whose highlight fills the input wait for the open and its label', () => {
+      const fills = { selection: 'none', highlighted: -1 } as const;
+      const { harness, handle, input, show } = typed(fills);
+      const listId = `${harness.popup.token}-floating`;
+      keyDown(input, 'ArrowDown');
+      const keys = [keyDown(input, 'Backspace'), keyDown(input, 'l')];
+      expect([harness.openRequests.map((request) => request.open), keys.map((event) => event.defaultPrevented), input.value]).toEqual([[true], [true, true], '']);
+
+      // The open comes and the list attaches with its first item highlighted; C# answers that highlight with its label.
+      show(0);
+      harness.update({ highlight: { index: 0, revision: 1 } });
+      harness.setOpen(true);
+      expect([input.getAttribute('aria-activedescendant') !== null, input.value]).toEqual([true, '']);
+      handle.update(options({ ...fills, open: true, mounted: true, listId, highlighted: 0, value: 'apple', valueRevision: 1 }));
+
+      expect(input.value).toBe('appll');
+    });
 
     // Issue 540 (decided by the owner 2026-12-20): Base UI's typed change clears the highlight (CMB-KEY-17), so an Enter typed
     // before the query's open with nothing to highlight closes the list. It waited two more round trips for the list's attach.

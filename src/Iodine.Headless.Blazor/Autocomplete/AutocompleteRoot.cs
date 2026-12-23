@@ -458,6 +458,7 @@ public sealed class AutocompleteRoot<TValue> : ComponentBase, IAsyncDisposable, 
         inputs.Id = Id;
         inputs.ItemToStringLabel = ItemToStringValue;
         inputs.ItemHighlighted = OnItemHighlighted.HasDelegate || InlineEnabled ? highlighted ??= HandleHighlightedAsync : null;
+        inputs.HighlightFillsInput = InlineEnabled;
         inputs.ChildContent = ChildContent;
         if (!cultureSeeded)
         {

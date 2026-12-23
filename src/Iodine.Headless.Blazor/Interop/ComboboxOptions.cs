@@ -84,6 +84,18 @@ internal sealed record ComboboxOptions : TwinOptions
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Emptied { get; init; }
 
+    // The review of issues 541, 544 and 545 (2026-12-21): a string, as Selection.
+    /// <summary>Gets what a highlight writes into the input, whose acknowledgement of a typed text carries the completion the keys typed behind it edit.</summary>
+    /// <value><c>label</c> for an Autocomplete's inline completion under autoHighlight, or <see langword="null"/> otherwise and on handles other than the input.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Completion { get; init; }
+
+    // The review of the issue 541, 544 and 545 fixes (2026-12-21): the index travels with the value it fills.
+    /// <summary>Gets the highlighted index whose label or text the input's value follows, sent with that value: on Server the keys typed behind an arrow wait until it is the index the list shows.</summary>
+    /// <value>The index, or <c>-1</c> for none, where the root's highlight fills the input (an Autocomplete's Mode Both or Inline); <see langword="null"/> otherwise and on handles other than the input.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? Highlighted { get; init; }
+
     /// <summary>Gets a value indicating whether the popup is open, for Enter's activation.</summary>
     public bool Open { get; init; }
 

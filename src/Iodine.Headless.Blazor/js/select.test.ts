@@ -1056,7 +1056,7 @@ describe('select module: press and release (port titles)', () => {
 describe('select module: a press behind a choice made by a key (port titles)', () => {
   const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => queueMicrotask(resolve)));
 
-  function render(synchronous = false, { loseActivation = false } = {}) {
+  async function render(synchronous = false, { loseActivation = false } = {}) {
     const trigger = document.createElement('button');
     const notes = document.createElement('input');
     const backdrop = document.createElement('div');
@@ -1092,6 +1092,8 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     }
     item.click();
     fake.line.set('up');
+    // C#'s answer to the activation's report, which comes a round trip before the acknowledgement, unless the line lost it.
+    await Promise.resolve();
     heard.length = 0;
     return {
       trigger,
@@ -1124,7 +1126,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
   }
 
   it('port: on Server a press on the trigger right behind an Enter that chose waits for C#, then opens the list again with the letters after it', async () => {
-    const { trigger, item, fake, heard, acknowledge } = render();
+    const { trigger, item, fake, heard, acknowledge } = await render();
     const [activation] = fake.reported<{ itemId: string; number: number }>('OnActivate');
     press(trigger);
     const letters = ['p', 'a'].map((key) => type(item, key));
@@ -1139,7 +1141,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
   });
 
   it('port: on Server a key pressed after the held press was made again, before the keys behind it ran, goes after them', async () => {
-    const { trigger, item, fake, heard, acknowledge } = render();
+    const { trigger, item, fake, heard, acknowledge } = await render();
     press(trigger);
     type(item, 'p');
     acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
@@ -1151,7 +1153,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
   });
 
   it('port: on Server a press on the backdrop right behind an Enter that chose waits for C#, then gives the page under it the focus and the letters', async () => {
-    const { backdrop, notes, item, fake, heard, putUnder, acknowledge } = render();
+    const { backdrop, notes, item, fake, heard, putUnder, acknowledge } = await render();
     const [activation] = fake.reported<{ number: number }>('OnActivate');
     press(backdrop);
     type(item, 'p');
@@ -1167,7 +1169,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
   });
 
   it('port: on Server a Tab behind the held press drops it and the letters before it, which then leave nothing chosen', async () => {
-    const { trigger, item, fake, heard, acknowledge } = render();
+    const { trigger, item, fake, heard, acknowledge } = await render();
     press(trigger);
     type(item, 'p');
     const tab = new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', bubbles: true, cancelable: true });
@@ -1200,7 +1202,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
   it('port: on Server a press held behind a choice C# never acknowledges is dropped with the keys behind it once the wait has gone wrong', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      const { trigger, item, heard, putUnder } = render();
+      const { trigger, item, heard, putUnder } = await render();
       putUnder(item);
       press(trigger);
       const ups: string[] = [];
@@ -1228,7 +1230,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
   it('port: on Server once an activation is known lost with the connection, the press held behind it is dropped and the next one goes on at once', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      const { trigger, item, heard, putUnder } = render(false, { loseActivation: true });
+      const { trigger, item, heard, putUnder } = await render(false, { loseActivation: true });
       putUnder(item);
       press(trigger);
       await vi.advanceTimersByTimeAsync(6_000);
@@ -1239,6 +1241,22 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // A flake of 2026-12-21: with C#'s answer to the activation lost with the connection, its acknowledgement came only after
+  // the reconnect, in the Positioner's update that shows the close, before the update that tells the trigger the list closed.
+  // The press made again then read the list open and closed it, and the letters behind it chose on the closed trigger.
+  it('port: on Server a press held behind a choice whose answer the connection lost is dropped with the keys behind it when the acknowledgement comes after the reconnect', async () => {
+    const { trigger, item, fake, heard, acknowledge } = await render(false, { loseActivation: true });
+    press(trigger);
+    const letters = ['p', 'a'].map((key) => type(item, key));
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
+    await frame();
+    await Promise.resolve();
+    expect([letters.map((event) => event.defaultPrevented), heard]).toEqual([[true, true], []]);
+
+    const next = type(trigger, 'n');
+    expect([next.defaultPrevented, heard]).toEqual([false, ['trigger keydown n']]);
   });
 
   // The review of the fix, 2026-12-21 (F4): every open on Server shows the list a round trip before the Positioner's update
@@ -1261,8 +1279,8 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     expect(heard).toEqual(['item pointerdown']);
   });
 
-  it('port: on Server a press on the list as it opens again after an acknowledged choice goes on at once', () => {
-    const { item, fake, heard, acknowledge } = render();
+  it('port: on Server a press on the list as it opens again after an acknowledged choice goes on at once', async () => {
+    const { item, fake, heard, acknowledge } = await render();
     acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
     // The next open's render, a round trip before its update.
     item.closest('div:not([role])')!.parentElement!.setAttribute('data-open', '');
@@ -1299,8 +1317,8 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     expect([heard, document.activeElement]).toEqual([['notes', 'notes'], notes]);
   });
 
-  it('port: on WebAssembly a press right behind an Enter that chose goes on at once, the choice committed inside the key', () => {
-    const { trigger, heard } = render(true);
+  it('port: on WebAssembly a press right behind an Enter that chose goes on at once, the choice committed inside the key', async () => {
+    const { trigger, heard } = await render(true);
     press(trigger);
     expect(heard).toEqual(['trigger pointerdown', 'trigger mousedown', 'trigger pointerup', 'trigger mouseup', 'trigger click']);
   });

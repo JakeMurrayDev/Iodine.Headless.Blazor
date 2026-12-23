@@ -162,6 +162,119 @@ test.describe('<Autocomplete.Root />', () => {
     });
   }
 
+  // Base UI 1.9.0 in Chromium, 2026-12-21, these items in a form, 4 to 8 runs a cell. In list mode the Backspace that empties the
+  // text closes the list (openOnInputClick is off), and the arrow opens it again on its first item, which Enter chooses: Bern in
+  // 92 of 92 runs at 15, 40, 75, 130, 200 and 250 ms a key, with and without a 120 ms exit animation. An arrow during the exit
+  // meets the index the letter highlighted, which the close keeps (AriaCombobox.tsx:800-808 forgets the query only for a single
+  // selection); after it the unmount's cleanup forgets the query (:952-992), and the arrow's open highlights the first item
+  // (:1425). With mode="both" the letter completes "Bern", the Backspace leaves "Ber", the arrow moves on to Bergen and Enter
+  // chooses it: 16 of 16 runs at 15, 40, 75 and 130 ms. On Server the list opened on no item and Enter submitted the form, or
+  // the Enter was lost, or (mode="both", 130 ms) the Backspace emptied the letter and Enter chose Bern.
+  for (const { listMode, paces, chosen } of [
+    { listMode: 'list', paces: [15, 40, 75, 130, 250], chosen: 'Bern' },
+    { listMode: 'both', paces: [15, 40, 75, 130], chosen: 'Bergen' },
+  ]) {
+    for (const pace of paces) {
+      test(`port: mode="${listMode}" with autoHighlight: b, Backspace, ArrowDown and Enter ${pace} ms apart choose ${chosen} and submit nothing, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        if (mode === 'server') {
+          await delayCircuit(page, 50);
+        }
+        const fixture = await goto(page, mode, { autoHighlight: 'true', items: 'cities', mode: listMode, animations: '1' });
+        await watchSubmits(page);
+        await input(page).focus();
+        for (const [index, key] of ['b', 'Backspace', 'ArrowDown', 'Enter'].entries()) {
+          await page.keyboard.press(key);
+          if (index < 3) {
+            await page.waitForTimeout(pace);
+          }
+        }
+
+        await expect.poll(async () => (await recorded(fixture, 'data-value-changes')).at(-1)).toBe(`${chosen}:item-press`);
+        await expect(page.getByRole('listbox')).toBeHidden();
+        await expect(input(page)).toHaveValue(chosen);
+        expect(await submitted(page)).toEqual([]);
+      });
+    }
+  }
+
+  // The same review: the keys typed behind a letter that completes wait for the completion on Server, an Escape among them
+  // included. Without an exit animation Base UI unmounts the popup within a frame of the Escape and gives the typed text back
+  // (AriaCombobox.tsx:952-992, AutocompleteRoot.tsx:90-105), so the next letter types "ll" and Enter chooses Lille, as on
+  // WebAssembly. Run behind the completion, the Escape's letter typed onto it: "Oslol", and Enter submitted the form. At 130 ms
+  // the completion is on the page before the Escape, nothing waits behind the letter, and the letter typed right after the
+  // Escape still types at once (ADR 04 Amendments 2026-12-20, issue 540): a gap that predates this fix, not a title here.
+  for (const pace of [35, 75]) {
+    test(`port: mode="both" with autoHighlight: l, Escape, l and Enter ${pace} ms apart choose Lille and submit nothing, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      const fixture = await goto(page, mode, { autoHighlight: 'true', items: 'cities', mode: 'both' });
+      await watchSubmits(page);
+      await input(page).focus();
+      for (const [index, key] of ['l', 'Escape', 'l', 'Enter'].entries()) {
+        await page.keyboard.press(key);
+        if (index < 3) {
+          await page.waitForTimeout(pace);
+        }
+      }
+
+      await expect.poll(async () => (await recorded(fixture, 'data-value-changes')).at(-1)).toBe('Lille:item-press');
+      await expect(page.getByRole('listbox')).toBeHidden();
+      await expect(input(page)).toHaveValue('Lille');
+      expect(await submitted(page)).toEqual([]);
+    });
+  }
+
+  // The review of the issue 541, 544 and 545 fixes (2026-12-21): with mode="both" an arrow writes its item's label into the
+  // input in its own commit, so the keys after it edit that label, as on WebAssembly: ArrowDown opens the list on Bern and
+  // writes "Bern", the Backspace leaves "Ber", `l` empties the list, the next Backspace brings Bern and Bergen back, and the
+  // last arrow moves on to Bergen. On Server the label came a round trip or two after the arrow, and the keys typed meanwhile
+  // edited the text before it: Enter chose Bern or Lima, or (l, the arrows and a Backspace) Oslo, where WebAssembly chooses
+  // Lisbon, or the form submitted.
+  for (const pace of [35, 75, 130]) {
+    test(`port: mode="both" with autoHighlight: ArrowDown, Backspace, l, ArrowDown, Backspace, ArrowDown and Enter ${pace} ms apart choose Bergen and submit nothing, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      const fixture = await goto(page, mode, { autoHighlight: 'true', items: 'cities', mode: 'both' });
+      await watchSubmits(page);
+      await input(page).focus();
+      const keys = ['ArrowDown', 'Backspace', 'l', 'ArrowDown', 'Backspace', 'ArrowDown', 'Enter'];
+      for (const [index, key] of keys.entries()) {
+        await page.keyboard.press(key);
+        if (index < keys.length - 1) {
+          await page.waitForTimeout(pace);
+        }
+      }
+
+      await expect.poll(async () => (await recorded(fixture, 'data-value-changes')).at(-1)).toBe('Bergen:item-press');
+      await expect(page.getByRole('listbox')).toBeHidden();
+      await expect(input(page)).toHaveValue('Bergen');
+      expect(await submitted(page)).toEqual([]);
+    });
+
+    test(`port: mode="both" with autoHighlight: l, ArrowDown, ArrowDown, Backspace, Enter and Enter ${pace} ms apart choose Lisbon, which the second Enter submits, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, 50);
+      }
+      const fixture = await goto(page, mode, { autoHighlight: 'true', items: 'cities', mode: 'both' });
+      await watchSubmits(page);
+      await input(page).focus();
+      const keys = ['l', 'ArrowDown', 'ArrowDown', 'Backspace', 'Enter', 'Enter'];
+      for (const [index, key] of keys.entries()) {
+        await page.keyboard.press(key);
+        if (index < keys.length - 1) {
+          await page.waitForTimeout(pace);
+        }
+      }
+
+      await expect.poll(() => submitted(page)).toEqual(['Lisbon']);
+      expect((await recorded(fixture, 'data-value-changes')).at(-1)).toBe('Lisbon:item-press');
+      await expect(page.getByRole('listbox')).toBeHidden();
+      await expect(input(page)).toHaveValue('Lisbon');
+    });
+  }
+
   // Issue 543: Base UI gives the typed text back as the list closes, which without an exit animation is the Escape's commit.
   // On Server it came a round trip later, and a Backspace right after the Escape shortened the completion.
   test('port: mode="both": a Backspace right after the Escape shortens the typed text, not the completion, 100 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {

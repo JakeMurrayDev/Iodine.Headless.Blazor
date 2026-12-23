@@ -1,5 +1,5 @@
 import { type Locator } from '@playwright/test';
-import { delayCircuit, delayCircuitMessages, expect, holdCircuit, isScrollLocked, test, writeClipboard, type Page, type RenderMode } from './helpers';
+import { delayCircuit, delayCircuitMessages, expect, holdCircuit, isScrollLocked, splitMessages, test, writeClipboard, type Page, type RenderMode } from './helpers';
 import { center, gotoCombobox, moveTo, recorded, touchTest, type FixtureOptions } from './combobox.helpers';
 import { settle } from './suites/popupFixture';
 
@@ -990,6 +990,32 @@ test.describe('<Combobox.Root />', () => {
       });
     }
 
+    // A typed change overtaken by the emptied text while its highlight clear waited for the page wrote over the restored item
+    // (combobox.root-a.spec.ts, the virtualized restore while the page answers late). Enter then met an open list with nothing
+    // highlighted and closed it with no choice; Base UI chooses the selected item again (ComboboxInput.tsx:404-418). The page
+    // answers C#'s calls 400 ms late here; WebAssembly has no circuit.
+    test('port: Enter after a cleared query chooses the selected item again and submits nothing, while the page answers late', async ({ page, mode }) => {
+      await delayCircuitMessages(page, 0, 'EndInvokeJSFromDotNet', 400);
+      const box = await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima', defaultValue: 'Oslo', popupInput: true, trigger: true, form: true });
+      await page.getByTestId('trigger').click();
+      const field = input(page);
+      await expect(field).toBeFocused();
+      const oslo = page.getByRole('option', { name: 'Oslo' });
+      await expect(oslo).toHaveAttribute('data-highlighted', '');
+
+      await field.pressSequentially('b');
+      await expect(oslo).toHaveCount(0);
+      await clearInput(field);
+
+      await expect.poll(() => lastHighlight(box)).toBe('Oslo');
+      await expect(oslo).toHaveAttribute('data-highlighted', '');
+      await page.keyboard.press('Enter');
+
+      await expect.poll(() => recorded(box, 'data-value-changes')).toEqual(['Oslo:item-press']);
+      await expect(page.getByRole('listbox')).toHaveCount(0);
+      expect(await box.getAttribute('data-submits')).toBeNull();
+    });
+
     // The fourth review of the lost messages, 2026-12-17. On Server the arrow reached C# behind the Backspace, the list opened on the
     // item whose text was just deleted, and the Enter chose it again (CMB-STA-25).
     test('port: Backspace over the chosen text, ArrowDown and Enter choose the first item and not the deleted one, 50 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
@@ -1053,6 +1079,36 @@ test.describe('<Combobox.Root />', () => {
       await expect(page.getByRole('listbox')).toHaveCount(0);
       expect(await box.getAttribute('data-submits')).toBeNull();
     });
+
+    // The review of the issue 541, 544 and 545 fixes (2026-12-21): in Base UI the letter after the Backspace opens the popup in
+    // its commit, and the Escape right after closes it and gives the input the selected value's text back, none; Enter then
+    // submits the form, as on WebAssembly. On Server the second Escape came while the letter's open was on its way and the
+    // popup the first Escape closed was still on the page: the letter's open came after the Escape, and Enter chose Oslo.
+    // WebAssembly records no value change. On Server the Backspace after the first Escape still empties the typed b, as the
+    // Escape before the open (the Autocomplete audit's F3) and the hold of the keys behind an Escape run it before the text the
+    // close gives back, and the emptied text clears the value, none here: those two are fixed apart (2026-12-21).
+    for (const pace of [35, 75, 130]) {
+      test(`port: b, Escape, Backspace, l, Escape and Enter ${pace} ms apart choose nothing and submit the form, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        if (mode === 'server') {
+          await delayCircuit(page, 50);
+        }
+        const box = await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis', autoHighlight: true, form: true });
+        const field = page.getByRole('combobox');
+        await field.focus();
+        const keys = ['b', 'Escape', 'Backspace', 'l', 'Escape', 'Enter'];
+        for (const [index, key] of keys.entries()) {
+          await page.keyboard.press(key);
+          if (index < keys.length - 1) {
+            await page.waitForTimeout(pace);
+          }
+        }
+
+        await expect(box).toHaveAttribute('data-submits', /./);
+        await expect(page.getByRole('listbox')).toHaveCount(0);
+        await expect(field).toHaveValue('');
+        expect(await box.getAttribute('data-value-changes')).toBeNull();
+      });
+    }
 
     test('highlights the first matching item after IME composition', async ({ page, mode }) => {
       await gotoRoot(page, mode, { items: 'apple|banana|cherry', autoHighlight: true, openOnInputClick: false });
@@ -1257,15 +1313,19 @@ test.describe('<Combobox.Root />', () => {
             setTimeout(() => server.send(message), 50);
           });
           let inputDue = 0;
-          server.onMessage((message) => {
-            const text = typeof message === 'string' ? message : message.toString('latin1');
-            // The input's options, a JSON string inside the interop call's arguments, its quotes escaped.
-            if (text.includes('\\u0022part\\u0022:\\u0022input\\u0022')) {
-              inputDue = Math.max(inputDue, Date.now() + 130);
-              setTimeout(() => socket.send(message), inputDue - Date.now());
-              return;
+          server.onMessage((frame) => {
+            // One message at a time: under load the server flushes a render batch in one frame with the input's options, and a
+            // batch delayed with them came after the next one, which ends the page's rendering.
+            for (const message of typeof frame === 'string' ? [frame] : splitMessages(frame)) {
+              const text = typeof message === 'string' ? message : message.toString('latin1');
+              // The input's options, a JSON string inside the interop call's arguments, its quotes escaped.
+              if (text.includes('\\u0022part\\u0022:\\u0022input\\u0022')) {
+                inputDue = Math.max(inputDue, Date.now() + 130);
+                setTimeout(() => socket.send(message), inputDue - Date.now());
+              } else {
+                setTimeout(() => socket.send(message), 50);
+              }
             }
-            setTimeout(() => socket.send(message), 50);
           });
         });
       }
