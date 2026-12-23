@@ -97,6 +97,7 @@ internal sealed class ComboboxChipsBehavior : IAsyncDisposable
     {
         store = ComboboxParts.RequireRoot(cascaded, services.Family);
         store.Chips = context;
+        context.RenderBehind = () => ConsumerTasks.Observe(services.InvokeAsync, RenderBehindAsync, services.DispatchException);
         SelectorSubscription<ComboboxStoreState> subscription = subscribe(store);
         subscription.Select(static state => state.HasSelectedValue);
         subscription.Select(static state => state.Disabled);
@@ -189,6 +190,24 @@ internal sealed class ComboboxChipsBehavior : IAsyncDisposable
         await Task.Yield();
         idsOnTheWay = false;
         await SyncTwinAsync(attachedTo);
+    }
+
+    // The renders of the values' change have run after the yield; the chips they passed over are left.
+    private async Task RenderBehindAsync()
+    {
+        await Task.Yield();
+        if (disposed)
+        {
+            return;
+        }
+
+        foreach (ComboboxChipContext chip in context.InOrder)
+        {
+            if (chip.Behind)
+            {
+                chip.Render?.Invoke();
+            }
+        }
     }
 
     private void OnOrderReported()
@@ -326,6 +345,7 @@ internal sealed class ComboboxChipBehavior : IDisposable
         SelectorSubscription<ComboboxStoreState> subscription = subscribe(store);
         subscription.Select(static state => state.Disabled);
         subscription.Select(static state => state.ReadOnly);
+        context.Render = services.RequestRender;
         chips.Add(context);
     }
 
@@ -348,6 +368,7 @@ internal sealed class ComboboxChipBehavior : IDisposable
     public void AddPartAttributes(AttributeList attributes)
     {
         context.RendersOnTheWay++;
+        context.Behind = false;
         ComboboxStoreState state = Store.State;
         attributes.Set("tabindex", "-1");
         if (state.Disabled)

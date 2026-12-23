@@ -169,10 +169,14 @@ const CONTROLS = [
   ...['button', 'link', 'checkbox', 'radio', 'switch', 'slider', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option'].map((role) => `[role="${role}"]`),
 ].join();
 
-// The ids of the chips that can take the focus, in order. On Server C#'s ids are ahead of the page's chips or behind them, and a
-// chip whose removal C# has not taken yet is still there.
+// The ids of the chips that can take the focus, in the order the page shows. On Server C#'s ids are ahead of the page's chips or
+// behind them, and a chip whose removal C# has not taken yet is still there.
 function chipIdsOf(chips: ComboboxElement | null): readonly string[] {
-  return (chips?.[chipIdsKey] ?? []).filter((id) => chips?.[chipRemovalsKey]?.get(id)?.received !== false && chips?.ownerDocument.getElementById(id));
+  return (chips?.[chipIdsKey] ?? [])
+    .filter((id) => chips?.[chipRemovalsKey]?.get(id)?.received !== false)
+    .flatMap((id) => chips?.ownerDocument.getElementById(id) ?? [])
+    .sort((left, right) => (left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+    .map((chip) => chip.id);
 }
 
 // combobox/utils/parts.ts:28-32: the key toward the previous chip, then the key toward the next one.

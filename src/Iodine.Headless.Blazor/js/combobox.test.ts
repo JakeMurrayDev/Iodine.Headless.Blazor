@@ -1434,6 +1434,20 @@ describe('the chips keys', () => {
     expect([afterLast, afterBoth, removed, document.activeElement]).toEqual([chip[1], chip[0], ['chip-c', 'chip-b'], chip[1]]);
   });
 
+  // The page shows an order the application gave the chips before C# has heard of it and sent it back.
+  it("port: a chip key goes by the chips' order on the page, not by the last one C# sent", () => {
+    const { chips, chip, input } = setupChips();
+    chips.prepend(chip[2]!);
+
+    chip[2]!.focus();
+    key(chip[2], 'ArrowRight');
+    expect(document.activeElement).toBe(chip[0]);
+    key(chip[0], 'ArrowRight');
+    key(chip[1], 'ArrowRight');
+
+    expect(document.activeElement).toBe(input);
+  });
+
   it('port: on Server the keys pass over a chip C# has named and the page does not show yet', () => {
     const { chips, chip } = setupChips({ chipIds: ['chip-a', 'chip-b', 'chip-c', 'chip-d'] });
     const input = document.getElementById('the-input') as HTMLInputElement;

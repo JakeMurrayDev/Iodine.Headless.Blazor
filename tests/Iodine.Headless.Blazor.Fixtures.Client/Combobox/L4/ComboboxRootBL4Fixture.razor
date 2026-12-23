@@ -16,7 +16,9 @@
       `itemStyle`, `positionerWidth` (`full` or a length), `viewport` (`scroll`, `clip`: the wrappers of the scroll-reset titles);
     - `grid`: `rows` (rows `|`-separated, items `,`-separated, an item `value~label`), `groups`, `rtl`;
     - `chips`: a Chips with a chip per selected value (a ChipRemove each) and the Input in it, then the popup; `keyed` (`false`) leaves out the
-      chips' `@key`, so Blazor gives a chip that stays the next one's value;
+      chips' `@key`, so Blazor gives a chip that stays the next one's value; `reload` (`same`, `reversed`) makes the values records the page
+      loads again after every change and on its Reload button (`Bern/1` becomes `Bern/2`), the button in that order, shown by a chip component of
+      the page's own that takes only the text;
     - `manual`, `reorder`, `dialog-inline`, `dialog-portal`: the scroll-reset titles' own renderings; `manual` with `uncontrolledText`
       leaves the text to the root;
     - `filtered`: `basic` with the `items` as `FilteredItems` and no `Items`; the input handler filters them by the text (contains, ignoring
@@ -31,6 +33,10 @@
     </style>
     @Wrapped(Body)
     @SyncButton
+    @if (Query("reload") is not null)
+    {
+        <button type="button" data-testid="reload" data-key-control data-loads="@loads" @onclick="Reload">Reload</button>
+    }
 </FixtureContainer>
 
 @code {
@@ -42,9 +48,12 @@
     private string inputValue = "";
     private string[][] rows = [];
     private bool multiple;
+    private int loads;
 
     protected override IEnumerable<Task> Attachments =>
         [root?.SessionAttached ?? Task.CompletedTask, input?.TwinAttached ?? Task.CompletedTask, trigger?.TwinAttached ?? Task.CompletedTask];
+
+    private static string NameOf(string record) => record.Split('/')[0];
 
     // URLSearchParams writes a space as `+`, which the base class's query parser leaves alone.
     private static string? Plus(string? text) => text?.Replace('+', ' ');
@@ -55,6 +64,24 @@
         "full" => "position: relative; z-index: 1; width: calc(100vw - 10px)",
         { } width => $"position: relative; z-index: 1; width: {width}",
     };
+
+    private IReadOnlyList<string> Loaded(IEnumerable<string> values)
+    {
+        loads++;
+        return [.. values.Select(value => $"{NameOf(value)}/{loads}")];
+    }
+
+    private void ReloadValues(ValueChangeEventArgs<IReadOnlyList<string>> args)
+    {
+        RecordValuesChange(args);
+        rootParameters["Values"] = Loaded(args.Value ?? []);
+    }
+
+    private void Reload()
+    {
+        var values = (IReadOnlyList<string>)rootParameters["Values"]!;
+        rootParameters["Values"] = Loaded(Query("reload") == "reversed" ? values.Reverse() : values);
+    }
 
     protected override void OnInitialized()
     {
@@ -82,7 +109,16 @@
             rootParameters["OnValuesChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<IReadOnlyList<string>>>(this, RecordValuesChange);
             if (Query("defaultValues") is { } defaults)
             {
-                rootParameters["DefaultValues"] = (IReadOnlyList<string>)defaults.Split(',').Select(item => item.Replace('+', ' ')).ToArray();
+                string[] values = defaults.Split(',').Select(item => item.Replace('+', ' ')).ToArray();
+                if (Query("reload") is not null)
+                {
+                    rootParameters["OnValuesChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<IReadOnlyList<string>>>(this, ReloadValues);
+                    rootParameters["Values"] = Loaded(values);
+                }
+                else
+                {
+                    rootParameters["DefaultValues"] = (IReadOnlyList<string>)values;
+                }
             }
         }
         else
@@ -446,12 +482,16 @@
         <ComboboxChips>
             <ComboboxValue TValue="string">
                 <ValuesContent Context="selected">
-                    @foreach (string value in selected)
+                    @foreach (string value in Query("reload") is null ? selected : [])
                     {
                         <ComboboxChip @key="@(QueryFlag("keyed") == false ? null : value)" aria-label="@value">
                             @value
                             <ComboboxChipRemove aria-label="@($"Remove {value}")" />
                         </ComboboxChip>
+                    }
+                    @foreach (string name in Query("reload") is null ? [] : selected.Select(NameOf))
+                    {
+                        <ComboboxNamedChip @key="name" Name="@name" />
                     }
                     @InputFragment
                 </ValuesContent>

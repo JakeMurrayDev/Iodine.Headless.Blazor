@@ -1,5 +1,5 @@
 import { type Locator } from '@playwright/test';
-import { expect, test, type Page, type RenderMode } from './helpers';
+import { delayCircuit, expect, test, type Page, type RenderMode } from './helpers';
 import { settle } from './suites/popupFixture';
 import { fire, gotoCombobox, moveTo, recorded, type FixtureOptions } from './combobox.helpers';
 
@@ -705,4 +705,56 @@ test.describe('Combobox part utilities', () => {
     await expect(page.getByTestId('chip-apple')).toHaveCount(0);
     await expect(page.getByTestId('input')).toBeFocused();
   });
+});
+
+// The reviews of 2026-12-23. Blazor skips an application's own chip while the text it is given stays the same, so nothing told the
+// chip of the new value the application had loaded for it: its remove button and its keys then did nothing, or, taken by the
+// place C# knew, removed another chip. The chip now asks for a render of its own.
+test.describe("port: an application's own chips, whose values it loads again", () => {
+  /** The circuit's delay each way. */
+  const DELAY = 50;
+  const names = (page: Page): Promise<string[]> =>
+    page.locator('[aria-label^="Remove "]').evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')!.slice('Remove '.length)));
+
+  /** Opens the page and presses the button that loads the values again. */
+  async function reload(page: Page, mode: RenderMode, order: string): Promise<void> {
+    if (mode === 'server') {
+      await delayCircuit(page, DELAY);
+    }
+    await gotoCombobox(page, mode, 'combobox-root-b', { case: 'chips', defaultValues: 'Bern,Oslo,Lima,Elis', reload: order });
+    // The chips' first renders and the page's report of their order.
+    await page.waitForTimeout(8 * DELAY);
+    await page.getByTestId('reload').click();
+  }
+
+  for (const order of ['same', 'reversed'] as const) {
+    test(`port: the remove button and Backspace remove the chip they are on after a load in the ${order} order`, async ({ page, mode }) => {
+      await reload(page, mode, order);
+      await expect(page.getByTestId('reload')).toHaveAttribute('data-loads', '2');
+      await page.waitForTimeout(6 * DELAY);
+
+      await page.getByLabel('Remove Oslo').click();
+      const left = order === 'same' ? ['Bern', 'Lima', 'Elis'] : ['Elis', 'Lima', 'Bern'];
+      await expect.poll(() => names(page)).toEqual(left);
+      await page.waitForTimeout(6 * DELAY);
+      await page.getByTestId('input').focus();
+      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('Backspace');
+
+      await expect.poll(() => names(page)).toEqual(left.slice(0, 2));
+    });
+
+    for (const wait of [0, 60, 110, 160]) {
+      test(`port: a remove button pressed ${wait} ms after a load in the ${order} order removes no other chip`, async ({ page, mode }) => {
+        await reload(page, mode, order);
+        await page.waitForTimeout(wait);
+        // At once: between a mouse's aim and its press the chips may move.
+        await page.getByLabel('Remove Oslo').evaluate((button: HTMLButtonElement) => button.click());
+        await page.waitForTimeout(8 * DELAY);
+
+        // WebAssembly removes Oslo. On Server the button may still be about the value the application replaced, and does nothing.
+        expect((await names(page)).filter((name) => name !== 'Oslo' || mode === 'wasm').sort()).toEqual(['Bern', 'Elis', 'Lima']);
+      });
+    }
+  }
 });

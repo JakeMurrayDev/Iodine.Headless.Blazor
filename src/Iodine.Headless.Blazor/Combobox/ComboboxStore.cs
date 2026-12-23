@@ -1207,13 +1207,6 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             {
                 index = ItemEquality.Compare(current[i], shown, inputs.IsItemEqualToValue) ? i : -1;
             }
-
-            // Blazor skips an application's own chip while the text it is given stays the same, so it shows another value now, at its
-            // place, and no render has told of it. While a render of the chip is on its way, the page still shows the value that is gone.
-            if (index < 0 && chip.RendersOnTheWay == 0 && Chips?.InOrder is { } order && chip.Position < order.Length && order[chip.Position] == chip && chip.Position < current.Count)
-            {
-                index = chip.Position;
-            }
         }
 
         ChangeEventDetails details = CreateDetails(reason, @event);
@@ -1245,7 +1238,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     /// <inheritdoc />
     public override void RecordShownValue(ComboboxChipsContext chips, ComboboxChipContext chip)
     {
-        if (chip.RendersOnTheWay > 0)
+        if (chip.RendersOnTheWay > 0 || chip.Behind)
         {
             return;
         }
@@ -2208,8 +2201,35 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         return true;
     }
 
+    // Blazor skips an application's own chip while the text it is given stays the same. Such a chip shows another value after the
+    // change, and only a render of its own tells when the page has it, so it asks for one.
+    private void MarkChipsBehind()
+    {
+        if (!Multiple || Chips is not { } chips)
+        {
+            return;
+        }
+
+        bool any = false;
+        IReadOnlyList<TValue> values = SelectedValues;
+        foreach (ComboboxChipContext chip in chips.InOrder)
+        {
+            if (!chip.ShowsValue || chip.Position >= values.Count || !ItemEquality.Compare(values[chip.Position], (TValue)chip.ShownValue!, inputs.IsItemEqualToValue))
+            {
+                chip.Behind = true;
+                any = true;
+            }
+        }
+
+        if (any)
+        {
+            chips.RenderBehind?.Invoke();
+        }
+    }
+
     private void OnSelectionCommitted()
     {
+        MarkChipsBehind();
         Write(State with { HasSelectedValue = ComputeHasSelectedValue(State.SelectionMode), SelectionRevision = State.SelectionRevision + 1 });
         SelectionCommitted?.Invoke();
 

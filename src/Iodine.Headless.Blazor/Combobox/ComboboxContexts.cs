@@ -90,6 +90,9 @@ internal sealed class ComboboxChipsContext
     /// <summary>Gets the composite list the chips register in.</summary>
     public CompositeListContext List { get; }
 
+    /// <summary>Gets or sets the action that asks the chips behind their values to render, once the values' own renders have run.</summary>
+    public Action? RenderBehind { get; set; }
+
     /// <summary>Gets the number of chips that are rendered.</summary>
     public int Count => chips.Count;
 
@@ -173,6 +176,12 @@ internal sealed class ComboboxChipContext : IRegistrationSlot
 
     /// <summary>Gets or sets the number of the chip's renders the page has not acknowledged.</summary>
     public int RendersOnTheWay { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether another value came to the chip's place and no render of the chip has followed.</summary>
+    public bool Behind { get; set; }
+
+    /// <summary>Gets or sets the action that renders the chip.</summary>
+    public Action? Render { get; set; }
 
     /// <summary>Gets or sets a value indicating whether the value the page shows in the chip is known.</summary>
     public bool ShowsValue { get; set; }
