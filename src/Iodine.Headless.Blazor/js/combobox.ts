@@ -173,11 +173,12 @@ interface ComboboxElement extends HTMLElement {
 }
 
 // What waits at the input: a key, or a pasted text or a press on the input, the Trigger or a chip's remove button, which no key names.
-// `removes` tells C# of that chip's removal.
+// `removes` tells C# of that chip's removal; `kept` is an Enter's number (`keepEnter`).
 interface WaitingKey extends KeptKey {
   readonly pasted?: string;
   readonly press?: () => void;
   readonly removes?: () => void;
+  readonly kept?: number;
 }
 
 // The events in which the browser moves the focus for the person: a Tab's keydown, a press, and the click on a label.
@@ -630,6 +631,21 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     boundWait();
   };
   (element as ComboboxElement)[valueChangeKey] = valueChanges;
+  // An Enter that is kept, here or in the list, is as old as its keydown: C# hears of it at once, so where the application has changed the
+  // value by the time that Enter chooses, C# knows which came first (ADR 04 Amendments 2026-12-24, "a kept Enter is as old as its keydown").
+  const keptEnters = new WeakMap<Event, number>();
+  let keptEnter = 0;
+  const tellKeptEnter = (): number => {
+    keptEnter += 1;
+    channel.report('OnEnterKept', { event: null, number: keptEnter });
+    return keptEnter;
+  };
+  const keepEnter = (event: KeyboardEvent): void => {
+    if (!channel.synchronous && !keptEnters.has(event)) {
+      keptEnters.set(event, tellKeptEnter());
+    }
+  };
+
   // Whether C# has acknowledged every numbered report.
   const answered = (): boolean => answeredNumber() >= sentNumber;
   const answeredFor = (typesText: boolean): boolean => answered() || (typesText && sentNumber === pressNumber && answeredNumber() >= pressNumber - 1);
@@ -804,7 +820,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     const key = keptKeyOf(event);
     const last = waitingKeys.at(-1);
     if (!key.repeat || typesText(key) || !last?.repeat || last.code !== key.code) {
-      wait(key);
+      wait(key.key === 'Enter' ? { ...key, kept: tellKeptEnter() } : key);
     }
     return true;
   };
@@ -1080,7 +1096,11 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         last = key;
         escapeCloses = false;
         arrowOpens = false;
-        if (key.pasted !== undefined || key.press !== undefined || element.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true, composed: true }))) {
+        const event = new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true, composed: true });
+        if (key.kept !== undefined) {
+          keptEnters.set(event, key.kept);
+        }
+        if (key.pasted !== undefined || key.press !== undefined || element.dispatchEvent(event)) {
           runDefault(key);
         }
         if (left !== null) {
@@ -1125,7 +1145,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     stopEvent(event);
     // parts.ts:46-58 (clickHighlightedItem): the selection is attributed to the keydown for the click only; the second report
     // ends the attribution, so a click that selected nothing leaves none for a later selection.
-    channel.report('OnSelectionEvent', { event: eventInfo(event) });
+    channel.report('OnSelectionEvent', { event: eventInfo(event), kept: keptEnters.get(event) });
     choosing = true;
     try {
       item.click();
@@ -1300,6 +1320,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       stopEvent(event);
       const pointed = listHighlightActs(element) !== actsAtText ? element.getAttribute('aria-activedescendant') : null;
       heldEnters.push({ event, submits, seq, pending, pointed });
+      keepEnter(event);
       keepHeldKeys(element);
       return;
     }
@@ -1362,6 +1383,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   const holdEnter = (event: KeyboardEvent, replay: (open: boolean) => void): boolean => {
     const held = holdListKey(element, event, replay);
     if (held) {
+      keepEnter(event);
       keepHeldKeys(element);
     }
     return held;

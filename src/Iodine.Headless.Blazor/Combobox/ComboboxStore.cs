@@ -39,6 +39,11 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
     private int popupParts;
 
+    // The newest Enter the page keeps, and the newest of those that are older than a value the application set on its own.
+    private int keptEnter;
+
+    private int overtakenEnter;
+
     // The removals of the chips whose remove button was pressed behind keys that have still to run, by the page's number.
     private readonly SortedDictionary<int, Func<Task>> heldRemovals = [];
 
@@ -242,7 +247,20 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
     /// <summary>Records the keydown the next item press is attributed to, as Enter's synthetic click is, or ends the attribution.</summary>
     /// <param name="event">The keydown, or <see langword="null"/> once the synthetic click was dispatched.</param>
-    public abstract void SetSelectionEvent(EventSnapshot? @event);
+    /// <param name="kept">The number of an Enter the page kept (<see cref="KeepEnter"/>), or <c>0</c>.</param>
+    public abstract void SetSelectionEvent(EventSnapshot? @event, int kept);
+
+    /// <summary>Records that the page keeps an Enter for the keys before it, whose choice comes later.</summary>
+    /// <param name="number">The page's number for the Enter.</param>
+    public void KeepEnter(int number) => keptEnter = number;
+
+    /// <summary>Records a value the application set on its own, which is newer than the Enters the page keeps by then.</summary>
+    protected void OvertakeKeptEnters() => overtakenEnter = keptEnter;
+
+    /// <summary>Determines whether the application changed the value after an Enter that chooses only now.</summary>
+    /// <param name="kept">The Enter's number, or <c>0</c> for one the page did not keep.</param>
+    /// <returns><see langword="true"/> when the choice is older than the value.</returns>
+    protected bool IsOvertaken(int kept) => kept != 0 && kept <= overtakenEnter;
 
     /// <summary>Clears the input text and the selection for an Escape on the closed popup's input.</summary>
     /// <param name="event">The keydown.</param>
@@ -750,6 +768,12 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
     private EventSnapshot? selectionEvent;
 
+    // The number of that Enter where the page kept it (KeepEnter).
+    private int selectionKept;
+
+    // Whether a change of the value was asked for and no other value has been supplied since.
+    private bool valueRequested;
+
     private IReadOnlyList<TValue>? lastItems;
 
     private IReadOnlyList<ComboboxItemGroup<TValue>>? lastGroups;
@@ -941,7 +965,11 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     internal Task AutofillReadSettled => autofillRead;
 
     /// <inheritdoc />
-    public override void SetSelectionEvent(EventSnapshot? @event) => selectionEvent = @event;
+    public override void SetSelectionEvent(EventSnapshot? @event, int kept)
+    {
+        selectionEvent = @event;
+        selectionKept = kept;
+    }
 
     /// <summary>Asks the input's handle to submit its form after this render, as an item press of a root that submits on item click does.</summary>
     public void RequestSubmit() => Write(State with { SubmitRevision = State.SubmitRevision + 1 });
@@ -952,8 +980,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     /// <returns>The values the click's selection reads.</returns>
     public ComboboxClickContext TakeClickContext()
     {
-        ComboboxClickContext taken = new(selectionEvent, linkPress);
+        ComboboxClickContext taken = new(selectionEvent, linkPress, selectionKept);
         selectionEvent = null;
+        selectionKept = 0;
         linkPress = null;
         return taken;
     }
@@ -979,6 +1008,18 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         if (taken.LinkPress is { } href)
         {
             if (href.StartsWith('#'))
+            {
+                await RequestOpenAsync(false, ToOpenDetails(details));
+            }
+
+            return;
+        }
+
+        // ADR 04 Amendments 2026-12-24, "a kept Enter is as old as its keydown": in Base UI this choice came first and the application's
+        // value after it, so of the Enter only the close is left.
+        if (IsOvertaken(taken.Kept))
+        {
+            if (!Multiple || (State.InputValue.Trim().Length != 0 && !State.InputInsidePopup))
             {
                 await RequestOpenAsync(false, ToOpenDetails(details));
             }
@@ -1374,7 +1415,13 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         {
             bool valueSupplied = parameters.TryGetValue(valueName, out TValue? value);
             bool defaultSupplied = parameters.TryGetValue(defaultName, out TValue? defaultValue);
+            TValue before = valueState.Value;
             valueState.Update(valueSupplied, value!, defaultSupplied, defaultValue!);
+            if (!firstSet && ItemEquality.IsDirty(valueState.Value, before))
+            {
+                NoteSuppliedValue();
+            }
+
             if (firstSet)
             {
                 singlePresent = valueSupplied ? !ValueNull.IsNull(value) || !s_nullable : defaultSupplied && (!ValueNull.IsNull(defaultValue) || !s_nullable);
@@ -1390,7 +1437,12 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             // CMB-EDGE-11: a controlled null is [] for every read.
             bool valuesSupplied = parameters.TryGetValue(valuesName, out IReadOnlyList<TValue>? values);
             bool defaultsSupplied = parameters.TryGetValue(defaultValuesName, out IReadOnlyList<TValue>? defaults);
+            IReadOnlyList<TValue> before = SelectedValues;
             valuesState.Update(valuesSupplied, values ?? [], true, defaults ?? []);
+            if (!firstSet && ItemEquality.IsDirty(SelectedValues, before, inputs.IsItemEqualToValue))
+            {
+                NoteSuppliedValue();
+            }
         }
 
         // A root that gives its text as InputText names no input parameters (ApplyInputs reads it).
@@ -2175,6 +2227,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     private async Task<bool> SetSelectedValueAsync(TValue value, ChangeEventDetails details, bool present = true)
     {
         // AriaCombobox.tsx:854-877 (setSelectedValue, single).
+        valueRequested = true;
         if (!await valueState.NotifyAsync(value, details, inputs.OnValueChange))
         {
             return false;
@@ -2207,6 +2260,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
     private async Task<bool> SetSelectedValuesAsync(IReadOnlyList<TValue> values, ChangeEventDetails details)
     {
+        valueRequested = true;
         if (!await valuesState.NotifyAsync(values, details, inputs.OnValuesChange))
         {
             return false;
@@ -2221,6 +2275,17 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
 
         return true;
+    }
+
+    // The first change behind a request is the consumer's answer to it, however late; any other is a change of its own.
+    private void NoteSuppliedValue()
+    {
+        if (!valueRequested)
+        {
+            OvertakeKeptEnters();
+        }
+
+        valueRequested = false;
     }
 
     // Blazor skips an application's own chip while the text it is given stays the same. Such a chip shows another value after the
@@ -3462,4 +3527,5 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 /// <summary>What an item press reads that a report set before its click: Enter's keydown and a link press.</summary>
 /// <param name="SelectionEvent">The keydown Enter's synthetic click is attributed to, or <see langword="null"/>.</param>
 /// <param name="LinkPress">The <c>href</c> of a press inside a link of the item, or <see langword="null"/>.</param>
-internal readonly record struct ComboboxClickContext(EventSnapshot? SelectionEvent, string? LinkPress);
+/// <param name="Kept">The number of the Enter where the page kept it for the keys before it, or <c>0</c>.</param>
+internal readonly record struct ComboboxClickContext(EventSnapshot? SelectionEvent, string? LinkPress, int Kept = 0);

@@ -527,7 +527,15 @@ const REMOVED: [string, Root, string, Ending][] = [
   ['Combobox of several values with Elis, Lima and Bern selected', several('Elis,Lima,Bern'), 'l ArrowDown Enter ArrowLeft #Elis Backspace', { text: '', value: 'Lima,Bern:none', chips: 'Lima,Bern' }],
   ['Combobox of several values with Elis, Lima and Bern selected, whose chips have no key', combobox({ ...BEHIND, case: 'chips', defaultValues: 'Elis,Lima,Bern', keyed: 'false' }), 'ArrowDown ArrowDown ArrowDown Enter #Bern', { text: '', value: 'Elis:chip-remove-press', chips: 'Elis', open: true }],
 ];
-for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ...CLEARED, ...REMOVED]) {
+
+// The same review (ADR 04 Amendments 2026-12-24, "a kept Enter is as old as its keydown"): a button of the application that empties the value
+// was overtaken by the Enter before it, which waited for the keys before that and then chose over it. Where the value is empty already as
+// the button is pressed, C# sees no change, and the Enter still wins (known-limitations.md).
+const EMPTIED: [string, Root, string, Ending][] = [
+  ['Combobox with Bern selected', combobox({ ...BEHIND, defaultValue: 'Bern' }), 'ControlOrMeta+a l ArrowDown Enter @empty', { text: '', value: 'null:empty' }],
+  ['Combobox with Bern selected', combobox({ ...BEHIND, defaultValue: 'Bern' }), 'ControlOrMeta+a l ArrowDown Enter @empty @input l ArrowDown ArrowDown Enter', { text: 'Lima', value: 'Lima:item-press' }],
+];
+for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ...CLEARED, ...REMOVED, ...EMPTIED]) {
   for (const [pace, delay] of [[75, 50], [150, 50], [90, 100], [220, 100]] as const) {
     test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
       if (mode === 'server') {

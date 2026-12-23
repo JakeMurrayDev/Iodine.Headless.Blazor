@@ -97,10 +97,11 @@ public sealed class ComboboxTwinContractTests
         List<string> received = [];
         twin.InputChanged += change => received.Add($"input:{change.Text}:{change.Typed}:{change.Composing}:{change.Seq}:{change.CompositionEnd}:{change.Acted}:{change.Closed}");
         twin.ClearRequested += request => received.Add($"clear:{request.Event.Key}:{request.PendingOpen}:{request.Number}:{request.Text}");
-        twin.RemoveRequested += request => received.Add($"remove:{request.ChipId}");
+        twin.RemoveRequested += request => received.Add($"remove:{request.ChipId}:{request.Number}");
         twin.OpenCanceled += snapshot => received.Add($"cancel:{snapshot.Type}");
         twin.DismissPressed += snapshot => received.Add($"dismiss:{snapshot.Type}");
-        twin.SelectionEventReported += snapshot => received.Add($"selection:{snapshot?.Key}");
+        twin.SelectionEventReported += (snapshot, kept) => received.Add($"selection:{snapshot?.Key}:{kept}");
+        twin.EnterKept += number => received.Add($"kept:{number}");
         twin.EnterCloseRequested += (snapshot, number) => received.Add($"enter:{snapshot.Key}:{number}");
         twin.EnterRan += number => received.Add($"ran:{number}");
         twin.KeysWaiting += (number, text) => received.Add($"wait:{number}:{text}");
@@ -115,10 +116,11 @@ public sealed class ComboboxTwinContractTests
         twin.OnInputChange($$"""{"text":"abc","typed":true,"composing":false,"seq":7,"acted":true,"closed":true,"event":{{KeyJson}}}""");
         twin.OnClear($$"""{"event":{{KeyJson}}}""");
         twin.OnClear($$"""{"pendingOpen":true,"event":{{KeyJson}},"number":5,"text":7}""");
-        twin.OnRemove($$"""{"chipId":"chip-b","event":{{KeyJson}}}""");
+        twin.OnRemove($$"""{"chipId":"chip-b","event":{{KeyJson}},"number":8}""");
         twin.OnCancelOpen(KeyJson);
         twin.OnDismiss(KeyJson);
-        twin.OnSelectionEvent($$"""{"event":{{KeyJson}}}""");
+        twin.OnEnterKept("""{"event":null,"number":2}""");
+        twin.OnSelectionEvent($$"""{"event":{{KeyJson}},"kept":2}""");
         twin.OnSelectionEvent("""{"event":null,"number":3}""");
         twin.OnEnterClose($$"""{"event":{{KeyJson}}}""");
         twin.OnEnterClose($$"""{"event":{{KeyJson}},"number":4}""");
@@ -130,7 +132,7 @@ public sealed class ComboboxTwinContractTests
         twin.OnKeyHandled(KeyJson);
         twin.OnBlur(KeyJson);
 
-        Assert.Equal(["input:ab:True:False:0:False:False:False", "input:abc:True:False:7:True:False:False", "input:abc:True:False:7:False:True:True", "clear:Escape:False:0:0", "clear:Escape:True:5:7", "remove:chip-b", "cancel:keydown", "dismiss:keydown", "selection:Escape", "selection:", "ran:3", "enter:Escape:0", "enter:Escape:4", "wait:6:5", "press:keydown", "open:Escape", "link:#a", "link:end", "key:Escape", "blur:keydown"], received);
+        Assert.Equal(["input:ab:True:False:0:False:False:False", "input:abc:True:False:7:True:False:False", "input:abc:True:False:7:False:True:True", "clear:Escape:False:0:0", "clear:Escape:True:5:7", "remove:chip-b:8", "cancel:keydown", "dismiss:keydown", "kept:2", "selection:Escape:2", "selection::0", "ran:3", "enter:Escape:0", "enter:Escape:4", "wait:6:5", "press:keydown", "open:Escape", "link:#a", "link:end", "key:Escape", "blur:keydown"], received);
     }
 
     // ADR 04 Amendments 2026-11-11 (the Chip's consumer handlers, option (a) settled by the orchestrator 2026-11-11): a Chip with

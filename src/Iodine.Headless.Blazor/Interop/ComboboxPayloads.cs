@@ -49,11 +49,15 @@ internal sealed record ComboboxRequest(EventSnapshot Event, string? ChipId = nul
 /// The number of the Enter whose last report this is, or of the question, which C# acknowledges once it is done; <c>0</c> on
 /// WebAssembly, where it has run when the report returns, and on the first report of an Enter that chooses an item.
 /// </param>
+/// <param name="Kept">
+/// The number the page gave the Enter when it kept it for the keys before it (<c>OnEnterKept</c>); <c>0</c> for one that ran in its
+/// keydown.
+/// </param>
 /// <param name="Text">
 /// For the question behind a press that changes the value: the number C# acknowledges first, with the text the press leaves, which is
 /// all a letter behind it waits for; <c>0</c> for any other question.
 /// </param>
-internal sealed record ComboboxKeyReport(EventSnapshot? Event, int Number = 0, int Text = 0);
+internal sealed record ComboboxKeyReport(EventSnapshot? Event, int Number = 0, int Kept = 0, int Text = 0);
 
 // CMB-PTR-05 (AriaCombobox.tsx:885-892): a press inside an `<a href>` is the link's; a `#` link also closes the popup.
 /// <summary>The payload of a press inside a link of an item: before its click is dispatched, and after it.</summary>

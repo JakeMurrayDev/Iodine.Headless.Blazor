@@ -2762,6 +2762,32 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect([before, numbers(removeFake), numbers(fake), clicks.filter(Boolean)]).toEqual([[[1], [], []], [1], [1], chosen]);
     });
 
+    // ADR 04 Amendments 2026-12-24, "a kept Enter is as old as its keydown": C# hears of the Enter as it is pressed, so a value the application
+    // sets while the Enter waits is the newer one.
+    it.each([
+      ['behind an arrow', ['ArrowDown', 'Enter'], ['OnEnterKept'], 1],
+      ['behind the text alone', ['Enter'], ['OnEnterKept'], 1],
+      ['that finds the list answered, which runs at once', [], [], undefined],
+    ] as const)('port: on Server C# hears at the keydown of an Enter that is kept %s', (_, keys, atPress, kept) => {
+      const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo'], { autoHighlight: 'always' });
+      const input = harness.reference as HTMLInputElement;
+      const reports = (): string[] => fake.reports.map((report) => report.method).filter((name) => name === 'OnEnterKept' || name === 'OnSelectionEvent');
+      if (keys.length > 0) {
+        typeInto(input, 'l');
+      } else {
+        keyDown(input, 'ArrowDown');
+      }
+      keys.forEach((key) => keyDown(input, key));
+      const before = reports();
+      if (keys.length > 0) {
+        answerAll(handle, fake, { ...state, autoHighlight: 'always', listId, inputAck: 1, value: 'l', valueRevision: 1 });
+      } else {
+        keyDown(input, 'Enter');
+      }
+
+      expect([before, clicks.length, fake.reported<{ kept?: number }>('OnSelectionEvent')[0]?.kept]).toEqual([atPress, 1, kept]);
+    });
+
     // A Tab, or a press on another control, takes the focus while the Enter waits: `l`, Backspace, ArrowDown, Enter, Tab.
     it.each([null, 'none'] as const)('port: on Server the keys up to an Enter still run once the focus has left, and the popup closes behind them (selection: %s)', (selection) => {
       const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo'], { selection });

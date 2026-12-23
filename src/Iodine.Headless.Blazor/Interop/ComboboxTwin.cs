@@ -69,7 +69,11 @@ internal sealed class ComboboxTwin(IJSRuntime jsRuntime)
     public event Action<EventSnapshot>? DismissPressed;
 
     /// <summary>Occurs before Enter's synthetic click on the highlighted item, with the keydown the selection is attributed to, and after it, with <see langword="null"/>.</summary>
-    public event Action<EventSnapshot?>? SelectionEventReported;
+    /// <remarks>The number is the one of a kept Enter (<see cref="EnterKept"/>), or <c>0</c>.</remarks>
+    public event Action<EventSnapshot?, int>? SelectionEventReported;
+
+    /// <summary>Occurs when the page keeps an Enter for the keys before it, with the number it gives that Enter.</summary>
+    public event Action<int>? EnterKept;
 
     /// <summary>Occurs before the click of a press inside a link of an item, with its <c>href</c>, and after it, with <see langword="null"/>.</summary>
     public event Action<string?>? ItemLinkPressed;
@@ -134,12 +138,17 @@ internal sealed class ComboboxTwin(IJSRuntime jsRuntime)
     public void OnSelectionEvent(string payloadJson)
     {
         ComboboxKeyReport report = Deserialize(payloadJson, IodineJsonContext.Default.ComboboxKeyReport);
-        SelectionEventReported?.Invoke(report.Event);
+        SelectionEventReported?.Invoke(report.Event, report.Kept);
         if (report.Number != 0)
         {
             EnterRan?.Invoke(report.Number);
         }
     }
+
+    /// <summary>Receives an Enter the page keeps for the keys before it.</summary>
+    /// <param name="payloadJson">The JSON of a <see cref="ComboboxKeyReport"/>.</param>
+    [JSInvokable]
+    public void OnEnterKept(string payloadJson) => EnterKept?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.ComboboxKeyReport).Number);
 
     /// <summary>Receives the question whether C# is done with all the page reported until now, as keys at the input wait for it.</summary>
     /// <param name="payloadJson">The JSON of a <see cref="ComboboxKeyReport"/>.</param>

@@ -323,6 +323,93 @@ public sealed class ComboboxItemTests : IDisposable
         Assert.Equal(["keydown"], sources);
     }
 
+    // ADR 04 Amendments 2026-12-24, "a kept Enter is as old as its keydown": on Server the page keeps an Enter for the keys before it, and the
+    // application's own button, whose click waits for nothing, was overtaken by it.
+    [Theory(DisplayName = "port: an Enter the page kept chooses nothing over a value the application set after it")]
+    [Trait("Requirement", "CMB-KEY-04")]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, true)]
+    public async Task An_Enter_the_page_kept_yields_to_a_newer_value_of_the_application(bool multiple, bool keptBefore, bool chooses)
+    {
+        List<object?> changes = [];
+        Dictionary<string, object?> With(string? value)
+        {
+            Dictionary<string, object?> root = new() { ["DefaultOpen"] = true };
+            if (multiple)
+            {
+                root["Multiple"] = true;
+                root["Values"] = (IReadOnlyList<string>)(value is null ? [] : [value]);
+                root["OnValuesChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<IReadOnlyList<string>>>(this, args => changes.Add(string.Join(',', args.Value)));
+            }
+            else
+            {
+                root["Value"] = value;
+                root["OnValueChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<string>>(this, args => changes.Add(args.Value));
+            }
+
+            return root;
+        }
+
+        IRenderedComponent<ComboboxStaticHost> cut = Static(With("two"), ["one", "two"]);
+        ComboboxTwin input = test.TwinOf(ComboboxTwin.InputPart);
+        Task KeepAsync() => cut.InvokeAsync(() => input.OnEnterKept("""{"event":null,"number":1}"""));
+
+        if (keptBefore)
+        {
+            await KeepAsync();
+        }
+
+        cut.Render(p => p.Add(x => x.RootParameters, With(null)));
+        if (!keptBefore)
+        {
+            await KeepAsync();
+        }
+
+        await cut.InvokeAsync(() => input.OnSelectionEvent($$"""{"event":{{ComboboxTestContext.Key("Enter")}},"kept":1}"""));
+        await cut.InvokeAsync(() => cut.Find("[data-testid=item-one]").Click());
+        await cut.InvokeAsync(() => input.OnSelectionEvent("""{"event":null}"""));
+        Assert.Equal(chooses ? ["one"] : [], changes);
+
+        // The next Enter, and a press, are newer.
+        changes.Clear();
+        await cut.InvokeAsync(() => input.OnEnterKept("""{"event":null,"number":2}"""));
+        await cut.InvokeAsync(() => input.OnSelectionEvent($$"""{"event":{{ComboboxTestContext.Key("Enter")}},"kept":2}"""));
+        await cut.InvokeAsync(() => cut.Find("[data-testid=item-one]").Click());
+        await cut.InvokeAsync(() => input.OnSelectionEvent("""{"event":null}"""));
+        await cut.InvokeAsync(() => cut.Find("[data-testid=item-one]").Click());
+        Assert.Equal(["one", "one"], changes);
+    }
+
+    // The value the application gives back for a choice is that choice's, so the Enters kept behind it still choose.
+    [Fact(DisplayName = "port: an Enter the page kept chooses after the application took the choice before it")]
+    [Trait("Requirement", "CMB-KEY-04")]
+    public async Task An_Enter_the_page_kept_chooses_after_the_choice_before_it()
+    {
+        List<string?> changes = [];
+        IRenderedComponent<ComboboxStaticHost>? cut = null;
+        Dictionary<string, object?> With(string? value) => new()
+        {
+            ["DefaultOpen"] = true,
+            ["Value"] = value,
+            ["OnValueChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<string>>(this, args =>
+            {
+                changes.Add(args.Value);
+                cut!.Render(p => p.Add(x => x.RootParameters, With(args.Value)));
+            }),
+        };
+        cut = Static(With("two"), ["one", "two"]);
+        ComboboxTwin input = test.TwinOf(ComboboxTwin.InputPart);
+        await cut.InvokeAsync(() => input.OnEnterKept("""{"event":null,"number":1}"""));
+        await cut.InvokeAsync(() => cut.Find("[data-testid=item-one]").Click());
+
+        await cut.InvokeAsync(() => input.OnSelectionEvent($$"""{"event":{{ComboboxTestContext.Key("Enter")}},"kept":1}"""));
+        await cut.InvokeAsync(() => cut.Find("[data-testid=item-two]").Click());
+
+        Assert.Equal(["one", "two"], changes);
+    }
+
     [Fact(DisplayName = "does not select the item when onClick prevents Base UI handler")]
     [Trait("Requirement", "CMB-API-60")]
     [Trait("Requirement", "CMB-EVT-12")]

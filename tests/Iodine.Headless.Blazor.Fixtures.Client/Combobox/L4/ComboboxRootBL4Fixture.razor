@@ -26,7 +26,7 @@
       case), at once or `filterDelay` milliseconds later (an awaited search);
     - `name`: the root's name in the form, where a submit also records the last value change the page has heard of (`saved`); `required`;
     - `behind`: in the form, behind the root, a checkbox, a button that does nothing, a button of type `reset`, whose form the page answers by
-      emptying the value it holds itself (`defaultValue` to begin with), and a second Combobox of the same items (`other-changes`); with
+      emptying the value it holds itself (`defaultValue` to begin with), a button of its own that does the same (`empty`), and a second Combobox of the same items (`other-changes`); with
       `onChoice` the page answers a choice by moving the focus to the button that does nothing (`focus`) or by disabling the root for 800 ms
       (`disable`).
     Controls carry `data-key-control` (they are never an outside press).
@@ -223,10 +223,12 @@
 
     private void RecordOtherChange(ValueChangeEventArgs<string> args) => Record("other-changes", Entry(args.Value, args.Details.Reason));
 
-    private void OnReset()
+    private void OnReset() => Empty("reset");
+
+    private void Empty(string by)
     {
         rootParameters["Value"] = null;
-        Record("value-changes", "null:reset");
+        Record("value-changes", $"null:{by}");
     }
 
     private void Flag(string query, string parameter)
@@ -361,6 +363,7 @@
         <input type="checkbox" data-testid="check" />
         <button type="button" data-testid="plain" @ref="plain">Plain</button>
         <button type="reset" data-testid="reset">Reset</button>
+        <button type="button" data-testid="empty" @onclick="@(() => Empty("empty"))">Empty</button>
         <ComboboxRoot TValue="string" Items="@allItems" OnValueChange="RecordOtherChange">
             <ComboboxInput data-testid="other" />
             <ComboboxPortal>
