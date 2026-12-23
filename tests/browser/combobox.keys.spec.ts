@@ -480,7 +480,17 @@ const REOPENED: [string, Root, string, Ending][] = [
   ['Combobox with a Trigger', combobox({ ...BEHIND, trigger: 'true' }), '@trigger @trigger ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
   ['Combobox with a Trigger', combobox({ ...BEHIND, trigger: 'true' }), '@trigger @trigger ArrowDown ArrowDown Enter', { text: 'Oslo', value: 'Oslo:item-press' }],
 ];
-for (const [name, root, steps, ending] of REOPENED) {
+
+// The same list, 1 c (ADR 04 Amendments 2026-12-24, "a Tab selects the text C# is still to write"): the browser selects the text of an input
+// a Tab brings the focus to, so the next key replaces it. On Server C# wrote the item's label after that, with the caret behind it.
+const SELECTED: [string, Root, string, Ending][] = [
+  ['Combobox', combobox(BEHIND), 'l ArrowDown Enter Tab Shift+Tab Backspace', { text: '', value: 'null:input-clear' }],
+  ['Combobox', combobox(BEHIND), 'l ArrowDown Enter Tab Shift+Tab e ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
+  ['Combobox', combobox(BEHIND), 'ArrowDown Enter Tab Shift+Tab Backspace', { text: '', value: 'null:input-clear' }],
+  ['Combobox with autoHighlight', combobox({ ...BEHIND, autoHighlight: 'true' }), 'l Enter Tab Shift+Tab b Enter', { text: 'Bern', value: 'Bern:item-press' }],
+  ['mode="list"', autocomplete('list'), 'l ArrowDown Enter Tab Shift+Tab e ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
+];
+for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED]) {
   for (const [pace, delay] of [[75, 50], [150, 50], [90, 100], [220, 100]] as const) {
     test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
       if (mode === 'server') {

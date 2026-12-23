@@ -177,6 +177,8 @@ interface WaitingKey extends KeptKey {
 // The events in which the browser moves the focus for the person: a Tab's keydown, a press, and the click on a label.
 const MOVES = ['keydown', 'mousedown', 'click'] as const;
 
+const MODIFIERS: ReadonlySet<string> = new Set(['Shift', 'Control', 'Alt', 'Meta']);
+
 const NO_KEY: KeptKey = { key: '', code: '', location: 0, repeat: false, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false };
 
 // The ids of the chips that can take the focus, in the order the page shows. On Server C#'s ids are ahead of the page's chips or
@@ -366,9 +368,11 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   let left: FocusEvent | null = null;
   // Set in the event of a Tab or a press, in which the browser moves the focus for the person (`onPersonMoves`).
   let personMoves = false;
-  // Whether the person's last act was one that can move the focus: a Tab or a press. A dialog that takes the focus by itself, as the
-  // one that tells of a lost connection, ends nothing when it gives it back.
-  let actMoves = false;
+  // The person's last act, where it was one that can move the focus. A dialog that takes the focus by itself, as the one that tells of a
+  // lost connection, ends nothing when it gives it back.
+  let lastMove: 'tab' | 'press' | null = null;
+  // Whether a Tab brought the focus here and nothing has acted on the text since, so all of it is selected.
+  let tabbedIn = false;
   // The popup's close for that focus-out, or for the press outside before it, which comes behind them (`closeBehindEnter`).
   let closeBehind: { readonly close: () => void; readonly leaves: boolean } | null = null;
   // Whether the last text was typed (autofill and a spelling correction highlight nothing), and the user's highlights before it.
@@ -858,7 +862,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // Notes a focus that left for the popup's focus manager, or for that of the popup a text typed before it still opens.
   // The close stands when the focus comes back, as Base UI's had come by then.
   const noteLeft = (event: FocusEvent): void =>
-    noteReferenceFocusOut(element, event, { awaitsOpen: element.getAttribute('aria-expanded') !== 'true', stands: actMoves && left === null && options.insidePopup !== true, pressed: pressedOutside });
+    noteReferenceFocusOut(element, event, { awaitsOpen: element.getAttribute('aria-expanded') !== 'true', stands: lastMove !== null && left === null && options.insidePopup !== true, pressed: pressedOutside });
 
   // The keys that waited have run or are dropped, so the close behind them comes now. The focus manager of a popup that is still to
   // open takes the note of the focus that left.
@@ -1101,6 +1105,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       return;
     }
     actedSince ||= getTarget(event) === element;
+    tabbedIn &&= MODIFIERS.has(event.key);
     if (getTarget(event) === element && options.completion === 'label') {
       navigatedSinceText = (navigatedSinceText || event.key === 'ArrowDown' || event.key === 'ArrowUp') && event.key !== 'Escape';
     }
@@ -1547,7 +1552,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   };
   const onPersonMoves = (event: Event): void => {
     if (!running) {
-      actMoves = event.type !== 'keydown' || (event as KeyboardEvent).key === 'Tab';
+      lastMove = event.type !== 'keydown' ? 'press' : (event as KeyboardEvent).key === 'Tab' ? 'tab' : null;
     }
     // Only while a key waits: a timer after a click lets the browser run other work before the next paint, on the whole page.
     const waits = waitingKeys.length > 0 || heldEnters.length > 0 || left !== null || (lastEnter !== null && isListKeyHeld(element, lastEnter));
@@ -1570,6 +1575,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     const pressed = getTarget(event) as Element | null;
     if (contains(element, pressed)) {
       pressedOutside = null;
+      tabbedIn = false;
     } else {
       pressedOutside = pressed;
       cameBack = null;
@@ -1582,6 +1588,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   };
   const onFocusIn = (): void => {
     pressedOutside = null;
+    tabbedIn = lastMove === 'tab' && element.localName !== 'textarea';
     if (left !== null) {
       left = null;
       closeBehind = null;
@@ -1704,7 +1711,12 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         // During a composition the input keeps the composing text; its end reports the text, which supersedes this value.
         const next = composing ? null : resolveCommittedValue(seq, answeredSeq(), options.value, element.value);
         if (next !== null) {
+          // The browser selects the whole text for a Tab, and in Base UI that text was here by then: the next key replaces it.
+          const selects = tabbedIn && element.selectionStart === 0 && element.selectionEnd === element.value.length;
           element.value = next;
+          if (selects) {
+            element.select();
+          }
           // React's tracker follows the write, so the text the composition ended on can be typed or pasted anew.
           compositionText = null;
         }
