@@ -223,7 +223,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         twin = new ComboboxTwin(services.JSRuntime);
         twin.InputChanged += change => ConsumerTasks.Observe(services.InvokeAsync, () => Store.HandleInputChangeAsync(change.Text, change.Typed, change.Composing, change.Event, change.Seq, change.CompositionEnd, change.Acted, change.Closed), services.DispatchException);
         twin.ClearRequested += request => ConsumerTasks.Observe(services.InvokeAsync, () => EscapeAsync(request), services.DispatchException);
-        twin.RemoveRequested += request => ConsumerTasks.Observe(services.InvokeAsync, () => Store.RemoveLastAsync(request.Event), services.DispatchException);
+        twin.RemoveRequested += request => ConsumerTasks.Observe(services.InvokeAsync, () => request.Number > 0 ? Store.RunHeldRemovalAsync(request.Number) : Store.RemoveLastAsync(request.Event), services.DispatchException);
         twin.SelectionEventReported += snapshot => Store.SetSelectionEvent(snapshot);
         twin.Decider = Decide;
         twin.KeyHandled += snapshot => ConsumerTasks.Observe(services.InvokeAsync, () => RunHandledKeyAsync(snapshot), services.DispatchException);

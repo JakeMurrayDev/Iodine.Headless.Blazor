@@ -2682,13 +2682,13 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect([clicks, fake.reported('OnEnterClose')]).toEqual([expected, []]);
     });
 
-    it.each(['clear', 'chip-remove'] as const)('port: on Server a click on the %s button ends the keys that wait, so none of them chooses over it', (part) => {
+    it('port: on Server a click on the clear button ends the keys that wait, so none of them chooses over it', () => {
       const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo']);
       const input = harness.reference as HTMLInputElement;
       input.id = 'the-input';
       const button = document.createElement('button');
       document.body.append(button);
-      handles.push(createAttach(desktop)(button, options({ part, inputId: 'the-input' }), createFakeTwin().twin));
+      handles.push(createAttach(desktop)(button, options({ part: 'clear', inputId: 'the-input' }), createFakeTwin().twin));
       typeInto(input, 'l');
       ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
       button.click();
@@ -2734,6 +2734,32 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       answer(handle, fake, { ...state, listId: null, inputAck: 1, value: 'x', valueRevision: 1 });
 
       expect([waits, early, fake.reported('OnEnterClose').length]).toEqual([true, 0, 1]);
+    });
+
+    // ADR 04 Amendments 2026-12-24, "a chip's remove button waits for the keys before it": the press ended their wait.
+    it.each([
+      ['runs behind them', (answers: () => void) => answers(), ['Bern']],
+      ['still goes out where the page takes the input away', (_: () => void, handle: TwinHandle) => handle.dispose(), []],
+      ['still goes out where Clear ends their wait', (answers: () => void, _: TwinHandle, clear: HTMLButtonElement) => { clear.click(); answers(); }, []],
+    ] as const)('port: on Server the removal of a chip whose button is pressed behind keys that wait %s', (_, act, chosen) => {
+      const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo'], { multiple: true });
+      const input = harness.reference as HTMLInputElement;
+      input.id = 'the-input';
+      const button = document.createElement('button');
+      const clear = document.createElement('button');
+      document.body.append(button, clear);
+      const removeFake = createFakeTwin();
+      handles.push(createAttach(desktop)(button, options({ part: 'chip-remove', inputId: 'the-input' }), removeFake.twin));
+      handles.push(createAttach(desktop)(clear, options({ part: 'clear', inputId: 'the-input' }), createFakeTwin().twin));
+      typeInto(input, 'l');
+      ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      button.click();
+      // C# hears of the press at once, to note the value the page shows in the chip, and of the removal behind the Enter.
+      const numbers = (twin: FakeTwin): (number | undefined)[] => twin.reported<{ number?: number }>('OnRemove').map((report) => report.number);
+      const before = [numbers(removeFake), numbers(fake), [...clicks]];
+      act(() => answerAll(handle, fake, { ...state, multiple: true, listId, inputAck: 1, value: 'l', valueRevision: 1 }), handle, clear);
+
+      expect([before, numbers(removeFake), numbers(fake), clicks.filter(Boolean)]).toEqual([[[1], [], []], [1], [1], chosen]);
     });
 
     // A Tab, or a press on another control, takes the focus while the Enter waits: `l`, Backspace, ArrowDown, Enter, Tab.

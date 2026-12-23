@@ -545,7 +545,7 @@ internal sealed class ComboboxChipRemoveBehavior : IAsyncDisposable
         subscription.Select(static state => state.ReadOnly);
         subscription.Select(static state => state.ElementIds.Input);
         twin = new ComboboxTwin(services.JSRuntime) { Decider = Decide };
-        twin.RemoveRequested += request => ConsumerTasks.Observe(services.InvokeAsync, () => RemoveReportedAsync(request.Event), services.DispatchException);
+        twin.RemoveRequested += request => ConsumerTasks.Observe(services.InvokeAsync, () => RemoveReportedAsync(request), services.DispatchException);
     }
 
     /// <summary>Applies the part's parameters.</summary>
@@ -646,14 +646,28 @@ internal sealed class ComboboxChipRemoveBehavior : IAsyncDisposable
 
     // On Server the decision falls back to the module's stop and the removal is reported: the consumer's onClick runs first,
     // a round trip late, and its PreventBaseUIHandler() still keeps the chip (ADR 04 Amendments 2026-11-10).
-    private async Task RemoveReportedAsync(EventSnapshot @event)
+    // Behind keys that have still to run the press is only noted, with the value the page shows in the chip now: those keys can take
+    // the chip out or put another value into it (ADR 04 Amendments 2026-12-24, "a chip's remove button waits for the keys before it").
+    private Task RemoveReportedAsync(ComboboxRequest request)
+    {
+        if (request.Number == 0)
+        {
+            return RemoveReportedAsync(request.Event, chip!);
+        }
+
+        ComboboxChipContext pressed = new() { ShowsValue = chip!.ShowsValue, ShownValue = chip.ShownValue };
+        Store.HoldRemoval(request.Number, () => RemoveReportedAsync(request.Event, pressed));
+        return Task.CompletedTask;
+    }
+
+    private async Task RemoveReportedAsync(EventSnapshot @event, ComboboxChipContext pressed)
     {
         if (!Removes || (IsClick(@event) && await clickHandlers.RunAsync("onclick", FieldConsumerHandlers.ToMouseEventArgs(@event))))
         {
             return;
         }
 
-        await Store.RemoveChipAsync(chip!, EventReason.ChipRemovePress, @event);
+        await Store.RemoveChipAsync(pressed, EventReason.ChipRemovePress, @event);
     }
 
     private static bool IsClick(EventSnapshot snapshot) => string.Equals(snapshot.Type, "click", StringComparison.Ordinal);

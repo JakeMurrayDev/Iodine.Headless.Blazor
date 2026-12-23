@@ -463,7 +463,7 @@ for (const [name, root, ending] of PAUSED) {
 // The owner's list of 2026-12-24, 1 b, d and e (ADR 04 Amendments 2026-12-24, "what comes behind a close of a Combobox"). In Base UI a popup that
 // a press outside, a Tab or a second press on the Trigger closes has gone by the next key or press, with the text that opened it. On Server
 // the keys and the press that opens it again met the closing list and its text: they chose another item or submitted the form. The steps
-// are keys, and presses as `@<test id>` or, on an item, as `=<its text>`.
+// are keys, and presses as `@<test id>`, on an item as `=<its text>` or, on the remove button of a chip, `#<its label>`.
 const REOPENED: [string, Root, string, Ending][] = [
   ['Combobox', combobox(BEHIND), 'l @plain @input ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
   ['Combobox', combobox(BEHIND), 'l Tab Shift+Tab ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
@@ -516,7 +516,18 @@ const CLEARED: [string, Root, string, Ending][] = [
   ['Combobox of several values with Bern selected', combobox({ ...BEHIND, case: 'chips', defaultValues: 'Bern' }), 'l =Lima b ArrowDown Enter', { text: '', value: 'Lima:item-press', chips: 'Lima' }],
   ['mode="list"', autocomplete('list'), 'l =Oslo x Tab', { text: 'Oslox', value: 'Oslox:input-change' }],
 ];
-for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ...CLEARED]) {
+
+// The third review of the last fixes, 2026-12-24 (ADR 04 Amendments 2026-12-24, "a chip's remove button waits for the keys before it"): the
+// press ended the wait of the Enter or the edit before it, whose choice was lost.
+const several = (defaultValues: string): Root => combobox({ ...BEHIND, case: 'chips', defaultValues });
+const REMOVED: [string, Root, string, Ending][] = [
+  ['Combobox of several values with Bern selected', several('Bern'), 'l ArrowDown Enter #Bern', { text: '', value: 'Oslo:chip-remove-press', chips: 'Oslo' }],
+  ['Combobox of several values with Elis and Bern selected', several('Elis,Bern'), 'ArrowDown Enter #Elis', { text: '', value: ':chip-remove-press', chips: '', open: true }],
+  ['Combobox of several values with Elis, Lima and Bern selected', several('Elis,Lima,Bern'), 'l ArrowDown Enter Backspace #Elis', { text: '', value: 'Lima,Bern:chip-remove-press', chips: 'Lima,Bern' }],
+  ['Combobox of several values with Elis, Lima and Bern selected', several('Elis,Lima,Bern'), 'l ArrowDown Enter ArrowLeft #Elis Backspace', { text: '', value: 'Lima,Bern:none', chips: 'Lima,Bern' }],
+  ['Combobox of several values with Elis, Lima and Bern selected, whose chips have no key', combobox({ ...BEHIND, case: 'chips', defaultValues: 'Elis,Lima,Bern', keyed: 'false' }), 'ArrowDown ArrowDown ArrowDown Enter #Bern', { text: '', value: 'Elis:chip-remove-press', chips: 'Elis', open: true }],
+];
+for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ...CLEARED, ...REMOVED]) {
   for (const [pace, delay] of [[75, 50], [150, 50], [90, 100], [220, 100]] as const) {
     test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
       if (mode === 'server') {
@@ -524,7 +535,9 @@ for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ..
       }
       const fixture = await open(page, mode, root);
       for (const step of steps.split(' ')) {
-        if (step.startsWith('=')) {
+        if (step.startsWith('#')) {
+          await page.getByLabel(`Remove ${step.slice(1)}`).click();
+        } else if (step.startsWith('=')) {
           await page.getByRole('option', { name: step.slice(1), exact: true }).click();
         } else {
           await (step.startsWith('@') ? page.getByTestId(step.slice(1)).click() : page.keyboard.press(step));

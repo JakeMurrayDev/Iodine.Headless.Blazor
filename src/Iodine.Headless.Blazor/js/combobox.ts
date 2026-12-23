@@ -147,7 +147,7 @@ const handleKey = Symbol('iodine.combobox.handle');
 
 // The chips container's handle keeps its chips' ids, in order, on its element, where the input's handle reads them.
 const chipIdsKey = Symbol('iodine.combobox.chipIds');
-// On the input: ends the wait of the keys that have not run (`dropWaiting`), for the click on its Clear or on a chip's remove button.
+// On the input: ends the wait of the keys that have not run (`dropWaiting`), for the click on its Clear.
 const waitEndKey = Symbol('iodine.combobox.waitEnd');
 
 /** On the input: holds the press on another part that opens the popup behind the keys that wait, or tells that it need not wait. */
@@ -155,6 +155,9 @@ const pressGateKey = Symbol('iodine.combobox.pressGate');
 
 /** Where an input keeps what another part calls when C# has yet to change the value for a key or a press on that part. */
 const valueChangeKey = Symbol('iodine.combobox.valueChange');
+
+/** Where an input keeps what holds the removal of a chip behind the keys that wait there. */
+const removalGateKey = Symbol('iodine.combobox.removalGate');
 
 // The chips whose removal the handle reported, with the report's delivery.
 const chipRemovalsKey = Symbol('iodine.combobox.chipRemovals');
@@ -165,13 +168,16 @@ interface ComboboxElement extends HTMLElement {
   [waitEndKey]?: () => void;
   [valueChangeKey]?: (change: 'reported' | 'click') => void;
   [pressGateKey]?: PressGate;
+  [removalGateKey]?: (event: Event, note: (number: number) => void) => boolean;
   [chipRemovalsKey]?: Map<string, Delivery>;
 }
 
-// What waits at the input: a key, or a pasted text or a press on the input or the Trigger, which no key names.
+// What waits at the input: a key, or a pasted text or a press on the input, the Trigger or a chip's remove button, which no key names.
+// `removes` tells C# of that chip's removal.
 interface WaitingKey extends KeptKey {
   readonly pasted?: string;
   readonly press?: () => void;
+  readonly removes?: () => void;
 }
 
 // The events in which the browser moves the focus for the person: a Tab's keydown, a press, and the click on a label.
@@ -446,7 +452,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       // A text no key typed (a shortcut's edit, an undo, an input method's) is there already, so the keys that wait have nothing to
       // act on: an Enter among them, here or in the list, would submit this text or choose from its list.
       if (!running) {
-        waitingKeys = [];
+        dropKeys();
         dropEnter();
       }
       lastEnter = null;
@@ -495,7 +501,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     forgetAwaited();
     expectListOpen(element, false);
     const keys = waitingKeys;
-    waitingKeys = [];
+    dropKeys();
     // An Escape among them closed the list the text opened in Base UI.
     escapedSinceText ||= keys.some(({ key }) => key === 'Escape');
     writeKeys(keys, escaped);
@@ -659,6 +665,13 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     arrowOpens = false;
   };
 
+  // Drops the keys that wait. The removal of a chip among them names its chip, which no key can change, so it goes out all the same.
+  const dropKeys = (): void => {
+    const keys = waitingKeys;
+    waitingKeys = [];
+    keys.forEach((key) => key.removes?.());
+  };
+
   // A wait that has gone wrong ends here: run seconds late, on a list the person no longer expects, the waiting keys would choose
   // an item or submit the form (as the keys behind an Escape, the review of 2026-12-20). Only the text they type is written.
   const boundWait = (): void => {
@@ -668,7 +681,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       const escaped = escapeCloses;
       forgetAwaited();
       const keys = waitingKeys;
-      waitingKeys = [];
+      dropKeys();
       writeKeys(keys, escaped);
       leaveBehindKeys();
     });
@@ -826,6 +839,26 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     return true;
   };
 
+  // A press on a chip's remove button behind keys that wait: in Base UI they have run by then, so the removal comes behind them. They
+  // can take that chip out themselves or move it, so C# notes now which value the page shows in it.
+  let removalNumber = 0;
+  const holdRemoval = (event: Event, note: (number: number) => void): boolean => {
+    if (running || options.disabled || !(waitingKeys.length > 0 || heldEnters.length > 0 || (lastEnter !== null && isListKeyHeld(element, lastEnter)))) {
+      return false;
+    }
+    const number = ++removalNumber;
+    note(number);
+    const removes = (): void => {
+      channel.report('OnRemove', { event: eventInfo(event), number });
+    };
+    const press = (): void => {
+      removes();
+      valueChanges('reported');
+    };
+    wait({ ...NO_KEY, press, removes });
+    return true;
+  };
+
   // The list attaches, and an exit animation ends, without a word to this handle, so while keys wait it looks at each frame.
   let looking = 0;
   const lookAgain = (): void => {
@@ -841,7 +874,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // Ends the wait of every key that has not run, here and in the list.
   const dropWaiting = (): void => {
     writeWaitingText();
-    waitingKeys = [];
+    dropKeys();
     heldEnters = [];
     navigationKeys = [];
     navigatedItems = null;
@@ -860,9 +893,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   };
 
   // Whether a key that waits can change the value, so it still runs once the focus has left: an Enter, an Escape on the closed input, and an
-  // edit that removes a chip or empties the text. The text of an Autocomplete is its value, and an edit of it edits the text
+  // edit or a press that removes a chip or empties the text. The text of an Autocomplete is its value, and an edit of it edits the text
   // that the keys before leave: a completion, a choice.
-  const changesValue = (key: WaitingKey): boolean => ['Enter', 'Escape', 'Backspace', 'Delete'].includes(key.key) || (options.selection === 'none' && typesText(key));
+  const changesValue = (key: WaitingKey): boolean => key.removes !== undefined || ['Enter', 'Escape', 'Backspace', 'Delete'].includes(key.key) || (options.selection === 'none' && typesText(key));
 
   // The focus leaves the popup, or a press lands outside it, while an Enter waits here: the popup closes once, when that Enter has
   // run, as in Base UI, where it ran first.
@@ -927,8 +960,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   };
 
   // Edits the text and moves the caret as the keys would have. An Escape among them gives an Autocomplete its typed text back in
-  // place of a completion, and so does one before them whose close C# has still to bring (`escaped`); an Enter and an arrow up
-  // or down do nothing here. In a Combobox the focus has left they are a query its close ends, so nothing is written.
+  // place of a completion, and so does one before them whose close C# has still to bring (`escaped`); an Enter, an arrow up
+  // or down and a press do nothing here. In a Combobox the focus has left they are a query its close ends, so nothing is written.
   const writeKeys = (keys: readonly WaitingKey[], escaped: boolean): void => {
     if (left !== null && options.selection !== 'none') {
       return;
@@ -951,6 +984,13 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     for (const [index, key] of keys.entries()) {
       const target = activeElement(doc);
       if (target === null || target === element || !contains(options.chipsId ? doc.getElementById(options.chipsId) : null, target)) {
+        return;
+      }
+      if (key.press !== undefined) {
+        // A press that waits had moved the focus to the input, before the key that moved it to the chip.
+        element.focus();
+        runDefault(key);
+        waitingKeys = keys.slice(index + 1);
         return;
       }
       target.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true, composed: true }));
@@ -1054,9 +1094,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         // hold, which runs them where the focus is then: behind a focus that has left, nowhere.
         if (left !== null && key.key === 'Escape' && !escapeCloses) {
           writeWaitingText();
-          waitingKeys = [];
+          dropKeys();
         } else if (key.key === 'Escape' && !escapeCloses && holdBehindEscape(doc, waitingKeys.map((kept) => new KeyboardEvent('keydown', { ...kept })))) {
-          waitingKeys = [];
+          dropKeys();
         } else if (!typesText(key) && actedSince) {
           askWhetherDone();
         }
@@ -1231,7 +1271,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       const last = chipIdsOf(doc.getElementById(options.chipsId)).at(-1);
       if (left !== null) {
         // The rest were the chip's, which takes the focus from nowhere.
-        waitingKeys = [];
+        dropKeys();
       } else if (last !== undefined) {
         const behind = waitingKeys;
         doc.getElementById(last)?.focus();
@@ -1553,7 +1593,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     } else {
       // C# opens the popup for a typed text although the focus has left meanwhile: the note closes it, as in Base UI.
       writeWaitingText();
-      waitingKeys = [];
+      dropKeys();
     }
     // The open a text, an arrow key or a press asked for.
     const opening = !channel.synchronous && options.inline !== true && (openPending || isOpenForEscapeAt(element));
@@ -1583,7 +1623,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // The person has left, and now the application moves the focus on: the keys that wait are not this input's any more.
   const onDocumentFocusIn = (event: FocusEvent): void => {
     if (left !== null && !personMoves && !running && getTarget(event) !== element) {
-      waitingKeys = [];
+      dropKeys();
       leaveBehindKeys();
     }
   };
@@ -1599,7 +1639,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
     const list = options.listId ? doc.getElementById(options.listId) : null;
     if (waitingKeys.length > 0 && !awaitsEnter() && list !== null && contains(list, getTarget(event) as Element | null)) {
-      waitingKeys = [];
+      dropKeys();
       fillAwaited = false;
     }
   };
@@ -1643,6 +1683,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   const stopOwnKeyHold = setOwnKeyHold(element, () => options.insidePopup !== true);
   const stopPressGate = channel.synchronous ? null : setPressGate(element, holdPress);
   (element as ComboboxElement)[pressGateKey] = holdPress;
+  (element as ComboboxElement)[removalGateKey] = holdRemoval;
   element.addEventListener('focusout', onFocusOut);
   element.addEventListener('focusin', onFocusIn);
   element.addEventListener('compositionstart', onCompositionStart);
@@ -1766,13 +1807,15 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       navigationKeys = [];
       navigatedItems = null;
       heldEnters = [];
-      waitingKeys = [];
+      // Chips without a `@key` can take the input with them.
+      dropKeys();
       ownerWindow(element).cancelAnimationFrame(looking);
       stopTextWatch?.();
       stopWaitBound?.();
       stopOwnKeyHold();
       stopPressGate?.();
       delete (element as ComboboxElement)[pressGateKey];
+      delete (element as ComboboxElement)[removalGateKey];
       setCloseBehindOwnKeys(element, null);
       left = null;
       closeBehind = null;
@@ -2390,10 +2433,8 @@ function attachChipRemove(element: HTMLElement, initial: ComboboxOptions, channe
       return;
     }
     const input: ComboboxElement | null = options.inputId ? doc.getElementById(options.inputId) : null;
-    // The keys that still wait at the input could choose the chip's item again.
-    input?.[waitEndKey]?.();
     const verdict = channel.decide(REMOVE_POINT, event, 'stop');
-    if (!channel.lastDecisionWasSynchronous) {
+    if (!channel.lastDecisionWasSynchronous && input?.[removalGateKey]?.(event, (number) => channel.report('OnRemove', { event: eventInfo(event), number })) !== true) {
       channel.report('OnRemove', { event: eventInfo(event) });
       input?.[valueChangeKey]?.('reported');
     }

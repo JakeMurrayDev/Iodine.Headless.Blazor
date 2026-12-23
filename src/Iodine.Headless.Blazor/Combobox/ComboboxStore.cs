@@ -39,6 +39,9 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
     private int popupParts;
 
+    // The removals of the chips whose remove button was pressed behind keys that have still to run, by the page's number.
+    private readonly SortedDictionary<int, Func<Task>> heldRemovals = [];
+
     // The unmount's cleanups that have started and not given the input its text (UnmountCleanupPending).
     private int unmountCleanups;
 
@@ -263,6 +266,25 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     /// <param name="event">The native event.</param>
     /// <returns>A task that completes with the request's details.</returns>
     public abstract Task<ChangeEventDetails?> RemoveChipAsync(ComboboxChipContext chip, EventReason reason, EventSnapshot @event);
+
+    /// <summary>Keeps the removal a press on a chip's remove button asks for until the keys pressed before it have run.</summary>
+    /// <param name="number">The page's number for the press.</param>
+    /// <param name="remove">The removal.</param>
+    public void HoldRemoval(int number, Func<Task> remove) => heldRemovals[number] = remove;
+
+    /// <summary>Runs a removal that waited, and forgets the ones before it, whose keys were dropped.</summary>
+    /// <param name="number">The page's number for the press.</param>
+    /// <returns>A task that completes when the removal has run.</returns>
+    public Task RunHeldRemovalAsync(int number)
+    {
+        Task removing = heldRemovals.TryGetValue(number, out Func<Task>? remove) ? remove() : Task.CompletedTask;
+        foreach (int past in heldRemovals.Keys.TakeWhile(held => held <= number).ToArray())
+        {
+            heldRemovals.Remove(past);
+        }
+
+        return removing;
+    }
 
     /// <summary>Records the value the page shows in a chip, once it has acknowledged the chip's last render.</summary>
     /// <param name="chips">The chips.</param>

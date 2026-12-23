@@ -183,6 +183,34 @@ public sealed class ComboboxChipsTests : IDisposable
         Assert.Equal([["banana", "cherry"], ["cherry"]], cut.Instance.ValuesChanges.Select(change => change.Item1));
     }
 
+    // ADR 04 Amendments 2026-12-24, "a chip's remove button waits for the keys before it": the button reports the press as it comes, and
+    // the input, whose keys come first, tells when it runs. Here a key before it has taken a chip out by then.
+    [Fact(DisplayName = "port: a removal that waits for the keys before it removes the value the page showed in its chip at the press")]
+    [Trait("Requirement", "CMB-PTR-10")]
+    public async Task A_removal_that_waits_removes_the_value_shown_at_the_press()
+    {
+        string[] values = ["apple", "banana", "cherry"];
+        IRenderedComponent<ComboboxHarness> cut = Render(new() { ["Multiple"] = true, ["DefaultValues"] = (IReadOnlyList<string>)values }, chips: null, followsSelection: true);
+        string[] ids = [.. values.Select(value => cut.Find($"[data-testid=chip-{value}]").Id!)];
+        await ReportOrderAsync(cut, ids);
+        List<ComboboxTwin> removes = RemoveTwins();
+        ComboboxTwin input = test.TwinOf(ComboboxTwin.InputPart);
+        string Press(int number) => $$"""{"event":{{ComboboxTestContext.Click}},"number":{{number}}}""";
+
+        await cut.InvokeAsync(() => removes[0].OnRemove(Press(1)));
+        await cut.InvokeAsync(() => removes[1].OnRemove(Press(2)));
+        Assert.Empty(cut.Instance.ValuesChanges);
+
+        await cut.InvokeAsync(() => test.TwinOf(ComboboxTwin.ChipsPart).OnRemove($$"""{"chipId":"{{ids[0]}}","event":{{ComboboxTestContext.Key("Delete")}}}"""));
+        await cut.InvokeAsync(() => input.OnRemove(Press(2)));
+        // Once it has run, and for a press that was dropped before it, the number asks for nothing.
+        await cut.InvokeAsync(() => input.OnRemove(Press(1)));
+        await cut.InvokeAsync(() => input.OnRemove(Press(2)));
+
+        Assert.Equal([["banana", "cherry"], ["cherry"]], cut.Instance.ValuesChanges.Select(change => change.Item1));
+        Assert.Equal(EventReason.ChipRemovePress, cut.Instance.ValuesChanges[^1].Item2);
+    }
+
     // The review of 2026-12-23. Blazor skips an application's own chip while the text it is given stays the same, so nothing told
     // the chip of the new value it stands for, and no key or press removed it.
     [Theory(DisplayName = "port: a chip that shows the same text for another value the application set removes that value")]

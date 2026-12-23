@@ -33,7 +33,8 @@ internal sealed record ComboboxInputChange(string Text, bool Typed, bool Composi
 /// </param>
 /// <param name="Number">
 /// The number of such an Escape, which C# acknowledges once it ran it, as an Enter's (<c>KeyAck</c>); the keys pressed after it
-/// wait for that. <c>0</c> for any other request.
+/// wait for that. Or the number of a press on a chip's remove button behind keys that have still to run: the button's request notes
+/// the press, and the input's, behind those keys, runs it. <c>0</c> for any other request.
 /// </param>
 /// <param name="Text">
 /// The number of the unanswered text whose popup an Escape closes in Base UI. Where C# never received that text, the Escape has
