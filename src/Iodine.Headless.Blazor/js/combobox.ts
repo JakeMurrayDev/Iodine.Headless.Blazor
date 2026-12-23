@@ -399,12 +399,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       // act on: an Enter among them, here or in the list, would submit this text or choose from its list.
       if (!running) {
         waitingKeys = [];
-        if (!channel.synchronous && lastEnter !== null) {
-          heldEnters = [];
-          if (isListKeyHeld(element, lastEnter)) {
-            dropListKeys(element);
-          }
-        }
+        dropEnter();
       }
       lastEnter = null;
       lastTyped = typed;
@@ -736,8 +731,19 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
     const keys = waitingKeys;
     waitingKeys = [];
-    lastEnter = null;
+    dropEnter();
     writeKeys(keys, escapeCloses);
+  };
+
+  // Drops the Enter that waits, here or in the list: the text is no longer the one it was typed for. WebAssembly's has run.
+  const dropEnter = (): void => {
+    if (!channel.synchronous) {
+      heldEnters = [];
+      if (lastEnter !== null && isListKeyHeld(element, lastEnter)) {
+        dropListKeys(element);
+      }
+    }
+    lastEnter = null;
   };
 
   // Edits the text and moves the caret as the keys would have. An Escape among them gives an Autocomplete its typed text back in

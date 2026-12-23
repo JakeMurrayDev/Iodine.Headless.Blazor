@@ -2958,6 +2958,25 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect([clicks, fake.reported('OnEnterClose')]).toEqual([[], []]);
     });
 
+    it.each([
+      ['Enter x', { key: 'Backspace', altKey: true }],
+      ['Enter x', { key: 'ArrowLeft', metaKey: true }],
+      ['ArrowDown Enter x y', { key: 'Backspace', altKey: true }],
+    ] satisfies [string, KeyboardEventInit][])('port: the letters that wait behind %s are written before a shortcut, and that Enter is dropped', (keys, shortcut) => {
+      const extra: Partial<ComboboxOptions> = { selection: 'none', autoHighlight: 'input-change' };
+      const { harness, handle, input, clicks, show, fake } = typed(extra);
+      typeInto(input, 'p');
+      keys.split(' ').forEach((typedKey) => keyDown(input, typedKey));
+      input.dispatchEvent(new KeyboardEvent('keydown', { ...shortcut, bubbles: true, cancelable: true, composed: true }));
+      const text = input.value;
+      harness.showList();
+      show(1);
+      harness.setOpen(true);
+      answerAll(handle, fake, { open: true, mounted: true, listId: `${harness.popup.token}-floating`, inputAck: 3, ...extra });
+
+      expect([text, clicks, fake.reported('OnEnterClose')]).toEqual([`p${keys.split('Enter ')[1]!.replace(' ', '')}`, [], []]);
+    });
+
     it('port: a click on a control the focus moved to ends the wait of an Enter, and the close behind that Enter comes at once', () => {
       const { harness, input, clicks, show, fake } = typed();
       const reset = document.createElement('button');

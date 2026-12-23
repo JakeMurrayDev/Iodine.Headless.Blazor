@@ -73,6 +73,7 @@ const rows: [keyof typeof ROOTS, string, Ending][] = [
   ['Combobox', 'l ArrowDown Enter PageDown', { text: 'Oslo', value: 'Oslo:item-press' }],
   ['Combobox', 'l ArrowDown Enter F8', { text: 'Oslo', value: 'Oslo:item-press' }],
   ['mode="list" with autoHighlight', 'l Enter ControlOrMeta+Backspace x', { text: 'x', value: 'x:input-change', open: true }],
+  ['mode="list" with autoHighlight', 'l Enter x ControlOrMeta+Backspace y', { text: 'y', value: 'y:input-change', open: true }],
 ];
 
 const input = (page: Page): Locator => page.getByTestId('input');
