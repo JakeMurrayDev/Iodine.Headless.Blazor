@@ -15,6 +15,9 @@ namespace Iodine.Headless.Blazor.Rendering;
 public abstract class PartBase<TState> : ComponentBase, IComponent, IHandleAfterRender, IPartHost, IConsumerTaskOwner, IRenderNotifier, IDisposable
     where TState : class, IPartState<TState>
 {
+    // What callbackRoot holds while the substitute callback renders no element after it rendered one.
+    private const int RemovedCallbackRoot = int.MinValue;
+
     private PartRenderState? renderState;
     private UnmatchedAttributesBag? unmatchedBag;
     private RenderFragment? lastIncomingChildContent;
@@ -514,9 +517,19 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IHandleAfter
     /// <inheritdoc />
     void IPartHost.SetCallbackRoot(string? id, int root)
     {
+        // The complete run of 2026-12-23: a callback that renders nothing now replaces no element. The handles stay as they are, so
+        // a module that reports the end of an exit it has nothing to animate for still does (COL-ANI-18), and they move once it
+        // renders an element again, which is another one whatever its root.
+        if (root == 0)
+        {
+            hasElement = false;
+            callbackRoot = callbackRoot == 0 ? 0 : RemovedCallbackRoot;
+            return;
+        }
+
         // A substitute callback renders an element the part holds no reference to: the handles on it are attached by its id. The
         // handles of the element rendered before move to it, and so do those of the callback's last root when it is replaced.
-        string? previous = hasElement ? element.Id : callbackRoot != 0 && root != callbackRoot ? id : null;
+        string? previous = element.Id ?? (callbackRoot != 0 && root != callbackRoot ? id : null);
         hasElement = false;
         element = default;
         callbackRoot = root;
