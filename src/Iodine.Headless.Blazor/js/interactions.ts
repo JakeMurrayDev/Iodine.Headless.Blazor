@@ -1260,10 +1260,17 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
       if (open && !record.open && optimistic !== null && record.pending === optimistic.request && event !== optimistic.request.event) {
         laterPress = optimistic.request;
       }
-      record.pending = null;
+      // A close that commits while an open asked for after it is on its way (a press on the trigger behind an Escape) leaves that
+      // open pending, so the keys behind the press still wait for its list.
+      const asked = record.inFlight;
+      const later = !open && asked !== null && asked.open && asked.number > (role.ran ?? 0);
+      const press = later && asked.reason.endsWith('-press') && record.pending?.event === asked.event ? record.pending : null;
+      record.pending = press;
+      record.pressOpen = press;
+      if (!later) {
+        record.listOpen = null;
+      }
       record.optimisticOpenEvent = null;
-      record.pressOpen = null;
-      record.listOpen = null;
       record.openTakenBack &&= open;
       syncOpenEvent(record, open, event);
       if (open && !record.open) {
@@ -2116,6 +2123,8 @@ export interface ReferenceFocusOut {
   readonly event: EventInfo;
   /** The focus-out's related target, which the replay judges as Base UI's listener does (FLT-ALG-22); `null` closes nothing. */
   readonly relatedTarget: Element | null;
+  /** Whether the popup it closes is still to open, for the text typed before it: no word of an earlier popup drops it. */
+  readonly awaitsOpen: boolean;
 }
 
 const managedReferences = new Map<Element, number>();
@@ -2142,10 +2151,21 @@ export function manageReferenceFocusOut(reference: Element | null, delta: 1 | -1
  * Notes a focus-out of a popup's anchor that no live focus-manager handle observes, for the next handle to replay.
  * @param reference The anchor focus left.
  * @param event The `focusout` event.
+ * @param awaitsOpen Whether the popup it closes is still to open, whatever handle still manages the one before it.
  */
-export function noteReferenceFocusOut(reference: Element, event: FocusEvent): void {
-  if (!managedReferences.has(reference)) {
-    pendingFocusOuts.set(reference, { event: eventInfo(event), relatedTarget: event.relatedTarget instanceof Element ? event.relatedTarget : null });
+export function noteReferenceFocusOut(reference: Element, event: FocusEvent, awaitsOpen = false): void {
+  if (awaitsOpen || !managedReferences.has(reference)) {
+    pendingFocusOuts.set(reference, { event: eventInfo(event), relatedTarget: event.relatedTarget instanceof Element ? event.relatedTarget : null, awaitsOpen });
+  }
+}
+
+/**
+ * Drops the noted focus-out of an anchor whose popup was still to open: C# has answered, and does not open it.
+ * @param reference The anchor.
+ */
+export function dropAwaitedFocusOut(reference: Element): void {
+  if (pendingFocusOuts.get(reference)?.awaitsOpen) {
+    pendingFocusOuts.delete(reference);
   }
 }
 
@@ -2186,7 +2206,7 @@ function createAnchorFocusOutController(context: HandleContext): Controller {
     listen(element, 'focusin', () => dropReferenceFocusOut(element)),
     // The open ended (committed closed, or C# answered the press without opening) before a handle took the note.
     onSessionChange(record, () => {
-      if (!record.open && record.inFlight === null) {
+      if (!record.open && record.inFlight === null && pendingFocusOuts.get(element)?.awaitsOpen !== true) {
         dropReferenceFocusOut(element);
       }
     }),
@@ -2571,7 +2591,8 @@ export function requestListOpen(session: InteractionSession, trigger: Element, c
 export function expectTypedOpen(session: InteractionSession, input: Element | null): void {
   const record = session as SessionRecord;
   const ends = input === null && record.typedOpen !== null;
-  record.typedOpen = record.open ? null : input;
+  // A popup that closes is as good as closed: the text typed meanwhile opens it again.
+  record.typedOpen = record.open && !awaitsClose(record) ? null : input;
   record.openTakenBack &&= input === null;
   if (ends) {
     record.events.emit(OPEN_DECLINED_EVENT);
@@ -3016,6 +3037,25 @@ export function isOpenForEscapeAt(element: Element): boolean {
 export function isOpenAt(element: Element): boolean {
   for (const record of sessions.values()) {
     if (record.open && (record.domReferenceElement === element || record.triggerElements.hasElement(element))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Whether a close of the open popup is on its way, asked for by a dismissal or by a press on the trigger.
+function awaitsClose(record: SessionRecord): boolean {
+  return record.closeInFlight !== null || (record.inFlight !== null && !record.inFlight.open);
+}
+
+/**
+ * Tells whether an open popup whose trigger or reference is the element (Combobox's input) is about to close.
+ * @param element The element.
+ * @returns Whether C# has still to answer that close.
+ */
+export function isClosingAt(element: Element): boolean {
+  for (const record of sessions.values()) {
+    if (record.open && awaitsClose(record) && (record.domReferenceElement === element || record.triggerElements.hasElement(element))) {
       return true;
     }
   }

@@ -24,11 +24,11 @@
 import { dropListKeys, expectListOpen, highlightListEdge, holdListKey, isListKeyHeld, keepHeldKeys, listHighlightActs, listHoldsKeys, listShownHighlight, setCloseBehindOwnKeys } from './composite';
 import { activeElement, closest, contains, getTarget, isHTMLElement, isMouseWithinBounds, isScrollableY, ownerWindow, platform as runtimePlatform } from './dom';
 import { eventInfo } from './event-info';
-import { dropReferenceFocusOut, noteReferenceFocusOut } from './focus-manager';
+import { dropAwaitedFocusOut, dropReferenceFocusOut, noteReferenceFocusOut } from './focus-manager';
 import {
   holdBehindEscape,
   insertText,
-  isExitingAt,
+  isClosingAt, isExitingAt,
   isInteractiveElement,
   isOpenAt,
   isOpenForEscapeAt,
@@ -415,7 +415,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         // The keys held for that open stay for an emptied text under autoHighlight, whose highlight stays where they move it
         // (AriaCombobox.tsx:1123-1189); a text with a query highlights its first item again, and without autoHighlight every
         // typed change clears the highlight (ComboboxInput.tsx:311-316).
-        expectListOpen(element, keepsPlace ? 'kept' : openPending && !options.open, options.autoHighlight != null, keepsOpen && text.trim() === '' && options.autoHighlight != null);
+        expectListOpen(element, keepsPlace ? 'kept' : openPending && (!options.open || isClosingAt(element)), options.autoHighlight != null, keepsOpen && text.trim() === '' && options.autoHighlight != null);
       }
     }
     const payload: ComboboxInputChange = { text, typed, composing: isComposing, seq, event: eventInfo(event), ...again };
@@ -753,6 +753,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     return true;
   };
 
+  // Notes a focus that left for the popup's focus manager, or for that of the popup a text typed before it still opens.
+  const noteLeft = (event: FocusEvent): void => noteReferenceFocusOut(element, event, element.getAttribute('aria-expanded') !== 'true');
+
   // The keys that waited have run or are dropped, so the close behind them comes now. The focus manager of a popup that is still to
   // open takes the note of the focus that left.
   const leaveBehindKeys = (): void => {
@@ -764,7 +767,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     left = null;
     closeBehind = null;
     if (event !== null && (openPending || arrowOpens || element.getAttribute('aria-expanded') === 'true')) {
-      noteReferenceFocusOut(element, event);
+      noteLeft(event);
     } else if (event !== null) {
       dropReferenceFocusOut(element);
     }
@@ -906,7 +909,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         }
         if (left !== null) {
           // For the popup the key may open, whose focus manager has not heard the focus leave.
-          noteReferenceFocusOut(element, left);
+          noteLeft(left);
         }
         if (waitingKeys.length === 0) {
           break;
@@ -1407,7 +1410,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       expectListOpen(element, false);
     }
     if (opening || element.getAttribute('aria-expanded') === 'true') {
-      noteReferenceFocusOut(element, event);
+      noteLeft(event);
     }
   };
   // A press on an item while keys wait chooses that item; run behind the press, the keys would edit or replace the choice.
@@ -1428,6 +1431,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // An open that ends (canceled, or closed again) before a focus manager attached drops its note.
   const expandedObserver = new MutationObserver(() => {
     if (element.getAttribute('aria-expanded') !== 'true') {
+      // The popup the Escape closed has gone, and the next one's Enter is its own, also where C# sends no update between the two.
+      escaped = false;
       dropReferenceFocusOut(element);
     }
     runWaitingKeys();
@@ -1501,6 +1506,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       const moved = listHighlightActs(element) !== acts;
       if (!options.open && (options.inputAck ?? 0) >= openingSeq) {
         escaped = false;
+        if (left === null) {
+          dropAwaitedFocusOut(element);
+        }
       }
       // ComboboxItem.tsx:150-158, AriaCombobox.tsx:945-948: an item press of a root that submits on item click submits, once
       // its selection rendered (which this update follows), the hidden validation input's form, else the input's.

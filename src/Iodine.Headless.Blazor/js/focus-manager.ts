@@ -1030,7 +1030,7 @@ function nearestInsideGuard(element: Element, direction: 'previousElementSibling
 // CMB-STA-21), generalized by the review of 2026-12-03 (ADR 04 Amendments 2026-12-03): a focus-out of a popup's anchor that
 // no live handle observes is noted in the `interactions` module, by each trigger handle and by the combobox input, and the
 // next handle's first open sync takes the note. Re-exported for the combobox input, which imports them from here.
-export { dropReferenceFocusOut, noteReferenceFocusOut } from './interactions';
+export { dropAwaitedFocusOut, dropReferenceFocusOut, noteReferenceFocusOut } from './interactions';
 
 // Feature-detects `focus({ preventScroll })` by focusing a detached element with a getter (FLT-FOC-08).
 function supportsPreventScroll(doc: Document): boolean {

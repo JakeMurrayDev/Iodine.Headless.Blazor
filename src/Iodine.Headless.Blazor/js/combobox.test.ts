@@ -18,7 +18,7 @@ import {
   resetInputSeqsForTest,
 } from './combobox';
 import { FOCUS_OUT_CLOSE_REPORT, attach as attachFocusManager, resetFocusManagerState } from './focus-manager';
-import { type CloseBehindKeptKeys, getSession, LIST_KEPT_KEYS_KEY, resetInteractionsForTest, submitImplicitly } from './interactions';
+import { claimSessionClose, type CloseBehindKeptKeys, getSession, LIST_KEPT_KEYS_KEY, resetInteractionsForTest, submitImplicitly } from './interactions';
 import { detectPlatform } from './platform';
 import type { TwinHandle } from './twin';
 import { resetFrameScheduler } from './transitions';
@@ -3957,6 +3957,55 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         harness.setOpen(true);
         answerAll(list.handle, fake, { open: true, mounted: true, listId: `${harness.popup.token}-floating`, valueRevision: 1, inputAck: 2 });
         expect(clicks).toEqual(['apple', 'lemon']);
+      });
+
+      // The second independent review of 2026-12-23: two quick presses on the Trigger, then `l` ArrowDown Enter. The letter came
+      // while the first press's popup still showed and its close was on the way; the arrow then met the closed list, and the Enter,
+      // without a highlight, submitted the form. The same in rc.2.
+      it('port: the keys after a letter typed while the popup is about to close wait for the open the letter asks for', () => {
+        const list = typed();
+        const { harness, input, clicks, handle, fake } = list;
+        harness.showList();
+        list.allowOpen();
+        harness.setOpen(true);
+        const listId = `${harness.popup.token}-floating`;
+        answer(handle, fake, { open: true, mounted: true, listId });
+        const session = getSession(harness.popup.token)!;
+        const release = claimSessionClose(session, 'trigger-press');
+        typeInto(input, 'm');
+        harness.popup.setOpen(false, 'trigger-press');
+        const keys = ['ArrowDown', 'Enter'].map((key) => keyDown(input, key).defaultPrevented);
+        const ownOpens = harness.popup.changes.filter(({ details }) => details.reason === 'list-navigation').length;
+        answer(handle, fake, { open: false, mounted: false, listId, inputAck: 0 });
+        harness.setItems(['lemon', 'lime']);
+        harness.showList();
+        harness.setOpen(true);
+        answerAll(handle, fake, { open: true, mounted: true, listId, inputAck: 1 });
+
+        expect([release !== null, keys, ownOpens, clicks, fake.reported('OnEnterClose').length]).toEqual([true, [true, true], 0, ['lemon'], 0]);
+      });
+
+      it('port: an Enter in the list a press opens again behind an Escape chooses, also where no update told of the close', async () => {
+        const list = typed();
+        const { harness, input, clicks, handle, fake } = list;
+        typeInto(input, 'p');
+        keyDown(input, 'Escape');
+        const listId = `${harness.popup.token}-floating`;
+        // The page shows the letter's popup, its close and the press's popup; the input's one update tells of the last.
+        for (const expanded of ['true', 'false', 'true']) {
+          input.setAttribute('aria-expanded', expanded);
+          await Promise.resolve();
+        }
+        arrive(list);
+        harness.setOpen(true);
+        answerAll(handle, fake, { open: true, mounted: true, listId, inputAck: 1 });
+        clicks.length = 0;
+        keyDown(input, 'ArrowDown');
+        input.setAttribute('aria-activedescendant', harness.item(0).id);
+        answerAll(handle, fake, { open: true, mounted: true, listId, inputAck: 1, highlighted: 0 });
+        const enter = keyDown(input, 'Enter');
+
+        expect([enter.defaultPrevented, clicks]).toEqual([true, ['apple']]);
       });
 
       // Issue 540 (decided by the owner 2026-12-20): an Escape behind a letter that waited for an Enter is the popup's that the

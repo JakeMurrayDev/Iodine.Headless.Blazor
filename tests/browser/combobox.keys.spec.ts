@@ -297,6 +297,19 @@ for (const [pace, delay] of [[15, 50], [130, 50], [75, 100]] as const) {
     }
   };
 
+  for (const mode of ['list', 'both']) {
+    test(`port: mode="${mode}": l ArrowDown Enter x Tab chooses, types and closes the list: ${speed}`, { tag: '@coverage-wasm' }, async ({ page, mode: renderMode }) => {
+      await slow(page, renderMode);
+      const fixture = await open(page, renderMode, autocomplete(mode));
+      await type(page, 'l ArrowDown Enter x Tab', pace);
+      await expect.poll(async () => (await recorded(fixture, 'data-open-changes')).at(-1)).toBe('false:focus-out');
+      await page.waitForTimeout(LATER);
+      await expect(input(page)).toHaveValue('Oslox');
+      await expect(input(page)).toHaveAttribute('aria-expanded', 'false');
+      await expect(input(page)).not.toBeFocused();
+    });
+  }
+
   for (const [root, query, value] of [
     ['Combobox', {}, 'Bern'],
     ['Combobox with autoHighlight', { autoHighlight: 'true' }, 'Oslo'],
@@ -372,4 +385,34 @@ for (const [pace, delay] of [[15, 50], [130, 50], [75, 100]] as const) {
     await page.waitForTimeout(LATER);
     expect([await chosen(fixture), (await recorded(fixture, 'data-other-changes')).at(-1), await submits(page)]).toEqual(['Oslo:item-press', 'Bern:item-press', []]);
   });
+}
+
+// Older than 1.0.0's fixes and in rc.2: a press on the Trigger or a letter while the popup is about to close asks for the next open,
+// and the keys behind it met the closed list. The Enter then submitted the form.
+for (const [pace, delay] of [[90, 50], [150, 50], [90, 100], [150, 100]] as const) {
+  for (const [name, steps, value] of [
+    ['two presses on the Trigger, l ArrowDown Enter', ['press', 'press', 'l ArrowDown Enter'], ['Oslo']],
+    // The press can open the list again before C# has given the text back, and the list is then the text's, as during an exit animation.
+    ['l Escape, a press on the Trigger, ArrowDown Enter', ['l Escape', 'press', 'ArrowDown Enter'], ['Bern', 'Oslo']],
+  ] as const) {
+    test(`port: ${name} chooses from the list that opens: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, delay);
+      }
+      const fixture = await open(page, mode, combobox({ trigger: 'true' }));
+      const box = (await page.getByTestId('trigger').boundingBox())!;
+      for (const step of steps) {
+        if (step === 'press') {
+          await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        } else {
+          await type(page, step, pace);
+        }
+        await page.waitForTimeout(pace);
+      }
+      await expect.poll(() => chosen(fixture)).toMatch(/:item-press$/);
+      await page.waitForTimeout(LATER);
+      expect(value.map((item) => `${item}:item-press`)).toContain(await chosen(fixture));
+      expect(await submits(page)).toEqual([]);
+    });
+  }
 }

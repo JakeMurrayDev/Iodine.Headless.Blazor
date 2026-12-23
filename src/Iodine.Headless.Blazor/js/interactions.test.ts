@@ -28,10 +28,14 @@ import {
   noteInitialFocusArmed,
   isSessionCloseInFlight,
   OPEN_DECLINED_EVENT,
+  dropAwaitedFocusOut,
+  manageReferenceFocusOut,
+  noteReferenceFocusOut,
   openingTriggerOf,
   requestListOpen,
   resetInteractionsForTest,
   subscribeCloseSettled,
+  takeReferenceFocusOut,
   type CollapsedReopen,
   setSessionPositionReference,
   type SessionNode,
@@ -5711,6 +5715,54 @@ describe('port: a trigger request in flight (Server)', () => {
     press(button);
 
     expect(presses(popup)).toEqual([true, true]);
+  });
+
+  // The second independent review of 2026-12-23: `l`, Escape, a press on a Combobox's Trigger, ArrowDown, Enter. The close's relay
+  // ended the count of the press asked for after it, so the arrow and the Enter met a closed list and the form submitted.
+  it('port: a press whose open C# has still to run stays the opening one when the close asked for before it commits', () => {
+    const options = { commit: true, channelAnswers: true };
+    const popup = harness(options);
+    popup.attachSession({ session: { dismiss: {} } });
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    const session = getSession(popup.token)!;
+    popup.setOpen(true, 'input-change');
+    options.commit = false;
+    press(button);
+    options.commit = true;
+    const whileOpen = openingTriggerOf(session);
+    popup.setOpen(false, 'escape-key');
+    const behindClose = openingTriggerOf(session);
+    popup.setOpen(true, 'trigger-press');
+
+    expect([presses(popup).at(-1), whileOpen, behindClose, openingTriggerOf(session)]).toEqual([true, null, button, null]);
+  });
+
+  // `l` ArrowDown Enter `x` Tab in an Autocomplete, 2026-12-23: the letter that waited for the Enter opens the popup once the focus has
+  // left, and a late word of the close before it dropped the note that closes it, so the list stayed open.
+  it('port: the note of a focus that left an input outlasts an earlier popup, while the open its text asked for is on its way', () => {
+    const popup = harness();
+    popup.attachSession();
+    const input = element('input');
+    popup.attachTrigger(input);
+    // The focus manager of the popup that has just closed.
+    manageReferenceFocusOut(input, 1);
+    const noted = (awaitsOpen: boolean) => {
+      noteReferenceFocusOut(input, new FocusEvent('focusout', { relatedTarget: element('button') }), awaitsOpen);
+      popup.updateSession({});
+    };
+
+    noted(false);
+    const managed = takeReferenceFocusOut(input);
+    noted(true);
+    const awaited = takeReferenceFocusOut(input);
+    noted(true);
+    dropAwaitedFocusOut(input);
+    const declined = takeReferenceFocusOut(input);
+    manageReferenceFocusOut(input, -1);
+    noted(false);
+
+    expect([managed, awaited?.event.type, declined, takeReferenceFocusOut(input)]).toEqual([undefined, 'focusout', undefined, undefined]);
   });
 
   // The release-readiness work of 2026-12-17: a request that was lost with the connection gets no answer. Once C# answers a
