@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { highlightListEdge } from './composite';
 import { resetFocusManagerState } from './focus-manager';
-import { acquireSession, resetInteractionsForTest } from './interactions';
+import { acquireSession, getSession, noteInitialFocus, resetInteractionsForTest } from './interactions';
 
 import { attach, getMenuFilterKeyAction, type MenuFilterKey, type MenuFilterKeyAction, type MenuFilterOptions } from './menu-filter';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
@@ -793,6 +793,91 @@ describe('the key router', () => {
 
 // MNU-ARIA-15 (MenuStore.ts:107-111, useMenuItemCommonProps.ts:63-68, 82; design point 5 (c)): on WebKit only, while the
 // input has focus, the item its aria-activedescendant names carries aria-selected="true", written by the Input handle.
+// ADR 04 Amendments 2026-12-25, "the keys behind the one that opens a filterable submenu": the submenu's input takes the focus, in Base UI in
+// the commit that opens it, so the keys are its. On Server they met the parent menu for a round trip.
+describe('the keys behind the one that opens a filterable submenu', () => {
+  const frames = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 60));
+
+  afterEach(() => {
+    resetInteractionsForTest();
+    resetFocusManagerState();
+    resetFrameScheduler();
+    document.body.replaceChildren();
+  });
+
+  // The submenu's trigger and its session; the page shows the open before its session hears of it.
+  function submenu(from: 'trigger' | 'filter') {
+    const harness = createListHarness({ reference: 'input', list: { virtual: true } });
+    const input = harness.reference as HTMLInputElement;
+    const token = harness.popup.token;
+    const parentFilter = document.createElement('input');
+    const trigger = document.createElement('div');
+    trigger.tabIndex = -1;
+    document.body.append(parentFilter, trigger);
+    const fake = createFakeTwin();
+    const handle = attach(trigger, JSON.stringify({ part: 'submenu-trigger', menuKey: token, open: false, orientation: 'vertical', parentOrientation: 'vertical' }), fake.twin);
+    const focused = from === 'trigger' ? trigger : parentFilter;
+    focused.focus();
+    const heard: string[] = [];
+    focused.addEventListener('keydown', (event) => heard.push(event.key));
+    const press = (target: Element, key: string): void => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true, composed: true }));
+    };
+    fake.line.set('slow');
+    press(trigger, 'ArrowRight');
+    heard.length = 0;
+    press(focused, 'o');
+    press(focused, 'k');
+    let toCome = true;
+    return {
+      heard,
+      input,
+      fake,
+      show: () => trigger.setAttribute('data-popup-open', ''),
+      open(): void {
+        harness.setOpen(true);
+        harness.floating!.setAttribute('data-open', '');
+        noteInitialFocus(getSession(token)!, () => toCome, true);
+      },
+      focus(): void {
+        input.focus();
+        toCome = false;
+      },
+      end(): void {
+        handle.dispose();
+        harness.dispose();
+      },
+    };
+  }
+
+  it.each(['trigger', 'filter'] as const)('port: the keys behind the one that opens a filterable submenu wait for its input (focus on the %s)', async (from) => {
+    const app = submenu(from);
+    await frames();
+    app.show();
+    app.fake.line.set('up');
+    await frames();
+    app.open();
+    await frames();
+    expect([app.heard, app.input.value]).toEqual([[], '']);
+
+    app.focus();
+    await frames();
+    expect([app.heard, app.input.value]).toEqual([[], 'ok']);
+    app.end();
+  });
+
+  it('port: the keys behind an open the application declines go on in the parent', async () => {
+    const app = submenu('trigger');
+    await frames();
+    expect(app.heard).toEqual([]);
+
+    app.fake.line.set('up');
+    await frames();
+    expect([app.heard, app.input.value]).toEqual([['o', 'k'], '']);
+    app.end();
+  });
+});
+
 describe('the Input handle and aria-selected', () => {
   afterEach(() => {
     document.body.replaceChildren();

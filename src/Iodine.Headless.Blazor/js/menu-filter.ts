@@ -26,7 +26,7 @@ import {
   skipListNavigation,
 } from './composite';
 import { eventInfo } from './event-info';
-import { getCommittedOpen, getSession, holdKeysFrom, isVirtualPointerEvent, runAheadOfHeldKeys, type ChoiceHold } from './interactions';
+import { getCommittedOpen, getSession, holdKeysBehindSubmenuOpen, holdKeysFrom, isVirtualPointerEvent, noteFieldSubmenuTrigger, runAheadOfHeldKeys, type ChoiceHold } from './interactions';
 import { platform } from './platform';
 import {
   createTwinChannel,
@@ -1052,7 +1052,12 @@ function attachSubmenuTrigger(trigger: HTMLElement, initial: MenuFilterOptions, 
       }
       return;
     }
-    channel.report('OnSubmenuKey', { open: true, event: eventInfo(event) });
+    const request = channel.report('OnSubmenuKey', { open: true, event: eventInfo(event) });
+    const session = options.menuKey ? getSession(options.menuKey) : undefined;
+    if (session !== undefined) {
+      const hold = holdKeysBehindSubmenuOpen(session, trigger, () => !request.received, () => trigger.hasAttribute('data-popup-open'));
+      channel.whenLost(request, hold.drop);
+    }
   };
 
   // useMenuFilterSubmenuTrigger.ts:66-75 (MNU-PTR-22): a plain parent moves real focus to the item the pointer crosses.
@@ -1097,6 +1102,7 @@ function attachSubmenuTrigger(trigger: HTMLElement, initial: MenuFilterOptions, 
     }
   };
   register();
+  const stopHolding = noteFieldSubmenuTrigger(trigger);
   const stopListening = noteFilterTriggerListens(trigger);
 
   return {
@@ -1124,6 +1130,7 @@ function attachSubmenuTrigger(trigger: HTMLElement, initial: MenuFilterOptions, 
       if (!disposed) {
         disposed = true;
         stopListening();
+        stopHolding();
         unregister();
         trigger.removeEventListener('keydown', onKeyDown, true);
         trigger.removeEventListener('focus', onFocus, true);

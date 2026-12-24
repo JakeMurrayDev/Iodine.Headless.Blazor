@@ -1,5 +1,5 @@
 import { type Locator } from '@playwright/test';
-import { expect, Fixture, test, type Page, type RenderMode } from './helpers';
+import { delayCircuit, expect, Fixture, test, type Page, type RenderMode } from './helpers';
 
 // MenuFilterSubmenuRoot.test.tsx and the filterable-submenu titles of MenuFilterRoot.test.tsx (M5 track 12, issue 197;
 // docs/components/menu.md), on `menu-filter-submenu` (its parameters are in the fixture's header), titles verbatim unless
@@ -208,6 +208,58 @@ test.describe('opening a filtered submenu before its script has loaded', () => {
       await expect(submenuInput(page)).toBeFocused();
       await expect(item(page, 'Child')).toBeVisible();
     });
+  }
+});
+
+// ADR 04 Amendments 2026-12-25, "the keys behind the one that opens a filterable submenu": Base UI's submenu takes the focus into its input
+// in the commit that opens it. On Server the next letter met the parent, which filtered by it, and an Enter closed the submenu again.
+test.describe('keys right behind the one that opens a filtered submenu', () => {
+  async function openAtMore(page: Page, mode: RenderMode, parent: 'plain' | 'filter', oneWayMs: number): Promise<void> {
+    await delayCircuit(page, oneWayMs);
+    await render(page, mode, { parent, closed: true, before: 'First', label: 'More', after: 'Last', children: 'Child,Other', hover: false });
+    await page.getByRole('button', { name: 'Actions' }).focus();
+    await page.keyboard.press('Enter');
+    await expect(parent === 'filter' ? page.getByRole('searchbox', { name: 'Filter actions' }) : item(page, 'First')).toBeFocused();
+    await expect(item(page, 'First')).toHaveAttribute('data-highlighted', '');
+    await page.keyboard.press('ArrowDown');
+    await expect(item(page, 'More')).toHaveAttribute('data-highlighted', '');
+  }
+
+  async function pressEach(page: Page, ...keys: string[]): Promise<void> {
+    for (const key of keys) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(40);
+    }
+  }
+
+  for (const oneWayMs of [25, 100]) {
+    for (const [parent, opener] of [['plain', 'ArrowRight'], ['plain', 'Enter'], ['plain', 'Space'], ['filter', 'ArrowRight'], ['filter', 'Enter']] as const) {
+      test(`port: a letter and an arrow behind ${opener} in a ${parent} menu types into the submenu's filter: ${oneWayMs} ms one way`, async ({ page, mode }) => {
+        await openAtMore(page, mode, parent, oneWayMs);
+
+        await pressEach(page, opener, 'o', 'ArrowDown');
+
+        await expect(item(page, 'Other')).toHaveAttribute('data-highlighted', '');
+        await expect(submenuInput(page)).toHaveValue('o');
+        await expect(submenuInput(page)).toBeFocused();
+        await expect(item(page, 'Child')).toHaveCount(0);
+        await expect(item(page, 'First')).toBeVisible();
+        await expect(page.locator(Fixture.interactive('menu-filter-submenu'))).toHaveAttribute('data-submenu-changes', /^open:[a-z-]+$/);
+      });
+    }
+
+    for (const parent of ['plain', 'filter'] as const) {
+      test(`port: an Escape behind the ArrowRight in a ${parent} menu closes only the submenu: ${oneWayMs} ms one way`, async ({ page, mode }) => {
+        await openAtMore(page, mode, parent, oneWayMs);
+
+        await pressEach(page, 'ArrowRight', 'Escape');
+
+        await expect(page.locator(Fixture.interactive('menu-filter-submenu'))).toHaveAttribute('data-submenu-changes', 'open:list-navigation|close:escape-key');
+        await expect(submenuInput(page)).toHaveCount(0);
+        await expect(item(page, 'More')).toHaveAttribute('data-highlighted', '');
+        await expect(parent === 'filter' ? page.getByRole('searchbox', { name: 'Filter actions' }) : item(page, 'More')).toBeFocused();
+      });
+    }
   }
 });
 

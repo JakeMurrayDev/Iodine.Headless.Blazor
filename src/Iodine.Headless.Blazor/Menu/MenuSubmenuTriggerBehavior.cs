@@ -39,6 +39,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
     private readonly Func<Exception, Task> dispatchException;
     private readonly PlatformFlags platform;
     private readonly Action requestRender;
+    private readonly RenderTurn turn;
     private readonly EventCallback onKeyDown;
     private readonly ButtonBehavior button;
     private readonly InteractionsTriggerBehavior interactions;
@@ -101,6 +102,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
         this.familyName = familyName;
         this.platform = platform;
         this.requestRender = requestRender;
+        turn = new RenderTurn(requestRender);
         this.onKeyDown = onKeyDown;
         button = new ButtonBehavior(jsRuntime, logger, developmentLog, idGenerator, requestRender, dispatchException, onKeyDown, onKeyUp);
         interactions = new InteractionsTriggerBehavior(jsRuntime, RouteAsync, dispatchException, onClick, onMouseDown);
@@ -186,6 +188,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
         }
 
         disposed = true;
+        turn.Rendered();
         filterSlot?.Dispose();
         submenu?.Parent.Menu?.Items.Remove(this);
         parentSubscription?.Dispose();
@@ -271,6 +274,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
     /// <param name="id">The trigger's id.</param>
     public void AddAttributes(AttributeList attributes, string? id)
     {
+        turn.Rendered();
         MenuRootContext<NoPayload> menu = submenu!;
         bool open = Open;
         // MNU-ARIA-13 (useMenuFilterSubmenuTrigger.ts:59-62, M5 track 12): a filterable submenu's popup is a dialog.
@@ -474,6 +478,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
         if (submenuModule is null)
         {
             submenuModule = new MenuFilterModuleAttachment(jsRuntime);
+            submenuModule.Twin.OpenSettler = turn.ReachAsync;
             // The request names this trigger, as Base UI's passes `event.currentTarget`, so the trigger becomes the
             // submenu's active trigger and renders open.
             submenuModule.Twin.SubmenuKey += report => ConsumerTasks.Observe(

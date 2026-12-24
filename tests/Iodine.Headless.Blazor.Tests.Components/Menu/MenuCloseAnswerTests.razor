@@ -105,6 +105,43 @@
         Assert.Equal("false", cut.Find("#more").GetAttribute("aria-expanded"));
     }
 
+    // ADR 04 Amendments 2026-12-25, "the keys behind the one that opens a filterable submenu": the page holds them until the answer, by which
+    // the trigger shows whether the submenu opened.
+    [Theory(DisplayName = "port: the key that opens a filterable submenu is answered behind the render that opens it, or once the application declined it")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "MNU-KEY-29")]
+    public async Task The_key_that_opens_a_filterable_submenu_is_answered_behind_the_render_that_opens_it(bool declined)
+    {
+        BunitJSModuleInterop filter = JSInterop.SetupModule("./_content/Iodine.Headless.Blazor/js/menu-filter.js");
+        filter.SetupModule("attach", _ => true);
+        RenderFragment menu =
+            @<MenuRoot TPayload="NoPayload" DefaultOpen="true">
+                <MenuPortal><MenuPositioner><MenuPopup>
+                    <MenuFilterProvider>
+                        <MenuSubmenuRoot OnOpenChange="@(change => { if (declined) { change.Details.Cancel(); } })">
+                            <MenuSubmenuTrigger id="more">More</MenuSubmenuTrigger>
+                            <MenuPortal><MenuPositioner><MenuPopup><MenuInput /></MenuPopup></MenuPositioner></MenuPortal>
+                        </MenuSubmenuRoot>
+                    </MenuFilterProvider>
+                </MenuPopup></MenuPositioner></MenuPortal>
+            </MenuRoot>;
+        IRenderedComponent<BusyScreen<string>> cut = Render<BusyScreen<string>>(@<BusyScreen TValue="string">@menu</BusyScreen>);
+        MenuFilterTwin twin = ((DotNetObjectReference<MenuFilterTwin>)filter.Invocations["attach"].Last(attach => ((string)attach.Arguments[1]!).Contains("\"part\":\"submenu-trigger\"", StringComparison.Ordinal)).Arguments[2]!).Value;
+        Task? answer = null;
+        bool? answeredWhileHeldBack = null;
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            answer = twin.OnSubmenuKey($$"""{"open":true,"event":{{KeyJson}}}""");
+            answeredWhileHeldBack = answer.IsCompleted;
+        });
+
+        Assert.False(answeredWhileHeldBack);
+        await answer!.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+        Assert.Equal(!declined, cut.Find("#more").HasAttribute("data-popup-open"));
+    }
+
     [Fact(DisplayName = "port: a question about a menu that goes away meanwhile leaves nothing open")]
     [Trait("Requirement", "MNU-API-34")]
     public async Task A_question_about_a_menu_that_goes_away_leaves_nothing_open()

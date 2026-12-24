@@ -3579,7 +3579,7 @@ function isBehindEscape(hold: EscapeHold, event: Event): boolean {
 }
 
 function isElementOf(hold: EscapeHold, target: Element): boolean {
-  if (target === hold.doc.body || target === hold.doc.documentElement || target === hold.guard) {
+  if (target === hold.doc.body || target === hold.doc.documentElement || target === hold.guard || hold.choices.some((choice) => choice.from === target)) {
     return true;
   }
   for (const [record, pressedOn] of hold.sessions) {
@@ -3730,6 +3730,8 @@ interface HeldChoice {
   readonly opens?: SessionRecord | undefined;
   /** Whether ArrowLeft and ArrowRight in a field wait too, as they can act in its list. */
   readonly sideArrows?: boolean;
+  /** The element outside the popups that has the focus, whose keys wait as well: the filter of the menu around a submenu. */
+  readonly from?: Element | null;
 }
 
 /**
@@ -3759,13 +3761,42 @@ export function holdKeysBehindSubmenuClose(session: InteractionSession, pending:
 // the focus a frame later, so the next key meets it. On Server it met the trigger, and a Tab left for the page's next control, where an
 // Enter pressed it; on WebAssembly too while the page's first popup loads its scripts. A list's trigger holds such keys itself (`composite`).
 function holdKeysBehindOpening(record: SessionRecord, request: PendingRequest, trigger: Element): void {
-  if (!trigger.hasAttribute(CLICK_TRIGGER_ATTRIBUTE) || ['menu', 'listbox'].includes(trigger.getAttribute('aria-haspopup') ?? '')) {
+  const opensField = fieldSubmenuTriggers.has(trigger);
+  if (!opensField && (!trigger.hasAttribute(CLICK_TRIGGER_ATTRIBUTE) || ['menu', 'listbox'].includes(trigger.getAttribute('aria-haspopup') ?? ''))) {
     return;
   }
   const pending = (): boolean =>
     sessions.get(record.token) === record && (record.pressOpen === request || (record.open && (record.initialFocusToCome?.() ?? true)));
   // The dismissal counts the popup as open for an Escape (`isOpenForDismissal`).
-  holdBehindAnswer([record], { pending, holds: (event) => event.key !== 'Escape', opens: record });
+  holdBehindAnswer([record], { pending, holds: (event) => event.key !== 'Escape', opens: record, from: opensField ? activeElement(ownerDocument(trigger)) : null });
+}
+
+// ADR 04 Amendments 2026-12-25, "the keys behind the one that opens a filterable submenu": its input takes the focus, so they are its.
+const fieldSubmenuTriggers = new WeakSet<Element>();
+
+/**
+ * Notes that a submenu's trigger opens a popup whose field takes the focus.
+ * @param trigger The trigger.
+ * @returns Takes it back.
+ */
+export function noteFieldSubmenuTrigger(trigger: Element): () => void {
+  fieldSubmenuTriggers.add(trigger);
+  return () => fieldSubmenuTriggers.delete(trigger);
+}
+
+/**
+ * Holds the keys pressed behind the one that opens a submenu with a field, until the field has the focus.
+ * @param session The submenu's session.
+ * @param trigger The submenu's trigger.
+ * @param asked Whether C# has still to answer, with the renders its answer makes.
+ * @param shown Whether the page shows the submenu open, which its session can hear of later; an open the application declined it never does.
+ * @returns The hold.
+ */
+export function holdKeysBehindSubmenuOpen(session: InteractionSession, trigger: Element, asked: () => boolean, shown: () => boolean): ChoiceHold {
+  const record = session as SessionRecord;
+  const pending = (): boolean =>
+    sessions.get(record.token) === record && (asked() || (record.open ? (record.initialFocusToCome?.() ?? true) : shown()));
+  return holdBehindAnswer([record], { pending, holds: () => true, opens: record, sideArrows: true, from: activeElement(ownerDocument(trigger)) });
 }
 
 // ADR 04 Amendments 2026-12-24, "the keys behind a press that closes the popup": Base UI's popup is closed from the press's commit, so an
