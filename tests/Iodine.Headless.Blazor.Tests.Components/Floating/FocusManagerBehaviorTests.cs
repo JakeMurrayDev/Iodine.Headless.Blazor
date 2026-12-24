@@ -508,6 +508,58 @@ public sealed class FocusManagerBehaviorTests : IDisposable
         Assert.Contains("\"returnFocusElement\":0", runtime.Sent.Last().Options, StringComparison.Ordinal);
     }
 
+    // ADR 04 Amendments 2026-12-24, "the trigger of a popup closed before its focus manager attached". A Dialog names its trigger only while it is
+    // mounted, and the module answers once it has loaded: the focus went to nothing.
+    [Theory(DisplayName = "port: a popup closed and unmounted before its attach returns the focus to the trigger that opened it")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "FLT-FOC-07")]
+    public async Task An_unattached_close_names_the_trigger_that_opened_the_popup(bool attachFails)
+    {
+        LateModuleRuntime runtime = new();
+        await using FocusManagerBehavior behavior = new(runtime, static work => work(), static _ => Task.FromResult(false), static _ => Task.CompletedTask);
+        behavior.SetInputs(new FocusManagerInputs { Open = true, DomReferenceId = "trigger" });
+        Task attach = attachFails ? behavior.AfterRenderAsync(new ElementReference("popup"), null) : Task.CompletedTask;
+        behavior.SetInputs(new FocusManagerInputs { DomReferenceId = "trigger" });
+        behavior.SetInputs(new FocusManagerInputs { Disabled = true });
+        runtime.Load();
+        await attach;
+        await behavior.DisposeAsync();
+
+        string returned = Assert.Single(runtime.Sent, static call => string.Equals(call.Identifier, "returnFocus", StringComparison.Ordinal)).Options;
+        Assert.Contains("\"domReferenceId\":\"trigger\"", returned, StringComparison.Ordinal);
+    }
+
+    // Holds the import until the module has loaded; the popup has left the document by then.
+    private sealed class LateModuleRuntime : IJSRuntime, IJSObjectReference
+    {
+        private readonly TaskCompletionSource loaded = new();
+
+        public List<(string Identifier, string Options)> Sent { get; } = [];
+
+        public void Load() => loaded.TrySetResult();
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => InvokeAsync<TValue>(identifier, CancellationToken.None, args);
+
+        public async ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args)
+        {
+            await loaded.Task;
+            return string.Equals(identifier, "import", StringComparison.Ordinal) ? (TValue)(object)this : default!;
+        }
+
+        ValueTask<TValue> IJSObjectReference.InvokeAsync<TValue>(string identifier, object?[]? args) => Module<TValue>(identifier, args);
+
+        ValueTask<TValue> IJSObjectReference.InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args) => Module<TValue>(identifier, args);
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+        private ValueTask<TValue> Module<TValue>(string identifier, object?[]? args)
+        {
+            Sent.Add((identifier, string.Join(' ', args?.OfType<string>() ?? [])));
+            return string.Equals(identifier, "attach", StringComparison.Ordinal) ? ValueTask.FromException<TValue>(new JSException("The element is gone.")) : ValueTask.FromResult(default(TValue)!);
+        }
+    }
+
     // Loses the first import with the connection: it is never answered, and the watch's question, which the page answers, proves
     // it lost (decision record 21).
     private sealed class ProvenLostImportRuntime : IJSRuntime, IJSObjectReference

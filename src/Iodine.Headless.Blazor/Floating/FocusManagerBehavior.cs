@@ -60,6 +60,8 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
     private bool answeredClose;
     private bool shownUnattached;
     private bool closedUnattached;
+    // The trigger of that close: a part names it only while its popup is mounted, and the request can go out after that.
+    private string? closedReferenceId;
     private bool disposed;
 
     /// <summary>Initializes a new instance of the <see cref="FocusManagerBehavior"/> class.</summary>
@@ -186,10 +188,12 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
         {
             shownUnattached |= handle is null;
             closedUnattached = false;
+            closedReferenceId = null;
         }
         else if (inputs.Open && shownUnattached && handle is null)
         {
             closedUnattached = ReturnsFocusAfter(next.CloseEvent);
+            closedReferenceId = next.DomReferenceId ?? inputs.DomReferenceId;
         }
 
         inputs = next;
@@ -553,7 +557,7 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
             OpenInteractionType = inputs.OpenInteractionType is { } type ? InteractionTypeLiterals.ToLiteral(type) : null,
             OpenSelector = inputs.OpenSelector,
             TreatPopupAsFloatingElement = inputs.TreatPopupAsFloatingElement,
-            DomReferenceId = inputs.DomReferenceId,
+            DomReferenceId = inputs.DomReferenceId ?? closedReferenceId,
             TriggerFocusGuards = inputs.TriggerFocusGuards,
             PreviousFocusableElement = previous,
             NextFocusableElement = next,
