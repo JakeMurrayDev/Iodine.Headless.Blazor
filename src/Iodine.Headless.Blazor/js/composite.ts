@@ -59,6 +59,7 @@ import {
   requestListOpen,
   runKeysAtFocus,
   setEscapeKeyHolder,
+  setTypeaheadWitness,
   type CloseBehindKeptKeys,
   type InteractionSession,
   type ListMovedOn,
@@ -1280,6 +1281,8 @@ export interface CompositeTypeaheadOptions {
   skip?: 'element' | 'attribute' | undefined;
   /** The labels by index, sent by C# (Combobox's `items`); absent for the registered items' labels. */
   labels?: ReadonlyArray<string | null> | undefined;
+  /** Whether the closed list's labels are still to come from C#; absent for `false`. */
+  awaited?: boolean | undefined;
 }
 
 /** The list navigation options every handle of one list carries. */
@@ -3870,7 +3873,7 @@ function typeaheadOnOpenOrSelectedChange(state: ListState, handle: ListHandle): 
 function typeaheadKeyDown(state: ListState, handle: ListHandle, event: KeyboardEvent): void {
   const list = handle.list();
   const options = list.typeahead;
-  if (!options) {
+  if (!options || (options.awaited === true && options.labels == null)) {
     return;
   }
   const t = state.typeahead;
@@ -5747,6 +5750,9 @@ function attachList(
     }
   }
 
+  const stopTypeaheadWitness =
+    options.typeaheadOnly === true && !channel.synchronous ? setTypeaheadWitness(element, () => handle.list().typeahead?.awaited === true && !isOpen(state, session)) : null;
+
   const twinHandle: CompositeListTwinHandle = {
     update(nextOptionsJson: string, nextReferences?: TwinReferences, nextCaptures?: TwinCaptures) {
       if (disposed) {
@@ -5830,6 +5836,7 @@ function attachList(
         element.removeEventListener(type, listener, capture);
       }
       stopOwningPresses?.();
+      stopTypeaheadWitness?.();
       state.handles.delete(handle);
       if (referencePart) {
         state.references.delete(referencePart);

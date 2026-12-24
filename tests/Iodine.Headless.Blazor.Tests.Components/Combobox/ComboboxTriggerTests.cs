@@ -399,6 +399,45 @@ public sealed class ComboboxTriggerTests : IDisposable
         Assert.Equal(EventReason.None, reason);
     }
 
+    // ADR 04 Amendments 2026-12-24, "a letter behind the Escape that closes the popup around its input": the labels of a search that
+    // the close keeps until the unmount are not those the closed trigger ends with.
+    [Theory(DisplayName = "port: the trigger's typeahead says that its labels are still to come from the open of a searched list to its unmount")]
+    [InlineData(null)]
+    [InlineData("b")]
+    [Trait("Requirement", "CMB-KEY-12")]
+    public async Task The_triggers_typeahead_says_that_its_labels_are_still_to_come(string? controlledText)
+    {
+        BunitJSModuleInterop transitions = ReportFailureProbes.RecordTransitions(test.Context.JSInterop);
+        Dictionary<string, object?> root = new() { ["Items"] = (IReadOnlyList<string>)["apple", "banana", "cherry"] };
+        if (controlledText is not null)
+        {
+            root["InputValue"] = controlledText;
+        }
+
+        IRenderedComponent<ComboboxHarness> cut = Render(root, Layout.InputInside);
+        Assert.DoesNotContain("\"awaited\":", TypeaheadOptions(), StringComparison.Ordinal);
+
+        await test.SessionRequestAsync(cut, true, "trigger-press");
+        cut.WaitForAssertion(() => Assert.Contains("\"awaited\":true", TypeaheadOptions(), StringComparison.Ordinal));
+        Assert.DoesNotContain("\"labels\":[", TypeaheadOptions(), StringComparison.Ordinal);
+
+        await test.TypeAsync(cut, "b");
+        await test.SessionRequestAsync(cut, false, "escape-key", ComboboxTestContext.Key("Escape"));
+        cut.WaitForAssertion(() => Assert.Contains("\"labels\":[\"banana\"]", TypeaheadOptions(), StringComparison.Ordinal));
+        Assert.Contains("\"awaited\":true", TypeaheadOptions(), StringComparison.Ordinal);
+
+        TransitionsTwin twin = await cut.InvokeAsync(() => TransitionsProbes.TwinWhere(transitions, json => json.Contains("\"reportOpenComplete\":true", StringComparison.Ordinal)));
+        await cut.InvokeAsync(() => twin.ReportCompletion(false));
+        cut.WaitForAssertion(() => Assert.DoesNotContain("\"awaited\":", TypeaheadOptions(), StringComparison.Ordinal));
+        if (controlledText is null)
+        {
+            // Never the search's labels as if they were the closed list's.
+            Assert.DoesNotContain(test.Snap(test.CompositeHandle, "update"), update => update.Arguments[0] is string json && json.Contains("\"labels\":[\"banana\"]}", StringComparison.Ordinal));
+        }
+
+        Assert.Contains(controlledText is null ? "\"labels\":[\"apple\",\"banana\",\"cherry\"]" : "\"labels\":[\"banana\"]", TypeaheadOptions(), StringComparison.Ordinal);
+    }
+
     [Theory(DisplayName = "port: the trigger's typeahead is off while multiple, read-only or disabled")]
     [InlineData("Multiple")]
     [InlineData("ReadOnly")]

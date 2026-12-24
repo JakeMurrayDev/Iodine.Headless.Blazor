@@ -115,6 +115,7 @@ internal sealed class ComboboxTriggerBehavior : IAsyncDisposable
         if (store is not null)
         {
             store.ClosedFromInsidePopup -= OnClosedFromInsidePopup;
+            store.UnmountCleanupEnded -= OnUnmountCleanupEnded;
         }
 
         fieldScope?.RemoveListener(services.RequestRender);
@@ -139,6 +140,7 @@ internal sealed class ComboboxTriggerBehavior : IAsyncDisposable
         fieldScope = field;
         fieldScope?.AddListener(services.RequestRender);
         store.ClosedFromInsidePopup += OnClosedFromInsidePopup;
+        store.UnmountCleanupEnded += OnUnmountCleanupEnded;
         SelectorSubscription<ComboboxStoreState> subscription = subscribe(store);
         subscription.Select(ComboboxStoreState.Open);
         subscription.Select(ComboboxStoreState.InsidePopup);
@@ -436,4 +438,13 @@ internal sealed class ComboboxTriggerBehavior : IAsyncDisposable
     // AriaCombobox.tsx:838-850: the trigger keeps the field's focus while the focus moves into the popup; the popup's close by
     // focus-out or an outside press ends it.
     private void OnClosedFromInsidePopup() => fieldScope?.SetFocused(this, false, Disabled);
+
+    // The labels that were awaited are there (CompositeTypeaheadOptions.Awaited), also where the cleanup changed nothing the trigger renders.
+    private void OnUnmountCleanupEnded()
+    {
+        if (!disposed)
+        {
+            ConsumerTasks.Observe(services.InvokeAsync, typeahead.FlushAsync, services.DispatchException);
+        }
+    }
 }

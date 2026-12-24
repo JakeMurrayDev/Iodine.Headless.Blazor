@@ -160,6 +160,15 @@ for (const [pace, delay] of [[15, 50], [75, 100]] as const) {
 const EXITS: [boolean, string, string[], string | null][] = [
   [true, 'l ArrowDown Enter i ArrowDown Enter', ['Oslo:item-press', 'Lima:item-press'], null],
   [true, 'l ArrowDown Enter Backspace b ArrowDown Enter', ['Oslo:item-press', 'Bern:item-press'], null],
+  // "a letter behind the Escape that closes the popup around its input": it is the trigger's, or the text's while the popup fades. The
+  // trigger's typeahead has all the items again, also behind a choice.
+  [false, 'l Escape b', ['Bern:none'], null],
+  [false, 'l Escape b Enter', ['Bern:none'], ''],
+  [false, 'l ArrowDown Enter b', ['Oslo:item-press', 'Bergen:none'], null],
+  [false, 'Escape o Enter', ['Oslo:none'], ''],
+  [true, 'l Escape b', [], 'lb'],
+  [true, 'l Escape i ArrowDown Enter', ['Lima:item-press'], null],
+  [true, 'l Escape Backspace b ArrowDown Enter', ['Bern:item-press'], null],
 ];
 for (const [fades, steps, values, text] of EXITS) {
   for (const [pace, delay] of [[50, 50], [90, 50], [90, 100], [110, 100]] as const) {

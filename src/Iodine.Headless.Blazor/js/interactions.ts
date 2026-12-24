@@ -3162,6 +3162,32 @@ export function setOwnKeyHold(element: Element, holds: () => boolean): () => voi
   };
 }
 
+// The triggers whose typeahead gets its labels from C# in a message of its own, behind the render that ends the popup (ADR 04 Amendments
+// 2026-12-24, "a letter behind the Escape that closes the popup around its input").
+const typeaheadWitnesses = new Map<Element, () => boolean>();
+
+/**
+ * Names a trigger whose typeahead can still wait for its labels as its popup ends: the keys behind the close wait on for them.
+ * @param element The trigger.
+ * @param awaits Whether the labels are still to come.
+ * @returns Removes it.
+ */
+export function setTypeaheadWitness(element: Element, awaits: () => boolean): () => void {
+  typeaheadWitnesses.set(element, awaits);
+  return () => {
+    typeaheadWitnesses.delete(element);
+  };
+}
+
+/**
+ * Tells whether an element is a trigger whose typeahead still waits for its labels.
+ * @param element The element.
+ * @returns Whether it does.
+ */
+export function awaitsTypeahead(element: Element | null): boolean {
+  return element !== null && typeaheadWitnesses.get(element)?.() === true;
+}
+
 /**
  * Tells whether a popup whose trigger or reference is the element (Combobox's input) is open for an Escape: C# has opened it,
  * or a press or a list's key asked for the open and C# has not answered (`isOpenForDismissal`). Base UI's popup is mounted
@@ -3460,6 +3486,41 @@ function isTypedLetter(event: KeyboardEvent): boolean {
   return Array.from(event.key).length === 1 && isTypeableElement(getTarget(event));
 }
 
+// ADR 04 Amendments 2026-12-24, "a letter behind the Escape that closes the popup around its input": a Combobox's input in its own popup,
+// whose text opens that popup again. A key meets the popup in Base UI only while it fades out, which the page knows once C# has
+// answered the Escape. A popup that does not is still there for a moment after the answer.
+function opensPopupAround(hold: EscapeHold, event: Event): boolean {
+  const target = getTarget(event) as Element;
+  return (
+    target.getAttribute('role') === 'combobox' &&
+    [...hold.sessions.keys()].some((record) => contains(record.floatingElement, target)) &&
+    !(hold.answered && isInFadingPopup(target))
+  );
+}
+
+function isInFadingPopup(field: Element): boolean {
+  const popup = closest(field, '[data-ending-style]');
+  return popup?.getAnimations?.({ subtree: true }).some((animation) => animation.playState === 'running') === true;
+}
+
+// Runs the first keys that wait in the input of a popup that fades out, as far as they edit its text. An arrow or an Enter would act on
+// the closing list: they wait until the text has opened the popup again, or it has gone.
+function editInFadingPopup(hold: EscapeHold, focused: Element | null): void {
+  const others = hold.keys.findIndex(({ key }) => !(key.key === 'Backspace' || key.key === 'Delete' || Array.from(key.key).length === 1));
+  const count = others < 0 ? hold.keys.length : others;
+  if (count === 0 || focused?.getAttribute('role') !== 'combobox' || !isInFadingPopup(focused)) {
+    return;
+  }
+  const edits = hold.keys.splice(0, count);
+  const pressed = edits.filter(({ up }) => !up).map(({ key }) => key);
+  for (const { key } of edits) {
+    runKeyBehindEscape(hold.doc, key);
+  }
+  if (pressed.length > 0) {
+    swallowKeyUps(hold.win, pressed);
+  }
+}
+
 function isBehindEscape(hold: EscapeHold, event: Event): boolean {
   const target = getTarget(event);
   return isElement(target) && isElementOf(hold, target);
@@ -3502,7 +3563,10 @@ function escapeHoldAt(doc: Document, win: Window): EscapeHold {
     // A second Escape right behind the first is the dismissal's own, which knows the close in flight (ADR 04 Amendments
     // 2026-12-02, 2026-12-04): it is the parent popup's, or dropped. A letter typed into a field is its text: in Base UI it
     // meets the closing popup. Behind other keys each waits with them, and behind a choice, which is no close the page asked for.
-    const starts = current.choices.length > 0 ? current.choices.some((choice) => choice.holds(keyEvent)) : !(keyEvent.key === 'Escape' || (kind === 'keep' && isTypedLetter(keyEvent)));
+    const starts =
+      current.choices.length > 0
+        ? current.choices.some((choice) => choice.holds(keyEvent))
+        : !(keyEvent.key === 'Escape' || (kind === 'keep' && isTypedLetter(keyEvent) && !opensPopupAround(current, keyEvent)));
     if (kind === 'pass' || (current.keys.length === 0 && !starts)) {
       return;
     }
@@ -3802,7 +3866,7 @@ export function keepBehindEscape(doc: Document, keys: readonly HeldKeptKey[]): b
   return hold !== undefined;
 }
 
-// One closing session has its answer; once all have, the keys wait for the popups to go, and then for one more answer.
+// One closing session has its answer; once all have, the keys wait for the popups to go.
 function settleEscapeHold(hold: EscapeHold, record: SessionRecord): void {
   if (escapeHolds.get(hold.doc) !== hold || hold.answered) {
     return;
@@ -3865,10 +3929,11 @@ function awaitCloseBehindEscape(hold: EscapeHold): void {
   };
   const check = (): boolean => {
     const focused = activeElement(hold.doc);
-    if (records.every((record) => isCloseEnded(record, hold.doc, focused))) {
+    if (records.every((record) => isCloseEnded(record, hold.doc, focused)) && !awaitsTypeahead(focused)) {
       end();
       return true;
     }
+    editInFadingPopup(hold, focused);
     return false;
   };
   if (check()) {

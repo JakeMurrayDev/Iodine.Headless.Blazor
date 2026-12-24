@@ -41,6 +41,7 @@ import {
   takeReferenceFocusOut,
   type CollapsedReopen,
   setPressGate,
+  setTypeaheadWitness,
   setSessionPositionReference,
   setWaitsBehindChoice,
   type SessionNode,
@@ -3880,6 +3881,106 @@ describe('useDismiss', () => {
       const next = keyDown(field, { key: 'b' });
 
       expect([letter.defaultPrevented, arrow.defaultPrevented, next.defaultPrevented]).toEqual([false, true, true]);
+    });
+
+    // ADR 04 Amendments 2026-12-24, "a letter behind the Escape that closes the popup around its input": that input's text opens the
+    // popup again, and only a popup that fades out is still there for it.
+    it.each([
+      ['waits for the close, then goes where the focus is', false, ['b@trigger', 'Enter@trigger']],
+      ['goes to that input while the popup fades out, and the Enter behind it waits', true, ['b@input']],
+    ])('port: on Server a letter behind the Escape that closes the popup around a Combobox\'s input %s', async (_, fades, expected) => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true } });
+      const trigger = element('button');
+      const floating = element('div');
+      popup.attachFloating(floating);
+      const input = floating.appendChild(document.createElement('input'));
+      input.setAttribute('role', 'combobox');
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(`${event.key}@trigger`));
+      input.addEventListener('keydown', (event) => seen.push(`${event.key}@input`));
+      input.focus();
+
+      keyDown(input);
+      const held = [keyDown(input, { key: 'b' }), keyDown(input, { key: 'Enter' })];
+      expect([held.map((event) => event.defaultPrevented), seen]).toEqual([[true, true], ['Escape@input']]);
+
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      if (fades) {
+        floating.toggleAttribute('data-ending-style', true);
+        floating.getAnimations = () => [{ playState: 'running' } as Animation];
+      } else {
+        popup.updateSession({ session: { mounted: false } });
+        floating.remove();
+        trigger.focus();
+      }
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(seen).toEqual(['Escape@input', ...expected]);
+    });
+
+    // The trigger's typeahead gets the labels of the whole list in a message of its own behind the render that removes the popup.
+    it('port: on Server the keys behind that Escape wait on until the trigger\'s typeahead has its labels', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true } });
+      const trigger = element('button');
+      popup.attachTrigger(trigger);
+      const floating = element('div');
+      popup.attachFloating(floating);
+      const input = floating.appendChild(document.createElement('input'));
+      input.setAttribute('role', 'combobox');
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(`${event.key}@trigger`));
+      let awaited = true;
+      const release = setTypeaheadWitness(trigger, () => awaited);
+      input.focus();
+      keyDown(input);
+      keyDown(input, { key: 'b' });
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      popup.updateSession({ session: { mounted: false } });
+      floating.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+      expect([keyDown(trigger, { key: 'Enter' }).defaultPrevented, seen]).toEqual([true, []]);
+
+      awaited = false;
+      await vi.advanceTimersByTimeAsync(50);
+      expect(seen).toEqual(['b@trigger', 'Enter@trigger']);
+      release();
+    });
+
+    it.each([
+      ['waits too', false, ['b@trigger']],
+      ['types at once while the popup fades out', true, ['b@input']],
+    ])('port: on Server that letter, typed between C#\'s answer and the end of the popup, %s', async (_, fades, expected) => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true } });
+      const trigger = element('button');
+      const floating = element('div');
+      popup.attachFloating(floating);
+      const input = floating.appendChild(document.createElement('input'));
+      input.setAttribute('role', 'combobox');
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(`${event.key}@trigger`));
+      input.addEventListener('keydown', (event) => event.key !== 'Escape' && seen.push(`${event.key}@input`));
+      input.focus();
+      keyDown(input);
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      if (fades) {
+        floating.toggleAttribute('data-ending-style', true);
+        floating.getAnimations = () => [{ playState: 'running' } as Animation];
+      }
+
+      expect(keyDown(input, { key: 'b' }).defaultPrevented).toBe(!fades);
+      popup.updateSession({ session: { mounted: false } });
+      floating.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(seen).toEqual(expected);
     });
 
     it('port: on WebAssembly the keys behind an Escape run at once, its close committed in it', () => {

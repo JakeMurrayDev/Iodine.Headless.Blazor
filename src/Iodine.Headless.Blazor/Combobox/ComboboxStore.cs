@@ -611,6 +611,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
     // The mounted items' labels: the module matches the labels the force-mounted list registers.
     private static readonly CompositeTypeaheadOptions s_renderedTypeahead = new();
+    private static readonly CompositeTypeaheadOptions s_awaitedTypeahead = new() { Awaited = true };
 
     private readonly Controlled<TValue> valueState;
 
@@ -665,6 +666,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     private string? observedCloseQuery;
 
     private bool queryChangedAfterOpen;
+
+    // Whether the unmount of a searched list has begun and its cleanup has not given the list all its items back.
+    private bool searchEnding;
 
     private string initialDefaultInputValue = string.Empty;
 
@@ -862,15 +866,18 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             // Audit F5 (2026-12-01; ADR 16): the typeahead is enabled only while closed (ComboboxTrigger.tsx:112, `!open`), and
             // Base UI builds the derived labels at the trigger's focus or press, never while filtering. So no labels are built
             // or sent while open, and the close's flush sends the current ones once.
+            // The page hears that they are to come, also behind a close that keeps its search until the unmount: the keys that wait for
+            // the close wait for them too.
             if (IsOpen)
             {
-                return null;
+                return s_awaitedTypeahead;
             }
 
             string?[] labels = Labels();
-            if (derivedTypeahead is null || !ReferenceEquals(derivedTypeahead.Labels, labels))
+            bool? awaited = searchEnding || (Lifecycle.Mounted && queryChangedAfterOpen) ? true : null;
+            if (derivedTypeahead is null || !ReferenceEquals(derivedTypeahead.Labels, labels) || derivedTypeahead.Awaited != awaited)
             {
-                derivedTypeahead = new CompositeTypeaheadOptions { Labels = labels };
+                derivedTypeahead = new CompositeTypeaheadOptions { Labels = labels, Awaited = awaited };
             }
 
             return derivedTypeahead;
@@ -2005,6 +2012,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     private protected override ComboboxStoreState WithUnmounted(ComboboxStoreState state, in PopupLifecycleState lifecycle)
     {
         BeginUnmountCleanup();
+        searchEnding |= queryChangedAfterOpen;
         return base.WithUnmounted(state, lifecycle);
     }
 
@@ -2178,6 +2186,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
         finally
         {
+            searchEnding = false;
             EndUnmountCleanup();
         }
 

@@ -8,7 +8,7 @@
 // does not activate while typing (design point 2 (c)).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetFocusManagerState } from './focus-manager';
-import { resetInteractionsForTest } from './interactions';
+import { awaitsTypeahead, resetInteractionsForTest } from './interactions';
 import { resetFrameScheduler } from './transitions';
 import { createListHarness, type ListHarness, type ListHarnessOptions } from './test-support/list-harness';
 
@@ -80,6 +80,22 @@ describe('a typeahead-only reference (port, CMB-KEY-12)', () => {
     type('b');
 
     expect([arrow.defaultPrevented, harness.openRequests.length, harness.matches.map((match) => match.index)]).toEqual([false, 0, [1]]);
+  });
+
+  // ADR 04 Amendments 2026-12-24, "a letter behind the Escape that closes the popup around its input".
+  it('port: a typeahead-only reference whose labels are still to come matches nothing, and says so to the keys behind a close', () => {
+    // The list of a search that closes, still on the page.
+    const harness = trigger({ items: ['banana'], keepMounted: true, list: { typeahead: { resetMs: 750, awaited: true } } });
+    harness.reference.focus();
+    expect(awaitsTypeahead(harness.reference)).toBe(true);
+
+    type('b');
+    expect(harness.matches).toEqual([]);
+
+    harness.update({ typeahead: { resetMs: 750, labels: ['apple', 'banana'] } });
+    expect(awaitsTypeahead(harness.reference)).toBe(false);
+    type('b');
+    expect(harness.matches.map((match) => match.index)).toEqual([1]);
   });
 
   it('port: a typeahead-only reference does not run the typeahead while the list is open', () => {

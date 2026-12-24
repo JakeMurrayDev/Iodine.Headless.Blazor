@@ -217,6 +217,11 @@ internal sealed record CompositeTypeaheadOptions
     /// the labels of the registered items.
     /// </value>
     public IReadOnlyList<string?>? Labels { get; init; }
+
+    // ADR 04 Amendments 2026-12-24, "a letter behind the Escape that closes the popup around its input".
+    /// <summary>Gets whether the labels of the closed list are still to come, as the list is open or keeps its search until it unmounts.</summary>
+    /// <value><see langword="true"/> while they are; otherwise <see langword="null"/>, the default.</value>
+    public bool? Awaited { get; init; }
 }
 
 // The reference role of CMP-STR-06: the trigger's handlers and, under virtual focus, `aria-activedescendant`.
