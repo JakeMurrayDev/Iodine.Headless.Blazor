@@ -2342,6 +2342,24 @@ describe('useDismiss', () => {
       expect(popup.open).toBe(false);
     });
 
+    // ADR 04 Amendments 2026-12-25, "a recorded press on something that has gone": a chip goes with the press on its remove button.
+    it('port: a press inside an element the exemption list names, recorded before the floating element attaches, is not outside when its target has gone since', async () => {
+      const popup = harness({ open: true });
+      popup.attachSession({ session: { dismiss: { outsidePressExemptIds: ['combobox-chips'] } } });
+      const chips = element('div', 'combobox-chips');
+      const remove = document.createElement('button');
+      chips.append(remove);
+      const start = { identifier: 1, target: remove, clientX: 10, clientY: 10 };
+      touch(remove, 'touchstart', [start]);
+      touch(remove, 'touchend', [], [start]);
+      userClick(remove);
+      remove.remove();
+
+      popup.attachFloating(element('div'));
+      await Promise.resolve();
+      expect(popup.open).toBe(true);
+    });
+
     // ContextMenu's grace (MenuRoot.tsx:200-201, 322-333, 500-512; CTX-STA-08, CTX-DIS-01, CTX-DIS-02), M5 track 2: outside
     // presses are ignored until the grace after the open has passed, unless the open came from a `contextmenu`; the timer
     // is the module's and is cleared on close.

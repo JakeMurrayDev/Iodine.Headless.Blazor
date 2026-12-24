@@ -716,6 +716,9 @@ const TAPPED: [string, Root, string, Ending][] = [
   // The keys the page keeps for the input inside the popup, from the press on the trigger on.
   ['Combobox with its input in the popup', combobox({ ...BEHIND, trigger: 'true', popupInput: 'true' }), '.trigger l ArrowDown Enter @plain', { text: '', value: 'Oslo:item-press', opens: ['true:trigger-press', 'false:item-press'] }],
   ['Combobox of several values with Bern selected', several('Bern'), 'l Backspace ArrowDown Enter =Lima', { text: '', value: 'Bern,Oslo,Lima:item-press', chips: 'Bern,Oslo,Lima', open: true, values: ['Bern,Oslo:item-press', 'Bern,Oslo,Lima:item-press'] }],
+  // ADR 04 Amendments 2026-12-25, "a recorded press on something that has gone": the tap can come before the page has the list, which then judges it
+  // once the chip has gone.
+  ['Combobox of several values with four selected', several('Bern,Oslo,Lima,Elis'), 'l Backspace Backspace -Oslo', { text: '', value: 'Bern,Lima:chip-remove-press', chips: 'Bern,Lima', open: true, opens: ['true:input-change'] }],
 ];
 test.describe('port: a tap behind keys that wait', () => {
   test.use({ hasTouch: true });
@@ -735,6 +738,8 @@ test.describe('port: a tap behind keys that wait', () => {
             await expect(page.getByTestId(step.slice(1))).toBeFocused();
           } else if (step.startsWith('@')) {
             await tapAt(page, await pointOf(page.getByTestId(step.slice(1))));
+          } else if (step.startsWith('-')) {
+            await tapAt(page, await pointOf(page.getByLabel(`Remove ${step.slice(1)}`)));
           } else if (step.startsWith('=')) {
             const item = page.getByRole('option', { name: step.slice(1), exact: true });
             // The list is in its place, and the finger comes down on the item.

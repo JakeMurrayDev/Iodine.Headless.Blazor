@@ -4301,7 +4301,8 @@ function passesOutsidePressGuard(record: SessionRecord, event: MouseEvent | Poin
   if (exemptIds != null && exemptIds.length > 0) {
     const target = getTarget(event) as Element | null;
     const doc = ownerDocument(record.floatingElement ?? (target as Element | null));
-    if (exemptIds.some((id) => contains(doc.getElementById(id), target))) {
+    // A recorded press can have taken its target away, as a chip's remove button does: its path tells where it was.
+    if (exemptIds.map((id) => doc.getElementById(id)).some((exempt) => contains(exempt, target) || (recorded && isEventTargetWithin(event, exempt)))) {
       return false;
     }
   }
