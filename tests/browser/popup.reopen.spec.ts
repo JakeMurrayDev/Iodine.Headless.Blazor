@@ -175,12 +175,25 @@ const AT_CHECKBOX: typeof REOPENED = [
   ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter ArrowDown Enter Tab Space', { open: false, ran: 'Open New', focus: 'check', checked: true }],
 ];
 
+// ADR 04 Amendments 2026-12-24, "what opens a closed list waits for the letters before it": the letter comes as the trigger has just taken the
+// focus, before the page has the closed list's labels. In Base UI it has chosen by the time the next key opens the list; on Server that key
+// dropped it, and the ones behind started from the item chosen before.
+const LETTERS: typeof REOPENED = [
+  ['Select', { case: 'select' }, 'l Enter ArrowDown Enter', { open: false, ran: 'Lima:none Lisbon:item-press' }],
+  ['Select', { case: 'select' }, 'l ArrowDown ArrowDown Enter', { open: false, ran: 'Lima:none Lisbon:item-press' }],
+  ['Select', { case: 'select' }, 'l @trigger ArrowDown Enter', { open: false, ran: 'Lima:none Lisbon:item-press' }],
+  ['Select', { case: 'select' }, 'l Enter Escape', { open: false, ran: 'Lima:none', focus: 'trigger' }],
+  ['Select', { case: 'select' }, 'l Enter Tab', { open: false, ran: 'Lima:none', focus: 'check' }],
+  ['Select', { case: 'select' }, 'l Enter @text', { open: false, ran: 'Lima:none' }],
+  ['Select', { case: 'select' }, 'l Enter ArrowDown Enter @trigger ArrowDown Enter', { open: false, ran: 'Lima:none Lisbon:item-press Bergen:item-press' }],
+];
+
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
   ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),
   ...PRESSED_OUTSIDE.map((row) => [row, [[30, 50], [60, 100], [110, 100], [220, 100]]] as const),
   ...PLACED.map((row) => [row, [[110, 50], [110, 100], [150, 100], [220, 100]]] as const),
-  ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG, ...OPENED, ...FILTERED, ...CLOSED, ...PRESSED_AGAIN, ...CLOSED_BY_PART, ...AT_CHECKBOX].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
+  ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG, ...OPENED, ...FILTERED, ...CLOSED, ...PRESSED_AGAIN, ...CLOSED_BY_PART, ...AT_CHECKBOX, ...LETTERS].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
 ];
 
 // ADR 04 Amendments 2026-12-24, "a tap waits as a press does": the steps with `@` are taps of a finger.
@@ -188,6 +201,7 @@ const TAPPED: typeof REOPENED = [
   ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter @plain', { open: false, ran: 'Oslo:item-press', focus: 'plain' }],
   ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter @trigger', { open: true, ran: 'Oslo:item-press' }],
   ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter l @text', { open: false, ran: 'Oslo:item-press Lima:none' }],
+  ['Select', { case: 'select' }, 'l @trigger ArrowDown Enter', { open: false, ran: 'Lima:none Lisbon:item-press' }],
   ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter @plain', { open: false, ran: 'Open', focus: 'plain' }],
   ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter @trigger', { open: true, ran: 'Open' }],
   ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter ArrowDown Enter @plain', { open: false, ran: 'Open New', focus: 'plain' }],

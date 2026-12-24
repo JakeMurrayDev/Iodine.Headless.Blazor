@@ -15,6 +15,7 @@ import {
   holdListKey,
   LEAVE_POINT,
   LIST_HIGHLIGHT_REPORT,
+  listHoldsBehindChoice,
   listHoldsChoice,
   moveListHighlightFrom,
   NAVIGATE_POINT,
@@ -3666,6 +3667,58 @@ describe('list navigation rows without a Base UI title (port)', () => {
       commit();
       await waitFor(() => {
         expect(chosen).toEqual(['item-1']);
+      });
+    });
+
+    // ADR 04 Amendments 2026-12-24, "what opens a closed list waits for the letters before it": a letter typed as the trigger has just taken the
+    // focus waits for the items' labels. The Enter behind it dropped the letter, and the list opened on the item chosen before.
+    describe('behind a letter the closed list holds', () => {
+      const behindLetter = (): ReturnType<typeof pending> => {
+        const all = pending({ mountsWhileClosed: true, typeahead: { resetMs: 750 } });
+        keyDown(all.harness.reference, 't');
+        return all;
+      };
+
+      it('port: on Server Enter opens the list once the letter has chosen, and the keys after it move on from that item', async () => {
+        const { harness, chosen, commit } = behindLetter();
+        const keys = ['Enter', 'ArrowDown', 'Enter'].map((key) => keyDown(harness.reference, key));
+        expect([keys.map((event) => event.defaultPrevented), harness.matches, harness.popup.pressings.length + harness.popup.requests.length]).toEqual([[true, true, true], [], 0]);
+
+        harness.forceMount();
+        harness.applyOrder();
+        expect(harness.matches.map((match) => match.index)).toEqual([1]);
+        // C# has the item by the time it opens the list.
+        harness.update({ selectedIndex: 1 });
+        commit();
+
+        await waitFor(() => {
+          expect(chosen).toEqual(['item-2']);
+        });
+      });
+
+      it.each(['Enter', 'ArrowDown'])('port: on Server an Escape behind %s waits as well, and closes the list', async (key) => {
+        const { harness, commit } = behindLetter();
+        harness.popup.updateSession({ session: { dismiss: {} } });
+        const keys = [keyDown(harness.reference, key), keyDown(harness.reference, 'Escape')];
+        harness.forceMount();
+        harness.applyOrder();
+        commit();
+
+        await waitFor(() => {
+          expect([keys.map((event) => event.defaultPrevented), harness.popup.changes.at(-1)?.details.reason]).toEqual([[true, true], 'escape-key']);
+        });
+      });
+
+      // A press on the trigger waits for that choice as for an Enter's, and one elsewhere behind a key that opens the list (`held-press`).
+      it('port: on Server the letter is a choice under way until it has run, and an Enter behind it one of the keys behind a choice', () => {
+        const { harness } = behindLetter();
+        const letter = [listHoldsChoice(harness.reference), listHoldsBehindChoice(harness.reference)];
+        keyDown(harness.reference, 'Enter');
+        const enter = [listHoldsChoice(harness.reference), listHoldsBehindChoice(harness.reference)];
+        harness.forceMount();
+        harness.applyOrder();
+
+        expect([letter, enter, listHoldsChoice(harness.reference)]).toEqual([[true, false], [true, true], false]);
       });
     });
 

@@ -2587,8 +2587,8 @@ export function listHoldsKeys(element: Element): boolean {
 }
 
 /**
- * Tells whether the list holds an Enter or a Space that runs an item once the list is there: a choice the person has made and
- * the page does not show yet (issue 547).
+ * Tells whether the list holds an Enter or a Space that runs an item once the list is there, or a character that chooses on the closed
+ * list: a choice the person has made and the page does not show yet (issue 547).
  * @param element The element with an attached reference list handle, such as Select's trigger.
  * @returns Whether it holds one.
  */
@@ -2598,7 +2598,7 @@ export function listHoldsChoice(element: Element): boolean {
 
 /**
  * Tells whether the list holds keys around such a choice that are another list's: those behind it, which are the trigger's once the
- * choice has closed the list, or the choice itself behind an arrow that can open a submenu.
+ * choice has closed the list, the ones that open a closed list behind its character, or the choice itself behind an arrow that can open a submenu.
  * @param element The element with an attached reference list handle.
  * @returns Whether it holds some.
  */
@@ -4372,6 +4372,39 @@ function heldKindOf(state: ListState, handle: ListHandle, event: KeyboardEvent, 
   return opens ? { typeahead: false, prevent: true } : null;
 }
 
+// Whether a closed list holds keys. The first is always a character, which chooses once the list has its items.
+const holdsClosed = (state: ListState): boolean => !state.heldOpen && state.heldKeys.length > 0;
+
+// Whether one of them, behind the characters, opens it.
+const opensBehindCharacters = (state: ListState): boolean => holdsClosed(state) && state.heldKeys.some(({ typeahead }) => !typeahead);
+
+// ADR 04 Amendments 2026-12-24, "what opens a closed list waits for the letters before it": in Base UI the letters have chosen, and the list
+// opens on that item. The keys that follow act on the open list, and an Escape or a Tab leaves it.
+function holdBehindCharacters(state: ListState, handle: ListHandle, event: KeyboardEvent, activates: boolean): boolean {
+  if (!holdsClosed(state) || event.target !== handle.element || holdingOpenOf(state, handle) !== false || state.heldKeys.length >= MAX_HELD_KEYS) {
+    return false;
+  }
+  // A Space behind a character continues its search, and a Tab or an Escape there leaves the closed list as it is.
+  const opens = activates && !(event.key === ' ' && state.heldKeys.at(-1)?.typeahead === true);
+  if (!opens && !(opensBehindCharacters(state) && (event.key === TAB || event.key === 'Escape'))) {
+    return false;
+  }
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (event.key === ' ') {
+    preventSpaceClick(handle.element);
+  }
+  const run = (held: KeyboardEvent): void => {
+    if (state.heldOpen && state.floating !== null) {
+      replayOnHighlight(state, held);
+    } else {
+      replayOn(handle.element, state, held);
+    }
+  };
+  pushHeldKey(state, { handle, event, run, followers: [], typeahead: false });
+  return true;
+}
+
 // Whether a key the open list cannot hold drops the keys it holds, as their replay would follow it: one that closes the list
 // or leaves it, and on an input a typed character, which changes the items the keys would move over, and a caret's move. Enter is
 // the input's own, and waits there for the query. Another key, such as PageDown, does nothing to a list in Base UI either: nor does
@@ -4849,7 +4882,7 @@ function holdPressedKey(state: ListState, handle: ListHandle, event: KeyboardEve
   const activates = (event.key === 'Enter' || event.key === ' ') && !event.ctrlKey && !event.metaKey && !event.altKey;
   let trigger: AttachedElement | null = null;
   if (holdingOpenOf(state, handle) !== true) {
-    if (followsFocusIntoList(state, handle, event, activates)) {
+    if (followsFocusIntoList(state, handle, event, activates) || (!isFloating && holdBehindCharacters(state, handle, event, activates))) {
       return true;
     }
     trigger = isFloating && isOpen(state, handle.session) ? silentSubmenuTrigger(state, event) : null;
@@ -5901,8 +5934,11 @@ function attachList(
     element[heldKeyQuery] = (event) => (event === null ? state.heldKeys.length > 0 : state.heldKeys.some((held) => held.event === event));
     // Read from the keys themselves: the rest of the keys a replay holds again (an open C# declined, a submenu's trigger) keep
     // their Enter, and `heldForEnter` counts only the ones held on their own.
-    element[heldChoiceQuery] = () => choiceAt(state) !== -1;
+    element[heldChoiceQuery] = () => holdsClosed(state) || choiceAt(state) !== -1;
     element[heldBehindChoiceQuery] = () => {
+      if (holdsClosed(state)) {
+        return opensBehindCharacters(state);
+      }
       const at = choiceAt(state);
       return at !== -1 && (at < state.heldKeys.length - 1 || choosesInSubmenu(state, handle));
     };

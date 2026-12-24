@@ -21,6 +21,8 @@ const rows: [Record<string, string>, string, string, string, string][] = [
   [{ case: 'select' }, 'trigger', '@trigger ArrowDown Enter @submit', 'city=Oslo', 'Oslo'],
   [{ case: 'select' }, 'trigger', '@trigger =Oslo @submit', 'city=Oslo', 'Oslo'],
   [{ case: 'select' }, 'trigger', 'o @submit', 'city=Oslo', 'Oslo'],
+  [{ case: 'select' }, 'trigger', 'l Enter ArrowDown Enter @submit', 'city=Lisbon', 'Lisbon'],
+  [{ case: 'select' }, 'trigger', 'l @trigger Enter Tab Tab Enter', 'city=Lima', 'Lima'],
   [{ case: 'select', value: 'Bern' }, 'trigger', 'ArrowDown ArrowDown Enter @submit', 'city=Oslo', 'Oslo'],
   [{ case: 'select', value: 'Bern' }, 'trigger', 'o Tab Tab Enter', 'city=Oslo', 'Oslo'],
   [{ case: 'select' }, 'trigger', 'ArrowDown ArrowDown Enter l @submit', 'city=Lima', 'Lima'],
