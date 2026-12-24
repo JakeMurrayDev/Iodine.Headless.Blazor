@@ -1,7 +1,7 @@
 import { type Locator } from '@playwright/test';
 import { delayCircuit, expect, test, waitForPositioned, type Page } from './helpers';
 import { center, fire, gotoCombobox, moveTo, positionerOf, recorded, waitMs } from './combobox.helpers';
-import { settle, pressInPage, pressControl } from './suites/popupFixture';
+import { settle, pressInPage, pressControl, waitForHandle } from './suites/popupFixture';
 
 // ComboboxTrigger.test.tsx's titles (and createItems.test.tsx's closed trigger typeahead title) at L4 (M5 track 10, issue 174),
 // every title on both render modes, on the `combobox-trigger` fixture. Titles are Base UI's verbatim. Not ported:
@@ -335,6 +335,7 @@ test.describe('<Combobox.Trigger />', () => {
       await gotoCombobox(page, mode, 'combobox-trigger', { case: 'typeahead-items' });
 
       await expect(trigger(page)).not.toContainText('apple');
+      await waitForHandle(trigger(page), 'iodine.composite.handle');
 
       await trigger(page).focus();
       await page.keyboard.press('a');

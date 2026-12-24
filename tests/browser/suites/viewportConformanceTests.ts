@@ -1,6 +1,6 @@
 import { type Locator, type Page } from '@playwright/test';
 import { delayCircuit, expect, test, type RenderMode } from '../helpers';
-import { gotoPopupFixture, pressInPage, settle, type PopupFixtureOptions } from './popupFixture';
+import { gotoPopupFixture, pressInPage, settle, waitForHandle, type PopupFixtureOptions } from './popupFixture';
 
 // Base UI's viewportConformanceTests (packages/react/test/viewportConformanceTests.tsx at v1.9.0), titles verbatim, as a
 // Playwright helper (ADR 09 Amendments 2026-10-27; ADR 06 Amendments 2026-10-27, one fixture base). A family's spec calls
@@ -151,6 +151,12 @@ export function viewportConformanceTests(config: ViewportConformanceConfig): voi
   }
 
   async function activateTrigger(page: Page, trigger: Locator): Promise<void> {
+    // A page's first popup shows without its script for a moment on WebAssembly, and a move to another trigger then has no animation (known
+    // limitations). On Server the script attaches from the Viewport's marker, which the titles with a delay prove.
+    if (page.url().includes('/wasm/') && (await getViewport(page).count()) > 0) {
+      await waitForHandle(getViewport(page), 'iodine.popup.handle', 'iodine.popup.loadedViewport');
+    }
+
     if (openOn === 'click') {
       await trigger.click();
       return;
