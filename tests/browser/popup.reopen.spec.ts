@@ -211,8 +211,17 @@ const LEFT_OPENING: typeof REOPENED = [
   ['Menu', { case: 'menu' }, 'Enter Tab @trigger ArrowDown Enter', { open: false, ran: 'New' }],
 ];
 
+// ADR 04 Amendments 2026-12-24, "a list that is about to close takes no focus": the list opened with the close behind it on its way, and took the
+// focus from the trigger; and the keys behind the press that opens it again ran on it before the page had shown that close.
+const PRESSED_BESIDE: typeof REOPENED = [
+  ['Select', { case: 'select' }, 'Enter @plain @trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press' }],
+  ['Menu', { case: 'menu' }, 'Enter @plain @trigger ArrowDown Enter', { open: false, ran: 'New' }],
+  ['Menubar', { case: 'menubar' }, 'Enter @plain @trigger ArrowDown Enter', { open: false, ran: 'New' }],
+];
+
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
+  ...PRESSED_BESIDE.map((row) => [row, [[104, 50], [155, 50], [208, 100], [240, 100], [285, 100], [297, 100]]] as const),
   ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),
   ...PRESSED_OUTSIDE.map((row) => [row, [[30, 50], [60, 100], [110, 100], [220, 100]]] as const),
   ...PLACED.map((row) => [row, [[110, 50], [110, 100], [150, 100], [220, 100]]] as const),

@@ -2140,6 +2140,11 @@ export function hasDroppedCloseBefore(session: InteractionSession, at: number): 
   return first !== undefined && first.at < at;
 }
 
+/** Whether the popup has yet to end its closing in C#, also where C# has opened it again meanwhile. */
+export function isSessionEnding(session: InteractionSession): boolean {
+  return (session as SessionRecord).ending;
+}
+
 /**
  * Determines whether a close the session's modules asked for is in flight: claimed (`claimSessionClose`, every close
  * request of this module's handles and the focus manager's focus-out) and not yet answered by C#, or one of this module's
@@ -2425,7 +2430,8 @@ function sessionSlot<T>(record: SessionRecord, key: string, create: () => T): T 
  * effects keyed on the store re-run), and the floating element or a trigger attaching or detaching.
  * @returns The unsubscribe function.
  */
-function onSessionChange(record: SessionRecord, listener: () => void): Cleanup {
+export function onSessionChange(session: InteractionSession, listener: () => void): Cleanup {
+  const record = session as SessionRecord;
   record.changeListeners.add(listener);
   return () => {
     record.changeListeners.delete(listener);

@@ -41,6 +41,8 @@ import {
   holdKeysBehindSubmenuClose,
   isInPopupTree,
   isOpenTakenBack,
+  isSessionCloseInFlight,
+  isSessionEnding,
   isTypeableElement,
   popupsAround,
   isVirtualClick,
@@ -52,6 +54,7 @@ import {
   moveByTab,
   noteCloseRequest,
   noteListFloating,
+  onSessionChange,
   OPEN_DECLINED_EVENT,
   openingTriggerOf,
   POPUP_INITIAL_FOCUS_KEY,
@@ -61,6 +64,7 @@ import {
   runKeysAtFocus,
   setEscapeKeyHolder,
   setTypeaheadWitness,
+  subscribeCloseSettled,
   type CloseBehindKeptKeys,
   type InteractionSession,
   type ListMovedOn,
@@ -2905,6 +2909,10 @@ interface ListState {
   // CMP-ALG-24's dated note.
   /** Stops the wait for a hidden list to show; `null` while none runs. */
   stopWaitForShow: (() => void) | null;
+  /** Stops the wait for the batches of a close and of the open behind it (`watchReopen`); `null` while none runs. */
+  stopReopenWatch: (() => void) | null;
+  /** The list's own focus, while it waits for the same batches. */
+  focusBehindReopen: (() => void) | null;
   floating: ListFloating | null;
   references: Set<ListReference>;
   /** Every live handle of the list, the most recent last. */
@@ -3353,6 +3361,42 @@ function yieldsToInitialFocus(state: ListState, data: SessionData): boolean {
   return opening && !state.mountedByOpen && initial !== undefined && (initial.custom || !elementsOf(state).includes(initial.element as HTMLElement));
 }
 
+// ADR 04 Amendments 2026-12-24, "a list that is about to close takes no focus": Base UI has closed the list by then. On Server its open can
+// come with the close on its way: the focus that would enter it waits for C#'s answer, as the popup's initial focus does
+// (`focus-manager`), and moves only if the list stays and nothing has moved it meanwhile. So does the focus of a list opened again
+// before the page has shown the end of its closing (`watchReopen`).
+function awaitsStay(state: ListState, handle: ListHandle, item: HTMLElement): boolean {
+  const { session } = handle;
+  const doc = ownerDocument(item);
+  const from = activeElement(doc);
+  if (contains(state.floating?.element ?? null, from)) {
+    return false;
+  }
+  // C#'s close came before the frame.
+  if (!isOpen(state, session)) {
+    return true;
+  }
+  const land = (): void => {
+    if (item.isConnected && isOpen(state, session) && activeElement(doc) === from && !hasMovedOn(session)) {
+      focusAndMark(state, handle, item);
+    }
+  };
+  if (isSessionCloseInFlight(session)) {
+    const stop = subscribeCloseSettled(session, () => {
+      if (!isSessionCloseInFlight(session)) {
+        stop();
+        land();
+      }
+    });
+    return true;
+  }
+  if (state.stopReopenWatch !== null) {
+    state.focusBehindReopen = land;
+    return true;
+  }
+  return false;
+}
+
 // useListNavigation.ts:330-371 `focusItem`: the queued focus of CMP-ALG-23/ALG-31 and the scroll of CMP-STA-34.
 function focusItem(state: ListState, handle: ListHandle): void {
   state.focusFrame.cancel();
@@ -3366,7 +3410,7 @@ function focusItem(state: ListState, handle: ListHandle): void {
       const shouldFocus = (): boolean => {
         state.focusWaits = false;
         delete data[LIST_QUEUED_FOCUS_KEY];
-        if (!hasMovedOn(handle.session)) {
+        if (!hasMovedOn(handle.session) && !awaitsStay(state, handle, item)) {
           focusAndMark(state, handle, item);
         }
         return false;
@@ -3621,6 +3665,7 @@ function syncOpenAndMount(state: ListState, handle: ListHandle): void {
     clearOpenFocus(handle.session);
     // A close ends a wait to show (CMP-ALG-24's dated note), so the open it belonged to runs no search later.
     state.stopWaitForShow?.();
+    state.stopReopenWatch?.();
   }
   // A close or an unmount ends the initial sync that waited for the list, and the held keys' wait for it.
   if (!open || !mounted) {
@@ -3631,6 +3676,7 @@ function syncOpenAndMount(state: ListState, handle: ListHandle): void {
   state.mountedByOpen = open && (!state.previousMounted || (state.previousOpen && state.mountedByOpen));
   if (open && !state.previousOpen) {
     state.openFocusActs = state.acts;
+    watchReopen(state, handle);
   }
   if (enabledOf(list)) {
     // :389-403, CMP-STA-33
@@ -3699,6 +3745,8 @@ function createListState(session: InteractionSession, list: CompositeListOptions
     focusFrame: createFrameSlot(),
     waitFrame: createFrameSlot(),
     stopWaitForShow: null,
+    stopReopenWatch: null,
+    focusBehindReopen: null,
     floating: null,
     references: new Set(),
     handles: new Set(),
@@ -4336,7 +4384,7 @@ function holdingOpenOf(state: ListState, handle: ListHandle): boolean | null {
   }
   const waits = state.floating === null || state.floating.awaitsOrder() || (state.heldForText && state.heldKeys.length > 0);
   if (isOpen(state, handle.session)) {
-    return waits || isLeftClosed(state.floating!.element) || placementOf(state, handle)?.awaited() === true ? true : null;
+    return waits || state.stopReopenWatch !== null || isLeftClosed(state.floating!.element) || placementOf(state, handle)?.awaited() === true ? true : null;
   }
   const list = handle.list();
   if (list.mountsWhileClosed !== true || list.typeahead == null || list.typeahead.labels != null) {
@@ -4584,14 +4632,50 @@ function isLeftClosed(element: Element): boolean {
   return closest(element, '[hidden][data-closed]') !== null;
 }
 
+// ADR 04 Amendments 2026-12-24, "a list that is about to close takes no focus": or it still has the list of the open before. A close and
+// the open behind it can reach the module ahead of their batches, and the end of the closing hides the list and takes the focus out of
+// it. The keys wait until the page has shown both, or, where one batch held both, until C# has ended the closing.
+function watchReopen(state: ListState, handle: ListHandle): void {
+  state.stopReopenWatch?.();
+  const { session } = handle;
+  const element = state.floating?.element;
+  if (element === undefined || handle.channel.synchronous || !isSessionEnding(session) || closest(element, '[data-open], [data-closed]') === null) {
+    return;
+  }
+  let closed = false;
+  const check = (): void => {
+    const shows = closest(element, '[data-open]') !== null && closest(element, '[hidden]') === null;
+    closed ||= !shows;
+    if (state.floating?.element !== element || !isSessionEnding(session) || (closed && shows)) {
+      const focus = state.focusBehindReopen;
+      stop();
+      focus?.();
+      replayHeldKeys(state, session);
+    }
+  };
+  const observer = new MutationObserver(check);
+  const unsubscribe = onSessionChange(session, check);
+  const stop = (): void => {
+    observer.disconnect();
+    unsubscribe();
+    state.stopReopenWatch = null;
+    state.focusBehindReopen = null;
+  };
+  for (let node: Element | null = element; node !== null; node = node.parentElement) {
+    observer.observe(node, { attributes: true, attributeFilter: ['data-open', 'hidden'] });
+  }
+  state.stopReopenWatch = stop;
+  check();
+}
+
 // An open reaches the module before the batch that shows a list kept mounted, and no key reaches its items before that: the
 // held keys run once it shows. The initial sync's own wait for the same batch ends with their replay too.
 function awaitsShow(state: ListState, session: InteractionSession): boolean {
   const { floating } = state;
-  if (floating === null || !state.heldOpen || !isOpen(state, session) || !isLeftClosed(floating.element)) {
+  if (floating === null || !state.heldOpen || !isOpen(state, session) || (state.stopReopenWatch === null && !isLeftClosed(floating.element))) {
     return false;
   }
-  if (state.stopWaitForShow === null) {
+  if (state.stopReopenWatch === null && state.stopWaitForShow === null) {
     waitForShow(state, state.heldKeys[0]!.handle, floating.element, () => !isLeftClosed(floating.element), () => replayHeldKeys(state, session));
   }
   return true;

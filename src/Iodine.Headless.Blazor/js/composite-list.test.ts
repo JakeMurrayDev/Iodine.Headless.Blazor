@@ -28,8 +28,8 @@ import {
 } from './composite';
 import { stopCompositeKeyAt } from './dom';
 import { recordEarlyPresses } from './early-press';
-import { attach as attachFocusManager, enqueueFocus, resetFocusManagerState } from './focus-manager';
-import { attach as attachInteractions, COLLAPSED_REOPEN_KEY, type CollapsedReopen, getSession, hasMovedOn, resetInteractionsForTest } from './interactions';
+import { attach as attachFocusManager, enqueueFocus, isFocusQueued, resetFocusManagerState } from './focus-manager';
+import { attach as attachInteractions, claimSessionClose, COLLAPSED_REOPEN_KEY, type CollapsedReopen, getSession, hasMovedOn, resetInteractionsForTest } from './interactions';
 import { resetFrameScheduler } from './transitions';
 import type { DotNetTwin, TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
@@ -3950,6 +3950,95 @@ describe('list navigation rows without a Base UI title (port)', () => {
       expect(ran).toEqual(['four']);
     });
 
+    // Enter, a press on the page, a press on the trigger, ArrowDown, Enter: C# answers the close and the open behind it together, ahead of
+    // the batches of both, so the page still shows the menu of the first open.
+    it.each([
+      ['once the page has shown the close and the open', true, false],
+      ['once the page has shown the open, where the closing has begun', true, true],
+      ['at the end of the closing, where one batch held both', false, false],
+    ])('port: the keys pressed behind a close and an open that arrive together run %s', async (_, batches, begun) => {
+      const harness = app({ items: ['one', 'two', 'three'], keepMounted: true, list: { focusItemOnOpen: false } });
+      const show = (open: boolean, hidden = !open): void => {
+        menu(harness).hidden = hidden;
+        menu(harness).toggleAttribute('data-open', open);
+        menu(harness).toggleAttribute('data-closed', !open);
+      };
+      show(true);
+      harness.reference.focus();
+      harness.setOpen(true);
+      await settle();
+      harness.reference.focus();
+      harness.popup.updateSession({ session: { ending: true } });
+      harness.popup.setOpen(false, 'outside-press');
+      if (begun) {
+        show(false, false);
+      }
+      harness.popup.setOpen(true, 'trigger-press');
+      keyDown(harness.reference, 'ArrowDown');
+      await settle();
+      const early = document.activeElement;
+      if (batches) {
+        show(false);
+        await settle();
+      }
+      if (batches) {
+        // The attributes of the open come back ahead of the end of `hidden`.
+        show(true, true);
+        await settle();
+      }
+      const between = document.activeElement;
+      if (batches) {
+        show(true);
+      } else {
+        harness.popup.updateSession({ session: { ending: false } });
+      }
+      await settle();
+
+      expect([early, between, document.activeElement]).toEqual([harness.reference, harness.reference, harness.item(0)]);
+    });
+
+    it('port: a list closed before the frame of its first focus takes none', async () => {
+      const harness = app({ items: ['one', 'two', 'three'], keepMounted: true, list: { focusItemOnOpen: true, selectedIndex: 1 } });
+      harness.reference.focus();
+      harness.setOpen(true);
+      const queued = isFocusQueued();
+      harness.setOpen(false);
+      await settle();
+
+      expect([queued, document.activeElement]).toEqual([true, harness.reference]);
+    });
+
+    it('port: a list opened again while it closes takes the focus once it shows', async () => {
+      const harness = app({ items: ['one', 'two', 'three'], keepMounted: true, list: { focusItemOnOpen: true, selectedIndex: 1 } });
+      const list = menu(harness);
+      list.toggleAttribute('data-open', true);
+      harness.reference.focus();
+      harness.setOpen(true);
+      await settle();
+      harness.reference.focus();
+      harness.popup.updateSession({ session: { ending: true } });
+      harness.popup.setOpen(false, 'none');
+      list.toggleAttribute('data-open', false);
+      list.toggleAttribute('data-closed', true);
+      harness.popup.setOpen(true, 'trigger-press');
+      const focused: (Element | null)[] = [];
+      const look = async (): Promise<void> => {
+        for (let i = 0; i < 4; i += 1) {
+          await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+        }
+        focused.push(document.activeElement);
+      };
+      await look();
+      list.hidden = true;
+      await look();
+      list.toggleAttribute('data-closed', false);
+      list.toggleAttribute('data-open', true);
+      list.hidden = false;
+      await look();
+
+      expect(focused).toEqual([harness.reference, harness.reference, harness.item(1)]);
+    });
+
     // `checkVisibility` is false for an element without a box of its own.
     it('port: a list styled `display: contents` counts as shown, so its keys run at once', { tags: ['coverage'] }, async () => {
       const harness = app({ items: ['one', 'two', 'three'], list: { focusItemOnOpen: true, selectedIndex: 0 } });
@@ -4460,6 +4549,31 @@ describe('list navigation rows without a Base UI title (port)', () => {
       fireClick(harness.reference);
       expect(harness.popup.requests.map(({ payload }) => payload['open'])).toEqual([true, true]);
       harness.popup.line.set('up');
+    });
+
+    // Enter, a press on the page, a press on the trigger, ArrowDown: in Base UI the first press has closed the list before it takes the
+    // focus. Here the list took it from the trigger, and gave it to nothing as it closed: the arrow was lost.
+    it.each([
+      ['closes', true],
+      ['stays, as C# canceled that close', false],
+    ])('port: on Server a list whose close is on its way as it opens takes no focus unless it %s', async (_, closes) => {
+      const { harness, commit } = pending({ focusItemOnOpen: true });
+      fireClick(harness.reference);
+      harness.reference.focus();
+      commit();
+      // The press on the page waited for the popup.
+      const answer = claimSessionClose(getSession(harness.popup.token)!, 'outside-press')!;
+      for (let i = 0; i < 4; i += 1) {
+        await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+      }
+      const meanwhile = document.activeElement;
+      if (closes) {
+        harness.setOpen(false);
+      }
+      answer(closes);
+      await settle();
+
+      expect([meanwhile, document.activeElement]).toEqual([harness.reference, closes ? harness.reference : harness.item(0)]);
     });
 
     // A popup kept mounted is on the page beside its trigger, where the browser's Tab would go next.

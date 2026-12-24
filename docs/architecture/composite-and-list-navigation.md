@@ -1461,6 +1461,7 @@ All pseudo-code is language-neutral. `list` is the elements array (positions may
   Port note (2026-11-04, M5 track 1, [issue 159](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues/159); ADR 04 Amendments 2026-11-03 (1)–(3), chosen by the user): `see` kept: the procedure is `triggerKeyDown` and the trigger's focus handler in `js/composite.ts`, proven through CMP-KEY-18 to CMP-KEY-23 and CMP-FOC-06 as their notes say.
 
 - **CMP-ALG-23** — MUST. *Item focus procedure.* The implementation reproduces the following procedure exactly:
+  Port note (2026-12-24; ADR 04 Amendments 2026-12-24, "a list that is about to close takes no focus"; settled by the fix, not by the owner, who may overturn it): on Server the item takes no focus from outside the list while a close of the list is on its way, nor before the page shows a list that opened again while it closed.
 
   ```
   focusItem():
