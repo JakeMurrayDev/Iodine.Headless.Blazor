@@ -31,12 +31,15 @@ import {
   awaitsCloseAt,
   behindEscapeKindOf,
   holdBehindEscape,
+  holdKeysBehindChoice,
   insertText,
+  type InteractionSession,
   isClosingAt,
   isExitingAt,
   isInteractiveElement,
   isOpenAt,
   isOpenForEscapeAt,
+  keepBehindEscape,
   keptKeyOf,
   keptKindOf,
   type KeptKey,
@@ -45,6 +48,8 @@ import {
   runKeyDefault,
   runKeptKeys,
   runKeptKeysAtFocus,
+  sessionAround,
+  sessionAt,
   setOwnKeyHold,
   setPressGate,
   watchPressRequest,
@@ -954,7 +959,12 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     waitingKeys = waitingKeys.filter((key) => !key.repeat || typesText(key) || key.code !== event.code);
   };
 
+  // The popup the input is in, noted while a key waits there: its session lets go of the popup's element as it closes.
+  let popupAround: InteractionSession | null = null;
   const wait = (key: WaitingKey): void => {
+    if (options.insidePopup) {
+      popupAround = sessionAround(element) ?? sessionAt(element);
+    }
     if (waitingKeys.length < MAX_KEPT_KEYS) {
       waitingKeys.push(key);
     }
@@ -1806,7 +1816,14 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     } else {
       // C# opens the popup for a typed text although the focus has left meanwhile: the note closes it, as in Base UI.
       writeWaitingText();
+      const keys = waitingKeys;
       dropKeys();
+      // An Enter that waited here closed the popup around the input, whose focus goes back: in Base UI it had by the next key.
+      if (!moves && !running && popupAround !== null && !popupAround.open && lastEnter !== null && heldEnters.length === 0 && !isListKeyHeld(element, lastEnter)) {
+        const own = keys.findIndex((key) => key.press !== undefined || key.pasted !== undefined);
+        holdKeysBehindChoice(popupAround, () => false);
+        keepBehindEscape(doc, (own < 0 ? keys : keys.slice(0, own)).map((key) => ({ key, up: true })));
+      }
       if (!moves) {
         dropEnter();
       }

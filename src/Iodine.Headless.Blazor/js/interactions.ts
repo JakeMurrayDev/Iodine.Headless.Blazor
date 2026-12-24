@@ -3194,6 +3194,21 @@ export function sessionAt(element: Element): InteractionSession | null {
 }
 
 /**
+ * Finds the innermost popup session an element is in.
+ * @param element The element.
+ * @returns The session, or `null`.
+ */
+export function sessionAround(element: Element): InteractionSession | null {
+  let inner: SessionRecord | null = null;
+  for (const record of sessions.values()) {
+    if (contains(record.floatingElement, element) && (inner === null || contains(inner.floatingElement, record.floatingElement))) {
+      inner = record;
+    }
+  }
+  return inner;
+}
+
+/**
  * Tells whether C# has opened a popup whose trigger or reference is the element (Combobox's input), from the session's relay,
  * which can come ahead of the element's own update.
  * @param element The element.

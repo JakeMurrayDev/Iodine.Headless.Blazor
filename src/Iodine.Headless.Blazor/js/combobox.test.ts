@@ -3208,6 +3208,27 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect([clicks, fake.reported('OnEnterClose')]).toEqual([[], []]);
     });
 
+    // The comparison with WebAssembly, an input inside the popup: `l`, ArrowDown, Enter, Enter chose, and the second Enter was lost with the
+    // popup. In Base UI the focus is back on the trigger by then, which opens the popup again.
+    it('port: on Server the keys behind an Enter that waited in the popup and closed it run where its focus returns to', async () => {
+      const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo'], { insidePopup: true });
+      const input = harness.reference as HTMLInputElement;
+      const trigger = document.createElement('button');
+      document.body.append(trigger);
+      cleanups.push(() => trigger.remove());
+      const heard: string[] = [];
+      trigger.addEventListener('keydown', (event) => heard.push(event.key));
+      typeInto(input, 'l');
+      ['ArrowDown', 'Enter', 'Enter', 'ArrowDown'].forEach((key) => keyDown(input, key));
+      answer(handle, fake, { ...state, listId, insidePopup: true, inputAck: 1, value: 'l', valueRevision: 1 });
+      // The close comes a round trip behind the Enter's click.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      harness.setOpen(false);
+      trigger.focus();
+
+      await vi.waitFor(() => expect(heard).toEqual(['Enter', 'ArrowDown']));
+    });
+
     it('port: on Server the dialog that tells of a lost connection takes the focus from no Enter that waits', () => {
       const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo']);
       const input = harness.reference as HTMLInputElement;

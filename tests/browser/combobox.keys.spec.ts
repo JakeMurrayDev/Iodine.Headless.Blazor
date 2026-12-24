@@ -95,7 +95,8 @@ async function open(page: Page, mode: RenderMode, root: Root): Promise<Locator> 
     (window as unknown as { submits: string[] }).submits = submits;
     window.addEventListener('submit', () => submits.push((document.querySelector('[data-testid=input]') as HTMLInputElement).value), true);
   });
-  await input(page).focus();
+  // An input inside the popup is there once the popup is.
+  await (root.query?.popupInput === undefined ? input(page) : page.getByTestId('trigger')).focus();
   return fixture;
 }
 
@@ -575,6 +576,12 @@ const SHORTCUTS: [string, Root, string, Ending][] = [
   ['mode="list"', autocomplete('list'), 'l ArrowDown Enter ControlOrMeta+Backspace b', { text: 'b', value: 'b:input-change', open: true, values: ['l:input-change', 'Oslo:item-press', ':input-change', 'b:input-change'] }],
 ];
 
+// The same comparison (ADR 04 Amendments 2026-12-24, "the keys behind a choice in a popup that holds its input"); `~` waits for the focus.
+const INSIDE: [string, Root, string, Ending][] = [
+  ['Combobox with its input in the popup', combobox({ trigger: 'true', popupInput: 'true', autoHighlight: 'true' }), '@trigger ~input l ControlOrMeta+a b ArrowDown Enter Enter', { text: '', value: 'Lisbon:item-press', open: true, opens: ['true:trigger-press', 'false:item-press', 'true:trigger-press'] }],
+  ['Combobox with its input in the popup', combobox({ trigger: 'true', popupInput: 'true' }), '@trigger ~input l ArrowDown Enter ArrowDown', { text: '', value: 'Oslo:item-press', open: true, opens: ['true:trigger-press', 'false:item-press', 'true:list-navigation'] }],
+];
+
 // The same comparison (ADR 04 Amendments 2026-12-24, "a text no key types waits for the keys before it"): `^` is a composition, `+` a text the
 // browser inserts at once.
 const COMPOSED: [string, Root, string, Ending][] = [
@@ -593,7 +600,7 @@ async function compose(page: Page, text: string): Promise<void> {
   await session.send('Input.insertText', { text });
 }
 
-for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ...CLEARED, ...REMOVED, ...EMPTIED, ...PRESSED, ...ESCAPED, ...SHORTCUTS, ...COMPOSED]) {
+for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ...CLEARED, ...REMOVED, ...EMPTIED, ...PRESSED, ...ESCAPED, ...SHORTCUTS, ...INSIDE, ...COMPOSED]) {
   for (const [pace, delay] of [[75, 50], [150, 50], [90, 100], [220, 100]] as const) {
     test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode, browserName }) => {
       test.skip(/[\^+](?=[^\x00-\x7f])/.test(steps) && browserName !== 'chromium', 'the DevTools protocol makes the text');
@@ -606,6 +613,8 @@ for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ..
           await compose(page, step.slice(1));
         } else if (step.startsWith('+')) {
           await page.keyboard.insertText(step.slice(1));
+        } else if (step.startsWith('~')) {
+          await expect(page.getByTestId(step.slice(1))).toBeFocused();
         } else if (step.startsWith('#')) {
           await page.getByLabel(`Remove ${step.slice(1)}`).click();
         } else if (step.startsWith('=')) {
