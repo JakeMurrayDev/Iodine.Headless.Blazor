@@ -40,7 +40,11 @@ internal sealed record ComboboxInputChange(string Text, bool Typed, bool Composi
 /// The number of the unanswered text whose popup an Escape closes in Base UI. Where C# never received that text, the Escape has
 /// nothing to close and clears nothing. <c>0</c> for any other request.
 /// </param>
-internal sealed record ComboboxRequest(EventSnapshot Event, string? ChipId = null, bool PendingOpen = false, int Number = 0, int Text = 0);
+/// <param name="Place">
+/// For the removal of a chip: its place among the chips the page shows; <c>-1</c> while the page shows one C# has not told it of, and
+/// for any other request.
+/// </param>
+internal sealed record ComboboxRequest(EventSnapshot Event, string? ChipId = null, bool PendingOpen = false, int Number = 0, int Text = 0, int Place = -1);
 
 // CMB-KEY-04 (parts.ts:46-58: the selection is attributed to the keydown) and the close without a highlight (FRM-07).
 /// <summary>The payload of a keydown the module handled, or of the question of the keys that wait at the input.</summary>

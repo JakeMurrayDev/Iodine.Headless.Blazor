@@ -35,6 +35,9 @@ internal sealed class ComboboxChipsBehavior : IAsyncDisposable
 
     private bool idsOnTheWay;
 
+    // For the renders Blazor holds back; made at the first change that needs it.
+    private RenderTurn? turn;
+
     private string? id;
 
     private bool disposed;
@@ -72,6 +75,7 @@ internal sealed class ComboboxChipsBehavior : IAsyncDisposable
         }
 
         disposed = true;
+        turn?.Rendered();
         if (store is not null && id is not null)
         {
             string own = id;
@@ -131,6 +135,9 @@ internal sealed class ComboboxChipsBehavior : IAsyncDisposable
         string? own = id;
         Store.SetElementIds(ids => ids with { Chips = own });
     }
+
+    /// <summary>Notes a render of the container.</summary>
+    public void BeforeRender() => turn?.Rendered();
 
     /// <summary>Adds the container's attributes.</summary>
     /// <param name="attributes">The part's attributes.</param>
@@ -192,21 +199,19 @@ internal sealed class ComboboxChipsBehavior : IAsyncDisposable
         await SyncTwinAsync(attachedTo);
     }
 
-    // The renders of the values' change have run after the yield; the chips they passed over are left.
+    // The renders of the values' change have mostly run after the yield. On Server they wait while ten batches have no answer from the page,
+    // and a chip that is about to render isn't one Blazor passed over: a render of the container's own, behind them, tells.
     private async Task RenderBehindAsync()
     {
         await Task.Yield();
-        if (disposed)
+        if (!disposed && context.HasChipBehind)
         {
-            return;
+            await (turn ??= new RenderTurn(services.RequestRender)).ReachAsync();
         }
 
-        foreach (ComboboxChipContext chip in context.InOrder)
+        if (!disposed)
         {
-            if (chip.Behind)
-            {
-                chip.Render?.Invoke();
-            }
+            context.RenderPassedOver(Store.ChipValues);
         }
     }
 
@@ -261,7 +266,7 @@ internal sealed class ComboboxChipsBehavior : IAsyncDisposable
     private async Task RemoveAsync(ComboboxRequest request)
     {
         ComboboxStore root = Store;
-        if (context.Find(request.ChipId) is { } chip)
+        if (root.ShownOnPage(context.Find(request.ChipId), request) is { } chip)
         {
             await root.ClearHighlightAsync(request.Event);
             await root.RemoveChipAsync(chip, EventReason.None, request.Event);
@@ -363,12 +368,14 @@ internal sealed class ComboboxChipBehavior : IDisposable
         }
     }
 
+    // Every render, also one of a chip that is not enabled, which adds no attributes: the page acknowledges it all the same.
+    /// <summary>Notes a render of the chip.</summary>
+    public void BeforeRender() => context.StartRender(Store.ChipValues);
+
     /// <summary>Adds the chip's attributes.</summary>
     /// <param name="attributes">The part's attributes.</param>
     public void AddPartAttributes(AttributeList attributes)
     {
-        context.RendersOnTheWay++;
-        context.Behind = false;
         ComboboxStoreState state = Store.State;
         attributes.Set("tabindex", "-1");
         if (state.Disabled)
@@ -406,8 +413,8 @@ internal sealed class ComboboxChipBehavior : IDisposable
             return Task.CompletedTask;
         }
 
-        context.RendersOnTheWay--;
-        Store.RecordShownValue(chips!, context);
+        chips!.AcknowledgeRender(context);
+        Store.RecordShownValue(chips, context);
         return Task.WhenAll(item.AfterRenderAsync(element), SyncTwinAsync(element));
     }
 
@@ -650,12 +657,12 @@ internal sealed class ComboboxChipRemoveBehavior : IAsyncDisposable
     // the chip out or put another value into it (ADR 04 Amendments 2026-12-24, "a chip's remove button waits for the keys before it").
     private Task RemoveReportedAsync(ComboboxRequest request)
     {
+        ComboboxChipContext pressed = Store.ShownOnPage(chip, request)!;
         if (request.Number == 0)
         {
-            return RemoveReportedAsync(request.Event, chip!);
+            return RemoveReportedAsync(request.Event, pressed);
         }
 
-        ComboboxChipContext pressed = new() { ShowsValue = chip!.ShowsValue, ShownValue = chip.ShownValue };
         Store.HoldRemoval(request.Number, () => RemoveReportedAsync(request.Event, pressed));
         return Task.CompletedTask;
     }

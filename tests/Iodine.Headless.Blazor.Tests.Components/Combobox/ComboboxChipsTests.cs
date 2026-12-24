@@ -1,10 +1,13 @@
 using AngleSharp.Dom;
 using Iodine.Headless.Blazor.Interop;
+using Iodine.Headless.Blazor.Rendering;
+using Iodine.Headless.Blazor.Store;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.JSInterop;
 
 // Family tests use the project's root namespace.
@@ -259,6 +262,113 @@ public sealed class ComboboxChipsTests : IDisposable
         });
 
         Assert.Equal(["apple/2"], Assert.Single(cut.Instance.ValuesChanges).Values);
+    }
+
+    // ADR 04 Amendments 2026-12-25, "chips without a key": Blazor gives a removed chip's element to the next value, and C# can have taken
+    // away the chip of the element the page made the key on.
+    [Theory(DisplayName = "port: a removal takes the value at the chip's place on the page, also through a chip C# no longer renders")]
+    [Trait("Requirement", "CMB-KEY-09")]
+    [InlineData(0, "banana,cherry")]
+    [InlineData(1, "apple,cherry")]
+    [InlineData(2, "apple,banana")]
+    // ComboboxChipRemove.tsx:76-90: an index that holds nothing sets the unchanged values.
+    [InlineData(3, "apple,banana,cherry")]
+    [InlineData(-1, null)]
+    public async Task A_removal_takes_the_value_at_the_chips_place(int place, string? left)
+    {
+        string[] values = ["apple", "banana", "cherry"];
+        IRenderedComponent<ComboboxHarness> cut = Render(new() { ["Multiple"] = true, ["DefaultValues"] = (IReadOnlyList<string>)values }, chips: null, followsSelection: true);
+        ComboboxTwin chips = test.TwinOf(ComboboxTwin.ChipsPart);
+
+        await cut.InvokeAsync(() => chips.OnRemove($$"""{"chipId":"gone","event":{{ComboboxTestContext.Key("Delete")}},"place":{{place}}}"""));
+
+        Assert.Equal(left, cut.Instance.ValuesChanges.Select(change => string.Join(',', change.Item1)).SingleOrDefault());
+    }
+
+    // A part with Enabled set to false renders without its attributes, so nothing had noted the render the page then acknowledged.
+    [Fact(DisplayName = "port: a chip that is not enabled renders no element, and is removed by its own button once it is")]
+    [Trait("Requirement", "CMB-PTR-10")]
+    public async Task A_chip_that_is_not_enabled_renders_nothing_until_it_is()
+    {
+        string[] values = ["apple", "banana", "cherry"];
+        bool enabled = false;
+        IRenderedComponent<ComboboxHarness> cut = Render(
+            new() { ["Multiple"] = true, ["DefaultValues"] = (IReadOnlyList<string>)values },
+            chips: null,
+            chipAttributes: value => value == "banana" ? new Dictionary<string, object>(StringComparer.Ordinal) { [nameof(ComboboxChip.Enabled)] = enabled } : null,
+            followsSelection: true);
+        List<int> shown = [cut.FindAll("[data-testid^=chip-]").Count];
+        foreach (bool next in (bool[])[true, false, true])
+        {
+            enabled = next;
+            cut.Render(static _ => { });
+            shown.Add(cut.FindAll("[data-testid^=chip-]").Count);
+        }
+
+        await ReportOrderAsync(cut, [.. values.Select(value => cut.Find($"[data-testid=chip-{value}]").Id!)]);
+        await cut.InvokeAsync(() => test.TwinOf(ComboboxTwin.ChipsPart).OnRemove($$"""{"chipId":"{{cut.Find("[data-testid=chip-banana]").Id}}","event":{{ComboboxTestContext.Key("Delete")}},"place":1}"""));
+
+        Assert.Equal([2, 3, 2, 3], shown);
+        Assert.Equal(["apple", "cherry"], Assert.Single(cut.Instance.ValuesChanges).Values);
+    }
+
+    // The rows in combobox.keys.spec.ts: while ten render batches wait for the page's answer, Blazor holds back the renders of a change for longer
+    // than the turn the container waited, so chips that were about to render counted as passed over, and a press on a remove button did nothing.
+    [Theory(DisplayName = "port: while Blazor holds back the renders of a change, the chips' values stay those the page shows")]
+    [Trait("Requirement", "CMB-KEY-09")]
+    [Trait("Requirement", "CMB-PTR-10")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task While_the_renders_of_a_change_are_held_back_the_values_stay(bool passedOver)
+    {
+        IRenderedComponent<ComboboxHarness> cut = test.Context.Render<ComboboxHarness>(p => p.Add(x => x.RootParameters, new() { ["Multiple"] = true, ["DefaultValues"] = (IReadOnlyList<string>)s_values }));
+        ComboboxStore store = cut.Instance.Root!.Store;
+        await using ComboboxChipsBehavior chips = new(new ComboboxPartServices("Combobox", test.Context.JSInterop.JSRuntime, NullLogger.Instance, new PartIdGenerator(), static () => { }, work => cut.InvokeAsync(work), static _ => Task.CompletedTask));
+        List<ComboboxChipContext> asked = [];
+        ComboboxChipContext first = new();
+        ComboboxChipContext last = new();
+        await cut.InvokeAsync(() =>
+        {
+            chips.Subscribe(store, static root => new SelectorSubscription<ComboboxStoreState>(root, static () => { }));
+            foreach (ComboboxChipContext chip in (ComboboxChipContext[])[first, last])
+            {
+                chip.Render = () => asked.Add(chip);
+                chips.Context.Add(chip);
+                chip.StartRender(store.ChipValues);
+                chips.Context.AcknowledgeRender(chip);
+                store.RecordShownValue(chips.Context, chip);
+            }
+        });
+        ComboboxChipValues? shown = chips.Context.PageValues;
+
+        await cut.InvokeAsync(() => store.RemoveChipAsync(first, EventReason.ChipRemovePress, EventSnapshot.CreatePlaceholder()));
+        await RunTurnsAsync();
+        ComboboxChipValues? held = chips.Context.PageValues;
+        await cut.InvokeAsync(() =>
+        {
+            if (!passedOver)
+            {
+                first.StartRender(store.ChipValues);
+                chips.Context.Remove(last);
+            }
+
+            // The container's own render, behind those of the change.
+            chips.BeforeRender();
+        });
+        await RunTurnsAsync();
+
+        Assert.NotNull(shown);
+        Assert.Same(shown, held);
+        Assert.Equal(passedOver ? [first, last] : [], asked);
+        Assert.Equal(passedOver ? null : shown, chips.Context.PageValues);
+
+        async Task RunTurnsAsync()
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                await cut.InvokeAsync(static () => { });
+            }
+        }
     }
 
     // ComboboxInput.tsx:369-391 reads the chips its last commit rendered. The page learns of a chip round trips after the chip

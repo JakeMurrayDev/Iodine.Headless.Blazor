@@ -1,5 +1,6 @@
 using Iodine.Headless.Blazor.Rendering;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
 
@@ -78,6 +79,13 @@ public sealed partial class ComboboxChip : PartBase<ComboboxChipState>
         chip.Apply(Id, AdditionalAttributes);
         RenderFragment? content = ChildContent;
         ChildContent = builder => chip.BuildContent(builder, content);
+    }
+
+    /// <inheritdoc />
+    protected override void BuildRenderTree(RenderTreeBuilder builder)
+    {
+        behavior!.BeforeRender();
+        base.BuildRenderTree(builder);
     }
 
     /// <inheritdoc />

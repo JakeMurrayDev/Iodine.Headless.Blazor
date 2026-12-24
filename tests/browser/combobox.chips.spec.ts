@@ -758,3 +758,89 @@ test.describe("port: an application's own chips, whose values it loads again", (
     }
   }
 });
+
+// ADR 04 Amendments 2026-12-25, "chips without a key": Blazor then gives a removed chip's element to the next value and takes the last
+// element away. A React child without a `key` in a list is an error to Base UI's consumer; in Blazor it is allowed.
+test.describe('port: the keys and presses on chips with and without a @key', () => {
+  const names = (page: Page): Promise<string[]> =>
+    page.locator('[aria-label^="Remove "]').evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')!.slice('Remove '.length)));
+
+  async function open(page: Page, mode: RenderMode, delay: number, keyed: boolean, query: Record<string, string> = {}): Promise<void> {
+    if (mode === 'server') {
+      await delayCircuit(page, delay);
+    }
+    await gotoCombobox(page, mode, 'combobox-root-b', { case: 'chips', defaultValues: 'Bern,Oslo,Lima,Elis', ...(keyed ? {} : { keyed: 'false' }), ...query });
+    // The chips' first renders and the page's report of their order.
+    await page.waitForTimeout(8 * delay);
+  }
+
+  for (const keyed of [true, false]) {
+    const withKey = keyed ? 'with' : 'without';
+    for (const [pace, delay] of [[20, 50], [120, 50], [400, 50]] as const) {
+      for (const [lefts, left, focused] of [[2, ['Bern', 'Oslo'], 'Oslo'], [4, ['Lima', 'Elis'], 'Lima']] as const) {
+        test(`port: two Deletes behind ${lefts} ArrowLefts remove that chip and the next one ${withKey} a @key: ${pace} ms a key, ${delay} ms each way`, { tag: keyed || lefts === 2 ? '@coverage-wasm' : [] }, async ({ page, mode }) => {
+          await open(page, mode, delay, keyed);
+          await page.getByTestId('input').focus();
+          for (const key of [...Array.from({ length: lefts }, () => 'ArrowLeft'), 'Delete', 'Delete']) {
+            await page.keyboard.press(key);
+            await page.waitForTimeout(pace);
+          }
+
+          await expect.poll(() => names(page)).toEqual(left);
+          await page.waitForTimeout(4 * delay);
+          expect(await names(page)).toEqual(left);
+          await expect(page.getByLabel(focused, { exact: true })).toBeFocused();
+        });
+      }
+    }
+
+    for (const [pace, delay] of [[30, 100], [120, 100]] as const) {
+      test(`port: the remove buttons of three chips ${withKey} a @key, pressed one after the other, remove those chips: ${pace} ms a press, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        await open(page, mode, delay, keyed);
+        for (const name of ['Bern', 'Oslo', 'Lima']) {
+          // At once: between a mouse's aim and its press the chips may move.
+          await page.getByLabel(`Remove ${name}`).evaluate((button: HTMLButtonElement) => button.click());
+          await page.waitForTimeout(pace);
+        }
+
+        await expect.poll(() => names(page)).toEqual(['Elis']);
+        await page.waitForTimeout(4 * delay);
+        expect(await names(page)).toEqual(['Elis']);
+      });
+    }
+
+    // Two changes of the application's on their way: the page shows the first one, and C# is two renders ahead of what it has heard of.
+    for (const by of ['remove button', 'Delete'] as const) {
+      for (const wait of [60, 90]) {
+        test(`port: a chip's ${by} ${wait} ms behind the second of two new orders removes that chip ${withKey} a @key`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+          await open(page, mode, 50, keyed, { turns: 'true' });
+
+          const pressed = await page.evaluate(async ([way, ms]) => {
+            const pause = (time: number): Promise<void> => new Promise((done) => setTimeout(done, time));
+            const turn = document.querySelector<HTMLButtonElement>('[data-testid=turn]')!;
+            turn.click();
+            await pause(60);
+            turn.click();
+            await pause(ms);
+            const button = document.querySelector<HTMLButtonElement>('[aria-label^="Remove "]')!;
+            const name = button.getAttribute('aria-label')!.slice('Remove '.length);
+            if (way === 'Delete') {
+              const chip = document.querySelector<HTMLElement>(`[aria-label="${name}"]`)!;
+              chip.focus();
+              chip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+            } else {
+              button.click();
+            }
+            return name;
+          }, [by, wait] as const);
+
+          expect(pressed).toBe(mode === 'server' ? 'Elis' : 'Bern');
+          const left = ['Bern', 'Oslo', 'Lima', 'Elis'].filter((name) => name !== pressed);
+          await expect.poll(() => names(page)).toEqual(left);
+          await page.waitForTimeout(200);
+          expect(await names(page)).toEqual(left);
+        });
+      }
+    }
+  }
+});

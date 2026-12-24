@@ -19,7 +19,7 @@
     - `chips`: a Chips with a chip per selected value (a ChipRemove each) and the Input in it, then the popup; `keyed` (`false`) leaves out the
       chips' `@key`, so Blazor gives a chip that stays the next one's value; `reload` (`same`, `reversed`) makes the values records the page
       loads again after every change and on its Reload button (`Bern/1` becomes `Bern/2`), the button in that order, shown by a chip component of
-      the page's own that takes only the text;
+      the page's own that takes only the text; `turns`: the page holds the values, and its Turn button puts them in the opposite order;
     - `manual`, `reorder`, `dialog-inline`, `dialog-portal`: the scroll-reset titles' own renderings; `manual` with `uncontrolledText`
       leaves the text to the root;
     - `filtered`: `basic` with the `items` as `FilteredItems` and no `Items`; the input handler filters them by the text (contains, ignoring
@@ -42,6 +42,10 @@
     @if (Query("reload") is not null)
     {
         <button type="button" data-testid="reload" data-key-control data-loads="@loads" @onclick="Reload">Reload</button>
+    }
+    @if (QueryFlag("turns") == true)
+    {
+        <button type="button" data-testid="turn" data-key-control @onclick="@(() => HoldValues(((IReadOnlyList<string>)rootParameters["Values"]!).Reverse()))">Turn</button>
     }
 </FixtureContainer>
 
@@ -84,6 +88,8 @@
         rootParameters["Values"] = Loaded(args.Value ?? []);
     }
 
+    private void HoldValues(IEnumerable<string> values) => rootParameters["Values"] = (IReadOnlyList<string>)[.. values];
+
     private void Reload()
     {
         var values = (IReadOnlyList<string>)rootParameters["Values"]!;
@@ -121,6 +127,15 @@
                 {
                     rootParameters["OnValuesChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<IReadOnlyList<string>>>(this, ReloadValues);
                     rootParameters["Values"] = Loaded(values);
+                }
+                else if (QueryFlag("turns") == true)
+                {
+                    rootParameters["OnValuesChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<IReadOnlyList<string>>>(this, args =>
+                    {
+                        RecordValuesChange(args);
+                        HoldValues(args.Value ?? []);
+                    });
+                    HoldValues(values);
                 }
                 else
                 {

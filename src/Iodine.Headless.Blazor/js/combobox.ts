@@ -179,8 +179,22 @@ const ownWaitKey = Symbol('iodine.combobox.ownWait');
 const PRESSED_CONTROLS =
   'a[href], button, summary, input:is([type="button"], [type="checkbox"], [type="image"], [type="radio"], [type="reset"], [type="submit"]), [role="button"], [role="checkbox"], [role="option"], [role="radio"], [role="switch"], [role="tab"]';
 
-// The chips whose removal the handle reported, with the report's delivery.
+// The chips whose removal the handle reported.
 const chipRemovalsKey = Symbol('iodine.combobox.chipRemovals');
+
+/** A removal on its way: the report's delivery, and what the chip said then. */
+interface ChipRemoval {
+  readonly delivery: Delivery;
+  readonly says: string | null;
+}
+
+/** The chip a removal by a key leaves the focus to: what it says, its place and the number of chips once they are gone, and its element. */
+interface ChipHeir {
+  says: string | null;
+  readonly place: number;
+  readonly left: number;
+  focused: HTMLElement;
+}
 
 interface ComboboxElement extends HTMLElement {
   [handleKey]?: TwinHandle;
@@ -191,7 +205,7 @@ interface ComboboxElement extends HTMLElement {
   [removalGateKey]?: (event: Event, note: (number: number) => void) => boolean;
   [behindKey]?: () => boolean;
   [ownWaitKey]?: boolean;
-  [chipRemovalsKey]?: Map<string, Delivery>;
+  [chipRemovalsKey]?: Map<string, ChipRemoval>;
 }
 
 // What waits at the input: a key, or a pasted text or a press on the input, the Trigger or a chip's remove button, which no key names.
@@ -283,14 +297,37 @@ const MODIFIERS: ReadonlySet<string> = new Set(['Shift', 'Control', 'Alt', 'Meta
 
 const NO_KEY: KeptKey = { key: '', code: '', location: 0, repeat: false, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false };
 
-// The ids of the chips that can take the focus, in the order the page shows. On Server C#'s ids are ahead of the page's chips or
-// behind them, and a chip whose removal C# has not taken yet is still there.
-function chipIdsOf(chips: ComboboxElement | null): readonly string[] {
+// The chips in the order the page shows. On Server C#'s ids are ahead of the page's chips or behind them.
+function shownChipsOf(chips: ComboboxElement | null): readonly HTMLElement[] {
   return (chips?.[chipIdsKey] ?? [])
-    .filter((id) => chips?.[chipRemovalsKey]?.get(id)?.received !== false)
     .flatMap((id) => chips?.ownerDocument.getElementById(id) ?? [])
-    .sort((left, right) => (left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1))
+    .sort((left, right) => (left.compareDocumentPosition(right) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+}
+
+// The ids of the chips that can take the focus: one whose removal C# has not taken yet is still there. Without a `@key` its element can
+// show the next value by then (ADR 04 Amendments 2026-12-25, "chips without a key").
+function chipIdsOf(chips: ComboboxElement | null): readonly string[] {
+  return shownChipsOf(chips)
+    .filter((chip) => {
+      const removal = chips?.[chipRemovalsKey]?.get(chip.id);
+      return removal === undefined || removal.delivery.received || removal.says !== chip.textContent;
+    })
     .map((chip) => chip.id);
+}
+
+// The place of the chip an element is in, by which C# finds the value the page shows there; none while the page shows a chip that C# has
+// not told it of, which can stand before it. Such a chip is known by the attributes each one has; the buttons among them share those.
+function chipPlaceOf(element: Element): { place: number } | null {
+  let chips: ComboboxElement | null = element.parentElement;
+  while (chips !== null && chips[chipIdsKey] === undefined) {
+    chips = chips.parentElement;
+  }
+  const shown = shownChipsOf(chips);
+  const place = shown.findIndex((chip) => chip.contains(element));
+  const known = new Set<Element>(shown);
+  // What is inside a chip can look like one too.
+  const isKnown = (other: Element): boolean => known.has(other) || shown.some((chip) => chip.contains(other));
+  return chips === null || place === -1 || ![...chips.querySelectorAll('[id][tabindex="-1"]:not(button, input, textarea, [role="button"])')].every(isKnown) ? null : { place };
 }
 
 // combobox/utils/parts.ts:28-32: the key toward the previous chip, then the key toward the next one.
@@ -2722,9 +2759,47 @@ function attachTrigger(element: HTMLElement, initial: ComboboxOptions, channel: 
 function attachChips(element: ComboboxElement, initial: ComboboxOptions, channel: TwinChannel): TwinHandle {
   let options = initial;
   element[chipIdsKey] = options.chipIds ?? [];
-  const removals = (element[chipRemovalsKey] = new Map<string, Delivery>());
+  const removals = (element[chipRemovalsKey] = new Map<string, ChipRemoval>());
   const press = attachInputPress(element, initial, channel, false);
   const doc = element.ownerDocument;
+  // ComboboxChip.tsx:62-80, 107-113: Base UI focuses the chip that has the removed one's place once the removal is rendered. Without a
+  // `@key` Blazor gives that chip another element, at once or a round trip later, and takes the last element away. So the focus goes to the
+  // chip that says the same, until the page shows only the chips that are `left` or the person has moved on.
+  let heir: ChipHeir | null = null;
+  const heirOf = ({ says, place }: ChipHeir): HTMLElement | null => {
+    const shown = chipIdsOf(element).map((id) => doc.getElementById(id)!);
+    const distance = (chip: HTMLElement): number => Math.abs(shown.indexOf(chip) - place);
+    const same = shown.filter((chip) => chip.textContent === says).sort((left, right) => distance(left) - distance(right));
+    return same[0] ?? shown[Math.min(place, shown.length - 1)] ?? null;
+  };
+  const renders = new MutationObserver(() => {
+    if (heir === null) {
+      return;
+    }
+    const current = heir;
+    const { focused } = current;
+    const shown = shownChipsOf(element);
+    const isDone = shown.length <= current.left;
+    if (isDone) {
+      stopFollowing();
+    }
+    // The browser leaves the focus nowhere as its element goes.
+    if (doc.activeElement !== focused && (focused.isConnected || doc.activeElement !== doc.body)) {
+      stopFollowing();
+      return;
+    }
+    if (focused.isConnected && (focused.textContent === current.says || (!isDone && !shown.some((chip) => chip.textContent === current.says)))) {
+      current.says = focused.textContent;
+      return;
+    }
+    const chip = heirOf(current);
+    current.focused = chip ?? focused;
+    (chip ?? (options.inputId ? doc.getElementById(options.inputId) : null))?.focus();
+  });
+  const stopFollowing = (): void => {
+    heir = null;
+    renders.disconnect();
+  };
   const onKeyDown = (event: KeyboardEvent): void => {
     if (options.disabled || options.readOnly || baseHandlerPrevented.has(event)) {
       return;
@@ -2749,17 +2824,27 @@ function attachChips(element: ComboboxElement, initial: ComboboxOptions, channel
     } else if (event.key === 'Backspace' || event.key === 'Delete') {
       // getIndexAfterChipRemoval (parts.ts:37-40) in the old order: the next chip, else the previous one.
       stopEvent(event);
-      const { id } = node;
-      const removal = channel.report('OnRemove', { chipId: id, event: eventInfo(event) });
-      removals.set(id, removal);
+      const { id, textContent: says } = node;
+      const hasNext = index < ids.length - 1;
+      const neighborId = ids[hasNext ? index + 1 : index - 1];
+      const neighbor = neighborId === undefined ? null : doc.getElementById(neighborId)!;
+      const taking: ChipHeir | null = neighbor && { says: neighbor.textContent, place: hasNext ? index : index - 1, left: ids.length - 1, focused: neighbor };
+      const removal = channel.report('OnRemove', { chipId: id, event: eventInfo(event), ...chipPlaceOf(node) });
+      removals.set(id, { delivery: removal, says });
       ((options.inputId ? doc.getElementById(options.inputId) : null) as ComboboxElement | null)?.[valueChangeKey]?.('reported');
       // A chip whose removal the connection lost is still there and takes the keys again.
       channel.whenUnanswered(removal, () => {
-        if (removals.get(id) === removal) {
+        if (removals.get(id)?.delivery === removal) {
           removals.delete(id);
         }
       });
-      next = index < ids.length - 1 ? ids[index + 1] : index > 0 ? ids[index - 1] : undefined;
+      stopFollowing();
+      if (taking !== null && shownChipsOf(element).length > taking.left) {
+        heir = taking;
+        renders.observe(element, { childList: true, characterData: true, subtree: true });
+      }
+      // On WebAssembly the page shows the removal by now.
+      next = (taking && (heir === null ? heirOf(taking) : taking.focused))?.id;
     } else if (event.key === 'Enter' || event.key === ' ') {
       stopEvent(event);
       next = undefined;
@@ -2781,14 +2866,15 @@ function attachChips(element: ComboboxElement, initial: ComboboxOptions, channel
     update(optionsJson: string) {
       options = parseOptions<ComboboxOptions>(optionsJson);
       element[chipIdsKey] = options.chipIds ?? [];
-      for (const [id, removal] of removals) {
-        if (removal.received) {
+      for (const [id, { delivery }] of removals) {
+        if (delivery.received) {
           removals.delete(id);
         }
       }
       press.update(optionsJson);
     },
     dispose() {
+      stopFollowing();
       element.removeEventListener('keydown', onKeyDown);
       delete element[chipIdsKey];
       delete element[chipRemovalsKey];
@@ -2840,9 +2926,12 @@ function attachChipRemove(element: HTMLElement, initial: ComboboxOptions, channe
     }
     const input: ComboboxElement | null = options.inputId ? doc.getElementById(options.inputId) : null;
     const verdict = channel.decide(REMOVE_POINT, event, 'stop');
-    if (!channel.lastDecisionWasSynchronous && input?.[removalGateKey]?.(event, (number) => channel.report('OnRemove', { event: eventInfo(event), number })) !== true) {
-      channel.report('OnRemove', { event: eventInfo(event) });
-      input?.[valueChangeKey]?.('reported');
+    if (!channel.lastDecisionWasSynchronous) {
+      const request = { event: eventInfo(event), ...chipPlaceOf(element) };
+      if (input?.[removalGateKey]?.(event, (number) => channel.report('OnRemove', { ...request, number })) !== true) {
+        channel.report('OnRemove', request);
+        input?.[valueChangeKey]?.('reported');
+      }
     }
     if (isStopVerdict(verdict)) {
       if (isKey) {

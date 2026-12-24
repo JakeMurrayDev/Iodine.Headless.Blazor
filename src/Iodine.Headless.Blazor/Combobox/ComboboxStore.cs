@@ -165,6 +165,10 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     /// <summary>Gets a value indicating whether a list part is mounted, shown or not.</summary>
     public bool HasListPart => renderedLists.Count > 0;
 
+    /// <summary>Gets the selected values as a chip that renders now shows them.</summary>
+    /// <value>The same record until the values change.</value>
+    public abstract ComboboxChipValues ChipValues { get; }
+
     /// <summary>Gets a value indicating whether a mounted list shows items the page renders itself, with neither items nor filtered items on the root.</summary>
     public bool PageRendersListItems => renderedLists.Count > 0 && !KnowsCandidates;
 
@@ -307,6 +311,12 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
         return removing;
     }
+
+    /// <summary>Gets what the page showed in a chip as it asked for the chip's removal.</summary>
+    /// <param name="chip">The chip, or <see langword="null"/> when it is no longer rendered.</param>
+    /// <param name="request">The page's request.</param>
+    /// <returns>A chip that keeps that value; <see langword="null"/> when nothing is known of the chip.</returns>
+    public abstract ComboboxChipContext? ShownOnPage(ComboboxChipContext? chip, ComboboxRequest request);
 
     /// <summary>Records the value the page shows in a chip, once it has acknowledged the chip's last render.</summary>
     /// <param name="chips">The chips.</param>
@@ -782,6 +792,11 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     // Whether a change of the value was asked for and no other value has been supplied since.
     private bool valueRequested;
 
+    // The values as the chips' renders keep them, and whether they are the ones selected now.
+    private ComboboxChipValues? chipValues;
+
+    private bool chipValuesChecked;
+
     // Whether the application's answer to a change of the value has still to render: a busy circuit holds that render back.
     private bool selectionAwaited;
 
@@ -958,6 +973,27 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
     /// <summary>Gets the selected values in multiple mode, never <see langword="null"/>.</summary>
     public IReadOnlyList<TValue> SelectedValues => valuesState.Value ?? [];
+
+    // A copy: an application can change its own list in place, and renders its component then, which hands the list over again.
+    /// <inheritdoc />
+    public override ComboboxChipValues ChipValues
+    {
+        get
+        {
+            if (!chipValuesChecked)
+            {
+                IReadOnlyList<TValue> values = SelectedValues;
+                if (chipValues is not { Values: TValue[] known } || !known.SequenceEqual(values))
+                {
+                    chipValues = new((chipValues?.Number ?? 0) + 1, (TValue[])[.. values]);
+                }
+
+                chipValuesChecked = true;
+            }
+
+            return chipValues!;
+        }
+    }
 
     /// <summary>Gets the query the filter would use: the trimmed input text, or the frozen close query while closed.</summary>
     public string Query => !IsOpen && closeQuery is not null ? closeQuery : State.InputValue.Trim();
@@ -1339,6 +1375,21 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         chip.ShownValue = known ? values[chip.Position] : null;
     }
 
+    // ADR 04 Amendments 2026-12-25, "chips without a key": the values the page showed, and the chip's place among them, are of one render, as
+    // the index and the values are in Base UI (ComboboxChip.tsx:62-80). While one of them isn't known the value the chip itself is known to
+    // show counts, unless a render that can have changed it is on its way.
+    /// <inheritdoc />
+    public override ComboboxChipContext? ShownOnPage(ComboboxChipContext? chip, ComboboxRequest request)
+    {
+        if (request.Place >= 0 && Chips?.PageValues?.Values is TValue[] values)
+        {
+            bool shows = request.Place < values.Length;
+            return new ComboboxChipContext { ShowsValue = shows, ShownValue = shows ? values[request.Place] : null };
+        }
+
+        return chip is null ? null : new ComboboxChipContext { ShowsValue = chip.ShowsValue && !chip.IsChanging, ShownValue = chip.ShownValue };
+    }
+
     // ComboboxTrigger.tsx:116-121: valuesRef[index] with the reason none; an index without a value selects nothing. valuesRef
     // is the filtered values with items, else the mounted items' (AriaCombobox.tsx:1073-1078, ComboboxItem.tsx:98-109).
     /// <inheritdoc />
@@ -1457,6 +1508,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             bool defaultsSupplied = parameters.TryGetValue(defaultValuesName, out IReadOnlyList<TValue>? defaults);
             IReadOnlyList<TValue> before = SelectedValues;
             valuesState.Update(valuesSupplied, values ?? [], true, defaults ?? []);
+            chipValuesChecked = false;
             if (!firstSet && ItemEquality.IsDirty(SelectedValues, before, inputs.IsItemEqualToValue))
             {
                 NoteSuppliedValue();
@@ -2287,7 +2339,10 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
             return false;
         }
 
+        // The commit tells the application of the values, whose render is then for them.
+        chipValuesChecked = false;
         await valuesState.CommitAsync(values, inputs.ValuesChanged);
+        chipValuesChecked = false;
         selectionAwaited = valueRequested && valuesState.IsControlled;
 
         // As in single mode; uncontrolled values are a new list at each commit.

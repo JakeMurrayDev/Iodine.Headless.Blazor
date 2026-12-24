@@ -1507,6 +1507,56 @@ describe('the chips keys', () => {
     expect([afterLast, afterBoth, removed, document.activeElement]).toEqual([chip[1], chip[0], ['chip-c', 'chip-b'], chip[1]]);
   });
 
+  // ADR 04 Amendments 2026-12-25, "chips without a key": Blazor writes the next values into the elements and takes the last one away.
+  it("port: with chips without a @key the focus follows the value that takes a removed chip's place, and the next key is about it", async () => {
+    const { chip, input, fake } = setupChips();
+    const texts = ['Bern', 'Oslo', 'Lima'].map((name, index) => {
+      const text = document.createTextNode(name);
+      chip[index]!.append(text);
+      return text;
+    });
+    chip[1].focus();
+    key(chip[1], 'Delete');
+    const atOnce = document.activeElement;
+    texts[1]!.data = 'Lima';
+    chip[2].remove();
+    await Promise.resolve();
+    const rendered = document.activeElement;
+    // Before C#'s ids and its answer: the element shows a value whose removal nobody asked for.
+    key(chip[1], 'Backspace');
+    chip[1].remove();
+    await Promise.resolve();
+
+    expect([atOnce, rendered, document.activeElement]).toEqual([chip[2], chip[1], chip[0]]);
+    expect(fake.reported<{ chipId: string; place: number }>('OnRemove').map(({ chipId, place }) => [chipId, place])).toEqual([['chip-b', 1], ['chip-b', 1]]);
+    key(chip[0], 'Delete');
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('port: a focus the person has moved since a removal stays where it is when the page shows the removal', async () => {
+    const { chip, input } = setupChips();
+    chip[0].focus();
+    key(chip[0], 'Delete');
+    input.focus();
+    chip[2].remove();
+    await Promise.resolve();
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("port: a removal names its chip's place on the page, and none while the page shows a chip C# has not told it of", () => {
+    const { chips, chip, remove, fake, removeFakes } = setupChips();
+    chips.prepend(chip[2]);
+    remove[0].click();
+    const unknown = chip[0].cloneNode() as HTMLElement;
+    unknown.id = 'chip-new';
+    chips.prepend(unknown);
+    remove[1].click();
+    key(chip[2], 'Delete');
+
+    const places = [...removeFakes, fake].flatMap((twin) => twin.reported<{ place?: number }>('OnRemove').map((report) => report.place));
+    expect(places).toEqual([1, undefined, undefined]);
+  });
+
   // The page shows an order the application gave the chips before C# has heard of it and sent it back.
   it("port: a chip key goes by the chips' order on the page, not by the last one C# sent", () => {
     const { chips, chip, input } = setupChips();
