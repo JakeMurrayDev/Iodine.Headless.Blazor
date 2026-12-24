@@ -32,6 +32,8 @@ export interface End {
   errors: string[];
   /** A step that found nothing to act on. */
   note?: string;
+  /** The presses that met something else than what they were aimed at, as the page had moved it since. */
+  missed?: string[];
   log?: string[];
 }
 
@@ -119,9 +121,9 @@ async function open(page: Page, mode: RenderMode, root: Root): Promise<void> {
   await page.waitForTimeout(150);
   await page.evaluate(() => {
     const start = performance.now();
-    const seen = { at: start, submits: [] as string[], log: [] as string[] };
-    (window as unknown as { seen: typeof seen }).seen = seen;
     const nameOf = (target: EventTarget | null): string => (target instanceof Element ? (target.getAttribute('data-testid') ?? target.getAttribute('aria-label') ?? target.textContent!.slice(0, 20)) : '');
+    const seen = { at: start, submits: [] as string[], log: [] as string[], missed: [] as string[], aim: null as [step: string, element: Element, name: string] | null, nameOf };
+    (window as unknown as { seen: typeof seen }).seen = seen;
     const note = (text: string): void => {
       seen.at = performance.now();
       seen.log.push(`${Math.round(seen.at - start)} ${text}`);
@@ -138,6 +140,14 @@ async function open(page: Page, mode: RenderMode, root: Root): Promise<void> {
     for (const type of ['keydown', 'click', 'focusin'] as const) {
       window.addEventListener(type, (event) => note(`${type} ${event instanceof KeyboardEvent ? `${event.key} ` : ''}${event.isTrusted ? '' : '(made) '}${nameOf(event.target)}`), true);
     }
+    // A mouse is aimed and then pressed, and the page can move or change what is there in between.
+    window.addEventListener('pointerdown', (event) => {
+      // Without a `@key` the element stays and says something else.
+      if (seen.aim !== null && (!event.composedPath().includes(seen.aim[1]) || nameOf(seen.aim[1]) !== seen.aim[2])) {
+        seen.missed.push(`${nameOf((event.target as Element).closest('[role=option], [role^=menuitem], button, input') ?? event.target)} for ${seen.aim[0]}`);
+      }
+      seen.aim = null;
+    }, true);
     let state = '';
     const sample = (): void => {
       const fixture = document.querySelector('[data-fixture]')!;
@@ -158,7 +168,7 @@ async function open(page: Page, mode: RenderMode, root: Root): Promise<void> {
 
 async function read(page: Page, errors: readonly string[], log: boolean): Promise<End> {
   const end = await page.evaluate((withLog) => {
-    const seen = (window as unknown as { seen: { submits: string[]; log: string[] } }).seen;
+    const seen = (window as unknown as { seen: { submits: string[]; log: string[]; missed: string[] } }).seen;
     const nameOf = (element: Element): string => element.getAttribute('data-testid') ?? element.getAttribute('aria-label') ?? element.textContent!.slice(0, 20);
     // What says who renders the page and whether it is ready, and what only follows an open or a highlight.
     const own = new Set(['data-fixture', 'data-interactive', 'data-attached', 'data-sync', 'data-renderer', 'data-session', 'data-development-warnings', 'data-highlights', 'data-open-change-completes']);
@@ -173,6 +183,7 @@ async function read(page: Page, errors: readonly string[], log: boolean): Promis
       submits: seen.submits,
       open: [...document.querySelectorAll('[aria-expanded=true], [role=menu][data-open], [role=dialog][data-open]')].map(nameOf),
       focus: active === null || active === document.body ? '' : nameOf(active),
+      ...(seen.missed.length > 0 ? { missed: seen.missed } : {}),
       ...(withLog ? { log: seen.log } : {}),
     };
   }, log);
@@ -189,6 +200,8 @@ async function pointAt(page: Page, kind: string, name: string): Promise<{ x: num
       : what === 'item' ? all('[role=option], [role^=menuitem]').find((item) => item.textContent!.trim() === label)
       : all(`[data-testid="${label}"]`)[0];
     const box = element?.getBoundingClientRect();
+    const { seen } = window as unknown as { seen: { aim: unknown; nameOf(element: Element): string } };
+    seen.aim = element ? [`${what}:${label}`, element, seen.nameOf(element)] : null;
     return box && box.width > 0 && box.height > 0 ? { x: what === 'chip' ? box.x + 4 : box.x + box.width / 2, y: box.y + box.height / 2 } : null;
   }, [kind, name] as const);
   if (point === null) {

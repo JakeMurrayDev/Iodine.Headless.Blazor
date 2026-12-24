@@ -42,6 +42,12 @@ describe('the comparison with WebAssembly', () => {
     expect([kindOf(empty, [empty, empty]), kindOf(run(), [run(), empty]), kindOf(run({ submits: [] }), [empty])]).toEqual(['empty', 'same', 'unsent']);
   });
 
+  it('names a run whose press met another item than the one it was aimed at, unless it ends as on WebAssembly', () => {
+    const missed = { missed: ['Bern for item:Oslo'] };
+
+    expect([kindOf(run({ ...missed, records: bern }), [run()]), kindOf(run(missed), [run()]), kindOf(run({ ...missed, records: bern }), [run(missed)])]).toEqual(['missed', 'same', 'other']);
+  });
+
   // 46 cells pressed buttons their page did not have, and ended alike on both.
   it('finds what each root asks for and each step presses on the page of the root', () => {
     const fixtures = join(dirname(fileURLToPath(import.meta.url)), '..', 'Iodine.Headless.Blazor.Fixtures.Client');

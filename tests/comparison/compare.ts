@@ -25,6 +25,7 @@ export const KINDS = {
   rest: 'only the focus or a callback',
   same: 'as WebAssembly',
   empty: 'as WebAssembly, a step with nothing to act on',
+  missed: 'a press that met something else',
   failed: 'the run failed',
   unknown: 'no WebAssembly run',
 } as const;
@@ -72,6 +73,10 @@ export function kindOf(run: Run, wanted: readonly Run[]): Kind {
     const alike = right.every((other) => other.note?.includes('nothing at')) ? 'empty' : 'same';
     return like(values, submits, texts, popups, (other) => JSON.stringify([other.focus, other.records])) ? alike : 'rest';
   }
+  // The page did what it was pressed for, which isn't what the step names.
+  if (run.missed !== undefined && !right.some((other) => other.missed !== undefined)) {
+    return 'missed';
+  }
   if (!like(values)) {
     // Something the application was told that WebAssembly never says is a wrong choice; without that, one is missing.
     const told = new Set(right.flatMap(changes));
@@ -101,7 +106,7 @@ export function kindOf(run: Run, wanted: readonly Run[]): Kind {
 export const readRuns = (path: string): Run[] => readFileSync(path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as Run);
 
 const keyOf = (run: Run): string => `${run.list}: ${run.name}: ${run.steps}`;
-const endOf = (run: Run): string => run.failed ?? [Object.entries(run.fields).map(([name, text]) => `${name}="${text}"`).join(' '), ...Object.entries(run.records).filter(([name, text]) => isChange(name) && text).map(([name, text]) => `${name}=${text.slice(-80)}`), run.chips && `chips=${run.chips}`, `submits=${run.submits.length}${run.submits.length > 0 ? `(${run.submits.join('; ')})` : ''}`, run.open.length > 0 && `open=${run.open.join(',')}`, `focus=${run.focus}`, run.note].filter(Boolean).join(' ');
+const endOf = (run: Run): string => run.failed ?? [Object.entries(run.fields).map(([name, text]) => `${name}="${text}"`).join(' '), ...Object.entries(run.records).filter(([name, text]) => isChange(name) && text).map(([name, text]) => `${name}=${text.slice(-80)}`), run.chips && `chips=${run.chips}`, `submits=${run.submits.length}${run.submits.length > 0 ? `(${run.submits.join('; ')})` : ''}`, run.open.length > 0 && `open=${run.open.join(',')}`, `focus=${run.focus}`, run.note, run.missed && `pressed ${run.missed.join(', ')}`].filter(Boolean).join(' ');
 
 /**
  * The table and the rows behind it.

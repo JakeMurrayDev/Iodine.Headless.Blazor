@@ -25,7 +25,7 @@ Two runs at a time need two values of `--name`, and `--keep-wasm` on one of them
 ## Outputs
 
 - A table of the runs by kind, then the sequences of each fault with the speeds they fail at. The exit code is 1 when a run ended on another choice, submission or text, lost one, or left a popup open.
-- *A popup closed* and *only the focus or a callback* don't count as faults. `--all` lists them too.
+- *A popup closed* and *only the focus or a callback* don't count as faults. `--all` lists them too. Neither does *a press that met something else*: the tool aims at an item or a button and presses a moment later, and the page can have moved it or changed it since, as it can for a person. The row says what the press met.
 
 ## Human check
 
