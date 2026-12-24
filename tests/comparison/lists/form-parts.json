@@ -163,7 +163,16 @@
       "N l B N",
       "N b e N",
       "N l x N",
-      "N l E N"
+      "N l E N",
+      "N D l N",
+      "N D D l D N",
+      "N D D D l U N",
+      "N l D D N",
+      "N l D x B D N",
+      "N l N D N",
+      "N D l D N @click:submit",
+      "N l D @click:plain",
+      "N l D N T"
     ],
     "popover": [
       "N E @click:trigger",

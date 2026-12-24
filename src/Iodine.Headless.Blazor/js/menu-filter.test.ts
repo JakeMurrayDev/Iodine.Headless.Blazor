@@ -3,6 +3,7 @@
 // getMenuFilterKeyAction (MNU-KEY-22, KEY-30 re-tagged to L3 with "(L4 for …)" for the rest).
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { highlightListEdge } from './composite';
 import { resetFocusManagerState } from './focus-manager';
 import { acquireSession, resetInteractionsForTest } from './interactions';
 
@@ -552,15 +553,18 @@ describe('the key router', () => {
   // A guard of the immediate key (issue 271's decision): it is not run again when its item survived the query.
   it('port: keeps the highlight of a navigation key pressed while the typed query was on its way when the query left its item', { tags: ['coverage'] }, async () => {
     const { harness, input, fake } = await openFilterMenu();
+    // The query resets a highlight, so the key that stands had none before it.
+    highlightListEdge(input, null, undefined);
     typeQuery(input, 'o');
     const seq = fake.reported<{ seq?: number }>('OnValueChange')[0]?.seq ?? 1;
 
     keyDown(input, 'ArrowDown');
-    expect(input.getAttribute('aria-activedescendant')).toBe(harness.item(1).id);
+    expect(input.getAttribute('aria-activedescendant')).toBe(harness.item(0).id);
+    const highlights = harness.highlights.length;
     updateInput({ inputAck: seq });
     await new Promise((resolve) => setTimeout(resolve, 20));
 
-    expect(input.getAttribute('aria-activedescendant')).toBe(harness.item(1).id);
+    expect([input.getAttribute('aria-activedescendant'), harness.highlights.length]).toEqual([harness.item(0).id, highlights]);
   });
 
   // MNU-STA-18 with STA-20: CI's browser-server run of 2026-12-01 (menu.filter.spec.ts:180) received the query's render, the
@@ -594,6 +598,196 @@ describe('the key router', () => {
     // Base UI: the query's reset, then ArrowDown on what the query left: its first item, which was the second.
     expect(input.getAttribute('aria-activedescendant')).toBe(harness.item(1).id);
     expect(harness.item(1).hasAttribute('data-highlighted')).toBe(true);
+  });
+
+  // MNU-STA-18 (FilterDropdownRoot.tsx:98-184): Base UI filters in the input's change event, so a key that acts on the list meets the items
+  // of the query typed before it. ADR 04 Amendments 2026-12-24, "the keys behind a letter in a menu's filter": on Server the query's items
+  // render a round trip later, and an Enter in between ran the item from before the letter.
+  describe('the keys behind an edit C# has still to answer', () => {
+    const frames = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+
+    async function typing({ synchronous = false, submenu = -1 } = {}) {
+      const harness = createListHarness({
+        reference: 'input',
+        items: ['one', 'two', 'three', 'four'],
+        list: { virtual: true, itemsChangeHighlight: 'clear' },
+        itemAttributes: (index) => ({ role: 'menuitem', ...(index === submenu ? { 'aria-haspopup': 'menu' } : {}) }),
+        session: { open: true },
+      });
+      harnesses.push(harness);
+      const input = harness.reference as HTMLInputElement;
+      const fake = createFakeTwin(synchronous ? { synchronous: true } : {});
+      const optionsOf = (next: Partial<MenuFilterOptions> = {}): string => JSON.stringify({ part: 'input', menuKey: harness.popup.token, open: true, orientation: 'vertical', ...next });
+      const handle = attach(input, optionsOf(), fake.twin);
+      handles.push(attach(harness.floating!, JSON.stringify({ part: 'list', menuKey: harness.popup.token }), createFakeTwin().twin), handle);
+      harness.floating!.setAttribute('data-open', '');
+      input.focus();
+      const clicked: string[] = [];
+      harness.floating!.addEventListener('click', (event) => clicked.push((event.target as Element).textContent ?? ''));
+      const highlighted = (): string | null => document.getElementById(input.getAttribute('aria-activedescendant') ?? '')?.textContent ?? null;
+      const seqs = (): number[] => fake.reported<{ seq: number }>('OnValueChange').map(({ seq }) => seq);
+      return {
+        harness,
+        input,
+        fake,
+        handle,
+        clicked,
+        highlighted,
+        seqs,
+        update: (next: Partial<MenuFilterOptions>) => handle.update(optionsOf(next)),
+        type(text: string): void {
+          input.value += text;
+          input.dispatchEvent(new InputEvent('input', { bubbles: true }));
+        },
+        press: (...keys: string[]): boolean[] => keys.map((key) => keyDown(input, key).defaultPrevented),
+        // The query's render: the items it removed are gone, its highlight is reset, and C# echoes the edit.
+        async answer(...removed: number[]): Promise<void> {
+          const items = removed.map((index) => harness.item(index));
+          items.forEach((item) => item.remove());
+          harness.update({});
+          highlightListEdge(input, null, undefined);
+          handle.update(optionsOf({ inputAck: seqs().at(-1)! }));
+          await frames();
+        },
+      };
+    }
+
+    it('port: on Server they act on the items of the edit, in order', async () => {
+      const app = await typing();
+      app.type('t');
+      expect([app.press('ArrowDown', 'ArrowDown', 'Enter'), app.highlighted(), app.clicked]).toEqual([[true, true, true], 'two', []]);
+
+      await app.answer(0, 3);
+      expect([app.highlighted(), app.clicked]).toEqual(['three', ['three']]);
+    });
+
+    it('port: on Server an Enter does not run the item highlighted before the edit', async () => {
+      const app = await typing();
+      app.press('ArrowDown', 'ArrowDown');
+      expect(app.highlighted()).toBe('two');
+      app.type('t');
+      app.press('Enter');
+      expect(app.clicked).toEqual([]);
+
+      await app.answer(0, 3);
+      expect([app.highlighted(), app.clicked, app.input.value]).toEqual([null, [], 't']);
+    });
+
+    // `N D D l D N` in the comparison with WebAssembly: Oslo is highlighted, the letter leaves it first, and the arrow chooses it.
+    it('port: on Server an arrow starts from the top of the items of the edit, not from the item highlighted before it', async () => {
+      const app = await typing();
+      app.press('ArrowDown');
+      app.type('o');
+      app.press('ArrowDown', 'Enter');
+      expect(app.highlighted()).toBe('two');
+
+      await app.answer(2);
+      expect([app.highlighted(), app.clicked]).toEqual(['one', ['one']]);
+    });
+
+    // `N l D x B D N`: C# names an item that comes back ahead of the render that brings it, and the list looked for it again only at its next
+    // update, so the arrow highlighted another item.
+    it('port: on Server they find the items the render brought back, which the list has not looked for since', async () => {
+      const app = await typing();
+      const back = app.harness.item(0);
+      back.remove();
+      app.harness.updateBeforeItems({});
+      app.type('o');
+      app.press('ArrowDown', 'Enter');
+
+      app.harness.floating!.prepend(back);
+      app.update({ inputAck: app.seqs().at(-1)! });
+      await frames();
+      expect([app.highlighted(), app.clicked]).toEqual(['one', ['one']]);
+    });
+
+    it('port: on Server a letter behind one that waits comes after it, and the keys behind it wait for that letter', async () => {
+      const app = await typing();
+      app.type('t');
+      expect([app.press('Enter', 'h', 'ArrowDown', 'Enter'), app.input.value]).toEqual([[true, true, true, true], 't']);
+
+      await app.answer(0, 3);
+      expect([app.input.value, app.seqs().length, app.clicked]).toEqual(['th', 2, []]);
+
+      await app.answer(1);
+      expect(app.clicked).toEqual(['three']);
+    });
+
+    it.each([
+      ['opens the submenu of the item the edit left', 1, ['ArrowRight'], [3, 3]],
+      ['moves the caret where the item has none', 2, [], [2, 2]],
+    ] as const)('port: on Server an arrow across the list, behind one along it, %s', async (_, submenu, expected, caret) => {
+      const app = await typing({ submenu });
+      const heard: string[] = [];
+      app.harness.item(1).addEventListener('keydown', ({ key }) => heard.push(key));
+      app.type('two');
+      app.input.setSelectionRange(3, 3);
+      const keys = submenu === 1 ? ['ArrowDown', 'ArrowRight'] : ['ArrowDown', 'ArrowLeft', 'ArrowLeft', 'ArrowRight'];
+      expect(app.press(...keys)).toEqual(keys.map(() => true));
+      expect([heard, app.input.selectionStart]).toEqual([[], 3]);
+
+      await app.answer(0, 2, 3);
+      expect([heard, [app.input.selectionStart, app.input.selectionEnd]]).toEqual([expected, caret]);
+    });
+
+    // The edit has left no item highlighted, so the arrow can only be the caret's. The page still shows the highlight from before the edit.
+    it('port: on Server ArrowLeft and ArrowRight right behind the edit move the caret at once', async () => {
+      const app = await typing({ submenu: 0 });
+      const heard: string[] = [];
+      app.harness.item(0).addEventListener('keydown', ({ key }) => heard.push(key));
+      app.press('ArrowDown');
+      app.type('one');
+      expect([app.highlighted(), app.press('ArrowRight', 'ArrowLeft'), heard]).toEqual(['one', [false, false], []]);
+    });
+
+    it('port: on Server they move the caret at once where no item opens a submenu', async () => {
+      const app = await typing();
+      app.type('one');
+      expect(app.press('ArrowDown', 'ArrowRight', 'ArrowLeft')).toEqual([true, false, false]);
+    });
+
+    it('port: on Server they are dropped when the menu closes meanwhile', async () => {
+      const app = await typing();
+      app.type('t');
+      app.press('ArrowDown', 'Enter');
+      app.update({ open: false });
+      app.update({ inputAck: app.seqs().at(-1)! });
+      await frames();
+      expect([app.highlighted(), app.clicked]).toEqual(['one', []]);
+    });
+
+    it('port: on Server they are dropped once the connection has lost the edit, and the next keys wait for nothing', async () => {
+      const app = await typing();
+      app.fake.line.set('down');
+      app.type('t');
+      app.fake.line.set('up');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'] });
+      try {
+        app.press('ArrowDown', 'Enter');
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect([app.highlighted(), app.clicked]).toEqual(['one', []]);
+        app.press('Enter');
+        expect(app.clicked).toEqual(['one']);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([['Escape', {}], ['Tab', {}], ['ArrowDown', { shiftKey: true }]])('port: on Server %s %o waits for nothing', { tags: ['coverage'] }, async (key, init) => {
+      const app = await typing();
+      app.type('t');
+      let heard = 0;
+      app.input.addEventListener('keydown', () => (heard += 1));
+      keyDown(app.input, key, init);
+      expect(heard).toBe(1);
+    });
+
+    it('port: on WebAssembly they wait for nothing', { tags: ['coverage'] }, async () => {
+      const app = await typing({ synchronous: true });
+      app.type('t');
+      app.press('ArrowDown');
+      expect(app.highlighted()).toBe('one');
+    });
   });
 });
 

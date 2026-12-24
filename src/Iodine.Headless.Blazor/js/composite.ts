@@ -28,6 +28,7 @@ import { readEarlyPress } from './early-press';
 import { addPressOwner, dropHeldPress, isBehindBackdropOf } from './held-press';
 import { addPreviouslyFocusedElement, enqueueFocus, isFocusQueued, tabbable } from './focus-manager';
 import {
+  CLICK_TRIGGER_ATTRIBUTE,
   acquireSession,
   expectTypedOpen,
   getSession,
@@ -1501,6 +1502,7 @@ const keyboardRelay = Symbol('iodine.composite.relay');
 // MNU-KEY-24 (M5 track 12, issue 197; granted by the orchestrator 2026-11-12): a list handle publishes its edge highlight on
 // its element, as a root publishes its relay, for the menu-filter Input's `enter-list` (useMenuFilterKeyDown.ts:155-167).
 const listEdgeHighlight = Symbol('iodine.composite.list-edge');
+const listItemsResolve = Symbol('iodine.composite.list-items-resolve');
 const listActCount = Symbol('iodine.composite.list-acts');
 
 // The orchestrator's 2026-11-12 grant, for MenuFilterSubmenuRoot's navigation: a list handle publishes, on its element,
@@ -1536,6 +1538,7 @@ interface AttachedElement extends HTMLElement {
   [attachedHandle]?: TwinHandle;
   [keyboardRelay]?: (event: KeyboardEvent) => boolean;
   [listEdgeHighlight]?: (edge: 'first' | 'last' | null, event: Event | undefined) => boolean;
+  [listItemsResolve]?: () => void;
   [listActCount]?: () => number;
   [listItemHighlight]?: (item: Element, event: Event | undefined) => boolean;
   [listMoveFrom]?: (item: Element, event: KeyboardEvent) => boolean;
@@ -2498,6 +2501,17 @@ export function highlightListEdge(element: Element | null | undefined, edge: 'fi
   return highlight ? highlight(edge, event) : false;
 }
 
+// ADR 04 Amendments 2026-12-24, "the keys behind a letter in a menu's filter": C# registers an item that comes back ahead of the render that
+// brings its element, and sends no update behind the render before the page has acknowledged it.
+/**
+ * Looks for the elements of the items C# registered before it rendered them, in the list whose handle is attached to the element. An
+ * update of the list does the same.
+ * @param element An element with an attached list handle, such as the list's reference.
+ */
+export function resolveListItems(element: Element): void {
+  (element as AttachedElement)[listItemsResolve]?.();
+}
+
 /**
  * Counts the highlights the user made, by a key or the pointer, in the list whose handle is attached to the element.
  * @param element An element with an attached list handle, such as the list's reference.
@@ -2819,6 +2833,8 @@ interface ListFloating {
   opensSubmenu(item: Element): boolean;
   /** Whether a click on an item closes the popup (`CompositeItemRegistration.closesOnClick`), unless the item is disabled. */
   closesOnClick(item: Element): boolean;
+  /** Finds the elements of registered items the document has only now (`resolveListItems`). */
+  resolveItems(): void;
 }
 
 /** A reference or trigger handle's half of a list. */
@@ -5415,6 +5431,12 @@ function attachList(
         const attached = itemsByElement.get(item);
         return attached !== undefined && attached.closesOnClick && !attached.disabled;
       },
+      resolveItems: () => {
+        if (itemsNeedResolving(options.items, items) && syncListItems(options.items, false)) {
+          registry.flush();
+          derived = deriveDisabled();
+        }
+      },
     };
     // CMP-EVT-03 (E2): the ids in index order on each publication that changed them, when asked.
     registry.subscribe(() => {
@@ -5647,9 +5669,11 @@ function attachList(
     reportHighlight(state, handle, undefined);
   }
   // The presses behind the choice of a menu's item wait for it: those on the popup, and on the trigger or the backdrop before the
-  // list's floating handle has attached.
+  // list's floating handle has attached. The popup of a menu with a filter is a dialog.
+  const opens = element.getAttribute('aria-haspopup');
+  const isMenuTrigger = opens === 'menu' || (opens === 'dialog' && element.hasAttribute(CLICK_TRIGGER_ATTRIBUTE));
   const stopOwningPresses =
-    channel.synchronous || !(isFloating || element.getAttribute('aria-haspopup') === 'menu')
+    channel.synchronous || !(isFloating || isMenuTrigger)
       ? null
       : addPressOwner({
           element,
@@ -5742,6 +5766,7 @@ function attachList(
       orderReports.stop();
       delete element[attachedHandle];
       delete element[listEdgeHighlight];
+      delete element[listItemsResolve];
       delete element[listActCount];
       delete element[listItemHighlight];
       delete element[listMoveFrom];
@@ -5779,6 +5804,7 @@ function attachList(
       releaseSession(session);
     },
   };
+  element[listItemsResolve] = () => state.floating?.resolveItems();
   // useMenuFilterKeyDown.ts:157-165: the edge index over an empty disabled list, highlighted with the keydown.
   element[listEdgeHighlight] = (edge, event) => {
     if (edge === null) {

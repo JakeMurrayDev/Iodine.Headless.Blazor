@@ -19,11 +19,13 @@ import {
   isCrossOrientationCloseKey,
   isCrossOrientationOpenKey,
   isMainOrientationKey,
+  listHighlightActs,
   moveListHighlightFrom,
+  resolveListItems,
   skipListNavigation,
 } from './composite';
 import { eventInfo } from './event-info';
-import { getCommittedOpen, isVirtualPointerEvent } from './interactions';
+import { getCommittedOpen, getSession, holdKeysFrom, isVirtualPointerEvent, runAheadOfHeldKeys, type ChoiceHold } from './interactions';
 import { platform } from './platform';
 import {
   createTwinChannel,
@@ -194,9 +196,20 @@ interface FocusOwner {
 
 const owners = new Map<string, FocusOwner>();
 
-// The Lists by menu key, each as its handling of the item changes its observer has seen and not yet delivered (MNU-STA-20):
-// the Input runs it before it replays a navigation key, so the key follows the item change as Base UI's follows the commit.
-const listItemChanges = new Map<string, () => void>();
+// What the Input asks of its menu's List before it runs a navigation key again.
+interface FilterList {
+  /** Handles the item changes the observer has seen and not yet delivered (MNU-STA-20), which in Base UI come before the key. */
+  handleItemChanges: () => void;
+  /** The items, in the order of the page. */
+  items: () => readonly Element[];
+  /** Whether the query highlights its first item (MNU-STA-19). */
+  autoHighlights: () => boolean;
+  /** Whether an item the list has shown opens a submenu. */
+  hasSubmenus: () => boolean;
+}
+
+// The Lists by menu key.
+const lists = new Map<string, FilterList>();
 
 // The trigger of each filterable submenu, by the submenu's session token: its popup's close key returns there
 // (MenuFilterSubmenuRoot.tsx:203, `activeTriggerElement`).
@@ -336,6 +349,8 @@ const HIGHLIGHTED = 'data-highlighted';
 // The keys the list navigation moves the highlight with.
 const NAVIGATION_KEYS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown']);
 
+const ARROW_KEYS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight']);
+
 // The Input (filter-dropdown/input/FilterDropdownInput.tsx; menu/input/MenuInput.tsx).
 // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): a part given another element by `Render` keeps its C#
 // half and gets a new handle here. Numbered from one again, the new handle's edits passed for ones C# had run (`inputAck`), so
@@ -363,11 +378,44 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   // trip later on Server; a key pressed in between acts at once on the items shown (issue 271: a user's key never waits for
   // the circuit), and when that query's render then removes the item the key highlighted, the key is lost
   // (menu.filter.spec.ts:1837 on CI, 2026-12-01). Each reported edit is numbered and C# echoes the number once the edit's
-  // request has run and its items have rendered (`inputAck`); the navigation keys pressed before the echo are kept, and if
-  // the item they highlighted is gone by then, the query's reset and the keys are applied again, in order.
+  // request has run and its items have rendered (`inputAck`). The navigation keys pressed before the echo are kept, and then
+  // applied again from the query's reset, in order. ADR 04 Amendments 2026-12-24, "the keys behind a letter in a menu's
+  // filter": an Enter and a submenu's key wait for the echo, and every key behind them, as they ran the item from before.
   let seq = 0;
-  const pendingKeys: { readonly event: KeyboardEvent; readonly seq: number }[] = [];
+  let answered = 0;
+  let actsAtEdit = 0;
+  const pendingKeys: KeyboardEvent[] = [];
+  // The highlight and the items the first of them met.
+  let shownBefore: { readonly highlight: string | null; readonly items: readonly Element[] } | null = null;
+  let keyHold: ChoiceHold | null = null;
+  let stopBound = (): void => {};
   const replays = new WeakSet<Event>();
+  const listOf = (): FilterList | undefined => (options.menuKey ? lists.get(options.menuKey) : undefined);
+  const awaitsItems = (): boolean => !channel.synchronous && !disposed && options.open === true && Math.max(options.inputAck ?? 0, answered) < seq;
+
+  const dropKeys = (): void => {
+    stopBound();
+    stopBound = () => {};
+    pendingKeys.length = 0;
+    keyHold?.drop();
+    keyHold = null;
+  };
+  // Starts the wait of an Enter or a submenu's key. The connection can have taken the edit: its items never come then, the keys
+  // are dropped, and the next ones do not wait.
+  const holdKey = (event: KeyboardEvent): boolean => {
+    const session = options.menuKey ? getSession(options.menuKey) : undefined;
+    if (session === undefined || !awaitsItems()) {
+      return false;
+    }
+    keyHold = holdKeysFrom(session, event, awaitsItems);
+    stopBound();
+    const edit = seq;
+    stopBound = channel.whenAnswering(() => {
+      answered = Math.max(answered, edit);
+      dropKeys();
+    });
+    return true;
+  };
 
   // FilterDropdownInput.tsx:45-53: an edit made while the popup animates out would land after the close reset the query,
   // so it is dropped; React's controlled input then shows the query again, which the port restores itself (MNU-STA-21).
@@ -381,6 +429,9 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     const value = input.value;
     shownValue = value;
     seq = ++inputSeqs;
+    actsAtEdit = listHighlightActs(input);
+    // The new query resets what they highlighted.
+    pendingKeys.length = 0;
     channel.report('OnValueChange', { value, reason: value === '' ? 'input-clear' : 'input-change', seq, event: eventInfo(event) });
   };
 
@@ -488,25 +539,23 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     }
     // A replayed key is the router's and the list navigation's again, not the consumer's (it had the original).
     const replay = replays.has(event);
+    if (!replay && actsOnItem(event) && holdKey(event)) {
+      return;
+    }
     // Design point 6 (a): while C# holds the consumer's onKeyDown, it runs first and may veto the router and the list
     // navigation (Base UI's preventBaseUIHandler). On Server the point falls back to `run`.
     if (!replay && options.decidesKeyDown === true && isStopVerdict(channel.decide(NAVIGATE_POINT, event, 'run'))) {
       skipListNavigation(event);
       return;
     }
-    if (!replay && (options.inputAck ?? 0) < seq && navigatesItems(event)) {
-      pendingKeys.push({ event, seq });
+    if (!replay && awaitsItems() && navigatesItems(event)) {
+      if (pendingKeys.length === 0) {
+        shownBefore = { highlight: input.getAttribute('aria-activedescendant'), items: listOf()?.items() ?? [] };
+      }
+      pendingKeys.push(event);
     }
-    const activeId = input.getAttribute('aria-activedescendant');
-    const activeItem = activeId ? input.ownerDocument.getElementById(activeId) : null;
-    const action = getMenuFilterKeyAction(event, {
-      orientation: options.orientation ?? 'vertical',
-      rtl: options.rtl === true,
-      hasActiveItem: activeItem !== null,
-      activeItemOpensSubmenu: activeItem?.hasAttribute('aria-haspopup') ?? false,
-      hasValue: input.value !== '',
-    });
-    switch (action) {
+    const activeItem = activeItemOf();
+    switch (actionOf(event, activeItem)) {
       case 'edit':
         inputOwnedKeys.add(event);
         skipListNavigation(event);
@@ -552,50 +601,65 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
         break;
     }
   };
-  // Whether the key moves the highlight through the items: the list navigation's keys and `enter-list`, not the keys the
-  // input keeps for its caret, Enter (it presses the item the user sees) or a submenu's key.
-  const navigatesItems = (event: KeyboardEvent): boolean => {
-    if (!NAVIGATION_KEYS.has(event.key)) {
-      return false;
-    }
+  // Whether the last edit has left no item highlighted, which the page shows only once C# has answered it: neither the query nor
+  // the user has highlighted one since.
+  const isHighlightReset = (): boolean => awaitsItems() && listOf()?.autoHighlights() !== true && listHighlightActs(input) === actsAtEdit;
+  const activeItemOf = (): HTMLElement | null => {
     const activeId = input.getAttribute('aria-activedescendant');
-    const activeItem = activeId ? input.ownerDocument.getElementById(activeId) : null;
-    const action = getMenuFilterKeyAction(event, {
+    return activeId && !isHighlightReset() ? input.ownerDocument.getElementById(activeId) : null;
+  };
+  const actionOf = (event: KeyboardEvent, activeItem: HTMLElement | null): MenuFilterKeyAction =>
+    getMenuFilterKeyAction(event, {
       orientation: options.orientation ?? 'vertical',
       rtl: options.rtl === true,
       hasActiveItem: activeItem !== null,
       activeItemOpensSubmenu: activeItem?.hasAttribute('aria-haspopup') ?? false,
       hasValue: input.value !== '',
     });
+  // Whether the key moves the highlight through the items: the list navigation's keys and `enter-list`, not the keys the
+  // input keeps for its caret, Enter (it presses the item the user sees) or a submenu's key.
+  const navigatesItems = (event: KeyboardEvent): boolean => {
+    if (!NAVIGATION_KEYS.has(event.key)) {
+      return false;
+    }
+    const action = actionOf(event, activeItemOf());
     return action === 'navigate' || action === 'enter-list';
   };
-  // Once C# has echoed the edits the kept keys followed, their highlight stands if its item is still there; otherwise the
-  // query removed it, so the highlight is reset, as the query's change resets it before the key in Base UI, and the keys
-  // run again in order, each as a fresh keydown on the input. A close drops them.
+  // Whether the key acts on the highlighted item: Enter, and an arrow across the list's axis, which opens the item's submenu or
+  // closes its own, or moves the caret where the item has none. With none highlighted, and in a list without submenus, the arrow
+  // is the caret's or the menu's.
+  const actsOnItem = (event: KeyboardEvent): boolean =>
+    event.which !== 229 &&
+    (event.key === 'Enter' ||
+      (ARROW_KEYS.has(event.key) &&
+        !(event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) &&
+        !isMainOrientationKey(event.key, options.orientation ?? 'vertical') &&
+        listOf()?.hasSubmenus() === true &&
+        !isHighlightReset() &&
+        !(options.orientation === 'horizontal' && navigatesItems(event))));
+  // Once C# has echoed the last edit, the kept keys run again from the query's reset, in order, each as a fresh keydown on the
+  // input: Base UI's query resets the highlight before the key. Their highlight stands where that gives the same.
   const reconcileKeys = (): void => {
-    const ack = options.inputAck ?? 0;
-    let count = 0;
-    while (count < pendingKeys.length && pendingKeys[count]!.seq <= ack) {
-      count += 1;
-    }
-    const keys = pendingKeys.splice(0, options.open === true ? count : pendingKeys.length);
-    if (disposed || options.open !== true || keys.length === 0) {
+    if (pendingKeys.length === 0 || awaitsItems()) {
       return;
     }
+    const keys = pendingKeys.splice(0);
     // MNU-STA-20 first: Base UI handles the item change in the commit that filtered the items, before the key. A busy
     // server flushes the query's render and this echo in one frame, which the page handles in one task; the List's
     // observer would then deliver the item change after the replay, judge the replay's highlight by the items it replaced
     // and clear it (CI's browser-server run of 2026-12-01, menu.filter.spec.ts:180). Its pending records are handled now.
-    if (options.menuKey) {
-      listItemChanges.get(options.menuKey)?.();
-    }
+    const list = listOf();
+    list?.handleItemChanges();
+    const items = list?.items() ?? [];
+    const first = list?.autoHighlights() === true && items.length > 0;
     const activeId = input.getAttribute('aria-activedescendant');
-    if (activeId && input.ownerDocument.getElementById(activeId) !== null) {
+    const shown = activeId !== null && input.ownerDocument.getElementById(activeId) !== null;
+    if (shown && !first && shownBefore?.highlight === null && items.length === shownBefore.items.length && items.every((item, index) => item === shownBefore?.items[index])) {
       return;
     }
-    highlightListEdge(input, null, undefined);
+    highlightListEdge(input, first ? 'first' : null, undefined);
     const KeyboardEventConstructor = input.ownerDocument.defaultView?.KeyboardEvent ?? KeyboardEvent;
-    for (const { event } of keys) {
+    for (const event of keys) {
       const replay = new KeyboardEventConstructor('keydown', {
         key: event.key,
         code: event.code,
@@ -610,6 +674,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
         composed: true,
       });
       replays.add(replay);
+      runAheadOfHeldKeys(replay);
       input.dispatchEvent(replay);
     }
   };
@@ -661,14 +726,20 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
       }
       writeValue();
       syncHighlighted();
-      reconcileKeys();
+      if (options.open !== true) {
+        dropKeys();
+      } else if (!awaitsItems()) {
+        stopBound();
+        resolveListItems(input);
+        reconcileKeys();
+      }
     },
     dispose(): void {
       if (disposed) {
         return;
       }
       disposed = true;
-      pendingKeys.length = 0;
+      dropKeys();
       observer.disconnect();
       syncSelected();
       input.removeEventListener('input', onInput);
@@ -759,7 +830,14 @@ function attachList(list: HTMLElement, initial: MenuFilterOptions, channel: Twin
   // first item under the automatic highlight, else it is cleared; an item set that leaves the highlighted item in place
   // keeps it.
   let previousItems: Element[] | null = null;
-  const itemsOf = (): Element[] => Array.from(list.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]'));
+  let hasSubmenus = false;
+  const itemsOf = (): Element[] => {
+    const items = Array.from(list.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]'));
+    hasSubmenus ||= items.some((item) => item.hasAttribute('aria-haspopup'));
+    return items;
+  };
+  // FilterDropdownRoot.tsx:89-90: from the query the input holds now.
+  const autoHighlights = (): boolean => options.autoHighlight === 'always' || (options.autoHighlight === 'true' && (ownerOf()?.value ?? '').trim() !== '');
   const onItemsChange = (): void => {
     const items = itemsOf();
     const previous = previousItems;
@@ -777,8 +855,7 @@ function attachList(list: HTMLElement, initial: MenuFilterOptions, channel: Twin
     if (activeIndex !== -1 && items[activeIndex] === previous[activeIndex]) {
       return;
     }
-    // FilterDropdownRoot.tsx:89-90: from the query the input holds now.
-    const autoHighlight = options.autoHighlight === 'always' || (options.autoHighlight === 'true' && owner.value.trim() !== '');
+    const autoHighlight = autoHighlights();
     if (activeIndex === -1 && !autoHighlight) {
       return;
     }
@@ -792,7 +869,7 @@ function attachList(list: HTMLElement, initial: MenuFilterOptions, channel: Twin
   const observer = new MutationObserver(onMutations);
   observer.observe(list, { subtree: true, childList: true, characterData: true });
   previousItems = itemsOf();
-  // The Input's replay of a navigation key handles the records the observer holds first (`listItemChanges`); taken here,
+  // The Input's replay of a navigation key handles the records the observer holds first (`FilterList`); taken here,
   // they are not delivered again.
   const handleItemChanges = (): void => {
     if (!disposed && observer.takeRecords().length > 0) {
@@ -800,8 +877,9 @@ function attachList(list: HTMLElement, initial: MenuFilterOptions, channel: Twin
     }
   };
   const listKey = options.menuKey ?? null;
+  const known: FilterList = { handleItemChanges, items: itemsOf, autoHighlights, hasSubmenus: () => hasSubmenus };
   if (listKey !== null) {
-    listItemChanges.set(listKey, handleItemChanges);
+    lists.set(listKey, known);
   }
   // FilterDropdownList.tsx:45-50 (MNU-STA-22): a pointer moving or pressing on the list ends the keyboard modality, so the
   // input shows its own highlight again while it has visible focus.
@@ -830,8 +908,8 @@ function attachList(list: HTMLElement, initial: MenuFilterOptions, channel: Twin
       }
       disposed = true;
       observer.disconnect();
-      if (listKey !== null && listItemChanges.get(listKey) === handleItemChanges) {
-        listItemChanges.delete(listKey);
+      if (listKey !== null && lists.get(listKey) === known) {
+        lists.delete(listKey);
       }
       list.removeEventListener('mousedown', onMouseDown);
       list.removeEventListener('focus', onFocus);

@@ -3440,7 +3440,8 @@ function escapeHoldAt(doc: Document, win: Window): EscapeHold {
     if (isHeldByField(current, keyEvent)) {
       return;
     }
-    const kind = behindEscapeKindOf(keyEvent);
+    const sideArrow = (keyEvent.key === 'ArrowLeft' || keyEvent.key === 'ArrowRight') && !hasModifier(keyEvent) && current.choices.some((choice) => choice.sideArrows === true && choice.pending());
+    const kind = sideArrow ? 'keep' : behindEscapeKindOf(keyEvent);
     // A second Escape right behind the first is the dismissal's own, which knows the close in flight (ADR 04 Amendments
     // 2026-12-02, 2026-12-04): it is the parent popup's, or dropped. A letter typed into a field is its text: in Base UI it
     // meets the closing popup. Behind other keys each waits with them, and behind a choice, which is no close the page asked for.
@@ -3537,6 +3538,8 @@ interface HeldChoice {
   readonly holds: (event: KeyboardEvent) => boolean;
   /** The session a press opens, whose popup the keys are for; not set for a close. */
   readonly opens?: SessionRecord | undefined;
+  /** Whether ArrowLeft and ArrowRight in a field wait too, as they can act in its list. */
+  readonly sideArrows?: boolean;
 }
 
 /**
@@ -3573,6 +3576,23 @@ function holdKeysBehindOpening(record: SessionRecord, request: PendingRequest, t
     sessions.get(record.token) === record && (record.pressOpen === request || (record.open && (record.initialFocusToCome?.() ?? true)));
   // The dismissal counts the popup as open for an Escape (`isOpenForDismissal`).
   holdBehindAnswer([record], { pending, holds: (event) => event.key !== 'Escape', opens: record });
+}
+
+// ADR 04 Amendments 2026-12-24, "the keys behind a letter in a menu's filter": they ran on the items from before the letter.
+/**
+ * Holds a key pressed in a popup's field that acts on items C# has still to render, and every key behind it, until it has.
+ * @param session The popup's session.
+ * @param event The key's keydown, which goes no further.
+ * @param pending Whether C# has still to render them.
+ * @returns The hold.
+ */
+export function holdKeysFrom(session: InteractionSession, event: KeyboardEvent, pending: () => boolean): ChoiceHold {
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  const record = session as SessionRecord;
+  const held = holdBehindAnswer([record], { pending, holds: () => true, sideArrows: true });
+  escapeHolds.get(ownerDocument(getTarget(event) as Element))?.keys.push({ key: keptKeyOf(event), up: runBehindEscape.has(event) });
+  return held;
 }
 
 /**
@@ -3686,6 +3706,14 @@ export interface HeldKeptKey {
 export function keysBehindChoice(doc: Document): { readonly dropped: boolean } | null {
   const hold = escapeHolds.get(doc);
   return hold !== undefined && hold.choices.length > 0 && hold.keys.length > 0 ? hold.fate : null;
+}
+
+/**
+ * Lets a key a module runs again go ahead of the keys that wait: it was pressed before them.
+ * @param event The new keydown, before it is dispatched.
+ */
+export function runAheadOfHeldKeys(event: KeyboardEvent): void {
+  runBehindEscape.add(event);
 }
 
 /**
@@ -9128,7 +9156,29 @@ export function runKeyDefault(target: HTMLElement, key: KeptKey): void {
         target.setSelectionRange(caret, caret);
       }
     }
+  } else if ((key.key === 'ArrowLeft' || key.key === 'ArrowRight') && !hasModifier(key)) {
+    moveCaret(target, key.key === 'ArrowLeft');
+  } else if (Array.from(key.key).length === 1) {
+    editText(target, 'insertText', key.key);
   }
+}
+
+// ArrowLeft and ArrowRight in a field: the caret goes one character on, or to that end of the selection.
+function moveCaret(field: HTMLElement, left: boolean): void {
+  if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) || field.selectionStart === null || field.selectionEnd === null) {
+    return;
+  }
+  const back = left === (ownerWindow(field).getComputedStyle(field).direction !== 'rtl');
+  let caret = back ? field.selectionStart : field.selectionEnd;
+  if (field.selectionStart === field.selectionEnd) {
+    const characters = Array.from(new Intl.Segmenter().segment(back ? field.value.slice(0, caret) : field.value.slice(caret)), ({ segment }) => segment.length);
+    caret += back ? -(characters.at(-1) ?? 0) : (characters[0] ?? 0);
+  }
+  field.setSelectionRange(caret, caret);
+}
+
+function hasModifier({ shiftKey, ctrlKey, altKey, metaKey }: Pick<KeyboardEvent, 'shiftKey' | 'ctrlKey' | 'altKey' | 'metaKey'>): boolean {
+  return shiftKey || ctrlKey || altKey || metaKey;
 }
 
 // Each kept key, in order, as a keydown and a keyup on the target, with the keydown's default action when no listener

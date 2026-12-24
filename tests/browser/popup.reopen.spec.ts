@@ -121,19 +121,31 @@ const OPENED: typeof REOPENED = [
   ['Dialog with a Select', { case: 'dialog-select' }, 'Enter Tab Tab Enter ArrowDown Enter Tab', { open: true, ran: 'Oslo:item-press', focus: 'inside' }],
 ];
 
+// ADR 04 Amendments 2026-12-24, "the keys behind a letter in a menu's filter": in Base UI the letter has filtered the items by the next key. On Server
+// an Enter ran the item highlighted before the letter, and an arrow started from it.
+const FILTERED: typeof REOPENED = [
+  ['Menu with a filter', { case: 'menu-filter' }, 'Enter l Enter', { open: true, text: 'l', focus: 'filter' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'Enter ArrowDown l Enter', { open: true, text: 'l', focus: 'filter' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'Enter l ArrowDown Enter', { open: false, ran: 'Oslo', focus: 'trigger' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'Enter ArrowDown ArrowDown l ArrowDown Enter', { open: false, ran: 'Oslo', focus: 'trigger' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'Enter l ArrowDown x Backspace ArrowDown Enter', { open: false, ran: 'Oslo', focus: 'trigger' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'Enter l ArrowDown Enter Tab', { open: false, ran: 'Oslo', focus: 'check' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'Enter ArrowDown l ArrowDown Enter @submit', { open: false, ran: 'Oslo' }],
+];
+
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
   ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),
   ...PRESSED_OUTSIDE.map((row) => [row, [[30, 50], [60, 100], [110, 100], [220, 100]]] as const),
   ...PLACED.map((row) => [row, [[110, 50], [110, 100], [150, 100], [220, 100]]] as const),
-  ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG, ...OPENED].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
+  ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG, ...OPENED, ...FILTERED].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
 ];
 
 async function endOf(page: Page, expected: Ending): Promise<Ending> {
   const fixture = page.locator('[data-fixture="form-comparison"]');
   const ran = (await fixture.getAttribute('data-clicks')) || (await fixture.getAttribute('data-value-changes'));
   const focus = expected.focus !== undefined && (await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.textContent));
-  const field = page.getByTestId('inside');
+  const field = page.getByTestId(/^(inside|filter)$/);
   const text = expected.text !== undefined && (await field.count()) > 0 && (await field.inputValue());
   return { open: (await page.getByTestId('trigger').getAttribute('aria-expanded')) === 'true', ...(ran && { ran }), ...(focus && { focus }), ...(text !== false && { text }) };
 }

@@ -4135,6 +4135,39 @@ describe('list navigation rows without a Base UI title (port)', () => {
         }
       });
 
+      // ADR 04 Amendments 2026-12-24, "the keys behind a letter in a menu's filter": the trigger of a menu with a filter opens a dialog, whose keys wait
+      // for its field. A press on the page dropped them.
+      it('on Server a press on the page behind keys for the filter of an opening menu comes after them', async () => {
+        const harness = app({
+          list: { virtual: true, loopFocus: true },
+          beforeAttach: (element) => {
+            element.setAttribute('aria-haspopup', 'dialog');
+            element.setAttribute('data-base-ui-click-trigger', '');
+          },
+        });
+        const { reference } = harness;
+        harness.popup.attachTrigger(reference, { trigger: { click: {} } });
+        const page = document.createElement('input');
+        document.body.append(page);
+        reference.focus();
+        Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => page });
+        const heard: string[] = [];
+        page.addEventListener('click', () => heard.push('page click'));
+        reference.addEventListener('keydown', ({ key }) => heard.push(`${key} on the trigger`));
+        harness.popup.line.set('slow');
+        reference.click();
+        keyDown(reference, 'l');
+        press(page);
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        expect(heard).toEqual([]);
+
+        // The application closes the menu again, so the keys are the trigger's.
+        harness.popup.line.set('up');
+        await settle();
+        harness.setOpen(false);
+        await waitFor(() => expect(heard).toEqual(['l on the trigger', 'page click']));
+      });
+
       // ADR 04 Amendments 2026-12-24, "a Tab behind keys that wait": the Tab went ahead, and the letter behind the choice after it, into the next field.
       it('on Server a Tab behind keys the opening list holds behind the Enter that chooses comes after them', async () => {
         const harness = app({ list: { focusItemOnOpen: true, loopFocus: true }, itemRegistration: () => ({ closesOnClick: true, delegateButton: true }), beforeAttach: (element) => element.setAttribute('aria-haspopup', 'menu') });

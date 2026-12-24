@@ -44,6 +44,8 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
     private MenuSubscription? subscription;
     private MenuSelection<bool>? open;
     private MenuSelection<bool>? keyboardOpen;
+    private RenderTurn? turn;
+    private Task filtered = Task.CompletedTask;
     private IDisposable? filterSubscription;
     private IDisposable? inputRegistration;
     private string frozenValue = "";
@@ -98,7 +100,7 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
         subscription = RootContext.Subscribe(OnRootChanged);
         open = subscription.Select(MenuSelectors.Open);
         keyboardOpen = subscription.Select(MenuSelectors.KeyboardOpen);
-        filterSubscription = current.Subscribe(RequestRender);
+        filterSubscription = current.Subscribe(OnFilterChanged);
         inputRegistration = current.RegisterInput();
         module = new MenuFilterModuleAttachment(JSRuntime);
         // The sweep of 2026-12-02 (ADR 05 Amendments 2026-12-02): a report's failure, the consumer's OnValueChange or
@@ -136,6 +138,11 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
     /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!Enabled)
+        {
+            turn?.Rendered();
+        }
+
         if (Element is not { } element)
         {
             return;
@@ -153,6 +160,7 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
     {
         if (disposing)
         {
+            turn?.Rendered();
             subscription?.Dispose();
             filterSubscription?.Dispose();
             reference?.Dispose();
@@ -180,6 +188,7 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        turn?.Rendered();
         attributes.Set("type", "text");
         attributes.Set("role", "searchbox");
         attributes.Set("inputmode", "search");
@@ -205,6 +214,10 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
     protected override bool ForwardsConsumerHandler(string eventName) => reference!.ForwardsConsumerHandler(eventName);
 
     private void RequestRender() => _ = InvokeAsync(StateHasChanged);
+
+    // The render the input makes for a query, which the filter asks for behind those of the items it shows and hides, and behind
+    // the consumer's: once it has run, theirs have too, also on a circuit that held them back (RenderTurn).
+    private void OnFilterChanged() => _ = InvokeAsync(() => filtered = (turn ??= new RenderTurn(StateHasChanged)).ReachAsync());
 
     // MNU-ANI-09's and FOC-14's notes of 2026-12-17: the menu's session sends its open state with the commit, ahead of the
     // render's batch. The Input sends its own then too; sent after the render, it reached a Server page one round trip after
@@ -238,11 +251,10 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
         Rtl = DirectionProviderContext.Read(DirectionContext) == TextDirection.Rtl,
     };
 
-    // MNU-STA-18 (FilterDropdownRoot.tsx:98-184): Base UI filters in the input's change event, so a navigation key moves
-    // through the items of the query typed before it. The module runs a key pressed while an edit is on its way again when
-    // that edit's items have removed the item the key highlighted; it learns they have rendered from C# echoing the edit's
-    // number, whether the query changed, stayed or was canceled. The echo is queued behind the request's renders, so it
-    // reaches the browser after their batches, without waiting for the after-render work.
+    // MNU-STA-18 (FilterDropdownRoot.tsx:98-184): Base UI filters in the input's change event, so a key that acts on the list
+    // meets the items of the query typed before it. The module holds such a key until this echo of the edit's number, sent
+    // whether the query changed, stayed or was canceled. The echo is queued behind the request's renders, so it reaches the
+    // browser after their batches, without waiting for the after-render work.
     private async Task RequestQueryAsync(MenuFilterRootContext current, MenuFilterValueChange change)
     {
         try
@@ -254,12 +266,25 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
         }
         finally
         {
-            if (change.Seq > inputAck)
-            {
-                inputAck = change.Seq;
-                InvokeObserved(SendOptionsAsync);
-            }
+            InvokeObserved(() => AcknowledgeAsync(change.Seq));
         }
+    }
+
+    // The list's own render sends the items that came back only once the page has acknowledged it, a round trip later, and the
+    // keys behind the edit would not find them (the comparison of 2026-12-24).
+    private async Task AcknowledgeAsync(int seq)
+    {
+        await filtered;
+        if (seq <= inputAck)
+        {
+            return;
+        }
+
+        // Not before: a render of the input, an earlier edit's for one, sends the number too.
+        Task items = RootContext!.List.List.FlushAsync();
+        inputAck = seq;
+        await SendOptionsAsync();
+        await items;
     }
 
     private void SetHighlighted(bool highlighted)
