@@ -1928,13 +1928,16 @@ interface CloseClaim {
   applied?: boolean;
   /** Called when the answer can no longer come (`awaitAnswer`). */
   readonly onLost: (() => void) | undefined;
+  /** Whether the dialog Blazor shows while the connection is away took the focus: the person closed nothing, and the dialog gives it back. */
+  readonly byConnectionDialog: boolean;
 }
 
 function claimClose(record: SessionRecord, byRequest: boolean, reason: string, onLost?: () => void): CloseClaim | null {
   if (record.closeInFlight !== null) {
     return null;
   }
-  const claim: CloseClaim = { byRequest, reason, onLost };
+  const focused = record.floatingElement === null ? null : activeElement(ownerDocument(record.floatingElement));
+  const claim: CloseClaim = { byRequest, reason, onLost, byConnectionDialog: closest(focused, '#components-reconnect-modal') !== null };
   record.closeInFlight = claim;
   return claim;
 }
@@ -3928,10 +3931,12 @@ export function isInClosingPopup(target: Element): boolean {
   return [...sessions.values()].some((record) => contains(record.floatingElement, target) && isClosing(record));
 }
 
-// Whether the page shows a popup that is about to close, or that C# has closed.
+// Whether the page shows a popup that is about to close, or that C# has closed: one it has not closed shows ahead of the update that opens it. A
+// close that the dialog of a lost connection brought about comes behind nothing the person did, who sees the popup again once the dialog has
+// gone, and can press an item of it.
 function isClosing(record: SessionRecord): boolean {
-  const { floatingElement } = record;
-  return floatingElement?.isConnected === true && (record.open ? awaitsClose(record) : floatingElement.matches(PART_OPEN_SELECTOR));
+  const { closeInFlight, ending, floatingElement, open } = record;
+  return floatingElement?.isConnected === true && (open ? awaitsClose(record) && closeInFlight?.byConnectionDialog !== true : ending && floatingElement.matches(PART_OPEN_SELECTOR));
 }
 
 /**

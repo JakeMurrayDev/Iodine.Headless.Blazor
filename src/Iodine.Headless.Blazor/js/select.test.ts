@@ -1397,6 +1397,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
     const whileAsked = await frames();
     popup.setOpen(false);
+    popup.updateSession({ session: { ending: true } });
     answered(true);
     const whileShown = await frames();
     // A Tab leaves the popup through its focus guard, which passes the focus on some milliseconds later.
@@ -1442,6 +1443,48 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     }
 
     expect([atOnce, heard]).toEqual([[], ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].map((type) => `${meets} ${type}`)]);
+    popup.dispose();
+  });
+
+  // On Server a list shows a round trip before its session hears of the open. Nothing closes it.
+  it('port: on Server a press on an item of a list that shows before its session has heard of the open goes at once', async () => {
+    const { item, fake, heard, acknowledge } = await render();
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number, true);
+    const popup = createPopupHarness();
+    const floating = item.parentElement!;
+    floating.setAttribute('data-open', '');
+    popup.attachSession();
+    popup.attachFloating(floating);
+
+    press(item);
+
+    expect(heard).toEqual(['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].map((type) => `item ${type}`));
+    popup.dispose();
+  });
+
+  // The dialog Blazor shows while the connection is away takes the focus, and the list asks for its close. The person closed nothing, and still
+  // sees the list once the dialog has gone.
+  it('port: on Server a press on an item of a list that closes because the dialog of the lost connection took the focus goes at once', async () => {
+    const { item, fake, heard, acknowledge } = await render();
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number, true);
+    const popup = createPopupHarness();
+    const floating = item.parentElement!;
+    floating.setAttribute('data-open', '');
+    popup.attachSession();
+    popup.attachFloating(floating);
+    popup.setOpen(true);
+    const dialog = document.body.appendChild(document.createElement('dialog'));
+    dialog.id = 'components-reconnect-modal';
+    dialog.open = true;
+    dialog.tabIndex = -1;
+    dialog.focus();
+    expect(document.activeElement).toBe(dialog);
+    claimSessionClose(getSession(popup.token)!);
+    dialog.remove();
+
+    press(item);
+
+    expect(heard).toEqual(['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].map((type) => `item ${type}`));
     popup.dispose();
   });
 

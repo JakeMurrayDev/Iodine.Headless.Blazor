@@ -584,6 +584,28 @@ test('port: the item a click chose shows in the input of a Combobox whose text t
   await expect(page.getByLabel('Ran')).toHaveText('Paris');
 });
 
+// The dialog Blazor shows while the connection is away takes the focus, for which the list asks to close. The person closed nothing, and still
+// sees the list once the dialog has gone (ADR 04 Amendments 2026-12-24, "what waits runs in the order it was made").
+for (const [list, item] of [['select', 'Paris'], ['menu', 'Two'], ['combobox', 'Paris'], ['autocomplete', 'Paris']] as const) {
+  test(`port: an item clicked in the list of ${list} that was open while the connection dropped is chosen`, { tag: ['@coverage'] }, async ({ page }) => {
+    const circuit = await open(page, 'scenario-keys');
+    await page.locator(`#${list}`).focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(shown(page)).toBeVisible();
+    await page.waitForTimeout(800);
+
+    await circuit.drop();
+    await shown(page).getByText(item, { exact: true }).click();
+
+    if (list === 'autocomplete') {
+      await expect(page.locator('#autocomplete')).toHaveValue(item, { timeout: 15_000 });
+    } else {
+      await expect(page.getByLabel('Ran', { exact: true })).toHaveText(list === 'menu' ? 'two' : item, { timeout: 15_000 });
+    }
+    await expect(shown(page)).toHaveCount(0);
+  });
+}
+
 // The independent review of 2026-12-23. A Select's list shows on its first item, and C# sends the chosen item's place once the page
 // has reported the items' order, for which the keys wait. The connection took that report, nothing made it again, and past the
 // bound the arrow began at the first item: Bergen, where WebAssembly chooses Lima.
