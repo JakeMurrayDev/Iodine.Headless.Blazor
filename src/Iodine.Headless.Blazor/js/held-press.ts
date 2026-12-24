@@ -90,6 +90,11 @@ interface HeldPress {
 const pressOwners = new Set<PressOwner>();
 const partsIn = (win: Window): PressOwner[] => [...pressOwners].filter((part) => ownerWindow(part.element) === win);
 
+/** The keys behind a press that has been made again, which run from the frame after it on. */
+interface KeyRun {
+  readonly keys: HeldKeptKey[];
+}
+
 /** The presses, and the keys behind them, that wait for the choices before them. */
 interface PressHold {
   readonly win: Window;
@@ -105,6 +110,8 @@ interface PressHold {
   dropped: boolean;
   /** Whether keys came before the press, behind a choice: it waits for the popup they open too. */
   behindKeys: boolean;
+  /** The keys behind an earlier press that had still to run: this one comes behind them. */
+  readonly after: KeyRun | null;
   /** What became of those keys, once they waited for the answer (`keysBehindChoice`). */
   fate: { readonly dropped: boolean } | null;
   frame: number;
@@ -113,7 +120,7 @@ interface PressHold {
 
 const pressHolds = new WeakMap<Window, PressHold>();
 // The keys behind a press that has been made again, until they have run: a key the person presses meanwhile waits behind them.
-const keyRuns = new WeakMap<Window, { readonly keys: HeldKeptKey[] }>();
+const keyRuns = new WeakMap<Window, KeyRun>();
 const pressHearers = new WeakMap<Window, { count: number; stop: () => void }>();
 // Set while the module makes a held press again or runs a key behind it: those events are not held again.
 let replaying = false;
@@ -216,9 +223,11 @@ function hearPresses(win: Window): () => void {
       }
       // A press elsewhere waits for the keys pressed before it, when those wait for a choice.
       const owner = ownerBefore(target);
-      if (owner !== null || keysBehindChoice(win.document) !== null) {
+      const run = keyRuns.get(win);
+      const after = run !== undefined && run.keys.length > 0 ? run : null;
+      if (owner !== null || after !== null || keysBehindChoice(win.document) !== null) {
         stopEvent(event);
-        startPressHold(win, owner, heldPressOf(event));
+        startPressHold(win, owner, heldPressOf(event), after);
       }
     };
     const onPointerEnd = (event: PointerEvent): void => {
@@ -333,8 +342,8 @@ function stopHearingUnused(win: Window): void {
   }
 }
 
-function startPressHold(win: Window, owner: PressOwner | null, press: HeldPress): void {
-  const hold: PressHold = { win, owner, presses: [press], keys: [], dropped: false, behindKeys: false, fate: null, frame: 0, stopBound: () => {} };
+function startPressHold(win: Window, owner: PressOwner | null, press: HeldPress, after: KeyRun | null): void {
+  const hold: PressHold = { win, owner, presses: [press], keys: [], dropped: false, behindKeys: false, after, fate: null, frame: 0, stopBound: () => {} };
   noteKeysBefore(hold);
   pressHolds.set(win, hold);
   // The review of the fix (2026-12-21, F1): once the wait has gone wrong, what the press would meet is not what the person saw;
@@ -403,6 +412,9 @@ function checkHold(hold: PressHold): void {
     return;
   }
   if (!hold.dropped) {
+    if (hold.after !== null && keyRuns.get(hold.win) === hold.after) {
+      return;
+    }
     if (noteKeysBefore(hold) || partsIn(hold.win).some((part) => part.choicePending() || (hold.behindKeys && part.opening()))) {
       return;
     }
@@ -428,18 +440,15 @@ function checkHold(hold: PressHold): void {
   // one at a time, each a microtask after the one before, as behind an Escape (a menu bar moves the focus a microtask after
   // its key). A key pressed before they have all run goes after them; so does one that comes within that frame when none was
   // held, which chose an item on the trigger, still closed (the review of 2026-12-23).
-  const run = { keys: hold.keys.splice(0) };
+  const run: KeyRun = { keys: hold.keys.splice(0) };
   keyRuns.set(hold.win, run);
   const next = (): void => {
     if (keyRuns.get(hold.win) !== run) {
       return;
     }
-    const later = pressHolds.get(hold.win);
     const held = run.keys.shift();
-    if (held === undefined || (later !== undefined && !later.dropped)) {
-      // Done, or a press waits behind another choice: the keys left wait with it, ahead of its own.
+    if (held === undefined) {
       keyRuns.delete(hold.win);
-      later?.keys.unshift(...(held === undefined ? [] : [held]), ...run.keys);
       return;
     }
     runHeldKey(hold.win, held);

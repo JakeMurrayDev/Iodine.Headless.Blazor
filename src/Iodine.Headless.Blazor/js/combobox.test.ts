@@ -2761,6 +2761,9 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
     // ADR 04 Amendments 2026-12-24, "a press on a control waits for the keys before it at a Combobox's input": it ended the wait of the Enter
     // before it, whose choice was lost, or acted ahead of it.
     describe('a press on a control behind keys that wait', () => {
+      // The keys behind a held press run in the next frame, and until then the window keeps those typed meanwhile, the next test's too.
+      afterEach(() => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0))));
+
       const PRESS: PointerEventInit = { bubbles: true, cancelable: true, composed: true, button: 0, pointerType: 'mouse', isPrimary: true };
       const press = (target: Element, now: () => Element = () => target): boolean => {
         Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: now });
@@ -2804,6 +2807,33 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         answerAll(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
 
         await vi.waitFor(() => expect([waits, pressed]).toEqual([[true, false, []], ['behind the choice']]));
+      });
+
+      // The keys behind a held press run in the frame after it (`held-press`), and so do those typed within that frame, which can be long on a
+      // busy page. A press behind them went at once, ahead of them.
+      it('port: on Server a press behind keys typed within the frame after a held press comes behind them', async () => {
+        const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo']);
+        const first = control('<button type="button">first</button>');
+        const second = control('<button type="button">second</button>');
+        const log: string[] = [];
+        const onKey = (event: KeyboardEvent): void => void (event.key === 'x' && log.push('x'));
+        document.addEventListener('keydown', onKey);
+        cleanups.push(() => document.removeEventListener('keydown', onKey));
+        second.addEventListener('click', () => log.push('second'));
+        first.addEventListener('click', () => {
+          log.push('first');
+          queueMicrotask(() => {
+            keyDown(first, 'x');
+            press(second);
+          });
+        });
+        typeInto(harness.reference as HTMLInputElement, 'l');
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(harness.reference, key));
+        press(first);
+        answerAll(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+
+        await vi.waitFor(() => expect(log).toHaveLength(3));
+        expect(log).toEqual(['first', 'x', 'second']);
       });
 
       it.each([
