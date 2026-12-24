@@ -1813,6 +1813,36 @@ describe('an Escape on the popup C# opened again (port)', () => {
     expect(fake.reported('OnClear')).toHaveLength(1);
   });
 
+  // The comparison with WebAssembly, `l E E`: the first Escape takes back the open of the text, and the page shows that open before C# has
+  // run it. The second one closed the popup once more, and cleared nothing.
+  it('port: on Server a second Escape behind one before the typed open waits for its close, then clears', async () => {
+    const { harness, input, handle, fake } = setup();
+    const list = document.createElement('div');
+    list.id = `${harness.popup.token}-floating`;
+    document.body.append(list);
+    cleanups.push(() => list.remove());
+    typeInto(input, 'l');
+    keyDown(input, 'Escape');
+    const heard: string[] = [];
+    input.addEventListener('keydown', (event) => heard.push(event.key));
+    keyDown(input, 'Escape');
+    harness.setOpen(true);
+    input.setAttribute('aria-expanded', 'true');
+    handle.update(options({ open: true, mounted: true, hasValue: true, listId: list.id }));
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const whileOpen = [...heard];
+
+    const keyAck = fake.reported<{ number: number }>('OnClear')[0]!.number;
+    harness.setOpen(false);
+    input.setAttribute('aria-expanded', 'false');
+    list.remove();
+    answerAll(handle, fake, { open: false, mounted: false, hasValue: true, listId: list.id, value: 'Bern', valueRevision: 1, inputAck: 1, keyAck });
+
+    await vi.waitFor(() => {
+      expect([whileOpen, heard, fake.reported<{ pendingOpen?: boolean }>('OnClear').map((clear) => clear.pendingOpen === true)]).toEqual([[], ['Escape'], [true, false]]);
+    });
+  });
+
   // The comparison with WebAssembly, `l D N E T`: the close of the choice was on the page and its popup's unmount not, so the Escape was
   // that popup's, and closed and cleared nothing.
   it('port: on Server an Escape behind a close that has come waits until the popup has gone, then clears', { tags: ['coverage'] }, async () => {

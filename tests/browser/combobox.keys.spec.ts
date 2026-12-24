@@ -559,7 +559,14 @@ const PRESSED: [string, Root, string, Ending][] = [
   ['Combobox of several values with Bern selected', several('Bern'), 'l Backspace ArrowDown ArrowDown Enter =Lima', { text: '', value: 'Bern:item-press', chips: 'Bern', open: true, values: ['Bern,Lima:item-press', 'Bern:item-press'] }],
 ];
 
-for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ...CLEARED, ...REMOVED, ...EMPTIED, ...PRESSED]) {
+// The same comparison (ADR 04 Amendments 2026-12-24, "a second Escape behind one before the typed open"): the second Escape ran on the list
+// the first one had taken back, and cleared nothing.
+const ESCAPED: [string, Root, string, Ending][] = [
+  ['Combobox with Bern selected', combobox({ ...BEHIND, defaultValue: 'Bern' }), 'ControlOrMeta+a l Escape Escape', { text: '', value: 'null:escape-key', opens: ['true:input-change', 'false:escape-key'] }],
+  ['Combobox of several values with Bern selected', several('Bern'), 'l Escape Escape', { text: '', value: ':escape-key', opens: ['true:input-change', 'false:escape-key'] }],
+];
+
+for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ...CLEARED, ...REMOVED, ...EMPTIED, ...PRESSED, ...ESCAPED]) {
   for (const [pace, delay] of [[75, 50], [150, 50], [90, 100], [220, 100]] as const) {
     test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
       if (mode === 'server') {

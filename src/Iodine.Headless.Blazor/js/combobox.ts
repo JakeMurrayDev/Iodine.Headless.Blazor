@@ -1104,7 +1104,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     (key.key === 'Escape' && escapeCloses && isExitingAt(element)) ||
     (!awaitsEnter() &&
       !textAwaitsAnswer() &&
-      ((last !== null && typesText(last) && typesText(key)) || (key.key === 'Escape' && !escapeCloses && answeredSeq() < seq && openedForText())));
+      ((last !== null && typesText(last) && typesText(key)) || (key.key === 'Escape' && !escapeCloses && !escapedSinceText && answeredSeq() < seq && openedForText())));
 
   // Runs the keys that wait as new keydowns, each once the one before it has settled.
   const runWaitingKeys = (): void => {
