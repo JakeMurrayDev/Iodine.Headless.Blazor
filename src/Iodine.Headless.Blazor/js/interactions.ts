@@ -3580,6 +3580,14 @@ function holdKeysBehindOpening(record: SessionRecord, request: PendingRequest, t
   holdBehindAnswer([record], { pending, holds: (event) => event.key !== 'Escape', opens: record });
 }
 
+// ADR 04 Amendments 2026-12-24, "the keys behind a press that closes the popup": Base UI's popup is closed from the press's commit, so an
+// arrow behind it opens a list again. On Server it met the popup that was still open, or whose open had only come, and was lost with it.
+function holdKeysBehindClosing(record: SessionRecord, number: number, trigger: Element): void {
+  if (trigger.hasAttribute(CLICK_TRIGGER_ATTRIBUTE)) {
+    holdBehindAnswer([record], { pending: () => sessions.get(record.token) === record && record.inFlight?.number === number, holds: () => true });
+  }
+}
+
 // ADR 04 Amendments 2026-12-24, "the keys behind a letter in a menu's filter": they ran on the items from before the letter.
 /**
  * Holds a key pressed in a popup's field that acts on items C# has still to render, and every key behind it, until it has.
@@ -4973,6 +4981,8 @@ function createClickController(context: HandleContext): Controller {
     }
     if (opens) {
       holdKeysBehindOpening(record, request, element);
+    } else if (!nextOpen) {
+      holdKeysBehindClosing(record, number, element);
     }
     decide(channel, PRESS_POINT, event, 'run');
     const call = channel.invoke('OnPress', { ...payload, event: eventInfo(event) });

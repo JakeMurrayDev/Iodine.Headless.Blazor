@@ -81,7 +81,8 @@
       "l T T N",
       "N E D D N T",
       "D D N l T @click:other",
-      "D D N @click:submit T"
+      "D D N @click:submit T",
+      "@click:trigger @click:trigger D D N"
     ],
     "select value=Bern": [
       "D D N @click:submit",
@@ -154,7 +155,9 @@
       "N D D R N Shift+Tab",
       "N D D R D N T",
       "D N @click:plain",
-      "N D N @click:text"
+      "N D N @click:text",
+      "@click:trigger @wait:1300 @click:trigger D N",
+      "N @click:trigger D D N"
     ],
     "menu-filter": [
       "N l N",
@@ -172,7 +175,8 @@
       "N l N D N",
       "N D l D N @click:submit",
       "N l D @click:plain",
-      "N l D N T"
+      "N l D N T",
+      "@click:trigger @click:trigger N l D N"
     ],
     "popover": [
       "N E @click:trigger",
@@ -196,7 +200,8 @@
       "@click:trigger x y",
       "N x E N",
       "N Shift+Tab N",
-      "N x y @click:plain"
+      "N x y @click:plain",
+      "@click:trigger @click:trigger N x"
     ],
     "dialog": [
       "N E @click:trigger",
@@ -268,7 +273,8 @@
       "N @wait:1300 R U N",
       "N @wait:1300 R L",
       "N @wait:1300 R T",
-      "N @wait:1300 R N D N"
+      "N @wait:1300 R N D N",
+      "@click:trigger @click:trigger D N"
     ],
     "number": [
       "@click:increment @click:submit",

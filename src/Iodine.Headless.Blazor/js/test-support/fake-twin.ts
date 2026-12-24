@@ -14,6 +14,8 @@ export type FakeConnection = 'up' | 'slow' | 'down';
 export interface FakeLine {
   /** Sets the connection's state; `up` delivers what a slow one kept. */
   set(state: FakeConnection): void;
+  /** Delivers the oldest message a slow connection keeps. */
+  deliver(): void;
   /** Sends a message: `arrive` runs when it arrives, and its result settles the call. */
   send<T>(arrive: () => T): Promise<T>;
 }
@@ -30,6 +32,7 @@ export function createFakeLine(): FakeLine {
         arrived.forEach((deliver) => deliver());
       }
     },
+    deliver: () => kept.shift()?.(),
     send(arrive) {
       if (state === 'up') {
         return Promise.resolve(arrive());

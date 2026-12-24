@@ -3553,6 +3553,52 @@ describe('list navigation rows without a Base UI title (port)', () => {
       });
     });
 
+    // ADR 04 Amendments 2026-12-24, "the keys behind a press that closes the popup": in Base UI the second press has closed the list, and the
+    // arrow opens it again. On Server the arrow came between the open and the close, and was dropped with the list the close took away.
+    it.each([
+      ['before the open has come', 0],
+      ['between the open and the close', 1],
+    ])('port: on Server the keys behind a press and one that takes it back open the list again, %s', async (_, answers) => {
+      let attaches = false;
+      const harness = app({
+        attaches: () => attaches,
+        list: { loopFocus: true },
+        session: { onOpenChange: (open) => void (open && harness.showList()), channelAnswers: true },
+        beforeAttach: (element) => {
+          element.setAttribute('aria-haspopup', 'menu');
+          element.setAttribute('data-base-ui-click-trigger', '');
+        },
+      });
+      const { reference } = harness;
+      const { line, changes } = harness.popup;
+      const heard: string[] = [];
+      document.body.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+          heard.push(event.target === reference ? 'Enter on the trigger' : `Enter on ${(event.target as Element).textContent}`);
+        }
+      });
+      reference.focus();
+      line.set('slow');
+      fireClick(reference);
+      fireClick(reference);
+      if (answers > 0) {
+        line.deliver();
+        await settle();
+      }
+      keyDown(reference, 'ArrowDown');
+      if (answers === 0) {
+        line.deliver();
+      }
+      await settle();
+      line.deliver();
+      attaches = true;
+      await settle();
+      keyDown(document.activeElement as HTMLElement, 'Enter');
+
+      line.set('up');
+      await waitFor(() => expect([changes.map(({ open }) => open), heard]).toEqual([[true, false, true], ['Enter on one']]));
+    });
+
     // SEL-POS-10: a placement over the trigger highlights the first item, and on Server C# heard of it a round trip later: the keys
     // behind the press started above the first item, and chose the one before WebAssembly's.
     it.each([
