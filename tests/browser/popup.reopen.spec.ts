@@ -225,8 +225,26 @@ const PRESSED_BEHIND: typeof REOPENED = [
   ['Select', { case: 'select' }, '@trigger ~ Escape @trigger @text', { open: false }],
 ];
 
+// ADR 04 Amendments 2026-12-25, "a Tab in a popup that is about to close": pressed in the popup, or on its trigger, the Tab went to the popup's
+// next control or its guard. The focus came back to the trigger with the close, where the Space opened the popup again.
+const TABBED_BEHIND_CLOSE: typeof REOPENED = [
+  ...(['menu', 'menubar', 'popover', 'dialog'] as const).flatMap((family) => {
+    const name = family[0]!.toUpperCase() + family.slice(1);
+    return [
+      [name, { case: family }, 'Enter Escape Tab Space', { open: false, focus: 'check', checked: true }],
+      [name, { case: family }, 'Enter Escape Shift+Tab', { open: false, focus: 'plain' }],
+      [name, { case: family }, 'Enter ~ Escape Tab Space', { open: false, focus: 'check', checked: true }],
+    ] satisfies typeof REOPENED;
+  }),
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Escape Tab', { open: false, focus: 'check' }],
+  ['Menu', { case: 'menu' }, 'Enter ~ @trigger Tab Space', { open: false, focus: 'check', checked: true }],
+  ['Menubar', { case: 'menubar' }, 'Enter ~ @trigger Tab Space', { open: false, focus: 'check', checked: true }],
+  ['Popover', { case: 'popover' }, 'Enter ~ @trigger Tab Space', { open: false, focus: 'check', checked: true }],
+];
+
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
+  ...TABBED_BEHIND_CLOSE.map((row) => [row, [[40, 50], [75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),
   ...PRESSED_BEHIND.map((row) => [row, [[66, 50], [70, 50], [104, 100], [108, 100], [112, 100], [116, 100]]] as const),
   ...PRESSED_BESIDE.map((row) => [row, [[104, 50], [155, 50], [208, 100], [240, 100], [285, 100], [297, 100]]] as const),
   ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),

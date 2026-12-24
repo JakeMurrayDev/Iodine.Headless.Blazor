@@ -7,7 +7,7 @@
 | Tests | `packages/react/test/popupConformanceTests.tsx`, `test/detachedTriggersConformanceTests.tsx`, `test/viewportConformanceTests.tsx`, `test/popupFocusPropsTests.tsx`; `utils/popups/{store,popupTriggerMap,popupHandle,inlineRect}.test.ts`, `utils/popups/{popupStoreUtils,useTriggerFocusGuards}.test.tsx`, `utils/popups/popupStoreUtils.spec.ts` (type-level only), `utils/{useSwipeDismiss,usePopupViewport}.test.tsx`, `utils/popupStateMapping.test.ts` |
 | Prefix | `PSH` |
 | Status | approved |
-| Revised | 2026-12-24 |
+| Revised | 2026-12-25 |
 | Used by | `dialog.md` (DLG), `alert-dialog.md` (ADL), `drawer.md` (DRW), `popover.md` (POP), `menu.md` (MNU), `context-menu.md` (CTX), `menubar.md` (MBR), `tooltip.md` (TIP), `preview-card.md` (PRV), `select.md` (SEL), `combobox.md` (CMB), `autocomplete.md` (AUT), `navigation-menu.md` (NAV), `toast.md` (TST). See §6 for which pieces each uses. |
 
 ## 1. Purpose
@@ -472,6 +472,7 @@ Keys handled by this mechanism (all others pass through to FLT/UBT/the component
 
 - **PSH-KEY-01** — MUST. When focus arrives on the trigger's after-guard from an element outside the positioner (typically <kbd>Tab</kbd> from the trigger), focus is moved to the popup's before-content guard; the popup is not closed.
   Source: `utils/popups/useTriggerFocusGuards.ts:62-66`, `popover/popup/PopoverPopup.tsx:120-121`. Test: [L4] `useTriggerFocusGuards.test.tsx` (forward direction setup: tab origin is inside, so this path is exercised by `openPopup` + `focusTabOrigin`); none directly.
+  Port note (2026-12-25; ADR 04 Amendments 2026-12-25, "a Tab in a popup that is about to close"; settled by the fix, not by the owner, who may overturn it): on Server a popup whose close C# has still to answer takes no such focus: the <kbd>Tab</kbd> waits and leaves the trigger once the popup has gone.
 - **PSH-KEY-02** — MUST. When focus arrives on the trigger's after-guard from inside the positioner (<kbd>Tab</kbd> past the last popup tabbable), the popup is closed synchronously with reason `focus-out` and `trigger` = the guard element, and focus is then moved to the next tabbable element after the guard (or after the trigger if the guard has been removed) in the *current* tab order, skipping the positioner subtree.
   Source: `utils/popups/useTriggerFocusGuards.ts:38-56,67`. Test: [L4] `useTriggerFocusGuards.test.tsx` "preserves the tab destination after the exit transition with finalFocus as a %s and trigger tabIndex=%s" (forward), "uses the current tab order when an adjacent control is %s during close" (forward).
 - **PSH-KEY-03** — MUST. When focus arrives on the trigger's before-guard (<kbd>Shift</kbd>+<kbd>Tab</kbd> from the trigger), the popup is closed synchronously with reason `focus-out` and `trigger` = the guard element, and focus is moved to the previous tabbable element before the guard (or before the trigger if the guard has been removed), skipping the positioner subtree.

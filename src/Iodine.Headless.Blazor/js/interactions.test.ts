@@ -3900,6 +3900,27 @@ describe('useDismiss', () => {
       expect(seen).toEqual(['Escape@popup', 'ArrowDown@trigger', 'Enter@trigger']);
     });
 
+    // ADR 04 Amendments 2026-12-25, "a Tab in a popup that is about to close": from inside it the browser's Tab goes to its next control or
+    // its guard, and the close brought the focus back to the trigger. From a field outside, a Combobox's input, it leads where Base UI's does.
+    it.each([
+      ['in the popup', 'floating', true],
+      ['in a field outside it', 'field', false],
+    ] as const)('port: on Server a Tab right behind an Escape, pressed %s', async (_, from, waits) => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const field = element('input');
+      popup.attachTrigger(field);
+      const floating = element('div');
+      floating.tabIndex = -1;
+      popup.attachFloating(floating);
+      const pressed = from === 'floating' ? floating : field;
+      pressed.focus();
+
+      keyDown(pressed);
+
+      expect(keyDown(pressed, { key: 'Tab' }).defaultPrevented).toBe(waits);
+    });
+
     // ADR 04 Amendments 2026-12-24, "a tap waits as a press does": a finger's `pointerdown` can begin a scroll, and dropped the keys.
     it.each([
       ['a press drops', 'mouse', ['pointerdown'], []],
@@ -6118,6 +6139,32 @@ describe('port: a trigger request in flight (Server)', () => {
     await Promise.resolve();
 
     expect([popup.open, presses(popup).at(-1), openingTriggerOf(session)]).toEqual([false, true, button]);
+  });
+
+  // ADR 04 Amendments 2026-12-25, "a Tab in a popup that is about to close": the look for keys behind the press ended the hold in the next
+  // frame, as the popup had not come yet. The Tab then met the guard beside the trigger, which leads into the popup, and the focus came back
+  // to the trigger with the close.
+  it.each([
+    ['Shift+Tab waits', { key: 'Tab', shiftKey: true }, false, true],
+    ['a Tab that would meet the guard beside the trigger waits', { key: 'Tab' }, true, true],
+    ['a Tab that meets no guard goes on at once', { key: 'Tab' }, false, false],
+  ])('port: on Server, behind an Escape that takes the press on the trigger back, %s', async (_, key, guarded, waits) => {
+    const popup = harness({ commit: false, deferred: true });
+    popup.attachSession({ session: { dismiss: {} } });
+    const button = element('button');
+    button.setAttribute('data-base-ui-click-trigger', '');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    if (guarded) {
+      element('span').setAttribute('data-base-ui-focus-guard', '');
+    }
+    button.focus();
+    press(button);
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await vi.advanceTimersByTimeAsync(50);
+    const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...key });
+    button.dispatchEvent(event);
+
+    expect([popup.requests.map(({ method }) => method), event.defaultPrevented]).toEqual([['OnPress', 'OnRequest'], waits]);
   });
 
   // ADR 04 Amendments 2026-12-24, "a close asked for counts as closed for the trigger": Enter chooses, Enter opens the list again, Escape,

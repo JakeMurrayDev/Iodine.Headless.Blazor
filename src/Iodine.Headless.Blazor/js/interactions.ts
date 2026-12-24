@@ -3573,6 +3573,24 @@ function editInFadingPopup(hold: EscapeHold, focused: Element | null): void {
   }
 }
 
+// ADR 04 Amendments 2026-12-25, "a Tab in a popup that is about to close": from inside it the browser's Tab goes to its next control or its
+// guard, and from its trigger to the guard that leads into it. The focus came back to the trigger with the close.
+function leadsIntoPopup(hold: EscapeHold, event: Event): boolean {
+  if (hold.choices.some((choice) => choice.tabLeaves === true)) {
+    return false;
+  }
+  const target = getTarget(event) as Element;
+  const guarded = target.nextElementSibling?.hasAttribute(FOCUS_GUARD_ATTRIBUTE) === true;
+  return [...hold.sessions.keys()].some((record) => contains(record.floatingElement, target) || (guarded && record.triggerElements.hasElement(target)));
+}
+
+// Whether C# has still to answer a close the page asked for.
+function holdsBehindClose(hold: EscapeHold): boolean {
+  return [...hold.sessions.keys()].some(
+    (session) => sessions.get(session.token) === session && (session.closeInFlight !== null || session.closeAwaitingAnswer !== null),
+  );
+}
+
 function isBehindEscape(hold: EscapeHold, event: Event): boolean {
   const target = getTarget(event);
   return isElement(target) && isElementOf(hold, target);
@@ -3623,9 +3641,10 @@ function escapeHoldAt(doc: Document, win: Window): EscapeHold {
       return;
     }
     const opens = current.choices.some((choice) => choice.opens !== undefined && choice.pending());
-    // A Tab with no key before it goes on at once, as the next control is the same from the closing popup. Shift+Tab would reach the
-    // trigger from there, which Base UI's has left. Neither is so behind a press that opens a popup.
-    if (kind === 'leave' || (keyEvent.key === 'Tab' && !keyEvent.shiftKey && current.keys.length === 0 && !opens) || current.keys.length >= MAX_KEYS_BEHIND_ESCAPE) {
+    // A Tab with no key before it goes on at once where it leads to the control it reaches in Base UI: from a Combobox's input, or from a
+    // trigger whose popup has not come. Shift+Tab waits with every other key, and so does a Tab behind a press that opens a popup.
+    const goesOn = keyEvent.key === 'Tab' && !keyEvent.shiftKey && current.keys.length === 0 && !opens && !leadsIntoPopup(current, keyEvent);
+    if (kind === 'leave' || goesOn || current.keys.length >= MAX_KEYS_BEHIND_ESCAPE) {
       endEscapeHold(current);
       return;
     }
@@ -3728,6 +3747,8 @@ interface HeldChoice {
   readonly holds: (event: KeyboardEvent) => boolean;
   /** The session a press opens, whose popup the keys are for; not set for a close. */
   readonly opens?: SessionRecord | undefined;
+  /** Whether a Tab in the closing popup leaves it by itself: a choice's popup lets the focus go. */
+  readonly tabLeaves?: boolean;
   /** Whether ArrowLeft and ArrowRight in a field wait too, as they can act in its list. */
   readonly sideArrows?: boolean;
   /** The element outside the popups that has the focus, whose keys wait as well: the filter of the menu around a submenu. */
@@ -3742,7 +3763,7 @@ interface HeldChoice {
  * @returns The hold.
  */
 export function holdKeysBehindChoice(session: InteractionSession, pending: () => boolean): ChoiceHold {
-  return holdBehindAnswer(sessionsAround(session as SessionRecord), { pending, holds: () => true });
+  return holdBehindAnswer(sessionsAround(session as SessionRecord), { pending, holds: () => true, tabLeaves: true });
 }
 
 /**
@@ -3865,8 +3886,8 @@ function holdBehindAnswer(closing: readonly SessionRecord[], choice: HeldChoice)
     }
     if (hold.keys.length > 0) {
       settleEscapeHold(hold, record);
-    } else if (!hold.choices.some((other) => other.pending()) && isCloseEnded(record, doc, activeElement(doc))) {
-      // Nothing was pressed meanwhile.
+    } else if (!hold.choices.some((other) => other.pending()) && !holdsBehindClose(hold) && isCloseEnded(record, doc, activeElement(doc))) {
+      // Nothing was pressed meanwhile, not even an Escape.
       endEscapeHold(hold);
       return;
     }
@@ -4005,10 +4026,7 @@ function settleEscapeHold(hold: EscapeHold, record: SessionRecord): void {
     return;
   }
   hold.sessions.set(record, null);
-  const waiting = [...hold.sessions.keys()].some(
-    (session) => sessions.get(session.token) === session && (session.closeInFlight !== null || session.closeAwaitingAnswer !== null),
-  );
-  if (!waiting && !hold.choices.some((choice) => choice.pending())) {
+  if (!holdsBehindClose(hold) && !hold.choices.some((choice) => choice.pending())) {
     hold.answered = true;
     awaitCloseBehindEscape(hold);
   }
