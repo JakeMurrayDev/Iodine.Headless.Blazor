@@ -36,6 +36,7 @@ import {
   openingTriggerOf,
   requestListOpen,
   resetInteractionsForTest,
+  runKeysAtFocus,
   subscribeCloseSettled,
   takeReferenceFocusOut,
   type CollapsedReopen,
@@ -8009,6 +8010,60 @@ describe("the keys behind a click in a popup, on Server", () => {
 
 // ADR 04 Amendments 2026-12-24, "a Tab behind keys that wait": on a Mac, Option+Tab moves the focus too, except in Firefox, and in Safari it is
 // the key that reaches a button. It dropped the choice that waited before it.
+// ADR 04 Amendments 2026-12-24, "a key that is run again on a checkbox is the checkbox's".
+describe('a key that waited, run on a control that takes no text', () => {
+  const inputOf = (type: string) => Object.assign(document.createElement('input'), { type });
+  const keys = (...names: string[]) => names.map((name) => new KeyboardEvent('keydown', { key: name, code: name === ' ' ? 'Space' : name }));
+  let edits: string[] = [];
+
+  // Chromium's edit command writes into the field that had the caret last, which jsdom has no command for.
+  beforeEach(() => {
+    edits = [];
+    Object.assign(document, {
+      queryCommandSupported: () => true,
+      execCommand: (command: string) => {
+        edits.push(command);
+        return true;
+      },
+    });
+  });
+  afterEach(() => {
+    delete (document as Partial<Document>).execCommand;
+    delete (document as Partial<Document>).queryCommandSupported;
+    document.body.replaceChildren();
+  });
+
+  it.each(['checkbox', 'radio', 'range', 'color', 'file', 'button', 'submit', 'reset', 'image'])('port: on a %s a letter, Backspace, Delete and Home edit no field', async (type) => {
+    const control = inputOf(type);
+    document.body.append(control);
+    control.focus();
+
+    runKeysAtFocus(document, keys('a', 'Backspace', 'Delete', 'Home'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(edits).toEqual([]);
+  });
+
+  it.each([
+    ['checkbox', ' ', 1],
+    ['radio', ' ', 1],
+    ['checkbox', 'Enter', 0],
+    ['submit', ' ', 1],
+    ['submit', 'Enter', 1],
+  ])('port: a %s hears %o as from the keyboard: %i click', async (type, name, clicks) => {
+    const control = inputOf(type);
+    const heard = vi.fn((event: Event) => event.preventDefault());
+    control.addEventListener('click', heard);
+    document.body.append(control);
+    control.focus();
+
+    runKeysAtFocus(document, keys(name));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect([heard.mock.calls.length, edits]).toEqual([clicks, []]);
+  });
+});
+
 describe('behindEscapeKindOf', () => {
   it.each([
     ['Safari on a Mac', { mac: true, webkit: true }, 'keep'],

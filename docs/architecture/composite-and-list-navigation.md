@@ -544,6 +544,7 @@ List navigation attaches `keydown` handlers to the *trigger/reference* element a
   Source: `floating-ui-react/hooks/useListNavigation.ts:551-685,842-914`. Test: [L4] `test/popupListConformanceTests.tsx` "closes on Tab without committing, and moves focus past the trigger", "closes on Escape without committing, and keeps focus on the trigger".
   Port note (2026-11-04, M5 track 1, [issue 159](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues/159); ADR 04 Amendments 2026-11-03 (1)–(3), chosen by the user): green at L4: the popup-list suite's "closes on Tab without committing, and moves focus past the trigger" and "closes on Escape without committing, and keeps focus on the trigger" (Menu, Select, Combobox; §4.14's port note), both modes; list navigation leaves both keys to the dismissal mechanisms (FLT, PSH).
   Port note (2026-12-24; ADR 04 Amendments 2026-12-24, "a Tab behind keys that wait"; settled by the fix, not by the owner, who may overturn it): on Server a Tab behind keys that wait for a choice, or for an opening list to run its Enter, waits with them, and the page then moves the focus along its tab order.
+  Port note (2026-12-24; ADR 04 Amendments 2026-12-24, "a key that is run again on a checkbox is the checkbox's"; settled by the fix, not by the owner, who may overturn it): a key behind such a Tab does on the control it reaches what the browser's would: Space checks a checkbox, and a letter changes nothing there. It was typed into the field that had the caret before.
 
 ### 4.7 Pointer (PTR)
 

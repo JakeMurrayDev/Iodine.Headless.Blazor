@@ -4052,15 +4052,15 @@ export function runKeyBehindEscape(doc: Document, key: KeptKey): void {
   const runs = target.dispatchEvent(down);
   if (runs && key.key === 'Tab') {
     moveByTab(target, key.shiftKey);
+  } else if (runs && key.key === 'Enter' && (isNativeButton(target) || isButtonElement(target) || isValidLinkElement(target))) {
+    target.click();
   } else if (runs && isTypeableElement(target)) {
     runKeyDefault(target, key);
-  } else if (runs && key.key === 'Enter' && (isButtonElement(target) || isValidLinkElement(target))) {
-    target.click();
   }
   const up = new (ownerWindow(target).KeyboardEvent)('keyup', init);
   runBehindEscape.add(up);
   const clicks = target.dispatchEvent(up) && runs;
-  if (clicks && key.key === ' ' && isNativeButton(target)) {
+  if (clicks && key.key === ' ' && (isNativeButton(target) || (target instanceof HTMLInputElement && ['checkbox', 'radio'].includes(target.type)))) {
     target.click();
   }
 }
@@ -9208,6 +9208,10 @@ export function insertText(field: HTMLElement, text: string): void {
   editText(field, 'insertText', text);
 }
 
+// The inputs a letter or an edit changes nothing in. Chromium's edit command writes into the field that had the caret before them, and
+// gives it the focus back.
+const TEXTLESS_INPUTS: ReadonlySet<string> = new Set(['button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit']);
+
 // The default action of a kept key that its keydown left alone: a character, Backspace and Delete edit a text field, Home
 // and End move its caret; Enter in an input submits its form as the browser's implicit submission would (CMB-FRM-07), and in a
 // textarea adds a new line.
@@ -9221,6 +9225,8 @@ export function runKeyDefault(target: HTMLElement, key: KeptKey): void {
     } else if (target instanceof HTMLTextAreaElement) {
       insertText(target, '\n');
     }
+  } else if (target instanceof HTMLInputElement && TEXTLESS_INPUTS.has(target.type)) {
+    return;
   } else if (key.key === 'Backspace') {
     editText(target, 'deleteContentBackward', null);
   } else if (key.key === 'Delete') {

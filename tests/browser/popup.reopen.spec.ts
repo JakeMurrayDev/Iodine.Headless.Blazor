@@ -15,6 +15,10 @@ interface Ending {
   focus?: string;
   /** What the popup's field holds. */
   text?: string;
+  /** What the page's first field holds. */
+  other?: string;
+  /** Whether the page's checkbox is checked. */
+  checked?: boolean;
 }
 
 const REOPENED: [string, Record<string, string>, string, Ending][] = [
@@ -163,12 +167,19 @@ const CLOSED_BY_PART: typeof REOPENED = [
   ['Dialog', { case: 'dialog' }, 'Enter Tab Enter Tab', { open: false, focus: 'check' }],
 ];
 
+// ADR 04 Amendments 2026-12-24, "a key that is run again on a checkbox is the checkbox's": the letter behind the Tab went into the field that
+// had the focus before, and took the focus back there; Space did nothing.
+const AT_CHECKBOX: typeof REOPENED = [
+  ['Menu', { case: 'menu' }, '@other z Tab Tab Enter ArrowDown Enter ArrowDown Enter Tab a', { open: false, ran: 'Open New', focus: 'check', other: 'z' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter ArrowDown Enter Tab Space', { open: false, ran: 'Open New', focus: 'check', checked: true }],
+];
+
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
   ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),
   ...PRESSED_OUTSIDE.map((row) => [row, [[30, 50], [60, 100], [110, 100], [220, 100]]] as const),
   ...PLACED.map((row) => [row, [[110, 50], [110, 100], [150, 100], [220, 100]]] as const),
-  ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG, ...OPENED, ...FILTERED, ...CLOSED, ...PRESSED_AGAIN, ...CLOSED_BY_PART].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
+  ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG, ...OPENED, ...FILTERED, ...CLOSED, ...PRESSED_AGAIN, ...CLOSED_BY_PART, ...AT_CHECKBOX].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
 ];
 
 async function endOf(page: Page, expected: Ending): Promise<Ending> {
@@ -177,7 +188,9 @@ async function endOf(page: Page, expected: Ending): Promise<Ending> {
   const focus = expected.focus !== undefined && (await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.textContent));
   const field = page.getByTestId(/^(inside|filter)$/);
   const text = expected.text !== undefined && (await field.count()) > 0 && (await field.inputValue());
-  return { open: (await page.getByTestId('trigger').getAttribute('aria-expanded')) === 'true', ...(ran && { ran }), ...(focus && { focus }), ...(text !== false && { text }) };
+  const other = expected.other !== undefined && { other: await page.getByTestId('other').inputValue() };
+  const checked = expected.checked !== undefined && { checked: await page.getByTestId('check').isChecked() };
+  return { open: (await page.getByTestId('trigger').getAttribute('aria-expanded')) === 'true', ...(ran && { ran }), ...(focus && { focus }), ...(text !== false && { text }), ...other, ...checked };
 }
 
 for (const [[name, query, steps, ending], speeds] of ROWS) {
