@@ -155,12 +155,13 @@ function stopEvent(event: Event): void {
 }
 
 /**
- * What an item says, without the mark of a chosen one, which a choice before the press can bring.
+ * What an item says, without the mark of a chosen one, which a choice before the press can bring. An item that is hidden itself says the
+ * same: the page hides what is around a popup as it shows.
  * @param node The item.
  * @returns Its text.
  */
 export const spokenText = (node: Node): string =>
-  isElement(node) ? (node.getAttribute('aria-hidden') === 'true' ? '' : [...node.childNodes].map(spokenText).join('')) : (node.nodeValue ?? '');
+  node.nodeType === Node.TEXT_NODE ? node.nodeValue! : [...node.childNodes].filter((child) => !isElement(child) || child.getAttribute('aria-hidden') !== 'true').map(spokenText).join('');
 
 const saysOf = (element: Element): string => `${element.localName} ${element.getAttribute('aria-label') ?? spokenText(element)}`;
 

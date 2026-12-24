@@ -3429,6 +3429,11 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
           return { under: next, expected: [] };
         }],
         ['it stays', (_, pressed) => ({ under: pressed, expected: ['Oslo'] })],
+        // As the list shows, the page marks what is around it.
+        ['it stays, hidden from a screen reader', (first, pressed, next) => {
+          [first, pressed, next].forEach((chip) => chip.setAttribute('aria-hidden', 'true'));
+          return { under: pressed, expected: ['Oslo'] };
+        }],
       ];
       const start = (target: Element): void => {
         target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, isPrimary: true, pointerType: 'touch' }));
