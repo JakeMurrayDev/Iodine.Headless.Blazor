@@ -312,6 +312,33 @@ public sealed class ComboboxChipsTests : IDisposable
         Assert.Equal(["apple", "cherry"], Assert.Single(cut.Instance.ValuesChanges).Values);
     }
 
+    // ComboboxChip.tsx:113, ComboboxInput.tsx:323. The page asks for no removal while the root is disabled or read-only, but on Server it learns of
+    // that later than C#, so a key on its way took a value out of a list the application had just closed to changes.
+    [Theory(DisplayName = "port: a key the page sent before it knew that the root is disabled or read-only removes nothing")]
+    [Trait("Requirement", "CMB-KEY-09")]
+    [InlineData("Disabled", ComboboxTwin.ChipsPart)]
+    [InlineData("ReadOnly", ComboboxTwin.ChipsPart)]
+    [InlineData("Disabled", ComboboxTwin.InputPart)]
+    [InlineData("ReadOnly", ComboboxTwin.InputPart)]
+    public async Task A_key_on_its_way_removes_nothing_from_a_disabled_or_readonly_root(string parameter, string part)
+    {
+        Dictionary<string, object?> root = new() { ["Multiple"] = true, ["DefaultValues"] = (IReadOnlyList<string>)s_values };
+        IRenderedComponent<ComboboxHarness> cut = Render(root, chips: null, followsSelection: true);
+        string apple = cut.Find("[data-testid=chip-apple]").Id!;
+        await ReportOrderAsync(cut, apple, cut.Find("[data-testid=chip-cherry]").Id!);
+        string request = part == ComboboxTwin.ChipsPart
+            ? $$"""{"chipId":"{{apple}}","event":{{ComboboxTestContext.Key("Delete")}},"place":0}"""
+            : $$"""{"event":{{ComboboxTestContext.Key("Backspace")}}}""";
+
+        cut.Render(p => p.Add(x => x.RootParameters, new(root) { [parameter] = true }));
+        await cut.InvokeAsync(() => test.TwinOf(part).OnRemove(request));
+        Assert.Empty(cut.Instance.ValuesChanges);
+
+        cut.Render(p => p.Add(x => x.RootParameters, new(root) { [parameter] = false }));
+        await cut.InvokeAsync(() => test.TwinOf(part).OnRemove(request));
+        Assert.Single(cut.Instance.ValuesChanges);
+    }
+
     // The rows in combobox.keys.spec.ts: while ten render batches wait for the page's answer, Blazor holds back the renders of a change for longer
     // than the turn the container waited, so chips that were about to render counted as passed over, and a press on a remove button did nothing.
     [Theory(DisplayName = "port: while Blazor holds back the renders of a change, the chips' values stay those the page shows")]

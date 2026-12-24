@@ -223,7 +223,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         twin = new ComboboxTwin(services.JSRuntime);
         twin.InputChanged += change => ConsumerTasks.Observe(services.InvokeAsync, () => Store.HandleInputChangeAsync(change.Text, change.Typed, change.Composing, change.Event, change.Seq, change.CompositionEnd, change.Acted, change.Closed), services.DispatchException);
         twin.ClearRequested += request => ConsumerTasks.Observe(services.InvokeAsync, () => EscapeAsync(request), services.DispatchException);
-        twin.RemoveRequested += request => ConsumerTasks.Observe(services.InvokeAsync, () => request.Number > 0 ? Store.RunHeldRemovalAsync(request.Number) : Store.RemoveLastAsync(request.Event), services.DispatchException);
+        twin.RemoveRequested += request => ConsumerTasks.Observe(services.InvokeAsync, () => RemoveAsync(request), services.DispatchException);
         twin.SelectionEventReported += (snapshot, kept) => Store.SetSelectionEvent(snapshot, kept);
         twin.EnterKept += number => Store.KeepEnter(number);
         twin.Decider = Decide;
@@ -753,6 +753,13 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             AcknowledgeKey(request.Number);
         }
     }
+
+    // A held press asks its own remove button whether it still acts. Backspace: ComboboxInput.tsx:323, asked again here, as on Server the page
+    // learns of a change of either later than a key can come.
+    private Task RemoveAsync(ComboboxRequest request) =>
+        request.Number > 0 ? Store.RunHeldRemovalAsync(request.Number)
+        : Disabled || Store.State.ReadOnly ? Task.CompletedTask
+        : Store.RemoveLastAsync(request.Event);
 
     private async Task CloseByEnterAsync(EventSnapshot snapshot, int number)
     {
