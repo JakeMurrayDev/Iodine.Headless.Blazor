@@ -13,6 +13,8 @@ interface Ending {
   ran?: string;
   /** Where the focus is: a test id, or the text of an item. */
   focus?: string;
+  /** What the popup's field holds. */
+  text?: string;
 }
 
 const REOPENED: [string, Record<string, string>, string, Ending][] = [
@@ -106,19 +108,34 @@ const MOVED_ALONG: typeof REOPENED = [
   ['Menubar', { case: 'menubar' }, 'ArrowDown ArrowRight Enter', { open: false, focus: 'edit-menu' }],
 ];
 
+// ADR 04 Amendments 2026-12-24, "the keys behind the press that opens a dialog": in Base UI the popup has the focus by the next key. On Server the key
+// met the trigger: letters were lost, and a Tab and an Enter pressed the page's next button.
+const OPENED: typeof REOPENED = [
+  ['Popover', { case: 'popover' }, 'Enter x y', { open: true, text: 'xy', focus: 'inside' }],
+  ['Popover', { case: 'popover' }, 'Enter Tab Enter', { open: false, focus: 'trigger' }],
+  ['Dialog', { case: 'dialog' }, 'Enter x y', { open: true, text: 'xy', focus: 'inside' }],
+  ['Dialog', { case: 'dialog' }, '@trigger x y', { open: true, text: 'xy', focus: 'inside' }],
+  ['Dialog', { case: 'dialog' }, 'Enter Tab Enter', { open: false, focus: 'trigger' }],
+  ['Dialog', { case: 'dialog' }, 'Enter x Escape Enter y', { open: true, text: 'y', focus: 'inside' }],
+  ['Dialog with a Select', { case: 'dialog-select' }, 'Enter Tab Tab ArrowDown ArrowDown Enter', { open: true, ran: 'Oslo:item-press', focus: 'select' }],
+  ['Dialog with a Select', { case: 'dialog-select' }, 'Enter Tab Tab Enter ArrowDown Enter Tab', { open: true, ran: 'Oslo:item-press', focus: 'inside' }],
+];
+
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
   ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),
   ...PRESSED_OUTSIDE.map((row) => [row, [[30, 50], [60, 100], [110, 100], [220, 100]]] as const),
   ...PLACED.map((row) => [row, [[110, 50], [110, 100], [150, 100], [220, 100]]] as const),
-  ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
+  ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG, ...OPENED].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
 ];
 
-async function endOf(page: Page, withFocus: boolean): Promise<Ending> {
+async function endOf(page: Page, expected: Ending): Promise<Ending> {
   const fixture = page.locator('[data-fixture="form-comparison"]');
   const ran = (await fixture.getAttribute('data-clicks')) || (await fixture.getAttribute('data-value-changes'));
-  const focus = withFocus && (await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.textContent));
-  return { open: (await page.getByTestId('trigger').getAttribute('aria-expanded')) === 'true', ...(ran && { ran }), ...(focus && { focus }) };
+  const focus = expected.focus !== undefined && (await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.textContent));
+  const field = page.getByTestId('inside');
+  const text = expected.text !== undefined && (await field.count()) > 0 && (await field.inputValue());
+  return { open: (await page.getByTestId('trigger').getAttribute('aria-expanded')) === 'true', ...(ran && { ran }), ...(focus && { focus }), ...(text !== false && { text }) };
 }
 
 for (const [[name, query, steps, ending], speeds] of ROWS) {
@@ -144,10 +161,10 @@ for (const [[name, query, steps, ending], speeds] of ROWS) {
         // The person's time, not the page's.
         await page.waitForTimeout(pace);
       }
-      await expect.poll(() => endOf(page, ending.focus !== undefined)).toEqual(ending);
+      await expect.poll(() => endOf(page, ending)).toEqual(ending);
       // Nothing more comes of the steps.
       await page.waitForTimeout(1_500);
-      expect(await endOf(page, ending.focus !== undefined)).toEqual(ending);
+      expect(await endOf(page, ending)).toEqual(ending);
     });
   }
 }

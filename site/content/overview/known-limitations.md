@@ -34,7 +34,7 @@ On Blazor Server your C# runs at the other end of a network connection. The libr
 |---|---|
 | A popup, panel or selection appears one round trip after the click. | Host the server near your users. Use WebAssembly or Auto where that isn't enough. |
 | When a modal dialog opens for the first time, focus moves into it after a few round trips. Measured locally, the median was 13 ms with no network delay, 0.18 s with a 50 ms round trip and 0.44 s with 150 ms. Hiding the rest of the page from assistive technology and locking the scroll lag in the same way. | Set `KeepMounted="true"` on the portal. The popup is then already in the page, and the median was 12 ms even with a 150 ms round trip. |
-| A page's first popup loads its scripts when it opens. A Tab pressed before the `popup` script has arrived can leave the focus on an invisible guard beside the trigger until the next Tab. | Nothing for most apps: later popups aren't affected. |
+| A page's first popup loads its scripts when it opens. In a `NavigationMenu`, or in a popover that opened on hover, a Tab pressed before the `popup` script has arrived can leave the focus on an invisible guard beside the trigger until the next Tab. | Nothing for most apps: later popups aren't affected. |
 | A closed popup leaves the DOM, and `OnOpenChangeComplete` runs, one to two round trips after its exit animation ends. The popup is already hidden by then. | Don't time other work by the popup's removal. |
 | `ClassValue` and `StyleValue` for a value that JavaScript measures, such as the popup's `Side` or the transition status, are applied one round trip late. The matching `data-*` attributes are applied at once. | Style these states with the data attributes, as the [Styling](/handbook/styling) page does. |
 | A typed character that a controlled `Input` rejects shows for a round trip, then disappears. | Accept the text and show a validation message instead, or use `type`, `maxlength` and `pattern`. |
@@ -54,7 +54,7 @@ Keys pressed while a list is still opening wait for it, and then act on the list
 | What you do | What happens |
 |---|---|
 | Use a component in the first moment after it becomes interactive, before its script has loaded. This can also happen in WebAssembly, on the first use. | Arrow keys on tabs or a slider, a press on a number field's step button, a click on a tab, a checkbox, a radio or a switch, and a right click for a context menu do nothing. Text typed in a `Combobox` stays, but its list opens with the next change. |
-| Type right after the press that opens a dialog. | The text is lost until the dialog has the focus. |
+| Type right after a button of your own that opens a dialog from your code. | The text is lost until the dialog has the focus. A `DialogTrigger` and a `PopoverTrigger` keep the keys for their popup. |
 | Press <kbd>Home</kbd> or <kbd>End</kbd> in a page's first popup before its scripts have loaded. This can also happen in WebAssembly. | The key is lost, and the next arrow key starts from the old item. |
 | Open a `Select` or `Menu` again while it is closing. | The keys go to the list that is closing, as in Base UI, and the old value stays. A short closing animation makes this rare. |
 | Press <kbd>Escape</kbd> before a list has appeared. | The list doesn't open, and the keys before <kbd>Escape</kbd> choose nothing. In a submenu, the whole menu closes. |

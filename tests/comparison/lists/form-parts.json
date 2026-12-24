@@ -181,7 +181,13 @@
       "N E @click:trigger @click:plain",
       "N @click:text D",
       "@click:trigger @wait:1300 E @click:trigger @click:text",
-      "@click:trigger @click:trigger @click:text"
+      "@click:trigger @click:trigger @click:text",
+      "N T N N",
+      "N x N",
+      "@click:trigger x y",
+      "N x E N",
+      "N Shift+Tab N",
+      "N x y @click:plain"
     ],
     "dialog": [
       "N E @click:trigger",
@@ -195,7 +201,14 @@
       "N @click:text",
       "N E @click:trigger @click:text",
       "@click:trigger @wait:1300 E @click:trigger @click:text",
-      "@click:trigger @click:plain"
+      "@click:trigger @click:plain",
+      "N T T N",
+      "N x N",
+      "@click:trigger x y",
+      "N x E N",
+      "N Shift+Tab N",
+      "N x y @click:plain",
+      "N x @click:submit"
     ],
     "dialog-select": [
       "N T T D D N T",
@@ -207,7 +220,8 @@
       "N @wait:1500 T T D D N l T",
       "N @wait:1500 T T D D N Shift+Tab",
       "N @wait:1500 T T D D N Shift+Tab N",
-      "N @wait:1500 T T N D N E"
+      "N @wait:1500 T T N D N E",
+      "N x T T D N"
     ],
     "menubar": [
       "N D N",

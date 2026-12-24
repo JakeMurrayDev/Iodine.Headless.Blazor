@@ -58,6 +58,9 @@ const TYPEABLE_SELECTOR = "input:not([type='hidden']):not([disabled]),[contented
 // tooltip/trigger/TooltipTriggerDataAttributes.ts:10, read by isTargetInsideEnabledTrigger.
 const TRIGGER_DISABLED_ATTRIBUTE = 'data-trigger-disabled';
 
+/** Marks a trigger whose press opens a popup that takes the focus: a Dialog's, a Popover's, a Menu's and a Select's (PSH-DOM-16). */
+export const CLICK_TRIGGER_ATTRIBUTE = 'data-base-ui-click-trigger';
+
 // ---------------------------------------------------------------------------------------------------------------
 // The options (mirrors InteractionsOptions in C#)
 // ---------------------------------------------------------------------------------------------------------------
@@ -889,6 +892,8 @@ interface SessionRecord extends InteractionSession {
    * the pending request, the popup counts as open for Escape dismissal (`isOpenForDismissal`).
    */
   pressOpen: PendingRequest | null;
+  /** Whether the open popup's initial focus is still to come (`noteInitialFocus`), or `null` while no focus manager has said so. */
+  initialFocusToCome: (() => boolean) | null;
   /** The trigger whose key made the list ask for an open that awaits C# (`requestListOpen`), or `null`: the popup counts as open for Escape too. */
   listOpen: Element | null;
   /** The input whose typed text made C# open the popup, while that open is on its way (`expectTypedOpen`), or `null`. */
@@ -1030,6 +1035,7 @@ function createSessionRecord(token: string): SessionRecord {
     requestedCloseSequence: 0,
     optimisticOpenEvent: null,
     pressOpen: null,
+    initialFocusToCome: null,
     listOpen: null,
     typedOpen: null,
     inFlight: null,
@@ -3113,7 +3119,7 @@ interface EscapeHold {
   /** The keys, in order; `up` once the key's own keyup was held too. */
   readonly keys: { readonly key: KeptKey; up: boolean }[];
   readonly stops: (() => void)[];
-  /** The choices, and the closes of submenus, the keys wait for as well. */
+  /** The choices, the closes of submenus and the opens of dialogs the keys wait for as well. */
   readonly choices: HeldChoice[];
   /** Whether every close has been answered and the keys wait for the last question or for the focus. */
   answered: boolean;
@@ -3442,14 +3448,19 @@ function escapeHoldAt(doc: Document, win: Window): EscapeHold {
     if (kind === 'pass' || (current.keys.length === 0 && !starts)) {
       return;
     }
+    const opens = current.choices.some((choice) => choice.opens !== undefined && choice.pending());
     // A Tab with no key before it goes on at once, as the next control is the same from the closing popup. Shift+Tab would reach the
-    // trigger from there, which Base UI's has left.
-    if (kind === 'leave' || (keyEvent.key === 'Tab' && !keyEvent.shiftKey && current.keys.length === 0) || current.keys.length >= MAX_KEYS_BEHIND_ESCAPE) {
+    // trigger from there, which Base UI's has left. Neither is so behind a press that opens a popup.
+    if (kind === 'leave' || (keyEvent.key === 'Tab' && !keyEvent.shiftKey && current.keys.length === 0 && !opens) || current.keys.length >= MAX_KEYS_BEHIND_ESCAPE) {
       endEscapeHold(current);
       return;
     }
     keyEvent.preventDefault();
     keyEvent.stopImmediatePropagation();
+    // The key that pressed the trigger, still down: its repeats would press what the popup focuses.
+    if (opens && keyEvent.repeat) {
+      return;
+    }
     current.keys.push({ key: keptKeyOf(keyEvent), up: false });
   };
   // The keyup of a held key goes with it: a native button's Space clicks on its keyup, and a list's item would hear it.
@@ -3489,7 +3500,11 @@ function holdKeysBehindEscape(record: SessionRecord, event: KeyboardEvent): void
     return;
   }
   const hold = escapeHoldAt(doc, win);
-  if (hold.sessions.has(record)) {
+  // The Escape takes the open back: the keys behind it wait for the close instead.
+  const opening = hold.choices.findIndex((choice) => choice.opens === record);
+  if (opening >= 0) {
+    hold.choices.splice(opening, 1);
+  } else if (hold.sessions.has(record)) {
     return;
   }
   hold.sessions.set(record, isElement(target) ? target : null);
@@ -3520,6 +3535,8 @@ export interface ChoiceHold {
 interface HeldChoice {
   readonly pending: () => boolean;
   readonly holds: (event: KeyboardEvent) => boolean;
+  /** The session a press opens, whose popup the keys are for; not set for a close. */
+  readonly opens?: SessionRecord | undefined;
 }
 
 /**
@@ -3530,7 +3547,7 @@ interface HeldChoice {
  * @returns The hold.
  */
 export function holdKeysBehindChoice(session: InteractionSession, pending: () => boolean): ChoiceHold {
-  return holdBehindAnswer(sessionsAround(session as SessionRecord), pending, () => true);
+  return holdBehindAnswer(sessionsAround(session as SessionRecord), { pending, holds: () => true });
 }
 
 /**
@@ -3542,15 +3559,43 @@ export function holdKeysBehindChoice(session: InteractionSession, pending: () =>
  * @returns The hold.
  */
 export function holdKeysBehindSubmenuClose(session: InteractionSession, pending: () => boolean, reopens: (event: KeyboardEvent) => boolean): ChoiceHold {
-  return holdBehindAnswer([session as SessionRecord], pending, reopens);
+  return holdBehindAnswer([session as SessionRecord], { pending, holds: reopens });
 }
 
-function holdBehindAnswer(closing: readonly SessionRecord[], pending: () => boolean, holds: (event: KeyboardEvent) => boolean): ChoiceHold {
+// ADR 04 Amendments 2026-12-24, "the keys behind the press that opens a dialog": Base UI's popup is open from the press's commit and takes
+// the focus a frame later, so the next key meets it. On Server it met the trigger, and a Tab left for the page's next control, where an
+// Enter pressed it; on WebAssembly too while the page's first popup loads its scripts. A list's trigger holds such keys itself (`composite`).
+function holdKeysBehindOpening(record: SessionRecord, request: PendingRequest, trigger: Element): void {
+  if (!trigger.hasAttribute(CLICK_TRIGGER_ATTRIBUTE) || ['menu', 'listbox'].includes(trigger.getAttribute('aria-haspopup') ?? '')) {
+    return;
+  }
+  const pending = (): boolean =>
+    sessions.get(record.token) === record && (record.pressOpen === request || (record.open && (record.initialFocusToCome?.() ?? true)));
+  // The dismissal counts the popup as open for an Escape (`isOpenForDismissal`).
+  holdBehindAnswer([record], { pending, holds: (event) => event.key !== 'Escape', opens: record });
+}
+
+/**
+ * Says whether the initial focus of the session's popup is still to come, for the keys that wait for it.
+ * @param session The session.
+ * @param toCome Whether it is, asked while a key waits.
+ * @param open Whether the popup is open; a closed one has said nothing yet.
+ */
+export function noteInitialFocus(session: InteractionSession, toCome: () => boolean, open: boolean): void {
+  const record = session as SessionRecord;
+  if (open) {
+    record.initialFocusToCome = toCome;
+  } else if (record.initialFocusToCome === toCome) {
+    record.initialFocusToCome = null;
+  }
+}
+
+function holdBehindAnswer(closing: readonly SessionRecord[], choice: HeldChoice): ChoiceHold {
   const record = closing[0]!;
   const doc = ownerDocument(record.floatingElement ?? record.domReferenceElement);
   const win = doc.defaultView;
   if (win === null) {
-    return { pending, drop: () => {} };
+    return { pending: choice.pending, drop: () => {} };
   }
   const hold = escapeHoldAt(doc, win);
   for (const around of closing) {
@@ -3562,8 +3607,8 @@ function holdBehindAnswer(closing: readonly SessionRecord[], pending: () => bool
   hold.answered = false;
   // The session hears of the close a round trip after the page shows it.
   const underWay = (): boolean =>
-    pending() || closing.some((around) => sessions.get(around.token) === around && around.open && around.floatingElement?.matches(PART_OPEN_SELECTOR) !== true);
-  hold.choices.push({ pending: underWay, holds });
+    choice.pending() || closing.some((around) => sessions.get(around.token) === around && around.open && around.floatingElement?.matches(PART_OPEN_SELECTOR) !== true);
+  hold.choices.push({ ...choice, pending: underWay });
   let frame = 0;
   const look = (): void => {
     if (escapeHolds.get(doc) !== hold || hold.answered) {
@@ -3571,7 +3616,7 @@ function holdBehindAnswer(closing: readonly SessionRecord[], pending: () => bool
     }
     if (hold.keys.length > 0) {
       settleEscapeHold(hold, record);
-    } else if (!hold.choices.some((choice) => choice.pending()) && isCloseEnded(record, doc, activeElement(doc))) {
+    } else if (!hold.choices.some((other) => other.pending()) && isCloseEnded(record, doc, activeElement(doc))) {
       // Nothing was pressed meanwhile.
       endEscapeHold(hold);
       return;
@@ -4881,7 +4926,8 @@ function createClickController(context: HandleContext): Controller {
       noteBarMenuOpenRequest(record);
     }
     // ADR 04 Amendments 2026-11-11: before the call, which WebAssembly answers inside.
-    if (nextOpen && (!record.open || record.closeBefore !== null)) {
+    const opens = nextOpen && (!record.open || record.closeBefore !== null);
+    if (opens) {
       setPressOpen(record, request);
     }
     if (channel.synchronous) {
@@ -4890,7 +4936,13 @@ function createClickController(context: HandleContext): Controller {
       // C# ran the press inside the decision: committed (the commit-path update ended the count) or not. The press stays in
       // flight until C# answers it (`ran`): with a consumer callback that awaits, its commit comes after the decision.
       setPressOpen(record, null);
+      if (opens && record.open) {
+        holdKeysBehindOpening(record, request, element);
+      }
       return;
+    }
+    if (opens) {
+      holdKeysBehindOpening(record, request, element);
     }
     decide(channel, PRESS_POINT, event, 'run');
     const call = channel.invoke('OnPress', { ...payload, event: eventInfo(event) });
@@ -9076,8 +9128,6 @@ export function runKeyDefault(target: HTMLElement, key: KeptKey): void {
         target.setSelectionRange(caret, caret);
       }
     }
-  } else if (Array.from(key.key).length === 1) {
-    editText(target, 'insertText', key.key);
   }
 }
 

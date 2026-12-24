@@ -3953,6 +3953,9 @@ describe('list navigation rows without a Base UI title (port)', () => {
     describe('port: behind the click of an item that closes the menu', () => {
       const pointer = { bubbles: true, cancelable: true, composed: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, button: 0 };
 
+      // A press made again runs the keys behind it a frame later, and takes the next test's keys until then.
+      afterEach(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+
       function press(target: Element): void {
         target.dispatchEvent(new PointerEvent('pointerdown', pointer));
         target.dispatchEvent(new PointerEvent('pointerup', pointer));

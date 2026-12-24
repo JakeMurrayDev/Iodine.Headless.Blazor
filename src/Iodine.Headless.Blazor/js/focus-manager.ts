@@ -11,6 +11,7 @@
 import { activeElement, closest, contains, getTarget, isElementVisible, isHTMLElement, isShadowRoot, ownerDocument, ownerWindow, platform, PART_OPEN_SELECTOR } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
 import {
+  CLICK_TRIGGER_ATTRIBUTE,
   acquireSession,
   awaitSessionAnswer,
   claimSessionClose,
@@ -32,6 +33,7 @@ import {
   LIST_QUEUED_FOCUS_KEY,
   manageReferenceFocusOut,
   noteDroppedClose,
+  noteInitialFocus,
   noteInitialFocusArmed,
   POPUP_INITIAL_FOCUS_KEY,
   releaseSession,
@@ -755,7 +757,6 @@ export function resetFocusManagerState(): void {
 
 const FOCUSABLE_ATTRIBUTE = 'data-base-ui-focusable';
 const FOCUS_GUARD_ATTRIBUTE = 'data-base-ui-focus-guard';
-const CLICK_TRIGGER_ATTRIBUTE = 'data-base-ui-click-trigger';
 const PORTAL_ATTRIBUTE = 'data-base-ui-portal';
 const TYPEABLE_SELECTOR =
   "input:not([type='hidden']):not([disabled]),[contenteditable]:not([contenteditable='false']),textarea:not([disabled])";
@@ -1744,6 +1745,10 @@ function attachHandle(
     };
   };
 
+  // Whether the open popup's initial focus is still to come, for the keys that wait for it (`noteInitialFocus`).
+  let isInitialFocusToCome = (): boolean => false;
+  const initialFocusToCome = (): boolean => isInitialFocusToCome();
+
   // Initial focus on open (FLT-FOC-06, A11Y-04), :679-769.
   const initialFocusEffect = (floatingFocusElement: HTMLElement) => {
     // Issue 367 (design point 10-367a (1), chosen by the user 2026-11-27): the arm ends a press-opened bar menu's window,
@@ -1783,7 +1788,11 @@ function attachHandle(
 
     let ended = false;
     let initialFocusMark: PopupInitialFocus | null = null;
+    // Whether the focus has been handed to the queue, or none comes.
+    let decided = false;
+    isInitialFocusToCome = () => !decided || isFocusQueued() || heldInitialFocus !== null;
     const takeInitialFocus = (hadFocusInside = contains(floatingFocusElement, activeElement(doc))): void => {
+      decided = true;
       if (disposed || options.initialFocus === false) {
         return;
       }
@@ -1812,6 +1821,7 @@ function attachHandle(
       // 10-433 (a), chosen by the user 2026-11-30).
       const waiting = session?.dataRef.current;
       if (!target && waiting?.[LIST_QUEUED_FOCUS_KEY] === true && isFocusQueued()) {
+        decided = false;
         requestFrame(() => {
           if (ended) {
             return;
@@ -1820,6 +1830,7 @@ function attachHandle(
           // keeps it. With a focus still queued, the list moved its own, or another came since: wait for that one too.
           if (waiting[LIST_QUEUED_FOCUS_KEY] === true && !isFocusQueued()) {
             delete waiting[LIST_QUEUED_FOCUS_KEY];
+            decided = true;
             return;
           }
           takeInitialFocus(hadFocusInside);
@@ -1929,6 +1940,7 @@ function attachHandle(
 
     return () => {
       ended = true;
+      isInitialFocusToCome = () => false;
       joined?.events.off('openchange', onCommitted);
       stopRepick?.();
       heldInitialFocus = null;
@@ -2266,6 +2278,9 @@ function attachHandle(
     runEffect('initialFocus', open && !disabled && isHTMLElement(floatingFocusElement), [floatingFocusElement], () =>
       initialFocusEffect(floatingFocusElement!),
     );
+    if (session !== null) {
+      noteInitialFocus(session, initialFocusToCome, open && !disposed);
+    }
     runEffect('returnFocus', !disabled && !!floatingFocusElement, [floating, floatingFocusElement, reference, session], () =>
       returnFocusEffect(floating, floatingFocusElement!, reference),
     );

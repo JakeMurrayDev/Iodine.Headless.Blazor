@@ -3785,6 +3785,152 @@ describe('FloatingFocusManager', () => {
       expect(document.activeElement).toBe(app.one);
     });
 
+    // ADR 04 Amendments 2026-12-24, "the keys behind the press that opens a dialog". Base UI's dialog is open from the press's commit and takes
+    // the focus a frame later, so the next key meets it. On Server it met the trigger: a Tab and an Enter pressed the page's next button.
+    describe('the keys behind the press that opens it', () => {
+      function opening(options: Parameters<typeof createPopupHarness>[0] = {}) {
+        const trigger = element('button', 'trigger', { id: 'reference', 'data-base-ui-click-trigger': '' });
+        const next = element('button', 'next');
+        document.body.append(trigger, next);
+        const popup = sessionPopup(options);
+        popup.attachSession({ session: { dismiss: {} } });
+        popup.attachTrigger(trigger, { trigger: { click: {} } });
+        const floating = element('div', undefined, { 'data-open': '' });
+        const one = element('button', 'one');
+        const two = element('input', 'two');
+        floating.append(one, two);
+        const heard: string[] = [];
+        document.body.addEventListener('keydown', (event) => heard.push(`${(event.target as HTMLElement).dataset.testid ?? 'page'} ${event.key}`));
+        for (const button of [next, one]) {
+          button.addEventListener('click', () => heard.push(`${button.dataset.testid} click`));
+        }
+        trigger.focus();
+        const type = (key: string, init: KeyboardEventInit = {}): KeyboardEvent => {
+          const event = new KeyboardEvent('keydown', { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, bubbles: true, cancelable: true, ...init });
+          document.activeElement!.dispatchEvent(event);
+          document.activeElement!.dispatchEvent(new KeyboardEvent('keyup', { key, code: event.code, bubbles: true, cancelable: true }));
+          return event;
+        };
+        // C#'s render of the open popup, and its focus manager.
+        const show = (focusOptions: FocusManagerOptions = {}): void => {
+          document.body.append(floating);
+          popup.attachFloating(floating);
+          attachManager(floating, { modal: false, sessionToken: popup.token, ...focusOptions });
+        };
+        return { trigger, next, popup, floating, one, two, heard, type, show };
+      }
+
+      it.each([['Server', false], ['WebAssembly', true]])('port: on %s they wait until the popup has taken the focus, then act there', async (_, synchronous) => {
+        const app = opening({ synchronous });
+        app.popup.line.set('slow');
+        app.trigger.click();
+        const keys = [app.type('Tab'), app.type('x'), app.type('y')];
+        await settle();
+        expect([keys.map((event) => event.defaultPrevented), app.heard]).toEqual([[true, true, true], []]);
+
+        app.popup.line.set('up');
+        await settle();
+        expect([app.popup.open, app.heard]).toEqual([true, []]);
+
+        app.show();
+        await settle();
+        await settle();
+        expect([app.heard, app.two.value]).toEqual([['one Tab', 'two x', 'two y'], 'xy']);
+      });
+
+      it('port: on Server the first Enter behind the press acts in the popup, not on the trigger', async () => {
+        const app = opening();
+        app.popup.line.set('slow');
+        app.trigger.click();
+        app.type('Enter');
+        app.popup.line.set('up');
+        app.show();
+        await settle();
+        await settle();
+        expect(app.heard).toEqual(['one Enter', 'one click']);
+      });
+
+      it('port: on Server they act on the trigger where the application refuses the open', { tags: ['coverage'] }, async () => {
+        const app = opening({ onOpenChange: (_, details) => details.cancel() });
+        app.popup.line.set('slow');
+        app.trigger.click();
+        app.type('x');
+        app.popup.line.set('up');
+        await settle();
+        await settle();
+        expect([app.popup.open, app.heard]).toEqual([false, ['trigger x']]);
+      });
+
+      it('port: on Server they act where the focus is when the popup takes none', { tags: ['coverage'] }, async () => {
+        const app = opening();
+        app.popup.line.set('slow');
+        app.trigger.click();
+        app.type('x');
+        app.popup.line.set('up');
+        app.show({ initialFocus: false });
+        await settle();
+        await settle();
+        expect(app.heard).toEqual(['trigger x']);
+      });
+
+      it('port: on Server a key held down behind the press repeats only once the popup has the focus', async () => {
+        const app = opening();
+        app.popup.line.set('slow');
+        app.trigger.click();
+        const repeated = app.type('Enter', { repeat: true });
+        app.popup.line.set('up');
+        app.show();
+        await settle();
+        await settle();
+        expect([repeated.defaultPrevented, app.heard]).toEqual([true, []]);
+      });
+
+      it('port: on Server an Escape right behind the press closes the popup, and the keys behind it act on the trigger', { tags: ['coverage'] }, async () => {
+        const app = opening();
+        app.popup.line.set('slow');
+        app.trigger.click();
+        app.type('Escape');
+        app.type('x');
+        expect(app.heard).toEqual([]);
+        app.popup.line.set('up');
+        await settle();
+        await settle();
+        expect([app.popup.open, app.heard]).toEqual([false, ['trigger x']]);
+      });
+
+      it('port: on Server a press the connection lost drops them', async () => {
+        vi.useFakeTimers();
+        try {
+          const app = opening();
+          app.popup.line.set('down');
+          app.trigger.click();
+          app.type('Tab');
+          app.type('Enter');
+          app.popup.line.set('up');
+          await vi.advanceTimersByTimeAsync(30_000);
+          expect([app.popup.open, app.heard, document.activeElement]).toEqual([false, [], app.trigger]);
+          app.type('x');
+          expect(app.heard).toEqual(['trigger x']);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it.each(['menu', 'listbox'])('port: on Server the trigger of a %s leaves them to its list', { tags: ['coverage'] }, async (popup) => {
+        const app = opening();
+        app.trigger.setAttribute('aria-haspopup', popup);
+        app.popup.line.set('slow');
+        app.trigger.click();
+        expect([app.type('x').defaultPrevented, app.heard]).toEqual([false, ['trigger x']]);
+      });
+
+      it('port: on WebAssembly they wait for nothing where the application refuses the open', { tags: ['coverage'] }, async () => {
+        const app = opening({ synchronous: true, onOpenChange: (_, details) => details.cancel() });
+        app.trigger.click();
+        expect([app.popup.open, app.type('x').defaultPrevented, app.heard]).toEqual([false, false, ['trigger x']]);
+      });
+    });
+
     // A close another module asked for, which the connection loses; the next question is answered.
     const loseClose = (token: string): void => {
       const session = getSession(token)!;

@@ -4522,8 +4522,9 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect([clicks, input.value]).toEqual([['apple'], '']);
       await vi.advanceTimersByTimeAsync(200);
       expect([clicks, input.value]).toEqual([['apple'], 'x']);
-      // The next keys wait for nothing.
-      expect([keyDown(input, 'ArrowDown').defaultPrevented, harness.activeIndex, vi.getTimerCount()]).toEqual([true, 1, 1]);
+      // The next keys wait for nothing. Only the timers they start count: one of an earlier test's messages can ask C# again meanwhile.
+      const timers = vi.getTimerCount();
+      expect([keyDown(input, 'ArrowDown').defaultPrevented, harness.activeIndex, vi.getTimerCount() - timers]).toEqual([true, 1, 0]);
     } finally {
       vi.useRealTimers();
     }
