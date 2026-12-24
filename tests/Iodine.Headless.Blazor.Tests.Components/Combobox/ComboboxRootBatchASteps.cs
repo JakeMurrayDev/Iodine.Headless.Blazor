@@ -45,8 +45,13 @@ internal static class ComboboxRootBatchASteps
     /// <param name="cut">The rendered host.</param>
     /// <param name="name">The option's text.</param>
     /// <returns>A task that completes once the click was dispatched.</returns>
-    public static Task ClickOptionAsync(this IRenderedComponent<ComboboxRootBatchAHost> cut, string name) =>
-        cut.InvokeAsync(() => cut.Option(name).Click());
+    public static async Task ClickOptionAsync(this IRenderedComponent<ComboboxRootBatchAHost> cut, string name)
+    {
+        await cut.InvokeAsync(() => cut.Option(name).Click());
+        // A value the page kept is known once its render has run, and the highlight moves in the turn behind it (ADR 04 Amendments
+        // 2026-12-24, "the restored highlight waits for the application's value").
+        await cut.InvokeAsync(static () => { });
+    }
 
     /// <summary>Presses the input as the <c>interactions</c> module reports the press that opens the popup (input-press).</summary>
     /// <param name="cut">The rendered host.</param>
