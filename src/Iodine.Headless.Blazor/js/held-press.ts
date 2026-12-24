@@ -16,7 +16,7 @@
 // nothing chosen. A wait that has gone wrong ends with the channel's bound, which drops them too.
 // WebAssembly commits the choice inside the key, and holds nothing.
 import { activeElement, backdropCutoutId, getTarget, isElement, isHTMLElement, ownerDocument, ownerWindow } from './dom';
-import { behindEscapeKindOf, isHeldKeyRun, keepBehindEscape, keptKeyOf, keysBehindChoice, runKeyBehindEscape, swallowKeyUps, type HeldKeptKey } from './interactions';
+import { behindEscapeKindOf, isHeldKeyRun, isTypeableElement, keepBehindEscape, keptKeyOf, keysBehindChoice, runKeyBehindEscape, swallowKeyUps, type HeldKeptKey } from './interactions';
 import { platform } from './platform';
 
 /** A part whose presses wait behind a choice: a Select's Positioner and a Menu's list, and their triggers before those attach. */
@@ -63,8 +63,8 @@ const MAX_KEYS_BEHIND_PRESS = 64;
 /** One held press: its point and buttons, and how far it has gone. */
 interface HeldPress {
   readonly init: PointerEventInit;
-  /** What a press on the backdrop was aimed at, and where that was: the choice can move it, as the trigger shows another label. */
-  readonly aim: { readonly element: Element; readonly left: number; readonly top: number } | null;
+  /** What the press was aimed at, under a backdrop too, and where that was: the choice can move it, as the trigger shows another label. */
+  readonly aim: { readonly element: Element; readonly bounds: DOMRect } | null;
   /** Whether its `pointerup` (or `pointercancel`) came. */
   ended: boolean;
   /** Whether it has had its `click`, or a task has passed since it ended: nothing more of it comes. */
@@ -123,10 +123,10 @@ function heldPressOf(event: PointerEvent): HeldPress {
   const target = getTarget(event);
   // The backdrop and the Positioner, which covers more than its popup, have that role.
   const covered = isElement(target) && target.getAttribute('role') === 'presentation';
-  const element = covered ? ownerDocument(target).elementsFromPoint(clientX, clientY).find((under) => under.getAttribute('role') !== 'presentation') : undefined;
-  const bounds = element?.getBoundingClientRect();
+  const under = covered ? ownerDocument(target).elementsFromPoint(clientX, clientY).find((other) => other.getAttribute('role') !== 'presentation') : target;
+  const element = isElement(under) ? (controlOf(under) ?? under) : null;
   return {
-    aim: element && bounds ? { element, left: bounds.left, top: bounds.top } : null,
+    aim: element === null ? null : { element, bounds: element.getBoundingClientRect() },
     init: { clientX, clientY, screenX, screenY, ctrlKey, shiftKey, altKey, metaKey, pointerId, pointerType, isPrimary: true, width: 1, height: 1 },
     ended: false,
     settled: false,
@@ -424,16 +424,31 @@ function runHeldKey(win: Window, { key }: HeldKeptKey): void {
   }
 }
 
-// The point of a held press, moved with the element it was aimed at.
+// The point of a held press, moved with the element it was aimed at; in a control, to the same place in it, as the trigger can have
+// grown with its label.
 function movedInit({ init, aim }: HeldPress): PointerEventInit {
-  const bounds = aim?.element.getBoundingClientRect();
-  if (!aim || !bounds || bounds.width === 0 || bounds.height === 0 || (bounds.left === aim.left && bounds.top === aim.top)) {
+  const now = aim?.element.getBoundingClientRect();
+  if (!aim || !now || now.width === 0 || now.height === 0) {
     return init;
   }
-  const x = bounds.left - aim.left;
-  const y = bounds.top - aim.top;
-  return { ...init, clientX: init.clientX! + x, clientY: init.clientY! + y, screenX: init.screenX! + x, screenY: init.screenY! + y };
+  const { bounds, element } = aim;
+  const inControl = controlOf(element) !== null && bounds.width > 0 && bounds.height > 0;
+  const x = now.left - bounds.left + (inControl ? (init.clientX! - bounds.left) * (now.width / bounds.width - 1) : 0);
+  const y = now.top - bounds.top + (inControl ? (init.clientY! - bounds.top) * (now.height / bounds.height - 1) : 0);
+  return x === 0 && y === 0 ? init : { ...init, clientX: init.clientX! + x, clientY: init.clientY! + y, screenX: init.screenX! + x, screenY: init.screenY! + y };
 }
+
+const controlOf = (element: Element): Element | null => element.closest('a[href], button, input, select, textarea, summary, label, [tabindex], [role="option"]');
+
+// ADR 04 Amendments 2026-12-24, "a held press goes to what it was aimed at". Whether a press would meet a control the person did not aim at: one
+// that has moved to the point, or lay under the list the person still saw. In Base UI they saw it there. A part's own elements
+// are what the press waited for: a list the keys before it opened over the point, or the trigger under the closed one.
+function meetsAnother(win: Window, target: Element, { aim }: HeldPress): boolean {
+  const control = controlOf(target);
+  return control !== null && aim !== null && control !== controlOf(aim.element) && !isTypeableElement(control) && !isOwned(win, target);
+}
+
+const isOwned = (win: Window, element: Element): boolean => partsIn(win).some((part) => part.owns(element));
 
 // A held press made again at its point: on what is there now, with the focus a press gives (its nearest focusable ancestor,
 // or none) when no listener prevented its `mousedown`, and a click.
@@ -442,6 +457,12 @@ function runPress(doc: Document, press: HeldPress): void {
   const { clientX = 0, clientY = 0 } = init;
   const target = doc.elementFromPoint(clientX, clientY) ?? doc.body;
   const win = ownerWindow(target);
+  if (meetsAnother(win, target, press)) {
+    // It presses nothing, and the focus goes where the person put it, with the keys behind it: nowhere from the closed list.
+    const { element } = press.aim!;
+    focusByPress(doc, isOwned(win, element) ? doc.body : element);
+    return;
+  }
   const PointerEventOf = win.PointerEvent ?? win.MouseEvent;
   const base: PointerEventInit = { ...init, bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 };
   replaying = true;

@@ -1410,6 +1410,47 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     expect([pointsAsked, heard.at(-1)]).toEqual([[50], 'notes click']);
   });
 
+  // ADR 04 Amendments 2026-12-24, "a held press goes to what it was aimed at". In Firefox the button beside the trigger moved away from the
+  // point, and the point at the middle of an empty trigger lay beside the list that opened over the wider one.
+  it('port: on Server a held press follows the control it was on to where the choice moved it, at the same place in it', async () => {
+    const { trigger, notes, fake, heard, pointsAsked, putUnder, acknowledge } = await render();
+    let bounds = new DOMRect(10, 0, 20, 20);
+    trigger.getBoundingClientRect = () => bounds;
+    press(trigger);
+    bounds = new DOMRect(40, 0, 100, 20);
+    putUnder(trigger);
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
+    await frame();
+    expect([pointsAsked, heard.at(-1), document.activeElement === notes]).toEqual([[90], 'trigger click', false]);
+  });
+
+  it.each([
+    ['the page', 'text'],
+    ['an item of the list', 'item'],
+  ] as const)('port: on Server a held press on %s presses no button that lies at its point by then', async (_, aimed) => {
+    const { item, trigger, backdrop, notes, fake, heard, putUnder, acknowledge } = await render();
+    const text = document.createElement('p');
+    const other = document.createElement('button');
+    other.addEventListener('pointerdown', () => heard.push('other pointerdown'));
+    other.addEventListener('click', () => heard.push('other click'));
+    document.body.append(text, other);
+    trigger.focus();
+    if (aimed === 'text') {
+      putUnder(text);
+      press(backdrop);
+    } else {
+      press(item);
+    }
+    type(trigger, 'x');
+    putUnder(other);
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
+    await frame();
+    await Promise.resolve();
+    expect([heard, document.activeElement, notes.value]).toEqual([[], document.body, '']);
+    text.remove();
+    other.remove();
+  });
+
   it('port: on Server a Tab behind the held press drops it and the letters before it, which then leave nothing chosen', async () => {
     const { trigger, item, fake, heard, acknowledge } = await render();
     press(trigger);
