@@ -8,7 +8,7 @@
 | Docs page | `docs/src/app/(docs)/react/components/select/page.mdx` |
 | Prefix | `SEL` |
 | Status | implemented |
-| Revised | 2026-12-24 |
+| Revised | 2026-12-25 |
 | Builds on | none |
 | Derived by | none |
 | Depends on | [rendering-and-composition](../architecture/rendering-and-composition.md), [event-details-and-reasons](../architecture/event-details-and-reasons.md), [button-behavior](../architecture/button-behavior.md), [field-and-form-infrastructure](../architecture/field-and-form-infrastructure.md), [composite-and-list-navigation](../architecture/composite-and-list-navigation.md), [floating-and-positioning](../architecture/floating-and-positioning.md), [popup-store-and-handles](../architecture/popup-store-and-handles.md), [transitions-and-mounting](../architecture/transitions-and-mounting.md), [shared-utilities](../architecture/shared-utilities.md) |
@@ -1205,6 +1205,7 @@ Select renders the Popup inside the shared focus manager (FLT `FloatingFocusMana
   Source: `select/root/SelectRoot.tsx:369`. Test: [L4] `SelectRoot.test.tsx` "does not bubble Escape from a non-modal select to the popover".
 - **SEL-DIS-02** — MUST. The Root calls the shared dismiss interaction with every option at its default (`select/root/SelectRoot.tsx:369`): `outsidePress: true`, `outsidePressEvent: 'sloppy'` (FLT-API-02), `referencePress` always `false` (FLT-API-07), outside presses bubbling (FLT-API-01). The observable result is per FLT-PTR-26, FLT-PTR-27, FLT-DIS-08 and FLT-DIS-11: an outside press (mouse-like `pointerdown`; for touch, `touchend` within 1 s of the `touchstart` or a scroll-away after it) on an element outside the trigger and the popup — the internal backdrop counts as outside — requests a close with reason `outside-press` and the native event, without committing a value; a press on the trigger is not an outside press (it toggles per SEL-DIS-04). After such a close the field is marked touched and, in `onBlur` mode, validated (SEL-FRM-03/07).
   Source: `select/root/SelectRoot.tsx:303-313,369`, `floating-ui-react/hooks/useDismiss.ts:118-125`; see FLT-API-02, FLT-PTR-26, FLT-PTR-27, FLT-DIS-08, FLT-DIS-11. Test: [L4] `SelectTrigger.test.tsx` "sets data-popup-side to the current popup side" (click on body closes); `SelectRoot.test.tsx` "recomputes positioning before the popup becomes visible again after touch dismiss"; popup-list suite "closes on an outside press without committing". Docs: `CHANGELOG.md v1.0.0-beta.2 "Improve outside press behavior with touch input"`.
+  Port note (2026-12-25; ADR 04 Amendments 2026-12-25, "a press right behind one made again"; settled by the fix, not by the owner, who may overturn it): on Server a press on the page right behind one on the trigger that waited for a close comes after the popup that one opens, and closes it.
 - **SEL-DIS-03** — MUST. Focus leaving the trigger/popup tree closes with reason `focus-out` (SEL-FOC-12, SEL-KEY-11); the field is marked touched and `onBlur`-mode validation runs (SEL-FRM-03/07).
   Source: `select/root/SelectRoot.tsx:303-313`. Test: [L4] `SelectRoot.test.tsx` "validates when the popup is blurred".
 - **SEL-DIS-04** — MUST. Pressing the trigger while open closes with reason `trigger-press` (SEL-PTR-01); a keyboard click on the focused trigger while open does the same (click interaction `toggle: true`, FLT-PTR-03, FLT-ALG-16).

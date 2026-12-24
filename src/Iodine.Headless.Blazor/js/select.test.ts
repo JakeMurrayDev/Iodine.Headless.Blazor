@@ -1524,6 +1524,30 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     expect([type(trigger, 'r').defaultPrevented, heard.at(-1)]).toEqual([false, 'trigger keydown r']);
   });
 
+  // The form comparison of 2026-12-24, `Escape`, a press on the trigger, one on the page: the second came before the first had asked for the
+  // list, which then stayed open.
+  it('port: on Server a press right after the held press was made again, with no key between them, waits for what the first one opens', async () => {
+    const { trigger, notes, fake, heard, putUnder, acknowledge } = await render();
+    press(trigger);
+    let heardAtOnce: string[] | null = null;
+    trigger.addEventListener('click', () => queueMicrotask(() => {
+      putUnder(notes);
+      press(notes);
+      heardAtOnce = heard.slice(5);
+    }));
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
+    await vi.waitFor(() => expect(heardAtOnce).not.toBeNull());
+    expect(heardAtOnce).toEqual([]);
+
+    await frame();
+    await frame();
+    await Promise.resolve();
+    expect(heard.slice(5)).toEqual(['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].map((name) => `notes ${name}`));
+    // The next one is the page's again.
+    press(notes);
+    expect(heard).toHaveLength(15);
+  });
+
   it('port: on Server a press on the backdrop right behind an Enter that chose waits for C#, then gives the page under it the focus and the letters', async () => {
     const { backdrop, notes, item, fake, heard, putUnder, acknowledge } = await render();
     const [activation] = fake.reported<{ number: number }>('OnActivate');

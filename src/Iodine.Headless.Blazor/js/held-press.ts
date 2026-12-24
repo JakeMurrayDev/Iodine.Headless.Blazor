@@ -242,8 +242,9 @@ function hearPresses(win: Window): () => void {
       }
       // A press elsewhere waits for the keys pressed before it, when those wait for a choice.
       const owner = ownerBefore(target);
-      const run = keyRuns.get(win);
-      const after = run !== undefined && run.keys.length > 0 ? run : null;
+      // Behind a press made again it comes after the frame that press takes to open its popup, also with no key between them: sent on at once
+      // it was no outside press of that popup, which stayed open.
+      const after = keyRuns.get(win) ?? null;
       // Nor does the list under a close take one: in Base UI it has gone.
       const inClosing = isClosingPart(win, target);
       if (owner === null && after === null && !inClosing && keysBehindChoice(win.document) === null) {

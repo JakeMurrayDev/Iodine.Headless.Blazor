@@ -5,7 +5,7 @@ import { pointOf, tapAt } from './helpers/touch';
 
 // The owner's list of 2026-12-24, 1 e (ADR 04 Amendments 2026-12-24, "a close asked for counts as closed for the trigger"). In Base UI a popup is
 // closed from the event that closes it, so a press on its trigger opens it again. On Server that press came while the close was on its
-// way, read the popup as open and closed it once more. The steps are keys, and presses as `@<test id>`.
+// way, read the popup as open and closed it once more. The steps are keys, presses as `@<test id>`, and `~`, a look at the open popup.
 
 interface Ending {
   /** Whether the popup is open. */
@@ -219,8 +219,15 @@ const PRESSED_BESIDE: typeof REOPENED = [
   ['Menubar', { case: 'menubar' }, 'Enter @plain @trigger ArrowDown Enter', { open: false, ran: 'New' }],
 ];
 
+// ADR 04 Amendments 2026-12-25, "a press right behind one made again": the press on the trigger waits for the Escape's close and asks for the popup in
+// the frame after it is made again. The one on the page came within that frame, and the popup stayed open.
+const PRESSED_BEHIND: typeof REOPENED = [
+  ['Select', { case: 'select' }, '@trigger ~ Escape @trigger @text', { open: false }],
+];
+
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
+  ...PRESSED_BEHIND.map((row) => [row, [[66, 50], [70, 50], [104, 100], [108, 100], [112, 100], [116, 100]]] as const),
   ...PRESSED_BESIDE.map((row) => [row, [[104, 50], [155, 50], [208, 100], [240, 100], [285, 100], [297, 100]]] as const),
   ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),
   ...PRESSED_OUTSIDE.map((row) => [row, [[30, 50], [60, 100], [110, 100], [220, 100]]] as const),
@@ -270,7 +277,9 @@ function define([name, query, steps, ending]: (typeof REOPENED)[number], speeds:
       const trigger = page.getByTestId('trigger');
       await trigger.focus();
       for (const step of steps.split(' ')) {
-        if (step.startsWith('@')) {
+        if (step === '~') {
+          await page.waitForTimeout(1_300);
+        } else if (step.startsWith('@')) {
           await press(page, await pointOf(page.getByTestId(step.slice(1))));
         } else {
           await page.keyboard.press(step);
