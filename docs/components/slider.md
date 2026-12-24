@@ -8,7 +8,7 @@
 | Docs page | `docs/src/app/(docs)/react/components/slider/page.mdx` |
 | Prefix | `SLD` |
 | Status | implemented |
-| Revised | 2026-12-20 |
+| Revised | 2026-12-24 |
 | Builds on | none |
 | Derived by | none |
 | Depends on | [rendering-and-composition](../architecture/rendering-and-composition.md), [event-details-and-reasons](../architecture/event-details-and-reasons.md), [field-and-form-infrastructure](../architecture/field-and-form-infrastructure.md), [composite-and-list-navigation](../architecture/composite-and-list-navigation.md), [transitions-and-mounting](../architecture/transitions-and-mounting.md), [shared-utilities](../architecture/shared-utilities.md) |
@@ -570,6 +570,7 @@ Let `start` = the first thumb's percent and `end` = the last thumb's percent: in
   Source: `slider/thumb/SliderThumb.tsx:178-180,328`, `internals/labelable-provider/useLabelableId.ts:10-83`, `internals/labelable-provider/LabelableProvider.tsx:12-20`. Test: [L2] `SliderValue.test.tsx` "associates the output with every thumb input" (distinct, non-empty); `SliderLabel.test.tsx` "focuses the registered thumb when composed within a Field"; `SliderRoot.test.tsx` "Field.Label".
 - **SLD-DOM-16** — MUST. The input's `value` MUST track `values[index]` on every render (the number serialized per UTL-DOM-37; `""` when the index has no value), so the browser's `valueAsNumber` matches the displayed value; the input is never left in an uncontrolled state. Port (2026-11-18; decision 14 (a) of the M6 plan, chosen by the user 2026-11-18; ADR 04 Amendments 2026-11-18): C# renders the value initially and keeps it from the attach on; the `slider` module writes the input's `value` after every change it applies and every `update`, so a refused change and a native form reset are repaired. The Writer cell is `C# → JS`.
   Source: `slider/thumb/SliderThumb.tsx:454`; see UTL-DOM-37. Test: [L2] `SliderRoot.test.tsx` "should update aria-valuenow"; `SliderThumb.test.tsx` "handles change events".
+  Port note (2026-12-24; ADR 04 Amendments 2026-12-24, "a submission waits for a slider's change C# has yet to answer"; settled by the fix, not by the owner, who may overturn it): on Server the input shows a new value until C# has answered, also one the application refuses, and the form's submission waits for that answer.
 
 ### 5.7 Value `<output>` element
 

@@ -409,6 +409,61 @@ function key(input: HTMLInputElement, keyName: string, init: KeyboardEventInit =
   return event;
 }
 
+// ADR 04 Amendments 2026-12-24, "a submission waits for a slider's change C# has yet to answer".
+describe('slider module: a form submitted behind a change', () => {
+  const mountInForm = (synchronous = false) => {
+    const slider = mount({}, { synchronous });
+    const form = document.createElement('form');
+    const submit = document.createElement('button');
+    submit.type = 'submit';
+    slider.inputs[0]!.name = 'volume';
+    const sent: string[] = [];
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      sent.push([...new FormData(form).entries()].map(([name, value]) => `${name}=${String(value)}`).join('&'));
+    });
+    document.body.append(form);
+    form.append(slider.root, submit);
+    return { ...slider, submit, sent };
+  };
+
+  it.each([
+    ['takes', { values: [26], revision: 1 }, 'volume=26'],
+    ['refuses', { values: [25], revision: 1, rollback: true }, 'volume=25'],
+  ] as const)('port: on Server the submission waits for a change the application %s, and goes once with what it left', async (_, answer, wanted) => {
+    const { inputs, submit, sent, update } = mountInForm();
+
+    key(inputs[0]!, 'ArrowRight');
+    submit.click();
+    await Promise.resolve();
+    expect(sent).toEqual([]);
+
+    update({ ...answer, values: [...answer.values] });
+    await vi.waitFor(() => expect(sent).toEqual([wanted]));
+    submit.click();
+    expect(sent).toEqual([wanted, wanted]);
+  });
+
+  it('port: a slider that goes away holds no submission', async () => {
+    const { inputs, submit, sent, handle } = mountInForm();
+
+    key(inputs[0]!, 'ArrowRight');
+    submit.click();
+    handle.dispose();
+
+    await vi.waitFor(() => expect(sent).toEqual(['volume=26']));
+  });
+
+  it('port: on WebAssembly a change is answered inside the key, so a submission goes at once', () => {
+    const { inputs, submit, sent } = mountInForm(true);
+
+    key(inputs[0]!, 'ArrowRight');
+    submit.click();
+
+    expect(sent).toEqual(['volume=26']);
+  });
+});
+
 describe('slider module', () => {
   it('port: a key moves the thumb at once and reports the candidate with a revision', () => {
     const { thumbs, inputs, fake } = mount();

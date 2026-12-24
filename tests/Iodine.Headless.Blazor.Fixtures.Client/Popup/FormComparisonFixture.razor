@@ -12,7 +12,8 @@
     - `popover`, `dialog`: with a field (`inside`) and a Close in the popup; `dialog-select`: a Select at the end of a Dialog;
     - `number` (`max`): a NumberField named `amount` that starts at 5, with its step buttons (`value-changes`);
     - `boxes` (`cancel`: the page refuses each change; `keep`: it doesn't apply it; `off`: the boxes send "no" while unchecked): a Checkbox, a Switch and
-      a RadioGroup, with a CheckboxGroup whose parent box (`all`) checks every other one (`value-changes`).
+      a RadioGroup, with a CheckboxGroup whose parent box (`all`) checks every other one (`value-changes`);
+    - `slider` (`cancel`, `keep`): a Slider named `volume` from 0 to 10 that starts at 2, whose `track` has 5 in its middle (`value-changes`).
     `saved` records what the page has been told of the value as C# hears of a submit.
 *@
 <FixtureContainer Name="form-comparison" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync" data-open-changes="@OpenChanges" @attributes="Records">
@@ -147,6 +148,13 @@
                     <CheckboxRoot Name="oslo" Value="Oslo" data-testid="oslo" style="@BoxStyle" aria-label="Oslo" />
                 </CheckboxGroup>
                 break;
+            case "slider":
+                <SliderRoot Name="volume" Max="10" Value="volume" OnValueChange="OnVolume" aria-label="Volume">
+                    <SliderControl data-testid="track" style="width: 100px; height: 10px">
+                        <SliderTrack style="position: relative; height: 10px"><SliderThumb style="width: 10px; height: 10px" /></SliderTrack>
+                    </SliderControl>
+                </SliderRoot>
+                break;
         }
         <input type="checkbox" data-testid="check" />
         <button type="submit" data-testid="submit">Submit</button>
@@ -171,6 +179,7 @@
     private bool mail;
     private string size = "small";
     private IReadOnlyList<string> ports = [];
+    private double volume = 2;
 
     private string? Off => QueryFlag("off") == true ? "no" : null;
 
@@ -218,6 +227,19 @@
         else if (QueryFlag("keep") != true)
         {
             ports = args.Value;
+        }
+    }
+
+    private void OnVolume(ValueChangeEventArgs<double> args)
+    {
+        Told(args.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), args.Details.Reason);
+        if (QueryFlag("cancel") == true)
+        {
+            args.Details.Cancel();
+        }
+        else if (QueryFlag("keep") != true)
+        {
+            volume = args.Value;
         }
     }
 

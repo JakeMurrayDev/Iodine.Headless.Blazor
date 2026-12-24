@@ -41,6 +41,12 @@ const rows: [Record<string, string>, string, string, string, string][] = [
   [{ case: 'boxes', keep: 'true' }, 'other', '@lima @submit', 'size=small', 'Lima'],
   [{ case: 'boxes', off: 'true' }, 'other', '@checkbox @submit', 'agree=on&mail=no&size=small', 'agree=True'],
   [{ case: 'boxes', off: 'true' }, 'other', '@switch @submit', 'agree=no&mail=on&size=small', 'mail=True'],
+  // The slider shows the new value at once, a refused one until C# has answered.
+  [{ case: 'slider' }, 'other', '@track @submit', 'volume=5', '5'],
+  [{ case: 'slider' }, 'other', '@track ArrowRight Enter', 'volume=6', '6'],
+  [{ case: 'slider', cancel: 'true' }, 'other', '@track @submit', 'volume=2', '5'],
+  [{ case: 'slider', cancel: 'true' }, 'other', '@track Enter', 'volume=2', '5'],
+  [{ case: 'slider', keep: 'true' }, 'other', '@track @submit', 'volume=2', '5'],
 ];
 
 /** What the form sent, as the browser would send it: behind the library's own listeners. */

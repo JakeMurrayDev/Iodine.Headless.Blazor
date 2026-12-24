@@ -6,6 +6,7 @@ import { isTouchLikePointerType } from './button';
 import { decide } from './decide';
 import { eventInfo } from './event-info';
 import type { EventInfo } from './event-info';
+import { holdSubmits } from './held-submit';
 import { matchesFocusVisible } from './interactions';
 import { createFrameSlot } from './transitions';
 import { attachTarget, createTwinChannel, disposeOnLost, parseOptions, resolveReference, keyedAttach } from './twin';
@@ -880,6 +881,10 @@ function attachHandle(
     return revision;
   }
 
+  // ADR 04 Amendments 2026-12-24, "a submission waits for a slider's change C# has yet to answer": the inputs show the candidate until then, also
+  // one the application refuses.
+  const submits = twin.synchronous ? null : holdSubmits(root, { form: () => inputs.find((input) => input != null)?.form ?? null, behind: () => pending.size > 0 });
+
   function differs(next: number[]): boolean {
     return options.rawDiffers === true || !sameValues(next, values);
   }
@@ -1507,6 +1512,7 @@ function attachHandle(
     }
     refresh();
     replay?.();
+    submits?.settle();
   }
 
   root.addEventListener('keydown', onKeyDown);
@@ -1554,6 +1560,7 @@ function attachHandle(
         return;
       }
       disposed = true;
+      submits?.dispose();
       stopRequestWatch?.();
       disabledObserver.disconnect();
       stopListening();
