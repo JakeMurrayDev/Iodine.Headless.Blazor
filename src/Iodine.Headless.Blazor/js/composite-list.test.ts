@@ -4253,11 +4253,13 @@ describe('list navigation rows without a Base UI title (port)', () => {
 
     // The third review of the fixes, 2026-12-16: the Enter came before the Tab, so in Base UI its item had run by then. The
     // choice was lost whenever the connection was slower than the keys.
-    describe.each(['Tab', 'Shift+Tab', 'a press elsewhere'])('and %s leaves', (leaving) => {
+    // 2026-12-24: behind a second Tab the list took the focus back, and the Enter meant for the control there ran in the list.
+    describe.each(['Tab', 'Shift+Tab', 'a press elsewhere', 'a Tab and one more'])('and %s leaves', (leaving) => {
       it.each(open)('port: after %s run the item their Enter chose, and the focus stays where the user took it', async (_, request) => {
         const { harness, chosen, commit } = pending({ focusItemOnOpen: true });
         const next = document.createElement('button');
-        harness.reference.after(next);
+        const other = document.createElement('button');
+        harness.reference.after(next, other);
         request(harness);
         keyDown(harness.reference, 'ArrowDown');
         keyDown(harness.reference, 'Enter');
@@ -4272,6 +4274,10 @@ describe('list navigation rows without a Base UI title (port)', () => {
         // The close waits for the item: asked for now, it would end the list before the Enter ran.
         expect(harness.openRequests.length).toBe(asked);
         expect(document.activeElement).toBe(leaving === 'Shift+Tab' ? harness.reference : next);
+        if (leaving === 'a Tab and one more') {
+          // jsdom moves no focus for a Tab.
+          other.focus();
+        }
         const moved: Array<string | null> = [];
         const onFocusIn = (event: FocusEvent): void => void moved.push((event.target as HTMLElement).id || null);
         document.addEventListener('focusin', onFocusIn);
@@ -4283,12 +4289,13 @@ describe('list navigation rows without a Base UI title (port)', () => {
           await settle();
           await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
           if (leaving !== 'Shift+Tab') {
-            expect([document.activeElement, moved]).toEqual([next, []]);
+            expect([document.activeElement, moved]).toEqual([leaving === 'a Tab and one more' ? other : next, []]);
           }
           expect(harness.openRequests.slice(asked).map(({ open: opens, reason }) => [opens, reason])).toEqual([[false, 'focus-out']]);
         } finally {
           document.removeEventListener('focusin', onFocusIn);
           next.remove();
+          other.remove();
         }
       });
     });

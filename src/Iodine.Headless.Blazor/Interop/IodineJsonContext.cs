@@ -86,6 +86,7 @@ namespace Iodine.Headless.Blazor.Interop;
 [JsonSerializable(typeof(SelectAlignedChange))]
 [JsonSerializable(typeof(SelectArrowsVisibility))]
 [JsonSerializable(typeof(SelectTriggerBlur))]
+[JsonSerializable(typeof(SelectValueAwait))]
 // M6 track 4: the `slider` twin's options and payloads (ADR 04 §1's `slider` row).
 [JsonSerializable(typeof(SliderOptions))]
 [JsonSerializable(typeof(SliderValueRequest))]

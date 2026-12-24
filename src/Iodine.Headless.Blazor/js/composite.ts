@@ -1512,6 +1512,7 @@ const heldChoiceQuery = Symbol('iodine.composite.held-choice-query');
 // The review of the issue 541, 544 and 545 fixes (2026-12-21): a reference list handle tells, on its element, what its list
 // shows highlighted, for an input whose text follows the highlight (Autocomplete's Mode Both or Inline).
 const shownHighlightQuery = Symbol('iodine.composite.shown-highlight-query');
+const listMatchHeard = Symbol('iodine.composite.list-match-heard');
 const submenuArrival = Symbol('iodine.composite.submenu-arrival');
 
 // The Select audit's F1 (2026-12-01; ADR 04 Amendments 2026-12-01): a list handle publishes, on its element, the clear of
@@ -1536,6 +1537,7 @@ interface AttachedElement extends HTMLElement {
   [ownKeysClose]?: (close: () => void) => boolean;
   [heldChoiceQuery]?: () => boolean;
   [shownHighlightQuery]?: () => number | null | 'opening';
+  [listMatchHeard]?: () => void;
   [submenuArrival]?: () => void;
   [listHighlightClear]?: (event: Event | undefined) => boolean;
 }
@@ -2549,6 +2551,20 @@ export function listHoldsChoice(element: Element): boolean {
 }
 
 /**
+ * Hears of each letter that chose an item on the closed list of a reference, behind the report of it: a form's submission waits for
+ * that choice.
+ * @param element The reference's element.
+ * @param callback Runs behind the report, or `null` to stop.
+ */
+export function hearListMatch(element: Element, callback: (() => void) | null): void {
+  if (callback === null) {
+    delete (element as AttachedElement)[listMatchHeard];
+  } else {
+    (element as AttachedElement)[listMatchHeard] = callback;
+  }
+}
+
+/**
  * Tells what the list of a reference shows highlighted: `'opening'` while an open the reference asked for awaits C#, or the
  * list's attach, or keys wait for either (`holdListKey` holds a key then); otherwise the highlighted index, or `null` for none
  * or a closed list.
@@ -2900,6 +2916,8 @@ interface HeldKey {
   readonly typeahead: boolean;
   /** Closes the list behind this key: the focus left it. */
   closes?: () => void;
+  /** Whether the focus left the closed list behind this character, so the next one starts a search of its own. */
+  endsSearch?: boolean;
 }
 
 /** One list handle as the shared logic sees it: its element, its channel and its current options. */
@@ -3233,9 +3251,9 @@ function clearOpenFocus(session: InteractionSession): void {
 
 // Where the user took the focus while the list's open awaited C#: neither the list nor its focus manager takes it from there.
 // The mark outlasts a server that is seconds behind, and the attaches that follow the open once it answers again.
-function noteMovedOn(state: ListState, handle: ListHandle, to: Element): void {
+function noteMovedOn(state: ListState, handle: ListHandle, to: Element, follows = false): void {
   const data = handle.session.dataRef.current;
-  const mark: ListMovedOn = { to };
+  const mark: ListMovedOn = { to, follows };
   data[LIST_MOVED_ON_KEY] = mark;
   state.movedOnBound?.();
   state.movedOnBound = handle.channel.whenAnswering(() => {
@@ -3883,6 +3901,7 @@ function onTypeaheadMatch(state: ListState, handle: ListHandle, index: number, e
   }
   const payload: CompositeListMatchReport = { index, event: eventInfo(event) };
   handle.channel.report(LIST_MATCH_REPORT, payload);
+  (handle.element as AttachedElement)[listMatchHeard]?.();
 }
 
 // useTypeahead.ts:205-221: focus leaving the reference and the floating element ends the session.
@@ -3895,11 +3914,13 @@ function typeaheadFocusOut(state: ListState, handle: ListHandle, event: FocusEve
   }
   // The popup is on the page before its list's handle says which element it is: until then it is in a portal of its own.
   const elsewhere = next !== null && (floating !== null || next.closest(`[${PORTAL}]`) === (reference?.closest(`[${PORTAL}]`) ?? null));
-  // The review of 2026-12-01: a closed list's held characters belong to the focused reference; once focus leaves it, a late
-  // attach must not change the value behind the user's back. An open list's keys end with its close, and, as Enter is one of
+  // In Base UI a closed list's characters have chosen by the time the focus leaves (ADR 04 Amendments 2026-12-24, "a submission waits
+  // for the value a Select posts"). An open list's keys end with its close, and, as Enter is one of
   // them (the scenario suite's review, 2026-12-16), with a focus that goes elsewhere: before the open's answer no popup can have
   // taken it, and later a focus that goes nowhere is the page around a modal popup turning inert.
-  if (!state.heldOpen || openingTriggerOf(handle.session) !== null || elsewhere) {
+  if (!state.heldOpen && handle.list().virtual !== true) {
+    keepHeldCharacters(state);
+  } else if (!state.heldOpen || openingTriggerOf(handle.session) !== null || elsewhere) {
     if (handle.list().virtual === true || next === null) {
       // An input's popup closes by its focus manager, which hears of every focus that leaves the input.
       leaveHeldKeys(state);
@@ -4327,6 +4348,20 @@ function dropHeldKeys(state: ListState): void {
   }
 }
 
+// Drops the keys a closed list holds as the focus leaves it, but not the characters before the key that opens it: those choose.
+function keepHeldCharacters(state: ListState): void {
+  const opens = state.heldKeys.findIndex((key) => !key.typeahead);
+  if (opens !== -1) {
+    state.heldKeys.length = opens;
+  }
+  const last = state.heldKeys.at(-1);
+  if (last === undefined) {
+    dropHeldKeys(state);
+  } else {
+    last.endsSearch = true;
+  }
+}
+
 // Drops the held keys as the focus leaves the list, but not those an Enter closed.
 function leaveHeldKeys(state: ListState): void {
   if (state.heldForEnter === 0) {
@@ -4348,7 +4383,7 @@ function closeBehindKeptKeys(state: ListState, to: Element | null, close: () => 
   const waiting = Array.from(state.handles).find((handle) => (handle.element as AttachedElement)[ownKeysClose]?.(behindOwn) === true);
   if (waiting !== undefined) {
     if (to !== null) {
-      noteMovedOn(state, waiting, to);
+      noteMovedOn(state, waiting, to, true);
     }
     return true;
   }
@@ -4362,7 +4397,7 @@ function closeBehindKeptKeys(state: ListState, to: Element | null, close: () => 
     last.followers.push(() => close());
   }
   if (to !== null) {
-    noteMovedOn(state, last.handle, to);
+    noteMovedOn(state, last.handle, to, true);
   }
   return true;
 }
@@ -4649,7 +4684,7 @@ function leaveOpeningList(state: ListState, handle: ListHandle, event: KeyboardE
   stopEvent(event);
   next.focus();
   if (!event.shiftKey) {
-    noteMovedOn(state, handle, next);
+    noteMovedOn(state, handle, next, waits);
   }
   return true;
 }
@@ -4818,6 +4853,10 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
     key.run?.(key.event);
     for (const follower of key.followers) {
       follower(state.heldOpen);
+    }
+    if (key.endsSearch === true) {
+      endTypeaheadSearch(state);
+      previous = null;
     }
     const rest = held.slice(position + 1);
     if (key.event.key === 'Escape' && holdBehindEscape(ownerDocument(key.handle.element), rest.map(({ event }) => event))) {

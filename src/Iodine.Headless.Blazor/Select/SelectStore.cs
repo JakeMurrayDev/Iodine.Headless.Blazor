@@ -59,6 +59,23 @@ internal abstract class SelectStore : PopupLifecycleStore<SelectStoreState>, IFl
     /// <summary>Gets or sets the action the trigger runs when <see cref="PositionerElement"/> is another element, or none.</summary>
     public Action? PositionerChanged { get; set; }
 
+    // SEL-FRM-01, note of 2026-12-24: the hidden inputs answer the question behind a choice, after their own render, so that the
+    // trigger's options follow the value the `form` module writes.
+    /// <summary>Gets the number of the page's last question whether the hidden inputs have the value chosen before it.</summary>
+    public int ValueAwaited { get; private set; }
+
+    /// <summary>Gets the number of the last such question the hidden inputs answered.</summary>
+    public int ValueAnswered { get; private set; }
+
+    /// <summary>Gets or sets the hidden input, where the root names a form the trigger need not be in.</summary>
+    public ElementReference? FormInput { get; private set; }
+
+    /// <summary>Gets or sets the action the hidden inputs run for a question: a render of their own.</summary>
+    public Action? ValueQuestioned { get; set; }
+
+    /// <summary>Gets or sets the action the trigger runs when <see cref="ValueAnswered"/> or <see cref="FormInput"/> changed.</summary>
+    public Action? FormAnswered { get; set; }
+
     /// <summary>Gets or sets the trigger's element, which aligned placement measures.</summary>
     public ElementReference? TriggerElement { get; set; }
 
@@ -254,6 +271,36 @@ internal abstract class SelectStore : PopupLifecycleStore<SelectStoreState>, IFl
     /// <param name="ids">The items' ids, in rendered order.</param>
     /// <returns>A task that completes when a reconciliation request it started has run.</returns>
     public abstract Task PublishOrderAsync(IReadOnlyList<string> ids);
+
+    /// <summary>Takes the page's question whether the hidden inputs have the value chosen before it.</summary>
+    /// <param name="number">The number of the question.</param>
+    public void AwaitValue(int number)
+    {
+        ValueAwaited = number;
+        if (ValueQuestioned is { } render)
+        {
+            render();
+        }
+        else
+        {
+            AnswerValue(number, FormInput);
+        }
+    }
+
+    /// <summary>Answers a question the hidden inputs rendered for, once their value is on its way to the page.</summary>
+    /// <param name="number">The number of the question.</param>
+    /// <param name="input">The hidden input, or <see langword="null"/> where the root names no form.</param>
+    public void AnswerValue(int number, ElementReference? input)
+    {
+        if (number == ValueAnswered && string.Equals(input?.Id, FormInput?.Id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        ValueAnswered = number;
+        FormInput = input;
+        FormAnswered?.Invoke();
+    }
 
     /// <summary>
     /// Activates the item with an id, as a click or a key on it does: its consumer <c>onclick</c>, then the commit; nothing

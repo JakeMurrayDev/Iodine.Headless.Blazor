@@ -675,6 +675,8 @@ export const LIST_MOVED_ON_KEY = 'iodine.composite.movedOn';
 /** The mark of {@link LIST_MOVED_ON_KEY}: the element that has the focus. */
 export interface ListMovedOn {
   readonly to: Element;
+  /** Whether the list only opens to run an item chosen before the focus left: it takes the focus from no other control either. */
+  readonly follows?: boolean;
   /** Whether that open has closed: the next one takes the focus again. */
   closed?: boolean;
 }
@@ -686,7 +688,15 @@ export interface ListMovedOn {
  */
 export function hasMovedOn(session: InteractionSession): boolean {
   const mark = session.dataRef.current[LIST_MOVED_ON_KEY] as ListMovedOn | undefined;
-  return mark !== undefined && activeElement(ownerDocument(mark.to)) === mark.to;
+  if (mark === undefined) {
+    return false;
+  }
+  const doc = ownerDocument(mark.to);
+  const active = activeElement(doc);
+  if (active === mark.to || mark.follows !== true) {
+    return active === mark.to;
+  }
+  return active !== null && active !== doc.body && !contains(session.floatingElement, active) && !contains(session.domReferenceElement, active);
 }
 
 /** The key of the session data slot where the `composite` module takes a close that has to wait for keys (2026-12-16). */
@@ -700,6 +710,29 @@ export const LIST_KEPT_KEYS_KEY = 'iodine.composite.keptKeys';
  * @returns Whether the close waits; otherwise the caller asks for it.
  */
 export type CloseBehindKeptKeys = (to: Element | null, close: () => void) => boolean;
+
+// An Enter that still waits, in the list or at its input, came before what closes the popup: its item runs first (2026-12-23).
+function closeBehindKeptKeys(record: SessionRecord, close: () => void): void {
+  const waits = record.dataRef.current[LIST_KEPT_KEYS_KEY] as CloseBehindKeptKeys | undefined;
+  if (waits?.(null, close) !== true) {
+    close();
+  }
+}
+
+/**
+ * Closes the popup of a trigger, behind the keys its list still holds.
+ * @param trigger The trigger.
+ * @param close Asks for the close.
+ */
+export function closeBehindKeysAt(trigger: Element, close: () => void): void {
+  for (const record of sessions.values()) {
+    if (record.domReferenceElement === trigger || record.triggerElements.hasElement(trigger)) {
+      closeBehindKeptKeys(record, close);
+      return;
+    }
+  }
+  close();
+}
 
 /**
  * The key of the session data slot where this module marks a collapsed reopen: an open requested in the same task as a
@@ -3988,11 +4021,7 @@ function createSessionDismissController(context: HandleContext): Controller {
           state.disarmed = true;
         }
       };
-      // An Enter that still waits, in the list or at its input, came before the press: its item runs first (2026-12-23).
-      const waits = record.dataRef.current[LIST_KEPT_KEYS_KEY] as CloseBehindKeptKeys | undefined;
-      if (waits?.(null, () => (record.open ? close() : undefined)) !== true) {
-        close();
-      }
+      closeBehindKeptKeys(record, () => (record.open ? close() : undefined));
       clearInsideReactTree(record);
     }
 
@@ -6930,7 +6959,7 @@ function createMenuTriggerController(context: HandleContext): Controller {
     if (isMouseWithinBounds(event, element)) {
       return;
     }
-    requestOpenChange(record, channel, false, 'cancel-open', event);
+    closeBehindKeptKeys(record, () => requestOpenChange(record, channel, false, 'cancel-open', event));
   };
 
   // One listener for both paths, as Base UI adds the same function for both and the document keeps one.

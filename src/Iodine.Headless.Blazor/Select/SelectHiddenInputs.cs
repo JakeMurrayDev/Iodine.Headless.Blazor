@@ -21,6 +21,8 @@ internal sealed class SelectHiddenInputs<TValue> : ComponentBase, IDisposable
     private ElementReference input;
     private string? renderedValue;
     private bool handedOver;
+    private int questioned;
+    private Action? questionReceived;
     private int boxedVersion = -1;
     private object? formValue;
     private Func<object?>? getValue;
@@ -63,6 +65,8 @@ internal sealed class SelectHiddenInputs<TValue> : ComponentBase, IDisposable
         subscription.Select(SelectStoreState.TriggerIdSelector);
         subscription.Select(SelectStoreState.HasSelectedValueSelector);
         Store.FieldStateChanged += fieldChanged;
+        questionReceived = StateHasChanged;
+        Store.ValueQuestioned = questionReceived;
         getValue = GetFormValue;
         dirty = IsDirty;
         Root.Field.PendingValueReaction = FlushValueReaction;
@@ -77,6 +81,7 @@ internal sealed class SelectHiddenInputs<TValue> : ComponentBase, IDisposable
         string? name = field.Name;
         bool multiple = state.Multiple;
         string serialized = Serialized(store, multiple);
+        questioned = store.ValueAwaited;
         if (!handedOver)
         {
             renderedValue = serialized;
@@ -129,7 +134,7 @@ internal sealed class SelectHiddenInputs<TValue> : ComponentBase, IDisposable
         SelectStoreState state = store.State;
         SelectField field = Root.Field;
         string serialized = Serialized(store, state.Multiple);
-        await field.AfterRenderAsync(
+        Task sent = field.AfterRenderAsync(
             state.TriggerId,
             state.RootId ?? string.Empty,
             input,
@@ -140,6 +145,9 @@ internal sealed class SelectHiddenInputs<TValue> : ComponentBase, IDisposable
             serialized,
             state.HasSelectedValue,
             dirty!);
+        // The value of the shared input has gone to the `form` module by now, the inputs of several values with the render.
+        store.AnswerValue(questioned, Form is null ? null : input);
+        await sent;
         if (!handedOver && field.TwinAttached.IsCompleted)
         {
             handedOver = true;
@@ -151,6 +159,10 @@ internal sealed class SelectHiddenInputs<TValue> : ComponentBase, IDisposable
     {
         subscription?.Dispose();
         Store.FieldStateChanged -= fieldChanged;
+        if (Store.ValueQuestioned == questionReceived)
+        {
+            Store.ValueQuestioned = null;
+        }
     }
 
     // ADR 05 Amendments 2026-12-03: what this part's after-render reacts to, run before a blur's or a dismissal's commit.

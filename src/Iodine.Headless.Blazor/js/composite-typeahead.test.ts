@@ -499,20 +499,37 @@ describe('typeahead before the list attaches (port)', () => {
     expect([unmounted.matches, unmounted.highlights]).toEqual([[], []]);
   });
 
-  // The review of 2026-12-01: a character held for a closed list is the focused reference's; once focus leaves it, a late
-  // attach must not change the value behind the user's back. Coverage titles, this one and the next: f4c9e647 held nothing,
-  // so they pass there; they are red against this branch's first hold.
-  it('port: the characters a closed list holds are dropped when focus leaves the reference', { tags: ['coverage'] }, () => {
-    const harness = menu({ list: { typeahead: { resetMs: 750, skip: 'attribute' }, mountsWhileClosed: true } });
+  // Base UI has chosen by the time the focus leaves (2026-12-24; the review of 2026-12-01 had the characters dropped with the focus, and
+  // the choice with them). The arrow behind them opens nothing any more, and a letter typed when the focus is back is a new search.
+  it('port: the characters a closed list holds still choose when focus has left the reference, an arrow behind them opens nothing', () => {
+    const harness = menu({ items: ['Cherry', 'Cranberry', 'Rye'], list: { typeahead: { resetMs: 750, skip: 'attribute' }, mountsWhileClosed: true } });
     const outside = document.createElement('button');
     document.body.append(outside);
     harness.reference.focus();
     keyDown(harness.reference, 'c');
+    keyDown(harness.reference, 'ArrowDown');
     outside.focus();
+    harness.reference.focus();
+    keyDown(harness.reference, 'r');
+    outside.focus();
+    expect(harness.matches).toEqual([]);
 
     harness.forceMount();
 
-    expect(harness.matches).toEqual([]);
+    expect([harness.matches.map((match) => match.index), harness.openRequests]).toEqual([[0, 2], []]);
+  });
+
+  it('port: an arrow a closed list holds alone is dropped when focus leaves the reference', { tags: ['coverage'] }, () => {
+    const harness = menu({ list: { typeahead: { resetMs: 750, skip: 'attribute' }, mountsWhileClosed: true } });
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    harness.reference.focus();
+    harness.popup.setOpen(true, 'none');
+    keyDown(harness.reference, 'ArrowDown');
+    outside.focus();
+    harness.setOpen(true);
+
+    expect([harness.matches, harness.highlights.length]).toEqual([[], 0]);
   });
 
   // The review of 2026-12-01: a list that mounts with no items has no order to wait for, so the held keys run at its attach.

@@ -281,7 +281,9 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
         module.Twin.OpenCanceled += snapshot => InvokeObserved(() => current.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.CancelOpen, snapshot)));
         module.Twin.TriggerBlurred += intoPopup => InvokeObserved(() => current.Field?.HandleBlurAsync(intoPopup, current.BoxedValue?.Invoke()) ?? Task.CompletedTask);
         store.FieldStateChanged += fieldChanged;
+        module.Twin.ValueAwaited += current.AwaitValue;
         store.PositionerChanged = () => InvokeObserved(SyncModuleAsync);
+        store.FormAnswered = store.PositionerChanged;
         base.OnInitialized();
     }
 
@@ -512,6 +514,6 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
     private static EventSnapshot FocusSnapshot(string type) => new() { Kind = EventKind.FocusEvent, Type = type };
 
     private Task SyncModuleAsync() => Element is { } element
-        ? module!.SyncAsync(element, new SelectOptions { Part = SelectTwin.TriggerPart, Open = open!.Value }, positioner: store!.PositionerElement)
+        ? module!.SyncAsync(element, new SelectOptions { Part = SelectTwin.TriggerPart, Open = open!.Value, ActivationAck = store!.ValueAnswered }, value: store.FormInput, positioner: store.PositionerElement)
         : Task.CompletedTask;
 }

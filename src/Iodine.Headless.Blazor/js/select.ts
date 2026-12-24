@@ -17,7 +17,7 @@
 // (isElementDisabled), `composite` (clearListHighlight, the scroll arrows' clear of the popup list's highlight; listHoldsChoice)
 // and `platform`.
 import { isElementDisabled } from './button';
-import { clearListHighlight, endListPlacement, listHoldsChoice, setListPlacement, type ListPlacement } from './composite';
+import { clearListHighlight, endListPlacement, hearListMatch, listHoldsChoice, listHoldsKeys, setListPlacement, type ListPlacement } from './composite';
 import {
   activeElement,
   backdropCutoutId,
@@ -38,7 +38,8 @@ import {
 } from './dom';
 import { decide } from './decide';
 import { eventInfo } from './event-info';
-import { behindEscapeKindOf, isOpenAt, isVirtualClick, keptKeyOf, onFocusLeftBehindClose, runKeyBehindEscape, swallowKeyUps, type KeptKey } from './interactions';
+import { holdSubmits } from './held-submit';
+import { behindEscapeKindOf, closeBehindKeysAt, isOpenAt, isVirtualClick, keptKeyOf, onFocusLeftBehindClose, runKeyBehindEscape, swallowKeyUps, type KeptKey } from './interactions';
 import { platform } from './platform';
 import { setAligned } from './positioning';
 import { observeOpenInput } from './transitions';
@@ -127,10 +128,14 @@ export interface SelectOptions extends TwinOptions {
   trigger?: number | null;
   popup?: number | null;
   list?: number | null;
+  /** The trigger's names the hidden input, where the root names a form. */
   value?: number | null;
   positioner?: number | null;
   direction?: 'up' | 'down' | null;
-  /** Issue 547: the number of the last item activation C# ran, sent in an update that follows the renders it made. */
+  /**
+   * Issue 547: the number of the last item activation C# ran, sent in an update that follows the renders it made. The trigger's is the number
+   * of the last `OnValueAwait` it answered, behind the value the hidden input takes.
+   */
   activationAck?: number;
 }
 
@@ -157,6 +162,7 @@ const positioners = new Set<PositionerState>();
 const listHandle = Symbol('iodine.select.list');
 const arrowHandle = Symbol('iodine.select.arrow');
 const triggerHandle = Symbol('iodine.select.trigger');
+const valueChosen = Symbol('iodine.select.value-chosen');
 // The pointer type of the last press on a trigger while its popup was closed, `''` for a key: how the next open is made.
 const lastPress = new WeakMap<Element, string>();
 
@@ -166,6 +172,8 @@ interface SelectElement extends HTMLElement {
   [listHandle]?: TwinHandle;
   [arrowHandle]?: TwinHandle;
   [triggerHandle]?: TwinHandle;
+  /** The trigger's: an item chooses a value that C# has yet to make, so the form's submission waits. */
+  [valueChosen]?: () => void;
 }
 
 /** A part whose presses wait behind a choice made by a key (issue 547): the Positioner, and the trigger before it attaches. */
@@ -417,8 +425,8 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
   // C# has acknowledged it (`activationAck`) and the page shows the close it made; 0 when there is none. The review of the
   // fix (2026-12-21, F2): one the connection lost is no longer waited for (`stopLostWatch`). Its report's delivery tells
   // whether C#'s answer to it came.
-  let keyChoice = 0;
-  let keyDelivery: Delivery = { received: true };
+  let choice = 0;
+  let choiceDelivery: Delivery = { received: true };
   let stopLostWatch = (): void => {};
 
   const popupElement = (): HTMLElement | null => resolve(options.popup);
@@ -901,7 +909,8 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
   // SEL-PTR-08, SEL-PTR-11, SEL-PTR-12: `activate` on WebAssembly runs the item's consumer onclick and the commit inside
   // the click; on Server the activation is reported. A click the item ignores (`ignored`) runs the consumer's onclick
   // alone, as Base UI's mergeProps runs it ahead of the item's own handler (SelectItem.tsx:170-193; the Select audit's F8).
-  // Issue 547: on Server each reported activation is numbered, and one a key made holds the presses on this Select behind it.
+  // Issue 547: on Server each reported activation is numbered, and one a key made holds the presses on this Select behind it. So does one
+  // the mouse made (2026-12-24), but not in a list of several values, which stays open for the next press.
   const activate = (item: HTMLElement, event: MouseEvent, ignored: boolean, byKey: boolean) => {
     const activation = ignored ? { itemId: item.id, ignored: true } : { itemId: item.id };
     if (twin.synchronous) {
@@ -913,35 +922,38 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
     activations += 1;
     const number = activations;
     const delivery = twin.report('OnActivate', { ...activation, number, event: eventInfo(event) });
-    if (byKey) {
-      keyChoice = number;
-      keyDelivery = delivery;
+    if (!ignored) {
+      (resolve(options.trigger) as SelectElement | null)?.[valueChosen]?.();
+    }
+    if (byKey || (!ignored && item.closest('[aria-multiselectable="true"]') === null)) {
+      choice = number;
+      choiceDelivery = delivery;
       stopLostWatch();
       // An activation the connection took is acknowledged never: the press waiting behind it goes with it, and the next one
       // goes on at once.
       stopLostWatch = twin.whenLost(delivery, () => {
-        if (keyChoice === number) {
-          keyChoice = 0;
+        if (choice === number) {
+          choice = 0;
           dropPressHolds(element, resolve(options.trigger));
         }
       });
     }
   };
 
-  // Whether the choice a key made here is still under way, and forgets it once it is over: C# has acknowledged it, and the
+  // Whether the choice made here is still under way, and forgets it once it is over: C# has acknowledged it, and the
   // page and the popup's session show the close it made, or C# kept the list open. The review of the fix (2026-12-21, F4):
   // only such a choice holds a press, not the render of every open, which shows the list open a round trip before its update
   // says so. The complete run of 2026-12-23: an update an earlier render sends late acknowledges the choice too, ahead of the
   // batch that shows the close or of the update that tells the session, which the trigger reads: a press made again in between
   // asked for a close, and the letters behind it chose on the closed trigger.
-  const keyChoicePending = (): boolean => {
-    if (keyChoice === 0) {
+  const ownChoicePending = (): boolean => {
+    if (choice === 0) {
       return false;
     }
-    if ((options.activationAck ?? 0) < keyChoice) {
+    if ((options.activationAck ?? 0) < choice) {
       return true;
     }
-    if (!keyDelivery.received) {
+    if (!choiceDelivery.received) {
       judgeAnswer();
       return true;
     }
@@ -951,7 +963,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
         return true;
       }
     }
-    forgetKeyChoice();
+    forgetChoice();
     return false;
   };
 
@@ -962,18 +974,18 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
   // whether it came is judged a task later (the complete run of 2026-12-23).
   let answerJudge: ReturnType<typeof setTimeout> | null = null;
   const judgeAnswer = (): void => {
-    const judged = keyDelivery;
+    const judged = choiceDelivery;
     answerJudge ??= setTimeout(() => {
       answerJudge = null;
-      if (keyChoice !== 0 && keyDelivery === judged && !judged.received) {
-        forgetKeyChoice();
+      if (choice !== 0 && choiceDelivery === judged && !judged.received) {
+        forgetChoice();
         dropPressHolds(element, resolve(options.trigger));
       }
     }, 0);
   };
 
-  const forgetKeyChoice = (): void => {
-    keyChoice = 0;
+  const forgetChoice = (): void => {
+    choice = 0;
     stopLostWatch();
     stopLostWatch = () => {};
   };
@@ -1112,7 +1124,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
   // own, which can run after this one. The placement measures it, so it waits for the observers of the same render.
   const stopObserving = observeOpenInput(element, PART_OPEN_SELECTOR, () => {
     // Issue 547: the close a choice made shows; the next open is not that choice's.
-    keyChoicePending();
+    ownChoicePending();
     queueMicrotask(() => {
       const next = asShown();
       if (!disposed && (next.open !== options.open || next.mounted !== options.mounted)) {
@@ -1165,7 +1177,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       }
       sync();
       // Issue 547: the acknowledgement of a choice a press waits behind, which the hold sees at its next frame.
-      keyChoicePending();
+      ownChoicePending();
     },
     dispose() {
       if (disposed) {
@@ -1225,7 +1237,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       if (twin.synchronous) {
         return false;
       }
-      if (keyChoicePending()) {
+      if (ownChoicePending()) {
         return true;
       }
       const trigger = resolve(options.trigger);
@@ -1284,6 +1296,8 @@ const MAX_KEYS_BEHIND_PRESS = 64;
 /** One held press: its point and buttons, and how far it has gone. */
 interface HeldPress {
   readonly init: PointerEventInit;
+  /** What a press on the backdrop was aimed at, and where that was: the choice can move it, as the trigger shows another label. */
+  readonly aim: { readonly element: Element; readonly left: number; readonly top: number } | null;
   /** Whether its `pointerup` (or `pointercancel`) came. */
   ended: boolean;
   /** Whether it has had its `click`, or a task has passed since it ended: nothing more of it comes. */
@@ -1337,7 +1351,13 @@ function stopEvent(event: Event): void {
 
 function heldPressOf(event: PointerEvent): HeldPress {
   const { clientX, clientY, screenX, screenY, ctrlKey, shiftKey, altKey, metaKey, pointerId, pointerType } = event;
+  const target = getTarget(event);
+  // The backdrop and the Positioner, which covers more than its popup, have that role.
+  const covered = isElement(target) && target.getAttribute('role') === 'presentation';
+  const element = covered ? ownerDocument(target).elementsFromPoint(clientX, clientY).find((under) => under.getAttribute('role') !== 'presentation') : undefined;
+  const bounds = element?.getBoundingClientRect();
   return {
+    aim: element && bounds ? { element, left: bounds.left, top: bounds.top } : null,
     init: { clientX, clientY, screenX, screenY, ctrlKey, shiftKey, altKey, metaKey, pointerId, pointerType, isPrimary: true, width: 1, height: 1 },
     ended: false,
     settled: false,
@@ -1583,14 +1603,26 @@ function checkHold(hold: PressHold): void {
   hold.win.requestAnimationFrame(next);
 }
 
+// The point of a held press, moved with the element it was aimed at.
+function movedInit({ init, aim }: HeldPress): PointerEventInit {
+  const bounds = aim?.element.getBoundingClientRect();
+  if (!aim || !bounds || bounds.width === 0 || bounds.height === 0 || (bounds.left === aim.left && bounds.top === aim.top)) {
+    return init;
+  }
+  const x = bounds.left - aim.left;
+  const y = bounds.top - aim.top;
+  return { ...init, clientX: init.clientX! + x, clientY: init.clientY! + y, screenX: init.screenX! + x, screenY: init.screenY! + y };
+}
+
 // A held press made again at its point: on what is there now, with the focus a press gives (its nearest focusable ancestor,
 // or none) when no listener prevented its `mousedown`, and a click.
 function runPress(doc: Document, press: HeldPress): void {
-  const { clientX = 0, clientY = 0 } = press.init;
+  const init = movedInit(press);
+  const { clientX = 0, clientY = 0 } = init;
   const target = doc.elementFromPoint(clientX, clientY) ?? doc.body;
   const win = ownerWindow(target);
   const PointerEventOf = win.PointerEvent ?? win.MouseEvent;
-  const base: PointerEventInit = { ...press.init, bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 };
+  const base: PointerEventInit = { ...init, bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 };
   replaying = true;
   try {
     const pointerRuns = target.dispatchEvent(new PointerEventOf('pointerdown', { ...base, buttons: 1, pressure: 0.5 }));
@@ -1792,7 +1824,8 @@ function attachTrigger(element: SelectElement, initial: SelectOptions, twinRefer
     if (isMouseWithinBounds(event, element)) {
       return;
     }
-    twin.report('OnCancelOpen', eventInfo(event));
+    const canceled = eventInfo(event);
+    closeBehindKeysAt(element, () => twin.report('OnCancelOpen', canceled));
   };
 
   // A press on the closed trigger: after a 0 ms macrotask (a Firefox mouseup during the mousedown), the next mouseup.
@@ -1855,6 +1888,35 @@ function attachTrigger(element: SelectElement, initial: SelectOptions, twinRefer
   pressOwners.add(pressOwner);
   const stopHearingPresses = hearPresses(ownerWindow(element));
 
+  // SEL-FRM-01 (ADR 04 Amendments 2026-12-24, "a submission waits for the value a Select posts"): in Base UI the hidden input has the
+  // value once the choice is made. On Server C# makes it a round trip later, so the page asks behind each choice, and the form's
+  // submission waits for the answer, which follows the hidden input's value. It waits for the keys the list holds too.
+  let asked = 0;
+  let forgotten = 0;
+  let stopBound = (): void => {};
+  const answered = () => asked <= Math.max(options.activationAck ?? 0, forgotten);
+  const submits = twin.synchronous
+    ? null
+    : holdSubmits(element, {
+        form: () => resolveReference<HTMLInputElement>(references, options.value, captures)?.form ?? element.closest('form'),
+        behind: () => !answered() || listHoldsKeys(element),
+      });
+  if (submits !== null) {
+    const awaitValue = () => {
+      activations += 1;
+      const number = (asked = activations);
+      twin.report('OnValueAwait', { number });
+      stopBound();
+      // The connection can have taken the choice or its answer.
+      stopBound = twin.whenAnswering(() => {
+        forgotten = number;
+        submits.settle();
+      });
+    };
+    element[valueChosen] = awaitValue;
+    hearListMatch(element, awaitValue);
+  }
+
   element.addEventListener('pointerdown', onPress);
   element.addEventListener('keydown', onPress);
   element.addEventListener('mousedown', onMouseDown);
@@ -1879,6 +1941,10 @@ function attachTrigger(element: SelectElement, initial: SelectOptions, twinRefer
         stop();
       }
       wasOpen = open;
+      if (answered()) {
+        stopBound();
+      }
+      submits?.settle();
     },
     dispose() {
       if (disposed) {
@@ -1894,6 +1960,12 @@ function attachTrigger(element: SelectElement, initial: SelectOptions, twinRefer
       pressOwners.delete(pressOwner);
       releasePressHold(pressOwner);
       stopHearingPresses();
+      stopBound();
+      if (submits !== null) {
+        delete element[valueChosen];
+        hearListMatch(element, null);
+        submits.dispose();
+      }
       delete element[triggerHandle];
     },
   };

@@ -3,10 +3,10 @@
 // handles are attached to a DOM built as the parts render it (a positioner around a popup, a list and items with
 // `role="option"`, the arrows), with the geometry stubbed as Base UI's test stubs it.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { endListPlacement, setListPlacement } from './composite';
+import { endListPlacement, hearListMatch, setListPlacement } from './composite';
 import { styleWriter } from './dom';
 import { attach as attachFocusManager } from './focus-manager';
-import { claimSessionClose, getSession, noteDroppedClose } from './interactions';
+import { claimSessionClose, getSession, LIST_KEPT_KEYS_KEY, noteDroppedClose } from './interactions';
 import { attach, FIRST_PLACEMENT_WAIT_MS, getArrowVisibility, getTargetScrollTop, POSITIONER_PART, SCROLL_ARROW_PART, TRIGGER_PART } from './select';
 import { setAligned } from './positioning';
 import type { TwinHandle } from './twin';
@@ -33,6 +33,7 @@ vi.mock('./composite', async (importOriginal) => {
     ...original,
     setListPlacement: vi.fn(original.setListPlacement),
     endListPlacement: vi.fn(original.endListPlacement),
+    hearListMatch: vi.fn(original.hearListMatch),
     listHoldsChoice: (element: Element) => heldChoice.value ?? original.listHoldsChoice(element),
   };
 });
@@ -1102,6 +1103,110 @@ describe('select module: press and release (port titles)', () => {
     document.body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 206, clientY: 120 }));
     expect(cancels()).toBe(1);
   });
+
+  // 2026-12-24: the release of a press on the form's button took back the open of a list that still held an Enter, and the choice with it.
+  it('port: a release that cancels the open waits behind the keys the opening list holds', () => {
+    vi.useFakeTimers();
+    const popup = createPopupHarness();
+    const trigger = document.createElement('button');
+    document.body.append(trigger);
+    trigger.getBoundingClientRect = () => new DOMRect(100, 100, 100, 40);
+    popup.attachSession();
+    popup.attachTrigger(trigger);
+    const kept: (() => void)[] = [];
+    getSession(popup.token)!.dataRef.current[LIST_KEPT_KEYS_KEY] = (_to: Element | null, close: () => void) => kept.push(close) > 0;
+    const fake = createFakeTwin();
+    handles.push(attach(trigger, JSON.stringify({ part: TRIGGER_PART, open: false }), fake.twin, []));
+    const cancels = () => fake.reported('OnCancelOpen').length;
+
+    trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    vi.advanceTimersByTime(0);
+    document.body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 300, clientY: 120 }));
+    expect([cancels(), kept.length]).toEqual([0, 1]);
+    kept[0]!();
+    expect(cancels()).toBe(1);
+  });
+});
+
+// The owner's list of 2026-12-24, group 2 (ADR 04 Amendments 2026-12-24, "a submission waits for the value a Select posts"): in Base UI
+// the hidden input has the value once the choice is made. On Server C# makes it a round trip later, and the form sent the one from before.
+describe('select module: a form submitted behind a choice (port titles)', () => {
+  function city({ synchronous = false, outside = false } = {}) {
+    const form = document.createElement('form');
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    const hidden = document.createElement('input');
+    const submit = document.createElement('button');
+    const positioner = document.createElement('div');
+    const popup = document.createElement('div');
+    const item = document.createElement('div');
+    item.setAttribute('role', 'option');
+    item.id = 'item-lima';
+    popup.append(item);
+    positioner.append(popup);
+    form.append(hidden, submit);
+    document.body.append(form, positioner);
+    (outside ? document.body : form).append(trigger);
+    const sent: string[] = [];
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      sent.push(hidden.value);
+    });
+    const fake = createFakeTwin({ synchronous, handovers: ['OnActivating'] });
+    const options = { part: TRIGGER_PART, open: true, ...(outside ? { value: 0 } : {}) };
+    const handle = attach(trigger, JSON.stringify(options), fake.twin, [hidden]);
+    handles.push(handle, attach(positioner, JSON.stringify({ part: POSITIONER_PART, open: true, mounted: true, trigger: 0, popup: 1 }), fake.twin, [trigger, popup]));
+    const answer = (activationAck: number) => handle.update(JSON.stringify({ ...options, open: false, activationAck }), [hidden]);
+    return { trigger, hidden, submit, item, fake, sent, handle, answer, asked: () => fake.reported<{ number: number }>('OnValueAwait').map(({ number }) => number) };
+  }
+
+  it.each([['its own form', false], ['the form the root names', true]])('port: on Server %s waits for the answer to the question behind the choice', async (_, outside) => {
+    const { hidden, submit, item, fake, sent, answer, asked } = city({ outside });
+    item.click();
+    expect(fake.reports.map((report) => report.method)).toEqual(['OnActivate', 'OnValueAwait']);
+    submit.click();
+    answer(asked()[0]! - 1);
+    expect(sent).toEqual([]);
+
+    hidden.value = 'Lima';
+    answer(asked()[0]!);
+    await vi.waitFor(() => expect(sent).toEqual(['Lima']));
+  });
+
+  it('port: on Server the form waits for a letter that chose on the closed trigger too', async () => {
+    vi.mocked(hearListMatch).mockClear();
+    const { trigger, hidden, submit, sent, answer, asked } = city();
+    const [element, heard] = vi.mocked(hearListMatch).mock.calls[0]!;
+    expect(element).toBe(trigger);
+    heard!();
+    submit.click();
+    expect(sent).toEqual([]);
+    hidden.value = 'Oslo';
+    answer(asked()[0]!);
+    await vi.waitFor(() => expect(sent).toEqual(['Oslo']));
+  });
+
+  it('port: on Server the form waits no longer for a choice the connection took, nor for a Select that left', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const lost = city();
+    lost.item.click();
+    lost.submit.click();
+    await vi.advanceTimersByTimeAsync(30_000);
+    const left = city();
+    left.item.click();
+    left.submit.click();
+    expect([lost.sent, left.sent]).toEqual([[''], []]);
+    left.handle.dispose();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(left.sent).toEqual(['']);
+  });
+
+  it('port: on WebAssembly nothing is asked and nothing waits', { tags: ['coverage'] }, () => {
+    const { submit, item, sent, asked } = city({ synchronous: true });
+    item.click();
+    submit.click();
+    expect([asked(), sent]).toEqual([[], ['']]);
+  });
 });
 
 // Issue 547 (select.md's port note of 2026-12-20 under SEL-KEY-08): in Base UI an Enter's choice commits inside its keydown, and
@@ -1118,7 +1223,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     await frame();
   });
 
-  async function render(synchronous = false, { loseActivation = false, slow = false } = {}) {
+  async function render(synchronous = false, { loseActivation = false, slow = false, byMouse = false, multiple = false } = {}) {
     const trigger = document.createElement('button');
     const notes = document.createElement('input');
     const backdrop = document.createElement('div');
@@ -1130,6 +1235,9 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     item.id = 'item-lima';
     item.tabIndex = -1;
     popup.append(item);
+    if (multiple) {
+      popup.setAttribute('aria-multiselectable', 'true');
+    }
     positioner.append(popup);
     document.body.append(trigger, notes, backdrop, positioner);
     const fake = createFakeTwin({ synchronous, handovers: ['OnActivating'] });
@@ -1139,7 +1247,9 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     handles.push(handle);
     // What lies under the press once the popup has closed.
     let under: Element = trigger;
-    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => under });
+    const pointsAsked: number[] = [];
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: (x: number) => (pointsAsked.push(x), under) });
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [backdrop, under, document.body] });
     const heard: string[] = [];
     const named = new Map<Element, string>([[trigger, 'trigger'], [notes, 'notes'], [backdrop, 'backdrop'], [item, 'item']]);
     for (const [element, name] of named) {
@@ -1152,7 +1262,11 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     if (loseActivation || slow) {
       fake.line.set(slow ? 'slow' : 'down');
     }
-    item.click();
+    if (byMouse) {
+      press(item);
+    } else {
+      item.click();
+    }
     if (!slow) {
       fake.line.set('up');
     }
@@ -1166,6 +1280,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
       item,
       fake,
       heard,
+      pointsAsked,
       putUnder: (element: Element) => {
         under = element;
       },
@@ -1252,6 +1367,39 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     await frame();
     await Promise.resolve();
     expect([document.activeElement, notes.value, heard.filter((line) => !line.startsWith('notes'))]).toEqual([notes, 'pa', []]);
+  });
+
+  // The form comparison of 2026-12-24: the press met the backdrop of the list, which Base UI had closed by then, and was lost.
+  it('port: on Server a press on the backdrop right behind an item chosen with the mouse waits for C# too', async () => {
+    const { backdrop, notes, fake, heard, putUnder, acknowledge } = await render(false, { byMouse: true });
+    press(backdrop);
+    expect(heard).toEqual([]);
+
+    putUnder(notes);
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
+    await frame();
+    await Promise.resolve();
+    expect([document.activeElement, heard]).toEqual([notes, ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].map((name) => `notes ${name}`)]);
+  });
+
+  it('port: on Server a press right behind an item chosen with the mouse in a list of several values goes on at once: the list stays', { tags: ['coverage'] }, async () => {
+    const { item, heard } = await render(false, { byMouse: true, multiple: true });
+    press(item);
+    expect(heard).toEqual(['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].map((name) => `item ${name}`));
+  });
+
+  // The chosen value's label can move what lies beside the trigger, while the person pressed where they saw it.
+  it('port: on Server a press held on the backdrop follows the element under it to where the choice moved it', async () => {
+    const { backdrop, notes, fake, heard, pointsAsked, putUnder, acknowledge } = await render();
+    putUnder(notes);
+    let left = 10;
+    notes.getBoundingClientRect = () => new DOMRect(left, 0, 50, 20);
+    press(backdrop);
+    left = 40;
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
+    await frame();
+    await Promise.resolve();
+    expect([pointsAsked, heard.at(-1)]).toEqual([[50], 'notes click']);
   });
 
   it('port: on Server a Tab behind the held press drops it and the letters before it, which then leave nothing chosen', async () => {

@@ -58,6 +58,9 @@ internal sealed class SelectTwin(IJSRuntime jsRuntime)
     /// <summary>Occurs when the trigger lost focus, with whether focus moved into the popup.</summary>
     public event Action<bool>? TriggerBlurred;
 
+    /// <summary>Occurs behind a choice, with the number of the question whether the hidden input has the value.</summary>
+    public event Action<int>? ValueAwaited;
+
     /// <summary>Gets or sets the C# chain of the activation decision point.</summary>
     /// <value>
     /// A function that receives the click about to activate the item named by <see cref="PendingActivation"/>, runs the
@@ -116,6 +119,12 @@ internal sealed class SelectTwin(IJSRuntime jsRuntime)
     /// <exception cref="System.Text.Json.JsonException">The payload is not valid.</exception>
     [JSInvokable]
     public void OnTriggerBlur(string payloadJson) => TriggerBlurred?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.SelectTriggerBlur).IntoPopup);
+
+    /// <summary>Receives the question behind a choice, on Server.</summary>
+    /// <param name="payloadJson">The JSON of a <see cref="SelectValueAwait"/>.</param>
+    /// <exception cref="System.Text.Json.JsonException">The payload is not valid.</exception>
+    [JSInvokable]
+    public void OnValueAwait(string payloadJson) => ValueAwaited?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.SelectValueAwait).Number);
 
     /// <inheritdoc />
     /// <remarks>

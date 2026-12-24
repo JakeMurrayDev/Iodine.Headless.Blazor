@@ -15,6 +15,15 @@ const rows: [Record<string, string>, string, string, string, string][] = [
   [{ case: 'number' }, 'input', '@decrement @submit', 'amount=4', '4'],
   [{ case: 'number' }, 'input', '7 @increment Enter', 'amount=58', '58'],
   [{ case: 'number', max: '6' }, 'input', '@increment Enter', 'amount=6', '6'],
+  [{ case: 'select' }, 'trigger', 'ArrowDown ArrowDown Enter @submit', 'city=Oslo', 'Oslo'],
+  [{ case: 'select' }, 'trigger', 'ArrowDown ArrowDown Enter Tab Tab Enter', 'city=Oslo', 'Oslo'],
+  [{ case: 'select' }, 'trigger', 'ArrowDown l i Enter @submit', 'city=Lima', 'Lima'],
+  [{ case: 'select' }, 'trigger', '@trigger ArrowDown Enter @submit', 'city=Oslo', 'Oslo'],
+  [{ case: 'select' }, 'trigger', '@trigger =Oslo @submit', 'city=Oslo', 'Oslo'],
+  [{ case: 'select' }, 'trigger', 'o @submit', 'city=Oslo', 'Oslo'],
+  [{ case: 'select', value: 'Bern' }, 'trigger', 'ArrowDown ArrowDown Enter @submit', 'city=Oslo', 'Oslo'],
+  [{ case: 'select', value: 'Bern' }, 'trigger', 'o Tab Tab Enter', 'city=Oslo', 'Oslo'],
+  [{ case: 'select', multiple: 'true' }, 'trigger', 'ArrowDown ArrowDown Enter Escape @submit', 'city=Oslo', 'Oslo'],
 ];
 
 /** What the form sent, as the browser would send it: behind the library's own listeners. */

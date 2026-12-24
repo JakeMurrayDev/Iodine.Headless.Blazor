@@ -15,6 +15,7 @@ import {
   getNodeAncestors,
   getNodeChildren,
   getSession,
+  LIST_KEPT_KEYS_KEY,
   setOwnKeyHold,
   setOutsidePressGate,
   isTopmostOpenSession,
@@ -8277,6 +8278,20 @@ describe('Menu', () => {
       mouse(outside.outside, 'mouseup', { clientX: 300, clientY: 300 });
       expect(changesSince(outside.menu, outsideMark)).toEqual([[false, 'cancel-open']]);
       expect(outside.menu.changes.at(-1)?.details.event?.type).toBe('mouseup');
+    });
+
+    // 2026-12-24: the release of a press elsewhere took back the open of a list that still held an Enter, and the item with it.
+    it('port: a release that cancels the open waits behind the keys the opening list holds', () => {
+      const tree = releaseTree();
+      const kept: (() => void)[] = [];
+      getSession(tree.menu.token)!.dataRef.current[LIST_KEPT_KEYS_KEY] = (_to: Element | null, close: () => void) => kept.push(close) > 0;
+      mouse(tree.trigger, 'mousedown');
+      tree.menu.setOpen(true, 'trigger-press', tree.trigger.id);
+      const mark = tree.menu.changes.length;
+      mouse(tree.outside, 'mouseup', { clientX: 300, clientY: 300 });
+      expect([changesSince(tree.menu, mark), kept.length]).toEqual([[], 1]);
+      kept[0]!();
+      expect(changesSince(tree.menu, mark)).toEqual([[false, 'cancel-open']]);
     });
 
     it('port: after the trigger\'s hover open, a release outside the trigger, its bounds and the tree cancels the open', () => {

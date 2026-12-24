@@ -14,7 +14,8 @@
     `saved` records what the page has been told of the value as C# hears of a submit.
 *@
 <FixtureContainer Name="form-comparison" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync" data-open-changes="@OpenChanges" @attributes="Records">
-    <form @onsubmit="@(() => Record("saved", told))" @onsubmit:preventDefault>
+    @* Nearer to the top than 20 px a Select's list opens beside its trigger, which WebKit's smaller controls were. *@
+    <form style="margin-top: 40px" @onsubmit="@(() => Record("saved", told))" @onsubmit:preventDefault>
         <input data-testid="other" />
         <button type="button" data-testid="plain">Plain</button>
         @switch (Case)

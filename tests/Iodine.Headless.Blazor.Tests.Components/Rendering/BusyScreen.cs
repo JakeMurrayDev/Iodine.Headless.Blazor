@@ -8,7 +8,7 @@ namespace Iodine.Headless.Blazor.Tests.Components;
 /// wait for the client's acknowledgement: the held work runs inside a render batch, where the renderer queues every render.
 /// </summary>
 /// <typeparam name="TValue">The type of the value.</typeparam>
-internal sealed class BusyScreen<TValue> : ComponentBase
+public sealed class BusyScreen<TValue> : ComponentBase
 {
     private Queue queue = null!;
 

@@ -95,4 +95,91 @@
         Assert.Equal(["b"], changes);
         Assert.Contains("\"activationAck\":4", LastSelectOptions("\"part\":\"positioner\"")!, StringComparison.Ordinal);
     }
+
+    // The owner's list of 2026-12-24, group 2 (ADR 04 Amendments 2026-12-24, "a submission waits for the value a Select posts").
+    [Theory(DisplayName = "port: the question behind a choice is answered on the trigger once the hidden inputs have the value")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "SEL-FRM-01")]
+    public async Task The_question_behind_a_choice_is_answered_once_the_hidden_inputs_have_the_value(bool refused)
+    {
+        IRenderedComponent<SelectHost> cut = RenderSelect(@<BusyScreen TValue="string">
+            <SelectRoot TValue="string" Name="city" DefaultValue="@("a")" OnValueChange="e => { if (refused) { e.Details.Cancel(); } }">
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectPortal>
+                    <SelectPositioner AlignItemWithTrigger="false">
+                        <SelectPopup>
+                            <SelectItem Value="@("a")">a</SelectItem>
+                            <SelectItem Value="@("b")">b</SelectItem>
+                        </SelectPopup>
+                    </SelectPositioner>
+                </SelectPortal>
+            </SelectRoot>
+        </BusyScreen>);
+        await OpenAsync(cut);
+        List<string?> postedAtAnswer = [];
+        SelectHandle.SetupVoid("update", invocation =>
+        {
+            if (invocation.Arguments[0] is string json && json.Contains("\"part\":\"trigger\"", StringComparison.Ordinal) && json.Contains("\"activationAck\":3", StringComparison.Ordinal))
+            {
+                postedAtAnswer.Add(this.InputOptions()?.Value);
+            }
+
+            return false;
+        });
+
+        SelectTwin trigger = SelectTwinOf("\"part\":\"trigger\"")!;
+        SelectTwin positioner = SelectTwinOf("\"part\":\"positioner\"")!;
+        string b = cut.FindAll("[role=\"option\"]")[1].Id!;
+        // One packet can carry both reports, and the renders wait for the page's acknowledgement of earlier ones.
+        await cut.FindComponent<BusyScreen<string>>().Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            positioner.OnActivate($$"""{"itemId":"{{b}}","number":2,"event":{{Click()}}}""");
+            trigger.OnValueAwait("""{"number":3}""");
+        });
+
+        cut.WaitForAssertion(() => Assert.Equal([refused ? "a" : "b"], postedAtAnswer));
+    }
+
+    [Fact(DisplayName = "port: the question behind a choice in a list of several values is answered behind the render of its hidden inputs, with the shared input where the root names a form")]
+    [Trait("Requirement", "SEL-FRM-01")]
+    public async Task The_question_behind_a_choice_of_several_values_is_answered_behind_the_render_of_its_inputs()
+    {
+        IRenderedComponent<SelectHost> cut = RenderSelect(@<BusyScreen TValue="string">
+            <SelectRoot TValue="string" Name="city" Form="order" Multiple="true">
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectPortal>
+                    <SelectPositioner AlignItemWithTrigger="false">
+                        <SelectPopup>
+                            <SelectItem Value="@("a")">a</SelectItem>
+                            <SelectItem Value="@("b")">b</SelectItem>
+                        </SelectPopup>
+                    </SelectPositioner>
+                </SelectPortal>
+            </SelectRoot>
+        </BusyScreen>);
+        Assert.Contains("\"value\":0", LastSelectOptions("\"part\":\"trigger\"")!, StringComparison.Ordinal);
+        await OpenAsync(cut);
+        List<int> inputsAtAnswer = [];
+        SelectHandle.SetupVoid("update", invocation =>
+        {
+            if (invocation.Arguments[0] is string json && json.Contains("\"part\":\"trigger\"", StringComparison.Ordinal) && json.Contains("\"activationAck\":3", StringComparison.Ordinal))
+            {
+                inputsAtAnswer.Add(cut.FindAll("input[type=\"hidden\"][name=\"city\"][form=\"order\"]").Count);
+            }
+
+            return false;
+        });
+
+        SelectTwin trigger = SelectTwinOf("\"part\":\"trigger\"")!;
+        SelectTwin positioner = SelectTwinOf("\"part\":\"positioner\"")!;
+        string b = cut.FindAll("[role=\"option\"]")[1].Id!;
+        await cut.FindComponent<BusyScreen<string>>().Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            positioner.OnActivate($$"""{"itemId":"{{b}}","number":2,"event":{{Click()}}}""");
+            trigger.OnValueAwait("""{"number":3}""");
+        });
+
+        cut.WaitForAssertion(() => Assert.Equal([1], inputsAtAnswer));
+    }
 }
