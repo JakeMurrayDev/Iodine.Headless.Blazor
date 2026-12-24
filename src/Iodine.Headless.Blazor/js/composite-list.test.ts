@@ -4427,6 +4427,32 @@ describe('list navigation rows without a Base UI title (port)', () => {
         await waitFor(() => expect(heard).toEqual(['l on the trigger', 'page click']));
       });
 
+      // ADR 04 Amendments 2026-12-25, "the keys behind the arrow that opens a menu with a filter": they waited behind a press on the trigger only.
+      it('on Server the keys behind the arrow that opens a menu with a filter wait for its field', async () => {
+        const harness = app({
+          list: { virtual: true, loopFocus: true },
+          beforeAttach: (element) => {
+            element.setAttribute('aria-haspopup', 'dialog');
+            element.setAttribute('data-base-ui-click-trigger', '');
+          },
+        });
+        const { reference } = harness;
+        reference.focus();
+        const heard: string[] = [];
+        reference.addEventListener('keydown', ({ key }) => heard.push(key));
+        harness.popup.line.set('slow');
+        keyDown(reference, 'ArrowDown');
+        const enter = keyDown(reference, 'Enter');
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        expect([enter.defaultPrevented, heard]).toEqual([true, ['ArrowDown']]);
+
+        // The application closes the menu again, so the key is the trigger's.
+        harness.popup.line.set('up');
+        await settle();
+        harness.setOpen(false);
+        await waitFor(() => expect(heard).toEqual(['ArrowDown', 'Enter']));
+      });
+
       // ADR 04 Amendments 2026-12-24, "a Tab behind keys that wait": the Tab went ahead, and the letter behind the choice after it, into the next field.
       it('on Server a Tab behind keys the opening list holds behind the Enter that chooses comes after them', async () => {
         const harness = app({ list: { focusItemOnOpen: true, loopFocus: true }, itemRegistration: () => ({ closesOnClick: true, delegateButton: true }), beforeAttach: (element) => element.setAttribute('aria-haspopup', 'menu') });

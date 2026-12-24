@@ -2748,12 +2748,18 @@ export function isOpenTakenBack(session: InteractionSession): boolean {
 export function requestListOpen(session: InteractionSession, trigger: Element, channel: TwinChannel, send: () => Delivery): void {
   const record = session as SessionRecord;
   record.openTakenBack = false;
-  setListOpen(record, record.open ? null : trigger);
+  const opens = !record.open;
+  setListOpen(record, opens ? trigger : null);
   const delivery = send();
   if (channel.synchronous) {
     setListOpen(record, null);
+    if (opens && record.open) {
+      holdKeysBehindOpening(record, () => false, trigger);
+    }
   } else if (record.listOpen !== null) {
     awaitAnswer(record, channel, delivery);
+    // ADR 04 Amendments 2026-12-25, "the keys behind the arrow that opens a menu with a filter".
+    holdKeysBehindOpening(record, () => record.listOpen === trigger, trigger);
   }
 }
 
@@ -3781,13 +3787,13 @@ export function holdKeysBehindSubmenuClose(session: InteractionSession, pending:
 // ADR 04 Amendments 2026-12-24, "the keys behind the press that opens a dialog": Base UI's popup is open from the press's commit and takes
 // the focus a frame later, so the next key meets it. On Server it met the trigger, and a Tab left for the page's next control, where an
 // Enter pressed it; on WebAssembly too while the page's first popup loads its scripts. A list's trigger holds such keys itself (`composite`).
-function holdKeysBehindOpening(record: SessionRecord, request: PendingRequest, trigger: Element): void {
+function holdKeysBehindOpening(record: SessionRecord, asked: () => boolean, trigger: Element): void {
   const opensField = fieldSubmenuTriggers.has(trigger);
   if (!opensField && (!trigger.hasAttribute(CLICK_TRIGGER_ATTRIBUTE) || ['menu', 'listbox'].includes(trigger.getAttribute('aria-haspopup') ?? ''))) {
     return;
   }
   const pending = (): boolean =>
-    sessions.get(record.token) === record && (record.pressOpen === request || (record.open && (record.initialFocusToCome?.() ?? true)));
+    sessions.get(record.token) === record && (asked() || (record.open && (record.initialFocusToCome?.() ?? true)));
   // The dismissal counts the popup as open for an Escape (`isOpenForDismissal`).
   holdBehindAnswer([record], { pending, holds: (event) => event.key !== 'Escape', opens: record, from: opensField ? activeElement(ownerDocument(trigger)) : null });
 }
@@ -5277,12 +5283,12 @@ function createClickController(context: HandleContext): Controller {
       // flight until C# answers it (`ran`): with a consumer callback that awaits, its commit comes after the decision.
       setPressOpen(record, null);
       if (opens && record.open) {
-        holdKeysBehindOpening(record, request, element);
+        holdKeysBehindOpening(record, () => false, element);
       }
       return;
     }
     if (opens) {
-      holdKeysBehindOpening(record, request, element);
+      holdKeysBehindOpening(record, () => record.pressOpen === request, element);
     } else if (!nextOpen) {
       holdKeysBehindClosing(record, number, element);
     }

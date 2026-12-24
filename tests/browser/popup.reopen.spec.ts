@@ -138,6 +138,16 @@ const FILTERED: typeof REOPENED = [
   ['Menu with a filter', { case: 'menu-filter' }, 'Enter ArrowDown l ArrowDown Enter @submit', { open: false, ran: 'Oslo' }],
 ];
 
+// ADR 04 Amendments 2026-12-25, "the keys behind the arrow that opens a menu with a filter": only those behind a press waited for its field.
+const OPENED_BY_ARROW: typeof REOPENED = [
+  ['Menu with a filter', { case: 'menu-filter' }, 'ArrowDown Enter', { open: false, ran: 'Bern', focus: 'trigger' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'ArrowDown ArrowDown Enter', { open: false, ran: 'Oslo', focus: 'trigger' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'ArrowUp Enter', { open: false, ran: 'Elis', focus: 'trigger' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'ArrowDown l ArrowDown Enter', { open: false, ran: 'Oslo', focus: 'trigger' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'ArrowDown Escape', { open: false, focus: 'trigger' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'ArrowDown Tab', { open: false, focus: 'check' }],
+];
+
 // ADR 04 Amendments 2026-12-24, "the keys behind a press that closes the popup": in Base UI the popup is closed by the next key, so an arrow or an
 // Enter opens it again. On Server the key met the popup that was still open, and was lost with it.
 const CLOSED: typeof REOPENED = [
@@ -250,7 +260,7 @@ const ROWS = [
   ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),
   ...PRESSED_OUTSIDE.map((row) => [row, [[30, 50], [60, 100], [110, 100], [220, 100]]] as const),
   ...PLACED.map((row) => [row, [[110, 50], [110, 100], [150, 100], [220, 100]]] as const),
-  ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG, ...OPENED, ...FILTERED, ...CLOSED, ...PRESSED_AGAIN, ...CLOSED_BY_PART, ...AT_CHECKBOX, ...LETTERS, ...IN_ORDER, ...LEFT_OPENING].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
+  ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG, ...OPENED, ...FILTERED, ...OPENED_BY_ARROW, ...CLOSED, ...PRESSED_AGAIN, ...CLOSED_BY_PART, ...AT_CHECKBOX, ...LETTERS, ...IN_ORDER, ...LEFT_OPENING].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
 ];
 
 // ADR 04 Amendments 2026-12-24, "a tap waits as a press does": the steps with `@` are taps of a finger.
@@ -280,10 +290,10 @@ async function endOf(page: Page, expected: Ending): Promise<Ending> {
 }
 
 type Press = (page: Page, at: { x: number; y: number }) => Promise<void>;
-function define([name, query, steps, ending]: (typeof REOPENED)[number], speeds: readonly (readonly [number, number])[], press: Press, late?: string): void {
+function define([name, query, steps, ending]: (typeof REOPENED)[number], speeds: readonly (readonly [number, number])[], press: Press, late?: string, tag: string | string[] = '@coverage-wasm'): void {
   for (const [pace, delay] of speeds) {
     const title = `port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way${late === undefined ? '' : `, the ${late} script late`}`;
-    test(title, { tag: late === undefined ? '@coverage-wasm' : '@coverage-server' }, async ({ page, mode, browserName }) => {
+    test(title, { tag }, async ({ page, mode, browserName }) => {
       test.skip(press === tapAt && browserName !== 'chromium', 'the DevTools protocol makes the touches');
       if (late !== undefined) {
         await page.route(new RegExp(`/js/${late}[.][^/]*js$`), async (route) => {
@@ -326,8 +336,9 @@ for (const [row, speeds] of ROWS) {
 }
 // ADR 04 Amendments 2026-12-25, "a page's first popup opens before its scripts": the first popup loads its scripts, on WebAssembly with the open.
 for (const late of ['popup', 'portal', 'positioning']) {
-  define(['Select', { case: 'select' }, '@trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press' }], [[30, 50], [75, 50], [150, 50]], click, late);
+  define(['Select', { case: 'select' }, '@trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press' }], [[30, 50], [75, 50], [150, 50]], click, late, '@coverage-server');
 }
+define(['Menu with a filter', { case: 'menu-filter' }, 'ArrowDown Enter', { open: false, ran: 'Bern', focus: 'trigger' }], [[30, 50], [75, 50], [150, 50]], click, 'focus-manager', []);
 test.describe('with a finger', () => {
   test.use({ hasTouch: true });
   for (const row of TAPPED) {
