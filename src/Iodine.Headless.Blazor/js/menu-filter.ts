@@ -21,6 +21,7 @@ import {
   isMainOrientationKey,
   listHighlightActs,
   moveListHighlightFrom,
+  noteFilterTriggerListens,
   resolveListItems,
   skipListNavigation,
 } from './composite';
@@ -1096,6 +1097,7 @@ function attachSubmenuTrigger(trigger: HTMLElement, initial: MenuFilterOptions, 
     }
   };
   register();
+  const stopListening = noteFilterTriggerListens(trigger);
 
   return {
     update(optionsJson: string): void {
@@ -1121,6 +1123,7 @@ function attachSubmenuTrigger(trigger: HTMLElement, initial: MenuFilterOptions, 
     dispose(): void {
       if (!disposed) {
         disposed = true;
+        stopListening();
         unregister();
         trigger.removeEventListener('keydown', onKeyDown, true);
         trigger.removeEventListener('focus', onFocus, true);

@@ -18,6 +18,7 @@ import {
   listHoldsBehindChoice,
   listHoldsChoice,
   moveListHighlightFrom,
+  noteFilterTriggerListens,
   NAVIGATE_POINT,
   relayKeyboardEvent,
   setListPlacement,
@@ -3831,6 +3832,39 @@ describe('list navigation rows without a Base UI title (port)', () => {
       await waitFor(() => {
         expect(ran.filter((key) => !key.endsWith('more'))).toEqual(['Enter deeper']);
       });
+    });
+
+    // ADR 04 Amendments 2026-12-25, "the key that opens a filterable submenu waits for its script": the trigger's own list handle opens nothing there.
+    it.each([true, false])('port: an ArrowRight on a filterable submenu\'s trigger waits until the handle that opens it listens (WebAssembly: %s)', async (synchronous) => {
+      const outer = app({ items: ['one', 'more'], synchronous, list: { focusItemOnOpen: true, loopFocus: true }, itemRegistration: (index) => ({ submenuTrigger: index === 1 }) });
+      outer.reference.focus();
+      outer.setOpen(true);
+      await settle();
+      keyDown(document.activeElement!, 'ArrowUp');
+      const trigger = outer.item(1);
+      await waitFor(() => {
+        expect(document.activeElement).toBe(trigger);
+      });
+      app({ items: ['deep'], synchronous, reference: trigger, list: { nested: true, parentOrientation: 'vertical' }, referenceExtra: { reference: undefined, trigger: {} } });
+      const ran: string[] = [];
+      // The handle's own listener.
+      trigger.addEventListener('keydown', (event) => {
+        skipListNavigation(event);
+        ran.push(event.key);
+      }, true);
+
+      keyDown(trigger, 'ArrowRight');
+      await settle();
+      expect(ran).toEqual([]);
+
+      const stop = noteFilterTriggerListens(trigger);
+      await waitFor(() => {
+        expect(ran).toEqual(['ArrowRight']);
+      });
+      // The next one waits for nothing.
+      keyDown(trigger, 'ArrowRight');
+      expect(ran).toEqual(['ArrowRight', 'ArrowRight']);
+      stop();
     });
 
     // The second review of the fixes, 2026-12-16: an application's own item with a submenu trigger's attributes, one that opens

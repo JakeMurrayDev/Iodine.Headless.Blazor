@@ -1537,6 +1537,10 @@ const heldBehindChoiceQuery = Symbol('iodine.composite.held-behind-choice-query'
 const shownHighlightQuery = Symbol('iodine.composite.shown-highlight-query');
 const listMatchHeard = Symbol('iodine.composite.list-match-heard');
 const submenuArrival = Symbol('iodine.composite.submenu-arrival');
+// ADR 04 Amendments 2026-12-25, "the key that opens a filterable submenu waits for its script": the trigger of a filterable submenu has the
+// trigger role here, and the `menu-filter` handle that opens the submenu attaches after it, a page's first one once the script has loaded.
+const opensByFilter = Symbol('iodine.composite.opens-by-filter');
+const filterListens = Symbol('iodine.composite.filter-listens');
 
 // The Select audit's F1 (2026-12-01; ADR 04 Amendments 2026-12-01): a list handle publishes, on its element, the clear of
 // its highlight that leaves the navigation cursor where it is, Base UI's `store.set('activeIndex', null)` (the `select`
@@ -1565,6 +1569,8 @@ interface AttachedElement extends HTMLElement {
   [shownHighlightQuery]?: () => number | null | 'opening';
   [listMatchHeard]?: (report: Delivery) => void;
   [submenuArrival]?: () => void;
+  [opensByFilter]?: true;
+  [filterListens]?: true;
   [listHighlightClear]?: (event: Event | undefined) => boolean;
 }
 
@@ -4581,7 +4587,25 @@ function closeBehindKeptKeys(state: ListState, to: Element | null, close: () => 
 function silentSubmenuTrigger(state: ListState, event: KeyboardEvent): AttachedElement | null {
   const item: AttachedElement | null | undefined = elementsOf(state)[state.activeIndex ?? -1];
   const opens = event.key === 'Enter' || event.key === ' ' || event.key.startsWith('Arrow');
-  return opens && item && !item[listKeyHold] && state.floating?.opensSubmenu(item) ? item : null;
+  return opens && item && !listensAsSubmenuTrigger(item) && state.floating?.opensSubmenu(item) ? item : null;
+}
+
+const listensAsSubmenuTrigger = (trigger: AttachedElement): boolean => trigger[listKeyHold] !== undefined && (trigger[opensByFilter] !== true || trigger[filterListens] === true);
+
+/**
+ * Tells the parent menu's list that the handle which opens a filterable submenu from its trigger listens, so the keys held for it go on.
+ * @param trigger The submenu's trigger.
+ * @returns Takes it back.
+ */
+export function noteFilterTriggerListens(trigger: HTMLElement): () => void {
+  const element: AttachedElement = trigger;
+  element[filterListens] = true;
+  if (listensAsSubmenuTrigger(element)) {
+    element[submenuArrival]?.();
+  }
+  return () => {
+    delete element[filterListens];
+  };
 }
 
 // Holds the list's keys until that trigger listens, then goes on with them.
@@ -5944,6 +5968,7 @@ function attachList(
       delete element[listItemHighlight];
       delete element[listMoveFrom];
       delete element[listKeyHold];
+      delete element[opensByFilter];
       delete element[typedListOpen];
       delete element[heldKeysKeep];
       delete element[heldKeysDrop];
@@ -6081,7 +6106,10 @@ function attachList(
     return true;
   };
   element[attachedHandle] = twinHandle;
-  if (!isFloating) {
+  if (options.trigger != null) {
+    element[opensByFilter] = true;
+  }
+  if (!isFloating && listensAsSubmenuTrigger(element)) {
     element[submenuArrival]?.();
   }
   // ADR 04 Amendments 2026-12-05: the popup's keys meet the list from here on, so a focus manager holding its initial focus

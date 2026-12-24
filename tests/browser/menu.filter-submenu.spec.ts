@@ -182,6 +182,35 @@ test.describe('filtered submenu trigger navigation', () => {
   });
 });
 
+// ADR 04 Amendments 2026-12-25, "the key that opens a filterable submenu waits for its script": a page's first filterable submenu loads the
+// `menu-filter` script as the parent menu shows, and the arrow that opens the submenu was lost when it came first.
+test.describe('opening a filtered submenu before its script has loaded', () => {
+  for (const [orientation, along, open] of [['vertical', 'ArrowDown', 'ArrowRight'], ['horizontal', 'ArrowRight', 'ArrowDown']] as const) {
+    test(`port: ${open} opens the submenu of a ${orientation} menu`, async ({ page, mode }) => {
+      let release = () => {};
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(/\/js\/menu-filter(\.[0-9a-z]+)?\.js/, async (route) => {
+        await released;
+        await route.continue();
+      });
+      await render(page, mode, { ...plain, closed: true, orientation, before: 'First', label: 'More', after: 'Last', children: 'Child', hover: false });
+      await page.getByRole('button', { name: 'Actions' }).focus();
+      await page.keyboard.press('Enter');
+      await expect(item(page, 'First')).toBeFocused();
+      await page.keyboard.press(along);
+      await expect(item(page, 'More')).toBeFocused();
+
+      await page.keyboard.press(open);
+      release();
+
+      await expect(submenuInput(page)).toBeFocused();
+      await expect(item(page, 'Child')).toBeVisible();
+    });
+  }
+});
+
 test.describe('closing a filtered submenu from the keyboard', () => {
   // MNU-KEY-31.
   test('ignores a close key that composes text in the submenu input', async ({ page, mode }) => {
