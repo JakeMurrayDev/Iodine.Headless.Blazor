@@ -55,6 +55,7 @@ Keys pressed while a list is still opening wait for it, and then act on the list
 |---|---|
 | Use a component in the first moment after it becomes interactive, before its script has loaded. This can also happen in WebAssembly, on the first use. | Arrow keys on tabs or a slider, a press on a number field's step button, a click on a tab, a checkbox, a radio or a switch, and a right click for a context menu do nothing. Text typed in a `Combobox` stays, but its list opens with the next change. |
 | Type right after a button of your own that opens a dialog from your code. | The text is lost until the dialog has the focus. A `DialogTrigger` and a `PopoverTrigger` keep the keys for their popup. |
+| Tap elsewhere on a touch screen while the keys typed right after a press on a `ComboboxTrigger` still wait for its popup. | The keys are lost, and nothing is chosen. A click waits for them. |
 | Press a key right after a button of your own that closes a popup from your code, on Blazor Server. | The key goes to the popup that is still shown, so <kbd>Enter</kbd> can press your button again. A `Close` part keeps the keys until the popup has closed. |
 | Press <kbd>Home</kbd> or <kbd>End</kbd> in a page's first popup before its scripts have loaded. This can also happen in WebAssembly. | The key is lost, and the next arrow key starts from the old item. |
 | Open a `Select` or `Menu` again while it is closing. | The keys go to the list that is closing, as in Base UI, and the old value stays. A short closing animation makes this rare. |

@@ -3384,6 +3384,9 @@ const escapeHoldOfSession = new WeakMap<SessionRecord, EscapeHold>();
 // The keydowns and keyups the hold runs, which it never holds again.
 const runBehindEscape = new WeakSet<Event>();
 
+// The keydowns and keyups of kept keys (`runKeptKeys`), which an Escape among them can hold again.
+const runKept = new WeakSet<Event>();
+
 // Named keys the hold runs again; any other named key, and a shortcut, ends it.
 const KEYS_BEHIND_ESCAPE: ReadonlySet<string> = new Set([
   'Enter',
@@ -3769,7 +3772,7 @@ export function runAheadOfHeldKeys(event: KeyboardEvent): void {
  * @returns Whether it is.
  */
 export function isHeldKeyRun(event: Event): boolean {
-  return runBehindEscape.has(event as KeyboardEvent);
+  return runBehindEscape.has(event) || runKept.has(event);
 }
 
 /**
@@ -3973,6 +3976,15 @@ function runInOrder(doc: Document, keys: KeptKey[]): void {
  */
 export function runKeysAtFocus(doc: Document, events: readonly KeyboardEvent[]): void {
   runInOrder(doc, events.map(keptKeyOf));
+}
+
+/**
+ * Runs kept keys on the element that has the focus as each comes, a Tab with its move.
+ * @param doc The document.
+ * @param keys The keys, in the order they were pressed.
+ */
+export function runKeptKeysAtFocus(doc: Document, keys: readonly KeptKey[]): void {
+  runInOrder(doc, [...keys]);
 }
 
 // Moves the focus from an element as the browser's Tab does; `focus-manager`, which imports this module, knows the page's order.
@@ -9261,9 +9273,12 @@ export function runKeptKeys(target: HTMLElement, keys: readonly KeptKey[]): void
       return;
     }
     const init: KeyboardEventInit = { ...key, bubbles: true, cancelable: true, composed: true };
-    if (target.dispatchEvent(new KeyboardEvent('keydown', init))) {
+    const down = new KeyboardEvent('keydown', init);
+    const up = new KeyboardEvent('keyup', init);
+    runKept.add(down).add(up);
+    if (target.dispatchEvent(down)) {
       runKeyDefault(target, key);
     }
-    target.dispatchEvent(new KeyboardEvent('keyup', init));
+    target.dispatchEvent(up);
   }
 }

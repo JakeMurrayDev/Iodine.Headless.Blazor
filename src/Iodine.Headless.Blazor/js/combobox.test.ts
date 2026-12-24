@@ -1992,18 +1992,56 @@ describe('keys typed before the popup input takes the focus (port)', () => {
     expect([passed.map((event) => event.defaultPrevented), kept.defaultPrevented, input.value]).toEqual([[false, false, false], true, 'A']);
   });
 
-  it('port: Tab, a focus move out of the popup, a second press, or a close after the open drops the kept keys', async () => {
+  // ADR 04 Amendments 2026-12-24, "a Tab or a press behind the keys a Combobox's trigger keeps": they acted at once and the keys were
+  // dropped, a choice among them included.
+  it('port: a Tab behind the kept keys comes behind them, and the keys after it go where it leads', async () => {
+    const { trigger, open } = setup();
+    press(trigger);
+    const kept = ['l', 'Tab', 'x'].map((name) => key(trigger, name));
+    expect(kept.map((event) => event.defaultPrevented)).toEqual([true, true, true]);
+
+    const { input, popup } = open();
+    const next = document.createElement('input');
+    popup.after(next);
+    input.focus();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect([input.value, next.value, document.activeElement]).toEqual(['l', 'x', next]);
+  });
+
+  it.each(['page', 'trigger'] as const)('port: a press on the %s behind the kept keys comes behind them', async (where) => {
+    const { trigger, open } = setup();
+    const target = where === 'trigger' ? trigger : document.getElementById('outside')!;
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => target });
+    cleanups.push(() => {
+      delete (document as Partial<Document>).elementFromPoint;
+    });
+    press(trigger);
+    key(trigger, 'l');
+    const heard: string[] = [];
+    let input: HTMLInputElement | null = null;
+    target.addEventListener('mousedown', () => heard.push(`mousedown behind "${input?.value}"`));
+
+    const base: PointerEventInit = { bubbles: true, cancelable: true, button: 0, pointerType: 'mouse', isPrimary: true };
+    for (const event of [new PointerEvent('pointerdown', base), new MouseEvent('mousedown', base), new PointerEvent('pointerup', base), new MouseEvent('mouseup', base), new MouseEvent('click', base)]) {
+      target.dispatchEvent(event);
+    }
+    // C# opens the popup before the next frame, in which the harness would answer the trigger's press.
+    expect(heard).toEqual([]);
+
+    ({ input } = open());
+    input.focus();
+    await vi.waitFor(() => expect(heard).toEqual(['mousedown behind "l"']));
+  });
+
+  it('port: a focus move out of the popup, or a close after the open drops the kept keys', async () => {
     const results: Array<[boolean, string]> = [];
-    for (const leave of ['tab', 'focus', 'press', 'close'] as const) {
+    for (const leave of ['focus', 'close'] as const) {
       const { trigger, handle, open } = setup();
       press(trigger);
       const kept = key(trigger, 'a');
-      if (leave === 'tab') {
-        key(trigger, 'Tab');
-      } else if (leave === 'focus') {
+      if (leave === 'focus') {
         document.getElementById('outside')!.focus();
-      } else if (leave === 'press') {
-        press(trigger);
       } else {
         // C#'s updates: the open, then a close (an outside press, say) before the input took the focus.
         handle.update(options({ part: 'trigger', insidePopup: true, open: true }));
@@ -2017,8 +2055,6 @@ describe('keys typed before the popup input takes the focus (port)', () => {
     }
 
     expect(results).toEqual([
-      [true, ''],
-      [true, ''],
       [true, ''],
       [true, ''],
     ]);

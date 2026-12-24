@@ -25,9 +25,11 @@ import { dropListKeys, expectListOpen, highlightListEdge, holdListKey, isListKey
 import { activeElement, closest, contains, getTarget, isHTMLElement, isMouseWithinBounds, isScrollableY, ownerWindow, platform as runtimePlatform } from './dom';
 import { eventInfo } from './event-info';
 import { dropAwaitedFocusOut, dropReferenceFocusOut, noteReferenceFocusOut, returnReferenceFocus } from './focus-manager';
+import { addPressOwner } from './held-press';
 import { holdSubmits } from './held-submit';
 import {
   awaitsCloseAt,
+  behindEscapeKindOf,
   holdBehindEscape,
   insertText,
   isClosingAt,
@@ -42,6 +44,7 @@ import {
   type PressGate,
   runKeyDefault,
   runKeptKeys,
+  runKeptKeysAtFocus,
   setOwnKeyHold,
   setPressGate,
   watchPressRequest,
@@ -159,6 +162,9 @@ const valueChangeKey = Symbol('iodine.combobox.valueChange');
 /** Where an input keeps what holds the removal of a chip behind the keys that wait there. */
 const removalGateKey = Symbol('iodine.combobox.removalGate');
 
+/** Where an input keeps what tells whether keys wait there, or C# has still to change the value for one. */
+const behindKey = Symbol('iodine.combobox.behind');
+
 // The chips whose removal the handle reported, with the report's delivery.
 const chipRemovalsKey = Symbol('iodine.combobox.chipRemovals');
 
@@ -169,6 +175,7 @@ interface ComboboxElement extends HTMLElement {
   [valueChangeKey]?: (change: 'reported' | 'click') => void;
   [pressGateKey]?: PressGate;
   [removalGateKey]?: (event: Event, note: (number: number) => void) => boolean;
+  [behindKey]?: () => boolean;
   [chipRemovalsKey]?: Map<string, Delivery>;
 }
 
@@ -598,12 +605,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
 
   // In Base UI the choice before a submission has been made, so on Server the form's submission waits for it: for the keys that
   // wait here, for an Enter the list holds, and for C#'s answer. The submission of a key that runs now is that key's.
-  const submits = channel.synchronous
-    ? null
-    : holdSubmits(element, {
-        form: postingForm,
-        behind: () => !running && (heldEnters.length > 0 || waitingKeys.length > 0 || valueAwaited() || (lastEnter !== null && isListKeyHeld(element, lastEnter))),
-      });
+  const isBehind = (): boolean => !running && (heldEnters.length > 0 || waitingKeys.length > 0 || valueAwaited() || (lastEnter !== null && isListKeyHeld(element, lastEnter)));
+  const submits = channel.synchronous ? null : holdSubmits(element, { form: postingForm, behind: isBehind });
 
   // A press on an item or on Clear, or a chip's removal, changes the value as well: C# is asked to say when it has, and the keys behind
   // the press wait for that. A letter waits only for the text the press leaves, which C# answers first, with the number before.
@@ -1706,6 +1709,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   const stopPressGate = channel.synchronous ? null : setPressGate(element, holdPress);
   (element as ComboboxElement)[pressGateKey] = holdPress;
   (element as ComboboxElement)[removalGateKey] = holdRemoval;
+  (element as ComboboxElement)[behindKey] = isBehind;
   element.addEventListener('focusout', onFocusOut);
   element.addEventListener('focusin', onFocusIn);
   element.addEventListener('compositionstart', onCompositionStart);
@@ -1838,6 +1842,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       stopPressGate?.();
       delete (element as ComboboxElement)[pressGateKey];
       delete (element as ComboboxElement)[removalGateKey];
+      delete (element as ComboboxElement)[behindKey];
       setCloseBehindOwnKeys(element, null);
       left = null;
       closeBehind = null;
@@ -2098,6 +2103,30 @@ function attachTrigger(element: HTMLElement, initial: ComboboxOptions, channel: 
     return keys;
   };
 
+  // ADR 04 Amendments 2026-12-24, "a Tab or a press behind the keys a Combobox's trigger keeps": a Tab is kept with the keys before it, and
+  // moves the focus from where they leave it; the keys behind it go where it leads.
+  const isTab = (key: Pick<KeyboardEvent, 'key'>): boolean => key.key === 'Tab';
+  const runKept = (target: HTMLElement, keys: readonly KeptKey[]): void => {
+    const tab = keys.findIndex(isTab);
+    runKeptKeys(target, tab < 0 ? keys : keys.slice(0, tab));
+    if (tab >= 0) {
+      runKeptKeysAtFocus(doc, keys.slice(tab));
+    }
+  };
+
+  // A press behind kept keys waits until they have run, in the input too, whose choice closes the popup (`held-press`). The input the
+  // last kept keys went to is asked only for a press that waits already.
+  let ranIn: ComboboxElement | null = null;
+  const removePressOwner = addPressOwner({
+    element,
+    choicePending: () => kept.length > 0,
+    keysBehind: () => kept.length > 0,
+    answered: () => true,
+    opening: () => keeping || ranIn?.[behindKey]?.() === true,
+    owns: (target) => contains(element, target),
+    whenAnswering: (callback) => channel.whenAnswering(callback),
+  });
+
   // The kept keys run on the trigger, as they would have without the keeping, while it still has the focus: at C#'s answer
   // to a press whose open it ran without committing (the consumer canceled it), as Base UI's keys reach the closed
   // trigger's typeahead (CMB-KEY-12) and its ArrowDown at once; or past the bound, as `composite`'s held keys run, when no
@@ -2106,7 +2135,7 @@ function attachTrigger(element: HTMLElement, initial: ComboboxOptions, channel: 
     const keys = stopKeeping();
     releasing = true;
     try {
-      runKeptKeys(element, keys);
+      runKept(element, keys);
     } finally {
       releasing = false;
     }
@@ -2114,6 +2143,7 @@ function attachTrigger(element: HTMLElement, initial: ComboboxOptions, channel: 
 
   const startKeeping = (press: Event | null): void => {
     stopKeeping();
+    ranIn = null;
     keeping = true;
     keptPress = press;
     stopBound = channel.whenAnswering(releaseOnTrigger);
@@ -2164,7 +2194,8 @@ function attachTrigger(element: HTMLElement, initial: ComboboxOptions, channel: 
     queueMicrotask(() => {
       const focused = activeElement(doc);
       if (isHTMLElement(focused) && popupContains(focused)) {
-        runKeptKeys(focused, keys);
+        ranIn = focused;
+        runKept(focused, keys);
       }
     });
   }
@@ -2190,7 +2221,7 @@ function attachTrigger(element: HTMLElement, initial: ComboboxOptions, channel: 
       event.stopImmediatePropagation();
       return;
     }
-    const kind = keptKindOf(event);
+    const kind = isTab(event) ? behindEscapeKindOf(event) : keptKindOf(event);
     if (kind === 'leave') {
       stopKeeping();
       return;
@@ -2318,6 +2349,7 @@ function attachTrigger(element: HTMLElement, initial: ComboboxOptions, channel: 
     dispose() {
       stopWaiting();
       stopKeeping();
+      removePressOwner();
       keptCodes.clear();
       element.removeEventListener('pointerdown', trackPointer);
       element.removeEventListener('pointerenter', trackPointer);

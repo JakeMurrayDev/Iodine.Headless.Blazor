@@ -23,6 +23,9 @@ const rows: [Record<string, string>, string, string, string][] = [
   [{ popupInput: 'true', trigger: 'true' }, '@trigger ~input l ArrowDown Enter @submit', 'city=Oslo', 'Oslo:item-press'],
   // A Tab out of the popup goes to the control behind the trigger.
   [{ popupInput: 'true', trigger: 'true' }, '@trigger ~input l ArrowDown Enter Tab Enter', 'city=Oslo', 'Oslo:item-press'],
+  // The keys right behind the press that opens the popup, before the input has the focus.
+  [{ popupInput: 'true', trigger: 'true' }, '@trigger l ArrowDown Enter @submit', 'city=Oslo', 'Oslo:item-press'],
+  [{ popupInput: 'true', trigger: 'true' }, '@trigger l ArrowDown Enter Tab Enter', 'city=Oslo', 'Oslo:item-press'],
   [{ case: 'chips', defaultValues: 'Bern' }, 'l ArrowDown Enter @submit', 'city=Bern&city=Oslo', 'Bern,Oslo:item-press'],
   [{ case: 'chips', defaultValues: 'Bern,Oslo' }, 'Backspace @submit', 'city=Bern', 'Bern:none'],
   [{ case: 'chips', defaultValues: 'Bern,Oslo' }, 'ArrowLeft Delete @submit', 'city=Bern', 'Bern:none'],
