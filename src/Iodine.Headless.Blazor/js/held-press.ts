@@ -143,8 +143,12 @@ function stopEvent(event: Event): void {
   event.stopImmediatePropagation();
 }
 
-// What an item says, without the mark of a chosen one, which a choice before the press can bring.
-const spokenText = (node: Node): string =>
+/**
+ * What an item says, without the mark of a chosen one, which a choice before the press can bring.
+ * @param node The item.
+ * @returns Its text.
+ */
+export const spokenText = (node: Node): string =>
   isElement(node) ? (node.getAttribute('aria-hidden') === 'true' ? '' : [...node.childNodes].map(spokenText).join('')) : (node.nodeValue ?? '');
 
 const saysOf = (element: Element): string => `${element.localName} ${element.getAttribute('aria-label') ?? spokenText(element)}`;

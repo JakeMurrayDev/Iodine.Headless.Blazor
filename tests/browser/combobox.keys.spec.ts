@@ -646,3 +646,37 @@ for (const [pace, delay] of [[15, 50], [30, 100], [75, 100]] as const) {
     await expect(page.getByTestId('other')).toBeFocused();
   });
 }
+
+// The same comparison (ADR 04 Amendments 2026-12-24, "a press ends on the control it began on"): the chip before went during the touch, and
+// the click went to the chip that had moved under the finger.
+test.describe('port: a tap on a chip whose neighbor goes meanwhile', () => {
+  test.use({ hasTouch: true });
+  for (const [root, chips] of [[several('Bern,Oslo,Lima,Elis'), 'their own key'], [combobox({ ...BEHIND, case: 'chips', defaultValues: 'Bern,Oslo,Lima,Elis', keyed: 'false' }), 'no key']] as const) {
+    for (const [first, second, left] of [['Bern', 'Oslo', 'Lima,Elis'], ['Oslo', 'Lima', 'Bern,Elis']] as const) {
+      for (const delay of [50, 100]) {
+        test(`removes that chip, ${second} behind ${first}, on chips with ${chips}: ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode, browserName }) => {
+          test.skip(browserName !== 'chromium', 'the DevTools protocol makes the touches');
+          if (mode === 'server') {
+            await delayCircuit(page, delay);
+          }
+          const fixture = await open(page, mode, root);
+          const session = await page.context().newCDPSession(page);
+          const touch = async (label: string): Promise<void> => {
+            const box = (await page.getByLabel(`Remove ${label}`).boundingBox())!;
+            await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
+          };
+          const release = async (): Promise<void> => {
+            await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          };
+          await touch(first);
+          await release();
+          await touch(second);
+          await expect(page.getByLabel(`Remove ${first}`)).toHaveCount(0);
+          await release();
+
+          await endsAs(page, fixture, { text: '', value: `${left}:chip-remove-press`, chips: left }, LATER);
+        });
+      }
+    }
+  }
+});

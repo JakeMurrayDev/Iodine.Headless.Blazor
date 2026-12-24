@@ -3208,6 +3208,83 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect([clicks, fake.reported('OnEnterClose')]).toEqual([[], []]);
     });
 
+    // ADR 04 Amendments 2026-12-24, "a press ends on the control it began on": C#'s render moved the next chip under the finger between its
+    // touch and its click, and that chip was removed.
+    describe('a press whose control moves away before its click', () => {
+      type Ending = [string, (first: HTMLElement, pressed: HTMLElement, next: HTMLElement) => { under: HTMLElement; expected: string[] }];
+      const MOVES_AWAY: Ending[] = [
+        ['another one is under it by then', (first, _, next) => {
+          first.remove();
+          return { under: next, expected: ['Oslo'] };
+        }],
+        ['its element shows another one by then', (first, pressed, next) => {
+          first.firstChild!.textContent = 'Oslo';
+          pressed.firstChild!.textContent = 'Lima';
+          next.remove();
+          return { under: pressed, expected: ['Oslo'] };
+        }],
+        ['it has gone by then', (_, pressed, next) => {
+          pressed.remove();
+          return { under: next, expected: [] };
+        }],
+        ['it stays', (_, pressed) => ({ under: pressed, expected: ['Oslo'] })],
+      ];
+      const start = (target: Element): void => {
+        target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, isPrimary: true, pointerType: 'touch' }));
+      };
+      // A touch sends all of its mouse events once the finger lifts.
+      const end = (target: Element): void => {
+        for (const type of ['mousedown', 'mouseup', 'click']) {
+          target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1 }));
+        }
+      };
+
+      // Chips without a `@key` before the input have Blazor replace the input when one of them goes.
+      it.each([false, true].flatMap((replaced) => MOVES_AWAY.map(([name, act]) => [`${name}${replaced ? ', and the input is another one' : ''}`, act, replaced] as const)))('port: on Server a press on a chip\'s remove button removes that chip or none: %s', (name, act, replaced) => {
+        const chips = document.createElement('div');
+        chips.id = 'the-chips';
+        const { input, handle } = setupInput('', { multiple: true, hasValue: true, chipsId: 'the-chips', inputId: 'the-input' });
+        input.id = 'the-input';
+        const removed: string[] = [];
+        const [first, pressed, next] = ['Bern', 'Oslo', 'Lima'].map((name) => {
+          const chip = document.createElement('div');
+          chip.id = `chip-${name}`;
+          chip.innerHTML = `<span>${name}</span><button type="button" aria-label="Remove">x</button>`;
+          chips.append(chip);
+          const button = chip.querySelector('button')!;
+          const removeFake = createFakeTwin();
+          handles.push(createAttach(desktop)(button, options({ part: 'chip-remove', inputId: 'the-input' }), removeFake.twin));
+          button.addEventListener('click', () => removed.push(chip.firstChild!.textContent!));
+          return chip;
+        }) as HTMLElement[] as [HTMLElement, HTMLElement, HTMLElement];
+        document.body.append(chips);
+        cleanups.push(() => chips.remove());
+        handles.push(createAttach(desktop)(chips, options({ part: 'chips', inputId: 'the-input', chipIds: ['chip-Bern', 'chip-Oslo', 'chip-Lima'] }), createFakeTwin().twin));
+        const downs: EventTarget[] = [];
+        chips.addEventListener('mousedown', (event) => downs.push(event.target!));
+        const button = pressed.querySelector('button')!;
+        start(button);
+        const { under, expected } = act(first, pressed, next);
+        if (replaced) {
+          handle.dispose();
+          input.remove();
+        }
+        end(under.querySelector('button')!);
+
+        expect([removed, downs.length]).toEqual([expected, name.startsWith('it stays') ? 1 : 0]);
+      });
+
+      it.each(MOVES_AWAY)('port: on Server a press on an item chooses that item or none: %s', (_, act) => {
+        const { harness, clicks } = setupList(['Bern', 'Oslo', 'Lima']);
+        const [first, pressed, next] = [0, 1, 2].map((index) => harness.item(index)) as [HTMLElement, HTMLElement, HTMLElement];
+        start(pressed);
+        const { under, expected } = act(first, pressed, next);
+        end(under);
+
+        expect(clicks).toEqual(expected);
+      });
+    });
+
     // The comparison with WebAssembly, an input inside the popup: `l`, ArrowDown, Enter, Enter chose, and the second Enter was lost with the
     // popup. In Base UI the focus is back on the trigger by then, which opens the popup again.
     it('port: on Server the keys behind an Enter that waited in the popup and closed it run where its focus returns to', async () => {

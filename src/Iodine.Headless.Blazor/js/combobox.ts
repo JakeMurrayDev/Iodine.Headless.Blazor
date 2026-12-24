@@ -25,7 +25,7 @@ import { dropListKeys, expectListOpen, highlightListEdge, holdListKey, isListKey
 import { activeElement, closest, contains, getTarget, isHTMLElement, isMouseWithinBounds, isScrollableY, ownerWindow, platform as runtimePlatform } from './dom';
 import { eventInfo } from './event-info';
 import { dropAwaitedFocusOut, dropReferenceFocusOut, noteReferenceFocusOut, returnReferenceFocus } from './focus-manager';
-import { addPressOwner } from './held-press';
+import { addPressOwner, spokenText } from './held-press';
 import { holdSubmits } from './held-submit';
 import {
   awaitsCloseAt,
@@ -201,6 +201,60 @@ interface WaitingKey extends KeptKey {
   readonly removes?: () => void;
   readonly points?: boolean;
   readonly kept?: number;
+}
+
+/** How far, in pixels, a click can be from the start of its press and still be on the same point: a finger is never quite still. */
+const SAME_POINT = 10;
+
+/** The control a press began on. */
+interface PressedControl {
+  readonly control: HTMLElement;
+  readonly says: string;
+  /** Says what a control stands for now. */
+  saysOf(control: Element): string;
+  /** Finds such a control under an event's target. */
+  at(target: Element | null): HTMLElement | null;
+  /** Gets the controls of its kind that are there now. */
+  likes(): HTMLElement[];
+}
+
+/**
+ * Ends a press on the control it began on, or on none, where another one is under the point by the mouse events that follow. The window
+ * listens, since a render can replace the input too.
+ * @param win The control's window.
+ * @param press The press's `pointerdown`.
+ * @param on The control.
+ */
+function endOnControl(win: Window, press: PointerEvent, on: PressedControl): void {
+  const onMouse = (event: MouseEvent): void => {
+    // A click no pointer made is another one.
+    if (event.detail === 0) {
+      return;
+    }
+    if (event.type === 'click') {
+      stop();
+    }
+    const stands = on.control.isConnected && on.saysOf(on.control) === on.says;
+    // A mouse that leaves a control before its release takes the press back.
+    if ((stands && on.at(getTarget(event) as Element | null) === on.control) || Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) >= SAME_POINT) {
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.type === 'click') {
+      const same = stands ? [on.control] : on.likes().filter((other) => on.saysOf(other) === on.says);
+      if (same.length === 1) {
+        same[0]!.click();
+      }
+    }
+  };
+  const types = ['mousedown', 'mouseup', 'click'] as const;
+  const stop = (): void => {
+    types.forEach((type) => win.removeEventListener(type, onMouse, true));
+    win.removeEventListener('pointerdown', stop, true);
+  };
+  types.forEach((type) => win.addEventListener(type, onMouse, true));
+  win.addEventListener('pointerdown', stop, true);
 }
 
 // What a shortcut does to the text: the caret's move by a unit of it, which with Shift extends the selection, or the unit's removal.
@@ -1769,6 +1823,28 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     navigationKeys.push({ key: keptKeyOf(event), seq: after });
   };
 
+  // ADR 04 Amendments 2026-12-24, "a press ends on the control it began on". An item or a chip's remove button under a point can be another
+  // one by the click, moved there by a render of C#'s, or the same element for another value where the application sets no `@key`.
+  const movedByRenders = (target: Element | null): HTMLElement | null => {
+    const list = options.listId ? doc.getElementById(options.listId) : null;
+    const item = list === null ? null : itemOf(list, target);
+    const button = closest(target, 'button, [role="button"]') as HTMLElement | null;
+    return item ?? (button !== null && chipOf(button) !== null ? button : null);
+  };
+  const chipOf = (button: Element): Element | null => {
+    const chips = (button as ComboboxElement)[ownWaitKey] === true && options.chipsId ? doc.getElementById(options.chipsId) : null;
+    return chips === null ? null : (chipIdsOf(chips).map((id) => doc.getElementById(id)).find((chip) => contains(chip, button)) ?? null);
+  };
+  const saysOf = (control: Element): string => spokenText(chipOf(control) ?? control);
+  const notePressed = (event: PointerEvent): void => {
+    const control = channel.synchronous || event.button !== 0 || event.isPrimary === false ? null : movedByRenders(getTarget(event) as Element | null);
+    if (control !== null) {
+      const around = (chipOf(control) === null ? options.listId : options.chipsId)!;
+      const likes = (): HTMLElement[] => [...(doc.getElementById(around)?.querySelectorAll<HTMLElement>(control.localName) ?? [])].filter((other) => movedByRenders(other) === other);
+      endOnControl(doc.defaultView!, event, { control, says: saysOf(control), saysOf, at: movedByRenders, likes });
+    }
+  };
+
   const onDocumentClick = (event: MouseEvent): void => {
     const target = getTarget(event) as Element | null;
     actedSinceText ||= target !== element;
@@ -1862,6 +1938,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   };
   // A press on an item while keys wait chooses that item; run behind the press, the keys would edit or replace the choice.
   const onPointerDownCapture = (event: PointerEvent): void => {
+    notePressed(event);
     const pressed = getTarget(event) as Element | null;
     if (contains(element, pressed)) {
       pressedOutside = null;
