@@ -38,6 +38,7 @@ internal sealed class ListNavigationBehavior : IDisposable
     private readonly List<CompositeRootBehavior> handles = [];
     private CompositeListOptions? options;
     private CompositeHighlightRequest? highlightRequest;
+    private bool requestYields;
     private int seenAct;
     private int answeredRevision;
     private int selectedIndexAct;
@@ -314,8 +315,17 @@ internal sealed class ListNavigationBehavior : IDisposable
     /// </summary>
     /// <param name="index">The index to highlight, or <see langword="null"/> to clear the highlight.</param>
     /// <returns>A task that completes when the handles have the request.</returns>
-    public Task RequestHighlightAsync(int? index)
+    public Task RequestHighlightAsync(int? index) => RequestHighlightAsync(index, yields: false);
+
+    /// <summary>Asks the module for a highlight as <see cref="RequestHighlightAsync(int?)"/> does, which can yield to the user's.</summary>
+    /// <param name="index">The index to highlight, or <see langword="null"/> to clear the highlight.</param>
+    /// <param name="yields">
+    /// Whether a report of a later highlight of the user is taken although the module had not received the request, which it then drops.
+    /// </param>
+    /// <returns>A task that completes when the handles have the request.</returns>
+    public Task RequestHighlightAsync(int? index, bool yields)
     {
+        requestYields = yields;
         // Decision 6's revision rule (ADR 04 Amendments 2026-11-18; MNU-STA-19, issue 271): the request carries the last act
         // received, so the module drops it when the user has highlighted since.
         highlightRequest = new CompositeHighlightRequest(index, (highlightRequest?.Revision ?? 0) + 1, seenAct);
@@ -361,7 +371,8 @@ internal sealed class ListNavigationBehavior : IDisposable
     internal void Unregister(CompositeRootBehavior handle) => handles.Remove(handle);
 
     // CMP-STA-31, CMP-EVT-04 as a mirror; CMP-STA-32: a report that answers an older request than the last one sent is
-    // stale, so C#'s own request is not overwritten by a report made before the module had it.
+    // stale, so C#'s own request is not overwritten by a report made before the module had it. ADR 04 Amendments 2026-12-25, "a
+    // highlight newer than the clear of a trigger's blur": unless the request yields to a newer act, as it does in the module.
     /// <summary>Receives a handle's highlight report.</summary>
     /// <param name="report">The report.</param>
     /// <returns><see langword="true"/> when the mirror took the report.</returns>
@@ -375,7 +386,7 @@ internal sealed class ListNavigationBehavior : IDisposable
         // Decision 6: every report's act counts, a stale one's too; the highest wins, so a report lost to a disposed handle
         // is made up by the next.
         seenAct = Math.Max(seenAct, report.Act);
-        if (report.Revision < (highlightRequest?.Revision ?? 0))
+        if (highlightRequest is { } request && report.Revision < request.Revision && (!requestYields || report.Act <= request.Act))
         {
             return false;
         }

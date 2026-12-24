@@ -106,8 +106,9 @@ internal abstract class MenuRootContext
 
     /// <summary>Asks the menu's list to highlight an item, or nothing.</summary>
     /// <param name="index">The item's index, or <see langword="null"/> for no highlight.</param>
+    /// <param name="yields">Whether a later highlight of the user counts, although its report comes before the list has the request.</param>
     /// <returns>A task that completes when the list has the request.</returns>
-    public abstract Task RequestHighlightAsync(int? index);
+    public abstract Task RequestHighlightAsync(int? index, bool yields = false);
 
     /// <summary>Registers a part that selects the open or mounted state and brings the render-batch boundary.</summary>
     /// <returns>The registration; disposing it unregisters the part.</returns>
@@ -353,7 +354,7 @@ internal sealed class MenuRootContext<TPayload> : MenuRootContext
     public override MenuSubscription Subscribe(Action changed) => new Subscription(store, changed);
 
     /// <inheritdoc />
-    public override Task RequestHighlightAsync(int? index) => ListNavigation?.RequestHighlightAsync(index) ?? Task.CompletedTask;
+    public override Task RequestHighlightAsync(int? index, bool yields = false) => ListNavigation?.RequestHighlightAsync(index, yields) ?? Task.CompletedTask;
 
     /// <inheritdoc />
     public override IDisposable RegisterBoundaryPart() => store.RegisterBoundaryPart();

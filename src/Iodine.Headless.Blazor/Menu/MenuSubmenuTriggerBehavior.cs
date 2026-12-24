@@ -331,8 +331,9 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
     /// <returns>A task that completes when the parent's list has the request.</returns>
     public Task HandleBlurAsync()
     {
-        // MenuSubmenuTrigger.tsx:254-258: `if (highlighted) parentMenuStore.setActiveIndex(null, none)`.
-        return Highlighted && submenu?.Parent.Menu is { } parent ? parent.RequestHighlightAsync(null) : Task.CompletedTask;
+        // MenuSubmenuTrigger.tsx:254-258: `if (highlighted) parentMenuStore.setActiveIndex(null, none)`. On Server the focus can be back and
+        // on the next item by now: ADR 04 Amendments 2026-12-25, "a highlight newer than the clear of a trigger's blur".
+        return Highlighted && submenu?.Parent.Menu is { } parent ? parent.RequestHighlightAsync(null, yields: true) : Task.CompletedTask;
     }
 
     /// <summary>Handles the trigger's <c>keydown</c>.</summary>

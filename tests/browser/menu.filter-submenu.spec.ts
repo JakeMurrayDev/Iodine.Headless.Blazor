@@ -301,6 +301,32 @@ test.describe('closing a filtered submenu from the keyboard', () => {
     }
   }
 
+  // ADR 04 Amendments 2026-12-25, "a highlight newer than the clear of a trigger's blur": the parent's highlight was cleared once more
+  // behind the arrow, so the next one started from an end of the menu.
+  for (const child of ['plain', 'filter'] as const) {
+    test(`port: arrows typed behind the one that opens a ${child} submenu, which close it and move on, leave the item they end on highlighted`, async ({ page, mode }) => {
+      await delayCircuit(page, 50);
+      await render(page, mode, { ...plain, child, closed: true, before: 'First', label: 'More', after: 'Last', children: 'Child', hover: false });
+      await page.getByRole('button', { name: 'Actions' }).focus();
+      await page.keyboard.press('Enter');
+      await expect(item(page, 'First')).toBeFocused();
+      await page.keyboard.press('ArrowDown');
+      await expect(item(page, 'More')).toHaveAttribute('data-highlighted', '');
+
+      for (const key of ['ArrowRight', 'ArrowLeft', 'ArrowDown']) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(40);
+      }
+      await expect(page.locator(Fixture.interactive('menu-filter-submenu'))).toHaveAttribute('data-submenu-changes', 'open:list-navigation|close:list-navigation');
+      await expect(page.getByTestId('submenu')).toHaveCount(0);
+
+      await expect(item(page, 'Last')).toBeFocused();
+      await expect(item(page, 'Last')).toHaveAttribute('data-highlighted', '');
+      await page.keyboard.press('ArrowUp');
+      await expect(item(page, 'More')).toBeFocused();
+    });
+  }
+
   const cases = [
     { parentFilterable: false, submenuFilterable: true },
     { parentFilterable: true, submenuFilterable: false },
