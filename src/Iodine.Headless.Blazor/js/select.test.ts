@@ -47,6 +47,9 @@ afterEach(() => {
     handle.dispose();
   }
   heldChoice.value = null;
+  // jsdom has neither, so a title that needs one brings its own.
+  Reflect.deleteProperty(document, 'elementFromPoint');
+  Reflect.deleteProperty(document, 'elementsFromPoint');
   vi.unstubAllGlobals();
   document.body.replaceChildren();
   vi.useRealTimers();
@@ -1334,6 +1337,8 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
     const late = type(trigger, 'a');
     expect([late.defaultPrevented, heard.slice(5)]).toEqual([true, []]);
+    // The press is made again by the next frame at the latest, and the keys behind it run in the frame after it.
+    await frame();
     await frame();
     await Promise.resolve();
     expect(heard.slice(5)).toEqual(['trigger keydown p', 'trigger keydown a']);
@@ -1372,6 +1377,8 @@ describe('select module: a press behind a choice made by a key (port titles)', (
 
     putUnder(notes);
     acknowledge(activation!.number);
+    // The press is made again by the next frame at the latest, and the keys behind it run in the frame after it.
+    await frame();
     await frame();
     await Promise.resolve();
     expect([document.activeElement, notes.value, heard.filter((line) => !line.startsWith('notes'))]).toEqual([notes, 'pa', []]);
@@ -1869,6 +1876,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     const notes = document.createElement('input');
     document.body.append(trigger, notes, backdrop, positioner);
     Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => notes });
+    Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [backdrop, notes, document.body] });
     handles.push(attach(trigger, JSON.stringify({ part: TRIGGER_PART, open: true }), createFakeTwin().twin, []));
     const heard: string[] = [];
     for (const [element, name] of [[backdrop, 'backdrop'], [option, 'option'], [notes, 'notes']] as const) {
@@ -1880,6 +1888,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     expect(heard).toEqual([]);
 
     heldChoice.value = false;
+    await frame();
     await frame();
     expect([heard, document.activeElement]).toEqual([['notes', 'notes'], notes]);
   });
