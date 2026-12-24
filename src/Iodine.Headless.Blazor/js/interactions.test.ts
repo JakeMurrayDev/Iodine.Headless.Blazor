@@ -7939,6 +7939,28 @@ describe('setSessionPositionReference', () => {
 
 // The platform flags (ADR 04 Amendments 2026-11-04, design point 4, settled by the orchestrator 2026-11-04; MNU-A11Y-01):
 // C# reads the VoiceOver hint and macOS once per circuit or runtime, for the attributes it renders that depend on them.
+// ADR 04 Amendments 2026-12-24, "a Tab behind keys that wait": on a Mac, Option+Tab moves the focus too, except in Firefox, and in Safari it is
+// the key that reaches a button. It dropped the choice that waited before it.
+describe('behindEscapeKindOf', () => {
+  it.each([
+    ['Safari on a Mac', { mac: true, webkit: true }, 'keep'],
+    ['Chrome on a Mac', { mac: true, blink: true }, 'keep'],
+    ['Firefox on a Mac', { mac: true, gecko: true }, 'leave'],
+    ['Chrome on Windows', { windows: true, blink: true }, 'leave'],
+  ] as const)('port: Option+Tab in %s: %o, %s', async (_, flags, kind) => {
+    vi.resetModules();
+    vi.doMock('./platform', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('./platform')>();
+      const { platform } = actual;
+      return { ...actual, platform: { ...platform, engine: { ...platform.engine, webkit: false, blink: false, gecko: false, ...flags }, os: { ...platform.os, mac: false, windows: false, ...flags } } };
+    });
+    const { behindEscapeKindOf } = await import('./interactions');
+    vi.doUnmock('./platform');
+    const kindOf = (init: KeyboardEventInit) => behindEscapeKindOf(new KeyboardEvent('keydown', { key: 'Tab', ...init }));
+    expect([kindOf({ altKey: true }), kindOf({ altKey: true, shiftKey: true }), kindOf({}), kindOf({ altKey: true, ctrlKey: true })]).toEqual([kind, kind, 'keep', 'leave']);
+  });
+});
+
 describe('readPlatformFlags', () => {
   it('port: the flags are the platform module\'s VoiceOver hint and macOS, as JSON', async () => {
     const { readPlatformFlags } = (await import('./interactions')) as unknown as { readPlatformFlags(): string };

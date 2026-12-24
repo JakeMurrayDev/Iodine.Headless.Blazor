@@ -3382,7 +3382,9 @@ export function behindEscapeKindOf(event: KeyboardEvent): 'keep' | 'pass' | 'lea
   }
   const target = getTarget(event);
   if (event.key === 'Tab') {
-    return event.ctrlKey || event.metaKey || event.altKey ? 'leave' : 'keep';
+    // On a Mac, Option+Tab moves the focus too, except in Firefox. In Safari it is the key that reaches a button.
+    const moves = !event.altKey || (platform.os.mac && !platform.engine.gecko);
+    return event.ctrlKey || event.metaKey || !moves ? 'leave' : 'keep';
   }
   if (Array.from(event.key).length === 1) {
     const altGraph = event.getModifierState('AltGraph');
