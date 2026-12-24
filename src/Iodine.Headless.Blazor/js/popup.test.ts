@@ -17,6 +17,7 @@ const watched = vi.hoisted(() => [] as { token: string; delivery: { received: bo
 const session = vi.hoisted(() => ({
   token: 'session',
   domReferenceElement: null as Element | null,
+  triggerElements: { elements: () => document.querySelectorAll('button') },
   references: 0,
   listeners: new Set<() => void>(),
   subscribePositionReference(listener: () => void) {
@@ -216,6 +217,12 @@ function remount(rendered: RenderedViewport, text: string): HTMLElement {
 }
 
 const openViewport = { sessionToken: 'session', viewport: { open: true, popupId: 'popup' } };
+
+/** C#'s close or reopen of a kept popup, with the update that follows its batch. */
+function setOpen(rendered: RenderedViewport, handle: TwinHandle, open: boolean): void {
+  rendered.popup.toggleAttribute('data-open', open);
+  handle.update(JSON.stringify({ ...openViewport, viewport: { ...openViewport.viewport, open } }));
+}
 
 describe('getActivationDirection', () => {
   it('returns undefined without an offset', () => {
@@ -575,10 +582,10 @@ describe.each([false, true])('the viewport (synchronous: %s)', (synchronous) => 
     moveReference(rendered.triggers[0]!);
     await settle();
     // A move while closed.
-    handle.update(JSON.stringify({ ...openViewport, viewport: { ...openViewport.viewport, open: false } }));
+    setOpen(rendered, handle, false);
     moveReference(rendered.triggers[1]!);
     moveReference(rendered.triggers[0]!);
-    handle.update(JSON.stringify(openViewport));
+    setOpen(rendered, handle, true);
     await settle();
     expect(rendered.viewport.querySelector('[data-previous]')).toBe(null);
 
@@ -592,18 +599,50 @@ describe.each([false, true])('the viewport (synchronous: %s)', (synchronous) => 
     expect(rendered.viewport.getAttribute('data-activation-direction')).toBe('right down');
   });
 
+  // ADR 04 Amendments 2026-12-24, "a kept popup that opens again". On Server C#'s update with the open state comes a round trip after the batch
+  // that opened the popup again, and the next trigger was active by then: the morph had no trigger to start from.
+  it('port: a trigger change right behind a reopen of a kept popup morphs before the update that reports the reopen', async () => {
+    const rendered = renderViewport();
+    activate(rendered, 1);
+    const twin = createFakeTwin({ synchronous });
+    const handle = attachTo(rendered.viewport, openViewport, twin);
+    rendered.triggers[1]!.removeAttribute('data-popup-open');
+    setOpen(rendered, handle, false);
+    await settle();
+
+    // The reopen's batch; the session's reference has already moved on to the trigger after it.
+    session.domReferenceElement = rendered.triggers[1]!;
+    rendered.popup.setAttribute('data-open', '');
+    activateAttributes(rendered, 0);
+    remount(rendered, 'One');
+    await settle();
+    expect(rendered.viewport.querySelector('[data-previous]')).toBe(null);
+    activateAttributes(rendered, 1);
+    remount(rendered, 'Two');
+    await settle();
+
+    const previous = rendered.viewport.querySelector<HTMLElement>('[data-previous]');
+    expect([previous?.textContent, previous?.style.getPropertyValue('--popup-width')]).toEqual(['One', '120px']);
+    expect(rendered.viewport.getAttribute('data-activation-direction')).toBe('right down');
+
+    // The updates that follow start nothing more.
+    handle.update(JSON.stringify(openViewport));
+    await settle();
+    expect(rendered.viewport.querySelector('[data-previous]')).toBe(previous);
+  });
+
   it('port: a reopen on another trigger starts no transition and becomes the trigger the next move starts from', async () => {
     const rendered = renderViewport();
     activate(rendered, 0);
     const twin = createFakeTwin({ synchronous });
     const handle = attachTo(rendered.viewport, openViewport, twin);
 
-    handle.update(JSON.stringify({ ...openViewport, viewport: { ...openViewport.viewport, open: false } }));
+    setOpen(rendered, handle, false);
     activate(rendered, 1);
     rendered.triggers[1]!.setAttribute('aria-expanded', 'false');
     remount(rendered, 'Two');
     await settle();
-    handle.update(JSON.stringify(openViewport));
+    setOpen(rendered, handle, true);
     activate(rendered, 1);
     remount(rendered, 'Two again');
     await settle();

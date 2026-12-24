@@ -7,7 +7,7 @@
 | Tests | `packages/react/test/popupConformanceTests.tsx`, `test/detachedTriggersConformanceTests.tsx`, `test/viewportConformanceTests.tsx`, `test/popupFocusPropsTests.tsx`; `utils/popups/{store,popupTriggerMap,popupHandle,inlineRect}.test.ts`, `utils/popups/{popupStoreUtils,useTriggerFocusGuards}.test.tsx`, `utils/popups/popupStoreUtils.spec.ts` (type-level only), `utils/{useSwipeDismiss,usePopupViewport}.test.tsx`, `utils/popupStateMapping.test.ts` |
 | Prefix | `PSH` |
 | Status | approved |
-| Revised | 2026-12-20 |
+| Revised | 2026-12-24 |
 | Used by | `dialog.md` (DLG), `alert-dialog.md` (ADL), `drawer.md` (DRW), `popover.md` (POP), `menu.md` (MNU), `context-menu.md` (CTX), `menubar.md` (MBR), `tooltip.md` (TIP), `preview-card.md` (PRV), `select.md` (SEL), `combobox.md` (CMB), `autocomplete.md` (AUT), `navigation-menu.md` (NAV), `toast.md` (TST). See §6 for which pieces each uses. |
 
 ## 1. Purpose
@@ -685,6 +685,7 @@ Not applicable — popups do not participate in Field/Form registration; Select 
   Port note 2026-12-01 (audit F3/F4, [issue 176](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues/176); conventions §3.5): the title "cleans up the transition when a lagging payload remounts the current container" no longer waits for the Viewport's handle (`waitForViewportAttached` is removed): the role attaches before the portal's move (PSH-ANI-05's note of this date), and the title is green on both modes without the wait.
 - **PSH-ANI-11** — MUST. The transition machinery works again after a kept-mounted popup closes and reopens.
   Source: `utils/usePopupViewport.tsx:150-154`. Test: [L4] `viewportConformanceTests.tsx` "creates morphing containers after a kept-mounted popup closes and reopens".
+  Port note (2026-12-24; ADR 04 Amendments 2026-12-24, "a kept popup that opens again"; settled by the fix, not by the owner, who may overturn it): on Server the `popup` module reads the reopen from the rendered popup, not from the update a round trip later, so a trigger that changes in between morphs too.
 - **PSH-ANI-12** — MUST. During an auto-resize measurement the popup has inline `position: static; transform: none; scale: 1`, the positioner's available-size variables are `max-content`, the current container has inline `animation: none; transition: none` and the previous container `display: none`; all of these are restored to their prior inline values before the measurement step returns, and the measured previous size is recorded for PSH-DOM-09.
   Source: `utils/usePopupAutoResize.ts:59-75,88,104,119-135`, `utils/usePopupViewport.tsx:119-135`. Test: [L4] `detachedTriggersConformanceTests.tsx` "does not leave an inline scale style on the popup after switching triggers".
 - **PSH-ANI-13** — MUST. Auto-resize state resets when the popup unmounts (`mounted` false), so the next open measures afresh (PSH-DOM-11(a)); while mounted, a change of the content key (the payload for viewports) triggers PSH-DOM-11(b).

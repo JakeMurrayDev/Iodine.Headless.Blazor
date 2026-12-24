@@ -172,6 +172,8 @@ test.describe('<Popover.Viewport /> mid-switch', () => {
 
     await page.getByTestId('trigger-1').click();
     await expect(viewport.locator('[data-current]')).toHaveText('Content 1');
+    // The switch comes once the page's first popup has its script, which writes this size: before that nothing morphs.
+    await expect(page.getByTestId('popup')).toHaveAttribute('style', /--popup-width/);
     await page.getByTestId('trigger-2').click();
     await expect(viewport.locator('[data-previous]')).toHaveText('Content 1');
 

@@ -471,6 +471,8 @@ export function viewportConformanceTests(config: ViewportConformanceConfig): voi
               'creates morphing containers during transitions',
               'sets `data-activation-direction` from the previous to the new trigger',
               'keeps the latest transition active during rapid trigger changes',
+              // ADR 04 Amendments 2026-12-24, "a kept popup that opens again".
+              'creates morphing containers after a kept-mounted popup closes and reopens',
             ]
           : [],
       );

@@ -361,8 +361,11 @@ function attachViewport(viewport: HTMLElement, initial: PopupOptions, initialCha
   const currentWatcher = createAnimationsWatcher(() => currentContainer, true);
   const popupWatcher: AnimationsWatcher = createAnimationsWatcher(popup, true);
 
-  // Until C#'s attach adopts the role, the open state is the popup's rendered one, C# renders `data-open` in the batch.
-  const isOpen = (): boolean => (channel === null ? popup !== null && isPartOpen(popup) : options.open === true);
+  // The open state is the popup's rendered one, which C# renders in the batch that opens or closes it. ADR 04 Amendments 2026-12-24, "a kept
+  // popup that opens again": on Server the update that carries it comes a round trip later, and the next trigger can be active by then.
+  const isOpen = (): boolean => (popup === null ? channel !== null && options.open === true : isPartOpen(popup));
+  // The open state the last batch or update was handled with.
+  let handledOpen = isOpen();
 
   // Nothing is reported before the adoption; the adopting update reports the state then.
   const report = () => {
@@ -594,6 +597,7 @@ function attachViewport(viewport: HTMLElement, initial: PopupOptions, initialCha
   const process = (removed: HTMLElement | null, remounted: boolean) => {
     currentContainer = findCurrent(viewport);
     const open = isOpen();
+    handledOpen = open;
     if (!open) {
       lastHandledTrigger = null;
     }
@@ -634,7 +638,8 @@ function attachViewport(viewport: HTMLElement, initial: PopupOptions, initialCha
       keptContent = null;
       keptSize = null;
     }
-    previousTrigger = open ? trigger : null;
+    // The popup has just opened: the session's reference can already be the trigger after the one the shown content belongs to.
+    previousTrigger = open ? (previousTrigger === null ? findRenderedTrigger() : trigger) : null;
     if (remounted) {
       measure();
     }
@@ -664,6 +669,15 @@ function attachViewport(viewport: HTMLElement, initial: PopupOptions, initialCha
   };
   const observer = new MutationObserver(onMutations);
   observer.observe(viewport, { childList: true });
+  const openObserver = new MutationObserver(() => {
+    if (!disposed && attached && isOpen() !== handledOpen) {
+      process(null, false);
+      measure();
+    }
+  });
+  if (popup !== null) {
+    openObserver.observe(popup, { attributes: true });
+  }
 
   // Issue 176: the session's reference moving after the remount (ADR 04 Amendments 2026-10-28's design point 13.13 kept,
   // 2026-11-19): the morph starts once, from the previous trigger, with the kept content. A move with nothing kept (a
@@ -713,12 +727,12 @@ function attachViewport(viewport: HTMLElement, initial: PopupOptions, initialCha
       if (pending.length > 0) {
         onMutations(pending);
       }
-      const previousOptions = options;
       options = next.viewport ?? {};
       const version = options.contentVersion ?? 0;
       if (!attached) {
         attached = true;
-        previousTrigger = isOpen() ? findRenderedTrigger() : null;
+        handledOpen = isOpen();
+        previousTrigger = handledOpen ? findRenderedTrigger() : null;
         measure();
         report();
         return;
@@ -735,10 +749,11 @@ function attachViewport(viewport: HTMLElement, initial: PopupOptions, initialCha
         report();
         return;
       }
-      if (version !== contentVersion || previousOptions.open !== options.open) {
+      const openChanged = isOpen() !== handledOpen;
+      if (version !== contentVersion || openChanged) {
         contentVersion = version;
         process(null, false);
-        if (previousContainer !== null && morphMeasured && previousOptions.open === options.open) {
+        if (previousContainer !== null && morphMeasured && !openChanged) {
           // Issue 142: a content version that lands while a morph runs that was already measured (a lagging payload's
           // remount measured in its own task; on Server C#'s update can follow the frame that started the remounted
           // container's transition) is measured at the morph's cleanup, as gap 19's side change: the measurement's
@@ -760,6 +775,7 @@ function attachViewport(viewport: HTMLElement, initial: PopupOptions, initialCha
     dispose() {
       disposed = true;
       observer.disconnect();
+      openObserver.disconnect();
       sideObserver.disconnect();
       revealObserver?.disconnect();
       revealObserver = null;
