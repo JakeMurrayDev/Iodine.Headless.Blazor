@@ -1520,6 +1520,7 @@ const listPlacement = Symbol('iodine.composite.list-placement');
 const listPlacementEnd = Symbol('iodine.composite.list-placement-end');
 const heldKeyQuery = Symbol('iodine.composite.held-key-query');
 const ownKeysClose = Symbol('iodine.composite.own-keys-close');
+const ownKeysPointer = Symbol('iodine.composite.own-keys-pointer');
 // Issue 547: a reference list handle tells, on its element, whether it holds an Enter or a Space that runs an item.
 const heldChoiceQuery = Symbol('iodine.composite.held-choice-query');
 const heldBehindChoiceQuery = Symbol('iodine.composite.held-behind-choice-query');
@@ -1550,6 +1551,7 @@ interface AttachedElement extends HTMLElement {
   [listPlacementEnd]?: () => void;
   [heldKeyQuery]?: (event: KeyboardEvent | null) => boolean;
   [ownKeysClose]?: (close: () => void) => boolean;
+  [ownKeysPointer]?: (highlight: () => void) => boolean;
   [heldChoiceQuery]?: () => boolean;
   [heldBehindChoiceQuery]?: () => boolean;
   [shownHighlightQuery]?: () => number | null | 'opening';
@@ -2673,6 +2675,19 @@ export function setCloseBehindOwnKeys(element: Element, wait: ((close: () => voi
   }
 }
 
+/**
+ * Lets an input put the highlight the pointer moves in its list behind the keys that wait at the input itself.
+ * @param element The input with a reference list handle.
+ * @param wait Takes what moves the highlight and tells whether it waits; `null` ends it.
+ */
+export function setPointerBehindOwnKeys(element: Element, wait: ((highlight: () => void) => boolean) | null): void {
+  if (wait === null) {
+    delete (element as AttachedElement)[ownKeysPointer];
+  } else {
+    (element as AttachedElement)[ownKeysPointer] = wait;
+  }
+}
+
 /** The first placement of an open, which can highlight the list's first item (SEL-POS-10). */
 export interface ListPlacement {
   /** Whether the placement is still to come: the list then holds its keys while no item is highlighted or selected. */
@@ -2862,6 +2877,8 @@ interface ListState {
   /** `keyRef`, the navigation key recorded on the trigger. */
   key: string | null;
   pointerModality: boolean;
+  /** Where the pointer moved last in the list. */
+  pointerAt: Pick<MouseEvent, 'screenX' | 'screenY'> | null;
   forceSyncFocus: boolean;
   forceScrollIntoView: boolean;
   /** `focusItemOnOpenRef`. */
@@ -3663,6 +3680,7 @@ function createListState(session: InteractionSession, list: CompositeListOptions
     staleMoves: [],
     key: null,
     pointerModality: true,
+    pointerAt: null,
     forceSyncFocus: false,
     forceScrollIntoView: false,
     focusItemOnOpen: focusItemOnOpenOf(list),
@@ -5187,11 +5205,26 @@ interface ItemPress {
 // The last such click on Server; a later one comes once this one has been answered.
 let itemPress: ItemPress | null = null;
 
+// ADR 04 Amendments 2026-12-24, "a press on a control waits for the keys before it at a Combobox's input": moves the highlight for the
+// pointer, behind the keys that wait at the list's input, which would move on from an item they were not typed for.
+function highlightForPointer(state: ListState, highlight: () => void): void {
+  for (const handle of state.handles) {
+    if ((handle.element as AttachedElement)[ownKeysPointer]?.(highlight) === true) {
+      return;
+    }
+  }
+  highlight();
+}
+
 function itemMouseMove(state: ListState, handle: ListHandle, event: MouseEvent): void {
   const item = itemOfEvent(state, event);
   if (!item || isStationaryWebKitPointer(event)) {
     return;
   }
+  highlightForPointer(state, () => highlightForMouse(state, handle, item, event));
+}
+
+function highlightForMouse(state: ListState, handle: ListHandle, item: HTMLElement, event: MouseEvent): void {
   state.forceSyncFocus = true;
   state.forceScrollIntoView = false;
   if (handle.list().focusItemOnHover !== false) {
@@ -5206,10 +5239,22 @@ function itemPointerLeave(state: ListState, handle: ListHandle, event: PointerEv
   if (!isHTMLElement(item) || (state.floating?.registry.indexOf(item) ?? -1) === -1) {
     return;
   }
-  const list = handle.list();
-  if (!isOpen(state, handle.session) || !state.pointerModality || event.pointerType === 'touch') {
+  if (!state.pointerModality || event.pointerType === 'touch') {
     return;
   }
+  if (event.screenX === state.pointerAt?.screenX && event.screenY === state.pointerAt.screenY) {
+    // The list closes or moves under a resting pointer: no act of the person that came behind the keys before it.
+    leaveItem(state, handle, event);
+  } else {
+    highlightForPointer(state, () => leaveItem(state, handle, event));
+  }
+}
+
+function leaveItem(state: ListState, handle: ListHandle, event: PointerEvent): void {
+  if (!isOpen(state, handle.session)) {
+    return;
+  }
+  const list = handle.list();
   state.forceSyncFocus = true;
   const relatedTarget = event.relatedTarget as HTMLElement | null;
   if (list.focusItemOnHover === false || elementsOf(state).includes(relatedTarget)) {
@@ -5635,6 +5680,7 @@ function attachList(
           ((event: PointerEvent) => {
             if (enabledOf(handle.list()) && !isStationaryWebKitPointer(event)) {
               state.pointerModality = true;
+              state.pointerAt = { screenX: event.screenX, screenY: event.screenY };
             }
           }) as EventListener,
           false,

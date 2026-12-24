@@ -21,7 +21,7 @@
 //   (KEY-07..10). The clear's: the press default; the chip removes': the press default and the `remove` point.
 // Transcribed from Base UI v1.9.0: combobox/input/ComboboxInput.tsx:212-430, combobox/root/AriaCombobox.tsx:681-707,
 // combobox/popup/ComboboxPopup.tsx:85-99, combobox/item/ComboboxItem.tsx:146-185, combobox/utils/parts.ts:46-58.
-import { dropListKeys, expectListOpen, highlightListEdge, holdListKey, isListKeyHeld, keepHeldKeys, listHighlightActs, listHoldsKeys, listShownHighlight, setCloseBehindOwnKeys } from './composite';
+import { dropListKeys, expectListOpen, highlightListEdge, holdListKey, isListKeyHeld, keepHeldKeys, listHighlightActs, listHoldsKeys, listShownHighlight, setCloseBehindOwnKeys, setPointerBehindOwnKeys } from './composite';
 import { activeElement, closest, contains, getTarget, isHTMLElement, isMouseWithinBounds, isScrollableY, ownerWindow, platform as runtimePlatform } from './dom';
 import { eventInfo } from './event-info';
 import { dropAwaitedFocusOut, dropReferenceFocusOut, noteReferenceFocusOut, returnReferenceFocus } from './focus-manager';
@@ -165,6 +165,14 @@ const removalGateKey = Symbol('iodine.combobox.removalGate');
 /** Where an input keeps what tells whether keys wait there, or C# has still to change the value for one. */
 const behindKey = Symbol('iodine.combobox.behind');
 
+/** Marks the Trigger and a chip's remove button, whose presses wait for the input's keys in ways of their own. */
+const ownWaitKey = Symbol('iodine.combobox.ownWait');
+
+// The controls a press on which only acts once it is over, so it can be made again behind the keys before it (`held-press`). Not a text
+// field, where the browser puts the caret, nor a thumb, a `select` or a color, whose press begins something.
+const PRESSED_CONTROLS =
+  'a[href], button, summary, input:is([type="button"], [type="checkbox"], [type="image"], [type="radio"], [type="reset"], [type="submit"]), [role="button"], [role="checkbox"], [role="option"], [role="radio"], [role="switch"], [role="tab"]';
+
 // The chips whose removal the handle reported, with the report's delivery.
 const chipRemovalsKey = Symbol('iodine.combobox.chipRemovals');
 
@@ -176,15 +184,17 @@ interface ComboboxElement extends HTMLElement {
   [pressGateKey]?: PressGate;
   [removalGateKey]?: (event: Event, note: (number: number) => void) => boolean;
   [behindKey]?: () => boolean;
+  [ownWaitKey]?: boolean;
   [chipRemovalsKey]?: Map<string, Delivery>;
 }
 
 // What waits at the input: a key, or a pasted text or a press on the input, the Trigger or a chip's remove button, which no key names.
-// `removes` tells C# of that chip's removal; `kept` is an Enter's number (`keepEnter`).
+// `removes` tells C# of that chip's removal; `points` marks the highlight the mouse moves; `kept` is an Enter's number (`keepEnter`).
 interface WaitingKey extends KeptKey {
   readonly pasted?: string;
   readonly press?: () => void;
   readonly removes?: () => void;
+  readonly points?: boolean;
   readonly kept?: number;
 }
 
@@ -849,6 +859,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     lookAgain();
   };
 
+  // Whether a key waits here or in the list, or an Enter has still to be answered: what the mouse does then comes behind it.
+  const holdsPress = (): boolean => !running && !options.disabled && (waitingKeys.length > 0 || heldEnters.length > 0 || awaitsEnter());
+
   // A press on the input or the Trigger behind keys that wait, or behind a close, toggles the popup they leave.
   const holdPress: PressGate = (press) => {
     if (running || options.disabled || options.inline || options.insidePopup || !(waitingKeys.length > 0 || meetsUnsettled(null))) {
@@ -875,6 +888,20 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       valueChanges('reported');
     };
     wait({ ...NO_KEY, press, removes });
+    return true;
+  };
+
+  // The mouse moves the highlight among the keys that wait, as in Base UI the ones before have run. Of its moves on end the last counts.
+  const holdPointer = (highlight: () => void): boolean => {
+    if (!holdsPress()) {
+      return false;
+    }
+    const key: WaitingKey = { ...NO_KEY, press: highlight, points: true };
+    if (waitingKeys.at(-1)?.points === true) {
+      waitingKeys[waitingKeys.length - 1] = key;
+    } else {
+      wait(key);
+    }
     return true;
   };
 
@@ -1005,6 +1032,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       if (target === null || target === element || !contains(options.chipsId ? doc.getElementById(options.chipsId) : null, target)) {
         return;
       }
+      if (key.points === true) {
+        runDefault(key);
+        continue;
+      }
       if (key.press !== undefined) {
         // A press that waits had moved the focus to the input, before the key that moved it to the chip.
         element.focus();
@@ -1067,6 +1098,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // Escape behind a letter C# has not answered is the popup's that the letter opens, and closes it as it shows: C#'s render and
   // relay show that open a round trip before the input's own update (decided by the owner 2026-12-20). One behind the Escape that
   // closes the popup meets the popup during its exit animation, which it leaves alone; that can be over before C#'s answer.
+  // One behind an Escape that took back the open of that text is the closed input's, once C# has run the one before.
   const canRun = (key: WaitingKey, last: WaitingKey | null): boolean =>
     settled(key) ||
     (key.key === 'Escape' && escapeCloses && isExitingAt(element)) ||
@@ -1705,11 +1737,40 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // the popup, so this queue holds the keys behind an Escape too, with those that wait already. The keys of an input inside its
   // popup wait in the Escape's own hold, and run where the focus returns to.
   setCloseBehindOwnKeys(element, closeBehindEnter);
+  if (!channel.synchronous) {
+    setPointerBehindOwnKeys(element, holdPointer);
+  }
   const stopOwnKeyHold = setOwnKeyHold(element, () => options.insidePopup !== true);
   const stopPressGate = channel.synchronous ? null : setPressGate(element, holdPress);
   (element as ComboboxElement)[pressGateKey] = holdPress;
   (element as ComboboxElement)[removalGateKey] = holdRemoval;
   (element as ComboboxElement)[behindKey] = isBehind;
+  // ADR 04 Amendments 2026-12-24, "a press on a control waits for the keys before it at a Combobox's input": Clear and the form's reset
+  // ended the wait of the Enter before them, whose choice was lost, and so did an item's press. Where no Enter waits, the item's is the last
+  // word, and drops the letters and arrows before it (`onPointerDownCapture`).
+  const enterWaits = (): boolean => heldEnters.length > 0 || awaitsEnter() || waitingKeys.some((key) => key.key === 'Enter');
+  const isInList = (target: Element): boolean => options.listId != null && contains(doc.getElementById(options.listId), target);
+  const removePressOwner = channel.synchronous
+    ? null
+    : addPressOwner({
+        element,
+        choicePending: holdsPress,
+        keysBehind: () => false,
+        answered: () => true,
+        opening: () => false,
+        owns: () => false,
+        awaits: (target) => {
+          const control = closest(target, PRESSED_CONTROLS) as ComboboxElement | null;
+          return control !== null && (isInList(target) ? enterWaits() : control[ownWaitKey] !== true || options.insidePopup === true);
+        },
+        // What an application's own control does is C#'s to say. Clear and an item have asked already.
+        pressed: () => {
+          if (answered()) {
+            valueChanges('reported');
+          }
+        },
+        whenAnswering: (callback) => channel.whenAnswering(callback),
+      });
   element.addEventListener('focusout', onFocusOut);
   element.addEventListener('focusin', onFocusIn);
   element.addEventListener('compositionstart', onCompositionStart);
@@ -1840,10 +1901,12 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       stopWaitBound?.();
       stopOwnKeyHold();
       stopPressGate?.();
+      removePressOwner?.();
       delete (element as ComboboxElement)[pressGateKey];
       delete (element as ComboboxElement)[removalGateKey];
       delete (element as ComboboxElement)[behindKey];
       setCloseBehindOwnKeys(element, null);
+      setPointerBehindOwnKeys(element, null);
       left = null;
       closeBehind = null;
       delete (element as ComboboxElement)[waitEndKey];
@@ -2035,6 +2098,7 @@ const MAX_KEPT_KEYS = 64;
 // bounds, cancels the open (`cancel-open`). A release after the trigger left the document is ignored.
 function attachTrigger(element: HTMLElement, initial: ComboboxOptions, channel: TwinChannel): TwinHandle {
   let options = initial;
+  (element as ComboboxElement)[ownWaitKey] = true;
   let pointerType = '';
   let pendingRelease: ((event: MouseEvent) => void) | null = null;
   const doc = element.ownerDocument;
@@ -2478,6 +2542,7 @@ function attachChip(element: HTMLElement, channel: TwinChannel): TwinHandle {
 // stops the click, or prevents and stops the key. The focus then moves to the input.
 function attachChipRemove(element: HTMLElement, initial: ComboboxOptions, channel: TwinChannel): TwinHandle {
   let options = initial;
+  (element as ComboboxElement)[ownWaitKey] = true;
   const doc = element.ownerDocument;
   const onMouseDown = (event: MouseEvent): void => {
     event.preventDefault();

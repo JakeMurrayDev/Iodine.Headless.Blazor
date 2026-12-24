@@ -32,6 +32,10 @@ export interface PressOwner {
   opening(): boolean;
   /** Whether an element is the part's own: a press on it waits. */
   owns(target: Element): boolean;
+  /** Whether a press on an element that is not the part's own waits as well: a Combobox's input knows none but by its control. */
+  awaits?(target: Element): boolean;
+  /** Hears that a press it held has been made again, before the keys behind it run. */
+  pressed?(): void;
   /** Calls back once C# answers again after a wait that has gone wrong (`TwinChannel.whenAnswering`). */
   whenAnswering(callback: () => void): () => void;
 }
@@ -62,11 +66,17 @@ export function isBehindBackdropOf(trigger: Element, target: Element): boolean {
 /** The most keys a held press keeps behind it; one more drops them all, as behind an Escape. */
 const MAX_KEYS_BEHIND_PRESS = 64;
 
+/** What a press was aimed at, a control where it is in one: what it says, by which the person knows it, and an item's list. */
+interface AimedControl {
+  readonly says: string;
+  readonly list: Element | null;
+}
+
 /** One held press: its point and buttons, and how far it has gone. */
 interface HeldPress {
   readonly init: PointerEventInit;
   /** What the press was aimed at, under a backdrop too, and where that was: the choice can move it, as the trigger shows another label. */
-  readonly aim: { readonly element: Element; readonly bounds: DOMRect } | null;
+  readonly aim: { readonly element: Element; readonly bounds: DOMRect; readonly control: AimedControl } | null;
   /** Whether its `pointerup` (or `pointercancel`) came. */
   ended: boolean;
   /** Whether it has had its `click`, or a task has passed since it ended: nothing more of it comes. */
@@ -114,7 +124,7 @@ const isPersons = (event: Event): boolean => event.isTrusted || (platform.env.js
 
 // The part a press on an element comes after: its choice is under way, and the element is its own or keys wait behind the choice.
 const ownerBefore = (target: Element): PressOwner | null =>
-  partsIn(ownerWindow(target)).find((part) => part.choicePending() && (part.keysBehind() || part.owns(target))) ?? null;
+  partsIn(ownerWindow(target)).find((part) => part.choicePending() && (part.keysBehind() || part.owns(target) || part.awaits?.(target) === true)) ?? null;
 
 setWaitsBehindChoice((target) => pressHolds.has(ownerWindow(target)) || ownerBefore(target) !== null);
 
@@ -126,6 +136,24 @@ function stopEvent(event: Event): void {
   event.stopImmediatePropagation();
 }
 
+// What an item says, without the mark of a chosen one, which a choice before the press can bring.
+const spokenText = (node: Node): string =>
+  isElement(node) ? (node.getAttribute('aria-hidden') === 'true' ? '' : [...node.childNodes].map(spokenText).join('')) : (node.nodeValue ?? '');
+
+const saysOf = (element: Element): string => `${element.localName} ${element.getAttribute('aria-label') ?? spokenText(element)}`;
+
+const isOption = (element: Element): boolean => element.getAttribute('role') === 'option';
+
+// The element a press was aimed at. An item of a list that stays can have another element by then, and without a `@key` its own shows
+// another item: it is the one that says the same now, or none.
+function aimedNow({ element, control: { says, list } }: NonNullable<HeldPress['aim']>): Element | null {
+  if (list === null || (element.isConnected && saysOf(element) === says)) {
+    return element;
+  }
+  const same = [...list.querySelectorAll('[role="option"]')].find((other) => saysOf(other) === says);
+  return same ?? (element.isConnected ? null : element);
+}
+
 function heldPressOf(event: PointerEvent): HeldPress {
   const { clientX, clientY, screenX, screenY, ctrlKey, shiftKey, altKey, metaKey, pointerId, pointerType } = event;
   const target = getTarget(event);
@@ -134,7 +162,7 @@ function heldPressOf(event: PointerEvent): HeldPress {
   const under = covered ? ownerDocument(target).elementsFromPoint(clientX, clientY).find((other) => other.getAttribute('role') !== 'presentation') : target;
   const element = isElement(under) ? (controlOf(under) ?? under) : null;
   return {
-    aim: element === null ? null : { element, bounds: element.getBoundingClientRect() },
+    aim: element === null ? null : { element, bounds: element.getBoundingClientRect(), control: { says: saysOf(element), list: isOption(element) ? element.closest('[role="listbox"], [role="grid"]') : null } },
     init: { clientX, clientY, screenX, screenY, ctrlKey, shiftKey, altKey, metaKey, pointerId, pointerType, isPrimary: true, width: 1, height: 1 },
     ended: false,
     settled: false,
@@ -393,6 +421,7 @@ function checkHold(hold: PressHold): void {
   for (const press of hold.presses) {
     if (!press.canceled) {
       runPress(hold.win.document, press);
+      hold.owner?.pressed?.();
     }
   }
   // The keys come in the frame after the press, as a trigger's press opens its popup in the next frame (FLT-PTR-02), and then
@@ -435,11 +464,12 @@ function runHeldKey(win: Window, { key }: HeldKeptKey): void {
 // The point of a held press, moved with the element it was aimed at; in a control, to the same place in it, as the trigger can have
 // grown with its label.
 function movedInit({ init, aim }: HeldPress): PointerEventInit {
-  const now = aim?.element.getBoundingClientRect();
-  if (!aim || !now || now.width === 0 || now.height === 0) {
+  const element = aim === null ? null : aimedNow(aim);
+  const now = element?.getBoundingClientRect();
+  if (!aim || !element || !now || now.width === 0 || now.height === 0) {
     return init;
   }
-  const { bounds, element } = aim;
+  const { bounds } = aim;
   const inControl = controlOf(element) !== null && bounds.width > 0 && bounds.height > 0;
   const x = now.left - bounds.left + (inControl ? (init.clientX! - bounds.left) * (now.width / bounds.width - 1) : 0);
   const y = now.top - bounds.top + (inControl ? (init.clientY! - bounds.top) * (now.height / bounds.height - 1) : 0);
@@ -453,7 +483,16 @@ const controlOf = (element: Element): Element | null => element.closest('a[href]
 // are what the press waited for: a list the keys before it opened over the point, or the trigger under the closed one.
 function meetsAnother(win: Window, target: Element, { aim }: HeldPress): boolean {
   const control = controlOf(target);
-  return control !== null && aim !== null && control !== controlOf(aim.element) && !isTypeableElement(control) && !isOwned(win, target);
+  if (control === null || aim === null) {
+    return false;
+  }
+  const aimed = aimedNow(aim);
+  if (aimed === null) {
+    return true;
+  }
+  // A button that went meanwhile and came back, as Clear does with the value, is another element.
+  const isAimed = control === controlOf(aimed) || (!aimed.isConnected && saysOf(control) === aim.control.says);
+  return !isAimed && !isTypeableElement(control) && (!isOwned(win, target) || (aim.control.list !== null && isOption(control)));
 }
 
 const isOwned = (win: Window, element: Element): boolean => partsIn(win).some((part) => part.owns(element));

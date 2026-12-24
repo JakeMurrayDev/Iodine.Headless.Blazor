@@ -2758,6 +2758,177 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect([clicks, fake.reported('OnEnterClose')]).toEqual([[], []]);
     });
 
+    // ADR 04 Amendments 2026-12-24, "a press on a control waits for the keys before it at a Combobox's input": it ended the wait of the Enter
+    // before it, whose choice was lost, or acted ahead of it.
+    describe('a press on a control behind keys that wait', () => {
+      const PRESS: PointerEventInit = { bubbles: true, cancelable: true, composed: true, button: 0, pointerType: 'mouse', isPrimary: true };
+      const press = (target: Element, now: () => Element = () => target): boolean => {
+        Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: now });
+        cleanups.push(() => {
+          delete (document as Partial<Document>).elementFromPoint;
+        });
+        const down = new PointerEvent('pointerdown', PRESS);
+        for (const event of [down, new MouseEvent('mousedown', PRESS), new PointerEvent('pointerup', PRESS), new MouseEvent('mouseup', PRESS), new MouseEvent('click', PRESS)]) {
+          target.dispatchEvent(event);
+        }
+        return down.defaultPrevented;
+      };
+      // The items the Enter chose: in jsdom, which trusts no event, its click on the item is held as the person's.
+      const chose = (fake: FakeTwin): boolean => fake.reported('OnSelectionEvent').length > 0;
+      const control = (html: string): HTMLElement => {
+        const form = document.createElement('form');
+        form.innerHTML = html;
+        document.body.append(form);
+        return form.firstElementChild as HTMLElement;
+      };
+
+      it.each([
+        ['the clear button', '<button type="button">pressed</button>', true],
+        ['a reset button', '<button type="reset">pressed</button>', false],
+        ['another button', '<button type="button">pressed</button>', false],
+        ['a checkbox', '<input type="checkbox">', false],
+        ['a tab', '<span role="tab">pressed</span>', false],
+      ])('port: on Server a press on %s comes behind the choice of the Enter before it', async (_, html, clear) => {
+        const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo']);
+        const input = harness.reference as HTMLInputElement;
+        input.id = 'the-input';
+        const target = control(html);
+        if (clear) {
+          handles.push(createAttach(desktop)(target, options({ part: 'clear', inputId: 'the-input' }), createFakeTwin().twin));
+        }
+        const pressed: string[] = [];
+        target.addEventListener('click', () => pressed.push(chose(fake) ? 'behind the choice' : 'ahead of it'));
+        typeInto(input, 'l');
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+        const waits = [press(target), chose(fake), [...pressed]];
+        answerAll(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+
+        await vi.waitFor(() => expect([waits, pressed]).toEqual([[true, false, []], ['behind the choice']]));
+      });
+
+      it.each([
+        ['chooses the item the person pressed, where the list shows it by then', ['Bern', 'Oslo', 'Lima'], ['Lima']],
+        ['presses nothing where the list no longer shows that item', ['Bern', 'Oslo', 'Elis'], []],
+      ])('port: on Server a press on an item behind keys that wait %s', async (_, shown, expected) => {
+        const { harness, handle, listId, fake, clicks } = setupList(['Oslo', 'Lima'], { multiple: true });
+        const input = harness.reference as HTMLInputElement;
+        typeInto(input, 'l');
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+        const lima = harness.item(1);
+        const waits = [press(lima, () => (expected.length > 0 ? harness.item(2) : lima)), chose(fake)];
+        answerAll(handle, fake, { ...state, listId, multiple: true, inputAck: 1, value: 'l', valueRevision: 1 });
+        // The choice empties the text, and the list shows all its items again: without a `@key`, in the elements it had.
+        harness.setItems(shown);
+        shown.forEach((text, index) => {
+          harness.item(index).textContent = text;
+        });
+        answerAll(handle, fake, { ...state, listId, multiple: true, inputAck: 1, value: '', valueRevision: 2 });
+        await new Promise((resolve) => setTimeout(resolve, 60));
+
+        expect([waits, chose(fake), clicks]).toEqual([[true, false], true, expected]);
+      });
+
+      // Clear goes with the value a text empties, and comes back with the next one: another element, the same button to the person.
+      it.each([
+        ['comes back as another element', 'Clear', ['Clear']],
+        ['has another one in its place by then', 'Save', []],
+      ])('port: on Server a press on a button that %s is made on the same button or on none', async (_, label, expected) => {
+        const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo']);
+        const input = harness.reference as HTMLInputElement;
+        const target = control('<button type="button">Clear</button>');
+        const later = document.createElement('button');
+        later.type = 'button';
+        later.textContent = label;
+        const pressed: (string | null)[] = [];
+        later.addEventListener('click', () => pressed.push(later.textContent));
+        typeInto(input, 'l');
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+        press(target, () => later);
+        target.replaceWith(later);
+        answerAll(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+        await new Promise((resolve) => setTimeout(resolve, 60));
+
+        expect(pressed).toEqual(expected);
+      });
+
+      // The page cannot tell what an application's own button does, so C# says when it is done: the person's next key came after that.
+      it('port: on Server the keys behind such a press wait for C# to have handled it', async () => {
+        const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo']);
+        const input = harness.reference as HTMLInputElement;
+        const target = control('<button type="button">Empty</button>');
+        // It leaves the focus where it is.
+        target.addEventListener('mousedown', (event) => event.preventDefault());
+        const clicks: number[] = [];
+        target.addEventListener('click', () => clicks.push(fake.reported('OnKeysWait').length));
+        typeInto(input, 'l');
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+        press(target);
+        keyDown(input, 'x');
+        answerAll(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+        await vi.waitFor(() => expect(clicks).toHaveLength(1));
+        const asked = fake.reported('OnKeysWait').length - clicks[0]!;
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        const before = input.value;
+        answerAll(handle, fake, { ...state, listId, inputAck: 1, value: '', valueRevision: 2 });
+
+        await vi.waitFor(() => expect([asked, before, input.value]).toEqual([1, 'l', 'x']));
+      });
+
+      it('port: on Server a list that closes under the resting mouse changes no highlight among the keys that wait', () => {
+        const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo', 'Lima']);
+        const input = harness.reference as HTMLInputElement;
+        const at = { clientX: 5, clientY: 5, screenX: 5, screenY: 5 };
+        harness.item(0).dispatchEvent(new PointerEvent('pointermove', { ...PRESS, ...at }));
+        typeInto(input, 'l');
+        typeInto(input, '');
+        ['ArrowDown', 'ArrowDown'].forEach((key) => keyDown(input, key));
+        harness.item(0).dispatchEvent(new PointerEvent('pointerleave', { ...at, pointerType: 'mouse', relatedTarget: document.body }));
+        keyDown(input, 'Enter');
+        answerAll(handle, fake, { ...state, listId, inputAck: 2, value: '', valueRevision: 2 });
+
+        expect(clicks).toEqual(['Oslo']);
+      });
+
+      // The mouse reaches an item before its press does, and the list highlights what it is over. In Base UI the keys before have run.
+      it.each([
+        ['an item it is over, as a press on it brings it there', ['ArrowDown', 'over', 'Enter'], ['Lima']],
+        ['an item it is over, which the keys behind move on from', ['ArrowDown', 'over', 'ArrowDown', 'Enter'], ['Lisbon']],
+        ['the item it came from, which the keys behind start without', ['ArrowDown', 'ArrowDown', 'out', 'ArrowDown', 'Enter'], ['Bern']],
+        ['an item it left again', ['over', 'out', 'ArrowDown', 'ArrowDown', 'Enter'], ['Oslo']],
+      ])('port: on Server the highlight of the mouse takes its turn among the keys that wait: %s', (_, acts, expected) => {
+        const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo', 'Lima', 'Lisbon', 'Bergen']);
+        const input = harness.reference as HTMLInputElement;
+        typeInto(input, 'l');
+        typeInto(input, '');
+        for (const act of acts) {
+          if (act === 'over') {
+            harness.item(2).dispatchEvent(new PointerEvent('pointermove', PRESS));
+            harness.item(2).dispatchEvent(new MouseEvent('mousemove', { bubbles: true, composed: true, movementX: 1 }));
+          } else if (act === 'out') {
+            harness.item(0).dispatchEvent(new PointerEvent('pointermove', PRESS));
+            harness.item(0).dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse', relatedTarget: document.body, screenX: 9 }));
+          } else {
+            keyDown(input, act);
+          }
+        }
+        answerAll(handle, fake, { ...state, listId, inputAck: 2, value: '', valueRevision: 2 });
+
+        expect(clicks).toEqual(expected);
+      });
+
+      it('port: on Server a press on a text field, a chip\'s remove button or the page waits for no key here', { tags: ['coverage'] }, () => {
+        const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo']);
+        const input = harness.reference as HTMLInputElement;
+        const remove = control('<button type="button">Remove Bern</button>');
+        handles.push(createAttach(desktop)(remove, options({ part: 'chip-remove' }), createFakeTwin().twin));
+        typeInto(input, 'l');
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+
+        expect([control('<input>'), remove, document.body].map((target) => press(target))).toEqual([false, false, false]);
+        answerAll(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+      });
+    });
+
     // ADR 04 Amendments 2026-12-24, "the keys behind a press that changes the value wait for C#": C# answers with the text the press leaves
     // first, and once its renders are on the page after that.
     it('port: on Server a letter behind a press that changes the value waits for the text that press leaves, and an arrow for all it changes', () => {

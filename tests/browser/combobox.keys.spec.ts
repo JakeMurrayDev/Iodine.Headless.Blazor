@@ -42,6 +42,8 @@ interface Ending {
   chips?: string;
   /** Every open and close, where the keys end as they began. */
   opens?: string[];
+  /** Every change of the value, where the last one does not tell what came before it. */
+  values?: string[];
 }
 
 const rows: [keyof typeof ROOTS, string, Ending][] = [
@@ -115,6 +117,7 @@ async function endsAs(page: Page, fixture: Locator, ending: Ending, quietMs: num
     open: (await input(page).getAttribute('aria-expanded')) === 'true',
     chips: (await page.locator('[aria-label^="Remove "]').evaluateAll((chips) => chips.map((chip) => chip.getAttribute('aria-label')!.slice(7)))).join(','),
     ...(ending.opens ? { opens: await recorded(fixture, 'data-open-changes') } : {}),
+    ...(ending.values ? { values: await recorded(fixture, 'data-value-changes') } : {}),
   });
   const expected = { submits: [], open: false, chips: '', ...ending };
   await expect.poll(state).toEqual(expected);
@@ -253,8 +256,11 @@ for (const [pace, delay] of [[15, 50], [75, 100]] as const) {
       const box = (await page.getByTestId('clear').boundingBox())!;
       await type(page, `ControlOrMeta+a ${keys}`, pace);
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      // The click comes behind the keys, which take a round trip each.
+      const value = async (): Promise<string | undefined> => (await recorded(fixture, 'data-value-changes')).at(-1);
+      await expect.poll(value).toBe('null:clear-press');
       await page.waitForTimeout(LATER);
-      expect((await recorded(fixture, 'data-value-changes')).at(-1)).toMatch(/^null:/);
+      expect(await value()).toBe('null:clear-press');
       await expect(input(page)).toHaveValue('');
     });
   }
@@ -540,7 +546,20 @@ const EMPTIED: [string, Root, string, Ending][] = [
   ['Combobox with Bern selected', combobox({ ...BEHIND, defaultValue: 'Bern' }), 'ControlOrMeta+a l ArrowDown Enter @empty', { text: '', value: 'null:empty' }],
   ['Combobox with Bern selected', combobox({ ...BEHIND, defaultValue: 'Bern' }), 'ControlOrMeta+a l ArrowDown Enter @empty @input l ArrowDown ArrowDown Enter', { text: 'Lima', value: 'Lima:item-press' }],
 ];
-for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ...CLEARED, ...REMOVED, ...EMPTIED]) {
+
+// The comparison with WebAssembly of 2026-12-24 (ADR 04 Amendments 2026-12-24, "a press on a control waits for the keys before it at a
+// Combobox's input"): Clear, the form's reset and an item ended the wait of the Enter before them, whose choice nobody heard of, and
+// the application's own button acted ahead of it.
+const PRESSED: [string, Root, string, Ending][] = [
+  ['Combobox with a Clear and Bern selected', combobox({ ...BEHIND, clear: 'true', defaultValue: 'Bern' }), 'ControlOrMeta+a l ArrowDown Enter @clear', { text: '', value: 'null:clear-press', values: ['Oslo:item-press', 'null:clear-press'] }],
+  ['Combobox', combobox(BEHIND), 'l ArrowDown Enter @reset', { text: '', value: 'null:reset', values: ['Oslo:item-press', 'null:reset'] }],
+  ['Combobox', combobox(BEHIND), 'l ArrowDown Enter @empty', { text: '', value: 'null:empty', values: ['Oslo:item-press', 'null:empty'] }],
+  // The mouse reaches the item before its press does, and the arrows that waited moved on from there: Lisbon.
+  ['Combobox of several values with Bern selected', several('Bern'), 'l Backspace ArrowDown Enter =Lima', { text: '', value: 'Bern,Oslo,Lima:item-press', chips: 'Bern,Oslo,Lima', open: true, values: ['Bern,Oslo:item-press', 'Bern,Oslo,Lima:item-press'] }],
+  ['Combobox of several values with Bern selected', several('Bern'), 'l Backspace ArrowDown ArrowDown Enter =Lima', { text: '', value: 'Bern:item-press', chips: 'Bern', open: true, values: ['Bern,Lima:item-press', 'Bern:item-press'] }],
+];
+
+for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ...CLEARED, ...REMOVED, ...EMPTIED, ...PRESSED]) {
   for (const [pace, delay] of [[75, 50], [150, 50], [90, 100], [220, 100]] as const) {
     test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
       if (mode === 'server') {
