@@ -105,6 +105,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
     private PopoverSelection<PopoverModalKind>? modal;
     private PopoverSelection<bool>? hoverOpened;
     private PopoverSelection<InteractionType?>? openMethod;
+    private PopupTriggerMove triggerMove;
     private PopoverPositionerState? state;
     private RenderFragment? cascadedContent;
     private RenderFragment? cascade;
@@ -353,6 +354,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
 
     private void SetInputs()
     {
+        triggerMove.Follow(open!.Value, activeTriggerId!.Value);
         positioner!.SetInputs(new PositionerInputs
         {
             Anchor = Anchor,
@@ -413,7 +415,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
                 TouchOpen = openMethod!.Value == InteractionType.Touch,
                 ActiveTriggerId = activeTriggerId!.Value,
             },
-        });
+        }, triggerMove.From);
     }
 
     // A part renders on a mirror change only when its state record changed (track 2's rule): the Arrow and the Popup listen

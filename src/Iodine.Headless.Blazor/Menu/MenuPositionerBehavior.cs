@@ -78,6 +78,7 @@ internal sealed class MenuPositionerBehavior : IAsyncDisposable
     private MenuSelection<int>? closeDelay;
     private MenuSelection<bool>? disabled;
     private MenuPositionerParameters parameters;
+    private PopupTriggerMove triggerMove;
     private ElementReference? element;
     private bool backdropRendered;
 
@@ -285,6 +286,7 @@ internal sealed class MenuPositionerBehavior : IAsyncDisposable
     // MenuPositioner.tsx:79-128: the parameters read by parent kind.
     private void SetInputs()
     {
+        triggerMove.Follow(open!.Value, activeTriggerId!.Value);
         MenuParent parent = root!.Parent;
         Side? side = parameters.Side;
         Align? align = parameters.Align;
@@ -396,6 +398,6 @@ internal sealed class MenuPositionerBehavior : IAsyncDisposable
                 TouchOpen = openMethod!.Value == InteractionType.Touch,
                 ActiveTriggerId = activeTriggerId!.Value,
             },
-        });
+        }, triggerMove.From);
     }
 }

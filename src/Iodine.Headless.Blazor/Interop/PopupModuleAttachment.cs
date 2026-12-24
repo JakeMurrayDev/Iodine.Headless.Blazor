@@ -62,8 +62,12 @@ internal sealed class PopupModuleAttachment : IAsyncDisposable
     /// </summary>
     /// <param name="element">The part's element.</param>
     /// <param name="options">The options of this render.</param>
+    /// <param name="movedFrom">
+    /// The trigger a positioner's open popup moved from, which its handle attaches with before it hears the current one;
+    /// <see langword="null"/>, the default, when the popup has not moved.
+    /// </param>
     /// <returns>A task that completes when the attach or the update was sent; it fails when this render's attach failed.</returns>
-    public async Task SyncAsync(ElementReference element, PopupOptions options)
+    public async Task SyncAsync(ElementReference element, PopupOptions options, string? movedFrom = null)
     {
         int call = ++calls;
         targetId = element.Id;
@@ -87,7 +91,7 @@ internal sealed class PopupModuleAttachment : IAsyncDisposable
 
             // One attach however many renders come before it completes; it is cleared once it completed, a failed one
             // included, so the next render attaches again (an attach that completes inside the call is cleared here too).
-            Task pending = attaching ??= AttachAsync(element, options, call);
+            Task pending = attaching ??= AttachAsync(element, movedFrom is null ? options : options with { Positioner = options.Positioner! with { ActiveTriggerId = movedFrom } }, call);
             try
             {
                 await pending;
