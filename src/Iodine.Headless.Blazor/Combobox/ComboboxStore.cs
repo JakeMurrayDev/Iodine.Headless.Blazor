@@ -154,8 +154,9 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 
     // ADR 04 Amendments 2026-12-23: Base UI highlights the first match in the commit of the typed text, so the key behind the text
     // meets it. Where the text changes the items of a list that is mounted, C# highlights at the root's next boundary, which on
-    // Server comes a round trip after the render, so the answer to the keys that wait at the input waits for it.
-    /// <summary>Gets a value indicating whether the highlight of a typed text's first match has still to be asked for.</summary>
+    // Server comes a round trip after the render, so the answer to the keys that wait at the input waits for it. The same holds for the
+    // chosen item an emptied text highlights again (Amendments 2026-12-24, "the keys behind an emptied text start from the chosen item").
+    /// <summary>Gets a value indicating whether the highlight a typed text leaves, on its first match or on the chosen item, has still to be asked for.</summary>
     public abstract bool QueryHighlightPending { get; }
 
     /// <summary>Gets or sets the chips of the mounted Chips part; <see langword="null"/> without one.</summary>
@@ -885,7 +886,8 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         && ((completionReport != 0 && completionReport == inputSeq) || completionSettling || QueryAwaitsHighlight());
 
     /// <inheritdoc />
-    public override bool QueryHighlightPending => inputs.AutoHighlight != ComboboxAutoHighlightMode.Off && !completionAbandoned && QueryAwaitsHighlight();
+    public override bool QueryHighlightPending =>
+        !completionAbandoned && ((inputs.AutoHighlight != ComboboxAutoHighlightMode.Off && QueryAwaitsHighlight()) || RestoreAwaitsHighlight());
 
     /// <inheritdoc />
     public override int ReceivedText => receivedText;
@@ -2835,6 +2837,12 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     private bool QueryAwaitsHighlight() =>
         pendingHighlight is { HasQuery: true } && (IsOpen || State.Inline) && (HasStoreCandidates ? filtered.Flat.Count : renderedValues.Length) > 0;
 
+    // Whether an emptied text highlights an item at the next boundary: the chosen one, or the first under `Always`. A chosen item the list
+    // has still to register waits for the list's next report, which may never come.
+    private bool RestoreAwaitsHighlight() =>
+        pendingHighlight is { HasQuery: false } && restoreWaitedOn is null && (IsOpen || State.Inline) && State.InputValue.Trim().Length == 0
+        && ((Multiple ? SelectedValues.Count > 0 : Single && singlePresent) || inputs.AutoHighlight == ComboboxAutoHighlightMode.Always);
+
     // ADR 04 Amendments 2026-12-24, "the restored highlight waits for the application's value": Base UI's effect runs after the commit that
     // brings the new selection, or keeps the old one. A root that renders at once meets its boundary on the way, which leaves this to it.
     private async Task RestoreHighlightOnceRenderedAsync(Func<Task> reach)
@@ -2871,6 +2879,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         // once they are there, or once none comes.
         bool completing = CompletionPending;
         bool highlighting = QueryHighlightPending;
+        bool restores = pendingHighlight is { HasQuery: false };
         try
         {
             DiscardClosedQueryHighlight();
@@ -2959,22 +2968,30 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
                     if (navigable)
                     {
-
-                        bool hasSelection = Multiple ? SelectedValues.Count > 0 : Single && singlePresent;
-                        if (hasSelection)
+                        Task moved = Task.CompletedTask;
+                        if (selectionPresent)
                         {
                             int toggled = pending.HasToggledValue ? ItemEquality.FindItemIndex(Slots(candidates), pending.ToggledValue!, inputs.IsItemEqualToValue) : -1;
-                            int? next = toggled != -1 ? toggled : FindSelectedIndexIn(candidates);
-                            await MoveActiveIndexAsync(next);
+                            moved = MoveActiveIndexAsync(toggled != -1 ? toggled : FindSelectedIndexIn(candidates));
                         }
                         else if (pending.Selection)
                         {
-                            await MoveActiveIndexAsync(null);
+                            moved = MoveActiveIndexAsync(null);
                         }
                         else if (inputs.AutoHighlight == ComboboxAutoHighlightMode.Always)
                         {
-                            await MoveActiveIndexAsync(0);
+                            moved = MoveActiveIndexAsync(0);
                         }
+
+                        // As above: the acknowledgement follows the request, not its answer.
+                        if (highlighting)
+                        {
+                            highlighting = false;
+                            restores = false;
+                            NotifyCompletionWritten();
+                        }
+
+                        await moved;
                     }
                 }
             }
@@ -3020,7 +3037,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         finally
         {
             completionSettling = false;
-            if ((completing && !CompletionPending) || (highlighting && !QueryHighlightPending))
+            if ((completing && !CompletionPending) || ((highlighting || restores) && !QueryHighlightPending))
             {
                 NotifyCompletionWritten();
             }

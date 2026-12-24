@@ -42,15 +42,38 @@ public sealed class ComboboxHeldBackValueTests : IDisposable
     public async Task The_keys_behind_a_text_emptied_twice_are_answered_behind_the_highlight()
     {
         IRenderedComponent<BusyScreen<string?>> screen = Screen("Bern", refuses: true);
+
+        Assert.Equal(["highlight", "answer"], await SentWhileEmptiedAsync(screen, "", "l", ""));
+    }
+
+    // ADR 04 Amendments 2026-12-24, "the keys behind an emptied text start from the chosen item": the arrow behind it started from no item and
+    // reached the chosen one, which the Enter then removed. The row is in combobox.keys.spec.ts.
+    [Theory(DisplayName = "port: the keys behind an emptied text are answered behind the highlight of the chosen item")]
+    [Trait("Requirement", "CMB-STA-26")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_keys_behind_an_emptied_text_are_answered_behind_the_highlight(bool multiple)
+    {
+        IRenderedComponent<BusyScreen<string?>> screen = Screen("Bern", refuses: true, multiple);
+
+        Assert.Equal(["highlight", "answer"], await SentWhileEmptiedAsync(screen, ""));
+    }
+
+    /// <summary>Types while the renders are held back, with a key that waits behind it, and names what the page is sent for them, in order.</summary>
+    private async Task<IEnumerable<string>> SentWhileEmptiedAsync(IRenderedComponent<BusyScreen<string?>> screen, params string[] texts)
+    {
         await test.InputAsync(screen, "l");
         int before = test.AllInvocations().Length;
+        int last = 49 + texts.Length;
 
         await screen.Instance.WhileRendersAreHeldBackAsync(() =>
         {
-            Type(string.Empty, 50);
-            Type("l", 51);
-            Type(string.Empty, 52);
-            test.TwinOf(ComboboxTwin.InputPart).OnKeysWait("""{"number":53,"text":52}""");
+            for (int i = 0; i < texts.Length; i++)
+            {
+                Type(texts[i], 50 + i);
+            }
+
+            test.TwinOf(ComboboxTwin.InputPart).OnKeysWait($$"""{"number":{{last + 1}},"text":{{last}}}""");
         });
         await test.EchoAsync(screen);
 
@@ -62,32 +85,29 @@ public sealed class ComboboxHeldBackValueTests : IDisposable
             {
                 sent.Add("highlight");
             }
-            else if (options.Contains("\"keyAck\":53", StringComparison.Ordinal))
+            else if (options.Contains($"\"keyAck\":{last + 1}", StringComparison.Ordinal))
             {
                 sent.Add("answer");
             }
         }
 
-        Assert.Equal(["highlight", "answer"], sent.Distinct());
+        return sent.Distinct();
     }
 
     private void Type(string text, int number) => test.TwinOf(ComboboxTwin.InputPart).OnInputChange(
         $$"""{"text":"{{text}}","typed":true,"composing":false,"seq":{{number}},"event":{{ComboboxTestContext.InputEvent}}}""");
 
     /// <summary>A Combobox whose value a screen holds.</summary>
-    private IRenderedComponent<BusyScreen<string?>> Screen(string value, bool refuses) =>
+    private IRenderedComponent<BusyScreen<string?>> Screen(string value, bool refuses, bool multiple = false) =>
         test.Context.Render<BusyScreen<string?>>(p => p
             .Add(x => x.Value, value)
             .Add(x => x.Refuses, refuses)
             .Add(x => x.ChildContent, screen => builder =>
             {
                 builder.OpenComponent<ComboboxHarness>(0);
-                builder.AddComponentParameter(1, nameof(ComboboxHarness.RootParameters), new Dictionary<string, object?>
-                {
-                    ["Items"] = s_cities,
-                    ["Value"] = screen.Value,
-                    ["ValueChanged"] = screen.ValueChanged,
-                });
+                builder.AddComponentParameter(1, nameof(ComboboxHarness.RootParameters), multiple
+                    ? new Dictionary<string, object?> { ["Items"] = s_cities, ["Multiple"] = true, ["DefaultValues"] = (IReadOnlyList<string>)[value] }
+                    : new() { ["Items"] = s_cities, ["Value"] = screen.Value, ["ValueChanged"] = screen.ValueChanged });
                 builder.CloseComponent();
             }));
 }

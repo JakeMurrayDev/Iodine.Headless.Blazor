@@ -630,6 +630,24 @@ for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ..
   }
 }
 
+// The same comparison (ADR 04 Amendments 2026-12-24, "the keys behind an emptied text start from the chosen item"): C# answered the text before
+// it had highlighted the chosen item again, so the arrow started from no item, and the Enter took the chosen one out.
+for (const [pace, delay] of [[30, 50], [75, 50], [90, 50], [105, 50], [90, 100], [180, 100]] as const) {
+  test(`port: the arrow behind a text that empties the open list of a Combobox with Bern chosen moves on from Bern: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    if (mode === 'server') {
+      await delayCircuit(page, delay);
+    }
+    const fixture = await open(page, mode, { fixture: 'combobox-comparison', query: { case: 'chips', values: 'Bern' } });
+    await page.keyboard.press('l');
+    await expect(page.getByRole('option')).toHaveCount(5);
+    // The page has answered the letter by now.
+    await page.waitForTimeout(4 * delay);
+    await type(page, 'Backspace ArrowDown Enter', pace);
+
+    await endsAs(page, fixture, { text: '', value: 'Bern,Oslo:item-press', open: true, chips: 'Bern,Oslo' }, LATER);
+  });
+}
+
 // The same comparison (ADR 04 Amendments 2026-12-24, "an application that moves the focus ends a held Enter too"): in Base UI the arrow and the
 // Enter go to the field the application chose. Here they came before it could.
 for (const [pace, delay] of [[15, 50], [30, 100], [75, 100]] as const) {
