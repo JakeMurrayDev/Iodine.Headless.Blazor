@@ -57,6 +57,21 @@ public sealed class NumberFieldTwinContractTests
         Assert.Throws<JsonException>(() => twin.OnInputBlur("null"));
     }
 
+    [Fact(DisplayName = "port: the question behind a stepper's report raises its event with the revision")]
+    [Trait("Requirement", "NUM-FRM-01")]
+    public void The_question_behind_a_steppers_report_raises_its_event()
+    {
+        using BunitContext context = new();
+        NumberFieldTwin twin = new(context.JSInterop.JSRuntime);
+        List<int> revisions = [];
+        twin.StepperPressed += r => revisions.Add(r.Revision);
+
+        twin.OnStepperPress("""{"revision":4}""");
+
+        Assert.Equal([4], revisions);
+        Assert.Throws<JsonException>(() => twin.OnStepperPress("null"));
+    }
+
     [Fact(DisplayName = "port: the input-focus and input-blur points run their deciders, and every other point runs")]
     [Trait("Requirement", "NUM-EVT-14")]
     public void The_input_focus_and_input_blur_points_run_their_deciders()

@@ -295,6 +295,15 @@ public sealed class NumberFieldTestContext : IDisposable
         return ReportAsync(() => cut.InvokeAsync(() => twin.OnKeyStep(json)));
     }
 
+    /// <summary>Asks behind a report of a stepper with the next revision, as the module does on Server.</summary>
+    internal Task AskBehindStepperAsync<TComponent>(IRenderedComponent<TComponent> cut)
+        where TComponent : IComponent
+    {
+        NumberFieldTwin twin = NumberFieldTwin();
+        string json = JsonSerializer.Serialize(new { revision = ++inputRevision });
+        return cut.InvokeAsync(() => twin.OnStepperPress(json));
+    }
+
     /// <summary>Reports a paste the module prevented, with the spliced text and the next revision.</summary>
     internal Task PasteAsync<TComponent>(IRenderedComponent<TComponent> cut, string splicedText)
         where TComponent : IComponent

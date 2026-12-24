@@ -408,8 +408,8 @@ describe('number-field module: a symbol typed under an unanswered step (NUM-KEY-
     expect(type(input, '.')).toBe(false);
     buttons[0]!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
     expect(type(input, '.')).toBe(true);
-    expect(changes(fake)).toMatchObject([{ edit: { insert: '.', unjudged: true } }]);
-    update('3.', 1);
+    expect(changes(fake)).toMatchObject([{ revision: 2, edit: { insert: '.', unjudged: true } }]);
+    update('3.', 2);
     expect(type(input, '.')).toBe(false);
   });
 

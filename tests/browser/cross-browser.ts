@@ -200,8 +200,8 @@ export const OMITTED: readonly { reason: string; files: readonly string[] }[] = 
   },
   {
     reason:
-      'Keys typed against a slow circuit in every form of a Combobox and an Autocomplete, each sequence at several speeds. They guard the order of the keys and of C#\'s answers, which no engine changes, and passed on Firefox and WebKit on 2026-12-23. The submissions behind them, held by the code that the suite drives through NumberField and OtpField, passed there on 2026-12-24.',
-    files: ['combobox.keys.spec.ts', 'combobox.submit.spec.ts'],
+      'Keys typed against a slow circuit in every form of a Combobox and an Autocomplete, each sequence at several speeds. They guard the order of the keys and of C#\'s answers, which no engine changes, and passed on Firefox and WebKit on 2026-12-23. The submissions behind them and behind the other fields, held by the code that the suite drives through NumberField and OtpField, passed there on 2026-12-24.',
+    files: ['combobox.keys.spec.ts', 'combobox.submit.spec.ts', 'form.submit.spec.ts'],
   },
   {
     reason:

@@ -11,6 +11,11 @@ internal sealed record NumberFieldFocusReport(EventSnapshot Event);
 /// <param name="Event">The snapshot of the <c>blur</c> event.</param>
 internal sealed record NumberFieldBlurReport(int Revision, EventSnapshot Event);
 
+// NUM-FRM-01, note of 2026-12-24: a stepper's own reports carry no revision, so a submission had nothing to wait for.
+/// <summary>The payload of the <c>number-field</c> module's question behind the reports of a stepper.</summary>
+/// <param name="Revision">The revision of this report, which C# echoes in its next options.</param>
+internal sealed record NumberFieldStepperReport(int Revision);
+
 // NUM-KEY-01, NUM-KEY-02, NUM-KEY-12 (NumberFieldInput.tsx:351-404)
 /// <summary>The payload of the <c>number-field</c> module's key step report.</summary>
 /// <param name="Key">The step key: <c>ArrowUp</c>, <c>ArrowDown</c>, <c>Home</c> or <c>End</c>.</param>

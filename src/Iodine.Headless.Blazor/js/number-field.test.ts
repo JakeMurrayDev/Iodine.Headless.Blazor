@@ -461,6 +461,58 @@ describe('number-field module: the input role', () => {
       expect(submits).toEqual([{ value: '5', submitter: 'go' }]);
     });
 
+    // The owner's list of 2026-12-24, group 2: the steps of a stepper are the `button` module's reports, which carry no revision, so the
+    // form sent the number from before the press.
+    describe('behind a press on a stepper', () => {
+      const pressed = (synchronous = false) => {
+        const { input, hidden, handle, fake } = mount({ ...EN_US, hidden: '5' }, { synchronous }, '5');
+        input.id = 'amount';
+        hidden.value = '5';
+        const { element, button, submits } = form(input, hidden);
+        const stepper = document.createElement('button');
+        stepper.type = 'button';
+        stepper.setAttribute('aria-controls', input.id);
+        // The `button` module's own report.
+        const order: string[] = [];
+        stepper.addEventListener('pointerdown', () => order.push(`tick behind ${fake.reported('OnStepperPress').length} questions`));
+        element.append(stepper);
+        return { input, hidden, handle, fake, button, submits, stepper, order };
+      };
+
+      it('port: waits for C#\'s answer to the question that follows the press', async () => {
+        const { hidden, handle, fake, button, submits, stepper, order } = pressed();
+        stepper.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }));
+        button.click();
+        expect(submits).toEqual([]);
+        await vi.waitFor(() => expect(fake.reported('OnStepperPress')).toHaveLength(1));
+        expect(order).toEqual(['tick behind 0 questions']);
+
+        const { revision } = fake.reported<{ revision: number }>('OnStepperPress')[0]!;
+        hidden.value = '6';
+        handle.update(optionsJson({ value: '6', revision, hidden: '6' }));
+        await vi.waitFor(() => expect(submits).toEqual([{ value: '6', submitter: 'go' }]));
+      });
+
+      it('port: waits for a step that a click makes, or a release beside the button ends', () => {
+        const { fake, button, submits, stepper, input } = pressed();
+        stepper.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
+        stepper.click();
+        // The field's next report goes behind them.
+        settle(input);
+        expect(fake.reports.map((report) => report.method)).toEqual(['OnStepperPress', 'OnStepperPress', 'OnStepperPress', 'OnInputBlur']);
+        button.click();
+        expect(submits).toEqual([]);
+      });
+
+      it('port: asks nothing on WebAssembly', () => {
+        const { fake, button, submits, stepper } = pressed(true);
+        stepper.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }));
+        button.click();
+        expect([submits.length, fake.reported('OnStepperPress')]).toEqual([1, []]);
+      });
+    });
+
     it('port: a held submit goes ahead when the field is disposed (F7)', () => {
       const { input, hidden, handle } = mount(EN_US);
       const { button, submits } = form(input, hidden);

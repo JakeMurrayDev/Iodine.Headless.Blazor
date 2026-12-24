@@ -166,6 +166,11 @@ export interface NumberFieldBlurReport {
   event: EventInfo;
 }
 
+/** The payload of `OnStepperPress`, the question behind a stepper's reports: C# answers its revision and does nothing else. */
+export interface NumberFieldStepperReport {
+  revision: number;
+}
+
 /** The options of a ScrubArea's or a ScrubAreaCursor's handle. */
 export interface NumberFieldScrubOptions extends TwinOptions {
   /** Which part the handle belongs to. */
@@ -408,6 +413,7 @@ function attachHandle(
   // The text the last write or accepted edit left: what the input showed before the next edit.
   let text = options.value;
   const hidden = references?.[0] instanceof HTMLInputElement ? references[0] : null;
+  const win = ownerWindow(input);
 
   const focused = () => activeElement(ownerDocument(input)) === input;
   const selectionOf = (): Selection => ({ start: input.selectionStart ?? input.value.length, end: input.selectionEnd ?? input.value.length });
@@ -417,8 +423,7 @@ function attachHandle(
   let latest: { version: number; caret: [number, number] | null } = { version: seen, caret: null };
   // Until the answer to `staleUntil`, or to a later report, is written (`shown`), a step, a paste or a blur has changed C#'s
   // text alone. What the person does meanwhile is reported as it happens, the moves of the caret too, and C# does it in its
-  // own text. A stepper reports through the `button` module, without a revision of this line, so its press counts as a step
-  // that the next report's answer includes.
+  // own text.
   let shown = 0;
   let staleUntil = 0;
   const stale = () => shown < staleUntil;
@@ -445,7 +450,17 @@ function attachHandle(
     }
     const controls = event.target instanceof Element ? event.target.closest('[aria-controls]')?.getAttribute('aria-controls') : null;
     if (input.id !== '' && controls?.split(/\s+/).includes(input.id)) {
-      expectText(inputRevisions + 1);
+      askBehindStepper(event);
+    }
+  };
+  // The steps of a stepper are the `button` module's reports, which carry no revision: C# answers a question that goes behind them,
+  // so a submit waits for the step as it does for one made with a key.
+  const askBehindStepper = (event: Event) => {
+    const asked: NumberFieldStepperReport = { revision: nextRevision() };
+    defer(asked.revision, (again) => twin.report('OnStepperPress', asked, again), true);
+    if (event.type === 'pointerdown') {
+      // A release anywhere ends the hold, which commits the value.
+      win.addEventListener('pointerup', askBehindStepper, { capture: true, once: true });
     }
   };
   /** Gets where the person put the selection since C# last knew it, or `null`. */
@@ -501,30 +516,31 @@ function attachHandle(
   // the field's own reports keep their order. On WebAssembly the decision took the verdict, and the report goes at once.
   // The task is a message on a channel of the handle's own, not a timer: a page whose clock is paused (a test's fake clock)
   // still sends the report.
-  let deferredStep: NumberFieldKeyStepReport | null = null;
-  const flushStep = () => {
-    const step = deferredStep;
-    deferredStep = null;
-    if (step !== null && !disposed) {
-      reports.send(step.revision, (again) => twin.report('OnKeyStep', step, again));
+  // The question behind a stepper's report waits there too. A press focuses the input before its first step, and that focus report must
+  // not take the question along.
+  let deferred: { revision: number; deliver: (again: boolean) => void; asks: boolean }[] = [];
+  const flushStep = (questions = true) => {
+    while (deferred.length > 0 && (questions || !deferred[0]!.asks)) {
+      const { revision: at, deliver } = deferred.shift()!;
+      reports.send(at, deliver);
     }
   };
   const stepChannel = typeof MessageChannel === 'function' ? new MessageChannel() : null;
   if (stepChannel !== null) {
-    stepChannel.port1.onmessage = flushStep;
+    stepChannel.port1.onmessage = () => flushStep();
     // Node's ports (the L3 runner) keep the process alive unless unreferenced; a browser's have no such method.
     (stepChannel.port1 as MessagePort & { unref?: () => void }).unref?.();
   }
-  const deferStep = (step: NumberFieldKeyStepReport) => {
-    deferredStep = step;
+  const defer = (at: number, deliver: (again: boolean) => void, asks: boolean) => {
+    deferred.push({ revision: at, deliver, asks });
     if (stepChannel !== null) {
       stepChannel.port2.postMessage(null);
     } else {
-      setTimeout(flushStep, 0);
+      setTimeout(() => flushStep(), 0);
     }
   };
   const send = <T extends object>(method: string, payload: T & { revision?: number }) => {
-    flushStep();
+    flushStep(payload.revision !== undefined);
     const deliver = (again: boolean) => twin.report(method, payload, again);
     if (payload.revision === undefined) {
       deliver(false);
@@ -718,7 +734,7 @@ function attachHandle(
       if (twin.synchronous) {
         send('OnKeyStep', step);
       } else {
-        deferStep(step);
+        defer(step.revision, (again) => twin.report('OnKeyStep', step, again), false);
       }
     }
   };
@@ -923,7 +939,8 @@ function attachHandle(
       hidden?.removeEventListener('change', onHiddenChange);
       hiddenWrites?.disconnect();
       stopAwaiting();
-      deferredStep = null;
+      deferred = [];
+      win.removeEventListener('pointerup', askBehindStepper, true);
       stepChannel?.port1.close();
       stepChannel?.port2.close();
       reports.stop();

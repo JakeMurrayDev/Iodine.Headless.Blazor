@@ -39,6 +39,7 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
     private readonly Action<EventSnapshot> focused;
     private readonly Action<NumberFieldBlurReport> blurred;
     private readonly Action<NumberFieldKeyStepReport> keyStepped;
+    private readonly Action<NumberFieldStepperReport> stepperPressed;
     private readonly Action<NumberFieldChangeReport> changed;
     private readonly Action<NumberFieldPasteReport> pasted;
     private readonly Action<NumberFieldWheelReport> wheelStepped;
@@ -103,6 +104,7 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
             bool vetoed = TakeVerdict(keyMarker, consumerKeyDown, report.Key);
             context!.Root.Report(report.Revision, () => vetoed ? Task.CompletedTask : context.Root.HandleKeyStepAsync(report.Key, report.Revision, report.Event));
         };
+        stepperPressed = report => context!.Root.Report(report.Revision, () => Task.CompletedTask);
         changed = report => context!.Root.Report(report.Revision, () => context.Root.HandleInputChangeAsync(report));
         pasted = report => context!.Root.Report(report.Revision, () => context.Root.HandleInputPasteAsync(report));
         wheelStepped = report => context!.Root.Report(report.Revision, () => context.Root.HandleWheelStepAsync(report.Direction, report.Event, report.Revision));
@@ -336,6 +338,7 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
                 twin.InputFocused -= focused;
                 twin.InputBlurred -= blurred;
                 twin.KeyStepped -= keyStepped;
+                twin.StepperPressed -= stepperPressed;
                 twin.InputChanged -= changed;
                 twin.InputPasted -= pasted;
                 twin.WheelStepped -= wheelStepped;
@@ -475,6 +478,7 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         created.InputFocused += focused;
         created.InputBlurred += blurred;
         created.KeyStepped += keyStepped;
+        created.StepperPressed += stepperPressed;
         created.InputChanged += changed;
         created.InputPasted += pasted;
         created.WheelStepped += wheelStepped;
