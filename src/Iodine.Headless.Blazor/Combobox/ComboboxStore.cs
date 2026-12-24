@@ -215,6 +215,9 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     /// <summary>Gets or sets the route of an exception of work the store starts outside a request, to the root.</summary>
     public Func<Exception, Task>? DispatchException { get; set; }
 
+    /// <summary>Gets or sets what completes once the renders asked for so far have run, at once where they have.</summary>
+    public Func<Task>? ReachRenders { get; set; }
+
     /// <summary>Gets or sets the root's hidden validation input, whose form an item press of a root that submits on item click submits first.</summary>
     public ElementReference? HiddenInput { get; set; }
 
@@ -773,6 +776,12 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
     // Whether a change of the value was asked for and no other value has been supplied since.
     private bool valueRequested;
+
+    // Whether the application's answer to a change of the value has still to render: a busy circuit holds that render back.
+    private bool selectionAwaited;
+
+    // The restored highlight that waits for that render, for whoever asks for it meanwhile.
+    private TaskCompletionSource? restoring;
 
     private IReadOnlyList<TValue>? lastItems;
 
@@ -2234,6 +2243,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
 
         await valueState.CommitAsync(value, inputs.ValueChanged);
+        selectionAwaited = valueRequested && valueState.IsControlled;
         if (!valueState.IsControlled)
         {
             singlePresent = present && (!ValueNull.IsNull(value) || !s_nullable);
@@ -2267,6 +2277,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
 
         await valuesState.CommitAsync(values, inputs.ValuesChanged);
+        selectionAwaited = valueRequested && valuesState.IsControlled;
 
         // As in single mode; uncontrolled values are a new list at each commit.
         if (!valuesState.IsControlled || ObserveSelection())
@@ -2286,6 +2297,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         }
 
         valueRequested = false;
+        selectionAwaited = false;
     }
 
     // Blazor skips an application's own chip while the text it is given stays the same. Such a chip shows another value after the
@@ -2823,11 +2835,35 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     private bool QueryAwaitsHighlight() =>
         pendingHighlight is { HasQuery: true } && (IsOpen || State.Inline) && (HasStoreCandidates ? filtered.Flat.Count : renderedValues.Length) > 0;
 
+    // ADR 04 Amendments 2026-12-24, "the restored highlight waits for the application's value": Base UI's effect runs after the commit that
+    // brings the new selection, or keeps the old one. A root that renders at once meets its boundary on the way, which leaves this to it.
+    private async Task RestoreHighlightOnceRenderedAsync(Func<Task> reach)
+    {
+        TaskCompletionSource restored = restoring = new();
+        selectionAwaited = false;
+        try
+        {
+            await reach();
+            restoring = null;
+            await ResolvePendingHighlightAsync();
+        }
+        finally
+        {
+            restored.SetResult();
+        }
+    }
+
     private async Task ResolvePendingHighlightAsync()
     {
         if (handlingEvent)
         {
             highlightDeferred = true;
+            return;
+        }
+
+        if ((selectionAwaited || restoring is not null) && pendingHighlight is { HasQuery: false } && ReachRenders is { } reach)
+        {
+            await (restoring?.Task ?? RestoreHighlightOnceRenderedAsync(reach));
             return;
         }
 

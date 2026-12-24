@@ -22,6 +22,7 @@ const ROOTS = {
   Combobox: combobox(),
   'Combobox with autoHighlight': combobox({ autoHighlight: 'true' }),
   'Combobox with Bern selected': combobox({ defaultValue: 'Bern' }),
+  'Combobox whose page holds the value Bern': combobox({ defaultValue: 'Bern', behind: 'true' }),
   'Combobox of several values with Bern selected': combobox({ case: 'chips', defaultValues: 'Bern' }),
   'Combobox of several values with Bern selected and autoHighlight': combobox({ case: 'chips', defaultValues: 'Bern', autoHighlight: 'true' }),
   'Combobox of several values with Bern, Oslo and Lima selected': combobox({ case: 'chips', defaultValues: 'Bern,Oslo,Lima' }),
@@ -53,6 +54,10 @@ const rows: [keyof typeof ROOTS, string, Ending][] = [
   ['mode="both" with autoHighlight', 'l ControlOrMeta+a b Enter Enter', { text: 'Bern', value: 'Bern:item-press', submits: ['Bern'] }],
   ['mode="both" with autoHighlight', 'l ControlOrMeta+a Backspace ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
   ['mode="list" with autoHighlight', 'l Backspace ArrowUp Enter', { text: 'Elis', value: 'Elis:item-press' }],
+  // The page's own render brings the emptied value a round trip later on a busy circuit (ADR 04 Amendments 2026-12-24, "the restored
+  // highlight waits for the application's value"): the highlight went back to the item chosen before, and the arrows started there.
+  ['Combobox whose page holds the value Bern', 'ControlOrMeta+a l Backspace ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
+  ['Combobox whose page holds the value Bern', 'ControlOrMeta+a l Backspace ArrowDown ArrowDown ArrowDown Enter', { text: 'Lima', value: 'Lima:item-press' }],
   // An Escape among edits and arrows.
   ['mode="list" with autoHighlight', 'b e Backspace Escape ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
   ['mode="list" with autoHighlight', 'l Escape ArrowDown Enter Enter', { text: 'Oslo', value: 'Oslo:item-press', submits: ['Oslo'] }],

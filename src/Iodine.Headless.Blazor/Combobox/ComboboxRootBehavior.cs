@@ -67,6 +67,7 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
     private (bool Required, bool Disabled, bool ReadOnly) sentConstraints;
     private InteractionsDismissOptions? dismiss;
     private DismissKey dismissKey;
+    private RenderTurn? turn;
     private bool rendered;
     private bool disposed;
 
@@ -106,7 +107,11 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
 
     /// <summary>Renders the store's fixed cascade around the child content, then the hidden input or inputs.</summary>
     /// <param name="builder">The root's render tree builder.</param>
-    public void BuildRenderTree(RenderTreeBuilder builder) => root.BuildRenderTree(builder);
+    public void BuildRenderTree(RenderTreeBuilder builder)
+    {
+        turn?.Rendered();
+        root.BuildRenderTree(builder);
+    }
 
     /// <summary>Attaches the session, flushes list navigation, updates the hidden input's role and runs the batch boundary.</summary>
     /// <returns>A task that completes when that work has run.</returns>
@@ -136,6 +141,7 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
         }
 
         disposed = true;
+        turn?.Rendered();
         committed?.Dispose();
         refreshes.AnswerAll();
         listenedField?.RemoveListener(onFieldChanged);
@@ -193,6 +199,7 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
             // commits its validation in onBlur mode, as a blur of the control does.
             store.ClosedFromInsidePopup += fieldBehavior.Blur;
             store.DispatchException = dispatchException;
+            store.ReachRenders = () => (turn ??= new RenderTurn(requestRender)).ReachAsync();
         }
 
         store.ReadControlled(parameters, names);
