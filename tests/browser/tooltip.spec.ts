@@ -641,13 +641,16 @@ test.describe('<Tooltip.Provider />', () => {
 
   test.describe('prop: timeout', () => {
     test('opens an adjacent tooltip instantly while the group is active', async ({ page, mode }) => {
-      await open(page, mode, { timeout: 400, delay: 100 });
+      const fixture = await open(page, mode, { timeout: 400, delay: 100 });
       await freezeClock(page);
       await trigger(page, 1).hover();
       await page.clock.runFor(100);
       await expect(popup(page, 1)).toHaveText('Content One');
+      // The first popup's script has attached, and C# has answered the hover, before the frame on which the popup leaves.
+      await waitForPositioned(popup(page, 1).locator('..'), { clockFrozen: true });
 
       await trigger(page, 2).hover();
+      await settle(fixture);
       // Base UI's `tick(0)`; the first popup's removal is on the next frame (TIP-ANI-01).
       await runFrame(page);
 
