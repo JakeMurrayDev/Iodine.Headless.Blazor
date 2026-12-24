@@ -1,0 +1,166 @@
+@namespace Iodine.Headless.Blazor.Tests.Components
+@inherits BunitContext
+@using System.Text.Json
+@using Bunit
+@using Iodine.Headless.Blazor.Interop
+@using Microsoft.Extensions.DependencyInjection
+@using Microsoft.JSInterop
+@*
+    ADR 04 Amendments 2026-12-24, "the keys behind a popup's Close", at L2: a Close part's click closes the popup in C#. On Server the page
+    asks behind a click on one, so the popup names its Close parts, and the answer comes behind the renders the close made. Its rows are in
+    popup.reopen.spec.ts.
+*@
+
+@code {
+    private readonly BunitJSModuleInterop interactions;
+    private readonly BunitJSModuleInterop handle;
+
+    public ClosePartAnswerTests()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        Services.AddIodineHeadlessBlazor();
+        interactions = JSInterop.SetupModule("./_content/Iodine.Headless.Blazor/js/interactions.js");
+        handle = interactions.SetupModule("attach", _ => true);
+    }
+
+    public static TheoryData<string> Families => ["Popover", "Dialog", "AlertDialog", "Drawer"];
+
+    /// <summary>An open popup with a Close, a second one while <paramref name="second"/>, and a button that is none.</summary>
+    private static RenderFragment Popup(string family, bool second = false) => family switch
+    {
+        "Popover" =>
+            @<PopoverRoot TPayload="NoPayload" DefaultOpen="true">
+                <PopoverPortal>
+                    <PopoverPositioner>
+                        <PopoverPopup>
+                            <button id="other">Other</button>
+                            <PopoverClose id="close">Close</PopoverClose>
+                            @if (second) { <PopoverClose id="second">Done</PopoverClose> }
+                        </PopoverPopup>
+                    </PopoverPositioner>
+                </PopoverPortal>
+            </PopoverRoot>,
+        "Dialog" =>
+            @<DialogRoot TPayload="NoPayload" DefaultOpen="true">
+                <DialogPortal>
+                    <DialogPopup>
+                        <button id="other">Other</button>
+                        <DialogClose id="close">Close</DialogClose>
+                        @if (second) { <DialogClose id="second">Done</DialogClose> }
+                    </DialogPopup>
+                </DialogPortal>
+            </DialogRoot>,
+        "AlertDialog" =>
+            @<AlertDialogRoot TPayload="NoPayload" DefaultOpen="true">
+                <AlertDialogPortal>
+                    <AlertDialogPopup>
+                        <button id="other">Other</button>
+                        <AlertDialogClose id="close">Close</AlertDialogClose>
+                        @if (second) { <AlertDialogClose id="second">Done</AlertDialogClose> }
+                    </AlertDialogPopup>
+                </AlertDialogPortal>
+            </AlertDialogRoot>,
+        _ =>
+            @<DrawerRoot TPayload="NoPayload" DefaultOpen="true">
+                <DrawerPortal>
+                    <DrawerPopup>
+                        <button id="other">Other</button>
+                        <DrawerClose id="close">Close</DrawerClose>
+                        @if (second) { <DrawerClose id="second">Done</DrawerClose> }
+                    </DrawerPopup>
+                </DrawerPortal>
+            </DrawerRoot>,
+    };
+
+    private JSRuntimeInvocation FloatingAttach => interactions.Invocations["attach"].Last(attach => attach.Arguments[1] is string json && json.Contains("\"floating\":{", StringComparison.Ordinal));
+
+    private InteractionsTwin Twin => ((DotNetObjectReference<InteractionsTwin>)FloatingAttach.Arguments[2]!).Value;
+
+    /// <summary>The options of the popup's floating element the page was given since its attach, the attach's first.</summary>
+    private string[] FloatingOptions =>
+    [
+        (string)FloatingAttach.Arguments[1]!,
+        .. handle.Invocations["update"].Select(update => (string)update.Arguments[0]!).Where(json => json.Contains("\"floating\":{", StringComparison.Ordinal)),
+    ];
+
+    private static string[] Names(string json)
+    {
+        using JsonDocument options = JsonDocument.Parse(json);
+        return options.RootElement.TryGetProperty("closeParts", out JsonElement names) && names.GetString() is { } value ? value.Split(' ') : [];
+    }
+
+    private static string Reference(IRenderedComponent<BusyScreen<bool>> cut, string id) => cut.Find("#" + id).GetAttribute("blazor:elementreference")!;
+
+    [Theory(DisplayName = "port: a popup names its Close parts, and no other button, to the page")]
+    [MemberData(nameof(Families))]
+    [Trait("Requirement", "POP-PTR-22")]
+    [Trait("Requirement", "DLG-PTR-19")]
+    public void A_popup_names_its_close_parts(string family)
+    {
+        IRenderedComponent<BusyScreen<bool>> cut = Render<BusyScreen<bool>>(@<BusyScreen TValue="bool">@Popup(family)</BusyScreen>);
+
+        // One message: the attach brings the name.
+        Assert.Equal([Reference(cut, "close")], Names(Assert.Single(FloatingOptions)));
+    }
+
+    [Theory(DisplayName = "port: a popup names a Close part that comes later")]
+    [MemberData(nameof(Families))]
+    [Trait("Requirement", "POP-PTR-22")]
+    [Trait("Requirement", "DLG-PTR-19")]
+    public void A_popup_names_a_close_part_that_comes_later(string family)
+    {
+        IRenderedComponent<BusyScreen<bool>> cut = Render<BusyScreen<bool>>(@<BusyScreen TValue="bool" Context="screen">@Popup(family, second: screen.Value)</BusyScreen>);
+        string first = Reference(cut, "close");
+
+        cut.Render(parameters => parameters.Add(screen => screen.Value, true));
+
+        Assert.Equal(first, Reference(cut, "close"));
+        Assert.Equal([first, Reference(cut, "second")], Names(FloatingOptions[^1]));
+        Assert.Equal(2, FloatingOptions.Length);
+        cut.Render(parameters => parameters.Add(screen => screen.Value, false));
+        cut.Render(parameters => parameters.Add(screen => screen.Value, true));
+        Assert.Equal([first, Reference(cut, "second")], Names(FloatingOptions[^1]));
+    }
+
+    [Theory(DisplayName = "port: the question behind a click on a Close part is answered behind the render that closes the popup")]
+    [MemberData(nameof(Families))]
+    [Trait("Requirement", "POP-PTR-22")]
+    [Trait("Requirement", "DLG-PTR-19")]
+    public async Task The_question_behind_a_click_on_a_close_part_is_answered_behind_the_render_that_closes_the_popup(string family)
+    {
+        IRenderedComponent<BusyScreen<bool>> cut = Render<BusyScreen<bool>>(@<BusyScreen TValue="bool">@Popup(family)</BusyScreen>);
+        InteractionsTwin twin = Twin;
+        Task? answer = null;
+        bool? answeredWhileHeldBack = null;
+
+        // The renders wait for the page's acknowledgement of earlier ones, as under Blazor Server's limit.
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            answer = twin.OnClosePress("{}");
+            answeredWhileHeldBack = answer.IsCompleted;
+        });
+
+        Assert.False(answeredWhileHeldBack);
+        await answer!.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+    }
+
+    [Theory(DisplayName = "port: a question about a popup that goes away meanwhile leaves nothing open")]
+    [MemberData(nameof(Families))]
+    [Trait("Requirement", "POP-PTR-22")]
+    [Trait("Requirement", "DLG-PTR-19")]
+    public async Task A_question_about_a_popup_that_goes_away_leaves_nothing_open(string family)
+    {
+        IRenderedComponent<BusyScreen<bool>> cut = Render<BusyScreen<bool>>(@<BusyScreen TValue="bool">@Popup(family)</BusyScreen>);
+        InteractionsTwin twin = Twin;
+        Task? answer = null;
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            cut.Instance.Empty();
+            answer = twin.OnClosePress("{}");
+        });
+
+        await answer!.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+        Assert.Empty(cut.FindAll("#close"));
+    }
+}

@@ -90,6 +90,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
 
     private PositionerBehavior? positioner;
     private InteractionsFloatingBehavior? floating;
+    private RenderTurn? turn;
     private PopupModuleAttachment? module;
     private PopoverSubscription? subscription;
     private PopoverSelection<bool>? open;
@@ -239,7 +240,11 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
         PopoverRootContext root = PopoverRootContext.Require(RootContext);
         PopoverPortalContext.Require(PortalContext);
         positioner = new PositionerBehavior(JSRuntime, OnMirrorChanged, InvokeAsync);
-        floating = new InteractionsFloatingBehavior(JSRuntime, request => root.RequestOpenAsync(request.Open, request.Details), DispatchExceptionAsync);
+        turn = new RenderTurn(StateHasChanged);
+        floating = new InteractionsFloatingBehavior(JSRuntime, request => root.RequestOpenAsync(request.Open, request.Details), DispatchExceptionAsync, turn.ReachAsync)
+        {
+            CloseParts = root.CloseParts,
+        };
         subscription = root.Subscribe(StateHasChanged);
         open = subscription.Select(PopoverSelectors.Open);
         mounted = subscription.Select(PopoverSelectors.Mounted);
@@ -299,6 +304,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
     {
         if (disposing)
         {
+            turn?.Rendered();
             subscription?.Dispose();
             subscription = null;
             positioner?.Dispose();
@@ -324,6 +330,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        turn!.Rendered();
         SetInputs();
         positioner!.AddAttributes(attributes);
     }

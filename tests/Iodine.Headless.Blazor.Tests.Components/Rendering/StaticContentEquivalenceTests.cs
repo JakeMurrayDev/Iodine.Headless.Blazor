@@ -391,7 +391,11 @@ public sealed partial class StaticContentEquivalenceTests
     // Two values known only after the render that mounts an element reach a closed popup's options at its next render or its
     // opening, whichever comes first, and the modules read them while it is open: MountedWhileOpenTests has the open ones.
     private static string Settled(string options) =>
-        ProviderToken().Replace(ClosedTrigger().Replace(options, "$1"), string.Empty).Replace("\"relayElement\":0,", string.Empty, StringComparison.Ordinal);
+        NamedElement().Replace(ProviderToken().Replace(ClosedTrigger().Replace(options, "$1"), string.Empty), "element").Replace("\"relayElement\":0,", string.Empty, StringComparison.Ordinal);
+
+    // A popup names its Close parts by Blazor's ids of their elements, which each render of a component draws anew; how many it names stays.
+    [GeneratedRegex("""(?<="closeParts":"[^"]*)[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}""", RegexOptions.ExplicitCapture, matchTimeoutMilliseconds: 10_000)]
+    private static partial Regex NamedElement();
 
     // A drawer provider's token counts the providers of the process.
     [GeneratedRegex("(?<=iodine-drawer-provider-)[0-9]+", RegexOptions.None, matchTimeoutMilliseconds: 10_000)]

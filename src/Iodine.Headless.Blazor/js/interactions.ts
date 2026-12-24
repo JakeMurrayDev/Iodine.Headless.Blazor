@@ -373,6 +373,8 @@ export interface InteractionsOptions extends TwinOptions {
   trigger?: TriggerRoleOptions | null;
   floating?: FloatingRoleOptions | null;
   provider?: ProviderRoleOptions | null;
+  /** The names of the popup's Close parts, separated by spaces: a capture id, or an id behind a `#`; read by the floating handle. */
+  closeParts?: string | null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -4764,6 +4766,27 @@ function createSessionDismissController(context: HandleContext): Controller {
   };
 }
 
+// ADR 04 Amendments 2026-12-24, "the keys behind a popup's Close": in Base UI the popup is closed by the next key, which meets what the focus
+// went back to. C# hears of the click from Blazor, so the page asks behind it, as it does for a menu's item (`composite`).
+function createClosePartController(context: HandleContext): Controller {
+  const { record, channel, element } = context;
+  const isClosePart = (target: Element): boolean =>
+    context.options.closeParts?.split(' ').some((name) => target.closest(name.startsWith('#') ? `[id="${CSS.escape(name.slice(1))}"]` : `[_bl_${name}]`) !== null) === true;
+  const onClick = (event: MouseEvent): void => {
+    const target = getTarget(event);
+    if (channel.synchronous || !record.open || !isElement(target) || !isClosePart(target)) {
+      return;
+    }
+    let delivery: Delivery | null = null;
+    const hold = holdBehindAnswer([record], { pending: () => delivery?.received !== true, holds: () => true });
+    setTimeout(() => {
+      delivery = channel.report('OnClosePress', {});
+      channel.whenLost(delivery, hold.drop);
+    }, 0);
+  };
+  return { dispose: listen(element as HTMLElement, 'click', onClick) };
+}
+
 /**
  * The floating element's half: Escape on the floating element, and the inside-press marks of its capture and bubble
  * handlers, run for its session and for every enclosing session.
@@ -8966,7 +8989,7 @@ function attachFloating(element: HTMLElement, token: string, initialOptions: Int
     element,
     initialOptions,
     twinReference,
-    [createFloatingDismissController, createHoverFloatingController, createMenuFloatingController],
+    [createFloatingDismissController, createClosePartController, createHoverFloatingController, createMenuFloatingController],
     (options) => {
       record.hasNode = options.floating?.node !== false;
     },

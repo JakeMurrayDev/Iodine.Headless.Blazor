@@ -38,6 +38,10 @@ internal sealed record InteractionsOptions : TwinOptions
     /// <value>The floating options, or <see langword="null"/> for another role.</value>
     public InteractionsFloatingOptions? Floating { get; init; }
 
+    /// <summary>Gets the names of the popup's close parts, which the floating element's handle sends.</summary>
+    /// <value>The names of <see cref="Iodine.Headless.Blazor.CloseParts"/>, or <see langword="null"/> for none and for another role.</value>
+    public string? CloseParts { get; init; }
+
     /// <summary>Gets the options of a tooltip provider's handle, which has no element.</summary>
     /// <value>The provider options, or <see langword="null"/> for another role.</value>
     public InteractionsProviderOptions? Provider { get; init; }

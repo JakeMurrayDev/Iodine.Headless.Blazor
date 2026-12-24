@@ -44,6 +44,7 @@ internal sealed class DialogPopupBehavior : IAsyncDisposable
     private readonly Action changed;
     private readonly FocusManagerBehavior focus;
     private readonly InteractionsFloatingBehavior floating;
+    private readonly RenderTurn turn;
     private readonly PopupScrollLockBehavior scrollLock;
     private readonly DialogTransitions transitions;
     private readonly PopupModuleAttachment keys;
@@ -86,7 +87,8 @@ internal sealed class DialogPopupBehavior : IAsyncDisposable
         this.requestRender = requestRender;
         changed = OnChanged;
         focus = new FocusManagerBehavior(jsRuntime, invokeAsync, RequestFocusOutCloseAsync, dispatchException);
-        floating = new InteractionsFloatingBehavior(jsRuntime, request => context!.RequestOpenAsync(request.Open, request.Details), dispatchException);
+        turn = new RenderTurn(requestRender);
+        floating = new InteractionsFloatingBehavior(jsRuntime, request => context!.RequestOpenAsync(request.Open, request.Details), dispatchException, turn.ReachAsync);
         scrollLock = new PopupScrollLockBehavior(jsRuntime);
         transitions = new DialogTransitions(jsRuntime, externalExit: false, invokeAsync, status => context!.MirrorStatus(status), opened => context!.CompleteTransitionAsync(opened), dispatchException);
         keys = new PopupModuleAttachment(jsRuntime);
@@ -154,6 +156,7 @@ internal sealed class DialogPopupBehavior : IAsyncDisposable
         }
 
         disposed = true;
+        turn.Rendered();
         subscription?.Dispose();
         retainRegistration?.Dispose();
         boundaryPart?.Dispose();
@@ -199,6 +202,7 @@ internal sealed class DialogPopupBehavior : IAsyncDisposable
         floating.PortalContext = portalContext;
         floating.SessionToken = rootContext.SessionToken;
         floating.Options = s_floating;
+        floating.CloseParts = rootContext.CloseParts;
         subscription = rootContext.Subscribe(
             DialogFields.Open | DialogFields.Mounted | DialogFields.TransitionStatus | DialogFields.UnmountRequests | DialogFields.Nested
                 | DialogFields.NestedOpenDialogCount | DialogFields.Modality | DialogFields.DisablePointerDismissal | DialogFields.Role
@@ -239,6 +243,7 @@ internal sealed class DialogPopupBehavior : IAsyncDisposable
     /// <param name="hasConsumerId">Whether the consumer supplied an <c>id</c>.</param>
     public void AddAttributes(AttributeList attributes, bool hasConsumerId)
     {
+        turn.Rendered();
         IDialogRootContext root = context!;
         if (!hasConsumerId && root.FloatingId is { } floatingId)
         {

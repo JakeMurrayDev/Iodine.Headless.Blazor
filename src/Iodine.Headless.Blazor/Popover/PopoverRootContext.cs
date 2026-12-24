@@ -18,6 +18,9 @@ internal abstract class PopoverRootContext
     /// <summary>Gets the session token of the popover, which its browser-side behaviors join; never rendered.</summary>
     public abstract string? SessionToken { get; }
 
+    /// <summary>Gets the popover's close parts.</summary>
+    public CloseParts CloseParts { get; } = new();
+
     /// <summary>Gets the root's logger, or <see langword="null"/>.</summary>
     public abstract ILogger? Logger { get; }
 

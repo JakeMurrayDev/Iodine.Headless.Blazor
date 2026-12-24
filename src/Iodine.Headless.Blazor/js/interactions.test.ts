@@ -7959,6 +7959,54 @@ describe('setSessionPositionReference', () => {
 
 // The platform flags (ADR 04 Amendments 2026-11-04, design point 4, settled by the orchestrator 2026-11-04; MNU-A11Y-01):
 // C# reads the VoiceOver hint and macOS once per circuit or runtime, for the attributes it renders that depend on them.
+// ADR 04 Amendments 2026-12-24, "the keys behind a popup's Close": in Base UI the popup is closed by the next key, which meets what the focus went back
+// to. On Server it met the Close of the popup that was about to go.
+describe("the keys behind a click in a popup, on Server", () => {
+  const clicked = async (label: string) => {
+    const popup = harness({ channelAnswers: true });
+    popup.attachSession();
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    popup.setOpen(true, 'trigger-press', button.id);
+    const floating = element('div');
+    floating.setAttribute('data-open', '');
+    floating.innerHTML = '<button _bl_7="">Close</button><button>Other</button><button id="own">Own</button>';
+    popup.attachFloating(floating, { closeParts: '7 #own' });
+    const pressed = Array.from(floating.children).find((child) => child.textContent === label) as HTMLElement;
+    pressed.focus();
+    popup.line.set('slow');
+    pressed.click();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const heard: string[] = [];
+    document.body.addEventListener('keydown', ({ key, target }) => heard.push(`${key} on ${(target as Element).textContent || 'the trigger'}`), { once: true });
+    const key = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    pressed.dispatchEvent(key);
+    return { popup, button, floating, heard, held: key.defaultPrevented };
+  };
+
+  it.each(['Close', 'Own'])('port: wait for the close behind a click on %s, and act where the focus has gone', async (label) => {
+    const { popup, button, floating, heard, held } = await clicked(label);
+    expect([held, heard]).toEqual([true, []]);
+
+    popup.setOpen(false, 'close-press');
+    popup.line.set('up');
+    floating.remove();
+    button.focus();
+    await vi.waitFor(() => expect(heard).toEqual(['Enter on the trigger']));
+  });
+
+  it('port: go on in the popup behind a click on Close the application refuses', async () => {
+    const { popup, heard } = await clicked('Close');
+    popup.line.set('up');
+    await vi.waitFor(() => expect(heard).toEqual(['Enter on Close']));
+  });
+
+  it('port: act at once behind a click on another button', async () => {
+    const { heard, held } = await clicked('Other');
+    expect([held, heard]).toEqual([false, ['Enter on Other']]);
+  });
+});
+
 // ADR 04 Amendments 2026-12-24, "a Tab behind keys that wait": on a Mac, Option+Tab moves the focus too, except in Firefox, and in Safari it is
 // the key that reaches a button. It dropped the choice that waited before it.
 describe('behindEscapeKindOf', () => {

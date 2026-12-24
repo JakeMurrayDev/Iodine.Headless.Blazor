@@ -15,17 +15,20 @@ internal sealed class InteractionsFloatingBehavior : IAsyncDisposable
     private readonly Func<OpenChangeRequest, Task<bool>> requestOpenChange;
     private readonly Func<Exception, Task> dispatchException;
     private readonly InteractionsAttachment attachment;
+    private CloseParts? closeParts;
+    private Func<Task>? closePartsSender;
     private bool disposed;
 
     /// <summary>Initializes a new instance of the <see cref="InteractionsFloatingBehavior"/> class.</summary>
     /// <param name="jsRuntime">The runtime the twin imports its module through.</param>
     /// <param name="requestOpenChange">Runs the popup store's open-change sequence for a request and returns whether the store applied it.</param>
     /// <param name="dispatchException">Routes an exception of a request to the part.</param>
-    public InteractionsFloatingBehavior(IJSRuntime jsRuntime, Func<OpenChangeRequest, Task<bool>> requestOpenChange, Func<Exception, Task> dispatchException)
+    /// <param name="closeSettler">Answers a click on a close part of the popup (<see cref="InteractionsTwin.CloseSettler"/>), for a popup that has such parts.</param>
+    public InteractionsFloatingBehavior(IJSRuntime jsRuntime, Func<OpenChangeRequest, Task<bool>> requestOpenChange, Func<Exception, Task> dispatchException, Func<Task>? closeSettler = null)
     {
         this.requestOpenChange = requestOpenChange;
         this.dispatchException = dispatchException;
-        InteractionsTwin twin = new(jsRuntime);
+        InteractionsTwin twin = new(jsRuntime) { CloseSettler = closeSettler };
         twin.RequestHandler = OnRequest;
         attachment = new InteractionsAttachment(twin);
     }
@@ -39,6 +42,24 @@ internal sealed class InteractionsFloatingBehavior : IAsyncDisposable
     /// The enclosing portal's context, whose move the first attach awaits; <see langword="null"/> outside any portal.
     /// </value>
     public PopupPortalContext? PortalContext { get; set; }
+
+    /// <summary>Gets or sets the popup's close parts, which the handle names to the module.</summary>
+    /// <value>The parts, or <see langword="null"/> for a popup without any.</value>
+    public CloseParts? CloseParts
+    {
+        get => closeParts;
+        set
+        {
+            if (ReferenceEquals(closeParts, value))
+            {
+                return;
+            }
+
+            LeaveCloseParts();
+            closeParts = value;
+            closeParts?.Sender = closePartsSender ??= SendCloseParts;
+        }
+    }
 
     /// <summary>Gets or sets the floating element's options.</summary>
     /// <value>The options the part builds each render; compared by value, so an equal record sends nothing.</value>
@@ -62,6 +83,7 @@ internal sealed class InteractionsFloatingBehavior : IAsyncDisposable
         }
 
         disposed = true;
+        LeaveCloseParts();
         await attachment.DisposeAsync();
     }
 
@@ -81,9 +103,23 @@ internal sealed class InteractionsFloatingBehavior : IAsyncDisposable
     }
 
     private bool Unchanged(InteractionsOptions sent) =>
-        string.Equals(sent.SessionToken, SessionToken, StringComparison.Ordinal) && Equals(sent.Floating, Options);
+        string.Equals(sent.SessionToken, SessionToken, StringComparison.Ordinal) && Equals(sent.Floating, Options)
+        && string.Equals(sent.CloseParts, CloseParts?.Names, StringComparison.Ordinal);
 
-    private InteractionsOptions BuildOptions() => new() { SessionToken = SessionToken, Floating = Options };
+    private InteractionsOptions BuildOptions() => new() { SessionToken = SessionToken, Floating = Options, CloseParts = CloseParts?.Names };
+
+    // A popup that has been rendered anew may have taken the parts over.
+    private void LeaveCloseParts()
+    {
+        if (closeParts is not null && closeParts.Sender == closePartsSender)
+        {
+            closeParts.Sender = null;
+        }
+    }
+
+    // For a close part that renders after the attach; before it, the attach brings the name.
+    private Task SendCloseParts() =>
+        attachment.SentOptions is not { } sent || Unchanged(sent) ? Task.CompletedTask : attachment.SyncAsync(default, Unchanged, BuildOptions);
 
     // ADR 04 Amendments 2026-12-04 (gap 14's last case): the request's answer is the store's result.
     private ValueTask<bool> OnRequest(InteractionsRequest request) =>

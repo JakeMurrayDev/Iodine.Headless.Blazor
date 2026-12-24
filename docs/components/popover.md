@@ -8,7 +8,7 @@
 | Docs page | `docs/src/app/(docs)/react/components/popover/page.mdx` |
 | Prefix | `POP` |
 | Status | implemented |
-| Revised | 2026-12-16 |
+| Revised | 2026-12-24 |
 | Builds on | none |
 | Derived by | none (Menu, PreviewCard and Tooltip share the same popup store and floating mechanisms but have their own documents) |
 | Depends on | [rendering-and-composition](../architecture/rendering-and-composition.md), [event-details-and-reasons](../architecture/event-details-and-reasons.md), [popup-store-and-handles](../architecture/popup-store-and-handles.md), [floating-and-positioning](../architecture/floating-and-positioning.md), [transitions-and-mounting](../architecture/transitions-and-mounting.md), [button-behavior](../architecture/button-behavior.md), [shared-utilities](../architecture/shared-utilities.md) |
@@ -893,6 +893,7 @@ The open/close state diagram (mounted flag, transition status) is the shared pop
   Source: `floating-ui-react/hooks/useHoverReferenceInteraction.ts:142-150,302-306`; `floating-ui-react/hooks/useHoverFloatingInteraction.ts:223-233`. Test: [L4] `PopoverRoot.test.tsx` "cleans up the safe polygon handler after a hover-opened popup becomes click-sticky".
 - **POP-PTR-22** — MUST. A `click` on an enabled `Popover.Close` requests a close with reason `close-press` and the native event; the Close works whether or not the popup is open (a request while closed calls `onOpenChange(false)` and changes nothing).
   Source: `popover/close/PopoverClose.tsx:42-46`. Test: [L2] `PopoverClose.test.tsx` "should close popover when clicked", "renders when popover is closed"; `PopoverRoot.test.tsx` "focuses the trigger after the popover is closed but not unmounted".
+  Port note (2026-12-24; ADR 04 Amendments 2026-12-24, "the keys behind a popup's Close"; settled by the fix, not by the owner, who may overturn it): on Server the keys behind the click wait until C# has run it. They met the Close of the popup that was about to go.
 
 ### 6.3 Focus management
 

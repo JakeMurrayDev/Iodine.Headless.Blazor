@@ -154,12 +154,21 @@ const PRESSED_AGAIN: typeof REOPENED = [
   ['Menu with a filter', { case: 'menu-filter' }, 'Enter @plain @trigger l ArrowDown Enter', { open: false, ran: 'Oslo', focus: 'trigger' }],
 ];
 
+// ADR 04 Amendments 2026-12-24, "the keys behind a popup's Close": in Base UI the popup is closed by the next key, which meets the trigger. On Server
+// it met the Close of the popup that was about to go.
+const CLOSED_BY_PART: typeof REOPENED = [
+  ['Popover', { case: 'popover' }, 'Enter Tab Enter Enter x', { open: true, text: 'x', focus: 'inside' }],
+  ['Popover', { case: 'popover' }, 'Enter Tab Enter Tab', { open: false, focus: 'check' }],
+  ['Dialog', { case: 'dialog' }, 'Enter Tab Enter Enter x', { open: true, text: 'x', focus: 'inside' }],
+  ['Dialog', { case: 'dialog' }, 'Enter Tab Enter Tab', { open: false, focus: 'check' }],
+];
+
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
   ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),
   ...PRESSED_OUTSIDE.map((row) => [row, [[30, 50], [60, 100], [110, 100], [220, 100]]] as const),
   ...PLACED.map((row) => [row, [[110, 50], [110, 100], [150, 100], [220, 100]]] as const),
-  ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG, ...OPENED, ...FILTERED, ...CLOSED, ...PRESSED_AGAIN].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
+  ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG, ...OPENED, ...FILTERED, ...CLOSED, ...PRESSED_AGAIN, ...CLOSED_BY_PART].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
 ];
 
 async function endOf(page: Page, expected: Ending): Promise<Ending> {
