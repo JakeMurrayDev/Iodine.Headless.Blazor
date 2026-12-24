@@ -1570,7 +1570,7 @@ interface AttachedElement extends HTMLElement {
   [listMatchHeard]?: (report: Delivery) => void;
   [submenuArrival]?: () => void;
   [opensByFilter]?: true;
-  [filterListens]?: true;
+  [filterListens]?: () => boolean;
   [listHighlightClear]?: (event: Event | undefined) => boolean;
 }
 
@@ -4261,8 +4261,9 @@ function commonKeyDown(state: ListState, handle: ListHandle, dispatch: KeyDispat
 function triggerKeyDown(state: ListState, handle: ListHandle, dispatch: KeyDispatch): void {
   const event = dispatch.event;
   const list = handle.list();
-  const currentTarget = handle.element;
-  const currentOpen = isOpen(state, handle.session);
+  const currentTarget: AttachedElement = handle.element;
+  // ADR 04 Amendments 2026-12-25, "an arrow behind the key that closes a filterable submenu": the arrow is the parent menu's.
+  const currentOpen = isOpen(state, handle.session) && currentTarget[filterListens]?.() !== true;
   state.pointerModality = false;
 
   const orientation = orientationOf(list);
@@ -4590,16 +4591,17 @@ function silentSubmenuTrigger(state: ListState, event: KeyboardEvent): AttachedE
   return opens && item && !listensAsSubmenuTrigger(item) && state.floating?.opensSubmenu(item) ? item : null;
 }
 
-const listensAsSubmenuTrigger = (trigger: AttachedElement): boolean => trigger[listKeyHold] !== undefined && (trigger[opensByFilter] !== true || trigger[filterListens] === true);
+const listensAsSubmenuTrigger = (trigger: AttachedElement): boolean => trigger[listKeyHold] !== undefined && (trigger[opensByFilter] !== true || trigger[filterListens] !== undefined);
 
 /**
  * Tells the parent menu's list that the handle which opens a filterable submenu from its trigger listens, so the keys held for it go on.
  * @param trigger The submenu's trigger.
+ * @param closing Whether a key has closed the submenu, which its session hears of later on Server.
  * @returns Takes it back.
  */
-export function noteFilterTriggerListens(trigger: HTMLElement): () => void {
+export function noteFilterTriggerListens(trigger: HTMLElement, closing: () => boolean): () => void {
   const element: AttachedElement = trigger;
-  element[filterListens] = true;
+  element[filterListens] = closing;
   if (listensAsSubmenuTrigger(element)) {
     element[submenuArrival]?.();
   }

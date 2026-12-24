@@ -1020,7 +1020,8 @@ function attachTrigger(trigger: HTMLElement, initial: MenuFilterOptions, channel
 function attachSubmenuTrigger(trigger: HTMLElement, initial: MenuFilterOptions, channel: TwinChannel): TwinHandle {
   let options = initial;
   let disposed = false;
-  const isOpen = (): boolean => options.open === true && !(options.menuKey && closingMenus.has(options.menuKey));
+  const isClosing = (): boolean => Boolean(options.menuKey) && closingMenus.has(options.menuKey!);
+  const isOpen = (): boolean => options.open === true && !isClosing();
 
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.isComposing || event.keyCode === 229) {
@@ -1103,7 +1104,7 @@ function attachSubmenuTrigger(trigger: HTMLElement, initial: MenuFilterOptions, 
   };
   register();
   const stopHolding = noteFieldSubmenuTrigger(trigger);
-  const stopListening = noteFilterTriggerListens(trigger);
+  const stopListening = noteFilterTriggerListens(trigger, isClosing);
 
   return {
     update(optionsJson: string): void {

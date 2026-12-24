@@ -3857,13 +3857,39 @@ describe('list navigation rows without a Base UI title (port)', () => {
       await settle();
       expect(ran).toEqual([]);
 
-      const stop = noteFilterTriggerListens(trigger);
+      const stop = noteFilterTriggerListens(trigger, () => false);
       await waitFor(() => {
         expect(ran).toEqual(['ArrowRight']);
       });
       // The next one waits for nothing.
       keyDown(trigger, 'ArrowRight');
       expect(ran).toEqual(['ArrowRight', 'ArrowRight']);
+      stop();
+    });
+
+    // ADR 04 Amendments 2026-12-25, "an arrow behind the key that closes a filterable submenu".
+    it('port: an arrow on a filterable submenu\'s trigger is the parent menu\'s once a key has closed the submenu, before its session hears of it', async () => {
+      const outer = app({ items: ['more', 'last'], list: { focusItemOnOpen: true, loopFocus: true }, itemRegistration: (index) => ({ submenuTrigger: index === 0 }) });
+      outer.reference.focus();
+      outer.setOpen(true);
+      await settle();
+      const trigger = outer.item(0);
+      trigger.focus();
+      const inner = app({
+        items: ['deep', 'deeper'],
+        reference: trigger,
+        list: { virtual: true, openOnArrowKeyDown: false, triggerOrientation: 'vertical' },
+        referenceExtra: { reference: undefined, trigger: {} },
+        session: { open: true },
+      });
+      let closing = false;
+      const stop = noteFilterTriggerListens(trigger, () => closing);
+      keyDown(trigger, 'ArrowDown');
+      expect([inner.activeIndex, outer.activeIndex]).toEqual([0, 0]);
+
+      closing = true;
+      keyDown(trigger, 'ArrowDown');
+      expect([inner.activeIndex, outer.activeIndex]).toEqual([0, 1]);
       stop();
     });
 

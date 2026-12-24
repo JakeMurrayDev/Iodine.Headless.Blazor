@@ -278,6 +278,29 @@ test.describe('closing a filtered submenu from the keyboard', () => {
     await expect(submenuInput(page)).toBeFocused();
   });
 
+  // ADR 04 Amendments 2026-12-25, "an arrow behind the key that closes a filterable submenu": on Server the submenu was still open for its
+  // trigger, which took the arrow for the submenu's list.
+  for (const oneWayMs of [25, 100]) {
+    for (const [arrow, expected] of [['ArrowDown', 'Last'], ['ArrowUp', 'First']] as const) {
+      test(`port: ${arrow} right behind the ArrowLeft that closes the submenu moves on in the parent menu: ${oneWayMs} ms one way`, async ({ page, mode }) => {
+        await delayCircuit(page, oneWayMs);
+        await render(page, mode, { ...plain, before: 'First', label: 'More', after: 'Last', children: 'Child', hover: false });
+        await item(page, 'More').focus();
+        await page.keyboard.press('ArrowRight');
+        await expect(submenuInput(page)).toBeFocused();
+        await expect(page.locator(Fixture.interactive('menu-filter-submenu'))).toHaveAttribute('data-child-attached', 'true');
+
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press(arrow);
+
+        await expect(item(page, expected)).toBeFocused();
+        await expect(item(page, expected)).toHaveAttribute('data-highlighted', '');
+        await expect(submenuInput(page)).toHaveCount(0);
+        await expect(item(page, expected)).toBeFocused();
+      });
+    }
+  }
+
   const cases = [
     { parentFilterable: false, submenuFilterable: true },
     { parentFilterable: true, submenuFilterable: false },
