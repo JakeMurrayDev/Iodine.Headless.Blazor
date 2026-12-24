@@ -155,6 +155,35 @@ for (const [pace, delay] of [[15, 50], [75, 100]] as const) {
   });
 }
 
+// The input inside the popup, whose list is gone with it (`null`) or shows the text. ADR 04 Amendments 2026-12-24, "a popup's exit waits for the
+// text typed in it": in Base UI that text opens the popup again in its own commit, so the exit never ends and the focus stays in the input.
+const EXITS: [boolean, string, string[], string | null][] = [
+  [true, 'l ArrowDown Enter i ArrowDown Enter', ['Oslo:item-press', 'Lima:item-press'], null],
+  [true, 'l ArrowDown Enter Backspace b ArrowDown Enter', ['Oslo:item-press', 'Bern:item-press'], null],
+];
+for (const [fades, steps, values, text] of EXITS) {
+  for (const [pace, delay] of [[50, 50], [90, 50], [90, 100], [110, 100]] as const) {
+    test(`port: Combobox with its input in a popup ${fades ? 'that fades out' : 'without an exit animation'}: ${steps}: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, delay);
+      }
+      const fixture = await open(page, mode, combobox({ trigger: 'true', popupInput: 'true', ...(fades && { animations: '1' }) }));
+      if (fades) {
+        // On WebAssembly the exit starts with the key, and the last letter must still meet it on a busy computer. The popup shows at once: a
+        // transition turned back while it runs is cut short.
+        await page.addStyleTag({ content: `[data-testid=popup][data-ending-style]{opacity:0;transition:opacity ${mode === 'wasm' ? 900 : 300}ms}` });
+      }
+      await page.getByTestId('trigger').click();
+      await expect(input(page)).toBeFocused();
+      await type(page, steps, pace);
+      const state = async (): Promise<unknown> => [await recorded(fixture, 'data-value-changes'), (await input(page).evaluateAll((inputs) => inputs.map((element) => (element as HTMLInputElement).value)))[0] ?? null];
+      await expect.poll(state).toEqual([values, text]);
+      await page.waitForTimeout(3 * delay);
+      expect(await state()).toEqual([values, text]);
+    });
+  }
+}
+
 // A press on a chip's remove button removes that chip, also while the page has still to show or to report what an earlier press
 // left; without a `@key` Blazor then gives the button the next chip.
 for (const keyed of [true, false]) {

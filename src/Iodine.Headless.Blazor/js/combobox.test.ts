@@ -22,7 +22,7 @@ import { FOCUS_OUT_CLOSE_REPORT, attach as attachFocusManager, resetFocusManager
 import { awaitsCloseAt, claimSessionClose, type CloseBehindKeptKeys, getSession, LIST_KEPT_KEYS_KEY, resetInteractionsForTest, submitImplicitly, takeReferenceFocusOut } from './interactions';
 import { detectPlatform, type Platform } from './platform';
 import type { TwinHandle } from './twin';
-import { resetFrameScheduler } from './transitions';
+import { attach as attachTransitions, resetFrameScheduler } from './transitions';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
 import { createPopupHarness } from './test-support/interactions-harness';
 import { createListHarness, type ListHarness, type ListHarnessOptions } from './test-support/list-harness';
@@ -88,6 +88,78 @@ function typeKey(input: HTMLInputElement, key: string): boolean {
   }
   return prevented;
 }
+
+// ADR 04 Amendments 2026-12-24, "a popup's exit waits for the text typed in it".
+describe("the exit of the popup that holds the input, behind a text typed in it (port)", () => {
+  const frames = async (count: number): Promise<void> => {
+    for (let i = 0; i < count; i += 1) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+  };
+
+  const exit = { mounted: true, status: null, enableIdleState: false, deferEndingState: false, keepMounted: true, hiddenUntilFound: false, hiddenWhenUnmounted: true, suppressEndingStyle: false, reportOpenComplete: false, revealOnBeforeMatch: false, unmountRequests: 0, externalExit: false, openSelector: null };
+
+  // The input in an open popup, which `fades` out or not once it closes.
+  function setup(synchronous: boolean, fades: boolean) {
+    resetFrameScheduler();
+    const popup = document.body.appendChild(document.createElement('div'));
+    let ends = (): void => {};
+    const fade = { effect: { getTiming: () => ({ duration: 1, iterations: 1 }) }, playState: fades ? 'running' : 'finished', finished: new Promise<void>((resolve) => { ends = resolve; }) };
+    popup.getAnimations = () => (fade.playState === 'running' ? [fade as unknown as Animation] : []);
+    const { input, handle, fake } = setupInput('l', { insidePopup: true, open: true, mounted: true }, synchronous);
+    popup.append(input);
+    input.focus();
+    const popupHandle = attachTransitions(popup, JSON.stringify({ ...exit, open: true }), createFakeTwin({ synchronous }).twin);
+    handles.push(popupHandle);
+    const faded = (): void => {
+      fade.playState = 'finished';
+      ends();
+    };
+    return { popup, input, handle, fake, popupHandle, faded };
+  }
+
+  it.each([
+    ['ends once C# has answered a text that opens nothing', false, false],
+    ['never ends where that text opens the popup again', false, true],
+    ['ends at once on WebAssembly, which has answered inside the text', true, false],
+  ])('port: the exit %s', async (_, synchronous, reopens) => {
+    const { popup, input, handle, popupHandle, faded } = setup(synchronous, true);
+    popup.toggleAttribute('data-closed', true);
+    handle.update(options({ insidePopup: true, open: false, mounted: true }));
+    popupHandle.update(JSON.stringify({ ...exit, open: false }));
+    await frames(2);
+    typeInto(input, 'li');
+    faded();
+    await frames(8);
+    expect(popup.hasAttribute('hidden')).toBe(synchronous);
+
+    if (reopens) {
+      popupHandle.update(JSON.stringify({ ...exit, open: true }));
+    }
+    handle.update(options({ insidePopup: true, open: reopens, mounted: true, inputAck: 1, value: 'li', valueRevision: 1 }));
+    await frames(8);
+    expect(popup.hasAttribute('hidden')).toBe(!reopens);
+  });
+
+  // The keys pressed before the page had the close: in Base UI they meet the input while the popup fades out, and else the trigger.
+  it.each([true, false])('port: the exit waits for the keys that wait in the input since before the close, where the popup fades out: %s', async (fades) => {
+    const { popup, input, handle, fake, popupHandle, faded } = setup(false, fades);
+    typeInto(input, '', 'deleteContentBackward');
+    const waits = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
+    input.dispatchEvent(waits);
+    expect(waits.defaultPrevented).toBe(true);
+    popup.toggleAttribute('data-closed', true);
+    popupHandle.update(JSON.stringify({ ...exit, open: false }));
+    await frames(2);
+    faded();
+    await frames(8);
+    expect(popup.hasAttribute('hidden')).toBe(!fades);
+
+    answerAll(handle, fake, { insidePopup: true, open: false, mounted: true, inputAck: 1, value: '', valueRevision: 1 });
+    await frames(8);
+    expect(popup.hasAttribute('hidden')).toBe(true);
+  });
+});
 
 // Issue 543 (ADR 04 Amendments 2026-12-21 and 2026-12-23): on Server the popup's unmount gives the input another text (an
 // Autocomplete's typed text in place of its completion, a multiple's typed text cleared, a single one's label) in this handle's

@@ -55,6 +55,7 @@ import {
   watchPressRequest,
 } from './interactions';
 import type { Platform } from './platform';
+import { holdExit } from './transitions';
 import {
   createTwinChannel,
   disposeOnLost,
@@ -394,6 +395,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // The Autocomplete audit's F3 (2026-12-01): a typed, non-blank report asks C# for the open (ComboboxInput.tsx:248-258,
   // maybeOpenOnInput); until an update shows the popup mounted, an Escape is the open popup's in Base UI.
   let openPending = false;
+  // The last text, when it was typed in the popup around the input after that popup had closed (`holdExit`).
+  let exitTextSeq = 0;
   // The report whose open is in flight (the independent review, 2026-12-01): an update that acknowledges it while the popup is
   // closed is C#'s answer without the open (C# sends the typed change's text once it has decided the open).
   let openingSeq = 0;
@@ -541,6 +544,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       openPending = (typed && text.trim() !== '' && !options.readOnly && !options.disabled && !again?.closed) || keepsOpen;
       placeKeptAt = keepsPlace || (keepsOpen && text.trim() === '' && options.autoHighlight != null) ? seq : 0;
       openingSeq = seq;
+      // The page shows the close a moment before this handle's update says so.
+      const exits = options.insidePopup === true && closest(element, '[data-open],[data-closed]')?.hasAttribute('data-closed') === true;
+      exitTextSeq = exits ? seq : 0;
       completingSeq = typed && !channel.synchronous && options.completion === 'label' && !options.readOnly && text.trim() !== '' && !navigatedSinceText ? seq : 0;
       navigatedSinceText &&= text.trim() !== '';
       closingSeq = closes && !channel.synchronous ? seq : 0;
@@ -565,7 +571,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         // The keys held for that open stay for an emptied text under autoHighlight, whose highlight stays where they move it
         // (AriaCombobox.tsx:1123-1189); a text with a query highlights its first item again, and without autoHighlight every
         // typed change clears the highlight (ComboboxInput.tsx:311-316).
-        expectListOpen(element, keepsPlace ? 'kept' : openPending && (!options.open || isClosingAt(element)), options.autoHighlight != null, keepsOpen && text.trim() === '' && options.autoHighlight != null);
+        expectListOpen(element, keepsPlace ? 'kept' : openPending && (!options.open || exits || isClosingAt(element)), options.autoHighlight != null, keepsOpen && text.trim() === '' && options.autoHighlight != null);
       }
     }
     const payload: ComboboxInputChange = { text, typed, composing: isComposing, seq, event: eventInfo(event), ...again };
@@ -1994,6 +2000,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     setPointerBehindOwnKeys(element, holdPointer);
   }
   const stopOwnKeyHold = setOwnKeyHold(element, () => options.insidePopup !== true);
+  // The keys that wait meet the input of a popup that fades out, also those from before its close. A text typed there since opens it again.
+  const stopExitHold = channel.synchronous
+    ? null
+    : holdExit(element, (animated) => options.insidePopup === true && ((animated && waitingKeys.length > 0) || (exitTextSeq !== 0 && exitTextSeq === seq && openPending)));
   const stopPressGate = channel.synchronous ? null : setPressGate(element, holdPress);
   (element as ComboboxElement)[pressGateKey] = holdPress;
   (element as ComboboxElement)[removalGateKey] = holdRemoval;
@@ -2142,6 +2152,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       stopTextWatch?.();
       stopWaitBound?.();
       stopOwnKeyHold();
+      stopExitHold?.();
       stopPressGate?.();
       removePressOwner?.();
       delete (element as ComboboxElement)[pressGateKey];

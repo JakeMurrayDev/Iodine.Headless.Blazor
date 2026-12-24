@@ -22,6 +22,7 @@ import {
   type TransitionStatusLiteral,
   type TransitionsOptions,
   type TransitionsTwinHandle,
+  holdExit,
   retainExit,
 } from './transitions';
 import { styleWriter } from './dom';
@@ -953,6 +954,37 @@ describe('attach', () => {
       { status: 'ending', mounted: true },
       { status: null, mounted: false },
     ]);
+  });
+
+  // ADR 04 Amendments 2026-12-24, "a popup's exit waits for the text typed in it".
+  it.each([true, false])('port: an exit does not end while a field in the element has a text C# has yet to answer (it opens the popup again: %s)', async (reopens) => {
+    const fake = createFakeTwin();
+    const element = createElement();
+    const field = element.appendChild(document.createElement('input'));
+    let waits = true;
+    const release = holdExit(field, () => waits);
+    // Another popup's field holds nothing here.
+    const releaseOther = holdExit(document.createElement('input'), () => true);
+    const kept = { keepMounted: true, hiddenWhenUnmounted: true };
+    const handle = attachTo(element, fake, { open: true, mounted: true, ...kept });
+    update(handle, { open: false, ...kept });
+    for (let i = 0; i < 6; i += 1) {
+      runFrame();
+      await flushTasks();
+    }
+    expect([element.hasAttribute(ENDING_STYLE), element.hasAttribute('hidden'), fake.reported('OnTransitionComplete')]).toEqual([true, false, []]);
+
+    if (reopens) {
+      update(handle, { open: true, ...kept });
+    }
+    waits = false;
+    for (let i = 0; i < 3; i += 1) {
+      runFrame();
+      await flushTasks();
+    }
+    expect([element.hasAttribute('hidden'), fake.reported('OnTransitionComplete').length]).toEqual(reopens ? [false, 0] : [true, 1]);
+    release();
+    releaseOther();
   });
 
   // Issue 147 (ADR 04 Amendments 2026-10-29, settled by the orchestrator 2026-10-29, option (B)): a popup part announces

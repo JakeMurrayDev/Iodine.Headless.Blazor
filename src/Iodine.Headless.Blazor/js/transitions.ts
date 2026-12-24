@@ -265,10 +265,10 @@ export type WatchedElement = HTMLElement | (() => HTMLElement | null) | null;
 export interface AnimationsWatcher {
   /**
    * Arms a wait, cancelling a previously armed wait whose first inspection is still frame-deferred.
-   * @param callback Runs once the element's finite animations have finished; never runs when the element is missing.
+   * @param callback Runs once the element's finite animations have finished, told whether there was one; never runs when the element is missing.
    * @param signal Aborts the wait: the callback, a restart after a canceled animation and the attribute observer.
    */
-  run(callback: () => void, signal?: AbortSignal | null): void;
+  run(callback: (animated: boolean) => void, signal?: AbortSignal | null): void;
   /** Cancels a pending frame-deferred inspection. */
   cancel(): void;
 }
@@ -293,21 +293,22 @@ export function createAnimationsWatcher(element: WatchedElement, waitForStarting
         return;
       }
 
+      let animated = false;
       const done = () => {
         if (!batch) {
-          callback();
+          callback(animated);
           return;
         }
         flushBeforePaint(() => {
           // The signal may abort between queueing and the flush.
           if (!signal?.aborted) {
-            callback();
+            callback(animated);
           }
         });
       };
 
       if (typeof resolved.getAnimations !== 'function' || animationsDisabled()) {
-        callback();
+        callback(false);
         return;
       }
 
@@ -315,6 +316,7 @@ export function createAnimationsWatcher(element: WatchedElement, waitForStarting
       const inspect = (read?: Animation[]) => {
         // Discard the fulfilled Animation values so a pending wait cannot retain its targets.
         const animations = read ? finiteAnimations(read) : getFiniteAnimations(resolved);
+        animated ||= animations.length > 0;
         Promise.all(animations.map((animation) => animation.finished.then(noop))).then(
           () => {
             if (!signal?.aborted) {
@@ -1048,6 +1050,25 @@ export function retainExit(element: Element | null, value: boolean, captureId?: 
   target[retainChanged]?.();
 }
 
+// ADR 04 Amendments 2026-12-24, "a popup's exit waits for the text typed in it": in Base UI a text typed in a closing popup's field opens the
+// popup in its own commit, so the exit never ends. On Server that open comes a round trip later, and the exit could end first.
+const exitHolds = new Map<Element, (animated: boolean) => boolean>();
+
+/**
+ * Names a field whose text can open its popup again, so that the popup's exit does not end while C# has still to answer that text.
+ * @param field The field.
+ * @param holds Whether C# has still to answer it, asked at each frame once the exit is over, and told whether the exit ran an animation.
+ * @returns Removes it.
+ */
+export function holdExit(field: Element, holds: (animated: boolean) => boolean): () => void {
+  exitHolds.set(field, holds);
+  return () => {
+    exitHolds.delete(field);
+  };
+}
+
+const isExitHeld = (element: Element, animated: boolean): boolean => [...exitHolds].some(([field, holds]) => element.contains(field) && holds(animated));
+
 // DRW-PTR-12 (DrawerViewport.tsx:184-187,458); ADR 04 Amendments 2026-11-18, decision 21 (a): granted to session D (M6
 // track 8b), chosen by the user. Base UI's Drawer sets the attribute itself at a swipe release; here the `drawer` module
 // asks the one writer. A call with `forced` false is Base UI's `clearSwipeRelease` (a canceled dismissal).
@@ -1216,7 +1237,14 @@ function attachHandle(
       if (closeEnabled) {
         const controller = new AbortController();
         closeController = controller;
-        const run = () => closeWatcher.run(completeClose, controller.signal);
+        const complete = (animated: boolean): void => {
+          if (isExitHeld(element, animated)) {
+            closeDelay.request(() => complete(animated));
+          } else {
+            completeClose();
+          }
+        };
+        const run = () => closeWatcher.run(complete, controller.signal);
         // After a deferred ending, one more frame: an exit transition the browser registers late is still seen.
         if (options.deferEndingState) {
           closeDelay.request(run);
