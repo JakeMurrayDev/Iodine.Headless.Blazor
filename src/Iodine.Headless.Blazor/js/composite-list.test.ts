@@ -3720,6 +3720,17 @@ describe('list navigation rows without a Base UI title (port)', () => {
 
         expect([letter, enter, listHoldsChoice(harness.reference)]).toEqual([[true, false], [true, true], false]);
       });
+
+      // ADR 04 Amendments 2026-12-24, "what waits runs in the order it was made": the press met the list before the Tab had left it, and closed it.
+      it.each(['Tab', 'Escape'])('port: on Server a press comes behind %s as well, which waits for the list the Enter has asked for', (key) => {
+        const { harness } = behindLetter();
+        keyDown(harness.reference, 'Enter');
+        keyDown(harness.reference, key);
+        harness.forceMount();
+        harness.applyOrder();
+
+        expect([harness.matches.length, listHoldsChoice(harness.reference), listHoldsBehindChoice(harness.reference)]).toEqual([1, true, true]);
+      });
     });
 
     // Every open of a Select after its first: the popup shows and takes the focus a round trip before the session is open.

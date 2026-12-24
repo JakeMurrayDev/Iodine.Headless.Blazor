@@ -188,6 +188,21 @@ const LETTERS: typeof REOPENED = [
   ['Select', { case: 'select' }, 'l Enter ArrowDown Enter @trigger ArrowDown Enter', { open: false, ran: 'Lima:none Lisbon:item-press Bergen:item-press' }],
 ];
 
+// ADR 04 Amendments 2026-12-24, "what waits runs in the order it was made": on Server two presses that waited came at once, ahead of the keys between
+// them, and a press behind an Escape or a Tab met the list those keys were about to close.
+const IN_ORDER: typeof REOPENED = [
+  ['Select', { case: 'select' }, 'Enter ArrowDown Enter @trigger @text', { open: false, ran: 'Oslo:item-press' }],
+  ['Select', { case: 'select' }, 'Enter ArrowDown Enter @trigger ArrowDown Enter @plain', { open: false, ran: 'Oslo:item-press Lima:item-press' }],
+  ['Select', { case: 'select' }, 'Enter ArrowDown Enter Enter Escape @trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press Lima:item-press' }],
+  ['Select', { case: 'select' }, 'Enter ArrowDown Enter Enter Tab @trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press Lima:item-press' }],
+  ['Select', { case: 'select' }, 'l Enter Escape @trigger ArrowDown Enter', { open: false, ran: 'Lima:none Lisbon:item-press' }],
+  ['Select', { case: 'select' }, 'l Enter Tab @trigger ArrowDown Enter', { open: false, ran: 'Lima:none Lisbon:item-press' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter @trigger @text', { open: false, ran: 'Open' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter @trigger ArrowDown Enter @plain', { open: false, ran: 'Open New' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter Enter Escape @trigger ArrowDown Enter', { open: false, ran: 'Open New' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter Enter Tab @trigger ArrowDown Enter', { open: false, ran: 'Open New' }],
+];
+
 // ADR 04 Amendments 2026-12-24, "a close asked for counts as closed for the trigger": the Tab's close of a list that was still opening was none the
 // trigger knew of, so the press behind it closed the list once more.
 const LEFT_OPENING: typeof REOPENED = [
@@ -201,7 +216,7 @@ const ROWS = [
   ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),
   ...PRESSED_OUTSIDE.map((row) => [row, [[30, 50], [60, 100], [110, 100], [220, 100]]] as const),
   ...PLACED.map((row) => [row, [[110, 50], [110, 100], [150, 100], [220, 100]]] as const),
-  ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG, ...OPENED, ...FILTERED, ...CLOSED, ...PRESSED_AGAIN, ...CLOSED_BY_PART, ...AT_CHECKBOX, ...LETTERS, ...LEFT_OPENING].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
+  ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG, ...OPENED, ...FILTERED, ...CLOSED, ...PRESSED_AGAIN, ...CLOSED_BY_PART, ...AT_CHECKBOX, ...LETTERS, ...IN_ORDER, ...LEFT_OPENING].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
 ];
 
 // ADR 04 Amendments 2026-12-24, "a tap waits as a press does": the steps with `@` are taps of a finger.

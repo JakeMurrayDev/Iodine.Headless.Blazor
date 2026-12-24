@@ -3459,6 +3459,15 @@ export function madeAgain<T extends Event>(event: T): T {
   return event;
 }
 
+/**
+ * Tells whether an event is of a press that waited and is made again, which the person has released already.
+ * @param event The event.
+ * @returns Whether it is.
+ */
+export function isMadeAgain(event: Event): boolean {
+  return pressesMadeAgain.has(event);
+}
+
 // The keydowns and keyups of kept keys (`runKeptKeys`), which an Escape among them can hold again.
 const runKept = new WeakSet<Event>();
 
@@ -3886,6 +3895,37 @@ export interface HeldKeptKey {
 export function keysBehindChoice(doc: Document): { readonly dropped: boolean } | null {
   const hold = escapeHolds.get(doc);
   return hold !== undefined && hold.choices.length > 0 && hold.keys.length > 0 ? hold.fate : null;
+}
+
+// ADR 04 Amendments 2026-12-24, "what waits runs in the order it was made": in Base UI a popup is closed once the key that closes it is over, and a press
+// behind that key meets what lies under the popup.
+/**
+ * Whether the keys before a press have still to act: a popup closes, and the page still shows it open, keys wait for its close, or a Tab
+ * is on its way out of it.
+ * @param doc The document.
+ * @returns Whether the press waits.
+ */
+export function isClosingIn(doc: Document): boolean {
+  // A Tab leaves a popup through its focus guard, which passes the focus on, and asks for the close, some milliseconds later.
+  if ((escapeHolds.get(doc)?.keys.length ?? 0) > 0 || activeElement(doc)?.hasAttribute(FOCUS_GUARD_ATTRIBUTE) === true) {
+    return true;
+  }
+  return [...sessions.values()].some((record) => record.floatingElement !== null && ownerDocument(record.floatingElement) === doc && isClosing(record));
+}
+
+/**
+ * Whether an element is in a popup that `isClosingIn` tells of: a press there comes behind that close.
+ * @param target The element.
+ * @returns Whether it is.
+ */
+export function isInClosingPopup(target: Element): boolean {
+  return [...sessions.values()].some((record) => contains(record.floatingElement, target) && isClosing(record));
+}
+
+// Whether the page shows a popup that is about to close, or that C# has closed.
+function isClosing(record: SessionRecord): boolean {
+  const { floatingElement } = record;
+  return floatingElement?.isConnected === true && (record.open ? awaitsClose(record) : floatingElement.matches(PART_OPEN_SELECTOR));
 }
 
 /**
@@ -5195,7 +5235,7 @@ function createClickController(context: HandleContext): Controller {
   // keys behind it meet the popup it opens (ADR 04 Amendments 2026-12-24, "a tap waits as a press does").
   const setOpenWithTouchDelay = (nextOpen: boolean, event: MouseEvent, target: HTMLElement, type: string | undefined, deferred = false) => {
     const touchOpenDelay = clickOptions()?.touchOpenDelay ?? 0;
-    if (nextOpen && type === 'touch' && touchOpenDelay > 0 && !pressesMadeAgain.has(event)) {
+    if (nextOpen && type === 'touch' && touchOpenDelay > 0 && !isMadeAgain(event)) {
       touchOpenTimeout.start(touchOpenDelay, () => press(true, event, target, true));
     } else {
       press(nextOpen, event, target, deferred);

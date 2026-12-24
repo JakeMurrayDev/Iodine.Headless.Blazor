@@ -16,9 +16,11 @@
 // nothing chosen. A wait that has gone wrong ends with the channel's bound, which drops them too.
 // A finger's `pointerdown` can begin a scroll, so a tap is held from its mouse events on, which the browser makes together once the finger
 // has lifted, and only for a tap (ADR 04 Amendments 2026-12-24, "a tap waits as a press does"). Its pointer and touch events have gone out.
+// Presses and keys run in the order they were made, one press at a time, and a press behind keys that close a popup, or on a list that is
+// closing, waits until the page shows it closed (ADR 04 Amendments 2026-12-24, "what waits runs in the order it was made").
 // WebAssembly commits the choice inside the key, and holds nothing.
 import { activeElement, backdropCutoutId, contains, getTarget, isElement, isHTMLElement, ownerDocument, ownerWindow } from './dom';
-import { behindEscapeKindOf, isHeldKeyRun, isTypeableElement, keepBehindEscape, keptKeyOf, keysBehindChoice, madeAgain, runKeyBehindEscape, setWaitsBehindChoice, swallowKeyUps, type HeldKeptKey } from './interactions';
+import { behindEscapeKindOf, isClosingIn, isHeldKeyRun, isInClosingPopup, isTypeableElement, keepBehindEscape, keptKeyOf, keysBehindChoice, madeAgain, runKeyBehindEscape, setWaitsBehindChoice, swallowKeyUps, type HeldKeptKey } from './interactions';
 import { platform } from './platform';
 
 /** A part whose presses wait behind a choice: a Select's Positioner and a Menu's list, and their triggers before those attach. */
@@ -99,20 +101,21 @@ interface KeyRun {
   readonly keys: HeldKeptKey[];
 }
 
-/** The presses, and the keys behind them, that wait for the choices before them. */
+/** A press that waits for the choices before it, and what came behind it. */
 interface PressHold {
   readonly win: Window;
   /** The part whose choice the first press waited for, or `null` when it waited for keys behind an answered one. */
   readonly owner: PressOwner | null;
-  readonly presses: HeldPress[];
-  readonly keys: HeldKeptKey[];
+  readonly press: HeldPress;
+  /** The keys and the presses behind it, in the order they were made. The next press has a hold of its own once this one is over. */
+  readonly rest: Array<HeldKeptKey | HeldPress>;
   /**
    * Whether the hold was dropped: by a key the page cannot run again, by the loss of the choice with the connection, at the
    * channel's bound, or as its Select left. Its presses' events are still kept from the page until they end, and nothing
    * runs again.
    */
   dropped: boolean;
-  /** Whether keys came before the press, behind a choice: it waits for the popup they open too. */
+  /** Whether keys behind a choice, or another held press, came before the press: it waits for the popup they open or close too. */
   behindKeys: boolean;
   /** The keys behind an earlier press that had still to run: this one comes behind them. */
   readonly after: KeyRun | null;
@@ -121,6 +124,10 @@ interface PressHold {
   frame: number;
   stopBound: () => void;
 }
+
+const isPress = (held: HeldKeptKey | HeldPress): held is HeldPress => 'init' in held;
+const pressesOf = ({ press, rest }: PressHold): HeldPress[] => [press, ...rest.filter(isPress)];
+const keysOf = ({ rest }: PressHold): HeldKeptKey[] => rest.filter((held): held is HeldKeptKey => !isPress(held));
 
 const pressHolds = new WeakMap<Window, PressHold>();
 // The keys behind a press that has been made again, until they have run: a key the person presses meanwhile waits behind them.
@@ -222,10 +229,10 @@ function hearPresses(win: Window): () => void {
         stopEvent(event);
         const press = pressOf();
         // A pointer presses again only after its release, which the page can miss: that press is over, and makes nothing.
-        for (const missed of hold.presses.filter(({ ended, init }) => !ended && init.pointerId === press.init.pointerId)) {
+        for (const missed of pressesOf(hold).filter(({ ended, init }) => !ended && init.pointerId === press.init.pointerId)) {
           missed.ended = missed.settled = missed.canceled = true;
         }
-        hold.presses.push(press);
+        hold.rest.push(press);
         return press;
       }
       const target = getTarget(event);
@@ -236,19 +243,21 @@ function hearPresses(win: Window): () => void {
       const owner = ownerBefore(target);
       const run = keyRuns.get(win);
       const after = run !== undefined && run.keys.length > 0 ? run : null;
-      if (owner === null && after === null && keysBehindChoice(win.document) === null) {
+      // Nor does the list under a close take one: in Base UI it has gone.
+      const inClosing = isClosingPart(win, target);
+      if (owner === null && after === null && !inClosing && keysBehindChoice(win.document) === null) {
         return null;
       }
       stopEvent(event);
       const press = pressOf();
-      startPressHold(win, owner, press, after);
+      startPressHold(win, owner, press, after, [], after !== null || inClosing);
       return press;
     };
     // A click comes in the same task as its `pointerup`, or as a tap's `mousedown`, when it comes at all.
     const settleSoon = (press: HeldPress): void => {
-      const hold = pressHolds.get(win);
       setTimeout(() => {
         press.settled = true;
+        const hold = pressHolds.get(win);
         if (hold !== undefined) {
           checkHold(hold);
         }
@@ -262,7 +271,7 @@ function hearPresses(win: Window): () => void {
       }
       const target = getTarget(event);
       if (event.pointerType === 'touch' && event.isPrimary !== false) {
-        const waits = pressHolds.has(win) || keyRuns.has(win) || keysBehindChoice(win.document) !== null || (isElement(target) && ownerBefore(target) !== null);
+        const waits = pressHolds.has(win) || keyRuns.has(win) || keysBehindChoice(win.document) !== null || (isElement(target) && (ownerBefore(target) !== null || isClosingPart(win, target)));
         finger = { event, press: waits ? heldPressOf(event, event) : null };
         return;
       }
@@ -285,7 +294,7 @@ function hearPresses(win: Window): () => void {
         finger = null;
       }
       const hold = pressHolds.get(win);
-      const press = hold?.presses.find((held) => !held.ended && held.init.pointerId === event.pointerId);
+      const press = hold && pressesOf(hold).find((held) => !held.ended && held.init.pointerId === event.pointerId);
       if (replaying || !isPersons(event) || hold === undefined || press === undefined) {
         return;
       }
@@ -306,7 +315,7 @@ function hearPresses(win: Window): () => void {
       }
       stopEvent(event);
       if (event.type === 'click') {
-        const press = hold.presses.find((held) => held.ended && !held.settled);
+        const press = pressesOf(hold).find((held) => held.ended && !held.settled);
         if (press !== undefined) {
           press.settled = true;
           checkHold(hold);
@@ -323,26 +332,22 @@ function hearPresses(win: Window): () => void {
       if (kind === 'pass') {
         return;
       }
-      const keys = (hold ?? run)!.keys;
-      if (kind === 'leave' || keys.length >= MAX_KEYS_BEHIND_PRESS) {
+      if (kind === 'leave' || (hold !== undefined ? keysOf(hold) : run!.keys).length >= MAX_KEYS_BEHIND_PRESS) {
         if (hold !== undefined) {
           dropHold(hold);
         } else {
-          const pressed = keys.filter(({ up }) => !up).map(({ key }) => key);
-          keys.length = 0;
-          if (pressed.length > 0) {
-            swallowKeyUps(win, pressed);
-          }
+          dropKeys(win, run!.keys.splice(0));
         }
         return;
       }
       stopEvent(event);
-      keys.push({ key: keptKeyOf(event), up: false });
+      (hold?.rest ?? run!.keys).push({ key: keptKeyOf(event), up: false });
     };
     // The keyup of a held key goes with it, as behind an Escape.
     const onKeyUp = (event: KeyboardEvent): void => {
-      const keys = (pressHolds.get(win) ?? keyRuns.get(win))?.keys;
-      const held = keys?.find(({ key, up }) => !up && key.code === event.code && key.key.toLowerCase() === event.key.toLowerCase());
+      const hold = pressHolds.get(win);
+      const keys = [...(keyRuns.get(win)?.keys ?? []), ...(hold !== undefined ? keysOf(hold) : [])];
+      const held = keys.find(({ key, up }) => !up && key.code === event.code && key.key.toLowerCase() === event.key.toLowerCase());
       if (!replaying && isPersons(event) && held !== undefined) {
         held.up = true;
         stopEvent(event);
@@ -395,8 +400,8 @@ function stopHearingUnused(win: Window): void {
   }
 }
 
-function startPressHold(win: Window, owner: PressOwner | null, press: HeldPress, after: KeyRun | null): void {
-  const hold: PressHold = { win, owner, presses: [press], keys: [], dropped: false, behindKeys: false, after, fate: null, frame: 0, stopBound: () => {} };
+function startPressHold(win: Window, owner: PressOwner | null, press: HeldPress, after: KeyRun | null, rest: PressHold['rest'] = [], behindKeys = false): void {
+  const hold: PressHold = { win, owner, press, rest, dropped: false, behindKeys, after, fate: null, frame: 0, stopBound: () => {} };
   noteKeysBefore(hold);
   pressHolds.set(win, hold);
   // The review of the fix (2026-12-21, F1): once the wait has gone wrong, what the press would meet is not what the person saw;
@@ -450,25 +455,31 @@ export function dropHeldPress(doc: Document): void {
 function dropHold(hold: PressHold): void {
   if (!hold.dropped) {
     hold.dropped = true;
-    const pressed = hold.keys.splice(0).filter(({ up }) => !up).map(({ key }) => key);
-    if (pressed.length > 0) {
-      swallowKeyUps(hold.win, pressed);
-    }
+    const keys = keysOf(hold);
+    hold.rest.splice(0, hold.rest.length, ...hold.rest.filter(isPress));
+    dropKeys(hold.win, keys);
   }
   checkHold(hold);
 }
 
-// Ends the hold once its presses are over, the choices before them have committed and the keys behind those have run, and makes them
-// again, unless a key dropped them. A key can open a list, a submenu's included, that chooses in its turn.
+function dropKeys(win: Window, keys: readonly HeldKeptKey[]): void {
+  const pressed = keys.filter(({ up }) => !up).map(({ key }) => key);
+  if (pressed.length > 0) {
+    swallowKeyUps(win, pressed);
+  }
+}
+
+// Ends the hold once its press is over, the choices before it have committed and the keys behind those have run, and makes it
+// again, unless a key dropped it. A key can open a list, a submenu's included, that chooses in its turn.
 function checkHold(hold: PressHold): void {
-  if (pressHolds.get(hold.win) !== hold || !hold.presses.every((press) => press.settled)) {
+  if (pressHolds.get(hold.win) !== hold || !(hold.dropped ? pressesOf(hold) : [hold.press]).every((press) => press.settled)) {
     return;
   }
   if (!hold.dropped) {
     if (hold.after !== null && keyRuns.get(hold.win) === hold.after) {
       return;
     }
-    if (noteKeysBefore(hold) || partsIn(hold.win).some((part) => part.choicePending() || (hold.behindKeys && part.opening()))) {
+    if (noteKeysBefore(hold) || partsIn(hold.win).some((part) => part.choicePending() || (hold.behindKeys && part.opening())) || (hold.behindKeys && isClosingIn(hold.win.document))) {
       return;
     }
     if (hold.fate?.dropped === true) {
@@ -479,22 +490,28 @@ function checkHold(hold: PressHold): void {
   pressHolds.delete(hold.win);
   hold.win.cancelAnimationFrame(hold.frame);
   hold.stopBound();
-  stopHearingUnused(hold.win);
   if (hold.dropped) {
+    stopHearingUnused(hold.win);
     return;
   }
-  for (const press of hold.presses) {
-    if (!press.canceled) {
-      runPress(hold.win.document, press);
-      hold.owner?.pressed?.();
-    }
+  if (!hold.press.canceled) {
+    runPress(hold.win.document, hold.press);
+    hold.owner?.pressed?.();
   }
   // The keys come in the frame after the press, as a trigger's press opens its popup in the next frame (FLT-PTR-02), and then
   // one at a time, each a microtask after the one before, as behind an Escape (a menu bar moves the focus a microtask after
   // its key). A key pressed before they have all run goes after them; so does one that comes within that frame when none was
   // held, which chose an item on the trigger, still closed (the review of 2026-12-23).
-  const run: KeyRun = { keys: hold.keys.splice(0) };
+  // ADR 04 Amendments 2026-12-24, "what waits runs in the order it was made": the next press comes behind the keys before it, and meets what
+  // they and this press have opened. Run at once with this one, it came before the popup it closes, and before the keys.
+  const at = hold.rest.findIndex(isPress);
+  const keys = hold.rest.slice(0, at === -1 ? undefined : at) as HeldKeptKey[];
+  const run: KeyRun = { keys };
   keyRuns.set(hold.win, run);
+  if (at !== -1) {
+    startPressHold(hold.win, hold.owner, hold.rest[at] as HeldPress, run, hold.rest.slice(at + 1), true);
+  }
+  stopHearingUnused(hold.win);
   const next = (): void => {
     if (keyRuns.get(hold.win) !== run) {
       return;
@@ -558,6 +575,8 @@ function meetsAnother(win: Window, target: Element, { aim }: HeldPress): boolean
 }
 
 const isOwned = (win: Window, element: Element): boolean => partsIn(win).some((part) => part.owns(element));
+
+const isClosingPart = (win: Window, element: Element): boolean => isInClosingPopup(element) && isOwned(win, element);
 
 // A held press made again at its point: on what is there now, with the focus a press gives (its nearest focusable ancestor,
 // or none) when no listener prevented its `mousedown`, and a click. A tap's pointer events have gone out as they came.

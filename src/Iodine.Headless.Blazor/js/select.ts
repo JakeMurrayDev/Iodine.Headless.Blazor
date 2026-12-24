@@ -38,7 +38,7 @@ import { decide } from './decide';
 import { eventInfo } from './event-info';
 import { addPressOwner, dropPressHolds, isBehindBackdropOf, type PressOwner } from './held-press';
 import { holdSubmits } from './held-submit';
-import { closeBehindKeysAt, holdKeysBehindChoice, isOpenAt, isVirtualClick, onFocusLeftBehindClose, sessionAt, type ChoiceHold } from './interactions';
+import { closeBehindKeysAt, holdKeysBehindChoice, isMadeAgain, isOpenAt, isVirtualClick, onFocusLeftBehindClose, sessionAt, type ChoiceHold } from './interactions';
 import { platform } from './platform';
 import { setAligned } from './positioning';
 import { observeOpenInput } from './transitions';
@@ -1447,11 +1447,15 @@ function attachTrigger(element: SelectElement, initial: SelectOptions, twinRefer
   };
 
   // A press on the closed trigger: after a 0 ms macrotask (a Firefox mouseup during the mousedown), the next mouseup.
-  const onMouseDown = () => {
+  const onMouseDown = (event: MouseEvent) => {
     if (options.open) {
       return;
     }
     stop();
+    // The release of a press made again comes in the same task, ahead of the timer.
+    if (isMadeAgain(event)) {
+      return;
+    }
     const doc = ownerDocument(element);
     timer = setTimeout(() => {
       timer = null;

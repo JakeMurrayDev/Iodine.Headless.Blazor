@@ -2589,7 +2589,7 @@ export function listHoldsKeys(element: Element): boolean {
 
 /**
  * Tells whether the list holds an Enter or a Space that runs an item once the list is there, or a character that chooses on the closed
- * list: a choice the person has made and the page does not show yet (issue 547).
+ * list: a choice the person has made and the page does not show yet (issue 547). A Tab or an Escape that leaves the opening list counts too.
  * @param element The element with an attached reference list handle, such as Select's trigger.
  * @returns Whether it holds one.
  */
@@ -4787,6 +4787,9 @@ function choiceAt(state: ListState): number {
   return state.heldKeys.findIndex(({ event, typeahead }) => !typeahead && (event.key === 'Enter' || event.key === ' ') && isPlain(event));
 }
 
+// Whether the opening list holds a key that leaves it: a press behind it comes to the closed list.
+const holdsLeave = (state: ListState): boolean => state.heldOpen && state.heldKeys.some(({ event }) => event.key === TAB || event.key === 'Escape');
+
 // Whether an arrow before that one can open a submenu, which gets the Enter.
 function choosesInSubmenu(state: ListState, { list }: ListHandle): boolean {
   const at = choiceAt(state);
@@ -5935,13 +5938,13 @@ function attachList(
     element[heldKeyQuery] = (event) => (event === null ? state.heldKeys.length > 0 : state.heldKeys.some((held) => held.event === event));
     // Read from the keys themselves: the rest of the keys a replay holds again (an open C# declined, a submenu's trigger) keep
     // their Enter, and `heldForEnter` counts only the ones held on their own.
-    element[heldChoiceQuery] = () => holdsClosed(state) || choiceAt(state) !== -1;
+    element[heldChoiceQuery] = () => holdsClosed(state) || choiceAt(state) !== -1 || holdsLeave(state);
     element[heldBehindChoiceQuery] = () => {
       if (holdsClosed(state)) {
         return opensBehindCharacters(state);
       }
       const at = choiceAt(state);
-      return at !== -1 && (at < state.heldKeys.length - 1 || choosesInSubmenu(state, handle));
+      return holdsLeave(state) || (at !== -1 && (at < state.heldKeys.length - 1 || choosesInSubmenu(state, handle)));
     };
     element[heldKeysKeep] = () => {
       state.heldForEnter = state.heldKeys.length;

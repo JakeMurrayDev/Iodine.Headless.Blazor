@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { endListPlacement, hearListMatch, setListPlacement } from './composite';
 import { styleWriter } from './dom';
 import { attach as attachFocusManager } from './focus-manager';
-import { claimSessionClose, getSession, LIST_KEPT_KEYS_KEY, noteDroppedClose } from './interactions';
+import { claimSessionClose, getSession, LIST_KEPT_KEYS_KEY, madeAgain, noteDroppedClose } from './interactions';
 import { attach, FIRST_PLACEMENT_WAIT_MS, getArrowVisibility, getTargetScrollTop, POSITIONER_PART, SCROLL_ARROW_PART, TRIGGER_PART } from './select';
 import { setAligned } from './positioning';
 import type { TwinHandle } from './twin';
@@ -27,6 +27,7 @@ vi.mock('./positioning', async (importOriginal) => ({
 
 // Issue 547's titles say whether the trigger's list holds a choice; every other title leaves the list to say it.
 const heldChoice = vi.hoisted(() => ({ value: null as boolean | null }));
+const shownHighlight = vi.hoisted(() => ({ value: null as 'opening' | null }));
 vi.mock('./composite', async (importOriginal) => {
   const original = await importOriginal<typeof import('./composite')>();
   return {
@@ -35,6 +36,7 @@ vi.mock('./composite', async (importOriginal) => {
     endListPlacement: vi.fn(original.endListPlacement),
     hearListMatch: vi.fn(original.hearListMatch),
     listHoldsChoice: (element: Element) => heldChoice.value ?? original.listHoldsChoice(element),
+    listShownHighlight: (element: Element) => shownHighlight.value ?? original.listShownHighlight(element),
   };
 });
 
@@ -47,6 +49,7 @@ afterEach(() => {
     handle.dispose();
   }
   heldChoice.value = null;
+  shownHighlight.value = null;
   // jsdom has neither, so a title that needs one brings its own.
   Reflect.deleteProperty(document, 'elementFromPoint');
   Reflect.deleteProperty(document, 'elementsFromPoint');
@@ -1129,6 +1132,21 @@ describe('select module: press and release (port titles)', () => {
     kept[0]!();
     expect(cancels()).toBe(1);
   });
+
+  // ADR 04 Amendments 2026-12-24, "what waits runs in the order it was made": a held press is made again with its release in one task, so the
+  // listener for that release heard the next one on the page instead, and asked to take the open back.
+  it('port: on Server a press made again, released already, waits for no release', () => {
+    vi.useFakeTimers();
+    const trigger = document.createElement('button');
+    document.body.append(trigger);
+    const fake = createFakeTwin();
+    handles.push(attach(trigger, JSON.stringify({ part: TRIGGER_PART, open: false }), fake.twin, []));
+    trigger.dispatchEvent(madeAgain(new MouseEvent('mousedown', { bubbles: true })));
+    trigger.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    vi.advanceTimersByTime(0);
+    document.body.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 300, clientY: 120 }));
+    expect(fake.reported('OnCancelOpen')).toEqual([]);
+  });
 });
 
 // The owner's list of 2026-12-24, group 2 (ADR 04 Amendments 2026-12-24, "a submission waits for the value a Select posts"): in Base UI
@@ -1299,8 +1317,8 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     };
   }
 
-  function press(target: Element): void {
-    const pointer = { bubbles: true, cancelable: true, composed: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, button: 0, clientX: 20, clientY: 10 };
+  function press(target: Element, clientX = 20): void {
+    const pointer = { bubbles: true, cancelable: true, composed: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, button: 0, clientX, clientY: 10 };
     target.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, buttons: 1 }));
     target.dispatchEvent(new MouseEvent('mousedown', { ...pointer, buttons: 1, detail: 1 }));
     target.dispatchEvent(new PointerEvent('pointerup', pointer));
@@ -1328,6 +1346,103 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     await Promise.resolve();
     expect(heard).toEqual(['trigger pointerdown', 'trigger mousedown', 'trigger pointerup', 'trigger mouseup', 'trigger click', 'trigger keydown p', 'trigger keydown a']);
     expect(document.activeElement).toBe(trigger);
+  });
+
+  // ADR 04 Amendments 2026-12-24, "what waits runs in the order it was made": both presses ran at once, and the keys after them.
+  it('port: on Server a second press behind the choice comes after the keys before it, and waits for the list they open', async () => {
+    const { trigger, notes, item, fake, heard, acknowledge } = await render();
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: (x: number) => (x === 20 ? trigger : notes) });
+    press(trigger);
+    type(item, 'p');
+    press(notes, 30);
+    type(item, 'a');
+    // The list the first press opens.
+    shownHighlight.value = 'opening';
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
+    for (let i = 0; i < 4; i += 1) {
+      await frame();
+    }
+    const events = (name: string): string[] => ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].map((type) => `${name} ${type}`);
+    expect(heard).toEqual([...events('trigger'), 'trigger keydown p']);
+
+    shownHighlight.value = null;
+    for (let i = 0; i < 3; i += 1) {
+      await frame();
+    }
+    expect([heard.slice(6), notes.value]).toEqual([[...events('notes'), 'notes keydown a'], 'a']);
+  });
+
+  // The keys before a press can close a list again: Enter, Escape, or a Tab. In Base UI the press then meets what lay under the list, and
+  // here the list the page still showed took it.
+  it('port: on Server a press behind keys waits for the popup they close, until the page shows it closed', async () => {
+    const { trigger, notes, item, fake, heard, acknowledge } = await render();
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: (x: number) => (x === 20 ? trigger : notes) });
+    const popup = createPopupHarness();
+    const floating = document.createElement('div');
+    floating.setAttribute('data-open', '');
+    document.body.append(floating);
+    popup.attachSession();
+    popup.attachFloating(floating);
+    popup.setOpen(true);
+    const frames = async (): Promise<number> => {
+      for (let i = 0; i < 4; i += 1) {
+        await frame();
+      }
+      return heard.filter((event) => event.startsWith('notes')).length;
+    };
+    press(trigger);
+    type(item, 'p');
+    press(notes, 30);
+    const answered = claimSessionClose(getSession(popup.token)!)!;
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
+    const whileAsked = await frames();
+    popup.setOpen(false);
+    answered(true);
+    const whileShown = await frames();
+    // A Tab leaves the popup through its focus guard, which passes the focus on some milliseconds later.
+    const guard = document.createElement('span');
+    guard.tabIndex = 0;
+    guard.setAttribute('data-base-ui-focus-guard', '');
+    document.body.append(guard);
+    guard.focus();
+    floating.removeAttribute('data-open');
+    const whileOnGuard = await frames();
+    guard.blur();
+
+    expect([whileAsked, whileShown, whileOnGuard, await frames()]).toEqual([0, 0, 0, 5]);
+    popup.dispose();
+  });
+
+  // Enter and Tab: the list shows for a round trip after the Tab that closed it, over its trigger. C# ignored the item, and the keys behind
+  // the press opened the list the press was to open.
+  it.each([
+    ['meets what lies under it once it has closed', true, 'trigger'],
+    ['chooses there when C# canceled the close', false, 'item'],
+  ])('port: on Server a press on an item of a list whose close is on its way %s', async (_, closes, meets) => {
+    const { item, fake, heard, acknowledge, putUnder } = await render();
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number, true);
+    const popup = createPopupHarness();
+    const floating = item.parentElement!;
+    floating.setAttribute('data-open', '');
+    popup.attachSession();
+    popup.attachFloating(floating);
+    popup.setOpen(true);
+    const answered = claimSessionClose(getSession(popup.token)!)!;
+    press(item);
+    const atOnce = [...heard];
+    if (closes) {
+      popup.setOpen(false);
+      floating.removeAttribute('data-open');
+    } else {
+      putUnder(item);
+    }
+    answered(closes);
+    for (let i = 0; i < 4; i += 1) {
+      await frame();
+    }
+
+    expect([atOnce, heard]).toEqual([[], ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].map((type) => `${meets} ${type}`)]);
+    popup.dispose();
   });
 
   it('port: on Server a key pressed after the held press was made again, before the keys behind it ran, goes after them', async () => {
