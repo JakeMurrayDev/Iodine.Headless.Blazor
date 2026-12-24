@@ -566,7 +566,16 @@ const ESCAPED: [string, Root, string, Ending][] = [
   ['Combobox of several values with Bern selected', several('Bern'), 'l Escape Escape', { text: '', value: ':escape-key', opens: ['true:input-change', 'false:escape-key'] }],
 ];
 
-for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ...CLEARED, ...REMOVED, ...EMPTIED, ...PRESSED, ...ESCAPED]) {
+// The same comparison (ADR 04 Amendments 2026-12-24, "the shortcuts that edit the text wait for the keys before them"): the browser ran them
+// on the text from before the Enter, whose choice was lost.
+const SHORTCUTS: [string, Root, string, Ending][] = [
+  ['Combobox', combobox(BEHIND), 'l ArrowDown Enter ControlOrMeta+Backspace', { text: '', value: 'null:input-clear', values: ['Oslo:item-press', 'null:input-clear'] }],
+  ['Combobox', combobox(BEHIND), 'l ArrowDown Enter ControlOrMeta+ArrowLeft y', { text: 'yOslo', value: 'Oslo:item-press', open: true }],
+  ['Combobox', combobox(BEHIND), 'l ArrowDown Enter ControlOrMeta+a ControlOrMeta+x', { text: '', value: 'null:input-clear', values: ['Oslo:item-press', 'null:input-clear'] }],
+  ['mode="list"', autocomplete('list'), 'l ArrowDown Enter ControlOrMeta+Backspace b', { text: 'b', value: 'b:input-change', open: true, values: ['l:input-change', 'Oslo:item-press', ':input-change', 'b:input-change'] }],
+];
+
+for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ...CLEARED, ...REMOVED, ...EMPTIED, ...PRESSED, ...ESCAPED, ...SHORTCUTS]) {
   for (const [pace, delay] of [[75, 50], [150, 50], [90, 100], [220, 100]] as const) {
     test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
       if (mode === 'server') {

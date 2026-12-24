@@ -198,6 +198,24 @@ interface WaitingKey extends KeptKey {
   readonly kept?: number;
 }
 
+// What a shortcut does to the text: the caret's move by a unit of it, which with Shift extends the selection, or the unit's removal.
+interface TextAct {
+  readonly unit: 'character' | 'word' | 'line';
+  readonly back: boolean;
+  readonly deletes: boolean;
+}
+
+// macOS's Control shortcuts in every text field.
+const MAC_CONTROL_ACTS: Readonly<Record<string, TextAct>> = {
+  a: { unit: 'line', back: true, deletes: false },
+  b: { unit: 'character', back: true, deletes: false },
+  d: { unit: 'character', back: false, deletes: true },
+  e: { unit: 'line', back: false, deletes: false },
+  f: { unit: 'character', back: false, deletes: false },
+  h: { unit: 'character', back: true, deletes: true },
+  k: { unit: 'line', back: false, deletes: true },
+};
+
 // The events in which the browser moves the focus for the person: a Tab's keydown, a press, and the click on a label.
 const MOVES = ['keydown', 'mousedown', 'click'] as const;
 
@@ -766,18 +784,47 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
 
   const isPlain = (key: { ctrlKey: boolean; metaKey: boolean; altKey: boolean }): boolean => !key.ctrlKey && !key.metaKey && !key.altKey;
   const isVerticalArrow = (key: string): boolean => key === 'ArrowDown' || key === 'ArrowUp';
-  // The keys that move the caret or select the text, which run again as they are typed: Left and Right, alone or with Shift, and
-  // the shortcut that selects all. In a grid Left and Right move the highlight.
-  const isCaretKey = (event: KeyboardEvent): boolean => {
-    if (event.isComposing || event.which === 229) {
-      return false;
+  // ADR 04 Amendments 2026-12-24, "the shortcuts that edit the text wait for the keys before them": what a key other than a letter does to
+  // the text, on the person's system, which the page can do in the browser's place. `null` is another key.
+  const textActOf = (key: KeptKey): TextAct | 'selectAll' | 'undo' | 'redo' | 'cut' | 'copy' | null => {
+    const { mac } = platform.os;
+    const arrow = key.key === 'ArrowLeft' || key.key === 'ArrowRight';
+    const back = arrow ? (key.key === 'ArrowLeft') !== (options.rtl === true) : key.key === 'Backspace';
+    const deletes = key.key === 'Backspace' || key.key === 'Delete';
+    const letter = key.key.toLowerCase();
+    if (isPlain(key)) {
+      return arrow ? { unit: 'character', back, deletes } : null;
     }
-    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-      return isPlain(event) && element.getAttribute('aria-haspopup') !== 'grid';
+    if (mac ? key.altKey && !key.ctrlKey && !key.metaKey : key.ctrlKey && !key.altKey && !key.metaKey) {
+      if (arrow || (deletes && !key.shiftKey)) {
+        return { unit: 'word', back, deletes };
+      }
     }
-    // On macOS Ctrl+A moves the caret.
-    return event.key.toLowerCase() === 'a' && (platform.os.mac ? event.metaKey && !event.ctrlKey : event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
+    if (key.altKey) {
+      return null;
+    }
+    if (mac && key.ctrlKey) {
+      const act = key.metaKey ? undefined : MAC_CONTROL_ACTS[letter];
+      return act === undefined || (act.deletes && key.shiftKey) ? null : act;
+    }
+    if (letter === 'z' && (mac || !key.metaKey)) {
+      return key.shiftKey ? 'redo' : 'undo';
+    }
+    if (mac && (arrow || (key.key === 'Backspace' && !key.shiftKey))) {
+      return { unit: 'line', back, deletes };
+    }
+    if (key.shiftKey || (key.metaKey && !mac && letter !== 'a')) {
+      return null;
+    }
+    return letter === 'a' ? 'selectAll' : letter === 'x' ? 'cut' : letter === 'c' ? 'copy' : letter === 'y' && !mac ? 'redo' : null;
   };
+  // The keys that move the caret, select the text or edit it by more than a character, which run again as they are typed. In a grid Left and
+  // Right move the highlight.
+  const isCaretKey = (event: KeyboardEvent): boolean =>
+    !event.isComposing &&
+    event.which !== 229 &&
+    !(event.key.startsWith('Arrow') && isPlain(event) && element.getAttribute('aria-haspopup') === 'grid') &&
+    textActOf(event) !== null;
   const typesText = (key: Pick<WaitingKey, 'key' | 'ctrlKey' | 'metaKey' | 'pasted'>): boolean => key.pasted !== undefined || (Array.from(key.key).length === 1 && !key.ctrlKey && !key.metaKey);
 
   // Whether a key, or a pasted text or a press (`null`), would meet what is still to come, with no key waiting before it.
@@ -1056,29 +1103,57 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
 
   // The default action of a key that runs again. An untrusted keydown moves no caret and selects nothing.
   const runDefault = (key: WaitingKey): void => {
+    const act = textActOf(key);
     if (key.press !== undefined) {
       key.press();
       actedSince = true;
     } else if (key.pasted !== undefined) {
       insertText(element, key.pasted);
-    } else if (key.ctrlKey || key.metaKey) {
+    } else if (act === 'selectAll') {
       element.select();
-    } else if (key.key === 'ArrowLeft' || key.key === 'ArrowRight') {
-      moveCaret((key.key === 'ArrowLeft') !== (options.rtl === true), key.shiftKey);
+    } else if (typeof act === 'string') {
+      // The browser's own history, in which a text C# wrote is no step, and its clipboard.
+      doc.execCommand?.(act);
+    } else if (act !== null) {
+      if (act.deletes && element.selectionStart === element.selectionEnd) {
+        moveCaret(act, true);
+      }
+      if (!act.deletes) {
+        moveCaret(act, key.shiftKey);
+      } else if (element.selectionStart !== element.selectionEnd) {
+        runKeyDefault(element, { ...NO_KEY, key: 'Backspace' });
+      }
     } else {
       runKeyDefault(element, key);
     }
   };
 
-  // The caret's move by a character, which can take several units of the text; with Shift the selection grows from its anchor, the
-  // end the caret did not move last.
-  const moveCaret = (back: boolean, extend: boolean): void => {
+  // The caret's move by a character, which can take several units of the text, by a word, or to the end of the line; with Shift the
+  // selection grows from its anchor, the end the caret did not move last.
+  const moveCaret = ({ unit, back }: TextAct, extend: boolean): void => {
     const from = element.selectionStart ?? 0;
     const to = element.selectionEnd ?? from;
     const step = (caret: number): number => {
       const text = back ? element.value.slice(0, caret) : element.value.slice(caret);
-      const characters = Array.from(new Intl.Segmenter().segment(text), ({ segment }) => segment);
-      return back ? caret - (characters.at(-1)?.length ?? 0) : caret + (characters[0]?.length ?? 0);
+      if (unit === 'line') {
+        const end = back ? text.lastIndexOf('\n') + 1 : text.indexOf('\n');
+        return back ? end : caret + (end === -1 ? text.length : end);
+      }
+      const segments = Array.from(new Intl.Segmenter(undefined, { granularity: unit === 'word' ? 'word' : 'grapheme' }).segment(text));
+      if (back) {
+        segments.reverse();
+      }
+      let length = 0;
+      let passed = false;
+      for (const { segment, isWordLike } of segments) {
+        // Windows goes on to the start of the next word, the others stop at the end of this one.
+        if (passed && (unit === 'character' || isWordLike === true || back || !platform.os.windows)) {
+          break;
+        }
+        length += segment.length;
+        passed ||= unit === 'character' || isWordLike === true;
+      }
+      return back ? caret - length : caret + length;
     };
     if (extend) {
       const backward = element.selectionDirection === 'backward';
@@ -1086,7 +1161,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       const caret = step(backward ? from : to);
       element.setSelectionRange(Math.min(anchor, caret), Math.max(anchor, caret), caret < anchor ? 'backward' : 'forward');
     } else {
-      const caret = from === to ? step(from) : back ? from : to;
+      const caret = from === to || unit !== 'character' ? step(back ? from : to) : back ? from : to;
       element.setSelectionRange(caret, caret);
     }
   };

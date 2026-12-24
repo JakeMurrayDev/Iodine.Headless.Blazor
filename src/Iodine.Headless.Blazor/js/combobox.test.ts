@@ -3198,17 +3198,89 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect([clicks, fake.reported('OnEnterClose')]).toEqual([[], []]);
     });
 
-    it('port: on Server Ctrl+A selects no text on macOS, where it moves the caret', () => {
-      const { input } = setupInput('', { multiple: true, hasValue: true, chipsId: 'none' });
-      input.focus();
-      keyDown(input, 'Backspace');
-      const [control, command] = [{ ctrlKey: true }, { metaKey: true }].map((modifier) => {
-        const event = new KeyboardEvent('keydown', { key: 'a', ...modifier, bubbles: true, cancelable: true });
-        input.dispatchEvent(event);
-        return event.defaultPrevented;
+    // ADR 04 Amendments 2026-12-24, "the shortcuts that edit the text wait for the keys before them": the browser ran them at once, on the text
+    // from before the choice, and the changed text dropped the Enter.
+    describe('the shortcuts that edit the text or move the caret', () => {
+      const MAC = 'macOS';
+      const OTHER = 'Windows';
+      // The text with the caret, or the selection between two, after the keys behind an Enter that chooses `one two`.
+      const ends = (system: string, shortcut: string, behind: string[] = []): [boolean, string, string[]] => {
+        const commands: string[] = [];
+        const doc = document as unknown as { execCommand?: unknown; queryCommandSupported?: unknown };
+        doc.execCommand = (command: string) => commands.push(command);
+        doc.queryCommandSupported = () => false;
+        cleanups.push(() => {
+          delete doc.execCommand;
+          delete doc.queryCommandSupported;
+        });
+        const { input, fake, handle } = setupInput('l', { hasValue: true }, false, { ...desktop, os: { ...desktop.os, mac: system === MAC, windows: system !== MAC } });
+        input.focus();
+        // An Escape on the closed input, which C# has still to answer, as it has an Enter.
+        keyDown(input, 'Escape');
+        const pressed = [shortcut, ...behind].map((keys) => {
+          const parts = keys.split('+');
+          const event = new KeyboardEvent('keydown', { key: parts.pop()!, ctrlKey: parts.includes('Control'), metaKey: parts.includes('Meta'), altKey: parts.includes('Alt'), shiftKey: parts.includes('Shift'), bubbles: true, cancelable: true });
+          input.dispatchEvent(event);
+          return event.defaultPrevented;
+        });
+        answerAll(handle, fake, { value: 'one two', valueRevision: 1 });
+        const [from, to] = [input.selectionStart!, input.selectionEnd!];
+        const [before, selected, after] = [input.value.slice(0, from), input.value.slice(from, to), input.value.slice(to)];
+        return [pressed[0]!, selected === '' ? `${before}|${after}` : `${before}[${selected}]${after}`, commands];
+      };
+
+      it.each([
+        [MAC, 'Alt+ArrowLeft', 'one |two'],
+        [MAC, 'Shift+Alt+ArrowLeft', 'one [two]'],
+        [MAC, 'Alt+Backspace', 'one |'],
+        [MAC, 'Meta+ArrowLeft', '|one two'],
+        [MAC, 'Shift+Meta+ArrowLeft', '[one two]'],
+        [MAC, 'Meta+Backspace', '|'],
+        [MAC, 'Meta+a', '[one two]'],
+        [MAC, 'Control+a', '|one two'],
+        [MAC, 'Control+h', 'one tw|'],
+        [MAC, 'Control+b', 'one tw|o'],
+        [OTHER, 'Control+ArrowLeft', 'one |two'],
+        [OTHER, 'Shift+Control+ArrowLeft', 'one [two]'],
+        [OTHER, 'Control+Backspace', 'one |'],
+        [OTHER, 'Control+a', '[one two]'],
+      ])('port: on Server, %s, %s behind an Enter edits the text of the choice: %s', (system, shortcut, text) => {
+        expect(ends(system, shortcut)).toEqual([true, text, []]);
       });
 
-      expect([control, command]).toEqual([false, true]);
+      it.each([
+        [MAC, 'Control+a', 'Alt+ArrowRight', 'one| two'],
+        [MAC, 'Control+a', 'Alt+Delete', '| two'],
+        [MAC, 'Control+a', 'Control+f', 'o|ne two'],
+        [MAC, 'Control+a', 'Control+d', '|ne two'],
+        [MAC, 'Control+a', 'Control+k', '|'],
+        [MAC, 'Control+a', 'Control+e', 'one two|'],
+        [MAC, 'Control+a', 'Meta+ArrowRight', 'one two|'],
+        [OTHER, 'Control+z', 'Control+ArrowRight', 'one two|'],
+      ])('port: on Server, %s, %s and then %s behind an Enter edit the text of the choice: %s', (system, first, second, text) => {
+        expect(ends(system, first, [second])[1]).toBe(text);
+      });
+
+      it.each([
+        [MAC, 'Meta+z', 'undo'],
+        [MAC, 'Shift+Meta+z', 'redo'],
+        [MAC, 'Meta+x', 'cut'],
+        [MAC, 'Meta+c', 'copy'],
+        [OTHER, 'Control+z', 'undo'],
+        [OTHER, 'Control+y', 'redo'],
+        [OTHER, 'Control+x', 'cut'],
+      ])('port: on Server, %s, %s behind an Enter is the browser\'s %s on the text of the choice', (system, shortcut, command) => {
+        expect(ends(system, shortcut)).toEqual([true, 'one two|', [command]]);
+      });
+
+      it.each([
+        [MAC, 'Meta+b'],
+        [MAC, 'Control+Alt+ArrowLeft'],
+        [OTHER, 'Control+b'],
+        [OTHER, 'Control+Alt+a'],
+      ])('port: on Server, %s, %s behind an Enter stays the browser\'s', { tags: ['coverage'] }, (system, shortcut) => {
+        expect(ends(system, shortcut)[0]).toBe(false);
+      });
     });
 
     it('port: on Server a caret key that waited passes a whole character', () => {
@@ -3517,9 +3589,9 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
     });
 
     it.each([
-      ['Enter x', { key: 'Backspace', altKey: true }],
-      ['Enter x', { key: 'ArrowLeft', metaKey: true }],
-      ['ArrowDown Enter x y', { key: 'Backspace', altKey: true }],
+      ['Enter x', { key: 'i', metaKey: true }],
+      ['Enter x', { key: 'b', metaKey: true }],
+      ['ArrowDown Enter x y', { key: 'i', metaKey: true }],
     ] satisfies [string, KeyboardEventInit][])('port: the letters that wait behind %s are written before a shortcut, and that Enter is dropped', (keys, shortcut) => {
       const extra: Partial<ComboboxOptions> = { selection: 'none', autoHighlight: 'input-change' };
       const { harness, handle, input, clicks, show, fake } = typed(extra);
@@ -3533,6 +3605,26 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       answerAll(handle, fake, { open: true, mounted: true, listId: `${harness.popup.token}-floating`, inputAck: 3, ...extra });
 
       expect([text, clicks, fake.reported('OnEnterClose')]).toEqual([`p${keys.split('Enter ')[1]!.replace(' ', '')}`, [], []]);
+    });
+
+    // ADR 04 Amendments 2026-12-24, "the shortcuts that edit the text wait for the keys before them": these dropped that Enter too.
+    it.each([
+      ['Enter x', { key: 'Backspace', altKey: true }, ['apple']],
+      ['Enter x', { key: 'ArrowLeft', metaKey: true }, ['apple']],
+      ['ArrowDown Enter x y', { key: 'Backspace', altKey: true }, ['banana']],
+    ] satisfies [string, KeyboardEventInit, string[]][])('port: a shortcut that edits the text behind %s comes behind the choice of that Enter', (keys, shortcut, chosen) => {
+      const extra: Partial<ComboboxOptions> = { selection: 'none', autoHighlight: 'input-change' };
+      const { harness, handle, input, clicks, show, fake } = typed(extra);
+      typeInto(input, 'p');
+      keys.split(' ').forEach((typedKey) => keyDown(input, typedKey));
+      input.dispatchEvent(new KeyboardEvent('keydown', { ...shortcut, bubbles: true, cancelable: true, composed: true }));
+      const text = input.value;
+      harness.showList();
+      show(1);
+      harness.setOpen(true);
+      answerAll(handle, fake, { open: true, mounted: true, listId: `${harness.popup.token}-floating`, inputAck: 3, ...extra });
+
+      expect([text, clicks, fake.reported('OnEnterClose')]).toEqual(['p', chosen, []]);
     });
 
     it.each([
