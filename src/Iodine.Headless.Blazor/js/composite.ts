@@ -34,6 +34,7 @@ import {
   isDialogSession,
   hasMovedOn,
   holdBehindClose,
+  hoverBehindBarChoice,
   holdBehindEscape,
   holdKeysBehindChoice,
   holdKeysBehindSubmenuClose,
@@ -2306,6 +2307,7 @@ function attachGroup(
   };
 
   // CMP-PTR-01, CMP-API-03 (M5, implemented early).
+  let stopHoverWait: (() => void) | null = null;
   const onMouseMove = (event: MouseEvent): void => {
     if (!options.highlightItemOnHover) {
       return;
@@ -2316,7 +2318,17 @@ function attachGroup(
     }
     const disabled = item.hasAttribute('disabled') || item.getAttribute('aria-disabled') === 'true';
     if (registry.indexOf(item) !== highlightedIndex && !disabled) {
-      item.focus();
+      stopHoverWait?.();
+      stopHoverWait = twin.synchronous
+        ? null
+        : hoverBehindBarChoice(item, () => {
+            if (options.highlightItemOnHover) {
+              item.focus();
+            }
+          });
+      if (stopHoverWait === null) {
+        item.focus();
+      }
     }
   };
 
@@ -2411,6 +2423,7 @@ function attachGroup(
       }
       markerObserver?.disconnect();
       markerObserver = null;
+      stopHoverWait?.();
       orderReports.stop();
       registry.dispose();
       items = new Map();

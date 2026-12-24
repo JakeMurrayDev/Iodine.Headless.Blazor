@@ -41,6 +41,7 @@ import {
   type CollapsedReopen,
   setPressGate,
   setSessionPositionReference,
+  setWaitsBehindChoice,
   type SessionNode,
   type SessionOpenChangeDetails,
 } from './interactions';
@@ -4669,6 +4670,35 @@ describe('useHoverReferenceInteraction', () => {
 
       expect(edit.popup.open).toBe(true);
       expect(edit.popup.changes.at(-1)?.details.reason).toBe('trigger-hover');
+    });
+
+    // ADR 04 Amendments 2026-12-24, "a press on another trigger of the bar behind a choice": the hover before the press opened Edit and
+    // closed File, with the Enter that chooses in it still under way.
+    it.each([
+      ['closes the menu opens nothing', true, false],
+      ['leaves the menu open opens the menu once it is answered', false, true],
+    ] as const)('port: on Server an entry over another bar trigger behind a choice that %s', async (_, closes, opens) => {
+      tracked();
+      const { file, edit } = bar();
+      file.popup.setOpen(true, 'trigger-press', file.button.id);
+      edit.hoverOn();
+      let choosing = true;
+      setWaitsBehindChoice(() => choosing);
+      try {
+        enter(edit.button);
+        hoverMouse(edit.button, 'mouseenter');
+        await vi.advanceTimersByTimeAsync(100);
+        expect(edit.popup.changes).toEqual([]);
+
+        if (closes) {
+          file.popup.setOpen(false, 'item-press');
+        }
+        choosing = false;
+        await vi.advanceTimersByTimeAsync(100);
+        expect(edit.popup.open).toBe(opens);
+      } finally {
+        setWaitsBehindChoice(() => false);
+      }
     });
 
     // The guard holds on the base too (no replay at an update there), so it is coverage; its red is the replay without the

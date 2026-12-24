@@ -3598,15 +3598,26 @@ function sessionsAround(record: SessionRecord): SessionRecord[] {
 }
 
 /**
- * Whether an element belongs to a popup or to one around it: it is in the portal of one, where its backdrop is too, or in its trigger.
+ * Whether an element belongs to a popup or to one around it: it is in the portal of one, where its backdrop is too, or in its trigger,
+ * or it is another trigger of the menu bar.
  * @param session The popup's session.
  * @param element The element.
  * @returns Whether it does.
  */
 export function isInPopupTree(session: InteractionSession, element: Element): boolean {
   return sessionsAround(session as SessionRecord).some(
-    (around) => contains(closest(around.floatingElement, `[${PORTAL_ATTRIBUTE}]`) ?? around.floatingElement, element) || contains(around.domReferenceElement, element) || around.triggerElements.hasElement(element),
+    (around) => contains(closest(around.floatingElement, `[${PORTAL_ATTRIBUTE}]`) ?? around.floatingElement, element) || contains(around.domReferenceElement, element) || around.triggerElements.hasElement(element) || (isBarMenu(around) && isOnBarTrigger(around, element)),
   );
+}
+
+let waitsBehindChoice: (target: Element) => boolean = () => false;
+
+/**
+ * Names what tells whether a press on an element waits behind a choice (`held-press`).
+ * @param waits Tells whether it does now.
+ */
+export function setWaitsBehindChoice(waits: (target: Element) => boolean): void {
+  waitsBehindChoice = waits;
 }
 
 /** A kept key, and whether its keyup came. */
@@ -5725,6 +5736,32 @@ function isBarMenu(record: SessionRecord): boolean {
   return parent !== undefined && menuForestRoots.has(parent);
 }
 
+/**
+ * Makes what the pointer does over a menu bar's trigger wait for a choice in the bar's open menu, on Server. In Base UI the Enter that
+ * chooses has closed that menu by the time the pointer is there, and the trigger opens nothing and takes no focus (ADR 04 Amendments
+ * 2026-12-24, "a press on another trigger of the bar behind a choice").
+ * @param trigger The trigger under the pointer.
+ * @param run Runs once the choice has been answered, if it left the bar open and the pointer is still there.
+ * @returns Stops the wait, or `null` when the trigger is not a bar's or no choice is under way.
+ */
+export function hoverBehindBarChoice(trigger: Element, run: () => void): (() => void) | null {
+  const record = [...sessions.values()].find((session) => session.triggerElements.hasElement(trigger) && isBarMenu(session));
+  if (record === undefined || !waitsBehindChoice(trigger)) {
+    return null;
+  }
+  const win = ownerWindow(trigger);
+  const isBarOpen = () => [...sessions.values()].some((sibling) => sibling.parentToken === record.parentToken && effectiveOpen(sibling));
+  const look = () => {
+    if (waitsBehindChoice(trigger)) {
+      frame = win.requestAnimationFrame(look);
+    } else if (takeHoverEntry(trigger, false) !== null && isBarOpen()) {
+      run();
+    }
+  };
+  let frame = win.requestAnimationFrame(look);
+  return () => win.cancelAnimationFrame(frame);
+}
+
 /** Whether an element is inside a trigger of a menu of the session's bar, its own included. */
 function isOnBarTrigger(record: SessionRecord, target: Element | null): boolean {
   if (target === null || record.parentToken === null) {
@@ -6126,6 +6163,8 @@ function createHoverReferenceController(context: HandleContext): Controller {
     }
   };
 
+  let stopBarWait: (() => void) | null = null;
+
   // An open the trigger reports: the hovered line recomputed first, the delay group's instant phase carried with it.
   const requestHoverOpen = (event: MouseEvent, trigger: Element | null) => {
     // ADR 04 Amendments 2026-10-28 (design point 13.4 (3) of M4 track 6; TIP-PTR-23): a timer whose trigger left the
@@ -6134,10 +6173,22 @@ function createHoverReferenceController(context: HandleContext): Controller {
       return;
     }
     recordHoveredLineBeforeOpen(context, event);
+    stopBarWait?.();
+    stopBarWait = channel.synchronous
+      ? null
+      : hoverBehindBarChoice(trigger ?? element, () => {
+          if (hoverOptions() !== null && !effectiveOpen(record)) {
+            requestHoverOpen(event, trigger);
+          }
+        });
+    if (stopBarWait !== null) {
+      return;
+    }
     const token = hoverOptions()?.delayGroupToken;
     const instant = token != null && delayGroupInstantPhase(record, token);
     requestOpenChange(record, channel, true, 'trigger-hover', event, trigger, instant ? { instant: true } : undefined);
   };
+
 
   // FLT-PTR-17 (useHoverReferenceInteraction.ts:163-187): runs when the relay brings the commit.
   const onOpenChange = (details: SessionOpenChangeDetails) => {
@@ -6665,6 +6716,7 @@ function createHoverReferenceController(context: HandleContext): Controller {
       if (hoverOptions()?.blockPointerEventsOnEnter === true && instance.pointerEventsReferenceElement === element) {
         clearPointerEvents();
       }
+      stopBarWait?.();
       gateCleanup?.();
       uninstallHover();
       uninstallPress();

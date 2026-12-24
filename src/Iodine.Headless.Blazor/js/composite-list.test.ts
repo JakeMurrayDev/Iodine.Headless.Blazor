@@ -4006,6 +4006,70 @@ describe('list navigation rows without a Base UI title (port)', () => {
         await waitFor(() => expect([heard, harness.popup.open, document.activeElement]).toEqual([['l', 'click'], true, harness.item(0)]));
       });
 
+      // ADR 04 Amendments 2026-12-24, "a press on another trigger of the bar behind a choice": the press closed the menu the Enter waited in,
+      // which chose nothing.
+      it('on Server a press on another trigger of the menu bar, and the pointer over it, wait for the answer', async () => {
+        const { harness, answer } = await opened();
+        const [bar, edit] = [createPopupHarness(), createPopupHarness()];
+        try {
+          bar.attachSession();
+          harness.popup.updateSession({ session: { parentToken: bar.token } });
+          edit.attachSession({ session: { parentToken: bar.token } });
+          const other = document.createElement('button');
+          document.body.append(other);
+          edit.attachTrigger(other, { trigger: { menu: { rootId: 'bar', release: true, keepArmedWhenClosed: true } } });
+          Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => other });
+          const items = [harness.reference, other].map(({ id }) => ({ id, tabIndex: null }));
+          const handle = attach(document.body, JSON.stringify({ orientation: 'horizontal', loopFocus: true, highlightItemOnHover: true, modifierKeys: [], direction: 'ltr', items }), createFakeTwin().twin);
+          const heard: string[] = [];
+          for (const type of ['focus', 'click']) {
+            other.addEventListener(type, () => heard.push(type));
+          }
+          harness.popup.line.set('slow');
+          harness.item(1).click();
+          other.dispatchEvent(new MouseEvent('mousemove', pointer));
+          press(other);
+          await new Promise((resolve) => setTimeout(resolve, 40));
+          expect(heard).toEqual([]);
+
+          await answer();
+          await waitFor(() => expect(heard).toEqual(['focus', 'click']));
+          handle.dispose();
+        } finally {
+          edit.dispose();
+          bar.dispose();
+        }
+      });
+
+      // The same for the press before the list's floating handle has attached: a menu bar's backdrop is cut out for the bar, not for one
+      // trigger, and the press on it was lost to the page under it.
+      it('on Server a press on the backdrop of a menu bar waits for the Enter the opening list holds', async () => {
+        const bar = document.createElement('div');
+        bar.id = 'bar';
+        document.body.append(bar);
+        const harness = app({ container: bar, list: { focusItemOnOpen: true }, beforeAttach: (element) => element.setAttribute('aria-haspopup', 'menu') });
+        const backdrop = document.createElement('div');
+        backdrop.setAttribute('role', 'presentation');
+        backdrop.setAttribute('data-iodine-cutout', 'bar');
+        document.body.append(backdrop);
+        harness.reference.focus();
+        Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: () => [backdrop, document.body] });
+        const heard: string[] = [];
+        backdrop.addEventListener('pointerdown', () => heard.push('press'));
+        harness.popup.line.set('slow');
+        keyDown(harness.reference, 'ArrowDown');
+        press(backdrop);
+        expect(heard).toEqual(['press']);
+        keyDown(harness.reference, 'Enter');
+        press(backdrop);
+        expect(heard).toEqual(['press']);
+
+        Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => document.body });
+        document.body.addEventListener('click', () => heard.push('page click'), { once: true });
+        harness.dispose();
+        await waitFor(() => expect(heard).toEqual(['press', 'page click']));
+      });
+
       // The list still opens when the press comes, and holds the Enter and the letter behind it: the press overtook the letter.
       // An arrow before the Enter can open a submenu, which gets the Enter, and the press closed the menus before it had opened.
       it.each([

@@ -15,8 +15,8 @@
 // in the same way (`behindEscapeKindOf`'s `leave`) drops the press and the keys, as it drops those behind an Escape: they leave
 // nothing chosen. A wait that has gone wrong ends with the channel's bound, which drops them too.
 // WebAssembly commits the choice inside the key, and holds nothing.
-import { activeElement, backdropCutoutId, getTarget, isElement, isHTMLElement, ownerDocument, ownerWindow } from './dom';
-import { behindEscapeKindOf, isHeldKeyRun, isTypeableElement, keepBehindEscape, keptKeyOf, keysBehindChoice, runKeyBehindEscape, swallowKeyUps, type HeldKeptKey } from './interactions';
+import { activeElement, backdropCutoutId, contains, getTarget, isElement, isHTMLElement, ownerDocument, ownerWindow } from './dom';
+import { behindEscapeKindOf, isHeldKeyRun, isTypeableElement, keepBehindEscape, keptKeyOf, keysBehindChoice, runKeyBehindEscape, setWaitsBehindChoice, swallowKeyUps, type HeldKeptKey } from './interactions';
 import { platform } from './platform';
 
 /** A part whose presses wait behind a choice: a Select's Positioner and a Menu's list, and their triggers before those attach. */
@@ -36,10 +36,12 @@ export interface PressOwner {
   whenAnswering(callback: () => void): () => void;
 }
 
-// Whether an element is the internal backdrop of a trigger's modal popup, which names the trigger it is cut out for (SEL-STR-07,
-// `dom`'s cut-out).
-const isBackdropOf = (trigger: Element, candidate: Element | null): boolean =>
-  candidate !== null && trigger.id !== '' && candidate.getAttribute('role') === 'presentation' && backdropCutoutId(candidate) === trigger.id;
+// Whether an element is the internal backdrop of a trigger's modal popup, which names what it is cut out for (SEL-STR-07, `dom`'s
+// cut-out): the trigger, or the menu bar around it (MenuPositioner.tsx:271-276).
+function isBackdropOf(trigger: Element, candidate: Element | null): boolean {
+  const cutout = candidate?.getAttribute('role') === 'presentation' ? backdropCutoutId(candidate) : null;
+  return cutout !== null && contains(ownerDocument(trigger).getElementById(cutout), trigger);
+}
 
 /**
  * Whether an element is a trigger's internal backdrop, or in the Positioner after it: on the first open they show before the popup's
@@ -110,6 +112,12 @@ let replaying = false;
 // itself. jsdom dispatches no trusted event, so there every event stands for the person's.
 const isPersons = (event: Event): boolean => event.isTrusted || (platform.env.jsdom && !isHeldKeyRun(event));
 
+// The part a press on an element comes after: its choice is under way, and the element is its own or keys wait behind the choice.
+const ownerBefore = (target: Element): PressOwner | null =>
+  partsIn(ownerWindow(target)).find((part) => part.choicePending() && (part.keysBehind() || part.owns(target))) ?? null;
+
+setWaitsBehindChoice((target) => pressHolds.has(ownerWindow(target)) || ownerBefore(target) !== null);
+
 const isHeldPressKind = (event: PointerEvent): boolean =>
   event.button === 0 && event.isPrimary !== false && (event.pointerType === 'mouse' || event.pointerType === 'pen');
 
@@ -179,7 +187,7 @@ function hearPresses(win: Window): () => void {
         return;
       }
       // A press elsewhere waits for the keys pressed before it, when those wait for a choice.
-      const owner = partsIn(win).find((part) => part.choicePending() && (part.keysBehind() || part.owns(target))) ?? null;
+      const owner = ownerBefore(target);
       if (owner !== null || keysBehindChoice(win.document) !== null) {
         stopEvent(event);
         startPressHold(win, owner, heldPressOf(event));

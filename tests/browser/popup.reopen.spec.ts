@@ -72,6 +72,13 @@ const CHOSEN: typeof REOPENED = [
   ['Menu', { case: 'menu' }, 'Enter ArrowDown ArrowDown ArrowRight Enter ArrowDown Enter @plain', { open: false, ran: 'Mail New' }],
 ];
 
+// ADR 04 Amendments 2026-12-24, "a press on another trigger of the bar behind a choice": in Base UI the choice has closed the bar's menu by the
+// time the pointer is over the other trigger. On Server the pointer and the press opened the next menu, and the choice was lost.
+const PRESSED_ALONG: typeof REOPENED = [
+  ['Menubar', { case: 'menubar' }, 'Enter ArrowDown Enter @edit', { open: false, ran: 'Open', focus: 'edit-menu' }],
+  ['Menubar', { case: 'menubar' }, 'Enter ArrowDown Enter @plain', { open: false, ran: 'Open', focus: 'plain' }],
+];
+
 // ADR 04 Amendments 2026-12-24, "the keys behind an arrow along a menu bar": in Base UI the next menu is open inside the arrow. On Server the
 // next key met its trigger: an Enter closed the menu again.
 const MOVED_ALONG: typeof REOPENED = [
@@ -87,7 +94,7 @@ const ROWS = [
   ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),
   ...PRESSED_OUTSIDE.map((row) => [row, [[30, 50], [60, 100], [110, 100], [220, 100]]] as const),
   ...PLACED.map((row) => [row, [[110, 50], [110, 100], [150, 100], [220, 100]]] as const),
-  ...[...CHOSEN, ...MOVED_ALONG].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
+  ...[...CHOSEN, ...PRESSED_ALONG, ...MOVED_ALONG].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
 ];
 
 async function endOf(page: Page, withFocus: boolean): Promise<Ending> {
