@@ -8618,6 +8618,15 @@ describe('a bar trigger\'s blur before its menu\'s initial focus (issue 367)', (
     expect(closes(file.popup)).toEqual(['outside-press']);
   });
 
+  // ADR 04 Amendments 2026-12-24, "the keys behind an arrow along a menu bar": the fix of issue 540 counted that open for an Escape alone, and
+  // an Enter right behind the arrow closed the menu it opened.
+  it('port: on Server the next menu of a bar opens for the keys behind the arrow that gave its trigger the focus', () => {
+    const { edit } = bar();
+    edit.popup.line.set('slow');
+    edit.button.focus();
+    expect([edit.popup.open, openingTriggerOf(edit.session())]).toEqual([false, edit.button]);
+  });
+
   // PR 414's verifier: a window whose arm never comes must not outlive its trigger or its session. The session's own
   // recorder of the presses before the floating attach (audit 2026-12-01, popup-floating F1) is a capture `pointerdown`
   // listener too, and is told apart by its name.

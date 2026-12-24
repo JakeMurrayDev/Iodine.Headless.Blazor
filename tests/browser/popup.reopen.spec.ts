@@ -11,6 +11,8 @@ interface Ending {
   open: boolean;
   /** What was run or chosen. */
   ran?: string;
+  /** Where the focus is: a test id, or the text of an item. */
+  focus?: string;
 }
 
 const REOPENED: [string, Record<string, string>, string, Ending][] = [
@@ -70,18 +72,29 @@ const CHOSEN: typeof REOPENED = [
   ['Menu', { case: 'menu' }, 'Enter ArrowDown ArrowDown ArrowRight Enter ArrowDown Enter @plain', { open: false, ran: 'Mail New' }],
 ];
 
+// ADR 04 Amendments 2026-12-24, "the keys behind an arrow along a menu bar": in Base UI the next menu is open inside the arrow. On Server the
+// next key met its trigger: an Enter closed the menu again.
+const MOVED_ALONG: typeof REOPENED = [
+  ['Menubar', { case: 'menubar' }, 'Enter ArrowRight Enter', { open: false, focus: 'edit-menu' }],
+  ['Menubar', { case: 'menubar' }, 'Enter ArrowRight ArrowUp Enter', { open: false, ran: 'Undo', focus: 'edit' }],
+  ['Menubar', { case: 'menubar' }, 'Enter ArrowRight Enter ArrowDown Enter', { open: false, ran: 'Undo', focus: 'edit' }],
+  ['Menubar', { case: 'menubar' }, 'Enter ArrowRight ArrowLeft ArrowDown Enter', { open: false, ran: 'New', focus: 'trigger' }],
+  ['Menubar', { case: 'menubar' }, 'ArrowDown ArrowRight Enter', { open: false, focus: 'edit-menu' }],
+];
+
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
   ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),
   ...PRESSED_OUTSIDE.map((row) => [row, [[30, 50], [60, 100], [110, 100], [220, 100]]] as const),
   ...PLACED.map((row) => [row, [[110, 50], [110, 100], [150, 100], [220, 100]]] as const),
-  ...CHOSEN.map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
+  ...[...CHOSEN, ...MOVED_ALONG].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
 ];
 
-async function endOf(page: Page): Promise<Ending> {
+async function endOf(page: Page, withFocus: boolean): Promise<Ending> {
   const fixture = page.locator('[data-fixture="form-comparison"]');
   const ran = (await fixture.getAttribute('data-clicks')) || (await fixture.getAttribute('data-value-changes'));
-  return { open: (await page.getByTestId('trigger').getAttribute('aria-expanded')) === 'true', ...(ran && { ran }) };
+  const focus = withFocus && (await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.textContent));
+  return { open: (await page.getByTestId('trigger').getAttribute('aria-expanded')) === 'true', ...(ran && { ran }), ...(focus && { focus }) };
 }
 
 for (const [[name, query, steps, ending], speeds] of ROWS) {
@@ -107,10 +120,10 @@ for (const [[name, query, steps, ending], speeds] of ROWS) {
         // The person's time, not the page's.
         await page.waitForTimeout(pace);
       }
-      await expect.poll(() => endOf(page)).toEqual(ending);
+      await expect.poll(() => endOf(page, ending.focus !== undefined)).toEqual(ending);
       // Nothing more comes of the steps.
       await page.waitForTimeout(1_500);
-      expect(await endOf(page)).toEqual(ending);
+      expect(await endOf(page, ending.focus !== undefined)).toEqual(ending);
     });
   }
 }

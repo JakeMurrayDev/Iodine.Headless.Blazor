@@ -8,6 +8,7 @@
     goes to before and after it. `popup.reopen.spec.ts` presses its triggers. The cases, each with what it records:
     - `select` (`value`, `multiple`): a Select named `city` (`value-changes`);
     - `menu`: a Menu with items, a checkbox item and a submenu; `menu-filter`: a Menu with a filter (`clicks`: the items run, in order);
+    - `menubar`: a Menubar whose first menu has two items and whose second has one (`clicks`);
     - `popover`, `dialog`: with a field (`inside`) and a Close in the popup; `dialog-select`: a Select at the end of a Dialog;
     - `number` (`max`): a NumberField named `amount` that starts at 5, with its step buttons (`value-changes`);
     - `boxes` (`cancel`: the page refuses each change; `keep`: it doesn't apply it; `off`: the boxes send "no" while unchecked): a Checkbox, a Switch and
@@ -49,6 +50,31 @@
                         </MenuPositioner>
                     </MenuPortal>
                 </MenuRoot>
+                break;
+            case "menubar":
+                <Menubar>
+                    <MenuRoot TPayload="NoPayload" @ref="menu" OnOpenChange="RecordOpenChange">
+                        <MenuTrigger data-testid="trigger">File</MenuTrigger>
+                        <MenuPortal>
+                            <MenuPositioner>
+                                <MenuPopup data-testid="menu">
+                                    <MenuItem OnClick="@(() => Clicked("New"))">New</MenuItem>
+                                    <MenuItem OnClick="@(() => Clicked("Open"))">Open</MenuItem>
+                                </MenuPopup>
+                            </MenuPositioner>
+                        </MenuPortal>
+                    </MenuRoot>
+                    <MenuRoot TPayload="NoPayload" OnOpenChange="RecordOpenChange">
+                        <MenuTrigger data-testid="edit">Edit</MenuTrigger>
+                        <MenuPortal>
+                            <MenuPositioner>
+                                <MenuPopup data-testid="edit-menu">
+                                    <MenuItem OnClick="@(() => Clicked("Undo"))">Undo</MenuItem>
+                                </MenuPopup>
+                            </MenuPositioner>
+                        </MenuPortal>
+                    </MenuRoot>
+                </Menubar>
                 break;
             case "menu-filter":
                 <MenuFilterProvider>

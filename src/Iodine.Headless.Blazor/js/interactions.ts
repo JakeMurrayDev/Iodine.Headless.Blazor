@@ -2677,9 +2677,10 @@ export function openingTriggerOf(session: InteractionSession): Element | null {
   if (record.typedOpen !== null) {
     return record.typedOpen;
   }
-  if (isOpenForDismissal(record)) {
-    // Not the request in flight: C# says it ran that one before a popup kept mounted tells the session of its open.
-    return record.listOpen ?? record.pressOpen?.trigger ?? null;
+  // Not the request in flight: C# says it ran that one before a popup kept mounted tells the session of its open.
+  const trigger = isOpenForDismissal(record) ? (record.listOpen ?? record.pressOpen?.trigger ?? null) : null;
+  if (trigger !== null) {
+    return trigger;
   }
   // The next menu of a bar opens as its trigger takes the focus.
   const asked = record.inFlight;
