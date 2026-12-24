@@ -20,7 +20,7 @@ import {
 import { listShownHighlight } from './composite';
 import { FOCUS_OUT_CLOSE_REPORT, attach as attachFocusManager, resetFocusManagerState } from './focus-manager';
 import { awaitsCloseAt, claimSessionClose, type CloseBehindKeptKeys, getSession, LIST_KEPT_KEYS_KEY, resetInteractionsForTest, submitImplicitly, takeReferenceFocusOut } from './interactions';
-import { detectPlatform } from './platform';
+import { detectPlatform, type Platform } from './platform';
 import type { TwinHandle } from './twin';
 import { resetFrameScheduler } from './transitions';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
@@ -3187,15 +3187,147 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect(paste.defaultPrevented).toBe(false);
     });
 
-    it('port: on Server an input method that starts ends the keys that wait, whose list its text replaces', () => {
-      const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo']);
-      const input = harness.reference as HTMLInputElement;
-      typeInto(input, 'l');
-      ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
-      input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
-      answerAll(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+    // ADR 04 Amendments 2026-12-24, "a text no key types waits for the keys before it": an input method that began to compose dropped them, and
+    // the text it wrote was in the input ahead of the choice.
+    describe('a text no key types, behind keys that wait', () => {
+      const compose = (input: HTMLInputElement, ...steps: string[]): { end: (data?: string) => void } => {
+        const [from, to, before] = [input.selectionStart!, input.selectionEnd!, input.value];
+        input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+        const write = (data: string): void => {
+          input.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, inputType: 'insertCompositionText', data, isComposing: true }));
+          input.value = before.slice(0, from) + data + before.slice(to);
+          input.setSelectionRange(from + data.length, from + data.length);
+          input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data, isComposing: true }));
+        };
+        steps.forEach(write);
+        return { end: (data = steps.at(-1)!) => input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data })) };
+      };
+      const texts = (fake: FakeTwin): string[] => fake.reported<ComboboxInputChange>('OnInputChange').map(({ text }) => text);
 
-      expect([clicks, fake.reported('OnEnterClose')]).toEqual([[], []]);
+      it('port: on Server a composition behind an Enter that waits comes behind its choice', () => {
+        const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo']);
+        const input = harness.reference as HTMLInputElement;
+        input.focus();
+        typeInto(input, 'l');
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+        const composition = compose(input, 'n', '\u306B');
+        answer(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+        const during = [[...clicks], input.value];
+        harness.setOpen(false);
+        answerAll(handle, fake, { open: false, mounted: false, listId, inputAck: 1, value: 'Bern', valueRevision: 2 });
+        const composed = input.value;
+        composition.end();
+        answerAll(handle, fake, { open: false, mounted: false, listId, inputAck: 1, value: 'Bern', valueRevision: 2 });
+
+        expect([during, composed, input.value, texts(fake)]).toEqual([[['Bern'], 'l\u306B'], 'l\u306B', 'Bern\u306B', ['l', 'Bern\u306B']]);
+      });
+
+      it.each([
+        ['', []],
+        [' whose browser reports the text once more', ['input']],
+      ])('port: on Server a composition behind an Enter C# has not answered comes behind its choice%s', (_, repeats) => {
+        const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo']);
+        const input = harness.reference as HTMLInputElement;
+        input.focus();
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+        const composition = compose(input, '\u00E9');
+        composition.end();
+        repeats.forEach((type) => input.dispatchEvent(new InputEvent(type, { bubbles: true, inputType: 'insertCompositionText', data: '\u00E9' })));
+        const before = [input.value, texts(fake)];
+        harness.setOpen(false);
+        answerAll(handle, fake, { open: false, mounted: false, listId, value: 'Bern', valueRevision: 1 });
+
+        expect([before, input.value, texts(fake)]).toEqual([['', []], 'Bern\u00E9', ['Bern\u00E9']]);
+      });
+
+      it('port: on Server the letters that wait before a composition are written before its text', () => {
+        const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo']);
+        const input = harness.reference as HTMLInputElement;
+        input.focus();
+        ['ArrowDown', 'Enter', 'x'].forEach((key) => keyDown(input, key));
+        const composition = compose(input, '\u00E9');
+        harness.setOpen(false);
+        answerAll(handle, fake, { open: false, mounted: false, listId, value: 'Bern', valueRevision: 1 });
+        const during = input.value;
+        composition.end();
+        answerAll(handle, fake, { open: false, mounted: false, listId, value: 'Bern', valueRevision: 1 });
+
+        expect([during, input.value]).toEqual(['\u00E9', 'Bernx\u00E9']);
+      });
+
+      // A person composes for longer than the answer to a key ever takes: the bound of the wait passed, and the Enter was dropped.
+      it.each([
+        ['an Autocomplete', { selection: 'none', autoHighlight: 'input-change' }, ['Enter', 'x']],
+        ['a Combobox', {}, ['ArrowDown', 'Enter', 'x']],
+      ] satisfies [string, Partial<ComboboxOptions>, string[]][])('port: on Server the keys that wait for the end of a composition wait however long it takes: %s', async (_, extra, keys) => {
+        vi.useFakeTimers();
+        try {
+          const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo'], extra);
+          const input = harness.reference as HTMLInputElement;
+          input.focus();
+          typeInto(input, 'l');
+          keys.forEach((key) => keyDown(input, key));
+          const composition = compose(input, '\u00E9');
+          const typed = { ...state, ...extra, listId, inputAck: 1, value: 'l', valueRevision: 1 };
+          const chosen = { open: false, mounted: false, ...extra, listId, inputAck: 1, value: 'Bern', valueRevision: 2 };
+          answer(handle, fake, typed);
+          const answerAct = (): void => {
+            harness.setOpen(clicks.length === 0);
+            answerAll(handle, fake, clicks.length === 0 ? typed : chosen);
+          };
+          answerAct();
+          await vi.advanceTimersByTimeAsync(20_000);
+          composition.end();
+          answerAct();
+          answerAct();
+
+          expect([clicks, input.value]).toEqual([['Bern'], 'Bernx\u00E9']);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it('port: on Server a composition that is canceled leaves the keys that wait to go on', () => {
+        const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo']);
+        const input = harness.reference as HTMLInputElement;
+        input.focus();
+        typeInto(input, 'l');
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+        compose(input, 'n', '').end('');
+        answer(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+
+        expect([clicks, input.value, texts(fake)]).toEqual([['Bern'], 'l', ['l']]);
+      });
+
+      it('port: on Server a composition over other text than the selected one ends the keys that wait, and keeps its text', () => {
+        const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo']);
+        const input = harness.reference as HTMLInputElement;
+        input.focus();
+        typeInto(input, 'le');
+        ['ArrowDown', 'Enter', 'x'].forEach((key) => keyDown(input, key));
+        input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: 'e' }));
+        input.value = 'l\u00E9';
+        input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '\u00E9' }));
+        answerAll(handle, fake, { ...state, listId, inputAck: 1, value: 'le', valueRevision: 1 });
+
+        expect([clicks, input.value, texts(fake)]).toEqual([[], 'l\u00E9', ['le', 'l\u00E9']]);
+      });
+
+      it.each(['insertText', 'insertFromDrop'])('port: on Server a text of an %s without a key waits with them', (inputType) => {
+        const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo']);
+        const input = harness.reference as HTMLInputElement;
+        input.focus();
+        typeInto(input, 'l');
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+        const event = new InputEvent('beforeinput', { inputType, data: '\u{1F600}', bubbles: true, cancelable: true });
+        input.dispatchEvent(event);
+        const waits = [event.defaultPrevented, input.value];
+        answer(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+        harness.setOpen(false);
+        answerAll(handle, fake, { open: false, mounted: false, listId, inputAck: 1, value: 'Bern', valueRevision: 2 });
+
+        expect([waits, clicks, input.value]).toEqual([[true, 'l'], ['Bern'], 'Bern\u{1F600}']);
+      });
     });
 
     // ADR 04 Amendments 2026-12-24, "the shortcuts that edit the text wait for the keys before them": the browser ran them at once, on the text
@@ -4728,10 +4860,10 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
 
       it.each([
         ['a shortcut', (input: HTMLInputElement) => void input.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }))],
-        ['an input method', (input: HTMLInputElement) => void input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Process', keyCode: 229, which: 229, bubbles: true, cancelable: true } as KeyboardEventInit))],
+        ['an input method on Android', (input: HTMLInputElement) => void input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Process', keyCode: 229, which: 229, bubbles: true, cancelable: true } as KeyboardEventInit)), android],
         ['a paste by the pointer', (input: HTMLInputElement) => void input.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', bubbles: true, cancelable: true }))],
-      ])('port: the letters that wait behind an Enter are in an Autocomplete\'s text before %s edits it', (name, edit) => {
-        const { input } = typed({ selection: 'none' });
+      ] satisfies [string, (input: HTMLInputElement) => void, Platform?][])('port: the letters that wait behind an Enter are in an Autocomplete\'s text before %s edits it', (name, edit, platform = desktop) => {
+        const { input } = typed({ selection: 'none' }, undefined, platform);
         typeInto(input, 'p');
         ['Enter', 'x', 'y'].forEach((key) => keyDown(input, key));
         expect([name, input.value]).toEqual([name, 'p']);

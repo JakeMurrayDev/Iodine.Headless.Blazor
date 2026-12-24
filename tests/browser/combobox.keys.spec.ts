@@ -575,15 +575,38 @@ const SHORTCUTS: [string, Root, string, Ending][] = [
   ['mode="list"', autocomplete('list'), 'l ArrowDown Enter ControlOrMeta+Backspace b', { text: 'b', value: 'b:input-change', open: true, values: ['l:input-change', 'Oslo:item-press', ':input-change', 'b:input-change'] }],
 ];
 
-for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ...CLEARED, ...REMOVED, ...EMPTIED, ...PRESSED, ...ESCAPED, ...SHORTCUTS]) {
+// The same comparison (ADR 04 Amendments 2026-12-24, "a text no key types waits for the keys before it"): `^` is a composition, `+` a text the
+// browser inserts at once.
+const COMPOSED: [string, Root, string, Ending][] = [
+  ['Combobox', combobox(BEHIND), 'l ArrowDown Enter ^\u00e9', { text: 'Oslo\u00e9', value: 'Oslo:item-press', open: true }],
+  ['Combobox', combobox(BEHIND), 'l ArrowDown Enter x ^\u00e9', { text: 'Oslox\u00e9', value: 'Oslo:item-press', open: true }],
+  ['Combobox', combobox(BEHIND), 'l ArrowDown Enter +\u{1F600}', { text: 'Oslo\u{1F600}', value: 'Oslo:item-press', open: true }],
+  ['mode="list" with autoHighlight', autocomplete('list', { autoHighlight: 'true' }), 'l Enter b ^\u00e9', { text: 'Oslob\u00e9', value: 'Oslob\u00e9:input-change', open: true }],
+  ['mode="list"', autocomplete('list'), 'l ArrowDown Enter ^\u00e9', { text: 'Oslo\u00e9', value: 'Oslo\u00e9:input-change', open: true }],
+];
+async function compose(page: Page, text: string): Promise<void> {
+  const session = await page.context().newCDPSession(page);
+  await session.send('Input.imeSetComposition', { text: '\u00b4', selectionStart: 1, selectionEnd: 1 });
+  await session.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+  // A person takes a while to compose a character, so C# answers the keys before it meanwhile.
+  await page.waitForTimeout(200);
+  await session.send('Input.insertText', { text });
+}
+
+for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ...CLEARED, ...REMOVED, ...EMPTIED, ...PRESSED, ...ESCAPED, ...SHORTCUTS, ...COMPOSED]) {
   for (const [pace, delay] of [[75, 50], [150, 50], [90, 100], [220, 100]] as const) {
-    test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode, browserName }) => {
+      test.skip(/[\^+](?=[^\x00-\x7f])/.test(steps) && browserName !== 'chromium', 'the DevTools protocol makes the text');
       if (mode === 'server') {
         await delayCircuit(page, delay);
       }
       const fixture = await open(page, mode, root);
       for (const step of steps.split(' ')) {
-        if (step.startsWith('#')) {
+        if (step.startsWith('^')) {
+          await compose(page, step.slice(1));
+        } else if (step.startsWith('+')) {
+          await page.keyboard.insertText(step.slice(1));
+        } else if (step.startsWith('#')) {
           await page.getByLabel(`Remove ${step.slice(1)}`).click();
         } else if (step.startsWith('=')) {
           await page.getByRole('option', { name: step.slice(1), exact: true }).click();

@@ -326,6 +326,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   let compositionText: string | null = null;
   // The text React's value tracker would hold during a composition: the one it began with, then each `input`'s.
   let trackedText = '';
+  // ADR 04 Amendments 2026-12-24, "a text no key types waits for the keys before it": the text and the selection a composition behind keys
+  // that wait began on, which its end gives back, and what writes the letters among those keys. `null` for any other composition.
+  let composesBehind: { readonly text: string; readonly from: number; readonly to: number; write: (() => void) | null } | null = null;
   let lastRevision = initial.valueRevision ?? 0;
   let lastSubmit = initial.submitRevision ?? 0;
   let seq = 0;
@@ -567,13 +570,39 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
   };
 
+  // Writes the text C# has sent.
+  const writeValue = (): void => {
+    const revision = options.valueRevision ?? 0;
+    if (revision === lastRevision || options.value == null) {
+      return;
+    }
+    lastRevision = revision;
+    // During a composition the input keeps the composing text; its end reports the text, which supersedes this value.
+    const next = composing ? null : resolveCommittedValue(seq, answeredSeq(), options.value, element.value);
+    if (next === null) {
+      return;
+    }
+    // The browser selects the whole text for a Tab, and in Base UI that text was here by then: the next key replaces it.
+    const selects = tabbedIn && element.selectionStart === 0 && element.selectionEnd === element.value.length;
+    element.value = next;
+    if (selects) {
+      element.select();
+    }
+    // React's tracker follows the write, so the text the composition ended on can be typed or pasted anew.
+    compositionText = null;
+  };
+
   const onCompositionStart = (): void => {
     // CMB-KEY-14: Android's keyboards report every word as composing, so composition is not tracked there.
     if (platform.os.android) {
       return;
     }
-    // The text an input method composes can't wait, and its items replace those the keys before it are for.
-    dropWaiting();
+    if (holdsPress()) {
+      const from = element.selectionStart ?? element.value.length;
+      composesBehind = { text: element.value, from, to: element.selectionEnd ?? from, write: null };
+    } else {
+      dropWaiting();
+    }
     composing = true;
     trackedText = element.value;
   };
@@ -583,6 +612,28 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       return;
     }
     composing = false;
+    if (composesBehind !== null) {
+      const { text, from, to, write } = composesBehind;
+      composesBehind = null;
+      const { data } = event as CompositionEvent;
+      if (element.value === text.slice(0, from) + data + text.slice(to)) {
+        element.value = text;
+        element.setSelectionRange(from, to);
+        writeValue();
+        write?.();
+        if (data !== '') {
+          wait({ ...NO_KEY, pasted: data });
+        }
+        compositionText = element.value;
+        if (waitingKeys.length > 0) {
+          boundWait();
+        }
+        runWaitingKeys();
+        return;
+      }
+      // An input method can compose over a word that is there already, whose place in the text to come nobody knows.
+      dropWaiting();
+    }
     // React's onChange follows for an `input` whose text its tracker has not seen, and only onChange opens the popup. A text
     // committed with no `input` during the composition (Firefox sends it after the end) is therefore still to come.
     compositionText = element.value === trackedText ? trackedText : null;
@@ -599,6 +650,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
     compositionText = null;
     trackedText = element.value;
+    if (composesBehind !== null) {
+      return;
+    }
     const typed = isTypedInput(event, composing);
     // AriaCombobox.tsx:676-707 resets inside the handler, before the highlight its commit scrolls to; on WebAssembly the report
     // runs C#, and a restored highlight's scroll, before it returns, so the reset goes first (CMB-PTR-13).
@@ -725,6 +779,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     stopWaitBound?.();
     stopWaitBound = channel.whenAnswering(() => {
       stopWaitBound = null;
+      if (composesBehind !== null && !awaitsEnter() && waitingKeys.length > 0 && meetsText(waitingKeys[0]!)) {
+        // They wait for the person, who composes for as long as they like; the composition's end binds the wait again.
+        return;
+      }
       const escaped = escapeCloses;
       forgetAwaited();
       const keys = waitingKeys;
@@ -868,7 +926,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       // Another shortcut or an input method's key acts on the text at once, so the letters before it have to be there. A modifier
       // alone does nothing yet, a Tab's focus-out writes them, and a paste waits itself (`onBeforeInput`).
       const pastes = event.key.toLowerCase() === 'v' && (event.ctrlKey || event.metaKey);
-      if (kind === 'pass' && !pastes && (event.isComposing || event.which === 229 || !PASSING_KEYS.has(event.key))) {
+      // Nor does the key an input method takes: its text waits as well, but on Android (`onCompositionStart`).
+      const composes = event.isComposing || event.which === 229;
+      if (kind === 'pass' && !pastes && (composes ? platform.os.android : !PASSING_KEYS.has(event.key))) {
         writeWaitingText();
       }
       return false;
@@ -1056,6 +1116,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // place of a completion, and so does one before them whose close C# has still to bring (`escaped`); an Enter, an arrow up
   // or down and a press do nothing here. In a Combobox the focus has left they are a query its close ends, so nothing is written.
   const writeKeys = (keys: readonly WaitingKey[], escaped: boolean): void => {
+    if (composesBehind !== null) {
+      composesBehind.write = () => writeKeys(keys, escaped);
+      return;
+    }
     if (left !== null && options.selection !== 'none') {
       return;
     }
@@ -1166,6 +1230,11 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
   };
 
+  // Whether a key acts on the text or the caret, which are the input method's while it composes. The rest run meanwhile; not where the text is
+  // the value, which an Enter posts, nor in a `textarea`, where it adds a line.
+  const meetsText = (key: WaitingKey): boolean =>
+    options.selection === 'none' || element.localName === 'textarea' || !(key.press !== undefined || isVerticalArrow(key.key) || key.key === 'Enter' || key.key === 'Escape');
+
   // The popup C# opened for the text typed last: its list is on the page, and was not as the text was typed.
   const openedForText = (): boolean => !listAtText && isListRendered() && element.getAttribute('aria-expanded') === 'true' && isOpenAt(element);
 
@@ -1175,11 +1244,12 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // closes the popup meets the popup during its exit animation, which it leaves alone; that can be over before C#'s answer.
   // One behind an Escape that took back the open of that text is the closed input's, once C# has run the one before.
   const canRun = (key: WaitingKey, last: WaitingKey | null): boolean =>
-    settled(key) ||
-    (key.key === 'Escape' && escapeCloses && isExitingAt(element)) ||
-    (!awaitsEnter() &&
-      !textAwaitsAnswer() &&
-      ((last !== null && typesText(last) && typesText(key)) || (key.key === 'Escape' && !escapeCloses && !escapedSinceText && answeredSeq() < seq && openedForText())));
+    !(composing && meetsText(key)) &&
+    (settled(key) ||
+      (key.key === 'Escape' && escapeCloses && isExitingAt(element)) ||
+      (!awaitsEnter() &&
+        !textAwaitsAnswer() &&
+        ((last !== null && typesText(last) && typesText(key)) || (key.key === 'Escape' && !escapeCloses && !escapedSinceText && answeredSeq() < seq && openedForText()))));
 
   // Runs the keys that wait as new keydowns, each once the one before it has settled.
   const runWaitingKeys = (): void => {
@@ -1850,12 +1920,14 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   element.addEventListener('focusin', onFocusIn);
   element.addEventListener('compositionstart', onCompositionStart);
   element.addEventListener('compositionend', onCompositionEnd);
-  // A paste behind keys that wait waits with them; a drop by the pointer acts on the text at once.
+  // A text no key types waits with the keys before it: a paste, a drop, and what an input method or the emoji picker writes at once.
   const onBeforeInput = (event: InputEvent): void => {
-    if (running) {
+    // What is composed behind keys that wait joins them at its end (`onCompositionEnd`).
+    if (running || composesBehind !== null) {
       return;
     }
-    if (event.inputType === 'insertFromPaste' && event.data !== null && event.cancelable && (waitingKeys.length > 0 || meetsUnsettled(null))) {
+    const waits = event.inputType === 'insertFromPaste' ? waitingKeys.length > 0 || meetsUnsettled(null) : ['insertText', 'insertFromDrop'].includes(event.inputType) && !composing && holdsPress();
+    if (waits && event.data !== null && event.cancelable) {
       event.preventDefault();
       // The browser puts a paste of several lines on the one line of an input.
       wait({ ...NO_KEY, pasted: element.localName === 'textarea' ? event.data : event.data.replace(/\r\n|[\r\n]/g, ' ') });
@@ -1932,21 +2004,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
           form.requestSubmit();
         }
       }
-      const revision = options.valueRevision ?? 0;
-      if (revision !== lastRevision && options.value != null) {
-        lastRevision = revision;
-        // During a composition the input keeps the composing text; its end reports the text, which supersedes this value.
-        const next = composing ? null : resolveCommittedValue(seq, answeredSeq(), options.value, element.value);
-        if (next !== null) {
-          // The browser selects the whole text for a Tab, and in Base UI that text was here by then: the next key replaces it.
-          const selects = tabbedIn && element.selectionStart === 0 && element.selectionEnd === element.value.length;
-          element.value = next;
-          if (selects) {
-            element.select();
-          }
-          // React's tracker follows the write, so the text the composition ended on can be typed or pasted anew.
-          compositionText = null;
-        }
+      if (composesBehind === null) {
+        writeValue();
       }
       if (waitingKeys.length === 0) {
         if (options.open !== true && options.mounted !== true) {
