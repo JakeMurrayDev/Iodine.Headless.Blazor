@@ -1191,8 +1191,8 @@ for (const [variant, name] of [['contained', 'contained triggers'], ['detached',
     // The second review of the same fix: the trigger's guard had run, but the portal still hid the popup, so the focus stayed on it.
     test('port: a Tab out of the trigger before the portal has loaded ends in the open popup', async ({ page, mode }) => {
       const stalled = await stallModule(page, 'portal');
-      await goto(page, mode, { before: 'plain', after: 'plain', inside: 'input', afterTrigger: 'focus-target' });
-      await page.getByTestId('trigger').click();
+      await goto(page, mode, { before: 'plain', after: 'plain', defaultOpen: true, inside: 'input', afterTrigger: 'focus-target' });
+      await page.getByTestId('trigger').focus();
       await expect(page.getByTestId('trigger')).toHaveAttribute('aria-expanded', 'true');
       await expect.poll(stalled.hits).toBeGreaterThan(0);
       await page.keyboard.press('Tab');
@@ -1201,6 +1201,21 @@ for (const [variant, name] of [['contained', 'contained triggers'], ['detached',
 
       await expect(page.getByTestId('input-inside')).toBeFocused();
       await page.keyboard.press('Tab');
+      await expect(page.getByTestId('focus-target')).toBeFocused();
+      await expect(page.getByTestId('popover-popup')).toHaveCount(0);
+    });
+
+    // ADR 04 Amendments 2026-12-24, "the keys behind a press that opens a dialog": in Base UI the focus is in the popup by the Tab, which
+    // leaves it again. Until then the Tab went to the guard and ended in the popup.
+    test('port: a Tab right behind the press that opens the popup, before the portal has loaded, goes on past the trigger', async ({ page, mode }) => {
+      const stalled = await stallModule(page, 'portal');
+      await goto(page, mode, { before: 'plain', after: 'plain', inside: 'input', afterTrigger: 'focus-target' });
+      await page.getByTestId('trigger').click();
+      await expect(page.getByTestId('trigger')).toHaveAttribute('aria-expanded', 'true');
+      await expect.poll(stalled.hits).toBeGreaterThan(0);
+      await page.keyboard.press('Tab');
+      await stalled.release();
+
       await expect(page.getByTestId('focus-target')).toBeFocused();
       await expect(page.getByTestId('popover-popup')).toHaveCount(0);
     });

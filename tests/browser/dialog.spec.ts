@@ -788,7 +788,10 @@ test('returns focus into the dialog when a close confirmation opened by an outsi
   await page.getByTestId('trigger').click();
   await expect(page.getByRole('dialog')).toBeVisible();
 
+  // Base UI's title opens the dialog inside act(), which flushes its initial focus. Without it, the presses below come before the dialog's
+  // focus manager has attached, on a page whose first popup still loads its scripts, and it never hears what had the focus.
   const textarea = page.getByTestId('textarea');
+  await expect(textarea).toBeFocused();
   await textarea.click();
   await page.keyboard.type('x');
   await expect(textarea).toBeFocused();
