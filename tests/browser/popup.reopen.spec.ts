@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 import { delayCircuit } from './helpers';
 import { expect, test } from './helpers/test';
+import { pointOf, tapAt } from './helpers/touch';
 
 // The owner's list of 2026-12-24, 1 e (ADR 04 Amendments 2026-12-24, "a close asked for counts as closed for the trigger"). In Base UI a popup is
 // closed from the event that closes it, so a press on its trigger opens it again. On Server that press came while the close was on its
@@ -182,6 +183,20 @@ const ROWS = [
   ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG, ...OPENED, ...FILTERED, ...CLOSED, ...PRESSED_AGAIN, ...CLOSED_BY_PART, ...AT_CHECKBOX].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
 ];
 
+// ADR 04 Amendments 2026-12-24, "a tap waits as a press does": the steps with `@` are taps of a finger.
+const TAPPED: typeof REOPENED = [
+  ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter @plain', { open: false, ran: 'Oslo:item-press', focus: 'plain' }],
+  ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter @trigger', { open: true, ran: 'Oslo:item-press' }],
+  ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter l @text', { open: false, ran: 'Oslo:item-press Lima:none' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter @plain', { open: false, ran: 'Open', focus: 'plain' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter @trigger', { open: true, ran: 'Open' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter ArrowDown Enter @plain', { open: false, ran: 'Open New', focus: 'plain' }],
+  ['Menubar', { case: 'menubar' }, 'Enter ArrowDown Enter @edit', { open: false, ran: 'Open', focus: 'edit-menu' }],
+  ['Popover', { case: 'popover' }, 'Enter Escape @trigger', { open: true }],
+  ['Popover', { case: 'popover' }, 'Enter @plain @trigger', { open: true }],
+  ['Dialog', { case: 'dialog' }, 'Enter Escape @trigger', { open: true }],
+];
+
 async function endOf(page: Page, expected: Ending): Promise<Ending> {
   const fixture = page.locator('[data-fixture="form-comparison"]');
   const ran = (await fixture.getAttribute('data-clicks')) || (await fixture.getAttribute('data-value-changes'));
@@ -193,9 +208,11 @@ async function endOf(page: Page, expected: Ending): Promise<Ending> {
   return { open: (await page.getByTestId('trigger').getAttribute('aria-expanded')) === 'true', ...(ran && { ran }), ...(focus && { focus }), ...(text !== false && { text }), ...other, ...checked };
 }
 
-for (const [[name, query, steps, ending], speeds] of ROWS) {
-  for (const [pace, delay] of speeds as readonly (readonly [number, number])[]) {
-    test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+type Press = (page: Page, at: { x: number; y: number }) => Promise<void>;
+function define([name, query, steps, ending]: (typeof REOPENED)[number], speeds: readonly (readonly [number, number])[], press: Press): void {
+  for (const [pace, delay] of speeds) {
+    test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode, browserName }) => {
+      test.skip(press === tapAt && browserName !== 'chromium', 'the DevTools protocol makes the touches');
       const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
       await page.goto(`/${mode}/form-comparison?${new URLSearchParams(query)}`);
       await expect(page.locator('[data-fixture="form-comparison"][data-interactive="true"][data-attached="true"]')).toBeAttached();
@@ -208,8 +225,7 @@ for (const [[name, query, steps, ending], speeds] of ROWS) {
       await trigger.focus();
       for (const step of steps.split(' ')) {
         if (step.startsWith('@')) {
-          const box = (await page.getByTestId(step.slice(1)).boundingBox())!;
-          await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+          await press(page, await pointOf(page.getByTestId(step.slice(1))));
         } else {
           await page.keyboard.press(step);
         }
@@ -223,3 +239,13 @@ for (const [[name, query, steps, ending], speeds] of ROWS) {
     });
   }
 }
+
+for (const [row, speeds] of ROWS) {
+  define(row, speeds, (page, { x, y }) => page.mouse.click(x, y));
+}
+test.describe('with a finger', () => {
+  test.use({ hasTouch: true });
+  for (const row of TAPPED) {
+    define(row, [[30, 50], [75, 50], [110, 100], [220, 100]], tapAt);
+  }
+});

@@ -2650,12 +2650,18 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       }
     });
 
-    it('port: on Server a press on an item drops the keys that wait, so they do not edit the text it chooses', () => {
+    // A finger's press is its tap, whose `pointerdown` the item prevents, so that only its click comes (ADR 04 Amendments 2026-12-24, "a tap waits
+    // as a press does").
+    it.each([
+      ['a press', 'mouse', []],
+      ['a tap', 'touch', ['click']],
+    ])('port: on Server %s on an item drops the keys that wait, so they do not edit the text it chooses', (_, pointerType, after) => {
       const fills = { selection: 'none', highlighted: -1 } as const;
       const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo'], fills);
       const input = harness.reference as HTMLInputElement;
       ['ArrowDown', 'i'].forEach((key) => keyDown(input, key));
-      harness.item(1).dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }));
+      harness.item(1).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, isPrimary: true, pointerType }));
+      after.forEach((type) => harness.item(1).dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1 })));
 
       // C# answers the arrow before the press on the item, which closes the popup.
       answerAll(handle, fake, { ...fills, ...state, listId, highlighted: 0, value: 'Bern', valueRevision: 1 });
@@ -2664,6 +2670,19 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       answerAll(handle, fake, { ...fills, open: false, mounted: false, listId, highlighted: -1, value: 'Oslo', valueRevision: 2 });
 
       expect([beforeChoice, input.value, fake.reported('OnInputChange')]).toEqual(['Bern', 'Oslo', []]);
+    });
+
+    it('port: on Server a finger that scrolls the list leaves the keys that wait: it chooses nothing', () => {
+      const fills = { selection: 'none', highlighted: -1 } as const;
+      const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo'], fills);
+      const input = harness.reference as HTMLInputElement;
+      ['ArrowDown', 'i'].forEach((key) => keyDown(input, key));
+      for (const type of ['pointerdown', 'pointercancel']) {
+        harness.item(1).dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, isPrimary: true, pointerType: 'touch' }));
+      }
+      answerAll(handle, fake, { ...fills, ...state, listId, highlighted: 0, value: 'Bern', valueRevision: 1 });
+
+      expect(input.value).toBe('Berni');
     });
 
     it('port: on Server an arrow behind a text that emptied the input of an open list waits for C#, which knows where the highlight is', () => {
@@ -2909,6 +2928,66 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         answerAll(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
 
         await vi.waitFor(() => expect([waits, pressed]).toEqual([[true, false, []], ['behind the choice']]));
+      });
+
+      // The comparison with WebAssembly of 2026-12-24 (ADR 04 Amendments 2026-12-24, "a tap waits as a press does"): a tap went ahead of the
+      // Enter before it, or took its place. A finger's `pointerdown` can begin a scroll, so it goes out as it comes. The mouse events come
+      // with the finger's lift, and only for a tap, and where a listener prevented the `pointerdown`, as an item's does, only the click comes.
+      const FINGER: PointerEventInit = { ...PRESS, pointerType: 'touch', pointerId: 7 };
+      const point = (now: () => Element): void => {
+        Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: now });
+        cleanups.push(() => {
+          delete (document as Partial<Document>).elementFromPoint;
+        });
+      };
+      const tap = (target: Element, now: () => Element = () => target): void => {
+        point(now);
+        const runs = target.dispatchEvent(new PointerEvent('pointerdown', FINGER));
+        target.dispatchEvent(new PointerEvent('pointerup', FINGER));
+        for (const type of runs ? ['mousedown', 'mouseup', 'click'] : ['click']) {
+          target.dispatchEvent(new MouseEvent(type, { ...PRESS, detail: 1 }));
+        }
+      };
+
+      it.each([
+        ['', false, ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click']],
+        [' whose pointerdown a listener prevents', true, ['pointerdown', 'pointerup', 'click']],
+      ])('port: on Server a tap on a button%s comes behind the choice of the Enter before it, with each of its events once', async (_, prevents, events) => {
+        const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo']);
+        const input = harness.reference as HTMLInputElement;
+        const target = control('<button type="button">pressed</button>');
+        const heard: string[] = [];
+        for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click']) {
+          target.addEventListener(type, () => heard.push(`${type}${chose(fake) ? ' behind the choice' : ''}`));
+        }
+        if (prevents) {
+          target.addEventListener('pointerdown', (event) => event.preventDefault());
+        }
+        typeInto(input, 'l');
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+        tap(target);
+        const before = [...heard];
+        answerAll(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+
+        await vi.waitFor(() => expect(heard).toHaveLength(events.length));
+        expect([before, heard]).toEqual([['pointerdown', 'pointerup'], events.map((type) => (type.startsWith('pointer') ? type : `${type} behind the choice`))]);
+      });
+
+      it('port: on Server a finger that comes down behind keys that wait and scrolls leaves them their choice, and makes no press', { tags: ['coverage'] }, async () => {
+        const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo']);
+        const input = harness.reference as HTMLInputElement;
+        const target = control('<button type="button">pressed</button>');
+        const pressed: string[] = [];
+        target.addEventListener('click', () => pressed.push('click'));
+        typeInto(input, 'l');
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+        point(() => target);
+        target.dispatchEvent(new PointerEvent('pointerdown', FINGER));
+        target.dispatchEvent(new PointerEvent('pointercancel', FINGER));
+        answerAll(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+        await new Promise((resolve) => setTimeout(resolve, 60));
+
+        expect([chose(fake), pressed]).toEqual([true, []]);
       });
 
       // The keys behind a held press run in the frame after it (`held-press`), and so do those typed within that frame, which can be long on a

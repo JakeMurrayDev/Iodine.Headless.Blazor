@@ -1853,6 +1853,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
 
   const onDocumentClick = (event: MouseEvent): void => {
     const target = getTarget(event) as Element | null;
+    if (tapsItem && !running) {
+      tapsItem = false;
+      dropKeysBeforeItem(target);
+    }
     actedSinceText ||= target !== element;
     const list = choosing || !options.listId ? null : doc.getElementById(options.listId);
     if (list !== null && itemOf(list, target) !== null) {
@@ -1942,7 +1946,16 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       leaveBehindKeys();
     }
   };
-  // A press on an item while keys wait chooses that item; run behind the press, the keys would edit or replace the choice.
+  // A press on an item while keys wait chooses that item; run behind the press, the keys would edit or replace the choice. A finger can
+  // scroll the list instead, so its press is the click of a tap.
+  let tapsItem = false;
+  const dropKeysBeforeItem = (target: Element | null): void => {
+    const list = options.listId ? doc.getElementById(options.listId) : null;
+    if (waitingKeys.length > 0 && !awaitsEnter() && list !== null && contains(list, target)) {
+      dropKeys();
+      fillAwaited = false;
+    }
+  };
   const onPointerDownCapture = (event: PointerEvent): void => {
     notePressed(event);
     const pressed = getTarget(event) as Element | null;
@@ -1953,10 +1966,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       pressedOutside = pressed;
       cameBack = null;
     }
-    const list = options.listId ? doc.getElementById(options.listId) : null;
-    if (waitingKeys.length > 0 && !awaitsEnter() && list !== null && contains(list, getTarget(event) as Element | null)) {
-      dropKeys();
-      fillAwaited = false;
+    tapsItem = event.pointerType === 'touch';
+    if (!tapsItem) {
+      dropKeysBeforeItem(pressed);
     }
   };
   const onFocusIn = (): void => {

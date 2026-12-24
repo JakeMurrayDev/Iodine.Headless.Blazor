@@ -2,6 +2,7 @@ import type { Locator, Page } from '@playwright/test';
 import { delayCircuit, writeClipboard } from './helpers';
 import { recorded } from './combobox.helpers';
 import { expect, test, type RenderMode } from './helpers/test';
+import { pointOf, tapAt } from './helpers/touch';
 
 // The keys that wait at a Combobox's or an Autocomplete's input (ADR 04 Amendments 2026-12-23): in Base UI each key runs in a
 // commit of its own, so the next one meets the text, the list and the highlight it left. On Server a key whose predecessor C#
@@ -111,11 +112,13 @@ async function type(page: Page, keys: string, pace: number): Promise<void> {
 }
 
 async function endsAs(page: Page, fixture: Locator, ending: Ending, quietMs: number): Promise<void> {
+  // An input inside the popup goes with it.
+  const shown = async (): Promise<boolean> => (await input(page).count()) > 0;
   const state = async (): Promise<Ending> => ({
-    text: await input(page).inputValue(),
+    text: (await shown()) ? await input(page).inputValue() : '',
     value: (await recorded(fixture, 'data-value-changes')).at(-1) ?? '',
     submits: await page.evaluate(() => (window as unknown as { submits: string[] }).submits),
-    open: (await input(page).getAttribute('aria-expanded')) === 'true',
+    open: (await shown()) && (await input(page).getAttribute('aria-expanded')) === 'true',
     chips: (await page.locator('[aria-label^="Remove "]').evaluateAll((chips) => chips.map((chip) => chip.getAttribute('aria-label')!.slice(7)))).join(','),
     ...(ending.opens ? { opens: await recorded(fixture, 'data-open-changes') } : {}),
     ...(ending.values ? { values: await recorded(fixture, 'data-value-changes') } : {}),
@@ -702,6 +705,55 @@ for (const [pace, delay] of [[15, 50], [30, 100], [75, 100]] as const) {
     await expect(page.getByTestId('other')).toBeFocused();
   });
 }
+
+// The same comparison (ADR 04 Amendments 2026-12-24, "a tap waits as a press does"): a tap went ahead of the Enter before it, which then chose
+// over it, or ended its wait, and the choice was lost. An item prevents the `pointerdown`, so that its tap makes a click alone.
+const TAPPED: [string, Root, string, Ending][] = [
+  ['Combobox with a Clear and Bern selected', combobox({ ...BEHIND, clear: 'true', defaultValue: 'Bern' }), 'ControlOrMeta+a l ArrowDown Enter @clear', { text: '', value: 'null:clear-press', values: ['Oslo:item-press', 'null:clear-press'] }],
+  ['Combobox', combobox(BEHIND), 'l ArrowDown Enter @reset', { text: '', value: 'null:reset', values: ['Oslo:item-press', 'null:reset'] }],
+  ['Combobox', combobox(BEHIND), 'l ArrowDown Enter @empty', { text: '', value: 'null:empty', values: ['Oslo:item-press', 'null:empty'] }],
+  ['Combobox with its input in the popup', combobox({ ...BEHIND, trigger: 'true', popupInput: 'true' }), '.trigger ~input l ArrowDown Enter @plain', { text: '', value: 'Oslo:item-press', opens: ['true:trigger-press', 'false:item-press'] }],
+  // The keys the page keeps for the input inside the popup, from the press on the trigger on.
+  ['Combobox with its input in the popup', combobox({ ...BEHIND, trigger: 'true', popupInput: 'true' }), '.trigger l ArrowDown Enter @plain', { text: '', value: 'Oslo:item-press', opens: ['true:trigger-press', 'false:item-press'] }],
+  ['Combobox of several values with Bern selected', several('Bern'), 'l Backspace ArrowDown Enter =Lima', { text: '', value: 'Bern,Oslo,Lima:item-press', chips: 'Bern,Oslo,Lima', open: true, values: ['Bern,Oslo:item-press', 'Bern,Oslo,Lima:item-press'] }],
+];
+test.describe('port: a tap behind keys that wait', () => {
+  test.use({ hasTouch: true });
+  for (const [name, root, steps, ending] of TAPPED) {
+    for (const [pace, delay] of [[75, 50], [150, 50], [90, 100], [220, 100]] as const) {
+      test(`${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode, browserName }) => {
+        test.skip(browserName !== 'chromium', 'the DevTools protocol makes the touches');
+        if (mode === 'server') {
+          await delayCircuit(page, delay);
+        }
+        const fixture = await open(page, mode, root);
+        for (const step of steps.split(' ')) {
+          if (step.startsWith('.')) {
+            // The mouse opens the popup: a finger's press on the trigger focuses the popup and not its input, as in Base UI.
+            await page.getByTestId(step.slice(1)).click();
+          } else if (step.startsWith('~')) {
+            await expect(page.getByTestId(step.slice(1))).toBeFocused();
+          } else if (step.startsWith('@')) {
+            await tapAt(page, await pointOf(page.getByTestId(step.slice(1))));
+          } else if (step.startsWith('=')) {
+            const item = page.getByRole('option', { name: step.slice(1), exact: true });
+            // The list is in its place, and the finger comes down on the item.
+            await expect.poll(() => item.evaluate((element) => {
+              const { x, y, width, height } = element.getBoundingClientRect();
+              return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+            })).toBe(true);
+            await tapAt(page, await pointOf(item));
+          } else {
+            await page.keyboard.press(step);
+          }
+          // The person's time, not the page's.
+          await page.waitForTimeout(pace);
+        }
+        await endsAs(page, fixture, ending, LATER);
+      });
+    }
+  }
+});
 
 // The same comparison (ADR 04 Amendments 2026-12-24, "a press ends on the control it began on"): the chip before went during the touch, and
 // the click went to the chip that had moved under the finger.

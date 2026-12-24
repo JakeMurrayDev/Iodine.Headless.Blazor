@@ -16,6 +16,7 @@ import {
   getNodeChildren,
   getSession,
   LIST_KEPT_KEYS_KEY,
+  madeAgain,
   setOwnKeyHold,
   setOutsidePressGate,
   isTopmostOpenSession,
@@ -1330,6 +1331,23 @@ describe.each([false, true])('useClick (synchronous: %s)', (synchronous) => {
 
   // The consumer's declined onmousedown (M5 track 2): Blazor dispatches the mousedown before a frame- or touch-deferred
   // press fires, so the press says it was deferred and C# takes the consumer's verdict from that dispatch.
+  // ADR 04 Amendments 2026-12-24, "a tap waits as a press does": the keys behind it met the closed popup a delay longer.
+  it.each(['mousedown', 'click'] as const)('port: a tap that waited behind a choice opens at its %s, made again, without the touch delay', (event) => {
+    vi.useFakeTimers();
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    const { popup, reference } = App({ click: { event, touchOpenDelay: 100 } });
+
+    reference.dispatchEvent(createPointerEvent('pointerdown', 'touch'));
+    reference.dispatchEvent(madeAgain(createMouseEvent('mousedown')));
+    reference.dispatchEvent(madeAgain(createMouseEvent('click')));
+    runFrames();
+
+    expect(popup.open).toBe(true);
+  });
+
   it('port: a press deferred to a frame or a touch delay is marked deferred, and a press inside its event is not', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
@@ -3862,6 +3880,37 @@ describe('useDismiss', () => {
       await vi.advanceTimersByTimeAsync(50);
 
       expect(seen).toEqual(['Escape@popup', 'ArrowDown@trigger', 'Enter@trigger']);
+    });
+
+    // ADR 04 Amendments 2026-12-24, "a tap waits as a press does": a finger's `pointerdown` can begin a scroll, and dropped the keys.
+    it.each([
+      ['a press drops', 'mouse', ['pointerdown'], []],
+      ['a finger that scrolls leaves', 'touch', ['pointerdown', 'pointercancel'], ['ArrowDown@trigger']],
+      ['a tap drops', 'touch', ['pointerdown', 'pointerup', 'mousedown'], []],
+      ['a tap whose pointerdown a listener prevented drops', 'touch', ['pointerdown', 'pointerup', 'click'], []],
+    ])('port: on Server %s the keys behind an Escape', async (_, pointerType, events, expected) => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      const floating = element('div');
+      floating.tabIndex = -1;
+      popup.attachFloating(floating);
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(`${event.key}@trigger`));
+      floating.focus();
+      keyDown(floating);
+      keyDown(floating, { key: 'ArrowDown' });
+      for (const type of events) {
+        floating.dispatchEvent(type.startsWith('pointer') ? new PointerEvent(type, { bubbles: true, isPrimary: true, pointerType }) : new MouseEvent(type, { bubbles: true, detail: 1 }));
+      }
+
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      floating.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(seen).toEqual(expected);
     });
 
     // The Combobox's titles of reopening during the close animation: in Base UI a letter typed into the input after the Escape

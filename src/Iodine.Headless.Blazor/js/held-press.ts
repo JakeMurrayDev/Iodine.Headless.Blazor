@@ -14,9 +14,11 @@
 // gives; then the keys run where the focus is, as the keys behind an Escape do (`interactions`). A key the page cannot run again
 // in the same way (`behindEscapeKindOf`'s `leave`) drops the press and the keys, as it drops those behind an Escape: they leave
 // nothing chosen. A wait that has gone wrong ends with the channel's bound, which drops them too.
+// A finger's `pointerdown` can begin a scroll, so a tap is held from its mouse events on, which the browser makes together once the finger
+// has lifted, and only for a tap (ADR 04 Amendments 2026-12-24, "a tap waits as a press does"). Its pointer and touch events have gone out.
 // WebAssembly commits the choice inside the key, and holds nothing.
 import { activeElement, backdropCutoutId, contains, getTarget, isElement, isHTMLElement, ownerDocument, ownerWindow } from './dom';
-import { behindEscapeKindOf, isHeldKeyRun, isTypeableElement, keepBehindEscape, keptKeyOf, keysBehindChoice, runKeyBehindEscape, setWaitsBehindChoice, swallowKeyUps, type HeldKeptKey } from './interactions';
+import { behindEscapeKindOf, isHeldKeyRun, isTypeableElement, keepBehindEscape, keptKeyOf, keysBehindChoice, madeAgain, runKeyBehindEscape, setWaitsBehindChoice, swallowKeyUps, type HeldKeptKey } from './interactions';
 import { platform } from './platform';
 
 /** A part whose presses wait behind a choice: a Select's Positioner and a Menu's list, and their triggers before those attach. */
@@ -75,6 +77,8 @@ interface AimedControl {
 /** One held press: its point and buttons, and how far it has gone. */
 interface HeldPress {
   readonly init: PointerEventInit;
+  /** The finger's `pointerdown`, for a tap: its mouse events and its click are made again, or its click alone where a listener prevented that. */
+  readonly tap: PointerEvent | null;
   /** What the press was aimed at, under a backdrop too, and where that was: the choice can move it, as the trigger shows another label. */
   readonly aim: { readonly element: Element; readonly bounds: DOMRect; readonly control: AimedControl } | null;
   /** Whether its `pointerup` (or `pointercancel`) came. */
@@ -165,8 +169,11 @@ function aimedNow({ element, control: { says, list } }: NonNullable<HeldPress['a
   return same ?? (element.isConnected ? null : element);
 }
 
-function heldPressOf(event: PointerEvent): HeldPress {
-  const { clientX, clientY, screenX, screenY, ctrlKey, shiftKey, altKey, metaKey, pointerId, pointerType } = event;
+// The press an event begins: its pointer's, or a tap's first mouse event, which names no pointer.
+function heldPressOf(event: MouseEvent, down: PointerEvent): HeldPress {
+  const { clientX, clientY, screenX, screenY, ctrlKey, shiftKey, altKey, metaKey } = event;
+  const { pointerId, pointerType } = down;
+  const tap = pointerType === 'touch' ? down : null;
   const target = getTarget(event);
   // The backdrop and the Positioner, which covers more than its popup, have that role.
   const covered = isElement(target) && target.getAttribute('role') === 'presentation';
@@ -175,7 +182,8 @@ function heldPressOf(event: PointerEvent): HeldPress {
   return {
     aim: element === null ? null : { element, bounds: element.getBoundingClientRect(), control: { says: saysOf(element), list: isOption(element) ? element.closest('[role="listbox"], [role="grid"]') : null } },
     init: { clientX, clientY, screenX, screenY, ctrlKey, shiftKey, altKey, metaKey, pointerId, pointerType, isPrimary: true, width: 1, height: 1 },
-    ended: false,
+    tap,
+    ended: tap !== null,
     settled: false,
     canceled: false,
   };
@@ -207,34 +215,75 @@ export function addPressOwner(owner: PressOwner): () => void {
 function hearPresses(win: Window): () => void {
   let entry = pressHearers.get(win);
   if (entry === undefined) {
-    const onPointerDown = (event: PointerEvent): void => {
-      if (replaying || !isPersons(event) || !isHeldPressKind(event)) {
-        return;
-      }
+    // The press an event begins, held when something it comes behind still waits.
+    const holdFrom = (event: MouseEvent, pressOf: () => HeldPress): HeldPress | null => {
       const hold = pressHolds.get(win);
       if (hold !== undefined) {
         stopEvent(event);
+        const press = pressOf();
         // A pointer presses again only after its release, which the page can miss: that press is over, and makes nothing.
-        for (const missed of hold.presses.filter(({ ended, init }) => !ended && init.pointerId === event.pointerId)) {
+        for (const missed of hold.presses.filter(({ ended, init }) => !ended && init.pointerId === press.init.pointerId)) {
           missed.ended = missed.settled = missed.canceled = true;
         }
-        hold.presses.push(heldPressOf(event));
-        return;
+        hold.presses.push(press);
+        return press;
       }
       const target = getTarget(event);
       if (!isElement(target)) {
-        return;
+        return null;
       }
       // A press elsewhere waits for the keys pressed before it, when those wait for a choice.
       const owner = ownerBefore(target);
       const run = keyRuns.get(win);
       const after = run !== undefined && run.keys.length > 0 ? run : null;
-      if (owner !== null || after !== null || keysBehindChoice(win.document) !== null) {
-        stopEvent(event);
-        startPressHold(win, owner, heldPressOf(event), after);
+      if (owner === null && after === null && keysBehindChoice(win.document) === null) {
+        return null;
+      }
+      stopEvent(event);
+      const press = pressOf();
+      startPressHold(win, owner, press, after);
+      return press;
+    };
+    // A click comes in the same task as its `pointerup`, or as a tap's `mousedown`, when it comes at all.
+    const settleSoon = (press: HeldPress): void => {
+      const hold = pressHolds.get(win);
+      setTimeout(() => {
+        press.settled = true;
+        if (hold !== undefined) {
+          checkHold(hold);
+        }
+      }, 0);
+    };
+    // The finger that is or was last down, and what it was aimed at as it came down, by a page that had still to answer.
+    let finger: { readonly event: PointerEvent; readonly press: HeldPress | null } | null = null;
+    const onPointerDown = (event: PointerEvent): void => {
+      if (replaying || !isPersons(event)) {
+        return;
+      }
+      const target = getTarget(event);
+      if (event.pointerType === 'touch' && event.isPrimary !== false) {
+        const waits = pressHolds.has(win) || keyRuns.has(win) || keysBehindChoice(win.document) !== null || (isElement(target) && ownerBefore(target) !== null);
+        finger = { event, press: waits ? heldPressOf(event, event) : null };
+        return;
+      }
+      finger = null;
+      if (isHeldPressKind(event)) {
+        holdFrom(event, () => heldPressOf(event, event));
+      }
+    };
+    // The first mouse event of a tap, whose other events come with it. It is the click where a listener prevented the `pointerdown`.
+    const onTap = (event: MouseEvent, { event: down, press }: NonNullable<typeof finger>): void => {
+      finger = null;
+      const held = holdFrom(event, () => press ?? heldPressOf(event, down));
+      if (held !== null) {
+        settleSoon(held);
       }
     };
     const onPointerEnd = (event: PointerEvent): void => {
+      // The finger scrolls, and makes no press.
+      if (event.type === 'pointercancel' && event.pointerId === finger?.event.pointerId) {
+        finger = null;
+      }
       const hold = pressHolds.get(win);
       const press = hold?.presses.find((held) => !held.ended && held.init.pointerId === event.pointerId);
       if (replaying || !isPersons(event) || hold === undefined || press === undefined) {
@@ -243,14 +292,14 @@ function hearPresses(win: Window): () => void {
       stopEvent(event);
       press.ended = true;
       press.canceled = event.type === 'pointercancel';
-      // A click comes in the same task as its `pointerup`, when it comes at all.
-      setTimeout(() => {
-        press.settled = true;
-        checkHold(hold);
-      }, 0);
+      settleSoon(press);
     };
     // The compatibility mouse events and the clicks of the held presses, which no listener of the page hears either.
     const onMouse = (event: MouseEvent): void => {
+      if (finger !== null && (event.type === 'mousedown' || (event.type === 'click' && event.detail > 0)) && !replaying && isPersons(event) && event.button === 0) {
+        onTap(event, finger);
+        return;
+      }
       const hold = pressHolds.get(win);
       if (replaying || !isPersons(event) || hold === undefined || event.button !== 0) {
         return;
@@ -511,7 +560,7 @@ function meetsAnother(win: Window, target: Element, { aim }: HeldPress): boolean
 const isOwned = (win: Window, element: Element): boolean => partsIn(win).some((part) => part.owns(element));
 
 // A held press made again at its point: on what is there now, with the focus a press gives (its nearest focusable ancestor,
-// or none) when no listener prevented its `mousedown`, and a click.
+// or none) when no listener prevented its `mousedown`, and a click. A tap's pointer events have gone out as they came.
 function runPress(doc: Document, press: HeldPress): void {
   const init = movedInit(press);
   const { clientX = 0, clientY = 0 } = init;
@@ -527,16 +576,18 @@ function runPress(doc: Document, press: HeldPress): void {
   const base: PointerEventInit = { ...init, bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 };
   replaying = true;
   try {
-    const pointerRuns = target.dispatchEvent(new PointerEventOf('pointerdown', { ...base, buttons: 1, pressure: 0.5 }));
-    const mouseRuns = pointerRuns && target.dispatchEvent(new win.MouseEvent('mousedown', { ...base, buttons: 1 }));
+    const pointerRuns = press.tap !== null ? !press.tap.defaultPrevented : target.dispatchEvent(madeAgain(new PointerEventOf('pointerdown', { ...base, buttons: 1, pressure: 0.5 })));
+    const mouseRuns = pointerRuns && target.dispatchEvent(madeAgain(new win.MouseEvent('mousedown', { ...base, buttons: 1 })));
     if (mouseRuns) {
       focusByPress(doc, target);
     }
-    target.dispatchEvent(new PointerEventOf('pointerup', { ...base, buttons: 0, pressure: 0 }));
+    if (press.tap === null) {
+      target.dispatchEvent(new PointerEventOf('pointerup', { ...base, buttons: 0, pressure: 0 }));
+    }
     if (pointerRuns) {
       target.dispatchEvent(new win.MouseEvent('mouseup', { ...base, buttons: 0 }));
     }
-    target.dispatchEvent(new PointerEventOf('click', { ...base, buttons: 0 }));
+    target.dispatchEvent(madeAgain(new PointerEventOf('click', { ...base, buttons: 0 })));
   } finally {
     replaying = false;
   }

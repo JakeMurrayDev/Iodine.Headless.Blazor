@@ -3424,6 +3424,18 @@ const escapeHoldOfSession = new WeakMap<SessionRecord, EscapeHold>();
 
 // The keydowns and keyups the hold runs, which it never holds again.
 const runBehindEscape = new WeakSet<Event>();
+// The events of the presses that waited behind a choice and are made again.
+const pressesMadeAgain = new WeakSet<Event>();
+
+/**
+ * Notes that an event is of a press that waited and is made again (`held-press`).
+ * @param event The event.
+ * @returns The event.
+ */
+export function madeAgain<T extends Event>(event: T): T {
+  pressesMadeAgain.add(event);
+  return event;
+}
 
 // The keydowns and keyups of kept keys (`runKeptKeys`), which an Escape among them can hold again.
 const runKept = new WeakSet<Event>();
@@ -3597,14 +3609,31 @@ function escapeHoldAt(doc: Document, win: Window): EscapeHold {
       keyEvent.stopImmediatePropagation();
     }
   };
-  const onPress = (): void => endEscapeHold(current);
+  // A finger that comes down can scroll: its press begins with the first mouse event of a tap, unless `held-press` keeps that one. It is
+  // the click where a listener prevented the `pointerdown` (ADR 04 Amendments 2026-12-24, "a tap waits as a press does").
+  let finger = false;
+  const onPress = (press: PointerEvent): void => {
+    finger = press.pointerType === 'touch';
+    if (!finger) {
+      endEscapeHold(current);
+    }
+  };
+  const onTap = (): void => {
+    if (finger) {
+      endEscapeHold(current);
+    }
+  };
   win.addEventListener('keydown', onKeyDown, true);
   win.addEventListener('keyup', onKeyUp, true);
   win.addEventListener('pointerdown', onPress, true);
+  win.addEventListener('mousedown', onTap, true);
+  win.addEventListener('click', onTap, true);
   current.stops.push(() => {
     win.removeEventListener('keydown', onKeyDown, true);
     win.removeEventListener('keyup', onKeyUp, true);
     win.removeEventListener('pointerdown', onPress, true);
+    win.removeEventListener('mousedown', onTap, true);
+    win.removeEventListener('click', onTap, true);
   });
   return current;
 }
@@ -5140,10 +5169,11 @@ function createClickController(context: HandleContext): Controller {
     void call.catch(() => forgetRequest(record, number));
   };
 
-  // FLT-PTR-04: a touch open waits `touchOpenDelay`; a close never waits.
+  // FLT-PTR-04: a touch open waits `touchOpenDelay`; a close never waits. A tap that waited behind a choice has waited already, and the
+  // keys behind it meet the popup it opens (ADR 04 Amendments 2026-12-24, "a tap waits as a press does").
   const setOpenWithTouchDelay = (nextOpen: boolean, event: MouseEvent, target: HTMLElement, type: string | undefined, deferred = false) => {
     const touchOpenDelay = clickOptions()?.touchOpenDelay ?? 0;
-    if (nextOpen && type === 'touch' && touchOpenDelay > 0) {
+    if (nextOpen && type === 'touch' && touchOpenDelay > 0 && !pressesMadeAgain.has(event)) {
       touchOpenTimeout.start(touchOpenDelay, () => press(true, event, target, true));
     } else {
       press(nextOpen, event, target, deferred);
