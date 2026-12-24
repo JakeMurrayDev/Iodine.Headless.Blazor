@@ -4439,6 +4439,18 @@ describe('list navigation rows without a Base UI title (port)', () => {
       expect(waits()).toBe(true);
     });
 
+    // ADR 04 Amendments 2026-12-24, "a close asked for counts as closed for the trigger": the session did not hear of this close, so the press
+    // found the list open and asked for one more close. The arrow behind it opened a list that knew no arrow before.
+    it('port: on Server a press on the trigger behind a Tab that takes the open back asks for the open again', () => {
+      const { harness } = pending();
+      fireClick(harness.reference);
+      harness.popup.line.set('slow');
+      keyDown(harness.reference, 'Tab');
+      fireClick(harness.reference);
+      expect(harness.popup.requests.map(({ payload }) => payload['open'])).toEqual([true, true]);
+      harness.popup.line.set('up');
+    });
+
     // A popup kept mounted is on the page beside its trigger, where the browser's Tab would go next.
     it('port: a Tab that takes the open back passes the controls of the popup itself', () => {
       const { harness } = pending({ mountsWhileClosed: true });

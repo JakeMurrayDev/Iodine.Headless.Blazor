@@ -6102,6 +6102,62 @@ describe('port: a trigger request in flight (Server)', () => {
     expect([popup.open, presses(popup).at(-1), openingTriggerOf(session)]).toEqual([false, true, button]);
   });
 
+  // ADR 04 Amendments 2026-12-24, "a close asked for counts as closed for the trigger": Enter chooses, Enter opens the list again, Escape,
+  // a press on the trigger, ArrowDown, Enter. The page still gets an update of the choice's close, which says nothing about the Escape's.
+  it.each([
+    ['with its close', false],
+    ['ahead of its close', true],
+  ])('port: an update of the closed popup from before the open leaves the press behind an Escape the opening one, also once C# answers that Escape %s', (_, ahead) => {
+    const options = { commit: false, channelAnswers: true };
+    const popup = harness(options);
+    popup.attachSession({ session: { dismiss: {} } });
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    const session = getSession(popup.token)!;
+    press(button);
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    press(button);
+    popup.updateSession({ session: { ran: 1 } });
+    const behindEach = [openingTriggerOf(session)];
+    options.commit = true;
+    if (ahead) {
+      popup.updateSession({ session: { ran: 1, answered: 1 } });
+      behindEach.push(openingTriggerOf(session));
+    }
+    popup.coalesce(() => {
+      popup.setOpen(false, 'escape-key');
+      popup.updateSession({ session: { ran: 1, answered: 1 } });
+    });
+
+    behindEach.push(openingTriggerOf(session));
+
+    expect([presses(popup), behindEach]).toEqual([[true, true], behindEach.map(() => button)]);
+  });
+
+  // Enter, a press on the page, a press on the trigger of a Select, ArrowDown, Enter: the trigger's focus closes an aligned list (SEL-FOC-07) in
+  // C#, ahead of the close the first press asked for.
+  it('port: a close C# makes itself is not the one asked for before a press, whose answer leaves that press the opening one', () => {
+    const options = { commit: true, channelAnswers: true };
+    const popup = harness(options);
+    popup.attachSession({ session: { dismiss: {} } });
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    const session = getSession(popup.token)!;
+    popup.setOpen(true, 'trigger-press', button.id);
+    options.commit = false;
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    press(button);
+    options.commit = true;
+    popup.setOpen(false, 'none');
+    const behindOwn = openingTriggerOf(session);
+    popup.coalesce(() => {
+      popup.setOpen(false, 'escape-key');
+      popup.updateSession({ session: { answered: 1 } });
+    });
+
+    expect([presses(popup).at(-1), behindOwn, openingTriggerOf(session)]).toEqual([true, button, button]);
+  });
+
   it('port: an Escape behind a press that opens the popup again is sent while the close before that press awaits C#', () => {
     const popup = harness({ commit: false });
     popup.attachSession({ session: { dismiss: {} } });

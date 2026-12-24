@@ -152,6 +152,8 @@ function answersSynchronously(twin: DotNetTwin): boolean {
 export interface Delivery {
   /** Whether C# took the message: its call settled, with a result or an error. */
   received: boolean;
+  /** Runs as C# has taken it, ahead of a later message of the same packet. */
+  onReceived?: () => void;
 }
 
 /**
@@ -164,6 +166,7 @@ export function deliveryOf(call: Promise<unknown>): Delivery {
   const delivery: Delivery = { received: false };
   const receive = () => {
     delivery.received = true;
+    delivery.onReceived?.();
   };
   call.then(receive, receive);
   return delivery;

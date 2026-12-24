@@ -56,6 +56,7 @@ import {
   openingTriggerOf,
   POPUP_INITIAL_FOCUS_KEY,
   releaseSession,
+  requestListClose,
   requestListOpen,
   runKeysAtFocus,
   setEscapeKeyHolder,
@@ -4035,7 +4036,7 @@ function stopDispatch(dispatch: KeyDispatch): void {
 
 function requestFocusOutClose(handle: ListHandle, event: KeyboardEvent | FocusEvent): void {
   noteCloseRequest(handle.session);
-  requestOpen(handle, false, 'focus-out', event, null);
+  requestListClose(handle.session, handle.channel, 'focus-out', () => requestOpen(handle, false, 'focus-out', event, null)!);
 }
 
 function requestOpen(handle: ListHandle, open: boolean, reason: 'list-navigation' | 'focus-out', event: KeyboardEvent | FocusEvent, trigger: Element | null): Delivery | null {

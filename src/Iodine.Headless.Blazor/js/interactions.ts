@@ -1270,7 +1270,8 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   const reference = record.domReferenceElement;
   const answered = role.answered ?? 0;
   let declined = false;
-  const answeredRequest = (relay !== null && relay.revision !== record.lastRevision) || answered !== record.answered;
+  const relayed = relay !== null && relay.revision !== record.lastRevision;
+  const answeredRequest = relayed || answered !== record.answered;
   const before = record.closeBefore;
   const claim = before === null ? record.closeInFlight : null;
   const closeWasInFlight = claim !== null || before !== null;
@@ -1291,7 +1292,7 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   record.mounted = mounted;
   // G4 of M5 track 5 (settled by the orchestrator 2026-11-04): a press still pending when the open it raced commits.
   let laterPress: PendingRequest | null = null;
-  if (relay !== null && relay.revision !== record.lastRevision) {
+  if (relayed) {
     if (before === null) {
       record.closeInFlight = null;
     }
@@ -1357,7 +1358,8 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   record.open = open;
   if (open) {
     record.typedOpen = null;
-  } else {
+  } else if (relayed && before?.reason === relay.reason) {
+    // An update that commits nothing can be from before the open that close is for, and C# can close the popup itself ahead of it.
     record.closeBefore = null;
   }
   // Design point 13.4 (1): C#'s answer replaces a hand-off's pending anchor with the active trigger it committed, or
@@ -2006,6 +2008,26 @@ export function claimSessionClose(session: InteractionSession, reason = 'focus-o
       notifyCloseSettled(record, outcomeOf(committed));
     }
   };
+}
+
+// ADR 04 Amendments 2026-12-24, "a close asked for counts as closed for the trigger": the session did not hear of a list's own close, so a
+// press on the trigger behind a Tab out of the opening list read the popup as open and asked for one more close.
+/**
+ * Claims the session's close for one a list asks for on its own twin, whose call C# answers behind the renders the close made.
+ * @param session The session.
+ * @param channel The list's channel.
+ * @param reason The reason the close is asked for.
+ * @param send Sends the request.
+ */
+export function requestListClose(session: InteractionSession, channel: TwinChannel, reason: string, send: () => Delivery): void {
+  const record = session as SessionRecord;
+  const claim = channel.synchronous ? null : claimClose(record, true, reason);
+  const delivery = send();
+  if (claim !== null) {
+    // A close that has committed has ended the claim by then.
+    delivery.onReceived = () => answerClose(record, claim, false);
+    awaitAnswer(record, channel, delivery);
+  }
 }
 
 /** A close a module dropped while another close of its session was in flight. */
