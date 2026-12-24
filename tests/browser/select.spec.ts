@@ -134,6 +134,11 @@ test('port: a Tab out of the trigger before the focus manager has loaded ends in
   await trigger.click();
   await expect(page.getByTestId('popup')).toBeVisible();
   await expect.poll(stalled.hits).toBeGreaterThan(0);
+  // Until the list has attached and heard of the open, a Tab moves on past the popup and closes it. The `composite` module says so on the trigger.
+  await expect.poll(() => trigger.evaluate((element) => {
+    const query = Object.getOwnPropertySymbols(element).find((symbol) => symbol.description === 'iodine.composite.shown-highlight-query');
+    return query === undefined ? 'no list' : (element as unknown as Record<symbol, () => number | null | 'opening'>)[query]!();
+  })).toBeNull();
   await page.keyboard.press('Tab');
   await expect(page.locator('[data-base-ui-focus-guard]:focus')).toHaveCount(1);
   await stalled.release();

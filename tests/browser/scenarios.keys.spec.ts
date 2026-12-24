@@ -17,6 +17,8 @@ type Ending = {
   wasm?: RegExp;
   /** The keys end on an open list: the first one still, one they opened again, or one they opened again more than once. */
   open?: 'still' | 'again' | 'reopened';
+  /** The last key runs in a list they opened again: at 300 ms one way that takes more round trips than one assertion waits. */
+  twice?: true;
   /** That list has no items, and the page hides it. */
   hidden?: true;
   /** What the input shows. */
@@ -40,6 +42,8 @@ const LATEST = ['15/100', '120/300'];
 // And the cell without a delay, on both render modes.
 const EVERY = ['120/0', ...LATE];
 const OPENS = { still: /^\+[a-z]+$/, again: /^\+[a-z]+ -[a-z]+ \+[a-z]+$/, reopened: /^\+[a-z]+( -[a-z]+ \+[a-z]+){2,}$/, closed: /^\+[a-z]+ (.* )?-[a-z]+$/ };
+// The list opened, closed and opened again, whatever came after.
+const OPENED_TWICE = /^\+[a-z]+ -[a-z]+ \+[a-z]+/;
 const rows: [List, string, Ending, string[]][] = [
   ['menu', 'Space Space', { ran: 'one' }, LATE],
   ['menu', 'Enter t Enter', { ran: 'two' }, LATE],
@@ -112,7 +116,7 @@ const rows: [List, string, Ending, string[]][] = [
   // its focus on the closing list until the exit ends (SelectPopup.tsx:482); there the Enter in the exit chooses Lima once
   // more as well (2026-12-20, artifacts/release-readiness/probes/baseui-select-1.9.0).
   ['select', 'Enter ArrowDown Enter Enter ArrowDown Enter', { ran: /^Lima( Lisbon| Lima)?$/ }, LATE],
-  ['menu', 'Enter Escape ArrowDown ArrowUp ArrowUp Enter', { ran: 'two' }, LATE],
+  ['menu', 'Enter Escape ArrowDown ArrowUp ArrowUp Enter', { ran: 'two', twice: true }, LATE],
   ['file', 'Enter ArrowRight Escape ArrowLeft Enter Enter', { ran: 'new' }, LATE],
   ['chips', 'l Enter l Escape ArrowUp Enter', { ran: 'Paris', open: 'reopened' }, LATE],
   ['combobox', 'b Enter b ArrowDown Enter', { ran: /^(Berlin)?$/ }, LATE],
@@ -142,7 +146,7 @@ for (const { delay, pace } of [
   test.describe(`${pace} ms a key, ${delay} ms one way`, () => {
     test.beforeEach(({ mode }) => test.skip(mode === 'wasm' && delay > 0, 'no circuit'));
 
-    for (const [list, keys, { ran: ranOnServer = '', wasm, open, hidden = false, text, focus = list }, changed] of rows) {
+    for (const [list, keys, { ran: ranOnServer = '', wasm, open, twice = false, hidden = false, text, focus = list }, changed] of rows) {
       test(`${list}: ${keys}`, sameOnRc2(!changed.includes(`${pace}/${delay}`)), async ({ page, mode }) => {
         const ran = mode === 'wasm' && wasm !== undefined ? wasm : ranOnServer;
         const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay });
@@ -152,6 +156,9 @@ for (const { delay, pace } of [
         for (const key of keys.split(' ')) {
           await page.keyboard.press(key);
           await page.waitForTimeout(pace);
+        }
+        if (twice) {
+          await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENED_TWICE);
         }
         // The root's log is written as C# runs the close, so nothing is on its way to open the list afterwards.
         await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS[open ?? 'closed']);
