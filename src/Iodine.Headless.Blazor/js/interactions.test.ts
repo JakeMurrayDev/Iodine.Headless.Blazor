@@ -2287,6 +2287,26 @@ describe('useDismiss', () => {
       expect(popup.open).toBe(true);
     });
 
+    // ADR 04 Amendments 2026-12-24, "a press on the trigger behind one on the page": the press on the page still waited for the popup, so the one
+    // on the trigger closed it, and Base UI's opens it again.
+    it.each([
+      ['opens the popup again', {}, [[true, 'trigger-press'], [false, 'outside-press'], [true, 'trigger-press']]],
+      ['closes a popup that presses on the page leave open', { outsidePress: false }, [[true, 'trigger-press'], [false, 'trigger-press']]],
+    ])('port: on Server a press on the trigger behind one on the page, before the open has come, %s', async (_, dismiss, expected) => {
+      const popup = harness({ channelAnswers: true });
+      popup.attachSession({ session: { dismiss } });
+      const button = element('button');
+      popup.attachTrigger(button, { trigger: { click: {} } });
+      popup.line.set('slow');
+      userClick(button);
+      userClick(element('button'));
+      userClick(button);
+      popup.line.set('up');
+      popup.attachFloating(element('div'));
+
+      await vi.waitFor(() => expect(popup.changes.map(({ open, details }) => [open, details.reason])).toEqual(expected));
+    });
+
     // Combobox's exemptions (AriaCombobox.tsx:1396-1410; CMB-DIS-01), M5 track 2: a press inside the Trigger, the Clear, the
     // Chips or the InputGroup, named by id, is not outside.
     it('port: a press inside an element the exemption list names is not outside, and a press elsewhere is', () => {

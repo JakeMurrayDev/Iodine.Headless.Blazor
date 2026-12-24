@@ -143,12 +143,23 @@ const CLOSED: typeof REOPENED = [
   ['Popover', { case: 'popover' }, '@trigger @trigger Enter x', { open: true, text: 'x', focus: 'inside' }],
 ];
 
+// ADR 04 Amendments 2026-12-24, "a press on the trigger behind one on the page": in Base UI the press on the page has closed the popup, and the one
+// on the trigger opens it again. On Server the first still waited for the popup, so the second closed it.
+const PRESSED_AGAIN: typeof REOPENED = [
+  ['Popover', { case: 'popover' }, 'Enter @plain @trigger', { open: true, focus: 'inside' }],
+  ['Popover', { case: 'popover' }, 'Enter @plain @trigger x', { open: true, text: 'x', focus: 'inside' }],
+  ['Dialog', { case: 'dialog' }, 'Enter @plain @trigger x', { open: true, text: 'x', focus: 'inside' }],
+  ['Menu', { case: 'menu' }, 'Enter @plain @trigger ArrowDown Enter', { open: false, ran: 'New', focus: 'trigger' }],
+  ['Menubar', { case: 'menubar' }, 'Enter @plain @trigger ArrowDown Enter', { open: false, ran: 'New', focus: 'trigger' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'Enter @plain @trigger l ArrowDown Enter', { open: false, ran: 'Oslo', focus: 'trigger' }],
+];
+
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
   ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),
   ...PRESSED_OUTSIDE.map((row) => [row, [[30, 50], [60, 100], [110, 100], [220, 100]]] as const),
   ...PLACED.map((row) => [row, [[110, 50], [110, 100], [150, 100], [220, 100]]] as const),
-  ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG, ...OPENED, ...FILTERED, ...CLOSED].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
+  ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG, ...OPENED, ...FILTERED, ...CLOSED, ...PRESSED_AGAIN].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
 ];
 
 async function endOf(page: Page, expected: Ending): Promise<Ending> {

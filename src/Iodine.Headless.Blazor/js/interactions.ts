@@ -3240,11 +3240,46 @@ export function awaitsCloseAt(element: Element): boolean {
     if (record.domReferenceElement !== element && !record.triggerElements.hasElement(element)) {
       continue;
     }
-    if (awaitsClose(record) || (record.slots.get('dismiss') as DismissState | undefined)?.pendingPresses.some(({ event }) => isPressOutside(record, event)) === true) {
+    if (awaitsClose(record) || awaitsJudgement(record)) {
       return true;
     }
   }
   return false;
+}
+
+// Whether a press on the page, made before the popup attached, has still to be judged by it, which can close it.
+function awaitsJudgement(record: SessionRecord): boolean {
+  return (record.slots.get('dismiss') as DismissState | undefined)?.pendingPresses.some(({ event }) => isPressOutside(record, event)) === true;
+}
+
+// ADR 04 Amendments 2026-12-24, "a press on the trigger behind one on the page": in Base UI the press on the page has closed the popup, and the
+// one on the trigger opens it again. On Server the popup had still to judge the first, so the second closed it. It waits, with its keys.
+function holdBehindRecordedPress(record: SessionRecord, channel: TwinChannel, trigger: Element, press: () => void): boolean {
+  if (!awaitsJudgement(record)) {
+    return false;
+  }
+  const win = ownerWindow(trigger);
+  let waits = true;
+  const run = (): void => {
+    if (waits) {
+      waits = false;
+      stop();
+      press();
+    }
+  };
+  const look = (): void => {
+    if (waits && awaitsJudgement(record)) {
+      win.requestAnimationFrame(look);
+    } else {
+      run();
+    }
+  };
+  const stop = channel.whenAnswering(run);
+  win.requestAnimationFrame(look);
+  if (trigger.hasAttribute(CLICK_TRIGGER_ATTRIBUTE)) {
+    holdBehindAnswer([record], { pending: () => waits, holds: () => true });
+  }
+  return true;
 }
 
 // Whether a recorded press lies outside the triggers and the reference; whether it lies in the popup is judged once that attaches.
@@ -4940,7 +4975,7 @@ function createClickController(context: HandleContext): Controller {
         press(nextOpenFor(event), event, target, true, interactionType);
       }
     };
-    if (!channel.synchronous && holdPress(record, again)) {
+    if (!channel.synchronous && (holdPress(record, again) || (!nextOpen && holdBehindRecordedPress(record, channel, element, again)))) {
       return;
     }
     const options = clickOptions();
