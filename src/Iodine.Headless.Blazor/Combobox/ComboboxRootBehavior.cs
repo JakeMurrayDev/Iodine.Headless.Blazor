@@ -50,6 +50,7 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
     private IFloatingNodeContext? floatingParent;
     private PartIdGenerator? ids;
     private bool applied;
+    private string? appliedForm;
     private bool applying;
     private FieldRootContext? listenedField;
     private FormTwin? formTwin;
@@ -234,12 +235,14 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
         int selection = store.State.SelectionRevision;
         ComboboxSettings before = ComboboxSettings.Of(store.State);
         store.ApplyInputs(next, field?.Disabled ?? false, field?.Labelable.ControlId);
-        if (applied && before != ComboboxSettings.Of(store.State))
+        // The input and the trigger name the form to their handles too, and no selector carries it.
+        if (applied && (before != ComboboxSettings.Of(store.State) || !string.Equals(appliedForm, next.Form, StringComparison.Ordinal)))
         {
             ids!.ConfigurationChanged();
         }
 
         applied = true;
+        appliedForm = next.Form;
         store.ApplyOpenParameters(store.OpenState.IsControlled ? store.OpenState.Value : null, next.DefaultOpen);
         if ((store.ValueState.IsControlled || store.ValuesState.IsControlled) && store.State.SelectionRevision == selection && store.SelectionMoved)
         {

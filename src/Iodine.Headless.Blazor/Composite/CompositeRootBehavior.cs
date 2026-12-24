@@ -227,7 +227,7 @@ internal sealed class CompositeRootBehavior : IDisposable
     /// </value>
     public Func<EventSnapshot, DecisionPolicy>? SelectionDecider { get; set; }
 
-    /// <summary>Gets what answers a key or a click that closes the list's popup (<see cref="CompositeTwin.CloseSettler"/>).</summary>
+    /// <summary>Gets what answers a key or a click that closes the list's popup, and a letter that chooses on the closed list (<see cref="CompositeTwin.CloseSettler"/>).</summary>
     /// <value>The function, or <see langword="null"/> for a list without such items.</value>
     public Func<Task>? CloseSettler { get; init; }
 

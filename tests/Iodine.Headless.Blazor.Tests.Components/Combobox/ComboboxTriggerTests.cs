@@ -414,6 +414,64 @@ public sealed class ComboboxTriggerTests : IDisposable
         Assert.DoesNotContain("\"typeahead\":", options, StringComparison.Ordinal);
     }
 
+    // ADR 04 Amendments 2026-12-24, "a submission waits for a letter that chooses on a closed ComboboxTrigger": on a busy circuit the render that
+    // brings the value the application took comes a round trip after its callback, and the form posts the hidden input's.
+    [Fact(DisplayName = "port: the letter that chooses on the closed trigger is answered once the hidden input has its value")]
+    [Trait("Requirement", "CMB-KEY-12")]
+    public async Task The_letter_that_chooses_is_answered_once_the_hidden_input_has_its_value()
+    {
+        IRenderedComponent<BusyScreen<string?>> screen = test.Context.Render<BusyScreen<string?>>(p => p
+            .Add(x => x.Value, "apple")
+            .Add(x => x.ChildContent, screen => builder =>
+            {
+                builder.OpenComponent<ComboboxHarness>(0);
+                builder.AddComponentParameter(1, nameof(ComboboxHarness.RootParameters), new Dictionary<string, object?>
+                {
+                    ["Items"] = (IReadOnlyList<string>)["apple", "banana"],
+                    ["Value"] = screen.Value,
+                    ["ValueChanged"] = screen.ValueChanged,
+                });
+                builder.AddComponentParameter(2, nameof(ComboboxHarness.InputInsidePopup), true);
+                builder.AddComponentParameter(3, nameof(ComboboxHarness.Extra), (RenderFragment)(extra =>
+                {
+                    extra.OpenComponent<ComboboxTrigger>(0);
+                    extra.CloseComponent();
+                }));
+                builder.CloseComponent();
+            }));
+        List<string?> answered = [];
+        Task answer = Task.CompletedTask;
+
+        await screen.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            answer = AnswerAsync();
+            answered.Add(answer.IsCompleted ? "at once" : "later");
+        });
+        await answer;
+
+        Assert.Equal(["later", "banana"], answered);
+
+        async Task AnswerAsync()
+        {
+            await TypeaheadTwin().OnListMatch($$"""{"index":1,"event":{{ComboboxTestContext.Key("b")}}}""");
+            // A single value reaches the hidden input through the form module.
+            string sent = test.Snap(test.FormHandle, "update").Select(update => (string)update.Arguments[0]!).LastOrDefault(options => options.Contains("\"value\":", StringComparison.Ordinal)) ?? string.Empty;
+            answered.Add(sent.Contains("\"value\":\"banana\"", StringComparison.Ordinal) ? "banana" : sent);
+        }
+    }
+
+    [Theory(DisplayName = "port: the trigger names the root's hidden input to its module where the root names a form")]
+    [InlineData(null, false)]
+    [InlineData("elsewhere", true)]
+    [Trait("Requirement", "CMB-KEY-12")]
+    public void The_trigger_names_the_hidden_input_where_the_root_names_a_form(string? form, bool named)
+    {
+        Render(new() { ["Items"] = (IReadOnlyList<string>)["apple", "banana"], ["Form"] = form }, Layout.InputInside);
+
+        JSRuntimeInvocation attach = test.Snap(test.Combobox, "attach").Last(attach => attach.Arguments[1] is string json && json.Contains("\"part\":\"trigger\"", StringComparison.Ordinal));
+        Assert.Equal(named, ((string)attach.Arguments[1]!).Contains("\"submitFormElement\":0", StringComparison.Ordinal));
+    }
+
     private static IElement Trigger(IRenderedComponent<ComboboxHarness> cut) => cut.Find("[data-testid=trigger]");
 
     private string TypeaheadOptions()

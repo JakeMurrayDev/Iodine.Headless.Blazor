@@ -1181,7 +1181,7 @@ describe('select module: a form submitted behind a choice (port titles)', () => 
     const { trigger, hidden, submit, sent, answer, asked } = city();
     const [element, heard] = vi.mocked(hearListMatch).mock.calls[0]!;
     expect(element).toBe(trigger);
-    heard!();
+    heard!({ received: false });
     submit.click();
     expect(sent).toEqual([]);
     hidden.value = 'Oslo';

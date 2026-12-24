@@ -9,7 +9,7 @@ import { expect, test } from './helpers/test';
 
 const CITIES = 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis';
 
-/** The root, the keys and presses (`@<test id>`, `#<name>` for a chip's remove button, `%<name>` for an option; `~<test id>` waits for the focus there), what the form sends and what C# has heard by then. */
+/** The root, the keys and presses (`@<test id>`, `#<name>` for a chip's remove button, `%<name>` for an option; `!<test id>` puts the focus there, `~<test id>` waits for it), what the form sends and what C# has heard by then. */
 const rows: [Record<string, string>, string, string, string][] = [
   [{}, 'l ArrowDown Enter @submit', 'city=Oslo', 'Oslo:item-press'],
   [{}, 'l ArrowDown Enter Tab Enter', 'city=Oslo', 'Oslo:item-press'],
@@ -26,6 +26,11 @@ const rows: [Record<string, string>, string, string, string][] = [
   // The keys right behind the press that opens the popup, before the input has the focus.
   [{ popupInput: 'true', trigger: 'true' }, '@trigger l ArrowDown Enter @submit', 'city=Oslo', 'Oslo:item-press'],
   [{ popupInput: 'true', trigger: 'true' }, '@trigger l ArrowDown Enter Tab Enter', 'city=Oslo', 'Oslo:item-press'],
+  // A letter on the closed trigger chooses (ADR 04 Amendments 2026-12-24, "a submission waits for a letter that chooses on a closed
+  // ComboboxTrigger").
+  [{ popupInput: 'true', trigger: 'true' }, '!trigger o @submit', 'city=Oslo', 'Oslo:none'],
+  [{ popupInput: 'true', trigger: 'true', defaultValue: 'Bern' }, '!trigger l Tab Enter', 'city=Lima', 'Lima:none'],
+  [{ trigger: 'true' }, '!trigger o @submit', 'city=Oslo', 'Oslo:none'],
   [{ case: 'chips', defaultValues: 'Bern' }, 'l ArrowDown Enter @submit', 'city=Bern&city=Oslo', 'Bern,Oslo:item-press'],
   [{ case: 'chips', defaultValues: 'Bern,Oslo' }, 'Backspace @submit', 'city=Bern', 'Bern:none'],
   [{ case: 'chips', defaultValues: 'Bern,Oslo' }, 'ArrowLeft Delete @submit', 'city=Bern', 'Bern:none'],
@@ -63,6 +68,10 @@ for (const [query, steps, sent, heard] of rows) {
           await page.getByTestId(step.slice(1)).click();
         } else if (step.startsWith('#')) {
           await page.getByRole('button', { name: `Remove ${step.slice(1)}` }).click();
+        } else if (step.startsWith('!')) {
+          await page.getByTestId(step.slice(1)).focus();
+          // The first letter finds the items once the page has them.
+          await page.waitForTimeout(3 * delay);
         } else if (step.startsWith('~')) {
           await expect(page.getByTestId(step.slice(1))).toBeFocused();
         } else if (step.startsWith('%')) {

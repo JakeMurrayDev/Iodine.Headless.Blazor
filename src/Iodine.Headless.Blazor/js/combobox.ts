@@ -21,7 +21,7 @@
 //   (KEY-07..10). The clear's: the press default; the chip removes': the press default and the `remove` point.
 // Transcribed from Base UI v1.9.0: combobox/input/ComboboxInput.tsx:212-430, combobox/root/AriaCombobox.tsx:681-707,
 // combobox/popup/ComboboxPopup.tsx:85-99, combobox/item/ComboboxItem.tsx:146-185, combobox/utils/parts.ts:46-58.
-import { dropListKeys, expectListOpen, highlightListEdge, holdListKey, isListKeyHeld, keepHeldKeys, listHighlightActs, listHoldsKeys, listShownHighlight, setCloseBehindOwnKeys, setPointerBehindOwnKeys } from './composite';
+import { dropListKeys, expectListOpen, hearListMatch, highlightListEdge, holdListKey, isListKeyHeld, keepHeldKeys, listHighlightActs, listHoldsKeys, listShownHighlight, setCloseBehindOwnKeys, setPointerBehindOwnKeys } from './composite';
 import { activeElement, closest, contains, getTarget, isHTMLElement, isMouseWithinBounds, isScrollableY, ownerWindow, platform as runtimePlatform } from './dom';
 import { eventInfo } from './event-info';
 import { dropAwaitedFocusOut, dropReferenceFocusOut, noteReferenceFocusOut, returnReferenceFocus } from './focus-manager';
@@ -2338,7 +2338,7 @@ const MAX_KEPT_KEYS = 64;
 // and, with the input outside the popup, keeps the focus there. A press while closed with the input inside the popup waits
 // for its release once: a release away from the trigger, the popup and the list, and more than 5px outside the trigger's
 // bounds, cancels the open (`cancel-open`). A release after the trigger left the document is ignored.
-function attachTrigger(element: HTMLElement, initial: ComboboxOptions, channel: TwinChannel): TwinHandle {
+function attachTrigger(element: HTMLElement, initial: ComboboxOptions, channel: TwinChannel, initialReferences?: TwinReferences): TwinHandle {
   let options = initial;
   (element as ComboboxElement)[ownWaitKey] = true;
   let pointerType = '';
@@ -2432,6 +2432,22 @@ function attachTrigger(element: HTMLElement, initial: ComboboxOptions, channel: 
     owns: (target) => contains(element, target),
     whenAnswering: (callback) => channel.whenAnswering(callback),
   });
+
+  // ADR 04 Amendments 2026-12-24, "a submission waits for a letter that chooses on a closed ComboboxTrigger": in Base UI the hidden input has
+  // the value once the letter's keydown is over (CMB-KEY-12). On Server C# answers the letter behind the renders its choice made.
+  let hidden = resolveReference<HTMLInputElement>(initialReferences, initial.submitFormElement);
+  let chosen: Delivery | null = null;
+  let stopWatch = (): void => {};
+  const submits = channel.synchronous ? null : holdSubmits(element, { form: () => hidden?.form ?? element.closest('form'), behind: () => chosen?.received === false });
+  if (submits !== null) {
+    hearListMatch(element, (report) => {
+      chosen = report;
+      stopWatch();
+      stopWatch = channel.whenLost(report, () => {
+        chosen = null;
+      });
+    });
+  }
 
   // The kept keys run on the trigger, as they would have without the keeping, while it still has the focus: at C#'s answer
   // to a press whose open it ran without committing (the consumer canceled it), as Base UI's keys reach the closed
@@ -2643,8 +2659,9 @@ function attachTrigger(element: HTMLElement, initial: ComboboxOptions, channel: 
   element.addEventListener('keyup', onKeyUpCapture, true);
   element.addEventListener('keydown', onKeyDown);
   return {
-    update(optionsJson: string) {
+    update(optionsJson: string, references?: TwinReferences) {
       options = parseOptions<ComboboxOptions>(optionsJson);
+      hidden = resolveReference<HTMLInputElement>(references, options.submitFormElement);
       // A popup that opened and closed again before its input took the focus leaves the keys nowhere to go.
       if (keeping && options.open) {
         openSeen = true;
@@ -2656,6 +2673,11 @@ function attachTrigger(element: HTMLElement, initial: ComboboxOptions, channel: 
       stopWaiting();
       stopKeeping();
       removePressOwner();
+      if (submits !== null) {
+        hearListMatch(element, null);
+        stopWatch();
+        submits.dispose();
+      }
       keptCodes.clear();
       element.removeEventListener('pointerdown', trackPointer);
       element.removeEventListener('pointerenter', trackPointer);
@@ -2938,7 +2960,7 @@ export function createAttach(platform: Platform): typeof attach {
         handle = attachList(element, options, channel);
         break;
       case TRIGGER_PART:
-        handle = attachTrigger(element, options, channel);
+        handle = attachTrigger(element, options, channel, references);
         break;
       case INPUT_GROUP_PART:
         handle = attachInputPress(element, options, channel, true);

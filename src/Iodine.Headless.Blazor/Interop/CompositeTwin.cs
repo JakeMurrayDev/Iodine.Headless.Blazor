@@ -85,9 +85,9 @@ internal sealed class CompositeTwin(IJSRuntime jsRuntime)
     /// </value>
     public Func<EventSnapshot, DecisionPolicy>? LeaveDecider { get; set; }
 
-    /// <summary>Gets or sets what answers a key or a click that closes the list's popup.</summary>
+    /// <summary>Gets or sets what answers a key or a click that closes the list's popup, and a letter that chooses on the closed list.</summary>
     /// <value>
-    /// A function whose task completes once the renders the close made are on their way to the page;
+    /// A function whose task completes once the renders the close or the choice made are on their way to the page;
     /// <see langword="null"/> answers at once.
     /// </value>
     public Func<Task>? CloseSettler { get; set; }
@@ -200,12 +200,14 @@ internal sealed class CompositeTwin(IJSRuntime jsRuntime)
 
     /// <summary>Receives a typeahead match of a closed list.</summary>
     /// <param name="payloadJson">The JSON of a <see cref="CompositeListMatch"/>.</param>
+    /// <returns>A task that completes once the renders the match made are on their way to the page.</returns>
     /// <exception cref="System.Text.Json.JsonException">The payload is not valid.</exception>
     [JSInvokable]
-    public void OnListMatch(string payloadJson)
+    public Task OnListMatch(string payloadJson)
     {
         CompositeListMatch match = Deserialize(payloadJson, IodineJsonContext.Default.CompositeListMatch);
         ListMatched?.Invoke(match);
+        return CloseSettler?.Invoke() ?? Task.CompletedTask;
     }
 
     /// <summary>Receives the question behind a click on an item that closes the list's popup, which C# hears of from Blazor.</summary>

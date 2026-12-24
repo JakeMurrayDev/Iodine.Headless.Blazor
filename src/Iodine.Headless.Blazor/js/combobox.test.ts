@@ -5527,3 +5527,80 @@ describe('a submission behind what changes the value (port)', () => {
     }
   });
 });
+
+// The comparison with WebAssembly of 2026-12-24 (ADR 04 Amendments 2026-12-24, "a submission waits for a letter that chooses on a closed
+// ComboboxTrigger"): in Base UI the hidden input has the value of the letter's choice once its keydown is over.
+describe('combobox trigger: a form submitted behind a letter that chooses on it (port titles)', () => {
+  const cleanups: Array<() => void> = [];
+  afterEach(() => {
+    for (const cleanup of cleanups.splice(0)) {
+      cleanup();
+    }
+    resetInteractionsForTest();
+  });
+
+  const letter = (target: Element, key: string): boolean => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, composed: true }));
+
+  function city({ outside = false } = {}) {
+    const harness = createListHarness({
+      reference: 'button',
+      items: [],
+      list: { typeahead: { resetMs: 750, labels: ['Bern', 'Oslo', 'Lima'] } },
+      referenceExtra: { typeaheadOnly: true },
+    });
+    cleanups.push(() => harness.dispose());
+    const trigger = harness.reference as HTMLButtonElement;
+    trigger.type = 'button';
+    const form = document.createElement('form');
+    const hidden = document.createElement('input');
+    const submit = document.createElement('button');
+    form.append(hidden, submit);
+    document.body.append(form);
+    if (!outside) {
+      form.append(trigger);
+    }
+    const sent: string[] = [];
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      sent.push(hidden.value);
+    });
+    const handle = attach(trigger, options({ part: 'trigger', insidePopup: true, ...(outside && { submitFormElement: 0 }) }), createFakeTwin().twin, [hidden]);
+    handles.push(handle);
+    trigger.focus();
+    return { harness, trigger, hidden, submit, sent, handle };
+  }
+
+  it.each([
+    ['its own form', false],
+    ['the form the root names', true],
+  ])('port: on Server %s waits until C# has made the choice of the letter', async (_, outside) => {
+    const { harness, trigger, hidden, submit, sent } = city({ outside });
+    harness.popup.line.set('slow');
+    letter(trigger, 'o');
+    submit.click();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(sent).toEqual([]);
+
+    hidden.value = 'Oslo';
+    harness.popup.line.set('up');
+    await vi.waitFor(() => expect([harness.matches.map(({ index }) => index), sent]).toEqual([[1], ['Oslo']]));
+  });
+
+  it('port: on Server the form waits no longer for a trigger that left', () => {
+    const { harness, trigger, submit, sent, handle } = city();
+    harness.popup.line.set('slow');
+    letter(trigger, 'o');
+    submit.click();
+    const before = [...sent];
+    handle.dispose();
+    expect([before, sent]).toEqual([[], ['']]);
+  });
+
+  it('port: on Server a letter that chooses nothing holds no submission', () => {
+    const { harness, trigger, submit, sent } = city();
+    harness.popup.line.set('slow');
+    letter(trigger, 'x');
+    submit.click();
+    expect([harness.matches, sent]).toEqual([[], ['']]);
+  });
+});

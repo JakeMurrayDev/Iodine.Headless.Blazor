@@ -1555,7 +1555,7 @@ interface AttachedElement extends HTMLElement {
   [heldChoiceQuery]?: () => boolean;
   [heldBehindChoiceQuery]?: () => boolean;
   [shownHighlightQuery]?: () => number | null | 'opening';
-  [listMatchHeard]?: () => void;
+  [listMatchHeard]?: (report: Delivery) => void;
   [submenuArrival]?: () => void;
   [listHighlightClear]?: (event: Event | undefined) => boolean;
 }
@@ -2607,9 +2607,9 @@ export function listHoldsBehindChoice(element: Element): boolean {
  * Hears of each letter that chose an item on the closed list of a reference, behind the report of it: a form's submission waits for
  * that choice.
  * @param element The reference's element.
- * @param callback Runs behind the report, or `null` to stop.
+ * @param callback Runs behind the report, with its delivery, which C# answers behind the renders the choice made; or `null` to stop.
  */
-export function hearListMatch(element: Element, callback: (() => void) | null): void {
+export function hearListMatch(element: Element, callback: ((report: Delivery) => void) | null): void {
   if (callback === null) {
     delete (element as AttachedElement)[listMatchHeard];
   } else {
@@ -3973,8 +3973,8 @@ function onTypeaheadMatch(state: ListState, handle: ListHandle, index: number, e
     return;
   }
   const payload: CompositeListMatchReport = { index, event: eventInfo(event) };
-  handle.channel.report(LIST_MATCH_REPORT, payload);
-  (handle.element as AttachedElement)[listMatchHeard]?.();
+  const report = handle.channel.report(LIST_MATCH_REPORT, payload);
+  (handle.element as AttachedElement)[listMatchHeard]?.(report);
 }
 
 // useTypeahead.ts:205-221: focus leaving the reference and the floating element ends the session.
