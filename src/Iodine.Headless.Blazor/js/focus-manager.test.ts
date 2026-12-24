@@ -30,7 +30,7 @@ import {
 } from './focus-manager';
 import { attach as attachComposite, LIST_OPEN_REQUEST_REPORT, type CompositeOptions } from './composite';
 import { attach as attachPortal, getPortalState } from './portal';
-import { awaitSessionAnswer, claimSessionClose, getSession, resetInteractionsForTest } from './interactions';
+import { awaitSessionAnswer, claimSessionClose, getSession, LIST_KEPT_KEYS_KEY, resetInteractionsForTest, type CloseBehindKeptKeys } from './interactions';
 import { createPopupHarness, type PopupHarness } from './test-support/interactions-harness';
 import { resetFrameScheduler } from './transitions';
 import { createTwinChannel, type TwinHandle } from './twin';
@@ -3735,6 +3735,32 @@ describe('FloatingFocusManager', () => {
       document.body.append(floating);
       return { reference, outside, popup, floating, one };
     }
+
+    // ADR 04 Amendments 2026-12-24, "a Tab through the portal's guard behind an Enter the list keeps".
+    it("port: the close a portal's guard asks for waits behind the keys the popup's list keeps", async () => {
+      const { reference, outside, popup, floating } = sessionApp();
+      const portal = renderPortal((wrapper) => reference.after(wrapper));
+      const manager = portal.open(floating, { domReferenceId: 'reference', sessionToken: popup.token });
+      await settle();
+      let keysRan: (() => void) | undefined;
+      const goneTo: (Element | null)[] = [];
+      getSession(popup.token)!.dataRef.current[LIST_KEPT_KEYS_KEY] = ((to, close) => {
+        goneTo.push(to);
+        keysRan = close;
+        return true;
+      }) satisfies CloseBehindKeptKeys;
+
+      getPortalState(portal.node)!.focusManager!.insideGuards!.after!.focus();
+      outside.focus();
+      getPortalState(portal.node)!.focusManager!.close!(new FocusEvent('focusin'));
+      expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toEqual([]);
+      // The focus that left the guard asks as well.
+      expect(new Set(goneTo)).toEqual(new Set([outside]));
+
+      getSession(popup.token)!.dataRef.current[LIST_KEPT_KEYS_KEY] = undefined;
+      keysRan!();
+      expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(1);
+    });
 
     it('port: a press outside while the session\'s close is in flight keeps the focus on the pressed control through the close', async () => {
       const app = sessionApp();

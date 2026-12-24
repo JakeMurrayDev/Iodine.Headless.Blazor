@@ -1445,15 +1445,24 @@ function attachHandle(
     }
   };
 
+  // An Enter the list still holds came before the focus left: its item runs first, and the close comes behind it.
+  const waitsForKeptKeys = (to: Element | null, close: () => void): boolean =>
+    (session?.dataRef.current[LIST_KEPT_KEYS_KEY] as CloseBehindKeptKeys | undefined)?.(to, close) === true;
+
+  // A Tab out of the popup through the portal's guard: the guard has moved the focus on already.
+  const closeFromGuard = (snapshot: EventInfo): void => {
+    if (!waitsForKeptKeys(activeElement(ownerDocument(popup)), () => closeFromGuard(snapshot))) {
+      requestClose(snapshot, true);
+    }
+  };
+
   // The browser fires `focusout` with the body as the active element and focuses the related target after the microtask
   // checkpoint. WebAssembly answers a request inside the call, so a focus-out close requested in that window would commit
   // and release return focus before focus lands, where Base UI's commit waits for React's render and Server's for the
   // round trip (M4 track 5's Gap 12, settled by the orchestrator 2026-10-28): the request waits for the next `focusin`,
   // or the next task when focus lands nowhere.
   const requestFocusOutClose = (snapshot: EventInfo, to: Element | null, fromPopup: boolean): void => {
-    // An Enter the list still holds came before the focus left: its item runs first.
-    const waits = session?.dataRef.current[LIST_KEPT_KEYS_KEY] as CloseBehindKeptKeys | undefined;
-    if (waits?.(to, () => requestFocusOutClose(snapshot, to, fromPopup)) === true) {
+    if (waitsForKeptKeys(to, () => requestFocusOutClose(snapshot, to, fromPopup))) {
       return;
     }
     cancelPendingFocusOutClose?.();
@@ -2228,7 +2237,7 @@ function attachHandle(
       open,
       domReference: reference,
       insideGuards: { before: beforeGuard(), after: afterGuard() },
-      close: (event: Event) => requestClose(eventInfo(event), true),
+      close: (event: Event) => closeFromGuard(eventInfo(event)),
     };
     return () => {
       state.focusManager = null;
