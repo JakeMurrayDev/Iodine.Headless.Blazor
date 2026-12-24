@@ -171,6 +171,14 @@ internal sealed class ButtonBehavior : IDisposable
         set => Extras.RestoreRequested = value;
     }
 
+    /// <summary>Gets or sets what the answer to a toggle waits for that the page awaits.</summary>
+    /// <value>A function whose task completes once the page has the hidden inputs the toggle leaves; or <see langword="null"/>.</value>
+    public Func<Task>? ToggleSettler
+    {
+        get => extras?.ToggleSettler;
+        set => Extras.ToggleSettler = value;
+    }
+
     // UBT-ALG-07; issue 277 deliverable 3, decision 16 (a), chosen by the user 2026-11-18.
     /// <summary>Gets or sets the press-and-hold repeater, which turns it on.</summary>
     /// <value>NumberField's steppers' repeater; <see langword="null"/>, the default, for none. Set it before the first attach.</value>
@@ -211,6 +219,7 @@ internal sealed class ButtonBehavior : IDisposable
             }
             twin.ActivationDecider = null;
             twin.ToggleDecider = null;
+            twin.ToggleSettler = null;
             _ = twin.DisposeAsync().AsTask();
             twin = null;
             handle = null;
@@ -565,7 +574,7 @@ internal sealed class ButtonBehavior : IDisposable
 
     private ButtonTwin CreateTwin()
     {
-        ButtonTwin created = new(jsRuntime) { ActivationDecider = Decide, ToggleDecider = DecideToggle };
+        ButtonTwin created = new(jsRuntime) { ActivationDecider = Decide, ToggleDecider = DecideToggle, ToggleSettler = ToggleSettler };
         created.NativeButtonMismatched += ReportNativeButtonMismatch;
         created.DisabledElementDetected += ReportDisabledElement;
         created.Toggled += OnToggled;
@@ -917,6 +926,8 @@ internal sealed class ButtonBehavior : IDisposable
         public Func<bool?, EventSnapshot, Task<bool>>? ToggleRequest { get; set; }
 
         public Action? RestoreRequested { get; set; }
+
+        public Func<Task>? ToggleSettler { get; set; }
 
         public ButtonHold? Hold { get; set; }
     }

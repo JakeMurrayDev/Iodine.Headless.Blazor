@@ -341,6 +341,7 @@ public sealed partial class RadioRoot<TValue> : PartBase<RadioRootState>, IRegis
         // RAD-DOM-10: the labelable control id, drawn after the root's own, in render order (ADR 02 decision 5).
         controlId = IdGenerator.Next();
         fieldBehavior = new CheckableFieldBehavior(controlId, Formless, JSRuntime, fieldStateChanged, InvokeAsync, DispatchExceptionAsync);
+        behavior.ToggleSettler = fieldBehavior.SettleInputsAsync;
         fieldBehavior.Initialize(FieldContext, ItemContext);
         group = GroupContext;
         if (group is not null)
@@ -351,6 +352,7 @@ public sealed partial class RadioRoot<TValue> : PartBase<RadioRootState>, IRegis
             group.AddListener(groupChanged);
             group.Register(this);
             fieldBehavior.GroupRefresh = group.RefreshMembersAsync;
+            fieldBehavior.GroupInputSync = group.SyncMemberInputs;
         }
 
         fieldBehavior.SyncInput = SyncInput;
@@ -505,7 +507,8 @@ public sealed partial class RadioRoot<TValue> : PartBase<RadioRootState>, IRegis
             attributes.Set("id", RootId);
         }
 
-        if (fieldBehavior!.InField)
+        fieldBehavior!.InputRendered();
+        if (fieldBehavior.InField)
         {
             fieldBehavior.Rendered();
         }

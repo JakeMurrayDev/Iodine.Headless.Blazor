@@ -60,6 +60,9 @@ internal sealed class CheckboxGroupContext
     /// <value>The group's work, or <see langword="null"/>.</value>
     public Action? ValueReaction { get; set; }
 
+    /// <summary>Gets a value indicating whether the boxes are notified to send their hidden inputs' states (<see cref="SyncBoxInputs"/>).</summary>
+    public bool SyncingInputs { get; private set; }
+
     // A deterministic measure of the registry's bookkeeping, which CheckboxGroupRegistryScalingTests reads instead of a wall
     // time (the StoreScalingTests precedent, ADR 05 Amendments 2026-12-01).
     /// <summary>Gets the number of list slots the member registry's bookkeeping has touched since the context was created.</summary>
@@ -98,6 +101,21 @@ internal sealed class CheckboxGroupContext
         foreach (CheckableFieldBehavior member in members)
         {
             member.SyncInput?.Invoke();
+        }
+    }
+
+    // ADR 04 Amendments 2026-12-24, "a submission waits for a box C# has yet to answer". The member registry has the boxes in a field alone.
+    /// <summary>Sends the hidden input state of every box, the parent's and those outside a field as well.</summary>
+    public void SyncBoxInputs()
+    {
+        SyncingInputs = true;
+        try
+        {
+            Notify();
+        }
+        finally
+        {
+            SyncingInputs = false;
         }
     }
 

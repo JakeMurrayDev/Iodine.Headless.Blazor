@@ -1617,6 +1617,94 @@ describe.each([
   }
 });
 
+// ADR 04 Amendments 2026-12-24, "a submission waits for a box C# has yet to answer".
+describe('button module: a form submitted behind a toggle of the hidden input', () => {
+  const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+  /** A box in a form, with the submissions the application hears. */
+  async function mountInForm(synchronous: boolean) {
+    const form = document.createElement('form');
+    document.body.appendChild(form);
+    const submit = document.createElement('button');
+    submit.type = 'submit';
+    form.appendChild(submit);
+    const bridged = mountBridge({}, { twin: { synchronous }, parent: form });
+    bridged.input.name = 'agree';
+    const sent: string[] = [];
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      sent.push([...new FormData(form).entries()].map(([name, value]) => `${name}=${String(value)}`).join('&'));
+    });
+    // The hold's script loads behind the attach.
+    await import('./held-submit');
+    await nextFrame();
+    return { ...bridged, form, submit, sent };
+  }
+
+  it('port: on Server the submission waits until C# has answered the toggle, and goes once with what the input has by then', async () => {
+    const { root, input, submit, sent, fake } = await mountInForm(false);
+    fake.line.set('slow');
+
+    click(root);
+    submit.click();
+    await nextFrame();
+
+    expect(sent).toEqual([]);
+    expect(fake.reported('OnToggle')).toEqual([expect.objectContaining({ checked: true, awaited: true })]);
+
+    // C# refused the change: the input shows it, then the answer comes.
+    input.checked = false;
+    fake.line.set('up');
+    await vi.waitFor(() => expect(sent).toEqual(['']));
+    await nextFrame();
+
+    expect(sent).toHaveLength(1);
+  });
+
+  it('port: a toggle whose answer the connection lost holds a submission no longer than C# takes to answer again', async () => {
+    const { root, submit, sent, fake } = await mountInForm(false);
+    vi.useFakeTimers();
+    fake.line.set('down');
+
+    click(root);
+    submit.click();
+    await vi.advanceTimersByTimeAsync(4_000);
+    fake.line.set('up');
+    expect(sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(4_000);
+
+    expect(sent).toEqual(['agree=on']);
+  });
+
+  it('port: holds nothing once the box is gone', async () => {
+    const { root, submit, sent, fake, handle } = await mountInForm(false);
+    fake.line.set('slow');
+
+    click(root);
+    submit.click();
+    handle.dispose();
+
+    expect(sent).toEqual(['agree=on']);
+  });
+
+  it('port: a toggle outside a form is not awaited', () => {
+    const { root, fake } = mountBridge();
+
+    click(root);
+
+    expect(fake.reported<Toggle & { awaited?: boolean }>('OnToggle').map((toggle) => 'awaited' in toggle)).toEqual([false]);
+  });
+
+  it('port: on WebAssembly the toggle is decided inside the press, so a submission goes at once', async () => {
+    const { root, submit, sent } = await mountInForm(true);
+
+    click(root);
+    submit.click();
+
+    expect(sent).toEqual(['agree=on']);
+  });
+});
+
 describe('button module: Enter suppression', () => {
   it.each([
     ['non-native', 'span', false],

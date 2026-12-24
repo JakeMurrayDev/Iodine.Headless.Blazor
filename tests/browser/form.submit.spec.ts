@@ -24,6 +24,21 @@ const rows: [Record<string, string>, string, string, string, string][] = [
   [{ case: 'select', value: 'Bern' }, 'trigger', 'ArrowDown ArrowDown Enter @submit', 'city=Oslo', 'Oslo'],
   [{ case: 'select', value: 'Bern' }, 'trigger', 'o Tab Tab Enter', 'city=Oslo', 'Oslo'],
   [{ case: 'select', multiple: 'true' }, 'trigger', 'ArrowDown ArrowDown Enter Escape @submit', 'city=Oslo', 'Oslo'],
+  // A refused change (`cancel`) and one that is not applied (`keep`), the value of an unchecked box (`off`), and a group's parent box.
+  [{ case: 'boxes' }, 'other', '@checkbox @submit', 'agree=on&size=small', 'agree=True'],
+  [{ case: 'boxes' }, 'other', '@all @submit', 'size=small&lima=Lima&oslo=Oslo', 'Lima,Oslo'],
+  [{ case: 'boxes' }, 'other', '@lima @all @submit', 'size=small&lima=Lima&oslo=Oslo', 'Lima,Oslo'],
+  [{ case: 'boxes', cancel: 'true' }, 'other', '@checkbox @submit', 'size=small', 'agree=True'],
+  [{ case: 'boxes', cancel: 'true' }, 'other', '@checkbox @checkbox @submit', 'size=small', 'agree=True'],
+  [{ case: 'boxes', cancel: 'true' }, 'other', '@switch @submit', 'size=small', 'mail=True'],
+  [{ case: 'boxes', cancel: 'true' }, 'other', '@large @submit', 'size=small', 'large'],
+  [{ case: 'boxes', cancel: 'true' }, 'other', '@all @submit', 'size=small', 'Lima,Oslo'],
+  [{ case: 'boxes', keep: 'true' }, 'other', '@checkbox @submit', 'size=small', 'agree=True'],
+  [{ case: 'boxes', keep: 'true' }, 'other', '@switch @submit', 'size=small', 'mail=True'],
+  [{ case: 'boxes', keep: 'true' }, 'other', '@large @submit', 'size=small', 'large'],
+  [{ case: 'boxes', keep: 'true' }, 'other', '@lima @submit', 'size=small', 'Lima'],
+  [{ case: 'boxes', off: 'true' }, 'other', '@checkbox @submit', 'agree=on&mail=no&size=small', 'agree=True'],
+  [{ case: 'boxes', off: 'true' }, 'other', '@switch @submit', 'agree=no&mail=on&size=small', 'mail=True'],
 ];
 
 /** What the form sent, as the browser would send it: behind the library's own listeners. */

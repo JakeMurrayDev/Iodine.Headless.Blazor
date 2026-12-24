@@ -20,11 +20,13 @@
 import { decide } from './decide';
 import { isHTMLElement, ownerWindow } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
+import type { SubmitHold } from './held-submit';
 import {
   createTwinChannel,
   disposeOnLost,
   parseOptions,
   resolveElement,
+  type Delivery,
   type DotNetTwin,
   type TwinChannel,
   type TwinHandle,
@@ -479,6 +481,36 @@ function attachHandle(
   // reported with the new `checked` (one message per toggle; C# restores the box through the `dom` primitive).
   let boundInput: HTMLInputElement | null = null;
 
+  // ADR 04 Amendments 2026-12-24, "a submission waits for a box C# has yet to answer": in Base UI the hidden inputs have what the change
+  // left once the press is over. On Server the input shows what was pressed until C# has decided, so C# answers the toggle of an input in a
+  // form behind the inputs it leaves, and the form's submission waits for that. Only a page with a box loads the hold.
+  let toggled: Delivery | null = null;
+  let stopWatch = (): void => {};
+  let submits: SubmitHold | null = null;
+  let holds = false;
+  const holdBehindToggles = () => {
+    if (holds || !options.hiddenInput || twin.synchronous) {
+      return;
+    }
+    holds = true;
+    void import('./held-submit').then(({ holdSubmits }) => {
+      if (!disposed) {
+        submits = holdSubmits(element, { form: () => boundInput?.form ?? null, behind: () => toggled?.received === false });
+      }
+    });
+  };
+  const reportToggle = (checked: boolean, event: MouseEvent) => {
+    const awaited = holds && boundInput?.form != null;
+    const delivery = twin.report('OnToggle', { checked, event: eventInfo(event), ...(awaited && { awaited }) });
+    if (awaited) {
+      toggled = delivery;
+      stopWatch();
+      stopWatch = twin.whenLost(delivery, () => {
+        toggled = null;
+      });
+    }
+  };
+
   const onInputClick = (event: MouseEvent) => {
     event.stopPropagation();
     if (event.defaultPrevented) {
@@ -494,7 +526,7 @@ function attachHandle(
       return;
     }
     if (!twin.lastDecisionWasSynchronous) {
-      twin.report('OnToggle', { checked, event: eventInfo(event) });
+      reportToggle(checked, event);
     }
   };
 
@@ -723,6 +755,7 @@ function attachHandle(
   checkNative();
   checkDisabledElement();
   bindInput();
+  holdBehindToggles();
 
   return disposeOnLost(twin, {
     update(nextOptionsJson: string) {
@@ -746,6 +779,7 @@ function attachHandle(
       checkNative();
       checkDisabledElement();
       bindInput();
+      holdBehindToggles();
     },
     dispose() {
       if (disposed) {
@@ -761,6 +795,9 @@ function attachHandle(
         }
       }
       hold?.dispose();
+      stopWatch();
+      toggled = null;
+      submits?.dispose();
       bindInput();
     },
   });

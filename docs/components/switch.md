@@ -8,7 +8,7 @@
 | Docs page | `docs/src/app/(docs)/react/components/switch/page.mdx` |
 | Prefix | `SWT` |
 | Status | implemented |
-| Revised | 2026-12-03 |
+| Revised | 2026-12-24 |
 | Builds on | none |
 | Derived by | none |
 | Depends on | [rendering-and-composition](../architecture/rendering-and-composition.md), [event-details-and-reasons](../architecture/event-details-and-reasons.md), [button-behavior](../architecture/button-behavior.md), [field-and-form-infrastructure](../architecture/field-and-form-infrastructure.md), [shared-utilities](../architecture/shared-utilities.md) |
@@ -413,6 +413,7 @@ Not applicable — Switch has no popup or dismissable surface.
   Source: `switch/root/SwitchRoot.tsx:184`, `internals/createBaseUIEventDetails.ts:138-155`. Test: [L4] `SwitchRoot.test.tsx` "should report keyboard modifier event properties when calling onCheckedChange".
 - **SWT-EVT-04** — MUST. If the callback calls `details.cancel()`, the state MUST NOT change (in either ownership mode), the hidden input's `checked` property MUST be restored to the current state, and no field side effects (dirty, filled, validation, error clearing) MUST occur. Server: relaxed, see §9.
   Source: `switch/root/SwitchRoot.tsx:188-192`. Test: [L2] `SwitchRoot.test.tsx` "does not change state when canceled via a root click", "does not change state when canceled via a hidden input click", "preserves Field validation props through canceled changes, submit, and reset" (L4 for the `checked`-property restore clause).
+  Port note (2026-12-24; ADR 04 Amendments 2026-12-24, "a submission waits for a box C# has yet to answer"; settled by the fix, not by the owner, who may overturn it): on Server a second press before the page has the restored input asks for the refused change again, as in Base UI. It reported the opposite value.
 - **SWT-EVT-05** — MUST. `onCheckedChange` MUST NOT be called when `checked` changes because the consumer changed the prop, nor on mount.
   Source: `switch/root/SwitchRoot.tsx:172-193` (only path to the callback is the input change). Test: [L2] `SwitchRoot.test.tsx` "revalidates when a controlled value changes externally" (validation runs; callback not asserted — implied by `onCheckedChange={setChecked}` not looping).
 - **SWT-EVT-06** — MUST. `onCheckedChange` MUST be called exactly once per user toggle, regardless of whether the toggle came from the root, keyboard, label or direct input click.
@@ -437,6 +438,7 @@ Mechanism: [FFI](../architecture/field-and-form-infrastructure.md). This section
 - **SWT-FRM-01** — MUST. When checked and an effective name exists, form submission MUST include one entry `name = value` where `value` is the `value` prop or `"on"` when undefined.
   Source: `switch/root/SwitchRoot.tsx:161,165,204`. Test: [L4] `SwitchRoot.test.tsx` "should include the switch value in form submission, matching native checkbox behavior", "matches native checkbox form submission behavior", "submits custom value and uncheckedValue across an off/on/off cycle".
   Port note 2026-10-22: re-tagged from L2, because every cited title builds `FormData` in a browser (`it.skipIf(isJSDOM)`; ADR 06 §1, ADR 13 §3).
+  Port note (2026-12-24; ADR 04 Amendments 2026-12-24, "a submission waits for a box C# has yet to answer"; settled by the fix, not by the owner, who may overturn it): on Server a submission right behind a press on the switch waits until C# has decided the change and the hidden inputs have it. It sent what the browser had made of the press, a refused change as well.
 - **SWT-FRM-02** — MUST. When unchecked and `uncheckedValue` is undefined, form submission MUST include no entry for the name.
   Source: `switch/root/SwitchRoot.tsx:233`. Test: [L4] `SwitchRoot.test.tsx` "should include the switch value in form submission, matching native checkbox behavior" (`null`), "matches native checkbox form submission behavior" (`getAll` → `[]`).
   Port note 2026-10-22: re-tagged from L2, because every cited title builds `FormData` in a browser (`it.skipIf(isJSDOM)`; ADR 06 §1, ADR 13 §3).

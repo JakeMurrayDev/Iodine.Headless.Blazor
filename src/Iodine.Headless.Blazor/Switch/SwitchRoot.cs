@@ -114,6 +114,7 @@ public sealed partial class SwitchRoot : PartBase<SwitchRootState>
     private string? controlId;
     private bool? renderedChecked;
     private int checkedRestores;
+    private int shownRestores;
     private SwitchRootState? state;
     private RenderFragment? cascade;
     private RenderFragment? cascadedContent;
@@ -334,6 +335,7 @@ public sealed partial class SwitchRoot : PartBase<SwitchRootState>
         // SWT-DOM-10: the labelable control id, drawn after the root's own, in render order (ADR 02 decision 5).
         controlId = IdGenerator.Next();
         fieldBehavior = new CheckableFieldBehavior(controlId, Formless, JSRuntime, fieldStateChanged, InvokeAsync, DispatchExceptionAsync);
+        behavior.ToggleSettler = fieldBehavior.SettleInputsAsync;
         // SWT-API-04: a Field.Item's disabled state does not reach a switch; its label scope does.
         fieldBehavior.Initialize(FieldContext, ItemContext, itemDisablesControl: false);
         fieldBehavior.SyncInput = SyncInput;
@@ -420,7 +422,8 @@ public sealed partial class SwitchRoot : PartBase<SwitchRootState>
             attributes.Set("aria-required", "true");
         }
 
-        if (fieldBehavior!.InField)
+        fieldBehavior!.InputRendered();
+        if (fieldBehavior.InField)
         {
             fieldBehavior.Rendered();
             attributes.Set("onfocus", onFocus);
@@ -514,10 +517,11 @@ public sealed partial class SwitchRoot : PartBase<SwitchRootState>
     // shows; when it does not, the module reverts the box (WebAssembly) or the part restores it (RestoreInput).
     private async Task<bool> RequestToggleAsync(bool? reported, EventSnapshot snapshot)
     {
-        bool next = reported ?? !IsChecked;
+        // A second press before the page has the restore of a refused one toggles the input back to what C# holds: it asks for the change again.
+        bool next = reported is { } shown && (shown != IsChecked || shownRestores == checkedRestores) ? shown : !IsChecked;
         if (ReadOnly || EffectiveDisabled)
         {
-            return IsChecked == next;
+            return IsChecked == (reported ?? next);
         }
 
         ChangeEventDetails details = new(EventReason.None, snapshot);
@@ -527,7 +531,7 @@ public sealed partial class SwitchRoot : PartBase<SwitchRootState>
             StateHasChanged();
         }
 
-        return IsChecked == next;
+        return IsChecked == (reported ?? next);
     }
 
     // A change of the field's state that the switch shows (its flags, label, descriptions, validity or disabled state).
@@ -574,6 +578,7 @@ public sealed partial class SwitchRoot : PartBase<SwitchRootState>
         if (domHandle is { } handle && !handle.IsDisposed)
         {
             await handle.UpdateAsync(options);
+            shownRestores = Math.Max(shownRestores, options.CheckedRestores);
             return;
         }
 

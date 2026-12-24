@@ -11,6 +11,7 @@ namespace Iodine.Headless.Blazor.Tests.Components;
 public sealed class BusyScreen<TValue> : ComponentBase
 {
     private Queue queue = null!;
+    private bool emptied;
 
     /// <summary>Gets or sets the value the consumer holds.</summary>
     [Parameter]
@@ -39,10 +40,17 @@ public sealed class BusyScreen<TValue> : ComponentBase
         }
     }
 
+    /// <summary>Takes the content off the screen.</summary>
+    public void Empty()
+    {
+        emptied = true;
+        StateHasChanged();
+    }
+
     /// <inheritdoc />
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
-        builder.AddContent(0, ChildContent?.Invoke(this));
+        builder.AddContent(0, emptied ? null : ChildContent?.Invoke(this));
         builder.OpenComponent<Queue>(1);
         builder.AddComponentReferenceCapture(2, captured => queue = (Queue)captured);
         builder.CloseComponent();

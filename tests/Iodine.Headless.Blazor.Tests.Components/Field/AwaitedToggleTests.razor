@@ -1,0 +1,180 @@
+@namespace Iodine.Headless.Blazor.Tests.Components
+@implements IDisposable
+@using Bunit
+@using Iodine.Headless.Blazor.Interop
+@using Microsoft.JSInterop
+@*
+    The owner's list of 2026-12-24, group 2 (ADR 04 Amendments 2026-12-24, "a submission waits for a box C# has yet to answer") at L2:
+    in Base UI the hidden inputs of a Checkbox, a Switch or a Radio have what a press left once it is over. On Server a form sent right
+    behind the press posted what the browser had made of it: a change the application refused, or a group's boxes from before. The page
+    awaits C#'s answer to the toggle, which comes behind the inputs it leaves. Its rows are in form.submit.spec.ts.
+*@
+
+@code {
+    private readonly RadioTestContext test = new();
+
+    /// <inheritdoc />
+    public void Dispose() => test.Dispose();
+
+    /// <summary>The parts, by whether the application refuses the change.</summary>
+    private RenderFragment Part(string part, bool refused) => part switch
+    {
+        "checkbox" => @<CheckboxRoot Name="agree" UncheckedValue="no" OnCheckedChange="Answer(refused)" />,
+        "switch" => @<SwitchRoot Name="agree" UncheckedValue="no" OnCheckedChange="Answer(refused)" />,
+        _ => @<RadioGroup TValue="string" Name="agree" OnValueChange="AnswerRadio(refused)"><RadioRoot TValue="string" Value="@("yes")" /></RadioGroup>,
+    };
+
+    // The test class is no rendered component, so its callbacks have no receiver to render.
+    private static EventCallback<ValueChangeEventArgs<bool>> Answer(bool refused) => new(null, (ValueChangeEventArgs<bool> e) =>
+    {
+        if (refused)
+        {
+            e.Details.Cancel();
+        }
+    });
+
+    private static EventCallback<ValueChangeEventArgs<string?>> AnswerRadio(bool refused) => new(null, (ValueChangeEventArgs<string?> e) =>
+    {
+        if (refused)
+        {
+            e.Details.Cancel();
+        }
+    });
+
+    private static EventCallback<ValueChangeEventArgs<bool>> Refuse(List<bool> asked, int acceptedPress) => new(null, (ValueChangeEventArgs<bool> e) =>
+    {
+        asked.Add(e.Value);
+        if (asked.Count != acceptedPress)
+        {
+            e.Details.Cancel();
+        }
+    });
+
+    private static string Toggle(bool @checked, bool awaited) =>
+        $$"""{"checked":{{(@checked ? "true" : "false")}},"event":{{RadioTestContext.InputClickJson()}}{{(awaited ? ",\"awaited\":true" : string.Empty)}}}""";
+
+    [Theory(DisplayName = "port: a toggle the page awaits is answered behind the render of the hidden inputs it leaves, and behind their restored state")]
+    [InlineData("checkbox", false)]
+    [InlineData("checkbox", true)]
+    [InlineData("switch", false)]
+    [InlineData("switch", true)]
+    [InlineData("radio", false)]
+    [InlineData("radio", true)]
+    [Trait("Requirement", "UBT-EVT-09")]
+    public async Task A_toggle_the_page_awaits_is_answered_behind_the_hidden_inputs(string part, bool refused)
+    {
+        IRenderedComponent<BusyScreen<string>> cut = test.Context.Render<BusyScreen<string>>(@<BusyScreen TValue="string">@Part(part, refused)</BusyScreen>);
+        Task? answer = null;
+        List<bool> answeredAtUpdate = [];
+        test.DomHandle.SetupVoid("update", _ =>
+        {
+            answeredAtUpdate.Add(answer?.IsCompleted ?? false);
+            return false;
+        });
+        bool? answeredWhileHeldBack = null;
+
+        // The renders wait for the page's acknowledgement of earlier ones, as under Blazor Server's limit.
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            answer = test.ButtonTwin().OnToggle(Toggle(true, awaited: true));
+            answeredWhileHeldBack = answer.IsCompleted;
+        });
+
+        Assert.False(answeredWhileHeldBack);
+        await answer!.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+        Assert.DoesNotContain(true, answeredAtUpdate);
+        Assert.Contains(refused ? "\"checked\":false,\"checkedRestores\":1" : "\"checked\":true", test.DomOptions[^1], StringComparison.Ordinal);
+        Assert.Equal(part != "radio" && refused ? 1 : 0, cut.FindAll("input[type=hidden][value=no]").Count);
+    }
+
+    [Theory(DisplayName = "port: a toggle the page does not await, or of a part that goes meanwhile, leaves nothing open")]
+    [InlineData("checkbox")]
+    [InlineData("switch")]
+    [InlineData("radio")]
+    [Trait("Requirement", "UBT-EVT-09")]
+    public async Task A_toggle_leaves_nothing_open(string part)
+    {
+        IRenderedComponent<BusyScreen<string>> cut = test.Context.Render<BusyScreen<string>>(@<BusyScreen TValue="string">@Part(part, false)</BusyScreen>);
+        ButtonTwin twin = test.ButtonTwin();
+        Task? plain = null;
+        await cut.InvokeAsync(() => plain = twin.OnToggle(Toggle(true, awaited: false)));
+        Assert.True(plain!.IsCompletedSuccessfully);
+
+        Task? left = null;
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            cut.Instance.Empty();
+            left = twin.OnToggle(Toggle(true, awaited: true));
+        });
+
+        await left!.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+    }
+
+    [Fact(DisplayName = "port: the parent box's awaited toggle is answered once every box of the group has its state")]
+    [Trait("Requirement", "CKG-FRM-04")]
+    public async Task The_parent_boxs_awaited_toggle_is_answered_once_every_box_has_its_state()
+    {
+        IRenderedComponent<BusyScreen<string>> cut = test.Context.Render<BusyScreen<string>>(@<BusyScreen TValue="string">
+            <CheckboxGroup AllValues="@(["lima", "oslo"])" DefaultValue="@([])">
+                <CheckboxRoot Parent="true" data-testid="all" />
+                <CheckboxRoot Name="lima" />
+                <CheckboxRoot Name="oslo" />
+            </CheckboxGroup>
+        </BusyScreen>);
+        ButtonTwin parent = test.ButtonTwin(0);
+        ButtonTwin lima = test.ButtonTwin(1);
+        int updates = test.DomUpdates.Count;
+        Task? answer = null;
+        int? shownAtAnswer = null;
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            // The member's change asks for the parent's render first, and the last member's comes behind it in the one batch.
+            _ = lima.OnToggle(Toggle(true, awaited: true));
+            answer = parent.OnToggle(Toggle(true, awaited: true));
+            _ = answer.ContinueWith(
+                _ => shownAtAnswer = test.DomUpdates.Skip(updates).Count(update => update.Contains("\"checked\":true", StringComparison.Ordinal)),
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        });
+
+        await answer!.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+        cut.WaitForAssertion(() => Assert.Equal(3, shownAtAnswer));
+    }
+
+    [Theory(DisplayName = "port: a second press before the page has the restore of a refused one asks for the change again")]
+    [InlineData("checkbox", false)]
+    [InlineData("checkbox", true)]
+    [InlineData("switch", false)]
+    [InlineData("switch", true)]
+    [Trait("Requirement", "SWT-EVT-04")]
+    [Trait("Requirement", "CHK-EVT-04")]
+    public async Task A_second_press_before_the_restore_asks_for_the_change_again(string part, bool accepted)
+    {
+        List<bool> asked = [];
+        IRenderedComponent<BusyScreen<string>> cut = test.Context.Render<BusyScreen<string>>(@<BusyScreen TValue="string">
+            @if (part == "switch")
+            {
+                <SwitchRoot OnCheckedChange="Refuse(asked, accepted ? 2 : 0)" />
+            }
+            else
+            {
+                <CheckboxRoot OnCheckedChange="Refuse(asked, accepted ? 2 : 0)" />
+            }
+        </BusyScreen>);
+        JSRuntimeInvocationHandler restore = test.DomHandle.SetupVoid("update", _ => true);
+
+        // The input shows the first press, so the second one toggles it back: both reach C# before the restore reaches the page.
+        await cut.InvokeAsync(() => test.ButtonTwin().OnToggle(Toggle(true, awaited: false)));
+        await cut.InvokeAsync(() => test.ButtonTwin().OnToggle(Toggle(false, awaited: false)));
+        Assert.Equal([true, true], asked);
+
+        restore.SetVoidResult();
+        await cut.InvokeAsync(() => { });
+        // The second press left the input as C# has it, unless the application took the change this time.
+        Assert.Contains(accepted ? "\"checked\":true,\"checkedRestores\":2" : "\"checked\":false,\"checkedRestores\":1", test.DomOptions[^1], StringComparison.Ordinal);
+        // With the restore on the page, a press reports what the input shows.
+        await cut.InvokeAsync(() => test.ButtonTwin().OnToggle(Toggle(!accepted, awaited: false)));
+        Assert.Equal([true, true, !accepted], asked);
+    }
+}

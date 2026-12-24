@@ -129,6 +129,7 @@ public sealed partial class CheckboxRoot : PartBase<CheckboxRootState>
     private string? controlId;
     private bool? renderedChecked;
     private int checkedRestores;
+    private int shownRestores;
     private CheckboxRootState? state;
     private RenderFragment? cascade;
     private RenderFragment? cascadedContent;
@@ -397,12 +398,14 @@ public sealed partial class CheckboxRoot : PartBase<CheckboxRootState>
         // CHK-DOM-15: the labelable control id, drawn after the root's own, in render order (ADR 02 decision 5).
         controlId = IdGenerator.Next();
         fieldBehavior = new CheckableFieldBehavior(controlId, Formless, JSRuntime, fieldStateChanged, InvokeAsync, DispatchExceptionAsync);
+        behavior.ToggleSettler = fieldBehavior.SettleInputsAsync;
         fieldBehavior.Initialize(FieldContext, ItemContext);
         group = GroupContext;
         if (group is not null)
         {
             group.AddListener(groupChanged);
             fieldBehavior.GroupRefresh = group.RefreshMembersAsync;
+            fieldBehavior.GroupInputSync = group.SyncBoxInputs;
             fieldBehavior.GroupValueReaction = group.FlushValueReaction;
         }
 
@@ -546,7 +549,8 @@ public sealed partial class CheckboxRoot : PartBase<CheckboxRootState>
             attributes.Set("id", RootId);
         }
 
-        if (fieldBehavior!.InField)
+        fieldBehavior!.InputRendered();
+        if (fieldBehavior.InField)
         {
             fieldBehavior.Rendered();
             attributes.Set("onfocus", onFocus);
@@ -663,10 +667,11 @@ public sealed partial class CheckboxRoot : PartBase<CheckboxRootState>
     // shows; when it does not, the module reverts the input (WebAssembly) or the part restores it (RestoreInput).
     private async Task<bool> RequestToggleAsync(bool? reported, EventSnapshot snapshot)
     {
-        bool next = reported ?? !IsChecked;
+        // A second press before the page has the restore of a refused one toggles the input back to what C# holds: it asks for the change again.
+        bool next = reported is { } shown && (shown != IsChecked || shownRestores == checkedRestores) ? shown : !IsChecked;
         if (ReadOnly || EffectiveDisabled)
         {
-            return IsChecked == next;
+            return IsChecked == (reported ?? next);
         }
 
         ChangeEventDetails details = new(EventReason.None, snapshot);
@@ -689,7 +694,7 @@ public sealed partial class CheckboxRoot : PartBase<CheckboxRootState>
             StateHasChanged();
         }
 
-        return IsChecked == next;
+        return IsChecked == (reported ?? next);
     }
 
     private async Task RequestGroupAsync(bool next, ChangeEventDetails details)
@@ -767,6 +772,11 @@ public sealed partial class CheckboxRoot : PartBase<CheckboxRootState>
         {
             StateHasChanged();
         }
+
+        if (group.SyncingInputs)
+        {
+            SyncInput();
+        }
     }
 
     private object? BlurValue() => group is null ? CheckableFieldBehavior.Box(IsChecked) : group.Value;
@@ -831,6 +841,7 @@ public sealed partial class CheckboxRoot : PartBase<CheckboxRootState>
         if (domHandle is { } handle && !handle.IsDisposed)
         {
             await handle.UpdateAsync(options);
+            shownRestores = Math.Max(shownRestores, options.CheckedRestores);
             return;
         }
 

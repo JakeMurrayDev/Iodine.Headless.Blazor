@@ -25,7 +25,11 @@ internal sealed record ButtonHoldEvent(EventSnapshot Event, bool Start = false);
 /// <summary>The payload of the hidden-input bridge's toggle report: the input's new value and the click that set it.</summary>
 /// <param name="Checked">The input's <c>checked</c> property after the browser toggled it.</param>
 /// <param name="Event">The snapshot of the click the input received, which carries the modifiers of the original press.</param>
-internal sealed record ButtonToggle(bool Checked, EventSnapshot Event);
+/// <param name="Awaited">
+/// Whether the page awaits the hidden inputs the toggle leaves, as the input is in a form; otherwise, <see langword="false"/>, which the module
+/// does not send.
+/// </param>
+internal sealed record ButtonToggle(bool Checked, EventSnapshot Event, bool Awaited = false);
 
 // UBT-EDGE-01, UBT-EDGE-02
 /// <summary>The payload of the development check that found the element not matching the declared mode.</summary>

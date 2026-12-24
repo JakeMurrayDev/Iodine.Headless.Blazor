@@ -10,7 +10,8 @@
     - `menu`: a Menu with items, a checkbox item and a submenu; `menu-filter`: a Menu with a filter (`clicks`: the items run, in order);
     - `popover`, `dialog`: with a field (`inside`) and a Close in the popup; `dialog-select`: a Select at the end of a Dialog;
     - `number` (`max`): a NumberField named `amount` that starts at 5, with its step buttons (`value-changes`);
-    - `boxes` (`cancel`: the page refuses each change; `keep`: it doesn't apply it): a Checkbox, a Switch and a RadioGroup (`value-changes`).
+    - `boxes` (`cancel`: the page refuses each change; `keep`: it doesn't apply it; `off`: the boxes send "no" while unchecked): a Checkbox, a Switch and
+      a RadioGroup, with a CheckboxGroup whose parent box (`all`) checks every other one (`value-changes`).
     `saved` records what the page has been told of the value as C# hears of a submit.
 *@
 <FixtureContainer Name="form-comparison" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync" data-open-changes="@OpenChanges" @attributes="Records">
@@ -18,6 +19,7 @@
     <form style="margin-top: 40px" @onsubmit="@(() => Record("saved", told))" @onsubmit:preventDefault>
         <input data-testid="other" />
         <button type="button" data-testid="plain">Plain</button>
+        <span data-testid="text">Text, which takes no focus</span>
         @switch (Case)
         {
             case "select":
@@ -107,12 +109,17 @@
                 </NumberFieldRoot>
                 break;
             case "boxes":
-                <CheckboxRoot Name="agree" data-testid="checkbox" style="@BoxStyle" aria-label="Agree" Checked="agree" OnCheckedChange="@(args => Box(args, "agree", value => agree = value))" />
-                <SwitchRoot Name="mail" data-testid="switch" style="@BoxStyle" aria-label="Mail" Checked="mail" OnCheckedChange="@(args => Box(args, "mail", value => mail = value))" />
+                <CheckboxRoot Name="agree" data-testid="checkbox" style="@BoxStyle" aria-label="Agree" UncheckedValue="@Off" Checked="agree" OnCheckedChange="@(args => Box(args, "agree", value => agree = value))" />
+                <SwitchRoot Name="mail" data-testid="switch" style="@BoxStyle" aria-label="Mail" UncheckedValue="@Off" Checked="mail" OnCheckedChange="@(args => Box(args, "mail", value => mail = value))" />
                 <RadioGroup TValue="string" Name="size" Value="size" OnValueChange="OnSize" aria-label="Size">
                     <RadioRoot TValue="string" Value="@("small")" data-testid="small" style="@BoxStyle" aria-label="Small" />
                     <RadioRoot TValue="string" Value="@("large")" data-testid="large" style="@BoxStyle" aria-label="Large" />
                 </RadioGroup>
+                <CheckboxGroup AllValues="s_ports" Value="ports" OnValueChange="OnPorts" aria-label="Ports">
+                    <CheckboxRoot Parent="true" data-testid="all" style="@BoxStyle" aria-label="All" />
+                    <CheckboxRoot Name="lima" Value="Lima" data-testid="lima" style="@BoxStyle" aria-label="Lima" />
+                    <CheckboxRoot Name="oslo" Value="Oslo" data-testid="oslo" style="@BoxStyle" aria-label="Oslo" />
+                </CheckboxGroup>
                 break;
         }
         <input type="checkbox" data-testid="check" />
@@ -126,6 +133,8 @@
 
     private static readonly string[] s_cities = ["Bern", "Oslo", "Lima", "Lisbon", "Bergen", "Lille", "Elis"];
 
+    private static readonly string[] s_ports = ["Lima", "Oslo"];
+
     private SelectRoot<string>? select;
     private MenuRoot<NoPayload>? menu;
     private PopoverRoot<NoPayload>? popover;
@@ -135,6 +144,9 @@
     private bool agree;
     private bool mail;
     private string size = "small";
+    private IReadOnlyList<string> ports = [];
+
+    private string? Off => QueryFlag("off") == true ? "no" : null;
 
     private void Told(string? value, EventReason reason)
     {
@@ -167,6 +179,19 @@
         else if (QueryFlag("keep") != true)
         {
             size = args.Value!;
+        }
+    }
+
+    private void OnPorts(ValueChangeEventArgs<IReadOnlyList<string>> args)
+    {
+        Told(string.Join(',', args.Value), args.Details.Reason);
+        if (QueryFlag("cancel") == true)
+        {
+            args.Details.Cancel();
+        }
+        else if (QueryFlag("keep") != true)
+        {
+            ports = args.Value;
         }
     }
 

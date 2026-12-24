@@ -7,7 +7,7 @@
 | Tests | `internals/use-button/useButton.test.tsx`, `button/Button.test.tsx`, `toolbar/button/ToolbarButton.test.tsx`, `number-field/increment/NumberFieldIncrement.test.tsx`, plus the `nativeButton` / `focusableWhenDisabled` cases in component test files cited inline |
 | Prefix | `UBT` |
 | Status | approved |
-| Revised | 2026-12-16 |
+| Revised | 2026-12-24 |
 | Used by | `components/button.md`, `components/checkbox.md`, `components/switch.md`, `components/radio.md`, `components/toggle.md`, `components/toggle-group.md`, `components/tabs.md`, `components/accordion.md`, `components/collapsible.md`, `components/dialog.md`, `components/alert-dialog.md`, `components/drawer.md`, `components/popover.md`, `components/menu.md`, `components/menubar.md`, `components/context-menu.md`, `components/select.md`, `components/combobox.md`, `components/autocomplete.md`, `components/navigation-menu.md`, `components/toast.md`, `components/toolbar.md`, `components/number-field.md`, `components/slider.md` (touch-like pointer predicate only); `architecture/popup-store-and-handles.md` (interaction-type detection) |
 
 ## 1. Purpose
@@ -329,6 +329,7 @@ Not applicable — the mechanism has no dismissal behavior; popups built on it g
   Source: `packages/utils/src/useEnhancedClickHandler.ts:18-49`. Test: none in this slice.
 - **UBT-EVT-09** — MUST. `Checkbox.Root`, `Switch.Root` and `Radio.Root` forward an enabled, non-read-only click on the root to their hidden `<input>` as a synthetic click (after default-preventing the root click), so the change callback's event carries the modifier state of the original click or key press.
   Source: `checkbox/root/CheckboxRoot.tsx:363-375`, `switch/root/SwitchRoot.tsx:143-155`, `radio/root/RadioRoot.tsx:144-154`. Test: [L4] `CheckboxRoot.test.tsx`, `SwitchRoot.test.tsx` "should report keyboard modifier event properties when calling onCheckedChange"; `RadioGroup.test.tsx` "should report keyboard modifier event properties when calling onCheckedChange". (Value semantics belong to `components/checkbox.md`, `components/switch.md`, `components/radio.md`.)
+  Port note (2026-12-24; ADR 04 Amendments 2026-12-24, "a submission waits for a box C# has yet to answer"; settled by the fix, not by the owner, who may overturn it): on Server the `button` module awaits C#'s answer to a toggle of an input in a form, and the form's submission waits for it.
 - **UBT-EVT-10** — MUST. The press-and-hold `tick` receives the native event that started the current sequence (the `pointerdown` or `mouseenter` event) on every call, so modifier-dependent step sizes are read from the originating press.
   Source: `internals/usePressAndHold.ts:150-161,202,257`. Test: [L3] `NumberFieldRoot.test.tsx` "should increment the value by the default `largeStep` prop of 10 while holding the shift key".
 

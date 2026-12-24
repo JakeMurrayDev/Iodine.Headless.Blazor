@@ -21,7 +21,8 @@
     "number max=6": { "page": "form-comparison", "query": { "case": "number", "max": "6" }, "focus": "input", "start": "5" },
     "boxes": { "page": "form-comparison", "query": { "case": "boxes" }, "focus": "other" },
     "boxes cancel": { "page": "form-comparison", "query": { "case": "boxes", "cancel": "true" }, "focus": "other" },
-    "boxes keep": { "page": "form-comparison", "query": { "case": "boxes", "keep": "true" }, "focus": "other" }
+    "boxes keep": { "page": "form-comparison", "query": { "case": "boxes", "keep": "true" }, "focus": "other" },
+    "boxes off": { "page": "form-comparison", "query": { "case": "boxes", "off": "true" }, "focus": "other" }
   },
   "cells": {
     "select": [
@@ -135,18 +136,30 @@
       "@click:checkbox @click:submit",
       "@click:switch @click:submit",
       "@click:large @click:submit",
-      "@click:checkbox @click:checkbox @click:submit"
+      "@click:checkbox @click:checkbox @click:submit",
+      "@click:all @click:submit",
+      "@click:lima @click:all @click:submit",
+      "@click:large N"
     ],
     "boxes cancel": [
       "@click:checkbox @click:submit",
       "@click:switch @click:submit",
       "@click:large @click:submit",
-      "@click:checkbox @click:checkbox @click:submit"
+      "@click:checkbox @click:checkbox @click:submit",
+      "@click:all @click:submit",
+      "@click:lima @click:submit"
     ],
     "boxes keep": [
       "@click:checkbox @click:submit",
       "@click:switch @click:submit",
-      "@click:large @click:submit"
+      "@click:large @click:submit",
+      "@click:all @click:submit",
+      "@click:lima @click:submit"
+    ],
+    "boxes off": [
+      "@click:checkbox @click:submit",
+      "@click:switch @click:submit",
+      "@click:checkbox @click:checkbox @click:submit"
     ]
   }
 }

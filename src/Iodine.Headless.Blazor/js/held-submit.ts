@@ -1,6 +1,6 @@
 // A submit that came before C#'s answer (the field and form audit's F7, 2026-12-01; the release-readiness work 2026-12-16,
 // the owner may overturn it), for the modules of the fields whose hidden input posts a value C# keeps: `number-field`,
-// `otp-field` and, since 2026-12-24, `combobox`. Base UI's hidden input takes each keystroke's value in the keystroke's own commit;
+// `otp-field` and, since 2026-12-24, `combobox`, `select` and `button`. Base UI's hidden input takes each keystroke's value in the keystroke's own commit;
 // here C#'s answer writes it, a round trip later on Server, so a submit that came first (Enter right after typing) posted and
 // validated the value before.
 //
