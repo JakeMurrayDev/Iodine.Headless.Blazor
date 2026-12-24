@@ -106,11 +106,11 @@
                 </NumberFieldRoot>
                 break;
             case "boxes":
-                <CheckboxRoot Name="agree" data-testid="checkbox" aria-label="Agree" Checked="agree" OnCheckedChange="@(args => Box(args, "agree", value => agree = value))" />
-                <SwitchRoot Name="mail" data-testid="switch" aria-label="Mail" Checked="mail" OnCheckedChange="@(args => Box(args, "mail", value => mail = value))" />
+                <CheckboxRoot Name="agree" data-testid="checkbox" style="@BoxStyle" aria-label="Agree" Checked="agree" OnCheckedChange="@(args => Box(args, "agree", value => agree = value))" />
+                <SwitchRoot Name="mail" data-testid="switch" style="@BoxStyle" aria-label="Mail" Checked="mail" OnCheckedChange="@(args => Box(args, "mail", value => mail = value))" />
                 <RadioGroup TValue="string" Name="size" Value="size" OnValueChange="OnSize" aria-label="Size">
-                    <RadioRoot TValue="string" Value="@("small")" data-testid="small" aria-label="Small" />
-                    <RadioRoot TValue="string" Value="@("large")" data-testid="large" aria-label="Large" />
+                    <RadioRoot TValue="string" Value="@("small")" data-testid="small" style="@BoxStyle" aria-label="Small" />
+                    <RadioRoot TValue="string" Value="@("large")" data-testid="large" style="@BoxStyle" aria-label="Large" />
                 </RadioGroup>
                 break;
         }
@@ -120,6 +120,9 @@
 </FixtureContainer>
 
 @code {
+    // Without a size a box takes no press.
+    private const string BoxStyle = "display: inline-block; width: 20px; height: 20px";
+
     private static readonly string[] s_cities = ["Bern", "Oslo", "Lima", "Lisbon", "Bergen", "Lille", "Elis"];
 
     private SelectRoot<string>? select;

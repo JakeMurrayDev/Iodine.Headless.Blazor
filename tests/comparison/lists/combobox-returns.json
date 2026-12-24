@@ -73,8 +73,13 @@
       "l D N B D N",
       "l D N x T",
       "l D N @click:check @click:submit",
-      "l D @item:Bern @click:submit",
-      "@click:trigger @item:Bern @click:submit"
+      "l D @wait:1300 @item:Lima @click:submit",
+      "@click:trigger @wait:1300 @item:Bern @click:submit",
+      "l @wait:1300 @item:Lima b T",
+      "l @wait:1300 @item:Lima B T",
+      "l @wait:1300 @item:Lima b D N",
+      "@click:trigger @wait:1300 @item:Lima l D N",
+      "l @wait:1300 @item:Lima D D N"
     ],
     "value=Bern": [
       "A l D N @click:submit",
@@ -86,8 +91,12 @@
       "@click:clear @click:submit",
       "A X @click:submit",
       "A X l @click:submit",
-      "A l @item:Oslo @click:submit",
-      "@click:clear l D N @click:submit"
+      "A l @wait:1300 @item:Oslo @click:submit",
+      "@click:clear l D N @click:submit",
+      "@click:clear l D N",
+      "@click:clear l T",
+      "A l @wait:1300 @item:Oslo l D N",
+      "A l @wait:1300 @item:Oslo B T"
     ],
     "autoHighlight": [
       "l N @click:submit",
@@ -108,7 +117,12 @@
       "l D N B T",
       "@remove:Bern @click:submit",
       "B @click:submit",
-      "l D @item:Lima @click:submit"
+      "l D @wait:1300 @item:Lima @click:submit",
+      "l @wait:1300 @item:Lima b D N",
+      "l @wait:1300 @item:Lima b T",
+      "l @wait:1300 @item:Lima B T",
+      "@click:trigger @wait:1300 @item:Lima l D N",
+      "l @wait:1300 @item:Lima D N"
     ],
     "auto": [
       "l D N @click:submit",
@@ -118,8 +132,11 @@
       "l @click:plain @click:input D N",
       "l D N E T",
       "l D N B T",
-      "l D @item:Bern @click:submit",
-      "A X @click:submit"
+      "l D @wait:1300 @item:Lima @click:submit",
+      "A X @click:submit",
+      "l @wait:1300 @item:Oslo x T",
+      "l @wait:1300 @item:Oslo B T",
+      "l @wait:1300 @item:Oslo x D N"
     ],
     "auto autoHighlight mode=both": [
       "l N @click:submit",

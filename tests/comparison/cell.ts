@@ -179,7 +179,7 @@ async function read(page: Page, errors: readonly string[], log: boolean): Promis
   return { ...end, errors: [...errors] };
 }
 
-/** What a step after `@` acts on, by its middle; `null` where the page has none. */
+/** The middle of what a step after `@` acts on. A box without a size, such as a checkbox without styles, takes no press. */
 async function pointAt(page: Page, kind: string, name: string): Promise<{ x: number; y: number }> {
   const point = await page.evaluate(([what, label]) => {
     const all = (selector: string): Element[] => [...document.querySelectorAll(selector)];
@@ -189,7 +189,7 @@ async function pointAt(page: Page, kind: string, name: string): Promise<{ x: num
       : what === 'item' ? all('[role=option], [role^=menuitem]').find((item) => item.textContent!.trim() === label)
       : all(`[data-testid="${label}"]`)[0];
     const box = element?.getBoundingClientRect();
-    return box ? { x: what === 'chip' ? box.x + 4 : box.x + box.width / 2, y: box.y + box.height / 2 } : null;
+    return box && box.width > 0 && box.height > 0 ? { x: what === 'chip' ? box.x + 4 : box.x + box.width / 2, y: box.y + box.height / 2 } : null;
   }, [kind, name] as const);
   if (point === null) {
     throw new Error(`nothing at ${kind}:${name}`);

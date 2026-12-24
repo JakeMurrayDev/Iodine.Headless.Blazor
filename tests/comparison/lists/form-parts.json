@@ -33,7 +33,7 @@
       "D l N",
       "D l i N @click:submit",
       "D D N @click:plain",
-      "@click:trigger @item:Oslo @click:submit",
+      "@click:trigger @wait:1300 @item:Oslo @click:submit",
       "@click:trigger D N @click:submit",
       "@click:trigger @click:trigger D N",
       "N E @click:trigger D N",
@@ -41,18 +41,25 @@
       "N E N D N",
       "D D N T",
       "D D T",
-      "N N"
+      "N N",
+      "o @click:submit",
+      "@click:trigger N",
+      "@click:trigger D D N",
+      "D D N N"
     ],
     "select value=Bern": [
       "D D N @click:submit",
       "D o N @click:submit",
       "N E @click:trigger D N",
-      "D D N D N"
+      "D D N D N",
+      "o @click:submit",
+      "@click:trigger @wait:1300 @item:Oslo @click:submit"
     ],
     "select multiple": [
       "D D N D N @click:submit",
       "D D N E @click:submit",
-      "D N N"
+      "D N N",
+      "D @wait:1300 @item:Oslo @click:submit"
     ],
     "menu": [
       "N D N",
@@ -71,7 +78,7 @@
       "N D D R N T",
       "N D N T",
       "N D N @click:trigger D N",
-      "@click:trigger @item:Open @click:submit"
+      "@click:trigger @wait:1300 @item:Open @click:submit"
     ],
     "menu-filter": [
       "N l N",
@@ -115,7 +122,10 @@
       "@click:increment N",
       "7 @click:increment @click:submit",
       "A 7 @click:submit",
-      "@click:decrement @click:increment @click:submit"
+      "@click:decrement @click:increment @click:submit",
+      "@click:increment U N",
+      "@click:increment 7 N",
+      "@click:increment T N"
     ],
     "number max=6": [
       "@click:increment @click:increment @click:submit",
