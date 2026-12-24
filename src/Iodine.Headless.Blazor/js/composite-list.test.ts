@@ -3927,6 +3927,28 @@ describe('list navigation rows without a Base UI title (port)', () => {
       });
     });
 
+    // ADR 04 Amendments 2026-12-24, "a Tab behind keys that wait": the Tab closed the parent menu before the submenu had the Enter.
+    it('port: on Server a Tab behind an Enter for a submenu that has still to open comes after it', async () => {
+      const outer = app({ items: ['one', 'two', 'more'], list: { focusItemOnOpen: true, loopFocus: true } });
+      const next = document.createElement('button');
+      document.body.append(next);
+      outer.reference.focus();
+      outer.popup.setOpen(true, 'none');
+      const trigger = outer.showList().querySelectorAll<HTMLElement>('[data-list-item]')[2]!;
+      app({ items: ['deep', 'deeper'], reference: trigger, list: { focusItemOnOpen: true, nested: true, parentOrientation: 'vertical' } });
+      const ran: string[] = [];
+      document.body.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && event.target !== outer.reference) {
+          ran.push((event.target as HTMLElement).textContent ?? '');
+        }
+      });
+      const events = ['ArrowUp', 'ArrowRight', 'Enter', 'Tab'].map((key) => keyDown(outer.reference, key));
+      expect([events.at(-1)!.defaultPrevented, document.activeElement]).toEqual([true, outer.reference]);
+
+      outer.setOpen(true);
+      await waitFor(() => expect(ran).toEqual(['deep']));
+    });
+
     // The same amendment: a menu item's click is C#'s, so the page asks behind it, and what the person does next waits for the answer.
     describe('port: behind the click of an item that closes the menu', () => {
       const pointer = { bubbles: true, cancelable: true, composed: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, button: 0 };
@@ -4108,6 +4130,34 @@ describe('list navigation rows without a Base UI title (port)', () => {
         } finally {
           env.jsdom = true;
         }
+      });
+
+      // ADR 04 Amendments 2026-12-24, "a Tab behind keys that wait": the Tab went ahead, and the letter behind the choice after it, into the next field.
+      it('on Server a Tab behind keys the opening list holds behind the Enter that chooses comes after them', async () => {
+        const harness = app({ list: { focusItemOnOpen: true, loopFocus: true }, itemRegistration: () => ({ closesOnClick: true, delegateButton: true }), beforeAttach: (element) => element.setAttribute('aria-haspopup', 'menu') });
+        const { reference } = harness;
+        const field = document.createElement('input');
+        document.body.append(field);
+        reference.focus();
+        const heard: string[] = [];
+        document.body.addEventListener('click', (event) => heard.push(`${(event.target as Element).textContent} click`));
+        for (const [element, name] of [[reference, 'trigger'], [field, 'field']] as const) {
+          element.addEventListener('keydown', (event) => heard.push(`${(event as KeyboardEvent).key} on the ${name}`));
+        }
+        harness.popup.line.set('slow');
+        for (const key of ['ArrowDown', 'ArrowDown', 'Enter', 'l', 'Tab', 'x']) {
+          keyDown(document.activeElement as HTMLElement, key);
+        }
+        expect(document.activeElement).toBe(reference);
+        heard.length = 0;
+
+        harness.popup.line.set('up');
+        await waitFor(() => expect(heard).toEqual(['two click']));
+        await settle();
+        harness.setOpen(false, 'item-press');
+        reference.focus();
+        await waitFor(() => expect(heard).toEqual(['two click', 'l on the trigger', 'Tab on the trigger', 'x on the field']));
+        expect([document.activeElement, field.value]).toEqual([field, 'x']);
       });
 
       it.each([

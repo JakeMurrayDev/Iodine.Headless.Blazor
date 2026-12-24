@@ -48,6 +48,7 @@ import {
   LIST_MOVED_ON_KEY,
   LIST_OPEN_FOCUS_KEY,
   LIST_QUEUED_FOCUS_KEY,
+  moveByTab,
   noteCloseRequest,
   noteListFloating,
   OPEN_DECLINED_EVENT,
@@ -55,6 +56,7 @@ import {
   POPUP_INITIAL_FOCUS_KEY,
   releaseSession,
   requestListOpen,
+  runKeysAtFocus,
   setEscapeKeyHolder,
   type CloseBehindKeptKeys,
   type InteractionSession,
@@ -4354,11 +4356,15 @@ function dropsHeldKeys(event: KeyboardEvent, list: CompositeListOptions): boolea
 // keydown before the list does. It is stopped until it runs, as a new keydown where the focus is then; the keys behind it
 // wait for its close (holdBehindEscape). With no key held, it takes the open back at once, as before.
 function holdEscapeBehindKeys(state: ListState, event: KeyboardEvent): boolean {
+  return event.key === 'Escape' && holdBehindKeys(state, event);
+}
+
+// Holds an Escape or a Tab behind the keys an open list holds.
+function holdBehindKeys(state: ListState, event: KeyboardEvent): boolean {
   const last = state.heldKeys.at(-1);
   if (
     last === undefined ||
     !state.heldOpen ||
-    event.key !== 'Escape' ||
     isComposingKey(event) ||
     replayedKeys.get(event)?.list === state ||
     state.heldKeys.length >= MAX_HELD_KEYS ||
@@ -4366,6 +4372,9 @@ function holdEscapeBehindKeys(state: ListState, event: KeyboardEvent): boolean {
     state.heldKeys.some((held) => held.event === event)
   ) {
     return false;
+  }
+  if (event.key === TAB) {
+    event.preventDefault();
   }
   event.stopImmediatePropagation();
   const { handle } = last;
@@ -4655,8 +4664,11 @@ function replayOn(target: HTMLElement, state: ListState, event: KeyboardEvent): 
   const { key, code, location, repeat, shiftKey } = event;
   const again = new (ownerWindow(target).KeyboardEvent)('keydown', { key, code, location, repeat, shiftKey, bubbles: true, cancelable: true, composed: true });
   replayedKeys.set(again, { list: state, pressedAt: pressedAtOf(event) });
-  // Enter on a native button or a link is the browser's own click, which a dispatched key does not make.
-  if (target.dispatchEvent(again) && key === 'Enter' && (isButtonElement(target) || isValidLinkElement(target))) {
+  const runs = target.dispatchEvent(again);
+  if (runs && key === TAB) {
+    moveByTab(target, shiftKey);
+  } else if (runs && key === 'Enter' && (isButtonElement(target) || isValidLinkElement(target))) {
+    // Enter on a native button or a link is the browser's own click, which a dispatched key does not make.
     target.click();
   }
 }
@@ -4697,6 +4709,25 @@ function settleHighlight(state: ListState, handle: ListHandle): void {
   }
 }
 
+const isPlain = ({ ctrlKey, metaKey, altKey }: KeyboardEvent): boolean => !ctrlKey && !metaKey && !altKey;
+
+// Where the Enter or the Space is that chooses, among the keys the list holds; -1 without one.
+function choiceAt(state: ListState): number {
+  return state.heldKeys.findIndex(({ event, typeahead }) => !typeahead && (event.key === 'Enter' || event.key === ' ') && isPlain(event));
+}
+
+// Whether an arrow before that one can open a submenu, which gets the Enter.
+function choosesInSubmenu(state: ListState, { list }: ListHandle): boolean {
+  const at = choiceAt(state);
+  return at !== -1 && state.heldKeys.slice(0, at).some(({ event }) => isCrossOrientationOpenKey(event.key, orientationOf(list()), list().rtl === true));
+}
+
+// Whether the list holds a key behind that one that can choose in its turn: a letter on the closed trigger, or another Enter.
+function choosesBehindEnter(state: ListState): boolean {
+  const at = choiceAt(state);
+  return at !== -1 && state.heldKeys.slice(at + 1).some(({ event }) => event.key === 'Enter' || Array.from(event.key).length === 1);
+}
+
 // Base UI's Tab meets the open list, closes it and moves on from the trigger; Shift+Tab stays there. Left alone, the list
 // opened behind it and took the focus back, or the browser left the focus on the popup's focus guard beside the trigger.
 function leaveOpeningList(state: ListState, handle: ListHandle, event: KeyboardEvent): boolean {
@@ -4704,19 +4735,25 @@ function leaveOpeningList(state: ListState, handle: ListHandle, event: KeyboardE
   if (!isHTMLElement(trigger)) {
     return false;
   }
+  const popup = state.floating?.element ?? handle.session.floatingElement;
+  const order = tabbable(ownerDocument(trigger).body);
+  const next = event.shiftKey ? trigger : order.slice(order.indexOf(trigger) + 1).find((element) => !element.hasAttribute(FOCUS_GUARD) && !contains(popup, element));
+  // The item has still to run, and the close behind it returns the focus to the trigger. Taking it there now would close a Select
+  // first. Taking it out of the parent menu would close that one and its submenu, and the browser's own Tab out of the last control
+  // of a dialog would close the list.
+  const stays = event.shiftKey || next === undefined || handle.list().nested === true;
+  // ADR 04 Amendments 2026-12-24, "a Tab behind keys that wait": there it comes in its turn, and so it does behind a key that chooses
+  // after the item, on the trigger. Going ahead, it took that key with it to the next control.
+  if (state.heldForEnter > 0 && (stays || choosesInSubmenu(state, handle) || choosesBehindEnter(state)) && holdBehindKeys(state, event)) {
+    return true;
+  }
   const close = (): void => requestFocusOutClose(handle, event);
   const waits = closeBehindKeptKeys(state, null, close);
   if (!waits) {
     dropHeldKeys(state);
     close();
   }
-  const popup = state.floating?.element ?? handle.session.floatingElement;
-  const order = tabbable(ownerDocument(trigger).body);
-  const next = event.shiftKey ? trigger : order.slice(order.indexOf(trigger) + 1).find((element) => !element.hasAttribute(FOCUS_GUARD) && !contains(popup, element));
-  if (waits && (event.shiftKey || next === undefined || handle.list().nested)) {
-    // The item has still to run, and the close behind it returns the focus to the trigger. Taking it there now would close a
-    // Select first. Taking it out of the parent menu would close that one and its submenu, and the browser's own Tab out of the
-    // last control of a dialog would close the list.
+  if (waits && stays) {
     stopEvent(event);
     return true;
   }
@@ -4903,7 +4940,13 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
       previous = null;
     }
     const rest = held.slice(position + 1);
-    if (isAnsweredLater(key.event) && holdBehindEscape(ownerDocument(key.handle.element), rest.map(({ event }) => event))) {
+    const doc = ownerDocument(key.handle.element);
+    if ((isAnsweredLater(key.event) || key.event.key === TAB) && holdBehindEscape(doc, rest.map(({ event }) => event))) {
+      return;
+    }
+    if (key.event.key === TAB && isOutside(state, activeElement(doc))) {
+      // The keys behind a Tab are the next control's.
+      runKeysAtFocus(doc, rest.map(({ event }) => event));
       return;
     }
     if (!state.heldOpen && openingTriggerOf(session) !== null) {
@@ -5779,13 +5822,10 @@ function attachList(
     element[heldKeyQuery] = (event) => (event === null ? state.heldKeys.length > 0 : state.heldKeys.some((held) => held.event === event));
     // Read from the keys themselves: the rest of the keys a replay holds again (an open C# declined, a submenu's trigger) keep
     // their Enter, and `heldForEnter` counts only the ones held on their own.
-    const choiceAt = (): number => state.heldKeys.findIndex(({ event, typeahead }) => !typeahead && (event.key === 'Enter' || event.key === ' ') && !event.ctrlKey && !event.metaKey && !event.altKey);
-    element[heldChoiceQuery] = () => choiceAt() !== -1;
-    // An arrow before the Enter can open a submenu, which gets the Enter.
+    element[heldChoiceQuery] = () => choiceAt(state) !== -1;
     element[heldBehindChoiceQuery] = () => {
-      const at = choiceAt();
-      const opensSubmenu = ({ event }: HeldKey): boolean => isCrossOrientationOpenKey(event.key, orientationOf(handle.list()), handle.list().rtl === true);
-      return at !== -1 && (at < state.heldKeys.length - 1 || state.heldKeys.slice(0, at).some(opensSubmenu));
+      const at = choiceAt(state);
+      return at !== -1 && (at < state.heldKeys.length - 1 || choosesInSubmenu(state, handle));
     };
     element[heldKeysKeep] = () => {
       state.heldForEnter = state.heldKeys.length;

@@ -3119,6 +3119,8 @@ interface EscapeHold {
   answered: boolean;
   /** What became of the keys, for a press that waits behind them. */
   readonly fate: { dropped: boolean };
+  /** The focus guard a Tab that was run again reached, while it has still to send the focus on. */
+  guard: Element | null;
 }
 
 /** The lists that hold the keys after the one that opened them, asked whether they hold an Escape too (composite). */
@@ -3360,8 +3362,8 @@ const KEYS_BEHIND_ESCAPE: ReadonlySet<string> = new Set([
 // cannot. Issue 547: the keys behind a press that waits for a Select's choice are judged the same way (`select`).
 /**
  * Tells what a hold of keys does with a keydown: `keep` it to run again later, let it `pass` (a modifier alone), or `leave`:
- * drop what is held and let the key go on, as a key the page cannot run again in the same way (Tab, a shortcut, an input
- * method's, an arrow or Shift that moves a field's caret).
+ * drop what is held and let the key go on, as a key the page cannot run again in the same way (a shortcut, an input method's, an
+ * arrow or Shift that moves a field's caret). A Tab is kept, as it comes after the keys before it.
  * @param event The keydown.
  * @returns The verdict.
  */
@@ -3373,6 +3375,9 @@ export function behindEscapeKindOf(event: KeyboardEvent): 'keep' | 'pass' | 'lea
     return 'pass';
   }
   const target = getTarget(event);
+  if (event.key === 'Tab') {
+    return event.ctrlKey || event.metaKey || event.altKey ? 'leave' : 'keep';
+  }
   if (Array.from(event.key).length === 1) {
     const altGraph = event.getModifierState('AltGraph');
     return event.metaKey || ((event.ctrlKey || event.altKey) && !altGraph) ? 'leave' : 'keep';
@@ -3398,7 +3403,7 @@ function isBehindEscape(hold: EscapeHold, event: Event): boolean {
 }
 
 function isElementOf(hold: EscapeHold, target: Element): boolean {
-  if (target === hold.doc.body || target === hold.doc.documentElement) {
+  if (target === hold.doc.body || target === hold.doc.documentElement || target === hold.guard) {
     return true;
   }
   for (const [record, pressedOn] of hold.sessions) {
@@ -3420,7 +3425,7 @@ function escapeHoldAt(doc: Document, win: Window): EscapeHold {
   if (waiting !== undefined) {
     return waiting;
   }
-  const current: EscapeHold = { doc, win, sessions: new Map(), keys: [], stops: [], choices: [], answered: false, fate: { dropped: false } };
+  const current: EscapeHold = { doc, win, sessions: new Map(), keys: [], stops: [], choices: [], answered: false, fate: { dropped: false }, guard: null };
   escapeHolds.set(doc, current);
   const onKeyDown = (keyEvent: KeyboardEvent): void => {
     if (runBehindEscape.has(keyEvent) || !isBehindEscape(current, keyEvent)) {
@@ -3437,7 +3442,9 @@ function escapeHoldAt(doc: Document, win: Window): EscapeHold {
     if (kind === 'pass' || (current.keys.length === 0 && !starts)) {
       return;
     }
-    if (kind === 'leave' || current.keys.length >= MAX_KEYS_BEHIND_ESCAPE) {
+    // A Tab with no key before it goes on at once, as the next control is the same from the closing popup. Shift+Tab would reach the
+    // trigger from there, which Base UI's has left.
+    if (kind === 'leave' || (keyEvent.key === 'Tab' && !keyEvent.shiftKey && current.keys.length === 0) || current.keys.length >= MAX_KEYS_BEHIND_ESCAPE) {
       endEscapeHold(current);
       return;
     }
@@ -3820,23 +3827,83 @@ function runKeysBehindEscape(hold: EscapeHold): void {
   }
   const keys = hold.keys.map(({ key }) => key);
   endEscapeHold(hold, true);
+  runInOrder(hold.doc, keys);
+}
+
+function runInOrder(doc: Document, keys: KeptKey[]): void {
   const next = (): void => {
-    const later = escapeHolds.get(hold.doc);
+    const later = escapeHolds.get(doc);
     if (later !== undefined) {
       later.keys.push(...keys.splice(0).map((key) => ({ key, up: true })));
       return;
     }
     const key = keys.shift();
     if (key !== undefined) {
-      runKeyBehindEscape(hold.doc, key);
+      runKeyBehindEscape(doc, key);
       queueMicrotask(next);
     }
   };
   next();
 }
 
+/**
+ * Runs keys a list held on the element that has the focus, in order: those behind a Tab that has left the list.
+ * @param doc The document.
+ * @param events The keydowns, in the order they were pressed.
+ */
+export function runKeysAtFocus(doc: Document, events: readonly KeyboardEvent[]): void {
+  runInOrder(doc, events.map(keptKeyOf));
+}
+
+// Moves the focus from an element as the browser's Tab does; `focus-manager`, which imports this module, knows the page's order.
+let tabMove: (from: HTMLElement, backwards: boolean) => void = () => {};
+
+/**
+ * Sets what moves the focus for a Tab that is run again.
+ * @param move Moves it from an element, to the one before it when `backwards`.
+ */
+export function setTabMove(move: (from: HTMLElement, backwards: boolean) => void): void {
+  tabMove = move;
+}
+
+/** The most frames the keys behind a Tab wait on a focus guard. */
+const MAX_GUARD_FRAMES = 30;
+
+/**
+ * Moves the focus from an element as the browser's Tab does, for one that is run again. A modal popup's focus guard sends the focus on a
+ * frame later, so the keys behind the Tab wait there (`keepBehindEscape`, `holdBehindEscape`).
+ * @param from The element.
+ * @param backwards Whether it is Shift+Tab.
+ */
+export function moveByTab(from: HTMLElement, backwards: boolean): void {
+  tabMove(from, backwards);
+  const doc = ownerDocument(from);
+  const guard = activeElement(doc);
+  if (guard?.hasAttribute(FOCUS_GUARD_ATTRIBUTE) !== true || escapeHolds.has(doc)) {
+    return;
+  }
+  const win = ownerWindow(from);
+  const hold = escapeHoldAt(doc, win);
+  hold.guard = guard;
+  hold.answered = true;
+  let frames = 0;
+  const look = (): void => {
+    if (escapeHolds.get(doc) !== hold) {
+      return;
+    }
+    if (activeElement(doc) !== guard) {
+      runKeysBehindEscape(hold);
+    } else if ((frames += 1) === MAX_GUARD_FRAMES) {
+      endEscapeHold(hold);
+    } else {
+      win.requestAnimationFrame(look);
+    }
+  };
+  win.requestAnimationFrame(look);
+}
+
 // One held key, as a keydown and a keyup on the focused element, with the default action a typed key has: an edit or an
-// implicit submission in a field, a click of a button or a link on Enter, and of a native button on Space.
+// implicit submission in a field, a click of a button or a link on Enter, and of a native button on Space, and the move of a Tab.
 /**
  * Runs a held key on the element that has the focus, as a keydown and a keyup with the default action of a typed key; the
  * hold of the keys behind an Escape never holds it again. Issue 547: also the keys behind a press that waited for a Select's
@@ -3851,7 +3918,9 @@ export function runKeyBehindEscape(doc: Document, key: KeptKey): void {
   const down = new (ownerWindow(target).KeyboardEvent)('keydown', init);
   runBehindEscape.add(down);
   const runs = target.dispatchEvent(down);
-  if (runs && isTypeableElement(target)) {
+  if (runs && key.key === 'Tab') {
+    moveByTab(target, key.shiftKey);
+  } else if (runs && isTypeableElement(target)) {
     runKeyDefault(target, key);
   } else if (runs && key.key === 'Enter' && (isButtonElement(target) || isValidLinkElement(target))) {
     target.click();

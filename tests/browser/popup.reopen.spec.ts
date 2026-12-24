@@ -72,6 +72,23 @@ const CHOSEN: typeof REOPENED = [
   ['Menu', { case: 'menu' }, 'Enter ArrowDown ArrowDown ArrowRight Enter ArrowDown Enter @plain', { open: false, ran: 'Mail New' }],
 ];
 
+// ADR 04 Amendments 2026-12-24, "a Tab behind keys that wait": in Base UI the Tab comes after the choice before it, and after the letters behind that
+// choice. On Server it went ahead of them, or dropped them.
+const TABBED: typeof REOPENED = [
+  ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter Tab', { open: false, ran: 'Oslo:item-press', focus: 'check' }],
+  ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter l Tab', { open: false, ran: 'Oslo:item-press Lima:none', focus: 'check' }],
+  ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter l Tab Tab', { open: false, ran: 'Oslo:item-press Lima:none', focus: 'submit' }],
+  ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter Shift+Tab', { open: false, ran: 'Oslo:item-press', focus: 'plain' }],
+  ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter ArrowDown ArrowDown Enter Tab', { open: false, ran: 'Oslo:item-press Lima:item-press', focus: 'check' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter Tab', { open: false, ran: 'Open', focus: 'check' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter Enter ArrowDown Enter Tab', { open: false, ran: 'Open Open', focus: 'check' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown ArrowDown ArrowRight Enter Tab', { open: false, ran: 'Mail', focus: 'check' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown ArrowDown ArrowRight ArrowDown Enter Tab', { open: false, ran: 'Chat', focus: 'check' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown ArrowDown ArrowRight Enter Shift+Tab', { open: false, ran: 'Mail', focus: 'plain' }],
+  ['Menubar', { case: 'menubar' }, 'Enter ArrowDown Enter Tab', { open: false, ran: 'Open', focus: 'check' }],
+  ['Menubar', { case: 'menubar' }, 'Enter ArrowDown Enter Enter ArrowDown Enter Tab', { open: false, ran: 'Open Open', focus: 'check' }],
+];
+
 // ADR 04 Amendments 2026-12-24, "a press on another trigger of the bar behind a choice": in Base UI the choice has closed the bar's menu by the
 // time the pointer is over the other trigger. On Server the pointer and the press opened the next menu, and the choice was lost.
 const PRESSED_ALONG: typeof REOPENED = [
@@ -94,7 +111,7 @@ const ROWS = [
   ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),
   ...PRESSED_OUTSIDE.map((row) => [row, [[30, 50], [60, 100], [110, 100], [220, 100]]] as const),
   ...PLACED.map((row) => [row, [[110, 50], [110, 100], [150, 100], [220, 100]]] as const),
-  ...[...CHOSEN, ...PRESSED_ALONG, ...MOVED_ALONG].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
+  ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
 ];
 
 async function endOf(page: Page, withFocus: boolean): Promise<Ending> {

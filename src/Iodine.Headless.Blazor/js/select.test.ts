@@ -1451,15 +1451,19 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     other.remove();
   });
 
-  it('port: on Server a Tab behind the held press drops it and the letters before it, which then leave nothing chosen', async () => {
-    const { trigger, item, fake, heard, acknowledge } = await render();
+  // Until 2026-12-24 the Tab dropped the press and the letter.
+  it('port: on Server a Tab behind the held press comes after it and the letters before it', async () => {
+    const { trigger, notes, item, fake, heard, acknowledge, putUnder } = await render();
+    putUnder(trigger);
     press(trigger);
     type(item, 'p');
     const tab = new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', bubbles: true, cancelable: true });
     item.dispatchEvent(tab);
     acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
     await frame();
-    expect([tab.defaultPrevented, heard]).toEqual([false, ['item keydown Tab']]);
+    await frame();
+    await Promise.resolve();
+    expect([tab.defaultPrevented, heard.slice(4), document.activeElement]).toEqual([true, ['trigger click', 'trigger keydown p', 'trigger keydown Tab'], notes]);
   });
 
   it('port: on Server a press on the trigger waits while its list holds the Enter that chooses, before any activation', async () => {
@@ -1660,6 +1664,95 @@ describe('select module: a press behind a choice made by a key (port titles)', (
       answer();
       await frames();
       expect([heard[0], heard.slice(1, 6), notes.value, document.activeElement]).toEqual(['trigger keydown l', ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].map((name) => `notes ${name}`), 'o', notes]);
+      popup.dispose();
+    });
+
+    // ADR 04 Amendments 2026-12-24, "a Tab behind keys that wait". It dropped them: the letter chose nothing.
+    it('port: on Server a Tab behind the keys comes after them, and the keys after it go to the next field', async () => {
+      const { item, notes, heard, popup, answer } = await chosen();
+      const events = ['l', 'Tab', 'x'].map((key) => type(item, key));
+      await frames(3);
+      expect([events.map((event) => event.defaultPrevented), heard]).toEqual([[true, true, true], []]);
+
+      answer();
+      await frames();
+      expect([heard, document.activeElement, notes.value]).toEqual([['trigger keydown l', 'trigger keydown Tab', 'notes keydown x'], notes, 'x']);
+      popup.dispose();
+    });
+
+    it('port: on Server a Tab behind the keys selects the text of the field it reaches, as the browser does, and Shift+Tab goes back', async () => {
+      const { trigger, item, notes, popup, answer } = await chosen();
+      const before = document.createElement('input');
+      trigger.before(before);
+      notes.value = 'old';
+      type(item, 'l');
+      type(item, 'Tab');
+      type(item, 'n');
+      item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+      item.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+      answer();
+      await frames();
+      expect([notes.value, document.activeElement]).toEqual(['n', before]);
+      before.remove();
+      popup.dispose();
+    });
+
+    // The guard of a modal popup sends the focus on a frame later (`focus-manager`): the next key ran on the guard.
+    it('port: on Server the keys behind a Tab that reaches a focus guard wait until the guard has sent the focus on', async () => {
+      const { trigger, item, notes, heard, popup, answer } = await chosen();
+      const guard = document.createElement('span');
+      guard.tabIndex = 0;
+      guard.setAttribute('data-base-ui-focus-guard', '');
+      guard.addEventListener('focusin', () => requestAnimationFrame(() => requestAnimationFrame(() => notes.focus())));
+      trigger.after(guard);
+      ['l', 'Tab', 'x'].forEach((key) => type(item, key));
+      answer();
+      await vi.waitFor(() => expect(document.activeElement).toBe(guard), { interval: 1 });
+      type(guard, 'y');
+      await frames();
+      expect([heard, notes.value]).toEqual([['trigger keydown l', 'trigger keydown Tab', 'notes keydown x', 'notes keydown y'], 'xy']);
+      guard.remove();
+      popup.dispose();
+    });
+
+    // C# removes the closed popup a round trip later. The guard sent the focus from the page's last control back to the trigger.
+    it('port: on Server a Tab behind the keys passes the focus guards of a closed popup', async () => {
+      const { trigger, item, notes, popup, answer } = await chosen();
+      const portal = document.createElement('div');
+      portal.setAttribute('data-base-ui-portal', '');
+      const guard = document.createElement('span');
+      guard.tabIndex = 0;
+      guard.setAttribute('data-base-ui-focus-guard', '');
+      guard.addEventListener('focusin', () => trigger.focus());
+      portal.append(guard);
+      document.body.append(portal);
+      ['l', 'Tab', 'Tab'].forEach((key) => type(item, key));
+      answer();
+      await frames();
+      expect(document.activeElement).toBe(notes);
+      portal.remove();
+      popup.dispose();
+    });
+
+    // The browser's own goes back from the closing list to the trigger, and the key behind it opened the list again.
+    it('port: on Server a Shift+Tab right behind a choice goes back from the trigger', async () => {
+      const { trigger, item, heard, popup, answer } = await chosen();
+      const before = document.createElement('input');
+      trigger.before(before);
+      const back = new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+      item.dispatchEvent(back);
+      type(item, 'x');
+      answer();
+      await frames();
+      expect([back.defaultPrevented, heard, document.activeElement, before.value]).toEqual([true, ['trigger keydown Tab'], before, 'x']);
+      before.remove();
+      popup.dispose();
+    });
+
+    it('port: on Server a Tab right behind a choice goes at once', { tags: ['coverage'] }, async () => {
+      const { item, popup, answer } = await chosen();
+      expect(type(item, 'Tab').defaultPrevented).toBe(false);
+      answer();
       popup.dispose();
     });
 

@@ -45,6 +45,7 @@ const session = vi.hoisted(() => ({
   },
 }));
 vi.mock('./interactions', () => ({
+  setTabMove: () => {},
   getSession: (token: string) => (token === session.token ? session : { token }),
   acquireSession: () => {
     session.references += 1;
