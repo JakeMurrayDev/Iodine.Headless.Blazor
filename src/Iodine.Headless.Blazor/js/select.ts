@@ -717,10 +717,8 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       updateArrowVisibility();
 
       // SEL-POS-10: C# asks list navigation for the first item when nothing is selected or highlighted.
-      if (!twin.synchronous) {
-        placement.highlightsFirst = options.highlightItemOnHover === true;
-        endListPlacement(popup);
-      }
+      placement.highlightsFirst = options.highlightItemOnHover === true;
+      endListPlacement(popup);
       twin.report('OnPlaced', {});
     } finally {
       restoreTransformStyles();
@@ -1110,7 +1108,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
     syncScrollListener();
     syncResize();
     // An open that takes no placement of its own any more, such as one during the exit.
-    if (!twin.synchronous && options.open && !placement.awaited()) {
+    if (options.open && !placement.awaited()) {
       endListPlacement(popupElement());
     }
   };
@@ -1130,9 +1128,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
     });
   });
 
-  if (!twin.synchronous) {
-    setListPlacement(element, placement);
-  }
+  setListPlacement(element, placement);
 
   let previousItemsRevision = options.itemsRevision ?? 0;
   const handle: TwinHandle = {

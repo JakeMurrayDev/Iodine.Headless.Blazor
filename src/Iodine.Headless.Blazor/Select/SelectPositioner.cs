@@ -363,10 +363,14 @@ public sealed partial class SelectPositioner : PartBase<SelectPositionerState>
         store.PositionerElement = Element;
         Task floatingSync = floating!.AfterRenderAsync(Enabled, Element, Id);
         Task moduleSync = SyncPopupModuleAsync();
-        await positioner.AfterRenderAsync(Element, Id);
+        Task positionerSync = positioner.AfterRenderAsync(Element, Id);
+
+        // The element shows the open state from this render on. The scripts of a page's first popup can still be on their way, and an open
+        // the session hears of only then loses the keys pressed before.
+        store.PositionerRendered?.Invoke();
+        await positionerSync;
         await floatingSync;
         await moduleSync;
-        store.PositionerRendered?.Invoke();
 
         // The `select` handle calls the `positioning` handle of the same element, so it attaches after it.
         if (Element is { } element)

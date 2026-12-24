@@ -112,6 +112,13 @@ async function connect(page: Page): Promise<Circuit> {
 }
 
 async function open(page: Page, mode: RenderMode, root: Root): Promise<void> {
+  const late = process.env.COMPARISON_LATE;
+  if (late) {
+    await page.route(new RegExp(`/js/${late}[.][^/]*js$`), async (route) => {
+      await new Promise((done) => setTimeout(done, 600));
+      await route.continue().catch(() => undefined);
+    });
+  }
   await page.goto(`/${mode}/${root.page}?${new URLSearchParams(root.query)}`, { waitUntil: 'commit' });
   await page.locator('html[data-iodine-started]').waitFor({ state: 'attached', timeout: 90_000 });
   await page.locator(`[data-fixture="${root.page}"][data-interactive="true"]:not([data-attached="false"])`).waitFor({ state: 'attached', timeout: 90_000 });

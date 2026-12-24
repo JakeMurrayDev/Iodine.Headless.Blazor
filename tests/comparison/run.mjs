@@ -12,6 +12,7 @@
 //   --workers <n>      pages at a time (6)
 //   --repeat <n>       runs of a cell at each speed on Server
 //   --all              lists the sequences of every difference, also where only the focus or a callback differs
+//   --late <script>    compares WebAssembly with itself instead, with this script (`popup`) 600 ms late, as on a page's first open
 //   --log              keeps what happened on each page, in the runs' file
 //
 // The exit code is 0 when no run ended on another value, submission or text than WebAssembly's, or with a popup left open.
@@ -27,10 +28,11 @@ const repository = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
-    only: { type: 'string' }, host: { type: 'string' }, name: { type: 'string', default: 'server' }, with: { type: 'string' },
-    workers: { type: 'string', default: '6' }, repeat: { type: 'string' }, 'keep-wasm': { type: 'boolean' }, all: { type: 'boolean' }, log: { type: 'boolean' },
+    only: { type: 'string' }, host: { type: 'string' }, name: { type: 'string' }, with: { type: 'string' },
+    workers: { type: 'string', default: '6' }, repeat: { type: 'string' }, 'keep-wasm': { type: 'boolean' }, all: { type: 'boolean' }, log: { type: 'boolean' }, late: { type: 'string' },
   },
 });
+const name = values.name ?? (values.late ? `late-${values.late}` : 'server');
 const lists = positionals.length > 0 ? positionals : listNames();
 const unknown = lists.filter((list) => !listNames().includes(list));
 if (unknown.length > 0) {
@@ -40,14 +42,14 @@ if (unknown.length > 0) {
 const folder = join(repository, 'artifacts/comparison');
 const fileOf = (/** @type {string} */ build, /** @type {string} */ list) => join(folder, build, `${list}.jsonl`);
 
-/** @param {'server' | 'wasm'} mode @param {string} build */
-function run(mode, build) {
+/** @param {'server' | 'wasm'} mode @param {string} build @param {string} [late] */
+function run(mode, build, late) {
   mkdirSync(join(folder, build), { recursive: true });
   lists.forEach((list) => rmSync(fileOf(build, list), { force: true }));
   const { status } = spawnSync('npx', ['playwright', 'test', '-c', 'tests/comparison/playwright.config.ts', `--project=${mode}`, `--workers=${values.workers}`], {
     cwd: repository,
     stdio: ['ignore', 'inherit', 'inherit'],
-    env: { ...process.env, COMPARISON_LISTS: lists.join(','), COMPARISON_OUT: join(folder, build), ...(values.only && { COMPARISON_ONLY: values.only }), ...(values.host && { COMPARISON_HOST: values.host }), ...(values.repeat && { COMPARISON_REPEAT: values.repeat }), ...(values.log && { COMPARISON_LOG: '1' }) },
+    env: { ...process.env, COMPARISON_LISTS: lists.join(','), COMPARISON_OUT: join(folder, build), ...(values.only && { COMPARISON_ONLY: values.only }), ...(values.host && { COMPARISON_HOST: values.host }), ...(values.repeat && { COMPARISON_REPEAT: values.repeat }), ...(values.log && { COMPARISON_LOG: '1' }), ...(late && { COMPARISON_LATE: late }) },
   });
   if (status !== 0) {
     throw new Error(`the ${mode} runs did not finish`);
@@ -57,10 +59,10 @@ function run(mode, build) {
 if (!values['keep-wasm']) {
   run('wasm', 'wasm');
 }
-run('server', values.name);
+run(values.late ? 'wasm' : 'server', name, values.late);
 
 const mine = (/** @type {import('./compare.ts').Run} */ { list, name, steps }) => lists.includes(list) && (!values.only || `${name}: ${steps}`.includes(values.only));
-const builds = [values.name, ...(values.with?.split(',') ?? [])];
+const builds = [name, ...(values.with?.split(',') ?? [])];
 const runsOf = (/** @type {string} */ build) => lists.flatMap((list) => (existsSync(fileOf(build, list)) ? readRuns(fileOf(build, list)) : [])).filter(mine);
 const { text, faults } = report(runsOf('wasm'), new Map(builds.map((build) => [build, runsOf(build)])), values.all ? Object.keys(KINDS).filter((kind) => kind !== 'same') : FAULTS);
 console.log(`\n${text}`);

@@ -415,7 +415,7 @@ describe('select module: aligned placement (port titles)', () => {
     expect(vi.mocked(setAligned).mock.calls).toEqual([[positioner, false]]);
   });
 
-  // SEL-POS-10 (ADR 04 Amendments 2026-12-24): what the list's held keys wait for on Server.
+  // SEL-POS-10 (ADR 04 Amendments 2026-12-24): what the list's held keys wait for.
   describe('port: the first highlight of the list', () => {
     const text = document.createElement('span');
     const aligned = (overrides: Record<string, unknown> = {}, synchronous = false) => {
@@ -431,8 +431,8 @@ describe('select module: aligned placement (port titles)', () => {
       document.body.append(text);
     });
 
-    it('waits for the placement over the trigger, which makes it', () => {
-      const { update, placements, state } = aligned({ firstItemId: null });
+    it.each([['Server', false], ['WebAssembly', true]])('waits for the placement over the trigger, which makes it, on %s', (_, synchronous) => {
+      const { update, placements, state } = aligned({ firstItemId: null }, synchronous);
       expect([placements(), ...state()]).toEqual([0, true, false, false]);
 
       update({ firstItemId: 'item-0' });
@@ -455,11 +455,6 @@ describe('select module: aligned placement (port titles)', () => {
       document.querySelector('button')!.getBoundingClientRect = () => new DOMRect(100, 10, 160, 40);
       update({ firstItemId: 'item-0' });
       expect(state()).toEqual([false, false, true]);
-    });
-
-    it('stays with C# on WebAssembly', () => {
-      expect(aligned({}, true).placements()).toBe(1);
-      expect([vi.mocked(setListPlacement).mock.calls, vi.mocked(endListPlacement).mock.calls]).toEqual([[], []]);
     });
   });
 

@@ -280,10 +280,17 @@ async function endOf(page: Page, expected: Ending): Promise<Ending> {
 }
 
 type Press = (page: Page, at: { x: number; y: number }) => Promise<void>;
-function define([name, query, steps, ending]: (typeof REOPENED)[number], speeds: readonly (readonly [number, number])[], press: Press): void {
+function define([name, query, steps, ending]: (typeof REOPENED)[number], speeds: readonly (readonly [number, number])[], press: Press, late?: string): void {
   for (const [pace, delay] of speeds) {
-    test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode, browserName }) => {
+    const title = `port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way${late === undefined ? '' : `, the ${late} script late`}`;
+    test(title, { tag: late === undefined ? '@coverage-wasm' : '@coverage-server' }, async ({ page, mode, browserName }) => {
       test.skip(press === tapAt && browserName !== 'chromium', 'the DevTools protocol makes the touches');
+      if (late !== undefined) {
+        await page.route(new RegExp(`/js/${late}[.][^/]*js$`), async (route) => {
+          await new Promise((done) => setTimeout(done, 600));
+          await route.continue();
+        });
+      }
       const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
       await page.goto(`/${mode}/form-comparison?${new URLSearchParams(query)}`);
       await expect(page.locator('[data-fixture="form-comparison"][data-interactive="true"][data-attached="true"]')).toBeAttached();
@@ -313,8 +320,13 @@ function define([name, query, steps, ending]: (typeof REOPENED)[number], speeds:
   }
 }
 
+const click: Press = (page, { x, y }) => page.mouse.click(x, y);
 for (const [row, speeds] of ROWS) {
-  define(row, speeds, (page, { x, y }) => page.mouse.click(x, y));
+  define(row, speeds, click);
+}
+// ADR 04 Amendments 2026-12-25, "a page's first popup opens before its scripts": the first popup loads its scripts, on WebAssembly with the open.
+for (const late of ['popup', 'portal', 'positioning']) {
+  define(['Select', { case: 'select' }, '@trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press' }], [[30, 50], [75, 50], [150, 50]], click, late);
 }
 test.describe('with a finger', () => {
   test.use({ hasTouch: true });
