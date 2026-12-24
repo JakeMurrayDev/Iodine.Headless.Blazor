@@ -1470,6 +1470,17 @@ describe('useDismiss', () => {
     dispatch(target, new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, ...init }));
   const keyDown = (target: EventTarget, init: KeyboardEventInit = {}) =>
     dispatch(target, new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, composed: true, ...init }));
+  // A popup as C# renders a modal one: its portal holds the internal backdrop, inert-marked from its render, and the floating element.
+  const withInternalBackdrop = () => {
+    const portal = element('div');
+    portal.setAttribute('data-base-ui-portal', '');
+    const backdrop = document.createElement('div');
+    backdrop.id = 'backdrop';
+    backdrop.setAttribute('data-base-ui-inert', '');
+    const floating = document.createElement('div');
+    portal.append(backdrop, floating);
+    return floating;
+  };
   const composition = (target: EventTarget, type: 'compositionstart' | 'compositionend') =>
     dispatch(target, new CompositionEvent(type, { bubbles: true, cancelable: true, composed: true }));
 
@@ -2169,6 +2180,109 @@ describe('useDismiss', () => {
 
       popup.attachFloating(element('div'));
       await Promise.resolve();
+      expect(popup.open).toBe(true);
+    });
+
+    // The owner's list of 2026-12-24 (ADR 04 Amendments 2026-12-24, "a press on the page behind the press that opens a popup"): the internal
+    // backdrop carries the inert mark from its render, and `markOthers` marks the rest of the page behind the attach. The replay took the page
+    // for an element injected after the popup, and a modal Menu or Select stayed open.
+    it('port: a press on the page before the floating element of a popup with an internal backdrop attaches closes the popup once it attaches', async () => {
+      const popup = harness({ open: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      userClick(element('button'));
+
+      popup.attachFloating(withInternalBackdrop());
+      await Promise.resolve();
+      expect(popup.open).toBe(false);
+    });
+
+    it('port: a press on the internal backdrop before the floating element attaches, judged once the page around the popup is marked, closes the popup', async () => {
+      const popup = harness({ open: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const floating = withInternalBackdrop();
+      userClick(document.getElementById('backdrop')!);
+      element('div').setAttribute('data-base-ui-inert', '');
+
+      popup.attachFloating(floating);
+      await Promise.resolve();
+      expect(popup.open).toBe(false);
+    });
+
+    // Another popup's marks still tell an element injected after it.
+    it('port: a press on an element injected above an open popup, before the floating element of a nested one attaches, leaves the nested one open', { tags: ['coverage'] }, async () => {
+      const page = element('div');
+      page.setAttribute('data-base-ui-inert', '');
+      const popup = harness({ open: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      userClick(element('button'));
+
+      popup.attachFloating(withInternalBackdrop());
+      await Promise.resolve();
+      expect(popup.open).toBe(true);
+    });
+
+    // Dialog's `outsidePress` function asks for a press on its own backdrop. In Base UI the backdrop covers the page from the opening press's
+    // commit; on Server the press behind it met the page, and is judged by what lies there once the popup has come.
+    it.each([
+      ['the backdrop', () => document.getElementById('backdrop'), false],
+      ['the popup', (floating: Element) => floating, true],
+      ['the page', () => document.getElementById('page-button'), true],
+    ])('port: ownBackdropIds: a press made before the floating element attaches is judged by what lies at its point then: %s', async (_, lying, open) => {
+      const popup = harness({ open: true });
+      popup.attachSession({ session: { dismiss: { ownBackdropIds: ['backdrop'] } } });
+      userClick(element('button', 'page-button'));
+
+      const floating = withInternalBackdrop();
+      const under = lying(floating);
+      Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => under });
+      popup.attachFloating(floating);
+      await Promise.resolve();
+      Reflect.deleteProperty(document, 'elementFromPoint');
+      expect(popup.open).toBe(open);
+    });
+
+    // `Enter Escape @trigger @text`: the Escape's close is the earlier open's, and took the press behind the next one with it.
+    it('port: a press outside behind a press that opens the popup again survives the close before that press', async () => {
+      const options = { commit: true, channelAnswers: true };
+      const popup = harness(options);
+      popup.attachSession({ session: { dismiss: {} } });
+      const button = element('button');
+      popup.attachTrigger(button, { trigger: { click: {} } });
+      popup.setOpen(true, 'trigger-press', button.id);
+      userClick(document.body);
+      options.commit = false;
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      userClick(button);
+      const outside = element('button');
+      userClick(outside);
+      options.commit = true;
+      popup.setOpen(false, 'escape-key');
+      popup.setOpen(true, 'trigger-press', button.id);
+      const before = popup.requests.length;
+      popup.attachFloating(element('div'));
+      await Promise.resolve();
+
+      expect([popup.open, popup.requests.slice(before).map((request) => request.payload.reason)]).toEqual([false, ['outside-press']]);
+    });
+
+    // The press that opens the popup again ends what was recorded for the open before it.
+    it('port: a press outside before the Escape that a press on the trigger follows does not close the popup that press opens', { tags: ['coverage'] }, async () => {
+      const options = { commit: true, channelAnswers: true };
+      const popup = harness(options);
+      popup.attachSession({ session: { dismiss: {} } });
+      const button = element('button');
+      popup.attachTrigger(button, { trigger: { click: {} } });
+      popup.setOpen(true, 'trigger-press', button.id);
+      userClick(document.body);
+      options.commit = false;
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      userClick(button);
+      options.commit = true;
+      popup.setOpen(false, 'escape-key');
+      popup.setOpen(true, 'trigger-press', button.id);
+      popup.attachFloating(element('div'));
+      await Promise.resolve();
+
       expect(popup.open).toBe(true);
     });
 

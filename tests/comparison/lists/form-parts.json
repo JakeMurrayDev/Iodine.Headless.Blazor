@@ -46,7 +46,14 @@
       "o @click:submit",
       "@click:trigger N",
       "@click:trigger D D N",
-      "D D N N"
+      "D D N N",
+      "@click:trigger @click:text",
+      "N @click:text",
+      "N E @click:trigger @click:text",
+      "D @click:text",
+      "@click:trigger @click:plain",
+      "@click:trigger @wait:1300 E @click:trigger @click:text",
+      "D D N @click:text"
     ],
     "select value=Bern": [
       "D D N @click:submit",
@@ -79,7 +86,14 @@
       "N D D R N T",
       "N D N T",
       "N D N @click:trigger D N",
-      "@click:trigger @wait:1300 @item:Open @click:submit"
+      "@click:trigger @wait:1300 @item:Open @click:submit",
+      "@click:trigger @click:text",
+      "N @click:text",
+      "N E @click:trigger @click:text",
+      "D @click:text",
+      "@click:trigger @click:plain",
+      "@click:trigger @wait:1300 E @click:trigger @click:text",
+      "D D N @click:text"
     ],
     "menu-filter": [
       "N l N",
@@ -98,7 +112,15 @@
       "@click:trigger @click:trigger",
       "N @click:plain @click:trigger",
       "N T N",
-      "N x y"
+      "N x y",
+      "@click:trigger @click:text",
+      "N @click:text",
+      "N E @click:trigger @click:text",
+      "@click:trigger @click:plain",
+      "N E @click:trigger @click:plain",
+      "N @click:text D",
+      "@click:trigger @wait:1300 E @click:trigger @click:text",
+      "@click:trigger @click:trigger @click:text"
     ],
     "dialog": [
       "N E @click:trigger",
@@ -107,7 +129,12 @@
       "@click:trigger E @click:trigger",
       "N T N",
       "N x y",
-      "N T N N"
+      "N T N N",
+      "@click:trigger @click:text",
+      "N @click:text",
+      "N E @click:trigger @click:text",
+      "@click:trigger @wait:1300 E @click:trigger @click:text",
+      "@click:trigger @click:plain"
     ],
     "dialog-select": [
       "N T T D D N T",

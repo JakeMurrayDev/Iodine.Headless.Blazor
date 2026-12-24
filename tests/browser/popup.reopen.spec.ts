@@ -27,6 +27,20 @@ const REOPENED: [string, Record<string, string>, string, Ending][] = [
   ['Select with Bern selected', { case: 'select', value: 'Bern' }, 'Enter Escape @trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press' }],
 ];
 
+// ADR 04 Amendments 2026-12-24, "a press on the page behind the press that opens a popup": the page's text takes no focus, so nothing but the press
+// closes the popup. On Server it came before the popup, and was judged as a press on an element injected after it, on another element than
+// the Dialog's backdrop, or as one of the popup an Escape had closed.
+const PRESSED_OUTSIDE: typeof REOPENED = [
+  ['Popover', { case: 'popover' }, 'Enter Escape @trigger @text', { open: false }],
+  ['Dialog', { case: 'dialog' }, '@trigger @text', { open: false }],
+  ['Dialog', { case: 'dialog' }, 'Enter Escape @trigger @text', { open: false }],
+  ['Menu', { case: 'menu' }, '@trigger @text', { open: false }],
+  ['Menu', { case: 'menu' }, 'ArrowDown @text', { open: false }],
+  ['Menu', { case: 'menu' }, 'Enter Escape @trigger @text', { open: false }],
+  ['Select', { case: 'select' }, 'ArrowDown @text', { open: false }],
+  ['Select', { case: 'select' }, 'Enter Escape @trigger @text', { open: false }],
+];
+
 // SEL-POS-10 (ADR 04 Amendments 2026-12-24, "a Select's first highlight comes with its placement"): a Select over its trigger highlights its
 // first item once it is placed. On Server C# made that highlight a round trip later, so the keys behind the press started above the first
 // item and chose the one before. With less time between the steps WebAssembly's own list is not there yet for the first key.
@@ -40,6 +54,7 @@ const PLACED: typeof REOPENED = [
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
   ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),
+  ...PRESSED_OUTSIDE.map((row) => [row, [[30, 50], [60, 100], [110, 100], [220, 100]]] as const),
   ...PLACED.map((row) => [row, [[110, 50], [110, 100], [150, 100], [220, 100]]] as const),
 ];
 

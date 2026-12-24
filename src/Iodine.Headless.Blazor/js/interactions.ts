@@ -19,7 +19,7 @@
 // useHoverInteractionSharedState.ts; safePolygon.ts; utils/createEventEmitter.ts, event.ts, element.ts, nodes.ts.
 import { classifyClick, dispatchClickWithModifiers, isButtonElement, isValidLinkElement, type InteractionType } from './button';
 import { decide } from './decide';
-import { activeElement, closest, contains, getTarget, isElement, isHTMLElement, isMouseWithinBounds, observeBackdropInsertions, ownerDocument, ownerWindow, platform } from './dom';
+import { activeElement, closest, contains, getElementAtPoint, getTarget, isElement, isHTMLElement, isMouseWithinBounds, observeBackdropInsertions, ownerDocument, ownerWindow, platform } from './dom';
 import { takeEarlyPress } from './early-press';
 import { eventInfo, type EventInfo } from './event-info';
 import { cancelFrame, requestFrame } from './transitions';
@@ -1575,6 +1575,10 @@ function leaveCloseBehind(record: SessionRecord): void {
     record.closeAwaitingAnswer = null;
     record.droppedCloses.length = 0;
     rearmDismiss(record);
+    const dismiss = record.slots.get('dismiss') as DismissState | undefined;
+    if (dismiss !== undefined) {
+      dismiss.pendingPresses = [];
+    }
   }
 }
 
@@ -3659,7 +3663,7 @@ function isNativeButton(element: Element): boolean {
 
 // Dialog's `outsidePress` function (dialog/root/useDialogRoot.ts:43-80) as data: each predicate set narrows the presses
 // that dismiss; with none set every press passes, as without a function.
-function passesOutsidePressGuard(record: SessionRecord, event: MouseEvent | PointerEvent | TouchEvent): boolean {
+function passesOutsidePressGuard(record: SessionRecord, event: MouseEvent | PointerEvent | TouchEvent, recorded: boolean): boolean {
   // The gate comes first, as `outsidePressEnabledRef` does (useDialogRoot.ts:43-45).
   if (!record.outsidePressEnabled) {
     return false;
@@ -3706,13 +3710,24 @@ function passesOutsidePressGuard(record: SessionRecord, event: MouseEvent | Poin
   // Only a press on one of the popup's own backdrops, or on an ancestor of the popup other than a portal node.
   const backdropIds = options.ownBackdropIds;
   if (backdropIds != null && backdropIds.length > 0) {
-    const target = getTarget(event);
-    if (!isElement(target)) {
+    const covering = recorded ? elementAtPress(record, event) : null;
+    const target = covering ?? getTarget(event);
+    if (!isElement(target) || contains(record.floatingElement, covering)) {
       return false;
     }
     return (target.id !== '' && backdropIds.includes(target.id)) || (contains(target, record.floatingElement) && !target.hasAttribute(PORTAL_ATTRIBUTE));
   }
   return true;
+}
+
+// ADR 04 Amendments 2026-12-24, "a press on the page behind the press that opens a popup": Base UI's backdrop covers the page from the
+// opening press's commit. On Server the press behind it met the page, so a recorded one is judged by what lies at its point now.
+function elementAtPress(record: SessionRecord, event: MouseEvent | PointerEvent | TouchEvent): Element | null {
+  const point = 'changedTouches' in event ? event.changedTouches[0] : event;
+  // A click a key or an assistive technology made is at no point.
+  return point === undefined || (event.type === 'click' && isVirtualClick(event as MouseEvent))
+    ? null
+    : getElementAtPoint(record.floatingElement?.getRootNode(), point.clientX, point.clientY);
 }
 
 function nodeNameOf(node: Node): string {
@@ -3772,8 +3787,11 @@ function createSessionDismissController(context: HandleContext): Controller {
   // the closing half ends it, since a redundant open (hovering an inactive trigger) must not drop a press mid-gesture.
   const onOpenChange = (details: SessionOpenChangeDetails) => {
     if (!details.open) {
-      // A recorded press belongs to the open it was made in (issue 367's replay too).
-      state.pendingPresses = [];
+      // A recorded press belongs to the open it was made in (issue 367's replay too). Behind a press that asked for the popup again it is
+      // that open's, which C# has still to commit (`leaveCloseBehind` ended the ones before).
+      if (record.closeBefore === null) {
+        state.pendingPresses = [];
+      }
       state.sawPressWhileOpen = false;
       state.graceTimeout.clear();
     } else {
@@ -3925,9 +3943,13 @@ function createSessionDismissController(context: HandleContext): Controller {
 
       const target = getTarget(event);
       const targetRoot = isElement(target) ? target.getRootNode() : null;
+      // The popup's own backdrop is marked from its render, the page around it only once the popup's focus manager has attached: a press
+      // recorded before found the page unmarked, as an element injected after the popup is (the same amendment).
+      const portal = judgingRecorded ? closest(record.floatingElement, `[${PORTAL_ATTRIBUTE}]`) : null;
+      const ownPortal = isElement(target) && !contains(portal, target) ? portal : null;
       const markers = Array.from(
         (isShadowRootNode(targetRoot) ? targetRoot : ownerDocument(record.floatingElement)).querySelectorAll(INERT_MARKER_SELECTOR),
-      );
+      ).filter((marker) => !contains(ownPortal, marker));
 
       // FLT-DIS-05: a press on another trigger does not close the popup.
       const triggers = record.triggerElements;
@@ -4002,7 +4024,7 @@ function createSessionDismissController(context: HandleContext): Controller {
       }
 
       // FLT-DIS-09.
-      if (!passesOutsidePressGuard(record, event)) {
+      if (!passesOutsidePressGuard(record, event, judgingRecorded)) {
         return;
       }
 
@@ -4119,7 +4141,7 @@ function createSessionDismissController(context: HandleContext): Controller {
         return;
       }
       // Avoid suppressing when the guard ignores this target.
-      if (!passesOutsidePressGuard(record, event)) {
+      if (!passesOutsidePressGuard(record, event, judgingRecorded)) {
         return;
       }
       preventedPressSuppressionTimeout.clear();
