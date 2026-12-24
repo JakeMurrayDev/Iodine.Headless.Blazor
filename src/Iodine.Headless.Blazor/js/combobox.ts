@@ -385,6 +385,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // Escape on the closed input, a chip's removal or the question of `askWhetherDone`; and the last one whose answer is no
   // longer waited for.
   let sentNumber = 0;
+  // The last number of a key or a press, not of a mere question (`askWhetherDone`).
+  let actNumber = 0;
   let forgottenNumber = 0;
   // Whether a key has acted on the input since that report, so its acknowledgement says nothing of what that key did.
   let actedSince = false;
@@ -663,11 +665,14 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   };
 
   // The number of a report C# acknowledges; none on WebAssembly, which has run it once the report returns.
-  const numberReport = (): number | undefined => {
+  const numberReport = (asks = false): number | undefined => {
     if (channel.synchronous) {
       return undefined;
     }
     sentNumber = ++enterNumbers;
+    if (!asks) {
+      actNumber = sentNumber;
+    }
     actedSince = false;
     boundWait();
     return sentNumber;
@@ -699,7 +704,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       return;
     }
     const text = ++enterNumbers;
-    const number = (valueNumber = ++enterNumbers);
+    const number = (valueNumber = actNumber = ++enterNumbers);
     const ask = (): void => {
       if (number > sentNumber) {
         sentNumber = number;
@@ -737,7 +742,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
 
   // Asks C# to acknowledge all the page has reported until now, the highlights and texts that have no number too.
   const askWhetherDone = (): void => {
-    const number = numberReport();
+    const number = numberReport(true);
     if (number !== undefined) {
       channel.report('OnKeysWait', { event: null, number });
     }
@@ -1779,12 +1784,18 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // focus manager, whose handle may not have attached yet (Server); the focus manager ignores the note while a live handle
   // manages this input.
   const onFocusOut = (event: FocusEvent): void => {
-    // An Enter typed before the focus left chose its item first, as in Base UI, so the list still runs the keys it holds.
-    const chooses = heldEnters.length > 0 || (lastEnter !== null && isListKeyHeld(element, lastEnter));
     // Only the person's own move comes behind the keys that wait. When the application moves the focus, or disables the input, it
-    // answers a key, and in Base UI the ones behind that key went where the focus is then. A window that loses the focus keeps the
-    // input its active element.
-    const moves = personMoves || (activeElement(doc) === element && !element.disabled);
+    // answers a key or a text, and in Base UI the ones behind it went where the focus is then. Once C# has answered them all, such a move
+    // answers none of them. A window that loses the focus keeps the input its active element, and Blazor's own dialog of a lost connection
+    // answers nothing.
+    const answers = answeredSeq() < seq || answeredNumber() < actNumber || escapeCloses;
+    const moves =
+      channel.synchronous ||
+      personMoves ||
+      (!element.disabled && (!answers || activeElement(doc) === element)) ||
+      closest(event.relatedTarget as Element | null, '#components-reconnect-modal') !== null;
+    // An Enter typed before the focus left chose its item first, as in Base UI, so the list still runs the keys it holds.
+    const chooses = moves && (heldEnters.length > 0 || (lastEnter !== null && isListKeyHeld(element, lastEnter)));
     const waits = moves && !running && !channel.synchronous && (chooses || waitingKeys.some(changesValue));
     if (waits) {
       // Behind the last of them only a query or a highlight is left, which the popup's close would end.
@@ -1796,6 +1807,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       // C# opens the popup for a typed text although the focus has left meanwhile: the note closes it, as in Base UI.
       writeWaitingText();
       dropKeys();
+      if (!moves) {
+        dropEnter();
+      }
     }
     // The open a text, an arrow key or a press asked for.
     const opening = !channel.synchronous && options.inline !== true && (openPending || isOpenForEscapeAt(element));

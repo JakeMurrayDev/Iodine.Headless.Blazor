@@ -3187,6 +3187,45 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect(paste.defaultPrevented).toBe(false);
     });
 
+    // The comparison with WebAssembly, an application that moves the focus when a text is typed: `l`, ArrowDown, Enter chose an item, where in
+    // Base UI the arrow and the Enter went to the other field.
+    it.each([
+      ['for the items of the text', []],
+      ['behind an arrow', ['ArrowDown']],
+      ['behind an edit', ['Backspace', 'ArrowDown']],
+    ])('port: on Server an Enter that waits %s chooses nothing once the application has moved the focus', (_, before) => {
+      const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo'], { autoHighlight: 'input-change' });
+      const input = harness.reference as HTMLInputElement;
+      const other = document.createElement('input');
+      input.after(other);
+      input.focus();
+      typeInto(input, 'l');
+      [...before, 'Enter'].forEach((key) => keyDown(input, key));
+      other.focus();
+      answer(handle, fake, { ...state, listId, autoHighlight: 'input-change', inputAck: 1, value: 'l', valueRevision: 1 });
+      answerAll(handle, fake, { ...state, listId, autoHighlight: 'input-change', inputAck: 2, value: '', valueRevision: 2 });
+
+      expect([clicks, fake.reported('OnEnterClose')]).toEqual([[], []]);
+    });
+
+    it('port: on Server the dialog that tells of a lost connection takes the focus from no Enter that waits', () => {
+      const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo']);
+      const input = harness.reference as HTMLInputElement;
+      const dialog = document.createElement('div');
+      dialog.id = 'components-reconnect-modal';
+      dialog.innerHTML = '<button type="button">Retry</button>';
+      document.body.append(dialog);
+      cleanups.push(() => dialog.remove());
+      input.focus();
+      typeInto(input, 'l');
+      ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      dialog.querySelector('button')!.focus();
+      input.focus();
+      answerAll(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+
+      expect(clicks).toEqual(['Bern']);
+    });
+
     // ADR 04 Amendments 2026-12-24, "a text no key types waits for the keys before it": an input method that began to compose dropped them, and
     // the text it wrote was in the input ahead of the choice.
     describe('a text no key types, behind keys that wait', () => {
@@ -3698,6 +3737,33 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       return { harness, handle, fake, input: harness.reference as HTMLInputElement, clicks, allowOpen, show };
     }
 
+    // The comparison with WebAssembly, a focus a script moves a while after `l`, ArrowDown, Enter: once C# has answered the text, that move
+    // answers no key, so in Base UI the Enter had chosen by then.
+    it.each([
+      ['chooses once the focus moves after C# answered the text', true, ['apple']],
+      ['chooses nothing once the focus moves before C# answered the text', false, []],
+    ])('port: on Server an Enter the opening list holds %s, with no act of the person', async (_title, answered, expected) => {
+      let attached = false;
+      const { harness, handle, fake, input, clicks, show } = typed({}, () => attached);
+      const other = document.createElement('input');
+      document.body.append(other);
+      input.focus();
+      typeInto(input, 'p');
+      ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      harness.showList();
+      harness.popup.setOpen(true, 'input-change');
+      show(answered ? 1 : 0);
+      const held = [...clicks];
+      other.focus();
+      attached = true;
+      harness.setOpen(true);
+      answerAll(handle, fake, { open: true, mounted: true, listId: `${harness.popup.token}-floating`, inputAck: 1 });
+      await new Promise((resolve) => setTimeout(resolve, 40));
+
+      expect([held, clicks]).toEqual([[], expected]);
+      other.remove();
+    });
+
     // The second check of the review's findings, 2026-12-23: a shortcut that edits the text, or an undo, is there before the Enter
     // that waits, which then met a text it was not typed for: it submitted the form, or chose from a list the person never saw.
     it.each([
@@ -3777,6 +3843,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       const waits = closeBehindKeptKeys(reset, () => {
         closes += 1;
       });
+      reset.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
       reset.focus();
       const before = closes;
       reset.click();
@@ -4496,6 +4563,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         if (enters) {
           keyDown(input, 'Enter');
         }
+        keyDown(input, 'Tab');
         next.focus();
         harness.setItems(['apple', 'pineapple']);
         harness.showList();
@@ -4512,7 +4580,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       const { harness, input, clicks, show } = typed();
       const next = document.createElement('button');
       document.body.append(next);
-      ['ArrowDown', 'ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      ['ArrowDown', 'ArrowDown', 'Enter', 'Tab'].forEach((key) => keyDown(input, key));
       next.focus();
       harness.showList();
       show(0);

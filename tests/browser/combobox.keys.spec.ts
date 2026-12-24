@@ -11,7 +11,7 @@ import { expect, test, type RenderMode } from './helpers/test';
 const CITIES = 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis';
 
 interface Root {
-  fixture: 'combobox-root-b' | 'autocomplete-root';
+  fixture: 'combobox-root-b' | 'autocomplete-root' | 'combobox-comparison';
   query: Record<string, string>;
 }
 
@@ -619,4 +619,21 @@ for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ..
       await endsAs(page, fixture, ending, LATER);
     });
   }
+}
+
+// The same comparison (ADR 04 Amendments 2026-12-24, "an application that moves the focus ends a held Enter too"): in Base UI the arrow and the
+// Enter go to the field the application chose. Here they came before it could.
+for (const [pace, delay] of [[15, 50], [30, 100], [75, 100]] as const) {
+  test(`port: the keys before the focus an application moves on typed text choose nothing: l ArrowDown Enter: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    if (mode === 'server') {
+      await delayCircuit(page, delay);
+    }
+    const fixture = await open(page, mode, { fixture: 'combobox-comparison', query: { moveFocus: 'text' } });
+    await type(page, 'l ArrowDown Enter', pace);
+
+    await expect(page.getByTestId('other')).toBeFocused();
+    await page.waitForTimeout(LATER);
+    expect(await recorded(fixture, 'data-value-changes')).toEqual([]);
+    await expect(page.getByTestId('other')).toBeFocused();
+  });
 }
