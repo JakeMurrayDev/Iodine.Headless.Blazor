@@ -401,7 +401,7 @@ internal sealed class MenuItemBehavior : IDisposable
             button = new ButtonBehavior(jsRuntime, logger, developmentLog, idGenerator, requestRender, dispatchException, onKeyDown, onKeyUp);
         }
 
-        item!.SetRegistration(id, attributes, disabled, focusableWhenDisabled: true, label: parameters.Label, delegateButton: button is null, buttonNative: native);
+        item!.SetRegistration(id, attributes, disabled, focusableWhenDisabled: true, label: parameters.Label, delegateButton: button is null, buttonNative: native, closesOnClick: parameters.CloseOnClick);
         item.SetConsumerAttributes(attributes);
         if (id is not null)
         {

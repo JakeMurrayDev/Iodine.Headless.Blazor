@@ -49,7 +49,7 @@ On Blazor Server your C# runs at the other end of a network connection. The libr
 
 ### Keys and clicks that come early
 
-Keys pressed while a list is still opening wait for it, and then act on the list in the order they were pressed. If the connection lost the press that opens the list, or the list closed while the connection was away, the keys after it do nothing. Keys pressed right behind an <kbd>Escape</kbd> wait for the popup to close, and then act where the focus has gone; a letter typed into a field goes at once, except in a `Combobox` or an `Autocomplete`: there it waits for the text that the close gives back. A press on the trigger of a popup waits in the same way until the trigger's script has loaded. Some early input is still lost or acts on something else. Most of it needs a connection with a delay of about 100 ms each way and someone who presses keys without a pause.
+Keys pressed while a list is still opening wait for it, and then act on the list in the order they were pressed. If the connection lost the press that opens the list, or the list closed while the connection was away, the keys after it do nothing. Keys pressed right behind an <kbd>Escape</kbd>, or behind the choice of an item in a `Select` or a `Menu`, wait for the popup to close, and then act where the focus has gone; a letter typed into a field goes at once, except in a `Combobox` or an `Autocomplete`: there it waits for the text that the close gives back. A press on the trigger of a popup waits in the same way until the trigger's script has loaded. Some early input is still lost or acts on something else. Most of it needs a connection with a delay of about 100 ms each way and someone who presses keys without a pause.
 
 | What you do | What happens |
 |---|---|
@@ -59,7 +59,6 @@ Keys pressed while a list is still opening wait for it, and then act on the list
 | Open a `Select` or `Menu` again while it is closing. | The keys go to the list that is closing, as in Base UI, and the old value stays. A short closing animation makes this rare. |
 | Press <kbd>Escape</kbd> before a list has appeared. | The list doesn't open, and the keys before <kbd>Escape</kbd> choose nothing. In a submenu, the whole menu closes. |
 | Press <kbd>Tab</kbd> right after the <kbd>Enter</kbd> that chooses an item in a `Menubar`, in a submenu, or in a list at the end of a dialog. | The focus returns to the list's button instead of moving on. In a submenu the item may not run. |
-| Open, close and open a submenu without a pause. | The next keys act on the parent menu, and can choose one of its items. |
 | Press <kbd>Enter</kbd> right after a letter typed in the filter of a `Menu`. | It runs the item that is highlighted on the page, which can still be the one from before that letter. With nothing highlighted, nothing runs. |
 | Type in a `Combobox` or an `Autocomplete` whose page sets `FilteredItems` after an awaited search, and press <kbd>Enter</kbd> before the results arrive. This also happens in WebAssembly. | With `AutoHighlight`, <kbd>Enter</kbd> chooses the first item of the results before the new text, as Base UI does. |
 | Open a `Combobox` with `FilteredItems` again with an arrow key while its list is still closing, in WebAssembly. | The list can open with no highlighted item, and <kbd>Enter</kbd> then submits the form. |

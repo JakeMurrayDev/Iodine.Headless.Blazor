@@ -33,6 +33,7 @@ import { resetFrameScheduler } from './transitions';
 import type { DotNetTwin, TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
 import { createPopupHarness } from './test-support/interactions-harness';
+import { platform } from './platform';
 import { createListHarness, type ListHarness, type ListHarnessOptions } from './test-support/list-harness';
 import { createMenuTree, type MenuSpec, type MenuTree, type MenuTreeOptions } from './test-support/menu-tree-harness';
 
@@ -57,6 +58,12 @@ afterEach(() => {
   document.body.replaceChildren();
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+// A copy a test can change: the module's own is frozen.
+vi.mock('./platform', async (importOriginal) => {
+  const { platform: original, ...rest } = await importOriginal<typeof import('./platform')>();
+  return { ...rest, platform: { ...original, env: { ...original.env } } };
 });
 
 /** Base UI's `App`: the list's defaults, the options a test passes, three items "one", "two", "three". */
@@ -3870,6 +3877,222 @@ describe('list navigation rows without a Base UI title (port)', () => {
       }
       expect(ran).toEqual([]);
       expect(outer.activeIndex).toBe(2);
+    });
+
+    // ADR 04 Amendments 2026-12-24, "the keys behind a choice". Base UI's submenu is closed when the next key comes; on Server C# closes it a
+    // round trip later, and the arrow that opens it again met it open, so the letters and arrows behind it ran on the parent.
+    it.each([
+      ['pressed one by one', false],
+      ['held for an opening menu', true],
+    ] as const)('port: on Server the arrow that opens a submenu again, right behind the one that closed it, waits for the close, with the keys behind it: %s', async (_, kept) => {
+      const outer = app({ items: ['one', 'two', 'more'], list: { focusItemOnOpen: true, loopFocus: true } });
+      outer.reference.focus();
+      outer.popup.setOpen(true, 'none');
+      const trigger = outer.showList().querySelectorAll<HTMLElement>('[data-list-item]')[2]!;
+      const inner = app({ items: ['deep', 'deeper'], reference: trigger, list: { focusItemOnOpen: true, nested: true, parentOrientation: 'vertical' } });
+      const ran: string[] = [];
+      document.body.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && event.target !== outer.reference) {
+          ran.push((event.target as HTMLElement).textContent ?? '');
+        }
+      });
+      // C# hears of the close later.
+      inner.reference.ownerDocument.addEventListener('keydown', (event) => {
+        if (event.key === 'ArrowLeft' && event.target !== outer.reference) {
+          inner.popup.line.set('slow');
+        }
+      }, true);
+      const keys = ['ArrowUp', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'ArrowDown', 'Enter'];
+      if (kept) {
+        for (const key of keys) {
+          keyDown(outer.reference, key);
+        }
+      }
+      outer.setOpen(true);
+      await settle();
+      if (!kept) {
+        for (const key of keys) {
+          keyDown(document.activeElement!, key);
+          if (ran.length === 0 && key === 'ArrowRight' && !inner.popup.open) {
+            await waitFor(() => expect(document.activeElement?.textContent).toBe('deep'));
+          }
+        }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect([ran, inner.popup.open]).toEqual([[], true]);
+
+      inner.popup.line.set('up');
+      await waitFor(() => {
+        expect(ran).toEqual(['deeper']);
+      });
+    });
+
+    // The same amendment: a menu item's click is C#'s, so the page asks behind it, and what the person does next waits for the answer.
+    describe('port: behind the click of an item that closes the menu', () => {
+      const pointer = { bubbles: true, cancelable: true, composed: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, button: 0 };
+
+      function press(target: Element): void {
+        target.dispatchEvent(new PointerEvent('pointerdown', pointer));
+        target.dispatchEvent(new PointerEvent('pointerup', pointer));
+        target.dispatchEvent(new MouseEvent('click', pointer));
+      }
+
+      async function opened(closesOnClick = true, synchronous = false) {
+        const harness = app({ synchronous, list: { focusItemOnOpen: true, loopFocus: true }, itemRegistration: () => ({ closesOnClick }) });
+        harness.reference.setAttribute('aria-haspopup', 'menu');
+        harness.reference.focus();
+        harness.setOpen(true);
+        await waitFor(() => expect(document.activeElement).toBe(harness.item(0)));
+        const heard: string[] = [];
+        for (const type of ['keydown', 'click']) {
+          harness.reference.addEventListener(type, (event) => heard.push(event instanceof KeyboardEvent ? event.key : type));
+        }
+        Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => harness.reference });
+        const asked = () => harness.reports.filter(({ method }) => method === 'OnItemPress').length;
+        harness.floating!.setAttribute('data-open', '');
+        // C#'s answer comes behind the render that closes the menu, and ahead of the session's update.
+        const answer = async (close = true) => {
+          if (close) {
+            harness.floating!.removeAttribute('data-open');
+          }
+          harness.popup.line.set('up');
+          await settle();
+          if (close) {
+            harness.setOpen(false, 'item-press');
+            harness.reference.focus();
+          }
+        };
+        return { harness, heard, asked, answer };
+      }
+
+      it('on Server the page asks once behind the click, and a key waits for the answer, then runs on the trigger', async () => {
+        const { harness, heard, asked, answer } = await opened();
+        harness.popup.line.set('slow');
+        harness.item(1).click();
+        const key = keyDown(harness.item(1), 'ArrowDown');
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        expect([key.defaultPrevented, harness.activeIndex, heard]).toEqual([true, 0, []]);
+
+        await answer();
+        await waitFor(() => expect(heard).toEqual(['ArrowDown']));
+        expect(asked()).toBe(1);
+      });
+
+      it('on Server the keys go on in a menu that stays open', async () => {
+        const { harness, answer } = await opened();
+        harness.popup.line.set('slow');
+        harness.item(0).click();
+        keyDown(harness.item(0), 'ArrowDown');
+        await settle();
+        await answer(false);
+        await waitFor(() => expect(harness.activeIndex).toBe(1));
+        // Nothing waits any more.
+        keyDown(harness.item(1), 'ArrowDown');
+        expect(harness.activeIndex).toBe(2);
+      });
+
+      it('on Server a press on the trigger waits for the answer, behind the keys before it', async () => {
+        const { harness, heard, answer } = await opened();
+        harness.popup.line.set('slow');
+        harness.item(1).click();
+        keyDown(harness.item(1), 'l');
+        press(harness.reference);
+        keyDown(harness.item(1), 'o');
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        expect(heard).toEqual([]);
+
+        await answer();
+        // The press opens the menu again, which takes the key behind it.
+        await waitFor(() => expect([heard, harness.popup.open, document.activeElement]).toEqual([['l', 'click'], true, harness.item(0)]));
+      });
+
+      // The list still opens when the press comes, and holds the Enter and the letter behind it: the press overtook the letter.
+      // An arrow before the Enter can open a submenu, which gets the Enter, and the press closed the menus before it had opened.
+      it.each([
+        ['the one behind the Enter that chooses', ['ArrowDown', 'ArrowDown', 'Enter', 'l'], ['two click', 'l on the trigger', 'page click']],
+        ['an Enter behind the arrow that opens a submenu', ['ArrowDown', 'ArrowDown', 'ArrowRight', 'Enter'], ['two click', 'page click']],
+      ] as const)('on Server a press on the page behind keys the opening list holds comes after %s', async (_, keys, ran) => {
+        const harness = app({ list: { focusItemOnOpen: true, loopFocus: true }, itemRegistration: () => ({ closesOnClick: true, delegateButton: true }), beforeAttach: (element) => element.setAttribute('aria-haspopup', 'menu') });
+        const { reference } = harness;
+        const page = document.createElement('input');
+        document.body.append(page);
+        reference.focus();
+        Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => page });
+        const heard: string[] = [];
+        page.addEventListener('click', () => heard.push('page click'));
+        document.body.addEventListener('click', (event) => event.target !== page && heard.push(`${(event.target as Element).textContent} click`));
+        reference.addEventListener('keydown', ({ key }) => key === 'l' && heard.push('l on the trigger'));
+        harness.popup.line.set('slow');
+        for (const key of keys) {
+          keyDown(reference, key);
+        }
+        heard.length = 0;
+        press(page);
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        expect(heard).toEqual([]);
+
+        // The keys and the click are the list's own from here on, which only a browser tells from a person's.
+        const env = platform.env as { jsdom: boolean };
+        env.jsdom = false;
+        try {
+          harness.popup.line.set('up');
+          await waitFor(() => expect(heard).toEqual(['two click']));
+          await settle();
+          harness.setOpen(false, 'item-press');
+          reference.focus();
+          await waitFor(() => expect(heard).toEqual(ran));
+        } finally {
+          env.jsdom = true;
+        }
+      });
+
+      it.each([
+        ['an item that leaves the menu open', false, false],
+        ['any item on WebAssembly', true, true],
+      ] as const)('nothing is asked behind %s, and a key acts at once', { tags: ['coverage'] }, async (_, closes, synchronous) => {
+        const { harness, asked } = await opened(closes, synchronous);
+        harness.item(0).click();
+        keyDown(harness.item(0), 'ArrowDown');
+        expect(harness.activeIndex).toBe(1);
+        await settle();
+        expect(asked()).toBe(0);
+      });
+
+      it('on Server the key and the press behind a click the connection lost are dropped', async () => {
+        const { harness, heard } = await opened();
+        vi.useFakeTimers();
+        try {
+          harness.popup.line.set('down');
+          harness.item(1).click();
+          keyDown(harness.item(1), 'ArrowDown');
+          press(harness.reference);
+          await vi.advanceTimersByTimeAsync(1000);
+          harness.popup.line.set('up');
+          // The page asks C# whether the question came.
+          await vi.advanceTimersByTimeAsync(10_000);
+          expect([heard, harness.activeIndex]).toEqual([[], 0]);
+          keyDown(document.activeElement!, 'ArrowDown');
+          expect(harness.activeIndex).toBe(2);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+    });
+
+    it('port: on Server a key behind the arrow that closed a submenu moves the parent menu at once', async () => {
+      const outer = app({ items: ['one', 'two', 'more'], list: { focusItemOnOpen: true, loopFocus: true } });
+      outer.reference.focus();
+      outer.setOpen(true);
+      await settle();
+      keyDown(document.activeElement!, 'ArrowUp');
+      await waitFor(() => expect(document.activeElement?.textContent).toBe('more'));
+      const inner = app({ items: ['deep'], reference: document.activeElement as HTMLElement, list: { focusItemOnOpen: true, nested: true, parentOrientation: 'vertical' } });
+      keyDown(document.activeElement!, 'ArrowRight');
+      await waitFor(() => expect(document.activeElement?.textContent).toBe('deep'));
+      inner.popup.line.set('slow');
+      keyDown(document.activeElement!, 'ArrowLeft');
+      const next = keyDown(document.activeElement!, 'ArrowUp');
+      expect([next.defaultPrevented, outer.activeIndex, inner.popup.open]).toEqual([true, 1, true]);
     });
 
     it('port: the keys held after the arrow that leaves a submenu run on the parent menu', async () => {

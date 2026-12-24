@@ -19,7 +19,7 @@
 // useHoverInteractionSharedState.ts; safePolygon.ts; utils/createEventEmitter.ts, event.ts, element.ts, nodes.ts.
 import { classifyClick, dispatchClickWithModifiers, isButtonElement, isValidLinkElement, type InteractionType } from './button';
 import { decide } from './decide';
-import { activeElement, closest, contains, getElementAtPoint, getTarget, isElement, isHTMLElement, isMouseWithinBounds, observeBackdropInsertions, ownerDocument, ownerWindow, platform } from './dom';
+import { activeElement, closest, contains, getElementAtPoint, getTarget, isElement, isHTMLElement, isMouseWithinBounds, observeBackdropInsertions, ownerDocument, ownerWindow, PART_OPEN_SELECTOR, platform } from './dom';
 import { takeEarlyPress } from './early-press';
 import { eventInfo, type EventInfo } from './event-info';
 import { cancelFrame, requestFrame } from './transitions';
@@ -3112,8 +3112,12 @@ interface EscapeHold {
   /** The keys, in order; `up` once the key's own keyup was held too. */
   readonly keys: { readonly key: KeptKey; up: boolean }[];
   readonly stops: (() => void)[];
+  /** The choices, and the closes of submenus, the keys wait for as well. */
+  readonly choices: HeldChoice[];
   /** Whether every close has been answered and the keys wait for the last question or for the focus. */
   answered: boolean;
+  /** What became of the keys, for a press that waits behind them. */
+  readonly fate: { dropped: boolean };
 }
 
 /** The lists that hold the keys after the one that opened them, asked whether they hold an Escape too (composite). */
@@ -3162,6 +3166,20 @@ export function isOpenForEscapeAt(element: Element): boolean {
     }
   }
   return false;
+}
+
+/**
+ * Finds the popup session an element is a trigger of.
+ * @param element The element.
+ * @returns The session, or `null`.
+ */
+export function sessionAt(element: Element): InteractionSession | null {
+  for (const record of sessions.values()) {
+    if (record.domReferenceElement === element || record.triggerElements.hasElement(element)) {
+      return record;
+    }
+  }
+  return null;
 }
 
 /**
@@ -3272,6 +3290,23 @@ export function isExitingAt(element: Element): boolean {
 }
 
 /**
+ * Puts keys a list held itself behind the close of a submenu, as the key would wait that is pressed now, when the first is one that can
+ * open the submenu again and the focus is on its trigger.
+ * @param doc The document.
+ * @param events The keydowns, in the order they were pressed.
+ * @returns Whether they wait there.
+ */
+export function holdBehindClose(doc: Document, events: readonly KeyboardEvent[]): boolean {
+  const hold = escapeHolds.get(doc);
+  const first = events[0];
+  const focused = activeElement(doc);
+  if (hold === undefined || first === undefined || focused === null || !hold.choices.some((choice) => choice.holds(first)) || !isElementOf(hold, focused)) {
+    return false;
+  }
+  return holdBehindEscape(doc, events);
+}
+
+/**
  * Hands the keys a list held behind an Escape it ran to the hold that Escape started, as keys pressed behind it.
  * @param doc The document.
  * @param events The keydowns, in order.
@@ -3358,9 +3393,10 @@ function isTypedLetter(event: KeyboardEvent): boolean {
 
 function isBehindEscape(hold: EscapeHold, event: Event): boolean {
   const target = getTarget(event);
-  if (!isElement(target)) {
-    return false;
-  }
+  return isElement(target) && isElementOf(hold, target);
+}
+
+function isElementOf(hold: EscapeHold, target: Element): boolean {
   if (target === hold.doc.body || target === hold.doc.documentElement) {
     return true;
   }
@@ -3370,6 +3406,66 @@ function isBehindEscape(hold: EscapeHold, event: Event): boolean {
     }
   }
   return false;
+}
+
+/**
+ * The hold of a document's keys, a new one when none waits there.
+ * @param doc The document.
+ * @param win Its window.
+ * @returns The hold.
+ */
+function escapeHoldAt(doc: Document, win: Window): EscapeHold {
+  const waiting = escapeHolds.get(doc);
+  if (waiting !== undefined) {
+    return waiting;
+  }
+  const current: EscapeHold = { doc, win, sessions: new Map(), keys: [], stops: [], choices: [], answered: false, fate: { dropped: false } };
+  escapeHolds.set(doc, current);
+  const onKeyDown = (keyEvent: KeyboardEvent): void => {
+    if (runBehindEscape.has(keyEvent) || !isBehindEscape(current, keyEvent)) {
+      return;
+    }
+    if (isHeldByField(current, keyEvent)) {
+      return;
+    }
+    const kind = behindEscapeKindOf(keyEvent);
+    // A second Escape right behind the first is the dismissal's own, which knows the close in flight (ADR 04 Amendments
+    // 2026-12-02, 2026-12-04): it is the parent popup's, or dropped. A letter typed into a field is its text: in Base UI it
+    // meets the closing popup. Behind other keys each waits with them, and behind a choice, which is no close the page asked for.
+    const starts = current.choices.length > 0 ? current.choices.some((choice) => choice.holds(keyEvent)) : !(keyEvent.key === 'Escape' || (kind === 'keep' && isTypedLetter(keyEvent)));
+    if (kind === 'pass' || (current.keys.length === 0 && !starts)) {
+      return;
+    }
+    if (kind === 'leave' || current.keys.length >= MAX_KEYS_BEHIND_ESCAPE) {
+      endEscapeHold(current);
+      return;
+    }
+    keyEvent.preventDefault();
+    keyEvent.stopImmediatePropagation();
+    current.keys.push({ key: keptKeyOf(keyEvent), up: false });
+  };
+  // The keyup of a held key goes with it: a native button's Space clicks on its keyup, and a list's item would hear it.
+  const onKeyUp = (keyEvent: KeyboardEvent): void => {
+    if (runBehindEscape.has(keyEvent)) {
+      return;
+    }
+    const held = current.keys.find(({ key, up }) => !up && key.code === keyEvent.code && key.key.toLowerCase() === keyEvent.key.toLowerCase());
+    if (held !== undefined) {
+      held.up = true;
+      keyEvent.preventDefault();
+      keyEvent.stopImmediatePropagation();
+    }
+  };
+  const onPress = (): void => endEscapeHold(current);
+  win.addEventListener('keydown', onKeyDown, true);
+  win.addEventListener('keyup', onKeyUp, true);
+  win.addEventListener('pointerdown', onPress, true);
+  current.stops.push(() => {
+    win.removeEventListener('keydown', onKeyDown, true);
+    win.removeEventListener('keyup', onKeyUp, true);
+    win.removeEventListener('pointerdown', onPress, true);
+  });
+  return current;
 }
 
 /**
@@ -3384,55 +3480,7 @@ function holdKeysBehindEscape(record: SessionRecord, event: KeyboardEvent): void
   if (win === null) {
     return;
   }
-  let hold = escapeHolds.get(doc);
-  if (hold === undefined) {
-    hold = { doc, win, sessions: new Map(), keys: [], stops: [], answered: false };
-    escapeHolds.set(doc, hold);
-    const current = hold;
-    const onKeyDown = (keyEvent: KeyboardEvent): void => {
-      if (runBehindEscape.has(keyEvent) || !isBehindEscape(current, keyEvent)) {
-        return;
-      }
-      if (isHeldByField(current, keyEvent)) {
-        return;
-      }
-      const kind = behindEscapeKindOf(keyEvent);
-      // A second Escape right behind the first is the dismissal's own, which knows the close in flight (ADR 04 Amendments
-      // 2026-12-02, 2026-12-04): it is the parent popup's, or dropped. A letter typed into a field is its text: in Base UI it
-      // meets the closing popup. Behind other keys each waits with them.
-      if (kind === 'pass' || (current.keys.length === 0 && (keyEvent.key === 'Escape' || (kind === 'keep' && isTypedLetter(keyEvent))))) {
-        return;
-      }
-      if (kind === 'leave' || current.keys.length >= MAX_KEYS_BEHIND_ESCAPE) {
-        endEscapeHold(current);
-        return;
-      }
-      keyEvent.preventDefault();
-      keyEvent.stopImmediatePropagation();
-      current.keys.push({ key: keptKeyOf(keyEvent), up: false });
-    };
-    // The keyup of a held key goes with it: a native button's Space clicks on its keyup, and a list's item would hear it.
-    const onKeyUp = (keyEvent: KeyboardEvent): void => {
-      if (runBehindEscape.has(keyEvent)) {
-        return;
-      }
-      const held = current.keys.find(({ key, up }) => !up && key.code === keyEvent.code && key.key.toLowerCase() === keyEvent.key.toLowerCase());
-      if (held !== undefined) {
-        held.up = true;
-        keyEvent.preventDefault();
-        keyEvent.stopImmediatePropagation();
-      }
-    };
-    const onPress = (): void => endEscapeHold(current);
-    win.addEventListener('keydown', onKeyDown, true);
-    win.addEventListener('keyup', onKeyUp, true);
-    win.addEventListener('pointerdown', onPress, true);
-    hold.stops.push(() => {
-      win.removeEventListener('keydown', onKeyDown, true);
-      win.removeEventListener('keyup', onKeyUp, true);
-      win.removeEventListener('pointerdown', onPress, true);
-    });
-  }
+  const hold = escapeHoldAt(doc, win);
   if (hold.sessions.has(record)) {
     return;
   }
@@ -3440,15 +3488,161 @@ function holdKeysBehindEscape(record: SessionRecord, event: KeyboardEvent): void
   escapeHoldOfSession.set(record, hold);
   hold.answered = false;
 
-  const current = hold;
   const unsubscribe = subscribeCloseSettled(record, () => {
     if (record.closeLost) {
-      endEscapeHold(current);
+      endEscapeHold(hold);
     } else if (record.closeInFlight === null && record.closeAwaitingAnswer === null) {
-      settleEscapeHold(current, record);
+      settleEscapeHold(hold, record);
     }
   });
   hold.stops.push(unsubscribe);
+}
+
+// ADR 04 Amendments 2026-12-24, "the keys behind a choice": Base UI's list closes inside the Enter or the click that chooses, so the next
+// key meets the trigger. On Server it met the closing list and was lost, or chose there.
+/** The hold of the keys behind a choice. */
+export interface ChoiceHold {
+  /** Whether C# has still to answer the choice, or the popups' sessions to hear of the close it made. */
+  pending(): boolean;
+  /** Drops the keys: the choice was lost with the connection. */
+  drop(): void;
+}
+
+/** What a choice is still waiting for, and which keys start to wait behind it. */
+interface HeldChoice {
+  readonly pending: () => boolean;
+  readonly holds: (event: KeyboardEvent) => boolean;
+}
+
+/**
+ * Holds the keys pressed behind a choice that closes its popup, as behind an Escape, until C# has answered it and the popups it closed
+ * have ended. Where the popup stays open the keys go on in it.
+ * @param session The session of the popup the choice was made in; the choice of a submenu's item closes the menus around it too.
+ * @param pending Whether C# has still to answer the choice. Asked at each frame while a key waits.
+ * @returns The hold.
+ */
+export function holdKeysBehindChoice(session: InteractionSession, pending: () => boolean): ChoiceHold {
+  return holdBehindAnswer(sessionsAround(session as SessionRecord), pending, () => true);
+}
+
+/**
+ * Holds the keys pressed behind one that closed a submenu and gave the focus back to its trigger, from the first that could open it again
+ * on: the submenu is open until C# has answered.
+ * @param session The submenu's session.
+ * @param pending Whether C# has still to answer the close.
+ * @param reopens Whether a key on the trigger can open the submenu.
+ * @returns The hold.
+ */
+export function holdKeysBehindSubmenuClose(session: InteractionSession, pending: () => boolean, reopens: (event: KeyboardEvent) => boolean): ChoiceHold {
+  return holdBehindAnswer([session as SessionRecord], pending, reopens);
+}
+
+function holdBehindAnswer(closing: readonly SessionRecord[], pending: () => boolean, holds: (event: KeyboardEvent) => boolean): ChoiceHold {
+  const record = closing[0]!;
+  const doc = ownerDocument(record.floatingElement ?? record.domReferenceElement);
+  const win = doc.defaultView;
+  if (win === null) {
+    return { pending, drop: () => {} };
+  }
+  const hold = escapeHoldAt(doc, win);
+  for (const around of closing) {
+    if (!hold.sessions.has(around)) {
+      hold.sessions.set(around, null);
+      escapeHoldOfSession.set(around, hold);
+    }
+  }
+  hold.answered = false;
+  // The session hears of the close a round trip after the page shows it.
+  const underWay = (): boolean =>
+    pending() || closing.some((around) => sessions.get(around.token) === around && around.open && around.floatingElement?.matches(PART_OPEN_SELECTOR) !== true);
+  hold.choices.push({ pending: underWay, holds });
+  let frame = 0;
+  const look = (): void => {
+    if (escapeHolds.get(doc) !== hold || hold.answered) {
+      return;
+    }
+    if (hold.keys.length > 0) {
+      settleEscapeHold(hold, record);
+    } else if (!hold.choices.some((choice) => choice.pending()) && isCloseEnded(record, doc, activeElement(doc))) {
+      // Nothing was pressed meanwhile.
+      endEscapeHold(hold);
+      return;
+    }
+    frame = win.requestAnimationFrame(look);
+  };
+  frame = win.requestAnimationFrame(look);
+  hold.stops.push(() => win.cancelAnimationFrame(frame));
+  // The connection can have taken the choice or its answer.
+  if (record.channel !== null) {
+    hold.stops.push(record.channel.whenAnswering(() => endEscapeHold(hold)));
+  }
+  return { pending: underWay, drop: () => endEscapeHold(hold) };
+}
+
+/**
+ * A popup's session and those of the popups around it, outwards.
+ * @param session The session.
+ * @returns The sessions.
+ */
+export function popupsAround(session: InteractionSession): readonly InteractionSession[] {
+  return sessionsAround(session as SessionRecord);
+}
+
+function sessionsAround(record: SessionRecord): SessionRecord[] {
+  const around: SessionRecord[] = [];
+  for (let current: SessionRecord | undefined = record; current !== undefined && !around.includes(current); current = current.parentToken === null ? undefined : sessions.get(current.parentToken)) {
+    around.push(current);
+  }
+  return around;
+}
+
+/**
+ * Whether an element belongs to a popup or to one around it: it is in the portal of one, where its backdrop is too, or in its trigger.
+ * @param session The popup's session.
+ * @param element The element.
+ * @returns Whether it does.
+ */
+export function isInPopupTree(session: InteractionSession, element: Element): boolean {
+  return sessionsAround(session as SessionRecord).some(
+    (around) => contains(closest(around.floatingElement, `[${PORTAL_ATTRIBUTE}]`) ?? around.floatingElement, element) || contains(around.domReferenceElement, element) || around.triggerElements.hasElement(element),
+  );
+}
+
+/** A kept key, and whether its keyup came. */
+export interface HeldKeptKey {
+  readonly key: KeptKey;
+  up: boolean;
+}
+
+/**
+ * The keys that wait behind a choice in a document, for a press that comes after them.
+ * @param doc The document.
+ * @returns `null` when none waits. Once none does any more, `dropped` tells whether they were dropped instead of run.
+ */
+export function keysBehindChoice(doc: Document): { readonly dropped: boolean } | null {
+  const hold = escapeHolds.get(doc);
+  return hold !== undefined && hold.choices.length > 0 && hold.keys.length > 0 ? hold.fate : null;
+}
+
+/**
+ * Whether an event is a held key run again.
+ * @param event The event.
+ * @returns Whether it is.
+ */
+export function isHeldKeyRun(event: Event): boolean {
+  return runBehindEscape.has(event as KeyboardEvent);
+}
+
+/**
+ * Puts kept keys behind the Escape or the choice one before them made, when it is under way.
+ * @param doc The document.
+ * @param keys The keys.
+ * @returns Whether they wait there.
+ */
+export function keepBehindEscape(doc: Document, keys: readonly HeldKeptKey[]): boolean {
+  const hold = escapeHolds.get(doc);
+  hold?.keys.push(...keys);
+  return hold !== undefined;
 }
 
 // One closing session has its answer; once all have, the keys wait for the popups to go, and then for one more answer.
@@ -3460,7 +3654,7 @@ function settleEscapeHold(hold: EscapeHold, record: SessionRecord): void {
   const waiting = [...hold.sessions.keys()].some(
     (session) => sessions.get(session.token) === session && (session.closeInFlight !== null || session.closeAwaitingAnswer !== null),
   );
-  if (!waiting) {
+  if (!waiting && !hold.choices.some((choice) => choice.pending())) {
     hold.answered = true;
     awaitCloseBehindEscape(hold);
   }
@@ -3559,11 +3753,12 @@ function releaseEscapeHold(record: SessionRecord): void {
 
 // Ends the hold and drops what it holds. The keyup of a held key still pressed is swallowed when it comes: the key ran with
 // its keyup, or never reached the page.
-function endEscapeHold(hold: EscapeHold): void {
+function endEscapeHold(hold: EscapeHold, runs = false): void {
   if (escapeHolds.get(hold.doc) === hold) {
     escapeHolds.delete(hold.doc);
   }
   const pressed = hold.keys.filter(({ up }) => !up).map(({ key }) => key);
+  hold.fate.dropped = hold.keys.length > 0 && !runs;
   hold.keys.length = 0;
   for (const stop of hold.stops.splice(0)) {
     stop();
@@ -3612,7 +3807,7 @@ function runKeysBehindEscape(hold: EscapeHold): void {
     return;
   }
   const keys = hold.keys.map(({ key }) => key);
-  endEscapeHold(hold);
+  endEscapeHold(hold, true);
   const next = (): void => {
     const later = escapeHolds.get(hold.doc);
     if (later !== undefined) {

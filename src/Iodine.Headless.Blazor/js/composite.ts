@@ -25,6 +25,7 @@ import { decide } from './decide';
 import { activeElement, closest, compositeKeyBoundaryOf, contains, getTarget, isElement, isElementVisible, isHiddenByStyles, isHTMLElement, isKeyClaimed, ownerDocument, ownerWindow, platform } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
 import { readEarlyPress } from './early-press';
+import { addPressOwner, dropHeldPress, isBehindBackdropOf } from './held-press';
 import { addPreviouslyFocusedElement, enqueueFocus, isFocusQueued, tabbable } from './focus-manager';
 import {
   acquireSession,
@@ -32,9 +33,14 @@ import {
   getSession,
   isDialogSession,
   hasMovedOn,
+  holdBehindClose,
   holdBehindEscape,
+  holdKeysBehindChoice,
+  holdKeysBehindSubmenuClose,
+  isInPopupTree,
   isOpenTakenBack,
   isTypeableElement,
+  popupsAround,
   isVirtualClick,
   isVirtualPointerEvent,
   LIST_KEPT_KEYS_KEY,
@@ -1236,6 +1242,8 @@ export interface CompositeItemRegistration {
   buttonNative?: boolean | undefined;
   /** Whether the item opens a submenu, with a list handle of its own that attaches after this list's; absent for `false`. */
   submenuTrigger?: boolean | undefined;
+  /** Whether a click on the item closes the popup the list is in, which C# does; absent for `false`. */
+  closesOnClick?: boolean | undefined;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1509,6 +1517,7 @@ const heldKeyQuery = Symbol('iodine.composite.held-key-query');
 const ownKeysClose = Symbol('iodine.composite.own-keys-close');
 // Issue 547: a reference list handle tells, on its element, whether it holds an Enter or a Space that runs an item.
 const heldChoiceQuery = Symbol('iodine.composite.held-choice-query');
+const heldBehindChoiceQuery = Symbol('iodine.composite.held-behind-choice-query');
 // The review of the issue 541, 544 and 545 fixes (2026-12-21): a reference list handle tells, on its element, what its list
 // shows highlighted, for an input whose text follows the highlight (Autocomplete's Mode Both or Inline).
 const shownHighlightQuery = Symbol('iodine.composite.shown-highlight-query');
@@ -1536,6 +1545,7 @@ interface AttachedElement extends HTMLElement {
   [heldKeyQuery]?: (event: KeyboardEvent | null) => boolean;
   [ownKeysClose]?: (close: () => void) => boolean;
   [heldChoiceQuery]?: () => boolean;
+  [heldBehindChoiceQuery]?: () => boolean;
   [shownHighlightQuery]?: () => number | null | 'opening';
   [listMatchHeard]?: () => void;
   [submenuArrival]?: () => void;
@@ -1607,6 +1617,7 @@ interface AttachedItem {
   delegateButton: boolean;
   buttonNative: boolean;
   submenuTrigger: boolean;
+  closesOnClick: boolean;
   label: string | null | undefined;
   textId: string | null;
   index: number | null;
@@ -2040,6 +2051,7 @@ function attachGroup(
           delegateButton: registration.delegateButton ?? false,
           buttonNative: registration.buttonNative ?? false,
           submenuTrigger: registration.submenuTrigger ?? false,
+          closesOnClick: registration.closesOnClick ?? false,
           label: registeredLabel(registration.label),
           textId: registration.textId ?? null,
           index: registration.index ?? null,
@@ -2551,6 +2563,16 @@ export function listHoldsChoice(element: Element): boolean {
 }
 
 /**
+ * Tells whether the list holds keys around such a choice that are another list's: those behind it, which are the trigger's once the
+ * choice has closed the list, or the choice itself behind an arrow that can open a submenu.
+ * @param element The element with an attached reference list handle.
+ * @returns Whether it holds some.
+ */
+export function listHoldsBehindChoice(element: Element): boolean {
+  return (element as AttachedElement)[heldBehindChoiceQuery]?.() === true;
+}
+
+/**
  * Hears of each letter that chose an item on the closed list of a reference, behind the report of it: a form's submission waits for
  * that choice.
  * @param element The reference's element.
@@ -2780,6 +2802,8 @@ interface ListFloating {
   relays(event: KeyboardEvent): boolean;
   /** Whether C# registered the item as the trigger of a submenu. */
   opensSubmenu(item: Element): boolean;
+  /** Whether a click on an item closes the popup (`CompositeItemRegistration.closesOnClick`), unless the item is disabled. */
+  closesOnClick(item: Element): boolean;
 }
 
 /** A reference or trigger handle's half of a list. */
@@ -3962,7 +3986,7 @@ function requestFocusOutClose(handle: ListHandle, event: KeyboardEvent | FocusEv
   requestOpen(handle, false, 'focus-out', event, null);
 }
 
-function requestOpen(handle: ListHandle, open: boolean, reason: 'list-navigation' | 'focus-out', event: KeyboardEvent | FocusEvent, trigger: Element | null): void {
+function requestOpen(handle: ListHandle, open: boolean, reason: 'list-navigation' | 'focus-out', event: KeyboardEvent | FocusEvent, trigger: Element | null): Delivery | null {
   const payload: CompositeListOpenRequestReport = {
     open,
     reason,
@@ -3972,9 +3996,9 @@ function requestOpen(handle: ListHandle, open: boolean, reason: 'list-navigation
   const send = () => handle.channel.report(LIST_OPEN_REQUEST_REPORT, payload);
   if (open && trigger !== null) {
     requestListOpen(handle.session, trigger, handle.channel, send);
-  } else {
-    send();
+    return null;
   }
+  return send();
 }
 
 // `commonOnKeyDown` (useListNavigation.ts:550-683).
@@ -4022,10 +4046,17 @@ function commonKeyDown(state: ListState, handle: ListHandle, dispatch: KeyDispat
     // Issue 457 (MBR §16 Q4): the return element's focus can reopen a bar menu in this task, a reopen React's batching
     // collapses, so the session hears of the close request first, as on the Shift+Tab path (issue 372).
     noteCloseRequest(handle.session);
-    requestOpen(handle, false, 'list-navigation', event, null);
+    const close = requestOpen(handle, false, 'list-navigation', event, null)!;
     const returnElement = handle.returnFocusElement() ?? referenceElementOf(state, handle.session);
     if (isHTMLElement(returnElement)) {
       returnElement.focus();
+    }
+    if (!handle.channel.synchronous) {
+      // On Server the submenu is open until C# answers: the key that opens it again met it so, and was lost.
+      const parentOrientation = parentOrientationOf(handle);
+      const reopens = ({ key }: KeyboardEvent): boolean => key === 'Enter' || key === ' ' || isCrossOrientationOpenKey(key, parentOrientation, rtl);
+      const hold = holdKeysBehindSubmenuClose(handle.session, () => !close.received, reopens);
+      handle.channel.whenLost(close, hold.drop);
     }
     return;
   }
@@ -4859,7 +4890,7 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
       previous = null;
     }
     const rest = held.slice(position + 1);
-    if (key.event.key === 'Escape' && holdBehindEscape(ownerDocument(key.handle.element), rest.map(({ event }) => event))) {
+    if (isAnsweredLater(key.event) && holdBehindEscape(ownerDocument(key.handle.element), rest.map(({ event }) => event))) {
       return;
     }
     if (!state.heldOpen && openingTriggerOf(session) !== null) {
@@ -4889,6 +4920,9 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
   }
 }
 
+// The keys behind an Escape, or behind an Enter or Space that chose an item, wait for the close it asked for.
+const isAnsweredLater = ({ key }: KeyboardEvent): boolean => key === 'Escape' || key === 'Enter' || key === ' ';
+
 // The keys after one that took the focus out of the list, into a submenu, back to the parent menu or to the next menu of a
 // bar, are that list's. Where the focus finds no list they are dropped: they were not meant for this one.
 function runKeysWhereFocusWent(state: ListState, keys: readonly HeldKey[], before: Element | null): boolean {
@@ -4902,8 +4936,12 @@ function runKeysWhereFocusWent(state: ListState, keys: readonly HeldKey[], befor
     if (!isHTMLElement(focused) || !(focused[listKeyHold] || focused.closest('[role="menu"]'))) {
       break;
     }
+    // Behind the key that closed a submenu, the one that opens it again waits for that close, with the keys after it.
+    if (holdBehindClose(doc, keys.slice(position).map((key) => key.event))) {
+      break;
+    }
     replayOn(focused, state, event);
-    if (event.key === 'Escape' && holdBehindEscape(doc, keys.slice(position + 1).map((key) => key.event))) {
+    if (isAnsweredLater(event) && holdBehindEscape(doc, keys.slice(position + 1).map((key) => key.event))) {
       break;
     }
   }
@@ -5040,7 +5078,42 @@ function itemClick(state: ListState, handle: ListHandle, event: MouseEvent): voi
   if (item && handle.list().virtual !== true && !hasMovedOn(handle.session)) {
     item.focus({ preventScroll: true });
   }
+  if (item && !handle.channel.synchronous && state.floating?.closesOnClick(item) === true) {
+    awaitItemPress(handle);
+  }
 }
+
+// ADR 04 Amendments 2026-12-24, "the keys behind a choice". A menu item's click is C#'s, through Blazor, so the page cannot tell
+// when it has been answered: on Server the page asks behind it, and C# answers behind the renders it made. The keys and the presses
+// that come meanwhile wait, as in Base UI the menu has closed by then.
+function awaitItemPress(handle: ListHandle): void {
+  let delivery: Delivery | null = null;
+  const hold = holdKeysBehindChoice(handle.session, () => delivery?.received !== true);
+  const press: ItemPress = { sessions: popupsAround(handle.session), pending: hold.pending };
+  itemPress = press;
+  // Blazor listens on the document, so C# hears of the click before the question.
+  setTimeout(() => {
+    const asked = handle.channel.report('OnItemPress', {});
+    delivery = asked;
+    handle.channel.whenLost(asked, () => {
+      hold.drop();
+      if (itemPress === press) {
+        itemPress = null;
+        dropHeldPress(ownerDocument(handle.element));
+      }
+    });
+  }, 0);
+}
+
+/** A click on an item that closes its menu and the menus around it. */
+interface ItemPress {
+  readonly sessions: readonly InteractionSession[];
+  /** Whether C# has still to answer it, or the menus' sessions to hear of the close. */
+  readonly pending: () => boolean;
+}
+
+// The last such click on Server; a later one comes once this one has been answered.
+let itemPress: ItemPress | null = null;
 
 function itemMouseMove(state: ListState, handle: ListHandle, event: MouseEvent): void {
   const item = itemOfEvent(state, event);
@@ -5225,6 +5298,7 @@ function attachList(
           delegateButton: registration.delegateButton ?? false,
           buttonNative: registration.buttonNative ?? false,
           submenuTrigger: registration.submenuTrigger ?? false,
+          closesOnClick: registration.closesOnClick ?? false,
           label: registeredLabel(registration.label),
           textId: registration.textId ?? null,
           index: registration.index ?? null,
@@ -5281,6 +5355,10 @@ function attachList(
       relays: (event) =>
         handle.list().relayElement != null && event.key.startsWith('Arrow') && !isMainOrientationKey(event.key, orientationOf(handle.list())),
       opensSubmenu: (item) => itemsByElement.get(item)?.submenuTrigger === true,
+      closesOnClick: (item) => {
+        const attached = itemsByElement.get(item);
+        return attached !== undefined && attached.closesOnClick && !attached.disabled;
+      },
     };
     // CMP-EVT-03 (E2): the ids in index order on each publication that changed them, when asked.
     registry.subscribe(() => {
@@ -5512,6 +5590,21 @@ function attachList(
     // it names its item now (2026-12-01: `menu.filter.spec.ts`'s autoHighlight "always" title, 5 of 20 on WebAssembly).
     reportHighlight(state, handle, undefined);
   }
+  // The presses behind the choice of a menu's item wait for it: those on the popup, and on the trigger or the backdrop before the
+  // list's floating handle has attached.
+  const stopOwningPresses =
+    channel.synchronous || !(isFloating || element.getAttribute('aria-haspopup') === 'menu')
+      ? null
+      : addPressOwner({
+          element,
+          choicePending: () => (itemPress?.sessions.includes(session) === true && itemPress.pending()) || (!isFloating && listHoldsChoice(element)),
+          keysBehind: () => !isFloating && listHoldsBehindChoice(element),
+          // A question the menu took with it has settled.
+          answered: () => true,
+          opening: () => [...state.references].some((reference) => listShownHighlight(reference.element) === 'opening'),
+          owns: (target) => isInPopupTree(session, target) || (!isFloating && isBehindBackdropOf(element, target)),
+          whenAnswering: (callback) => channel.whenAnswering(callback),
+        });
   applyHighlightRequest(state, handle);
   if (registry) {
     syncOpenAndMount(state, handle);
@@ -5603,11 +5696,13 @@ function attachList(
       delete element[listPlacementEnd];
       delete element[heldKeyQuery];
       delete element[heldChoiceQuery];
+      delete element[heldBehindChoiceQuery];
       delete element[shownHighlightQuery];
       delete element[listHighlightClear];
       for (const [type, listener, capture] of listeners) {
         element.removeEventListener(type, listener, capture);
       }
+      stopOwningPresses?.();
       state.handles.delete(handle);
       if (referencePart) {
         state.references.delete(referencePart);
@@ -5671,7 +5766,14 @@ function attachList(
     element[heldKeyQuery] = (event) => (event === null ? state.heldKeys.length > 0 : state.heldKeys.some((held) => held.event === event));
     // Read from the keys themselves: the rest of the keys a replay holds again (an open C# declined, a submenu's trigger) keep
     // their Enter, and `heldForEnter` counts only the ones held on their own.
-    element[heldChoiceQuery] = () => state.heldKeys.some(({ event, typeahead }) => !typeahead && (event.key === 'Enter' || event.key === ' ') && !event.ctrlKey && !event.metaKey && !event.altKey);
+    const choiceAt = (): number => state.heldKeys.findIndex(({ event, typeahead }) => !typeahead && (event.key === 'Enter' || event.key === ' ') && !event.ctrlKey && !event.metaKey && !event.altKey);
+    element[heldChoiceQuery] = () => choiceAt() !== -1;
+    // An arrow before the Enter can open a submenu, which gets the Enter.
+    element[heldBehindChoiceQuery] = () => {
+      const at = choiceAt();
+      const opensSubmenu = ({ event }: HeldKey): boolean => isCrossOrientationOpenKey(event.key, orientationOf(handle.list()), handle.list().rtl === true);
+      return at !== -1 && (at < state.heldKeys.length - 1 || state.heldKeys.slice(0, at).some(opensSubmenu));
+    };
     element[heldKeysKeep] = () => {
       state.heldForEnter = state.heldKeys.length;
     };

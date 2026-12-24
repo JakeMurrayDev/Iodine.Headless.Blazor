@@ -13,19 +13,17 @@
 // Transcribed from Base UI v1.9.0: select/popup/SelectPopup.tsx:85-176, 195-419, 535-592; select/item/SelectItem.tsx:
 // 153-236; select/scroll-arrow/SelectScrollArrow.tsx:86-235; select/trigger/SelectTrigger.tsx:104-207; select/root/
 // SelectRoot.tsx:342-350. It composes `dom` (the aligned band, the scroll offsets, the pseudo-element bounds), `positioning`
-// (setAligned, readPlacement), `interactions` (isVirtualClick, isOpenAt, and the keys behind a held press, issue 547), `button`
+// (setAligned, readPlacement), `interactions` (isVirtualClick, isOpenAt), `held-press` (the press behind a choice, issue 547), `button`
 // (isElementDisabled), `composite` (clearListHighlight, the scroll arrows' clear of the popup list's highlight; listHoldsChoice)
 // and `platform`.
 import { isElementDisabled } from './button';
-import { clearListHighlight, endListPlacement, hearListMatch, listHoldsChoice, listHoldsKeys, setListPlacement, type ListPlacement } from './composite';
+import { clearListHighlight, endListPlacement, hearListMatch, listHoldsBehindChoice, listHoldsChoice, listHoldsKeys, listShownHighlight, setListPlacement, type ListPlacement } from './composite';
 import {
   activeElement,
-  backdropCutoutId,
   contains,
   getCssDimensions,
   getMaxScrollOffset,
   getTarget,
-  isElement,
   isHTMLElement,
   isMouseWithinBounds,
   normalizeScrollOffset,
@@ -38,8 +36,9 @@ import {
 } from './dom';
 import { decide } from './decide';
 import { eventInfo } from './event-info';
+import { addPressOwner, dropPressHolds, isBehindBackdropOf, type PressOwner } from './held-press';
 import { holdSubmits } from './held-submit';
-import { behindEscapeKindOf, closeBehindKeysAt, isOpenAt, isVirtualClick, keptKeyOf, onFocusLeftBehindClose, runKeyBehindEscape, swallowKeyUps, type KeptKey } from './interactions';
+import { closeBehindKeysAt, holdKeysBehindChoice, isOpenAt, isVirtualClick, onFocusLeftBehindClose, sessionAt, type ChoiceHold } from './interactions';
 import { platform } from './platform';
 import { setAligned } from './positioning';
 import { observeOpenInput } from './transitions';
@@ -174,17 +173,6 @@ interface SelectElement extends HTMLElement {
   [triggerHandle]?: TwinHandle;
   /** The trigger's: an item chooses a value that C# has yet to make, so the form's submission waits. */
   [valueChosen]?: () => void;
-}
-
-/** A part whose presses wait behind a choice made by a key (issue 547): the Positioner, and the trigger before it attaches. */
-interface PressOwner {
-  readonly element: HTMLElement;
-  /** Whether a choice made by a key is under way: the list holds its Enter, or C# has not acknowledged its activation. */
-  choicePending(): boolean;
-  /** Whether an element is the part's own: a press on it waits. */
-  owns(target: Element): boolean;
-  /** Calls back once C# answers again after a wait that has gone wrong (`TwinChannel.whenAnswering`). */
-  whenAnswering(callback: () => void): () => void;
 }
 
 /** The Positioner handle's state, which the arrows and the trigger of the same select read. */
@@ -428,6 +416,8 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
   let choice = 0;
   let choiceDelivery: Delivery = { received: true };
   let stopLostWatch = (): void => {};
+  // The keys behind a choice wait for the close it makes (ADR 04 Amendments 2026-12-24, "the keys behind a choice").
+  let choiceKeys: ChoiceHold | null = null;
 
   const popupElement = (): HTMLElement | null => resolve(options.popup);
   const listElement = (): HTMLElement | null => resolve(options.list);
@@ -925,7 +915,8 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
     if (!ignored) {
       (resolve(options.trigger) as SelectElement | null)?.[valueChosen]?.();
     }
-    if (byKey || (!ignored && item.closest('[aria-multiselectable="true"]') === null)) {
+    const closes = !ignored && item.closest('[aria-multiselectable="true"]') === null;
+    if (byKey || closes) {
       choice = number;
       choiceDelivery = delivery;
       stopLostWatch();
@@ -935,8 +926,11 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
         if (choice === number) {
           choice = 0;
           dropPressHolds(element, resolve(options.trigger));
+          choiceKeys?.drop();
         }
       });
+      const session = sessionAt(resolve(options.trigger) ?? element);
+      choiceKeys = closes && session !== null ? holdKeysBehindChoice(session, ownChoicePending) : null;
     }
   };
 
@@ -980,6 +974,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       if (choice !== 0 && choiceDelivery === judged && !judged.received) {
         forgetChoice();
         dropPressHolds(element, resolve(options.trigger));
+        choiceKeys?.drop();
       }
     }, 0);
   };
@@ -1208,15 +1203,13 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       popupLayer?.clear();
       listLayer?.clear();
       positioners.delete(state);
-      pressOwners.delete(state);
       delete element[positionerHandle];
-      // A press that waits behind this Select's choice is dropped with it.
-      stopLostWatch();
+      // A press that waits behind this Select's choice is dropped with it. The keys go on: the popup they waited for has left.
+      forgetChoice();
       if (answerJudge !== null) {
         clearTimeout(answerJudge);
       }
-      releasePressHold(state);
-      stopHearingPresses();
+      removePressOwner();
     },
   };
 
@@ -1243,6 +1236,15 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       const trigger = resolve(options.trigger);
       return trigger !== null && listHoldsChoice(trigger);
     },
+    keysBehind() {
+      const trigger = resolve(options.trigger);
+      return trigger !== null && listHoldsBehindChoice(trigger);
+    },
+    answered: () => choice === 0 || (options.activationAck ?? 0) >= choice,
+    opening() {
+      const trigger = resolve(options.trigger);
+      return trigger !== null && listShownHighlight(trigger) === 'opening';
+    },
     owns(target) {
       if (contains(element, target) || contains(resolve(options.trigger), target)) {
         return true;
@@ -1254,8 +1256,7 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
   };
   element[positionerHandle] = state;
   positioners.add(state);
-  pressOwners.add(state);
-  const stopHearingPresses = hearPresses(ownerWindow(element));
+  const removePressOwner = addPressOwner(state);
   const waiting = element[waitingArrows];
   if (waiting) {
     delete element[waitingArrows];
@@ -1269,391 +1270,8 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
   return disposeOnLost(twin, handle);
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// A press behind a choice made by a key (issue 547; select.md's port note of 2026-12-20 under SEL-KEY-08)
-// ---------------------------------------------------------------------------------------------------------------
-// Base UI commits an Enter's choice inside its keydown: the list closes, its Positioner and the backdrop turn inert
-// (SelectPositioner.tsx:136,228), and a press right behind meets what lies under them, the trigger, which opens the list again,
-// or the page, which takes the focus; the keys typed next go there. On Server the choice is a round trip away, or more while
-// the opening list still holds the Enter (`composite`, ADR 04 Amendments 2026-12-16). A press on the trigger closed the list the
-// Enter waited in, a press on the backdrop closed it before the Enter reached C#, or landed on the list still shown and left
-// the focus to come back to the trigger, where the letters typed next chose another item. So, on Server, a primary mouse or pen
-// press on the Select's trigger, Positioner or backdrop, while a choice made by a key is under way there, waits with every
-// event of it, and the keys pressed after it wait with it, on the window before any listener of the page hears them. Once C#
-// has acknowledged the choice, in an update that follows the renders it made (`activationAck`), and the press has ended, it is
-// made again at its point, on what is there then (the closed popup and its backdrop are inert to it), with the focus a press
-// gives; then the keys run where the focus is, as the keys behind an Escape do (`interactions`). A key the page cannot run again
-// in the same way (`behindEscapeKindOf`'s `leave`) drops the press and the keys, as it drops those behind an Escape: they leave
-// nothing chosen. A wait that has gone wrong ends with the channel's bound, and the press goes to what is there then.
-// WebAssembly commits the choice inside the key, and holds nothing.
-
 /** The number of the last activation the module reported, across its handles: C# acknowledges each by its number. */
 let activations = 0;
-
-/** The most keys a held press keeps behind it; one more drops them all, as behind an Escape. */
-const MAX_KEYS_BEHIND_PRESS = 64;
-
-/** One held press: its point and buttons, and how far it has gone. */
-interface HeldPress {
-  readonly init: PointerEventInit;
-  /** What a press on the backdrop was aimed at, and where that was: the choice can move it, as the trigger shows another label. */
-  readonly aim: { readonly element: Element; readonly left: number; readonly top: number } | null;
-  /** Whether its `pointerup` (or `pointercancel`) came. */
-  ended: boolean;
-  /** Whether it has had its `click`, or a task has passed since it ended: nothing more of it comes. */
-  settled: boolean;
-  /** Whether it was canceled, and so makes no click. */
-  canceled: boolean;
-}
-
-// The parts whose presses wait behind a choice: the attached Positioners, and the triggers, which hold a press before their
-// Positioner's first attach (the Enter that opens the list and the one that chooses both come before it).
-const pressOwners = new Set<PressOwner>();
-
-/** The presses, and the keys behind them, that wait for one Select's choice. */
-interface PressHold {
-  readonly win: Window;
-  readonly owner: PressOwner;
-  readonly presses: HeldPress[];
-  readonly keys: { readonly key: KeptKey; up: boolean }[];
-  /**
-   * Whether the hold was dropped: by a key the page cannot run again, by the loss of the choice with the connection, at the
-   * channel's bound, or as its Select left. Its presses' events are still kept from the page until they end, and nothing
-   * runs again.
-   */
-  dropped: boolean;
-  frame: number;
-  stopBound: () => void;
-}
-
-const pressHolds = new WeakMap<Window, PressHold>();
-// The keys behind a press that has been made again, until they have run: a key the person presses meanwhile waits behind them.
-const keyRuns = new WeakMap<Window, { readonly keys: { readonly key: KeptKey; up: boolean }[] }>();
-const pressHearers = new WeakMap<Window, { count: number; stop: () => void }>();
-// Set while the module makes a held press again or runs a key behind it: those events are not held again.
-let replaying = false;
-
-// Only the person's own input waits: the keys a list runs again and the clicks its Enter makes on an item are the choice
-// itself. jsdom dispatches no trusted event, so there every event stands for the person's.
-const isPersons = (event: Event): boolean => event.isTrusted || platform.env.jsdom;
-
-// A modal Select's internal backdrop names the trigger it is cut out for (SEL-STR-07, `dom`'s cut-out).
-const isBackdropOf = (trigger: Element, candidate: Element | null): boolean =>
-  candidate !== null && trigger.id !== '' && candidate.getAttribute('role') === 'presentation' && backdropCutoutId(candidate) === trigger.id;
-
-const isHeldPressKind = (event: PointerEvent): boolean =>
-  event.button === 0 && event.isPrimary !== false && (event.pointerType === 'mouse' || event.pointerType === 'pen');
-
-function stopEvent(event: Event): void {
-  event.preventDefault();
-  event.stopImmediatePropagation();
-}
-
-function heldPressOf(event: PointerEvent): HeldPress {
-  const { clientX, clientY, screenX, screenY, ctrlKey, shiftKey, altKey, metaKey, pointerId, pointerType } = event;
-  const target = getTarget(event);
-  // The backdrop and the Positioner, which covers more than its popup, have that role.
-  const covered = isElement(target) && target.getAttribute('role') === 'presentation';
-  const element = covered ? ownerDocument(target).elementsFromPoint(clientX, clientY).find((under) => under.getAttribute('role') !== 'presentation') : undefined;
-  const bounds = element?.getBoundingClientRect();
-  return {
-    aim: element && bounds ? { element, left: bounds.left, top: bounds.top } : null,
-    init: { clientX, clientY, screenX, screenY, ctrlKey, shiftKey, altKey, metaKey, pointerId, pointerType, isPrimary: true, width: 1, height: 1 },
-    ended: false,
-    settled: false,
-    canceled: false,
-  };
-}
-
-/**
- * Hears the presses and keys of a window for the Select handles in it, once however many there are.
- * @param win The window.
- * @returns Stops hearing them for one handle; the last one removes the listeners.
- */
-function hearPresses(win: Window): () => void {
-  let entry = pressHearers.get(win);
-  if (entry === undefined) {
-    const onPointerDown = (event: PointerEvent): void => {
-      if (replaying || !isPersons(event) || !isHeldPressKind(event)) {
-        return;
-      }
-      const hold = pressHolds.get(win);
-      if (hold !== undefined) {
-        stopEvent(event);
-        hold.presses.push(heldPressOf(event));
-        return;
-      }
-      const target = getTarget(event);
-      if (!isElement(target)) {
-        return;
-      }
-      for (const owner of pressOwners) {
-        if (owner.choicePending() && owner.owns(target)) {
-          stopEvent(event);
-          startPressHold(win, owner, heldPressOf(event));
-          return;
-        }
-      }
-    };
-    const onPointerEnd = (event: PointerEvent): void => {
-      const hold = pressHolds.get(win);
-      const press = hold?.presses.find((held) => !held.ended && held.init.pointerId === event.pointerId);
-      if (replaying || !isPersons(event) || hold === undefined || press === undefined) {
-        return;
-      }
-      stopEvent(event);
-      press.ended = true;
-      press.canceled = event.type === 'pointercancel';
-      // A click comes in the same task as its `pointerup`, when it comes at all.
-      setTimeout(() => {
-        press.settled = true;
-        checkHold(hold);
-      }, 0);
-    };
-    // The compatibility mouse events and the clicks of the held presses, which no listener of the page hears either.
-    const onMouse = (event: MouseEvent): void => {
-      const hold = pressHolds.get(win);
-      if (replaying || !isPersons(event) || hold === undefined || event.button !== 0) {
-        return;
-      }
-      stopEvent(event);
-      if (event.type === 'click') {
-        const press = hold.presses.find((held) => held.ended && !held.settled);
-        if (press !== undefined) {
-          press.settled = true;
-          checkHold(hold);
-        }
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      const hold = pressHolds.get(win);
-      const run = hold === undefined ? keyRuns.get(win) : undefined;
-      if (replaying || !isPersons(event) || (hold === undefined && run === undefined) || hold?.dropped === true) {
-        return;
-      }
-      const kind = behindEscapeKindOf(event);
-      if (kind === 'pass') {
-        return;
-      }
-      const keys = (hold ?? run)!.keys;
-      if (kind === 'leave' || keys.length >= MAX_KEYS_BEHIND_PRESS) {
-        if (hold !== undefined) {
-          dropHold(hold);
-        } else {
-          const pressed = keys.filter(({ up }) => !up).map(({ key }) => key);
-          keys.length = 0;
-          if (pressed.length > 0) {
-            swallowKeyUps(win, pressed);
-          }
-        }
-        return;
-      }
-      stopEvent(event);
-      keys.push({ key: keptKeyOf(event), up: false });
-    };
-    // The keyup of a held key goes with it, as behind an Escape.
-    const onKeyUp = (event: KeyboardEvent): void => {
-      const keys = (pressHolds.get(win) ?? keyRuns.get(win))?.keys;
-      const held = keys?.find(({ key, up }) => !up && key.code === event.code && key.key.toLowerCase() === event.key.toLowerCase());
-      if (!replaying && isPersons(event) && held !== undefined) {
-        held.up = true;
-        stopEvent(event);
-      }
-    };
-    const listeners: [string, EventListener][] = [
-      ['pointerdown', onPointerDown as EventListener],
-      ['pointerup', onPointerEnd as EventListener],
-      ['pointercancel', onPointerEnd as EventListener],
-      ['mousedown', onMouse as EventListener],
-      ['mouseup', onMouse as EventListener],
-      ['click', onMouse as EventListener],
-      ['dblclick', onMouse as EventListener],
-      ['keydown', onKeyDown as EventListener],
-      ['keyup', onKeyUp as EventListener],
-    ];
-    for (const [type, listener] of listeners) {
-      win.addEventListener(type, listener, true);
-    }
-    entry = {
-      count: 0,
-      stop: () => {
-        for (const [type, listener] of listeners) {
-          win.removeEventListener(type, listener, true);
-        }
-      },
-    };
-    pressHearers.set(win, entry);
-  }
-  const current = entry;
-  current.count += 1;
-  let stopped = false;
-  return () => {
-    if (stopped) {
-      return;
-    }
-    stopped = true;
-    current.count -= 1;
-    if (current.count === 0 && pressHearers.get(win) === current) {
-      pressHearers.delete(win);
-      current.stop();
-    }
-  };
-}
-
-function startPressHold(win: Window, owner: PressOwner, press: HeldPress): void {
-  const hold: PressHold = { win, owner, presses: [press], keys: [], dropped: false, frame: 0, stopBound: () => {} };
-  pressHolds.set(win, hold);
-  // The review of the fix (2026-12-21, F1): once the wait has gone wrong, what the press would meet is not what the person saw;
-  // on a list C# never closed it chose the item under it. The press and the keys are dropped.
-  hold.stopBound = owner.whenAnswering(() => dropHold(hold));
-  // The list runs the Enter it holds without a word to this module, so the hold looks again at each frame. It looks nowhere
-  // else but as a press ends: the close and the acknowledgement can come in one packet, and the closed popup lets a press
-  // through only once `positioning`'s observer has seen the close, in a microtask after it (the complete run of 2026-12-23).
-  const look = (): void => {
-    if (pressHolds.get(win) === hold) {
-      checkHold(hold);
-      hold.frame = win.requestAnimationFrame(look);
-    }
-  };
-  hold.frame = win.requestAnimationFrame(look);
-}
-
-/**
- * Drops the press that waits behind a part's choice, as the part leaves.
- * @param owner The part.
- */
-function releasePressHold(owner: PressOwner): void {
-  const hold = pressHolds.get(ownerWindow(owner.element));
-  if (hold?.owner === owner) {
-    dropHold(hold);
-  }
-}
-
-/**
- * Drops the press that waits behind one Select's choice, which the connection lost: its Positioner's, or its trigger's.
- * @param positioner The Positioner's element.
- * @param trigger The trigger, when known.
- */
-function dropPressHolds(positioner: Element, trigger: Element | null): void {
-  const hold = pressHolds.get(ownerWindow(positioner));
-  if (hold !== undefined && (hold.owner.element === positioner || hold.owner.element === trigger)) {
-    dropHold(hold);
-  }
-}
-
-// Drops a hold: nothing of it is made again, and the keyups of the keys it held that are still down are the page's no more,
-// as behind an Escape (`endEscapeHold`).
-function dropHold(hold: PressHold): void {
-  if (!hold.dropped) {
-    hold.dropped = true;
-    const pressed = hold.keys.filter(({ up }) => !up).map(({ key }) => key);
-    hold.keys.length = 0;
-    if (pressed.length > 0) {
-      swallowKeyUps(hold.win, pressed);
-    }
-  }
-  checkHold(hold);
-}
-
-// Ends the hold once its presses are over and the choice has committed, and makes them again, unless a key dropped them.
-function checkHold(hold: PressHold): void {
-  if (pressHolds.get(hold.win) !== hold || !hold.presses.every((press) => press.settled)) {
-    return;
-  }
-  if (!hold.dropped && hold.owner.choicePending()) {
-    return;
-  }
-  pressHolds.delete(hold.win);
-  hold.win.cancelAnimationFrame(hold.frame);
-  hold.stopBound();
-  if (hold.dropped) {
-    return;
-  }
-  for (const press of hold.presses) {
-    if (!press.canceled) {
-      runPress(hold.win.document, press);
-    }
-  }
-  // The keys come in the frame after the press, as a trigger's press opens its popup in the next frame (FLT-PTR-02), and then
-  // one at a time, each a microtask after the one before, as behind an Escape (a menu bar moves the focus a microtask after
-  // its key). A key pressed before they have all run goes after them; so does one that comes within that frame when none was
-  // held, which chose an item on the trigger, still closed (the review of 2026-12-23).
-  const run = { keys: hold.keys.splice(0) };
-  keyRuns.set(hold.win, run);
-  const next = (): void => {
-    if (keyRuns.get(hold.win) !== run) {
-      return;
-    }
-    const later = pressHolds.get(hold.win);
-    const held = run.keys.shift();
-    if (held === undefined || (later !== undefined && !later.dropped)) {
-      // Done, or a press waits behind another choice: the keys left wait with it, ahead of its own.
-      keyRuns.delete(hold.win);
-      later?.keys.unshift(...(held === undefined ? [] : [held]), ...run.keys);
-      return;
-    }
-    replaying = true;
-    try {
-      runKeyBehindEscape(hold.win.document, held.key);
-    } finally {
-      replaying = false;
-    }
-    queueMicrotask(next);
-  };
-  hold.win.requestAnimationFrame(next);
-}
-
-// The point of a held press, moved with the element it was aimed at.
-function movedInit({ init, aim }: HeldPress): PointerEventInit {
-  const bounds = aim?.element.getBoundingClientRect();
-  if (!aim || !bounds || bounds.width === 0 || bounds.height === 0 || (bounds.left === aim.left && bounds.top === aim.top)) {
-    return init;
-  }
-  const x = bounds.left - aim.left;
-  const y = bounds.top - aim.top;
-  return { ...init, clientX: init.clientX! + x, clientY: init.clientY! + y, screenX: init.screenX! + x, screenY: init.screenY! + y };
-}
-
-// A held press made again at its point: on what is there now, with the focus a press gives (its nearest focusable ancestor,
-// or none) when no listener prevented its `mousedown`, and a click.
-function runPress(doc: Document, press: HeldPress): void {
-  const init = movedInit(press);
-  const { clientX = 0, clientY = 0 } = init;
-  const target = doc.elementFromPoint(clientX, clientY) ?? doc.body;
-  const win = ownerWindow(target);
-  const PointerEventOf = win.PointerEvent ?? win.MouseEvent;
-  const base: PointerEventInit = { ...init, bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 };
-  replaying = true;
-  try {
-    const pointerRuns = target.dispatchEvent(new PointerEventOf('pointerdown', { ...base, buttons: 1, pressure: 0.5 }));
-    const mouseRuns = pointerRuns && target.dispatchEvent(new win.MouseEvent('mousedown', { ...base, buttons: 1 }));
-    if (mouseRuns) {
-      focusByPress(doc, target);
-    }
-    target.dispatchEvent(new PointerEventOf('pointerup', { ...base, buttons: 0, pressure: 0 }));
-    if (pointerRuns) {
-      target.dispatchEvent(new win.MouseEvent('mouseup', { ...base, buttons: 0 }));
-    }
-    target.dispatchEvent(new PointerEventOf('click', { ...base, buttons: 0 }));
-  } finally {
-    replaying = false;
-  }
-}
-
-function focusByPress(doc: Document, target: Element): void {
-  for (let node: Element | null = target; node !== null && node !== doc.body; node = node.parentElement) {
-    if (isHTMLElement(node) && (node.tabIndex >= 0 || node.hasAttribute('tabindex') || node.isContentEditable) && !node.matches(':disabled')) {
-      if (activeElement(doc) !== node) {
-        node.focus({ preventScroll: true });
-      }
-      return;
-    }
-  }
-  const focused = activeElement(doc);
-  if (isHTMLElement(focused) && focused !== doc.body) {
-    focused.blur();
-  }
-}
 
 // ---------------------------------------------------------------------------------------------------------------
 // The List's handle (SEL-DOM-32): the consumer's style under the aligned layout the Positioner's handle writes.
@@ -1872,21 +1490,14 @@ function attachTrigger(element: SelectElement, initial: SelectOptions, twinRefer
     },
     // The review of the fix (2026-12-21, F3): on the list's first open the backdrop and the Positioner show before the
     // Positioner's handle attaches, so the trigger owns them too: the backdrop cut out for it, and the Positioner after it.
-    owns: (target) => {
-      if (contains(element, target)) {
-        return true;
-      }
-      for (let node: Element | null = target; node !== null; node = node.parentElement) {
-        if (isBackdropOf(element, node) || isBackdropOf(element, node.previousElementSibling)) {
-          return true;
-        }
-      }
-      return false;
-    },
+    // The trigger leaves with the whole Select.
+    keysBehind: () => listHoldsBehindChoice(element),
+    answered: () => false,
+    opening: () => listShownHighlight(element) === 'opening',
+    owns: (target) => contains(element, target) || isBehindBackdropOf(element, target),
     whenAnswering: (callback) => twin.whenAnswering(callback),
   };
-  pressOwners.add(pressOwner);
-  const stopHearingPresses = hearPresses(ownerWindow(element));
+  const removePressOwner = addPressOwner(pressOwner);
 
   // SEL-FRM-01 (ADR 04 Amendments 2026-12-24, "a submission waits for the value a Select posts"): in Base UI the hidden input has the
   // value once the choice is made. On Server C# makes it a round trip later, so the page asks behind each choice, and the form's
@@ -1957,9 +1568,7 @@ function attachTrigger(element: SelectElement, initial: SelectOptions, twinRefer
       element.removeEventListener('mousedown', onMouseDown);
       element.removeEventListener('blur', onBlur);
       stopHearingFocusLeft();
-      pressOwners.delete(pressOwner);
-      releasePressHold(pressOwner);
-      stopHearingPresses();
+      removePressOwner();
       stopBound();
       if (submits !== null) {
         delete element[valueChosen];

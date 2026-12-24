@@ -227,6 +227,10 @@ internal sealed class CompositeRootBehavior : IDisposable
     /// </value>
     public Func<EventSnapshot, DecisionPolicy>? SelectionDecider { get; set; }
 
+    /// <summary>Gets what answers a key or a click that closes the list's popup (<see cref="CompositeTwin.CloseSettler"/>).</summary>
+    /// <value>The function, or <see langword="null"/> for a list without such items.</value>
+    public Func<Task>? CloseSettler { get; init; }
+
     /// <summary>Gets the registry the part cascades to its items.</summary>
     /// <value>The context, cascaded with <c>IsFixed</c> inside the root's element.</value>
     public CompositeRootContext Context { get; }
@@ -303,6 +307,7 @@ internal sealed class CompositeRootBehavior : IDisposable
             twin.NavigationDecider = null;
             twin.SelectionDecider = null;
             twin.LeaveDecider = null;
+            twin.CloseSettler = null;
             _ = twin.DisposeAsync().AsTask();
             twin = null;
             handle = null;
@@ -876,6 +881,7 @@ internal sealed class CompositeRootBehavior : IDisposable
             created.ListOpenRequested += OnListOpenRequest;
             created.ListMatched += OnListMatch;
             created.LeaveDecider = DecideLeave;
+            created.CloseSettler = CloseSettler;
         }
 
         return created;

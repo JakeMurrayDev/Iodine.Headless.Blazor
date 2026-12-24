@@ -23,6 +23,8 @@ const rows: [Record<string, string>, string, string, string, string][] = [
   [{ case: 'select' }, 'trigger', 'o @submit', 'city=Oslo', 'Oslo'],
   [{ case: 'select', value: 'Bern' }, 'trigger', 'ArrowDown ArrowDown Enter @submit', 'city=Oslo', 'Oslo'],
   [{ case: 'select', value: 'Bern' }, 'trigger', 'o Tab Tab Enter', 'city=Oslo', 'Oslo'],
+  [{ case: 'select' }, 'trigger', 'ArrowDown ArrowDown Enter l @submit', 'city=Lima', 'Lima'],
+  [{ case: 'select' }, 'trigger', 'ArrowDown ArrowDown Enter ArrowDown ArrowDown Enter @submit', 'city=Lima', 'Lima'],
   [{ case: 'select', multiple: 'true' }, 'trigger', 'ArrowDown ArrowDown Enter Escape @submit', 'city=Oslo', 'Oslo'],
   // A refused change (`cancel`) and one that is not applied (`keep`), the value of an unchecked box (`off`), and a group's parent box.
   [{ case: 'boxes' }, 'other', '@checkbox @submit', 'agree=on&size=small', 'agree=True'],

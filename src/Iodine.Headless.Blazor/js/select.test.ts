@@ -1223,7 +1223,10 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     await frame();
   });
 
-  async function render(synchronous = false, { loseActivation = false, slow = false, byMouse = false, multiple = false } = {}) {
+  async function render(
+    synchronous = false,
+    { loseActivation = false, slow = false, byMouse = false, multiple = false, beforeChoice }: { loseActivation?: boolean; slow?: boolean; byMouse?: boolean; multiple?: boolean; beforeChoice?: (trigger: HTMLElement, popup: HTMLElement) => void } = {},
+  ) {
     const trigger = document.createElement('button');
     const notes = document.createElement('input');
     const backdrop = document.createElement('div');
@@ -1257,6 +1260,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
         element.addEventListener(type, (event) => heard.push(`${name} ${type}${event instanceof KeyboardEvent ? ` ${event.key}` : ''}`));
       }
     }
+    beforeChoice?.(trigger, popup);
     // The list's Enter on the highlighted item: a click no press made.
     item.focus();
     if (loseActivation || slow) {
@@ -1284,7 +1288,11 @@ describe('select module: a press behind a choice made by a key (port titles)', (
       putUnder: (element: Element) => {
         under = element;
       },
-      acknowledge: (number: number) => handle.update(JSON.stringify({ ...options, open: false, activationAck: number }), references),
+      acknowledge: (number: number, open = false) => handle.update(JSON.stringify({ ...options, open, activationAck: number }), references),
+      leave: () => {
+        handle.dispose();
+        positioner.remove();
+      },
     };
   }
 
@@ -1537,6 +1545,112 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     popup.dispose();
   });
 
+  // ADR 04 Amendments 2026-12-24, "the keys behind a choice". Base UI's list is closed when the next key comes, and its trigger has the
+  // focus: the key opens the list again, or chooses on the closed trigger. On Server it met the closing list and was lost.
+  describe('with keys behind the choice', () => {
+    async function chosen(options: Parameters<typeof render>[1] = {}) {
+      const popup = createPopupHarness({ open: true });
+      let shown: HTMLElement | null = null;
+      const parts = await render(false, {
+        ...options,
+        beforeChoice: (trigger, floating) => {
+          shown = floating;
+          floating.setAttribute('data-open', '');
+          popup.attachSession();
+          popup.attachTrigger(trigger, { trigger: {} });
+          popup.setReference(trigger);
+          popup.attachFloating(floating);
+        },
+      });
+      // C#'s render closes the list and acknowledges the choice; the session's update comes behind it, and the focus goes back.
+      const answer = (close = true): void => {
+        if (close) {
+          shown!.removeAttribute('data-open');
+          shown!.hidden = true;
+        }
+        parts.acknowledge(parts.fake.reported<{ number: number }>('OnActivate')[0]!.number, !close);
+        if (close) {
+          popup.setOpen(false, 'item-press');
+          parts.trigger.focus();
+        }
+      };
+      return { ...parts, popup, answer };
+    }
+
+    async function frames(count = 6): Promise<void> {
+      for (let i = 0; i < count; i += 1) {
+        await frame();
+      }
+      await Promise.resolve();
+    }
+
+    it('port: on Server the keys right behind an Enter that chose wait for C#, then run on the trigger', async () => {
+      const { item, heard, popup, answer } = await chosen();
+      const keys = ['l', 'i'].map((key) => type(item, key));
+      await frames(3);
+      expect([keys.map((event) => event.defaultPrevented), heard]).toEqual([[true, true], []]);
+
+      answer();
+      await frames();
+      expect(heard).toEqual(['trigger keydown l', 'trigger keydown i']);
+      // The keys after them are the page's again.
+      expect(type(item, 'r').defaultPrevented).toBe(false);
+      popup.dispose();
+    });
+
+    it('port: on Server the keys behind a choice whose close the application refused go on in the list', async () => {
+      const { item, heard, popup, answer } = await chosen();
+      type(item, 'l');
+      answer(false);
+      await frames();
+      expect(heard).toEqual(['item keydown l']);
+      popup.dispose();
+    });
+
+    it('port: on Server a press on the page behind the keys waits with them and comes after them', async () => {
+      const { item, notes, heard, popup, putUnder, answer } = await chosen();
+      type(item, 'l');
+      putUnder(notes);
+      press(notes);
+      type(item, 'o');
+      await frames(3);
+      expect(heard).toEqual([]);
+
+      answer();
+      await frames();
+      expect([heard[0], heard.slice(1, 6), notes.value, document.activeElement]).toEqual(['trigger keydown l', ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].map((name) => `notes ${name}`), 'o', notes]);
+      popup.dispose();
+    });
+
+    it('port: on Server a press held behind an answered choice goes on when the closed list goes with its positioner', async () => {
+      const { trigger, heard, popup, leave, answer } = await chosen();
+      press(trigger);
+      answer();
+      leave();
+      await frames();
+      expect(heard).toEqual(['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'].map((name) => `trigger ${name}`));
+      popup.dispose();
+    });
+
+    it('port: on Server the keys behind a choice in a list of several values go on at once: the list stays', { tags: ['coverage'] }, async () => {
+      const { item, heard, popup } = await chosen({ multiple: true });
+      expect([type(item, 'l').defaultPrevented, heard]).toEqual([false, ['item keydown l']]);
+      popup.dispose();
+    });
+
+    it('port: on Server the keys behind a choice the connection lost are dropped', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      const { item, heard, popup } = await chosen({ loseActivation: true });
+      type(item, 'l');
+      await vi.advanceTimersByTimeAsync(6_000);
+      vi.useRealTimers();
+      await frames();
+      expect(heard).toEqual([]);
+      expect(type(item, 'o').defaultPrevented).toBe(false);
+      popup.dispose();
+    });
+  });
+
   // The same run, the close and the acknowledgement in one packet: the closed popup lets a press through once `positioning`'s
   // observer has seen the close, a microtask after the packet. The press made again inside it chose the item over the trigger.
   it('port: on Server a press held behind a choice is made again after the page has seen the close that came in the same packet', async () => {
@@ -1553,6 +1667,33 @@ describe('select module: a press behind a choice made by a key (port titles)', (
 
   // The review of the fix, 2026-12-21 (F4): every open on Server shows the list a round trip before the Positioner's update
   // says it is open, and the press on it waited then too, with no choice made by a key.
+  // Found by reading, 2026-12-24: the listeners went with the last Select, so the release was not heard, the hold never ended, and every
+  // later press of the page ran one press late.
+  it('port: on Server a press held as the last Select leaves the page holds no later press', async () => {
+    const first = await render();
+    first.trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, button: 0, buttons: 1 }));
+    first.leave();
+    first.trigger.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, button: 0 }));
+    await frame();
+
+    const { trigger, fake, heard, acknowledge } = await render();
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]?.number ?? 1);
+    await frame();
+    await frame();
+    press(trigger);
+    expect(heard).toEqual(['trigger pointerdown', 'trigger mousedown', 'trigger pointerup', 'trigger mouseup', 'trigger click']);
+  });
+
+  it('port: on Server a held press whose release the page never hears is over with the next press of the same pointer', async () => {
+    const { trigger, fake, heard, acknowledge } = await render();
+    trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, button: 0, buttons: 1 }));
+    press(trigger);
+    acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
+    await frame();
+    await frame();
+    expect(heard).toEqual(['trigger pointerdown', 'trigger mousedown', 'trigger pointerup', 'trigger mouseup', 'trigger click']);
+  });
+
   it('port: on Server a press on a list that shows open before its update goes on at once, with no choice made by a key', () => {
     const trigger = document.createElement('button');
     const positioner = document.createElement('div');

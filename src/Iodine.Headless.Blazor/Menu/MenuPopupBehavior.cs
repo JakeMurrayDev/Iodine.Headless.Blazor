@@ -39,6 +39,7 @@ internal sealed class MenuPopupBehavior : IAsyncDisposable
     private readonly Action mirrorChanged;
     private readonly Func<Func<Task>, Task> invokeAsync;
     private readonly Func<Exception, Task> dispatchException;
+    private readonly RenderTurn turn;
     private readonly CompositeRootBehavior list;
     private readonly PopupModuleAttachment module;
     private LazySignal attachedSignal;
@@ -107,7 +108,8 @@ internal sealed class MenuPopupBehavior : IAsyncDisposable
         this.mirrorChanged = mirrorChanged;
         this.invokeAsync = invokeAsync;
         this.dispatchException = dispatchException;
-        list = new CompositeRootBehavior(jsRuntime, idGenerator, requestRender, dispatchException, onKeyDown);
+        turn = new RenderTurn(requestRender);
+        list = new CompositeRootBehavior(jsRuntime, idGenerator, requestRender, dispatchException, onKeyDown) { CloseSettler = turn.ReachAsync };
         module = new PopupModuleAttachment(jsRuntime);
     }
 
@@ -198,6 +200,7 @@ internal sealed class MenuPopupBehavior : IAsyncDisposable
         }
 
         disposed = true;
+        turn.Rendered();
         positioner?.RemoveListener(mirrorChanged);
         subscription?.Dispose();
         subscription = null;
@@ -301,6 +304,7 @@ internal sealed class MenuPopupBehavior : IAsyncDisposable
     /// <param name="hasConsumerId">Whether the consumer supplied an <c>id</c>.</param>
     public void AddAttributes(AttributeList attributes, bool hasConsumerId)
     {
+        turn.Rendered();
         MenuRootContext menu = root!;
         IMenuState state = menu.State;
         if (!hasConsumerId)

@@ -51,11 +51,31 @@ const PLACED: typeof REOPENED = [
   ['Select', { case: 'select' }, 'Enter Escape @trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press' }],
 ];
 
+// ADR 04 Amendments 2026-12-24, "the keys behind a choice". In Base UI the list closes inside the key or the click that chooses, and a submenu
+// inside the arrow that leaves it. What came next on Server met the popup that was still closing: it was lost, or acted on the parent menu.
+const CHOSEN: typeof REOPENED = [
+  ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter ArrowDown ArrowDown Enter', { open: false, ran: 'Oslo:item-press Lima:item-press' }],
+  ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter l', { open: false, ran: 'Oslo:item-press Lima:none' }],
+  ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter l @text', { open: false, ran: 'Oslo:item-press Lima:none' }],
+  ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter ArrowDown @trigger', { open: false, ran: 'Oslo:item-press Oslo:item-press' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter ArrowDown Enter', { open: false, ran: 'Open New' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter Enter ArrowDown Enter', { open: false, ran: 'Open Open' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter @trigger ArrowDown Enter', { open: false, ran: 'Open New' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter @plain', { open: false, ran: 'Open' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter ArrowDown Enter @plain', { open: false, ran: 'Open New' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown ArrowDown ArrowRight ArrowLeft ArrowRight Enter', { open: false, ran: 'Mail' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown ArrowDown ArrowRight ArrowLeft ArrowRight ArrowDown Enter', { open: false, ran: 'Chat' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown ArrowDown ArrowRight ArrowLeft ArrowDown Enter', { open: false, ran: 'Print' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown ArrowDown ArrowRight Enter ArrowDown Enter', { open: false, ran: 'Mail New' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown ArrowDown ArrowRight Enter ArrowDown Enter @plain', { open: false, ran: 'Mail New' }],
+];
+
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
   ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),
   ...PRESSED_OUTSIDE.map((row) => [row, [[30, 50], [60, 100], [110, 100], [220, 100]]] as const),
   ...PLACED.map((row) => [row, [[110, 50], [110, 100], [150, 100], [220, 100]]] as const),
+  ...CHOSEN.map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
 ];
 
 async function endOf(page: Page): Promise<Ending> {

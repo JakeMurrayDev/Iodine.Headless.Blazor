@@ -242,4 +242,13 @@ internal sealed record CompositeItemRegistration(
     /// </value>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool SubmenuTrigger { get; init; }
+
+    // ADR 04 Amendments 2026-12-24, "the keys behind a choice".
+    /// <summary>Gets a value indicating whether a click on the item closes the popup the list is in.</summary>
+    /// <value>
+    /// <see langword="true"/> for a menu item that closes its menu, behind whose click the module asks for C#'s answer; the
+    /// default is <see langword="false"/>, which is not sent.
+    /// </value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ClosesOnClick { get; init; }
 }

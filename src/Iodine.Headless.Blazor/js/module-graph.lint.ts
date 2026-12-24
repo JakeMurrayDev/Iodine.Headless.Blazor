@@ -41,7 +41,7 @@ export const moduleKinds: Record<string, ModuleKind> = {
   combobox: 'component',
   collapsible: 'component',
   // Shared helpers: the twin contract, the event snapshot, the platform flags, the initializer, the press it keeps for a
-  // trigger, and the submit a field holds until C# answered its edits.
+  // trigger, the submit a field holds until C# answered its edits, and the press that waits for a list's choice.
   twin: 'shared',
   decide: 'shared',
   'event-info': 'shared',
@@ -49,6 +49,7 @@ export const moduleKinds: Record<string, ModuleKind> = {
   initializer: 'shared',
   'early-press': 'shared',
   'held-submit': 'shared',
+  'held-press': 'shared',
 };
 
 // ADR 04 and ADR 07 Amendments 2026-10-27.

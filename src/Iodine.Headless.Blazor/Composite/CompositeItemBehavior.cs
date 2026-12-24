@@ -113,6 +113,7 @@ internal sealed class CompositeItemBehavior : IDisposable, IRegistrationSlot
     /// <param name="delegateButton">Whether the composite root handles the item's button activation and disabled-press suppression.</param>
     /// <param name="buttonNative">Whether a delegated button item is declared a native <c>button</c>.</param>
     /// <param name="submenuTrigger">Whether the item opens a submenu, with a list of its own.</param>
+    /// <param name="closesOnClick">Whether a click on the item closes the popup the list is in.</param>
     public void SetRegistration(
         string? id,
         IReadOnlyDictionary<string, object>? additionalAttributes,
@@ -124,13 +125,14 @@ internal sealed class CompositeItemBehavior : IDisposable, IRegistrationSlot
         int? index = null,
         bool delegateButton = false,
         bool buttonNative = false,
-        bool submenuTrigger = false)
+        bool submenuTrigger = false,
+        bool closesOnClick = false)
     {
         string elementIdValue = id ?? string.Empty;
         string? tabIndex = ConsumerTabIndex(additionalAttributes);
         if (!registered)
         {
-            Registration = Create(elementIdValue, tabIndex, disabled, focusableWhenDisabled, omitTabIndex, label, textId, index, delegateButton, buttonNative, submenuTrigger);
+            Registration = Create(elementIdValue, tabIndex, disabled, focusableWhenDisabled, omitTabIndex, label, textId, index, delegateButton, buttonNative, submenuTrigger, closesOnClick);
             registered = true;
             root.Register(this);
             return;
@@ -144,12 +146,13 @@ internal sealed class CompositeItemBehavior : IDisposable, IRegistrationSlot
             || Registration.DelegateButton != delegateButton
             || Registration.ButtonNative != buttonNative
             || Registration.SubmenuTrigger != submenuTrigger
+            || Registration.ClosesOnClick != closesOnClick
             || !string.Equals(Registration.Label, label, StringComparison.Ordinal)
             || !string.Equals(Registration.TextId, textId, StringComparison.Ordinal)
             || Registration.Index != index)
         {
             string previousId = Registration.Id;
-            Registration = Create(elementIdValue, tabIndex, disabled, focusableWhenDisabled, omitTabIndex, label, textId, index, delegateButton, buttonNative, submenuTrigger);
+            Registration = Create(elementIdValue, tabIndex, disabled, focusableWhenDisabled, omitTabIndex, label, textId, index, delegateButton, buttonNative, submenuTrigger, closesOnClick);
             root.RegistrationChanged(this, previousId);
         }
     }
@@ -272,7 +275,8 @@ internal sealed class CompositeItemBehavior : IDisposable, IRegistrationSlot
         int? index,
         bool delegateButton,
         bool buttonNative,
-        bool submenuTrigger)
+        bool submenuTrigger,
+        bool closesOnClick)
     {
         return new CompositeItemRegistration(id, tabIndex, disabled, focusableWhenDisabled)
         {
@@ -280,6 +284,7 @@ internal sealed class CompositeItemBehavior : IDisposable, IRegistrationSlot
             DelegateButton = delegateButton,
             ButtonNative = buttonNative,
             SubmenuTrigger = submenuTrigger,
+            ClosesOnClick = closesOnClick,
             Label = label,
             TextId = textId,
             Index = index,
