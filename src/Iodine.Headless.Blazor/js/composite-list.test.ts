@@ -5832,6 +5832,51 @@ describe('highlightListEdge (port)', () => {
       harness.reference.focus();
       expect(['l', 'Backspace', 'Home', 'Escape', 'Tab', 'ArrowDown', 'Enter'].map((key) => keyDown(harness.reference, key).defaultPrevented)).toEqual([false, false, false, false, false, true, true]);
     });
+
+    // ADR 04 Amendments 2026-12-25, "a text behind a key that waits for the list": the hold dropped every key behind the arrow with it.
+    describe('port: a text behind an arrow', () => {
+      const oslo = async (behind: (harness: ListHarness) => void | Promise<void>): Promise<ListHarness> => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+          const harness = app({ synchronous, lateScript: true, reference: 'input', list: { virtual: true } });
+          harness.reference.focus();
+          ['ArrowDown', 'x', 'Backspace', 'o', 's', 'l', 'o', 'Enter'].forEach((key) => keyDown(harness.reference, key));
+          expect(valueOf(harness)).toBe('');
+          await behind(harness);
+          await vi.advanceTimersByTimeAsync(100);
+          return harness;
+        } finally {
+          vi.useRealTimers();
+        }
+      };
+      const valueOf = (harness: ListHarness): string => (harness.reference as HTMLInputElement).value;
+
+      it('is written when the script has not come in time, and the next keys wait for nothing', async () => {
+        const submitted = vi.fn();
+        const harness = await oslo(async ({ reference }) => {
+          const form = document.createElement('form');
+          reference.before(form);
+          form.append(reference);
+          reference.focus();
+          form.addEventListener('submit', submitted);
+          await vi.advanceTimersByTimeAsync(12_000);
+        });
+        expect([valueOf(harness), submitted.mock.calls.length]).toEqual(['oslo', 0]);
+        expect(['ArrowDown', 'a'].map((key) => keyDown(harness.reference, key).defaultPrevented)).toEqual([false, false]);
+      });
+
+      it('is written before a press elsewhere', async () => {
+        expect(valueOf(await oslo(() => void document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }))))).toBe('oslo');
+      });
+
+      it('is written before a shortcut, which goes on', async () => {
+        let copied: KeyboardEvent | null = null;
+        const harness = await oslo(({ reference }) => {
+          copied = keyDown(reference, 'c', { ctrlKey: true });
+        });
+        expect([valueOf(harness), copied!.defaultPrevented]).toEqual(['oslo', false]);
+      });
+    });
   });
 
   // The last review of the field-refresh-order branch, item 5 (the coordinator's decision: no known divergence): Base UI

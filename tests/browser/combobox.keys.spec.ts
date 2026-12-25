@@ -344,6 +344,25 @@ for (const [title, root, ends] of [['Combobox', 'one', ['Oslo', 'Oslo', 'Lima']]
   }
 }
 
+// ADR 04 Amendments 2026-12-25, "a text behind a key that waits for the list": the text was dropped with the arrow it waited behind.
+for (const root of ['one', 'auto'] as const) {
+  for (const [behind, act] of [
+    ['5 s of waiting', (page: Page) => page.waitForTimeout(7_000)],
+    ['a press elsewhere', (page: Page) => page.mouse.move(2, 2).then(() => page.mouse.down())],
+  ] as const) {
+    test(`port: ${root === 'one' ? 'Combobox' : 'Autocomplete'}: a text behind an ArrowDown is there after ${behind}, the composite script never`, { tag: [] }, async ({ page, mode }) => {
+      await page.route(/\/js\/composite[.][^/]*js$/, () => {});
+      const fixture = await open(page, mode, { fixture: 'combobox-comparison', query: { case: root } }, true);
+      await page.waitForTimeout(150);
+      await type(page, 'ArrowDown o s x Backspace l o Enter', 30);
+      await expect(input(page)).toHaveValue('');
+      await act(page);
+      await expect.poll(async () => (await recorded(fixture, 'data-input-changes')).at(-1)).toBe('oslo:input-change');
+      expect(await submits(page)).toEqual([]);
+    });
+  }
+}
+
 // A press on an item comes after the keys before it: the letters of keys that still wait are not written behind its label.
 for (const root of ['mode="inline"', 'mode="both" with autoHighlight'] as const) {
   for (const [pace, delay] of [[15, 50], [75, 100]] as const) {

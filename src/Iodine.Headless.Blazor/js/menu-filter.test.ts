@@ -773,6 +773,23 @@ describe('the key router', () => {
       }
     });
 
+    // ADR 04 Amendments 2026-12-25, "a text behind a key that waits for the list".
+    it('port: on Server the text behind them is written all the same', async () => {
+      const app = await typing();
+      app.fake.line.set('down');
+      app.type('t');
+      app.fake.line.set('up');
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'] });
+      try {
+        app.press('Enter', 'w', 'x', 'Backspace', 'o');
+        expect(app.input.value).toBe('t');
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect([app.input.value, app.clicked]).toEqual(['two', []]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it.each([['Escape', {}], ['Tab', {}], ['ArrowDown', { shiftKey: true }]])('port: on Server %s %o waits for nothing', { tags: ['coverage'] }, async (key, init) => {
       const app = await typing();
       app.type('t');

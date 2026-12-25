@@ -2444,8 +2444,11 @@ function createListKeysController({ record, element, options }: HandleContext): 
     return { dispose() {} };
   }
   awaitingLists.add(trigger);
+  // A script that has not come by the bound of the first wait may never come: the next keys wait no more.
+  let stopBound: (() => void) | null = null;
   const onKeyDown = (event: KeyboardEvent): void => {
     if (isBeforeList(trigger) && startsListKeys(trigger, event)) {
+      stopBound ??= record.channel?.whenAnswering(() => awaitingLists.delete(trigger)) ?? null;
       holdKeysFrom(record, event, () => awaitsList(record, trigger), true);
     }
   };
@@ -2453,6 +2456,7 @@ function createListKeysController({ record, element, options }: HandleContext): 
   return {
     dispose() {
       stop();
+      stopBound?.();
       awaitingLists.delete(trigger);
     },
   };
@@ -3832,6 +3836,8 @@ interface HeldChoice {
   readonly from?: Element | null;
   /** Whether the keys wait for the script of a list, which holds none itself before. */
   readonly list?: boolean;
+  /** The element the first key was pressed in. A field keeps the text among the keys that are dropped. */
+  readonly field?: Element | null;
 }
 
 /**
@@ -3927,7 +3933,7 @@ export function holdKeysFrom(session: InteractionSession, event: KeyboardEvent, 
   event.preventDefault();
   event.stopImmediatePropagation();
   const record = session as SessionRecord;
-  const held = holdBehindAnswer([record], { pending, holds: () => true, sideArrows: true, list });
+  const held = holdBehindAnswer([record], { pending, holds: () => true, sideArrows: true, list, field: getTarget(event) as Element | null });
   escapeHolds.get(ownerDocument(getTarget(event) as Element))?.keys.push({ key: keptKeyOf(event), up: runBehindEscape.has(event) });
   return held;
 }
@@ -4252,6 +4258,7 @@ function endEscapeHold(hold: EscapeHold, runs = false): void {
     escapeHolds.delete(hold.doc);
   }
   const pressed = hold.keys.filter(({ up }) => !up).map(({ key }) => key);
+  const typed = runs ? [] : typedInField(hold);
   hold.fate.dropped = hold.keys.length > 0 && !runs;
   hold.keys.length = 0;
   for (const stop of hold.stops.splice(0)) {
@@ -4260,6 +4267,20 @@ function endEscapeHold(hold: EscapeHold, runs = false): void {
   if (pressed.length > 0) {
     swallowKeyUps(hold.win, pressed);
   }
+  runInOrder(hold.doc, typed);
+}
+
+// What runs among a field's keys chooses, submits or closes: too late for that, with the rest of the keys dropped.
+const ACTS_ON_LIST: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'PageUp', 'PageDown', 'Enter', 'Escape']);
+
+// ADR 04 Amendments 2026-12-25, "a text behind a key that waits for the list": the keys that edit the field, and a Tab with the text behind it,
+// as far as the person is still there. In Base UI none of them waits for anything.
+function typedInField(hold: EscapeHold): KeptKey[] {
+  const field = hold.choices.find((choice) => choice.field != null)?.field;
+  if (field == null || !isTypeableElement(field) || activeElement(hold.doc) !== field || isInClosingPopup(field)) {
+    return [];
+  }
+  return hold.keys.map(({ key }) => key).filter(({ key }) => !ACTS_ON_LIST.has(key));
 }
 
 /**
