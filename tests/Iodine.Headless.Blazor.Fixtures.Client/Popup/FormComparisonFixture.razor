@@ -13,7 +13,9 @@
     - `number` (`max`): a NumberField named `amount` that starts at 5, with its step buttons (`value-changes`);
     - `boxes` (`cancel`: the page refuses each change; `keep`: it doesn't apply it; `off`: the boxes send "no" while unchecked): a Checkbox, a Switch and
       a RadioGroup, with a CheckboxGroup whose parent box (`all`) checks every other one (`value-changes`);
-    - `slider` (`cancel`, `keep`): a Slider named `volume` from 0 to 10 that starts at 2, whose `track` has 5 in its middle (`value-changes`).
+    - `slider` (`cancel`, `keep`): a Slider named `volume` from 0 to 10 that starts at 2, whose `track` has 5 in its middle (`value-changes`);
+    - `input`: an Input named `note` whose text the page holds (`value-changes`).
+    With `own` the page holds the number too, and its button `set` gives it and the text a value: 40 and "set".
     `saved` records what the page has been told of the value as C# hears of a submit.
 *@
 <FixtureContainer Name="form-comparison" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync" data-open-changes="@OpenChanges" @attributes="Records">
@@ -126,14 +128,19 @@
                 </DialogRoot>
                 break;
             case "number":
-                <NumberFieldRoot @ref="number" Name="amount" DefaultValue="5" Max="@(Query("max") is { } max ? double.Parse(max, System.Globalization.CultureInfo.InvariantCulture) : null)"
-                                 OnValueChange="@(args => Told(args.Value?.ToString(System.Globalization.CultureInfo.InvariantCulture), args.Details.Reason))">
-                    <NumberFieldGroup>
-                        <NumberFieldDecrement @ref="decrement" data-testid="decrement">-</NumberFieldDecrement>
-                        <NumberFieldInput @ref="numberInput" data-testid="input" />
-                        <NumberFieldIncrement @ref="increment" data-testid="increment">+</NumberFieldIncrement>
-                    </NumberFieldGroup>
-                </NumberFieldRoot>
+                @if (QueryFlag("own") == true)
+                {
+                    <NumberFieldRoot @ref="number" Name="amount" Value="amount" OnValueChange="OnAmount">@Amount</NumberFieldRoot>
+                }
+                else
+                {
+                    <NumberFieldRoot @ref="number" Name="amount" DefaultValue="5" Max="@(Query("max") is { } max ? double.Parse(max, System.Globalization.CultureInfo.InvariantCulture) : null)"
+                                     OnValueChange="OnAmount">@Amount</NumberFieldRoot>
+                }
+
+                break;
+            case "input":
+                <Input @ref="noteInput" name="note" data-testid="note" Value="@note" OnValueChange="@(args => { Told(args.Value, args.Details.Reason); note = args.Value; })" />
                 break;
             case "boxes":
                 <CheckboxRoot Name="agree" data-testid="checkbox" style="@BoxStyle" aria-label="Agree" UncheckedValue="@Off" Checked="agree" OnCheckedChange="@(args => Box(args, "agree", value => agree = value))" />
@@ -155,6 +162,10 @@
                     </SliderControl>
                 </SliderRoot>
                 break;
+        }
+        @if (Case is "number" or "input" && QueryFlag("own") == true)
+        {
+            <button type="button" data-testid="set" @onclick="Set">Set</button>
         }
         <input type="checkbox" data-testid="check" />
         <button type="submit" data-testid="submit">Submit</button>
@@ -184,19 +195,37 @@
     private string size = "small";
     private IReadOnlyList<string> ports = [];
     private double volume = 2;
+    private double? amount = 5;
+    private string? note = "a";
+    private Input? noteInput;
 
     private string? Off => QueryFlag("off") == true ? "no" : null;
 
     // A press before these have attached does nothing (FLT-PTR-03's row of ADR 01), so the page says when they have.
     /// <inheritdoc />
     protected override IEnumerable<Task> Attachments =>
-        new[] { numberInput?.TwinAttached, decrement?.TwinAttached, increment?.TwinAttached, slider?.TwinAttached }.OfType<Task>();
+        new[] { numberInput?.TwinAttached, decrement?.TwinAttached, increment?.TwinAttached, slider?.TwinAttached, noteInput?.TwinAttached }.OfType<Task>();
 
     private void Told(string? value, EventReason reason)
     {
         told = Format(value);
         Record("value-changes", Entry(value, reason));
     }
+
+    private void OnAmount(ValueChangeEventArgs<double?> args)
+    {
+        Told(args.Value?.ToString(System.Globalization.CultureInfo.InvariantCulture), args.Details.Reason);
+        amount = args.Value;
+    }
+
+    private void Set() => (amount, note) = (40, "set");
+
+    private RenderFragment Amount =>
+        @<NumberFieldGroup>
+            <NumberFieldDecrement @ref="decrement" data-testid="decrement">-</NumberFieldDecrement>
+            <NumberFieldInput @ref="numberInput" data-testid="input" />
+            <NumberFieldIncrement @ref="increment" data-testid="increment">+</NumberFieldIncrement>
+        </NumberFieldGroup>;
 
     private void Clicked(string item) => Record("clicks", item);
 

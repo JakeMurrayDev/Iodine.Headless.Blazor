@@ -555,11 +555,11 @@ public sealed class NumberFieldRootTests : IDisposable
         Assert.StartsWith("""{"value":"1,234.5","revision":0,"input":{""", Assert.Single(test.NumberFieldOptions), StringComparison.Ordinal);
 
         await test.ClickAsync(cut, cut.FindComponent<NumberFieldIncrement>().Instance);
-        Assert.Equal("""{"value":"1,235.5","revision":0,"version":1}""", test.NumberFieldOptions[^1]);
+        Assert.Equal("""{"value":"1,235.5","revision":0,"version":1,"hidden":"1235.5"}""", test.NumberFieldOptions[^1]);
         Assert.Equal("1,234.5", Input(cut).GetAttribute("value"));
 
         // Since 2026-12-01 (audit finding F7) an answer to a report also carries the hidden input's value when it changed
-        // since the last one sent, which a submit held for C#'s answer waits for; a stepper's update does not.
+        // since the last one sent, which a submit held for C#'s answer waits for; since 2026-12-25 a stepper's update does too.
         await test.BlurAsync(cut, "1,235.5");
         Assert.Equal("""{"value":"1,235.5","revision":1,"hidden":"1235.5"}""", test.NumberFieldOptions[^1]);
     }

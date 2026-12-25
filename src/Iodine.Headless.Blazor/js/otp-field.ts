@@ -5,11 +5,11 @@
 // `handleInputFocus`, `requestSubmit`). C# owns normalization and distribution: the module reports each edit once and
 // writes the slot values C# answers.
 import { decide } from './decide';
-import { contains, ownerWindow, platform as runtimePlatform, selectAll, trackComposition, writeTextValue } from './dom';
+import { contains, getTarget, ownerWindow, platform as runtimePlatform, selectAll, trackComposition, writeTextValue } from './dom';
 import type { CompositionTracker, Platform } from './dom';
 import { eventInfo } from './event-info';
 import type { EventInfo } from './event-info';
-import { holdSubmits, openReports } from './held-submit';
+import { holdSubmits, isFieldKey, openReports, watchEventsBehind } from './held-submit';
 import { createTwinChannel, disposeOnLost, parseOptions, resolveElement, keyedAttach } from './twin';
 import type { DotNetTwin, TwinCaptures, TwinHandle, TwinOptions, TwinReferences } from './twin';
 
@@ -64,6 +64,9 @@ export interface OtpFieldOptions extends TwinOptions {
   /** Whether the development warnings need the module's reports. */
   developmentChecks?: boolean;
 }
+
+/** The keys, besides characters, that change the code or move between its slots. */
+const EDIT_KEYS = new Set(['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
 
 /** The kinds of edit the module reports. */
 export type OtpFieldEditKind = 'input' | 'paste' | 'backspace' | 'delete' | 'clear';
@@ -314,8 +317,24 @@ function attachWith(
     }
   };
   // C# writes the hidden input before it answers the edit, so a submit goes ahead with the answer.
-  const reports = openReports();
-  const submits = holdSubmits(root, { form: owningForm, behind: () => answered < lastEdit });
+  const isOwnEvent = (event: Event) => {
+    const { type } = event;
+    if (type === 'blur' || type === 'focusout') {
+      // From slot to slot.
+      return indexOf((event as FocusEvent).relatedTarget) >= 0;
+    }
+    return indexOf(getTarget(event)) >= 0 && (type === 'keydown' ? isFieldKey(event, (key) => key.length === 1 || EDIT_KEYS.has(key)) : type !== 'change');
+  };
+  const reports = openReports(twin.synchronous ? null : watchEventsBehind(root, isOwnEvent, () => twin.report('OnEventBehind', null)));
+  // The last edit handed over, and the code C# answered it with: one made behind a held submit waits for it.
+  let asked = lastEdit;
+  let answeredCode = options.value;
+  const submits = holdSubmits(root, {
+    form: owningForm,
+    behind: () => answered < asked,
+    post: (submit) => withCode(asked < lastEdit ? answeredCode : null, submit),
+  });
+  const tell = (method: string, payload: object) => submits.after(() => !disposed && twin.report(method, payload));
 
   const apply = (next: OtpFieldOptions, initial: boolean) => {
     options = next;
@@ -331,6 +350,7 @@ function attachWith(
     // The answer to an edit moves focus only from where the edit left it; any other request (an autofill) always does.
     const placed = lastEdit <= answered || focusHeld();
     answered = Math.max(answered, next.revision);
+    answeredCode = next.value;
     if (reports.answer(next.revision)) {
       // The `form` module's write of the hidden input went with the connection.
       const hidden = hiddenInput();
@@ -420,7 +440,12 @@ function attachWith(
     if (event) {
       decide(twin, EDIT_POINT, event, 'run');
     }
-    reports.send(revision, (again) => twin.report('OnEdit', report, again));
+    submits.after(() => {
+      if (!disposed) {
+        asked = report.revision;
+        reports.send(report.revision, (again) => twin.report('OnEdit', report, again));
+      }
+    });
     selectOpenSlot();
     return true;
   };
@@ -641,7 +666,7 @@ function attachWith(
   };
   const takeFocus = (slot: HTMLInputElement, index: number, event: FocusEvent | undefined) => {
     reportedFocus = true;
-    twin.report('OnFocus', { index, event: eventInfo(event) } satisfies OtpFieldFocusReport);
+    tell('OnFocus', { index, event: eventInfo(event) } satisfies OtpFieldFocusReport);
     if (index > value.length && openEdit === 0) {
       focusInput(Math.min(value.length, options.length - 1));
       return;
@@ -668,7 +693,7 @@ function attachWith(
     writeTabStops();
     if (reportedFocus) {
       reportedFocus = false;
-      twin.report('OnBlur', { index, outside: true, event: eventInfo(event) } satisfies OtpFieldBlurReport);
+      tell('OnBlur', { index, outside: true, event: eventInfo(event) } satisfies OtpFieldBlurReport);
     }
   };
 

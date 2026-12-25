@@ -8,7 +8,7 @@
 // any field of its form is behind, and goes once. A hold of each field's own let the first field's answer send the form with
 // the second field's old value. Which form a field is in is asked when it matters, so a field can join, leave or move. The
 // build puts this file into one chunk, which the modules import.
-import { ownerWindow } from './dom';
+import { getTarget, isElement, ownerWindow } from './dom';
 
 /** Marks a form while the `form` module issues a submission C# has confirmed, with the values it confirmed. */
 const submitConfirmed = Symbol.for('iodine.form.confirmed');
@@ -34,11 +34,116 @@ export interface OpenReports {
   stop(): void;
 }
 
+/** How long what comes behind a held submit waits for it at most. */
+export const BEHIND_SUBMIT_BOUND_MS = 5000;
+
+/** The keys that change what other keys do. */
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock']);
+
+/**
+ * Tells whether a key pressed in a field is the field's own: its reports say what the key did.
+ * @param event The key's event.
+ * @param handles Tells whether the field takes a key pressed by itself.
+ * @returns Whether it is.
+ */
+export function isFieldKey(event: Event, handles: (key: string) => boolean): boolean {
+  const { key, ctrlKey, metaKey, altKey } = event as KeyboardEvent;
+  if (event.type !== 'keydown' || typeof key !== 'string') {
+    // The browser's autofill fires a `keydown` without a key.
+    return false;
+  }
+  // Undo, copy, paste, cut and select all; AltGr, which types, sets Ctrl and Alt on Windows.
+  return MODIFIER_KEYS.has(key) || (key.length === 1 && (ctrlKey || metaKey) && !altKey ? 'zycvxa'.includes(key.toLowerCase()) : handles(key));
+}
+
+/** Watches for the application's events behind a field's reports. */
+export interface EventWatch {
+  /** Says that the field sent a report, or has one to send. */
+  reported(): void;
+  /** Says that C# answered every report. */
+  answered(): void;
+  /** Ends the watch with the field. */
+  stop(): void;
+}
+
+// Whether an element of the page was seen with Blazor's record of its handlers.
+let recordsRead = false;
+
+/**
+ * Tells whether the application handles a focus event. The report of a focus that leaves asks for a refused number again, so it waits for the
+ * application's answer unless a handler comes right behind it. Blazor 10 and 11 keep an element's handlers in a property of it.
+ * @param event The event.
+ * @returns Whether it does; `true` where Blazor's record can't be read.
+ */
+function isFocusHandled(event: Event): boolean {
+  const handlesIt = (element: Element) =>
+    Object.keys(element).some((key) => {
+      const handlers = key.startsWith('_blazorEvents_') ? (element as unknown as Record<string, { getHandler?(name: string): unknown }>)[key] : null;
+      recordsRead ||= typeof handlers?.getHandler === 'function';
+      return handlers != null && handlers.getHandler?.(event.type) != null;
+    });
+  const path = event.composedPath().filter((target) => target instanceof Element);
+  if ((event.bubbles ? path : path.slice(0, 1)).some(handlesIt)) {
+    return true;
+  }
+  if (!recordsRead) {
+    [...document.querySelectorAll('*')].some((element) => handlesIt(element) || recordsRead);
+  }
+  return !recordsRead;
+}
+
+/**
+ * Tells C# of an event the application can have a handler for, when it comes behind reports C# has yet to answer (ADR 04
+ * Amendments 2026-12-25, "the application's event behind edits that wait for a render"). A busy circuit holds the consumer's render back, and an
+ * edit waits for it; Blazor's own message of the event waits for nothing, so the handler of a press or of an Enter ran before edits
+ * made ahead of it, which then replaced what it set.
+ * @param element An element of the field.
+ * @param own Tells whether an event is one of the field's own acts, behind which the reports go on waiting.
+ * @param tell Tells C#, once per report at most. The window's capture phase comes before Blazor's listener on the document.
+ * @returns The watch.
+ */
+export function watchEventsBehind(element: Element, own: (event: Event) => boolean, tell: () => void): EventWatch {
+  const win = ownerWindow(element);
+  // `focusout` comes behind `blur`, whose own report it follows, and the focus of the next control behind both.
+  const focusTypes = ['blur', 'focusout', 'focus', 'focusin'];
+  const types = ['pointerdown', 'click', 'keydown', 'input', 'change', ...focusTypes];
+  let untold = false;
+  let listens = false;
+  const onEvent = (event: Event) => {
+    if (untold && !own(event) && (!focusTypes.includes(event.type) || isFocusHandled(event))) {
+      // It can send reports of its own first.
+      tell();
+      untold = false;
+    }
+  };
+  const listen = (on: boolean) => {
+    if (listens !== on) {
+      listens = on;
+      for (const type of types) {
+        win[on ? 'addEventListener' : 'removeEventListener'](type, onEvent, true);
+      }
+    }
+  };
+  const answered = () => {
+    untold = false;
+    listen(false);
+  };
+  return {
+    reported() {
+      untold = true;
+      listen(true);
+    },
+    answered,
+    stop: answered,
+  };
+}
+
 /**
  * Creates the list of a field's unanswered reports.
+ * @param watch The watch for the application's events behind them, or `null` where every report is answered at once.
  * @returns The list.
  */
-export function openReports(): OpenReports {
+export function openReports(watch: EventWatch | null): OpenReports {
   let open: { revision: number; deliver(again: boolean): void }[] = [];
   let heardAt = 0;
   let resent = false;
@@ -63,6 +168,7 @@ export function openReports(): OpenReports {
         heardAt = Date.now();
       }
       open.push({ revision, deliver });
+      watch?.reported();
       timer ??= setInterval(resend, RESEND_AFTER_MS / 4);
       deliver(false);
     },
@@ -73,12 +179,14 @@ export function openReports(): OpenReports {
       heardAt = Date.now();
       if (open.length === 0) {
         rest();
+        watch?.answered();
       }
       return lost;
     },
     stop() {
       open = [];
       rest();
+      watch?.stop();
     },
   };
 }
@@ -89,6 +197,8 @@ export interface PostingField {
   form(): HTMLFormElement | null;
   /** Tells whether C# has yet to answer a report of the field, or the hidden input has yet to take the value it answered. */
   behind(): boolean;
+  /** Runs a held submit with the value C# answered in place, where the field shows an edit made behind the submit. */
+  post?(submit: () => void): void;
 }
 
 /** A field's part in the hold of submits. */
@@ -100,6 +210,12 @@ export interface SubmitHold {
    * @param post Runs the submit it is given, with the field's value to post in place.
    */
   submit(post: (submit: () => void) => void): void;
+  /** Tells whether what the field does now comes behind a held submit, and waits for it. */
+  holds(): boolean;
+  /** Runs what the field tells C#: at once, or behind the held submits and what waits there already. */
+  after(run: () => void): void;
+  /** Lets a key the field handles itself wait behind the held submits, where it is pressed again. */
+  later(event: KeyboardEvent): void;
   /** Takes the field out of the hold: nothing will answer for it. */
   dispose(): void;
 }
@@ -111,7 +227,7 @@ interface HeldSubmit {
   by: PostingField | null;
   /** Runs the submit of that field. */
   post?: (submit: () => void) => void;
-  /** Whether the person pressed a key, or pressed elsewhere, since. */
+  /** Whether the person pressed a key, pressed elsewhere or went into a text since. */
   left?: boolean;
 }
 
@@ -120,6 +236,9 @@ interface FieldTree {
   fields: Set<PostingField>;
   settle(): void;
   submit(field: PostingField, post: (submit: () => void) => void): void;
+  holds(): boolean;
+  after(run: () => void): void;
+  later(event: KeyboardEvent): void;
   stop(): void;
 }
 
@@ -140,11 +259,14 @@ export function holdSubmits(element: Element, field: PostingField): SubmitHold {
     tree = watch(root, ownerWindow(element));
     trees.set(root, tree);
   }
-  const { fields, settle, submit, stop } = tree;
+  const { fields, settle, submit, holds, after, later, stop } = tree;
   fields.add(field);
   return {
     settle,
     submit: (post) => submit(field, post),
+    holds,
+    after,
+    later,
     dispose() {
       fields.delete(field);
       if (fields.size === 0) {
@@ -155,6 +277,14 @@ export function holdSubmits(element: Element, field: PostingField): SubmitHold {
     },
   };
 }
+
+// The controls whose value the browser changes itself with a press or a key: what a person does in one waits for nothing.
+const TEXTS = 'input:not([type=button], [type=checkbox], [type=file], [type=image], [type=radio], [type=reset], [type=submit]), textarea, select, [contenteditable]:not([contenteditable=false])';
+const CONTROLS = 'button, a[href], summary, input, [role], [tabindex]';
+const SUBMITS = 'button:not([type=button], [type=reset]), input[type=submit], input[type=image]';
+// What a script chooses with a click: a list, for the Enter it got.
+const ITEMS = '[role=option], [role^=menuitem]';
+const ACTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'pointercancel', 'click', 'keydown', 'keyup'];
 
 function watch(root: EventTarget, win: Window): FieldTree {
   const fields = new Set<PostingField>();
@@ -193,30 +323,39 @@ function watch(root: EventTarget, win: Window): FieldTree {
 
   // The form whose submission is issued here: its `submit` event goes on, and that one alone.
   let issuing: HTMLFormElement | null = null;
-  const request = (form: HTMLFormElement, { submitter, left }: HeldSubmit) => {
+  const request = (form: HTMLFormElement, { submitter, by, left }: HeldSubmit) => {
     const button = submitter as HTMLButtonElement | null;
     const own = button?.isConnected === true && button.form === form ? button : null;
-    // The browser focuses the control it refuses, which is where the keys go that a person types meanwhile (R2-4).
-    if (left === true && !form.noValidate && own?.formNoValidate !== true && !form.checkValidity()) {
-      return;
-    }
     // A button posts its name and value unless it is disabled, as one can be by now that disables itself when pressed.
     const disabled = own?.disabled === true;
-    issuing = form;
-    try {
-      if (disabled) {
-        own.disabled = false;
+    let submit = () => {
+      // The browser focuses the control it refuses, which is where the keys go that a person types meanwhile (R2-4).
+      if (left === true && !form.noValidate && own?.formNoValidate !== true && !form.checkValidity()) {
+        return;
       }
-      form.requestSubmit(own);
-    } catch {
-      // The submitter is no submit button any more.
-      form.requestSubmit();
-    } finally {
-      issuing = null;
-      if (disabled) {
-        own.disabled = true;
+      issuing = form;
+      try {
+        if (disabled) {
+          own.disabled = false;
+        }
+        form.requestSubmit(own);
+      } catch {
+        // The submitter is no submit button any more.
+        form.requestSubmit();
+      } finally {
+        issuing = null;
+        if (disabled) {
+          own.disabled = true;
+        }
+      }
+    };
+    for (const field of fields) {
+      if (field !== by && field.post !== undefined && field.form() === form) {
+        const inner = submit;
+        submit = () => field.post!(inner);
       }
     }
+    submit();
   };
   const issue = (form: HTMLFormElement, submit: HeldSubmit) => {
     if (submit.post !== undefined) {
@@ -226,9 +365,13 @@ function watch(root: EventTarget, win: Window): FieldTree {
     }
   };
 
-  const onLeave = () => {
-    for (const submit of held.values()) {
-      submit.left = true;
+  const onLeave = (event: Event) => {
+    const target = getTarget(event);
+    // A focus alone counts where the keys would go: dictation and other tools put it into a text without a press.
+    if (event.type !== 'focusin' || (isElement(target) && target.closest(TEXTS) !== null)) {
+      for (const submit of held.values()) {
+        submit.left = true;
+      }
     }
   };
   // A Combobox waits for keys its list holds as well, and the list says nothing when it has run or dropped them: while a submit is
@@ -242,27 +385,135 @@ function watch(root: EventTarget, win: Window): FieldTree {
       }
     });
   };
+
+  // ADR 04 Amendments 2026-12-25, "what comes behind a submission that waits": in Base UI the form has been sent by then. An edit, or a
+  // press on a control, that C# heard of first went with the submission, and the application learned of it before the submission. The
+  // reports of the fields, the presses outside texts and the keys on controls wait in one line, and run once the held submits have gone: an event
+  // is made again on what it was aimed at. The next submit is one of them.
+  const line: (() => void)[] = [];
+  let running = false;
+  let bound: ReturnType<typeof setTimeout> | undefined;
+  let overdue = false;
+  let pressing = false;
+  const keys = new Set<string>();
+  const holds = () => held.size > 0 && !overdue;
+  // Whether held submits are being issued. The browser moves the focus to a control it refuses, and the report of that comes behind the line.
+  let settling = false;
+  const after = (run: () => void) => {
+    if (holds() || (settling && line.length > 0)) {
+      line.push(run);
+    } else {
+      run();
+    }
+  };
+  const runLine = () => {
+    if (running) {
+      return;
+    }
+    running = true;
+    try {
+      while (line.length > 0 && !holds()) {
+        line.shift()!();
+      }
+    } finally {
+      running = false;
+    }
+  };
+  // Each event is copied as it comes: the browser empties one that has ended of its target.
+  const makeAgain = (event: Event, target: Element): boolean => target.isConnected && target.dispatchEvent(new (event.constructor as typeof Event)(event.type, event));
+  // The browser presses a button or a link itself, for a key of the person's alone.
+  let prevented = false;
+  const pressAgain = (event: KeyboardEvent, target: Element) => {
+    const ran = makeAgain(event, target);
+    prevented = event.type === 'keydown' ? !ran : prevented || !ran;
+    const presses = event.type === 'keydown' ? event.key === 'Enter' && !target.matches('input:not([type=button], [type=submit], [type=reset], [type=image])') : event.key === ' ' && !target.matches('a');
+    if (presses && !prevented && target.matches('button, a[href], summary, input')) {
+      (target as HTMLElement).click();
+    }
+  };
+  const waitsForSubmit = (event: Event, target: Element): boolean => {
+    const { type } = event;
+    if (type === 'keydown') {
+      const { key, ctrlKey, metaKey, altKey, isComposing } = event as KeyboardEvent;
+      const isOwn = ctrlKey || metaKey || altKey || isComposing || key === 'Tab' || key === 'Escape' || MODIFIER_KEYS.has(key) || !target.matches(CONTROLS);
+      if (!isOwn) {
+        keys.add(key);
+      }
+      return !isOwn;
+    }
+    if (type === 'keyup') {
+      return keys.delete((event as KeyboardEvent).key);
+    }
+    if (type === 'pointerdown' || type === 'mousedown') {
+      pressing = !((event as MouseEvent).button > 0);
+      return pressing;
+    }
+    if (type === 'click') {
+      // A held list's item is clicked for its own Enter; and a second press on the submit button, with nothing in between, is the first's.
+      return pressing || target.closest(ITEMS) === null;
+    }
+    return pressing;
+  };
+  const onAct = (event: Event) => {
+    const target = getTarget(event);
+    if (running || !holds() || !isElement(target) || target.closest(TEXTS) !== null || (line.length === 0 && target.closest(SUBMITS) !== null) || !waitsForSubmit(event, target)) {
+      return;
+    }
+    event.stopImmediatePropagation();
+    if (event.type === 'click' || event.type === 'keydown') {
+      event.preventDefault();
+    }
+    line.push(() => (event.type.startsWith('key') ? pressAgain(event as KeyboardEvent, target) : makeAgain(event, target)));
+  };
+  const listen = (on: boolean) => {
+    const change = on ? 'addEventListener' : 'removeEventListener';
+    for (const type of ['keydown', 'pointerdown', 'focusin']) {
+      root[change](type, onLeave, true);
+    }
+    for (const type of ACTS) {
+      root[change](type, onAct, true);
+    }
+  };
   const hold = (form: HTMLFormElement, submit: HeldSubmit) => {
+    if (held.size === 0) {
+      listen(true);
+      pressing = false;
+      keys.clear();
+      overdue = false;
+      clearTimeout(bound);
+      bound = setTimeout(() => {
+        overdue = true;
+        runLine();
+      }, BEHIND_SUBMIT_BOUND_MS);
+    }
     held.set(form, submit);
     win.cancelAnimationFrame(looking);
     look();
-    root.addEventListener('keydown', onLeave, true);
-    root.addEventListener('pointerdown', onLeave, true);
   };
 
   const settle = () => {
-    for (const [form, submit] of [...held]) {
-      if (!waits(form, submit.by)) {
-        held.delete(form);
-        check();
-        if (form.isConnected) {
-          issue(form, submit);
+    if (settling) {
+      // A field that goes, or catches up, inside a submission: the next frame looks again.
+      return;
+    }
+    settling = true;
+    try {
+      for (const [form, submit] of [...held]) {
+        if (!waits(form, submit.by)) {
+          held.delete(form);
+          check();
+          if (form.isConnected) {
+            issue(form, submit);
+          }
         }
       }
+    } finally {
+      settling = false;
     }
     if (held.size === 0) {
-      root.removeEventListener('keydown', onLeave, true);
-      root.removeEventListener('pointerdown', onLeave, true);
+      listen(false);
+      clearTimeout(bound);
+      runLine();
     }
   };
 
@@ -279,6 +530,16 @@ function watch(root: EventTarget, win: Window): FieldTree {
     if (event.defaultPrevented) {
       return;
     }
+    const submit: HeldSubmit = { submitter: (event as SubmitEvent).submitter ?? null, by: null };
+    if (holds() && line.length > 0) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      line.push(() => {
+        hold(form, submit);
+        settle();
+      });
+      return;
+    }
     // An answer that came during the press leaves nothing to wait for, but the browser has checked nothing.
     if (!skippedCheck && !waits(form, null)) {
       // It goes, and the one held with it.
@@ -287,7 +548,7 @@ function watch(root: EventTarget, win: Window): FieldTree {
     }
     event.preventDefault();
     event.stopImmediatePropagation();
-    hold(form, { submitter: (event as SubmitEvent).submitter ?? null, by: null });
+    hold(form, submit);
     settle();
   };
 
@@ -307,6 +568,14 @@ function watch(root: EventTarget, win: Window): FieldTree {
       } else if (!held.has(form)) {
         hold(form, submit);
       }
+    },
+    holds,
+    after,
+    later(event) {
+      const target = getTarget(event) as Element;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      line.push(() => makeAgain(event, target));
     },
     stop() {
       root.removeEventListener('click', onClick, true);

@@ -21,9 +21,9 @@
 // Requirements: docs/components/number-field.md (NUM-STA-05/06, NUM-EVT-06..08, NUM-EVT-13..16, NUM-FOC-01/02/04/05,
 // NUM-KEY-01..12, NUM-PTR-07..19, NUM-FRM-05/07, NUM-EDGE-03/06/09/10/15, NUM-STR-05/06, NUM-DOM-13/14).
 import { decide } from './decide';
-import { activeElement, claimKey, ownerDocument, ownerWindow, setCaret, styleWriter, writeTextValue } from './dom';
+import { activeElement, claimKey, getTarget, ownerDocument, ownerWindow, setCaret, styleWriter, writeTextValue } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
-import { holdSubmits, openReports } from './held-submit';
+import { holdSubmits, isFieldKey, openReports, watchEventsBehind } from './held-submit';
 import { platform } from './platform';
 import {
   createTwinChannel,
@@ -243,6 +243,10 @@ const FORMAT_CONTROL_RE = /\p{Cf}/u;
 
 // NumberFieldInput.tsx:35-43 (NUM-KEY-03).
 const NAVIGATE_KEYS = new Set(['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'Tab', 'Enter', 'Escape']);
+/** The ones of them that change nothing in the text. */
+const LEAVING_KEYS = new Set(['Tab', 'Enter', 'Escape']);
+/** The keys that step the value or put it, or the caret, at an end. */
+const STEP_KEYS = new Set(['ArrowUp', 'ArrowDown', 'Home', 'End']);
 
 // What a key does to the caret with Ctrl, Meta or Alt, where the platform gives it a meaning.
 const PLACING_KEYS = new Map([['ArrowLeft', 'Home'], ['ArrowRight', 'End'], ['a', 'all'], ['A', 'all']]);
@@ -448,10 +452,13 @@ function attachHandle(
       // A click where the caret already is names that place too.
       moved = 'pointer';
     }
-    const controls = event.target instanceof Element ? event.target.closest('[aria-controls]')?.getAttribute('aria-controls') : null;
-    if (input.id !== '' && controls?.split(/\s+/).includes(input.id)) {
+    if (isStepper(event.target)) {
       askBehindStepper(event);
     }
+  };
+  const isStepper = (target: EventTarget | null) => {
+    const controls = target instanceof Element ? target.closest('[aria-controls]')?.getAttribute('aria-controls') : null;
+    return input.id !== '' && controls?.split(/\s+/).includes(input.id) === true;
   };
   // The steps of a stepper are the `button` module's reports, which carry no revision: C# answers a question that goes behind them,
   // so a submit waits for the step as it does for one made with a key.
@@ -476,10 +483,33 @@ function attachHandle(
     }
     return { start: start === 0 ? null : length - start, end: end === 0 ? null : length - end };
   };
-  const reports = openReports();
+  const isOwnEvent = (event: Event) => {
+    const target = getTarget(event);
+    if (event.type === 'keydown') {
+      return target === input && isFieldKey(event, (key) => accepts(key) || symbols().includes(key) || (NAVIGATE_KEYS.has(key) ? !LEAVING_KEYS.has(key) : STEP_KEYS.has(key)));
+    }
+    return event.type === 'input' ? target === input : (event.type === 'pointerdown' || event.type === 'click') && (target === input || isStepper(target));
+  };
+  // A step that waits for the end of its key's dispatch goes first.
+  const watch = twin.synchronous
+    ? null
+    : watchEventsBehind(input, isOwnEvent, () => {
+        flushStep();
+        twin.report('OnEventBehind', null);
+      });
+  const reports = openReports(watch);
+  // The last report handed over. One made behind a held submit waits for it, so the submit doesn't wait for that one's answer.
+  let asked = 0;
+  const hand = (at: number, deliver: (again: boolean) => void) =>
+    submits.after(() => {
+      if (!disposed) {
+        asked = at;
+        reports.send(at, deliver);
+      }
+    });
   const reportStep = (deliver: (revision: number, again: boolean) => void) => {
     const step = nextRevision();
-    reports.send(step, (again) => deliver(step, again));
+    hand(step, (again) => deliver(step, again));
   };
   input[inputReports] = reportStep;
   const releaseMirror = hidden !== null ? mirrorValueAttribute(hidden) : null;
@@ -500,7 +530,7 @@ function attachHandle(
   };
   const submits = holdSubmits(input, {
     form: () => hidden?.form ?? input.form,
-    behind: () => answered < revision || (unwritten !== undefined && hidden!.value !== expectedHidden),
+    behind: () => answered < asked || (unwritten !== undefined && hidden!.value !== expectedHidden),
   });
   const onHiddenWritten = () => {
     if (unwritten !== undefined && hidden!.value === expectedHidden) {
@@ -532,7 +562,13 @@ function attachHandle(
     (stepChannel.port1 as MessagePort & { unref?: () => void }).unref?.();
   }
   const defer = (at: number, deliver: (again: boolean) => void, asks: boolean) => {
+    if (submits.holds()) {
+      hand(at, deliver);
+      return;
+    }
+    asked = at;
     deferred.push({ revision: at, deliver, asks });
+    watch?.reported();
     if (stepChannel !== null) {
       stepChannel.port2.postMessage(null);
     } else {
@@ -543,9 +579,9 @@ function attachHandle(
     flushStep(payload.revision !== undefined);
     const deliver = (again: boolean) => twin.report(method, payload, again);
     if (payload.revision === undefined) {
-      deliver(false);
+      submits.after(() => !disposed && deliver(false));
     } else {
-      reports.send(payload.revision, deliver);
+      hand(payload.revision, deliver);
     }
   };
   // The `form` module writes the hidden input's value through the mirror below, which keeps the attribute equal to it.

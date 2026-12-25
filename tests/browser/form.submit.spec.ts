@@ -7,15 +7,32 @@ import { expect, test, type RenderMode } from './helpers/test';
 // 2026-12-24). In Base UI the value has changed by then. On Server C# changes it a round trip later, so the form sent the value from
 // before the press, and the application heard of the submission first.
 
-/** The page, the control that has the focus first, the keys and presses (`@<test id>`), what the form sends and what C# has heard by then. */
-type Row = [query: Record<string, string>, focus: string, steps: string, sent: string, heard: string];
+/** The page, the control that has the focus first, the keys and presses (`@<test id>`; `~` for a pause), what the form sends, what C# has heard by then, and the speeds at which rc.2 has it right too. */
+type Row = [query: Record<string, string>, focus: string, steps: string, sent: string, heard: string, rc2?: string[]];
 const rows: Row[] = [
-  [{ case: 'number' }, 'input', '@increment @submit', 'amount=6', '6'],
+  [{ case: 'number' }, 'input', '@increment @submit', 'amount=6', '6', ['30/50', '75/100', '300/100']],
   [{ case: 'number' }, 'input', '@increment Enter', 'amount=6', '6'],
   [{ case: 'number' }, 'input', '@increment @increment Enter', 'amount=7', '7'],
-  [{ case: 'number' }, 'input', '@decrement @submit', 'amount=4', '4'],
-  [{ case: 'number' }, 'input', '7 @increment Enter', 'amount=58', '58'],
+  [{ case: 'number' }, 'input', '@decrement @submit', 'amount=4', '4', ['30/50', '75/100', '300/100']],
+  [{ case: 'number' }, 'input', '7 @increment Enter', 'amount=58', '58', ['30/50', '75/100']],
   [{ case: 'number', max: '6' }, 'input', '@increment Enter', 'amount=6', '6'],
+];
+
+// The page holds the value, and its own button `set` gives it another one: the edits before it are older (ADR 04 Amendments 2026-12-25). Each field
+// is changed more often than Blazor renders ahead of the page.
+const own: Row[] = [
+  [{ case: 'number', own: 'true' }, 'input', 'ArrowUp '.repeat(12) + '@set ~ @submit', 'amount=40', '17'],
+  [{ case: 'input', own: 'true' }, 'note', 'End ' + 'b '.repeat(24) + '@set ~ @submit', 'note=set', 'a' + 'b'.repeat(24)],
+];
+
+// What comes behind a submission goes with the next one (ADR 04 Amendments 2026-12-25, "what comes behind a submission that waits").
+const behind: Row[] = [
+  [{ case: 'number' }, 'input', 'ArrowUp Enter ArrowUp', 'amount=6', '6'],
+  [{ case: 'number' }, 'input', 'End 7 Enter 8', 'amount=57', '57'],
+  [{ case: 'number' }, 'input', 'End 7 @submit @increment', 'amount=57', '57'],
+  [{ case: 'number', own: 'true' }, 'input', 'ArrowUp '.repeat(12) + 'Enter @set', 'amount=17', '17'],
+  [{ case: 'number', own: 'true' }, 'input', 'ArrowUp Enter @set', 'amount=6', '6', ['30/50', '75/100', '60/150']],
+  [{ case: 'input', own: 'true' }, 'note', 'End b Enter @set', 'note=ab', 'ab', ['30/50', '75/100', '60/150']],
 ];
 
 /** What the form sent, as the browser would send it: behind the library's own listeners. */
@@ -44,7 +61,10 @@ async function run(page: Page, mode: RenderMode, [query, focus, steps, sent, hea
   const submits = await watchSubmits(page);
   await page.getByTestId(focus).focus();
   for (const step of steps.split(' ')) {
-    if (step.startsWith('@')) {
+    if (step === '~') {
+      // The person has seen what the page shows.
+      await page.waitForTimeout(1_000);
+    } else if (step.startsWith('@')) {
       // Where the control is, whatever covers it: a click of Playwright's would wait for the popup to go.
       const box = (await page.getByTestId(step.slice(1)).boundingBox())!;
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
@@ -65,11 +85,24 @@ async function run(page: Page, mode: RenderMode, [query, focus, steps, sent, hea
 /** A row's page, as the titles name it. */
 const partOf = (query: Record<string, string>) => Object.entries(query).map(([name, value]) => (name === 'case' ? value : `${name}=${value}`)).join(' ');
 
-for (const row of rows) {
-  const [query, , steps, sent] = row;
-  for (const [pace, delay] of [[30, 50], [75, 100], [220, 100]] as const) {
-    test(`port: ${partOf(query)}: ${steps}: the form sends "${sent}": ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+/** Declares a row's titles, one per speed: the milliseconds a step and each way. */
+function define(row: Row, speeds: number[][]): void {
+  const [query, , steps, sent, , rc2 = []] = row;
+  for (const [pace, delay] of speeds as [number, number][]) {
+    test(`port: ${partOf(query)}: ${steps}: the form sends "${sent}": ${pace} ms a step, ${delay} ms each way`, { tag: rc2.includes(`${pace}/${delay}`) ? '@coverage' : '@coverage-wasm' }, async ({ page, mode }) => {
       await run(page, mode, row, pace, delay);
     });
   }
+}
+
+for (const row of rows) {
+  define(row, [[30, 50], [75, 100], [300, 100]]);
+}
+
+for (const row of own) {
+  define(row, [[15, 50], [15, 150], [30, 100]]);
+}
+
+for (const row of behind) {
+  define(row, [[30, 50], [75, 100], [60, 150]]);
 }

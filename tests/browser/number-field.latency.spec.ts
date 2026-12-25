@@ -185,6 +185,8 @@ const reviewed: Sequence[] = [
   { name: '9, ArrowUp, ArrowLeft, 3', query: '?value=9', acts: ['ArrowUp', 'ArrowLeft', '=3'], text: '130', value: '130', changes: '10/keyboard 130/input-change', commits: '10/keyboard' },
   { name: '99, ArrowUp, Home, ArrowRight, 3', query: '?value=99', acts: ['ArrowUp', 'Home', 'ArrowRight', '=3'], text: '1300', value: '1300', changes: '100/keyboard 1300/input-change', commits: '100/keyboard' },
   { name: '5, ArrowUp, 3, Increment', acts: ['ArrowUp', '=3', increment], text: '64', value: '64', changes: '6/keyboard 63/input-change 64/increment-press', commits: '6/keyboard 64/increment-press' },
+  { name: '5, an ArrowUp the app refuses, 3, Tab', query: '?mode=refuse', acts: ['ArrowUp', '=3', 'Tab'], text: '5', value: '5', changes: '6/keyboard 53/input-change 53/input-blur', commits: '6/keyboard 53/input-blur', heldTo: 400 },
+  { name: '5, ArrowUp, 3, over what the app allows, Tab', query: '?mode=cap', acts: ['ArrowUp', '=3', 'Tab'], text: '50', value: '50', changes: '6/keyboard 63/input-change 63/input-blur', commits: '6/keyboard 63/input-blur' },
   { name: '5, ArrowUp, 3, the app\'s own button', acts: ['ArrowUp', '=3', read], text: '63', value: '63', changes: '6/keyboard 63/input-change', commits: '6/keyboard', read: '63' },
 ];
 
@@ -304,7 +306,8 @@ async function fill(page: Page, { fixture }: Submits, kinds: string, pace: numbe
   return `first=${first}&second=${second}`;
 }
 
-for (const [delay, pace] of [[0, 120], [100, 30], [100, 120], [400, 30], [400, 120]] as const) {
+// Not 100 ms each way with 90 or 120 ms a key: on rc.2 the answer to the code then comes at about the time the number is typed, and the result varies.
+for (const [delay, pace] of [[0, 120], [100, 30], [100, 60], [400, 30], [400, 120]] as const) {
   for (const [kinds, names] of [['nn', 'two number fields'], ['on', 'a code and a number'], ['no', 'a number and a code']] as const) {
     for (const required of [true, false]) {
       test(`port: Enter behind ${names}${required ? ', both required,' : ''} posts both: ${delay} ms each way, ${pace} ms a key`, { tag: delay === 0 || (kinds === 'nn' && !required) ? ['@coverage'] : [] }, async ({ page, mode }) => {
