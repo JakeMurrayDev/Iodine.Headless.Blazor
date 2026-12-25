@@ -8,7 +8,7 @@
 // any field of its form is behind, and goes once. A hold of each field's own let the first field's answer send the form with
 // the second field's old value. Which form a field is in is asked when it matters, so a field can join, leave or move. The
 // build puts this file into one chunk, which the modules import.
-import { getTarget, isElement, ownerWindow } from './dom';
+import { getTarget, isElement, ownerWindow, wasHeldBy } from './dom';
 
 /** Marks a form while the `form` module issues a submission C# has confirmed, with the values it confirmed. */
 const submitConfirmed = Symbol.for('iodine.form.confirmed');
@@ -395,6 +395,8 @@ function watch(root: EventTarget, win: Window): FieldTree {
   let bound: ReturnType<typeof setTimeout> | undefined;
   let overdue = false;
   let pressing = false;
+  // When the first of the submissions that wait was made.
+  let submittedAt = 0;
   const keys = new Set<string>();
   const holds = () => held.size > 0 && !overdue;
   // Whether held submits are being issued. The browser moves the focus to a control it refuses, and the report of that comes behind the line.
@@ -456,6 +458,10 @@ function watch(root: EventTarget, win: Window): FieldTree {
   };
   const onAct = (event: Event) => {
     const target = getTarget(event);
+    if (wasHeldBy(event, submittedAt)) {
+      // A list runs a key it held while it opened: the person pressed it before the submission, which waits for what it chooses.
+      return;
+    }
     if (running || !holds() || !isElement(target) || target.closest(TEXTS) !== null || (line.length === 0 && target.closest(SUBMITS) !== null) || !waitsForSubmit(event, target)) {
       return;
     }
@@ -477,6 +483,7 @@ function watch(root: EventTarget, win: Window): FieldTree {
   const hold = (form: HTMLFormElement, submit: HeldSubmit) => {
     if (held.size === 0) {
       listen(true);
+      submittedAt = performance.now();
       pressing = false;
       keys.clear();
       overdue = false;

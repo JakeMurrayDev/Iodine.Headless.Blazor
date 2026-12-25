@@ -1,6 +1,7 @@
 // L3 for `held-submit` through the modules that use it: the fields of one form share one hold, as on a page. A field here
 // is what C# renders and answers, for a NumberField and for an OtpField: the hidden input takes C#'s value with the answer.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { noteHeldKey, noteHeldKeyRun } from './dom';
 import { attach as attachFormModule, resetInputRevisionsForTest as resetFormRevisionsForTest } from './form';
 import { BEHIND_SUBMIT_BOUND_MS } from './held-submit';
 import { HELD_SUBMIT_BOUND_MS, attach as attachNumberField, resetInputRevisionsForTest as resetNumberFieldRevisionsForTest } from './number-field';
@@ -743,6 +744,33 @@ describe('held-submit: what comes behind a held submit', () => {
     item.click();
 
     expect(heard).toEqual([...pointer, ...Array.from({ length: 4 }, () => ['keydown', 'keyup']).flat(), 'keydown', 'click']);
+  });
+
+  // A Select's list runs the keys it held once it shows, and a Tab and an Enter on the submit button have gone ahead of them.
+  it('port: a key that a list held before the submission runs ahead of it, and one it held later does not', async () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
+    const number = add('number', 'a');
+    const heard = recordPosts();
+    const item = control(Object.assign(document.createElement('div'), { role: 'option', tabIndex: 0 }), heard);
+    const [before, behind] = ['Enter', 'Home'].map((key) => new KeyboardEvent('keydown', { key })) as [KeyboardEvent, KeyboardEvent];
+    const run = (event: KeyboardEvent) => {
+      const again = new KeyboardEvent('keydown', { key: event.key, bubbles: true, cancelable: true });
+      noteHeldKeyRun(again, event);
+      return item.dispatchEvent(again);
+    };
+    number.type('7');
+    noteHeldKey(before);
+    vi.advanceTimersByTime(1);
+    press();
+    vi.advanceTimersByTime(1);
+    noteHeldKey(behind);
+
+    expect([run(before), run(behind)]).toEqual([true, false]);
+    expect(heard).toEqual(['keydown']);
+    number.answer();
+    await settled();
+
+    expect(heard).toEqual(['keydown', 'form a=7 action=save', 'keydown']);
   });
 
   it('port: a press that began before the submission ends without waiting', () => {

@@ -22,7 +22,7 @@
 // the focus-driven selection (ADR 04 Amendments 2026-10-20).
 import { dispatchClickWithModifiers, findHiddenInput, hasButtonHandle, isButtonElement, isElementDisabled, isValidLinkElement, markActivated, wasActivated } from './button';
 import { decide } from './decide';
-import { activeElement, closest, compositeKeyBoundaryOf, contains, getTarget, isElement, isElementVisible, isHiddenByStyles, isHTMLElement, isKeyClaimed, ownerDocument, ownerWindow, platform } from './dom';
+import { activeElement, closest, compositeKeyBoundaryOf, contains, getTarget, isElement, isElementVisible, isHiddenByStyles, isHTMLElement, isKeyClaimed, noteHeldKey, noteHeldKeyRun, ownerDocument, ownerWindow, platform } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
 import { readEarlyPress } from './early-press';
 import { addPressOwner, dropHeldPress, isBehindBackdropOf, PRESSED_CONTROLS } from './held-press';
@@ -4678,6 +4678,7 @@ function holdForTrigger(state: ListState, session: InteractionSession, trigger: 
 
 // Holds one more key; the first starts the bound on the wait.
 function pushHeldKey(state: ListState, key: HeldKey): void {
+  noteHeldKey(key.event);
   state.heldKeys.push(key);
   setEscapeKeyHolder(key.handle.session, (event) => holdEscapeBehindKeys(state, event));
   if (state.heldBound === null) {
@@ -4915,6 +4916,7 @@ function replayOn(target: HTMLElement, state: ListState, event: KeyboardEvent): 
   const { key, code, location, repeat, shiftKey } = event;
   const again = new (ownerWindow(target).KeyboardEvent)('keydown', { key, code, location, repeat, shiftKey, bubbles: true, cancelable: true, composed: true });
   replayedKeys.set(again, { list: state, pressedAt: pressedAtOf(event) });
+  noteHeldKeyRun(again, event);
   const runs = target.dispatchEvent(again);
   if (runs && key === TAB) {
     moveByTab(target, shiftKey);

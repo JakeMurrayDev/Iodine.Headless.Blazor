@@ -959,6 +959,41 @@ export function isKeyClaimed(event: Event): boolean {
   return (event as ClaimableEvent)[claimedKey] === true && !event.defaultPrevented;
 }
 
+// Since when a list has held a key. Not the key's own time: on a busy page a key can be pressed before, and heard after, a submission.
+const heldSince = new WeakMap<Event, number>();
+
+/**
+ * Notes that a list holds a keydown from now on, unless it is held already.
+ * @param event The keydown.
+ */
+export function noteHeldKey(event: Event): void {
+  if (!heldSince.has(event)) {
+    heldSince.set(event, performance.now());
+  }
+}
+
+/**
+ * Notes that a new keydown stands for another, which a list may have held.
+ * @param again The new keydown.
+ * @param event The other keydown.
+ */
+export function noteHeldKeyRun(again: Event, event: Event): void {
+  const since = heldSince.get(event);
+  if (since !== undefined) {
+    heldSince.set(again, since);
+  }
+}
+
+/**
+ * Tells whether a keydown runs a key that a list has held since a time or longer.
+ * @param event The keydown.
+ * @param time The time, from `performance.now()`.
+ * @returns Whether it does; `false` for a key no list held.
+ */
+export function wasHeldBy(event: Event, time: number): boolean {
+  return (heldSince.get(event) ?? Infinity) <= time;
+}
+
 /** Whether an IME composition is in progress in a text control, from its composition events. */
 export interface CompositionTracker {
   /** Returns whether a composition has started and not yet ended. */
