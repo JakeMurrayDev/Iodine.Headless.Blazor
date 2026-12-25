@@ -4058,6 +4058,17 @@ export function awaitsFocusManager(session: InteractionSession, isSubmenu: boole
   return record.open && (!isSubmenu || isBarMenu(record)) && record.initialFocusToCome === null && isClickLikeOpenEvent(record.dataRef.current.openEvent?.type, false);
 }
 
+/**
+ * Whether a press has opened the popup and its focus manager is there, but has still to move the focus into it: the trigger still has it.
+ * @param session The session.
+ * @param isSubmenu Whether the popup belongs to another menu, or to a menu bar, whose menus take the focus.
+ * @returns `true` until the focus moves.
+ */
+export function awaitsInitialFocus(session: InteractionSession, isSubmenu: boolean): boolean {
+  const record = session as SessionRecord;
+  return record.open && (!isSubmenu || isBarMenu(record)) && record.initialFocusToCome?.() === true && isClickLikeOpenEvent(record.dataRef.current.openEvent?.type, false);
+}
+
 function holdBehindAnswer(closing: readonly SessionRecord[], choice: HeldChoice): ChoiceHold {
   const record = closing[0]!;
   const doc = ownerDocument(record.floatingElement ?? record.domReferenceElement);

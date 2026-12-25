@@ -4531,6 +4531,23 @@ describe('list navigation rows without a Base UI title (port)', () => {
         expect([harness.activeIndex, heard]).toEqual([2, ['End on onetwothree', 'Enter on three']]);
       });
 
+      // The manager moves the focus in the frame after it attached. A bar's trigger lost an ArrowUp of that time.
+      it.each([true, false])('a key on the trigger between its focus manager and the focus runs in the menu that a click opened (synchronous: %s)', async (synchronous) => {
+        const harness = app({ synchronous, list: { loopFocus: true } });
+        const { reference } = harness;
+        reference.focus();
+        reference.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, detail: 1 }));
+        await settle();
+        noteInitialFocus(getSession(harness.popup.token)!, () => true, true);
+        const heard: string[] = [];
+        menu(harness).addEventListener('keydown', ({ key, target }) => heard.push(`${key} on ${(target as Element).textContent}`));
+
+        const end = keyDown(reference, 'End');
+        await settle();
+
+        expect([end.defaultPrevented, harness.activeIndex, heard]).toEqual([true, 2, ['End on onetwothree']]);
+      });
+
       // ADR 04 Amendments 2026-12-25, "the keys behind the arrow that opens a menu with a filter": they waited behind a press on the trigger only.
       it('on Server the keys behind the arrow that opens a menu with a filter wait for its field', async () => {
         const harness = app({

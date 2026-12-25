@@ -31,6 +31,7 @@ import {
   CLICK_TRIGGER_ATTRIBUTE,
   acquireSession,
   awaitsFocusManager,
+  awaitsInitialFocus,
   expectTypedOpen,
   getSession,
   isDialogSession,
@@ -5049,6 +5050,25 @@ function followsFocusIntoList(state: ListState, handle: ListHandle, event: Keybo
   return true;
 }
 
+// ADR 04 Amendments 2026-12-25, "the keys behind the click that opens a menu, before its focus manager attaches": the manager moves the focus
+// in the frame after it attached. A key of that time ran on the trigger, and a bar's trigger has no use for an ArrowUp.
+function goesAheadOfFocus(state: ListState, handle: ListHandle, event: KeyboardEvent, activates: boolean): boolean {
+  const { element, list, session } = handle;
+  if (state.activeIndex !== null || state.floating === null || event.target !== element || list().virtual === true || !isOpen(state, session) || !awaitsInitialFocus(session, list().nested === true)) {
+    return false;
+  }
+  if (!activates && heldKindOf(state, handle, event, true) === null) {
+    return false;
+  }
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (event.key === ' ') {
+    preventSpaceClick(element);
+  }
+  replayOnHighlight(state, event);
+  return true;
+}
+
 // The review of the scenario suite, 2026-12-16: Base UI's list has the focus, and its selected item the highlight, in the
 // open's commit. On Server the next keys come before that: on the trigger, whose Enter would close the list again, or in a
 // Select's list that shows a round trip before its selected index, where Enter would choose an item at the top.
@@ -5065,7 +5085,7 @@ function holdPressedKey(state: ListState, handle: ListHandle, event: KeyboardEve
   const activates = (event.key === 'Enter' || event.key === ' ') && !event.ctrlKey && !event.metaKey && !event.altKey;
   let trigger: AttachedElement | null = null;
   if (holdingOpenOf(state, handle) !== true) {
-    if (followsFocusIntoList(state, handle, event, activates) || (!isFloating && holdBehindCharacters(state, handle, event, activates))) {
+    if (followsFocusIntoList(state, handle, event, activates) || (!isFloating && (holdBehindCharacters(state, handle, event, activates) || goesAheadOfFocus(state, handle, event, activates)))) {
       return true;
     }
     trigger = isFloating && isOpen(state, handle.session) ? silentSubmenuTrigger(state, event) : null;
