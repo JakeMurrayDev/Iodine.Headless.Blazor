@@ -51,6 +51,18 @@ index ae9196cd..eb1183d7 100644
  ```
  
  All components are in this one package. The JavaScript the components use ships inside it as static web assets and loads on demand, so there is no `<script>` tag to add.
+diff --git a/site/content/overview/support-policy.md b/site/content/overview/support-policy.md
+--- a/site/content/overview/support-policy.md
++++ b/site/content/overview/support-policy.md
+@@ -4,7 +4,7 @@
+ description: The compatibility and support policy of Iodine Headless Blazor 1.x - versioning, .NET versions, hosting models, browsers, the public API, styling hooks, accessibility, Base UI updates, deprecation, and how to report bugs and security problems.
+ ---
+ 
+-This is the policy planned for the stable 1.x releases, from `1.0.0`. It isn't final yet. Release candidates are covered by none of it: anything can still change between them.
++This policy applies to the stable 1.x releases, from `1.0.0`. Release candidates are covered by none of it: anything can still change between them.
+ 
+ ## Versions
+ 
 diff --git a/src/Iodine.Headless.Blazor/README.md b/src/Iodine.Headless.Blazor/README.md
 index bf0a013f..57ad5d4e 100644
 --- a/src/Iodine.Headless.Blazor/README.md

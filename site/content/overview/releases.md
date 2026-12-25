@@ -6,7 +6,7 @@ description: The version scheme of Iodine Headless Blazor, the Base UI release i
 
 ## Release notes
 
-Release notes are on [GitHub Releases](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/releases), starting with `1.0.0`. Every version, release candidates included, is a tag in the [repository](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/tags), and [NuGet](https://www.nuget.org/packages/Iodine.Headless.Blazor#versions-body-tab) lists the published ones. This site is published from the same tag, so it documents the released package.
+Release notes are on [GitHub Releases](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/releases), starting with `1.0.0-rc.3`. Every version, release candidates included, is a tag in the [repository](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/tags), and [NuGet](https://www.nuget.org/packages/Iodine.Headless.Blazor#versions-body-tab) lists the published ones. This site is published from the same tag, so it documents the released package.
 
 ## Version numbers
 

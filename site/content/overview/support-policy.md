@@ -4,7 +4,7 @@ subtitle: What stays stable in 1.x, what is supported, and how to report a probl
 description: The compatibility and support policy of Iodine Headless Blazor 1.x - versioning, .NET versions, hosting models, browsers, the public API, styling hooks, accessibility, Base UI updates, deprecation, and how to report bugs and security problems.
 ---
 
-This policy applies to the stable 1.x releases, from `1.0.0`. Release candidates are covered by none of it: anything can still change between them.
+This is the policy planned for the stable 1.x releases, from `1.0.0`. It isn't final yet. Release candidates are covered by none of it: anything can still change between them.
 
 ## Versions
 
