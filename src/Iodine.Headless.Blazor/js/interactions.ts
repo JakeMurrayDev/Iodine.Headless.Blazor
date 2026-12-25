@@ -902,6 +902,8 @@ interface SessionRecord extends InteractionSession {
   initialFocusToCome: (() => boolean) | null;
   /** The element of the open popup the page took the focus from while no focus manager listened (`takeFocusLostBefore`), or `null`. */
   focusLost: Element | null;
+  /** The element that had the focus as the person first pressed in the open popup while no focus manager listened (`takeFocusBeforePress`), or `null`. */
+  focusBeforePress: Element | null;
   /** The trigger whose key made the list ask for an open that awaits C# (`requestListOpen`), or `null`: the popup counts as open for Escape too. */
   listOpen: Element | null;
   /** The input whose typed text made C# open the popup, while that open is on its way (`expectTypedOpen`), or `null`. */
@@ -1045,6 +1047,7 @@ function createSessionRecord(token: string): SessionRecord {
     pressOpen: null,
     initialFocusToCome: null,
     focusLost: null,
+    focusBeforePress: null,
     listOpen: null,
     typedOpen: null,
     inFlight: null,
@@ -1350,6 +1353,7 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   if (open && !record.open) {
     openCounter += 1;
     record.openOrder = openCounter;
+    record.focusBeforePress = null;
   } else if (!open) {
     // ADR 04 Amendments 2026-12-02: a close this session requested, now committed; an enclosing dialog's nested gate counts
     // it until C# sends that dialog's dismissal again.
@@ -4005,6 +4009,19 @@ export function takeFocusLostBefore(session: InteractionSession): Element | null
   const record = session as SessionRecord;
   const element = record.focusLost;
   record.focusLost = null;
+  return element;
+}
+
+/**
+ * Takes the note of the element that had the focus as the person first pressed in the session's popup, before the popup's focus manager
+ * was there to see it (ADR 04 Amendments 2026-12-25).
+ * @param session The session.
+ * @returns The element, or `null`.
+ */
+export function takeFocusBeforePress(session: InteractionSession): Element | null {
+  const record = session as SessionRecord;
+  const element = record.focusBeforePress;
+  record.focusBeforePress = null;
   return element;
 }
 
@@ -9422,6 +9439,17 @@ function attachFloating(element: HTMLElement, token: string, initialOptions: Int
       record.focusLost = target;
     }
   });
+  const stopNotingPress = listen(
+    element,
+    'pointerdown',
+    () => {
+      const active = activeElement(ownerDocument(element));
+      if (record.open && record.initialFocusToCome === null && active !== null && !contains(element, active)) {
+        record.focusBeforePress ??= active;
+      }
+    },
+    true,
+  );
   const handle = composeHandle(
     record,
     element,
@@ -9433,6 +9461,7 @@ function attachFloating(element: HTMLElement, token: string, initialOptions: Int
     },
     () => {
       stopNotingFocus();
+      stopNotingPress();
       if (record.floatingElement === element) {
         record.floatingElement = null;
         record.hasNode = false;

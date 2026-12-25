@@ -278,6 +278,25 @@ export function detachedTriggersConformanceTests(config: DetachedTriggersConfig)
             await expectActiveTrigger(page, null);
           });
 
+          // ADR 04 Amendments 2026-12-25, "a press in a popup before its focus manager came": the focus was in the popup when the manager came.
+          if (close) {
+            it('port: returns the focus to the button that opened the popup, though it was pressed closed before the focus manager\'s script had come', async ({ page, mode }) => {
+              await page.route(/\/js\/focus-manager[.][^/]*js$/, async (route) => {
+                await new Promise((resolve) => setTimeout(resolve, 1_000));
+                await route.continue();
+              });
+              await render(page, mode, { mode: triggerMode, case: 'controlled' });
+              const openTrigger1 = page.getByRole('button', { name: 'Open Trigger 1', includeHidden: true });
+              await openTrigger1.click();
+              await waitForContent(page, '1');
+
+              await page.getByText('Close popup').click();
+
+              await waitForPopupClosed(page);
+              await expect(openTrigger1).toBeFocused();
+            });
+          }
+
           if (viewport) {
             it('does not leave an inline scale style on the popup after switching triggers', async ({ page, mode }) => {
               const fixture = await render(page, mode, { mode: triggerMode, viewport: true, animations: 1 });

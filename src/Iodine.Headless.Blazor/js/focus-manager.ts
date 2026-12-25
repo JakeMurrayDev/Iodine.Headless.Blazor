@@ -40,6 +40,7 @@ import {
   setTabMove,
   subscribeCloseSettled,
   subscribeListFloating,
+  takeFocusBeforePress,
   takeFocusLostBefore,
   takeReferenceFocusOut,
   type CloseBehindKeptKeys,
@@ -1129,11 +1130,11 @@ export function guardFocusOrigin(guard: Element): Element | null {
 
 // Issue 552 (ADR 04 Amendments 2026-12-20): Base UI arms its return focus in the commit that shows the popup
 // (FloatingFocusManager.tsx:771-952), so a popup closed before this module's handle attached returns the focus all the
-// same. The element focused before the open is not known here: the default target is the anchor, else the element focused
-// last (that one first when the open was programmatic, as `preferPreviousFocus` gives). The focus moves where the effect's
-// cleanup would move it: to an explicit target always; to the default one from the page itself, from that target or from
-// inside the closed popup. C# sends no request for a close on the anchor's hover or through a focus guard, after which
-// Base UI returns no focus.
+// same. The element focused before the open is known here only where a press in the popup took the focus from it: the default
+// target is the anchor, else that element or the one focused last (those first when the open was programmatic, as
+// `preferPreviousFocus` gives). The focus moves where the effect's cleanup would move it: to an explicit target always; to
+// the default one from the page itself, from that target or from inside the closed popup. C# sends no request for a close on
+// the anchor's hover or through a focus guard, after which Base UI returns no focus.
 function returnFocusBeforeAttach(
   doc: Document,
   options: FocusManagerOptions,
@@ -1147,6 +1148,8 @@ function returnFocusBeforeAttach(
   const explicitTarget = options.returnFocusElement != null || !!options.returnFocusId;
   const anchor = reference?.isConnected ? reference : null;
   const isGone = (element: Element): boolean => element.closest('[hidden]') !== null || contains(popup, element);
+  const session = options.sessionToken ? getSession(options.sessionToken) : null;
+  addPreviouslyFocusedElement(session ? takeFocusBeforePress(session) : null);
   const previous = getPreviouslyFocusedElement(isGone) ?? null;
   const defaultElement = options.openInteractionType === null ? previous || anchor : anchor || previous;
   const returnElement = explicitTarget ? resolveTarget(options.returnFocusElement, options.returnFocusId) || defaultElement : defaultElement;
@@ -2079,7 +2082,9 @@ function attachHandle(
     // open focus moved in is replaced by the element it came from, which Base UI's layout effect records before that focus.
     const active = activeElement(doc);
     const listFocus = rearmed ? undefined : (session?.dataRef.current[LIST_OPEN_FOCUS_KEY] as ListOpenFocus | undefined);
-    const elementFocusedBeforeOpen = listFocus !== undefined && active === listFocus.element ? listFocus.origin : active;
+    // The press of a person who was quicker than this script has moved the focus into the popup (ADR 04 Amendments 2026-12-25).
+    const beforePress = session !== null && contains(floating, active) ? takeFocusBeforePress(session) : null;
+    const elementFocusedBeforeOpen = listFocus !== undefined && active === listFocus.element ? listFocus.origin : (beforePress ?? active);
     // Only `null` is a programmatic open; an absent value is Base UI's `''`.
     const preferPreviousFocus = options.openInteractionType === null;
 

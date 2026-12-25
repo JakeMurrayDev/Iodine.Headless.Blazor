@@ -3803,6 +3803,63 @@ describe('FloatingFocusManager', () => {
         expect(document.activeElement).toBe(one);
       });
 
+      // ADR 04 Amendments 2026-12-25, "a press in a popup before its focus manager came".
+      for (const [opener, target] of [[null, 'the element that had it before the press'], ['mouse', 'the trigger']] as const) {
+        it(`port: a press in the popup has moved the focus: a popup opened by ${opener === null ? 'the application' : 'its trigger'} returns it to ${target}`, { tags: opener === null ? [] : ['coverage'] }, async () => {
+          const { floating, popup, reference } = sessionApp();
+          popup.attachFloating(floating);
+          const own = element('button', 'own');
+          const close = element('button', 'close');
+          document.body.append(own);
+          floating.append(close);
+          own.focus();
+          popup.setOpen(true);
+          close.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+          close.focus();
+          const manager = attachManager(floating, { modal: true, domReferenceId: 'reference', sessionToken: popup.token, openInteractionType: opener });
+          await settle();
+
+          popup.setOpen(false);
+          floating.removeAttribute('data-open');
+          manager.update({ disabled: true });
+          await settle();
+
+          expect(document.activeElement).toBe(opener === null ? own : reference);
+        });
+      }
+
+      for (const left of [false, true]) {
+        it(`port: a press closed the popup, ${left ? 'and it left the page' : 'still in the page'}, before the manager came: the focus returns to the element that had it before the press`, { tags: left ? [] : ['coverage'] }, async () => {
+          const { floating, popup } = sessionApp();
+          const { dispose } = popup.attachFloating(floating);
+          const own = element('button', 'own');
+          const close = element('button', 'close');
+          document.body.append(own);
+          floating.append(close);
+          own.focus();
+          popup.setOpen(false);
+          popup.setOpen(true);
+          close.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+          close.focus();
+          popup.setOpen(false);
+          floating.removeAttribute('data-open');
+          const options = { domReferenceId: 'reference', sessionToken: popup.token, openInteractionType: null };
+
+          if (left) {
+            dispose();
+            floating.remove();
+            returnFocus(JSON.stringify(options satisfies FocusManagerOptions));
+            // A handle that attached for the popup's last moment is released right behind it, and asks once more.
+            returnFocus(JSON.stringify(options satisfies FocusManagerOptions));
+          } else {
+            attachManager(floating, { ...options, closedBeforeAttach: true });
+          }
+          await settle();
+
+          expect(document.activeElement).toBe(own);
+        });
+      }
+
       it('port: takes its initial focus in the next open', async () => {
         const { floating, one, popup, outer } = await lateManagers();
         popup.setOpen(false);
