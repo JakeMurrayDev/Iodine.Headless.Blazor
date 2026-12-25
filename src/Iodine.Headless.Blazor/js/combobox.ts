@@ -553,11 +553,6 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // place the list kept, or a selected item the emptied text shows again), and an arrow run before its answer ran twice (`l`,
   // Backspace, ArrowUp, Enter chose the last item; 2026-12-23): such an arrow waits for it.
   let emptiedSeq = 0;
-  // Whether an arrow moved the highlight since the last Escape or emptied text: its completion, which Base UI writes in the
-  // arrow's commit, is a round trip away here, and a letter typed meanwhile met the text before it. Such a letter's own
-  // completion is not waited for, so the keys behind it are not run on a text Base UI would not show. (The arrow's own label
-  // is waited for since, `fillAwaited` below; whether the letter's completion can be waited for again is left open.)
-  let navigatedSinceText = false;
   // The review of the issue 541, 544 and 545 fixes (2026-12-21; settled by that fix, not by the owner, who may overturn it): in
   // Base UI an arrow writes its item's label into the input of a root whose highlight fills it (AutocompleteRoot.tsx:90-105) in
   // the arrow's own commit, and the open an arrow on a closed popup asks for highlights its first item there too, so the keys
@@ -591,8 +586,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       // The page shows the close a moment before this handle's update says so.
       const exits = options.insidePopup === true && closest(element, '[data-open],[data-closed]')?.hasAttribute('data-closed') === true;
       exitTextSeq = exits ? seq : 0;
-      completingSeq = typed && !channel.synchronous && options.completion === 'label' && !options.readOnly && text.trim() !== '' && !navigatedSinceText ? seq : 0;
-      navigatedSinceText &&= text.trim() !== '';
+      completingSeq = typed && !channel.synchronous && options.completion === 'label' && !options.readOnly && text.trim() !== '' ? seq : 0;
       closingSeq = closes && !channel.synchronous ? seq : 0;
       emptiedSeq = typed && text.trim() === '' && !options.inline && !channel.synchronous && (options.open === true || pendingBefore || isOpenAt(element)) ? seq : 0;
       if (text === '' && options.selection !== 'none' && options.multiple !== true && options.insidePopup !== true) {
@@ -1512,9 +1506,6 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
     actedSince ||= getTarget(event) === element;
     tabbedIn &&= MODIFIERS.has(event.key);
-    if (getTarget(event) === element && options.completion === 'label') {
-      navigatedSinceText = (navigatedSinceText || event.key === 'ArrowDown' || event.key === 'ArrowUp') && event.key !== 'Escape';
-    }
     if (
       getTarget(event) === element &&
       options.highlighted != null &&

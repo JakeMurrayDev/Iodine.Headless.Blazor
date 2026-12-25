@@ -325,6 +325,21 @@ for (const [name, root] of [
   }
 }
 
+// ADR 04 Amendments 2026-12-26, "a letter behind an arrow is completed too": "Lim" is completed to "Lima" ahead of the next letter, also where an arrow
+// has moved the highlight before. That letter joined "Lim", and the form sent "Liml".
+for (const keys of ['l ArrowDown Backspace l Enter', 'l ArrowDown Backspace l ArrowDown Enter'] as const) {
+  for (const [pace, delay] of [[210, 50], [220, 50], [230, 50], [440, 100]] as const) {
+    test(`port: mode="both" with autoHighlight: ${keys}: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, delay);
+      }
+      const fixture = await open(page, mode, ROOTS['mode="both" with autoHighlight']);
+      await type(page, keys, pace);
+      await endsAs(page, fixture, { text: 'Limal', value: 'Limal:input-change', submits: ['Limal'] }, 3 * delay);
+    });
+  }
+}
+
 // ADR 04 Amendments 2026-12-25, "an arrow behind the pointer": the arrow goes on from the item the mouse has highlighted since the letter, Bern,
 // and C#'s answer to the letter started it from the first item again. `~` moves the mouse to an item.
 for (const [name, autoHighlight, steps] of [

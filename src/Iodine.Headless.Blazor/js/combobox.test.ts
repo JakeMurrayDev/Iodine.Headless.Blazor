@@ -2762,17 +2762,17 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
     expect(clicks).toEqual(['Bergen']);
   });
 
-  // The same review: an arrow's completion is a round trip away on Server too, so a letter typed right after it met the text
-  // before it, not the completion Base UI shows. Holding the keys behind that letter for its own completion ran them on another
-  // item's label: v, i, Backspace, v, Enter chose Lima where WebAssembly chooses Bern. They are not held there.
-  it('port: on Server the keys typed behind a letter that follows an arrow of a root that completes are not held', () => {
-    const completes = { selection: 'none', autoHighlight: 'input-change', completion: 'label' } as const;
-    const { harness } = setupList(['Bern', 'Oslo', 'Lima'], completes);
+  // ADR 04 Amendments 2026-12-26, "a letter behind an arrow is completed too": l, ArrowDown, Backspace, l gave "Liml" where Base UI gives
+  // "Limal". The arrow's label was waited for, and the letter's own completion was not.
+  it('port: on Server the keys typed behind a letter that follows an arrow of a root that completes wait for its completion', () => {
+    const completes = { selection: 'none', autoHighlight: 'input-change', completion: 'label', highlighted: -1 } as const;
+    const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo', 'Lima'], completes);
     const input = harness.reference as HTMLInputElement;
     keyDown(input, 'ArrowDown');
-    typeInto(input, 'i');
+    answerAll(handle, fake, { ...completes, open: true, mounted: true, listId, highlighted: 0, value: 'Bern', valueRevision: 1 });
+    typeInto(input, 'Berni');
 
-    expect(keyDown(input, 'Backspace').defaultPrevented).toBe(false);
+    expect([keyDown(input, 'Backspace').defaultPrevented, input.value]).toEqual([true, 'Berni']);
   });
 
   // The review of the issue 541, 544 and 545 fixes (2026-12-21): in Base UI an arrow writes its item's label into the input of a
