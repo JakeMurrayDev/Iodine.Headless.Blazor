@@ -5691,6 +5691,19 @@ describe('highlightListEdge (port)', () => {
       });
     });
 
+    // The batch that opens a submenu renders it inside its trigger's item, from where the portal script moves it.
+    it('port: on Server the items of a submenu still inside the menu hold no key of the menu', () => {
+      const harness = app({ reference: 'input', items: ['one', 'two'], itemAttributes: () => ({ role: 'menuitem' }), list: { virtual: true }, session: { open: true } });
+      harness.reference.focus();
+      const portal = document.createElement('div');
+      portal.setAttribute('data-base-ui-portal', '');
+      portal.innerHTML = '<div role="menu"><div role="menuitem" id="nested">nested</div></div>';
+      menu(harness).append(portal);
+
+      keyDown(harness.reference, 'ArrowDown');
+      expect(highlighted(harness.item(0))).toBe(true);
+    });
+
     it('port: on Server an arrow over a virtualized window acts at once', async () => {
       const { harness } = rendersFirst({ itemRegistration: (index) => ({ index }) });
       keyDown(harness.reference, 'ArrowDown');

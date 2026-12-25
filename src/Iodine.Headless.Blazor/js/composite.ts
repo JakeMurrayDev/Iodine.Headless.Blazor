@@ -5657,13 +5657,14 @@ function attachList(
     return changed;
   };
 
-  // The items the list shows and C# has not registered, but those of a list inside it.
+  // The items the list shows and C# has not registered, but those of a list inside it. The batch that opens a submenu renders it inside its
+  // trigger's menu, a round trip before the submenu's own handle attaches; its portal's node says that it is another popup.
   const isUnregistered = (item: Element): boolean => {
     if (itemsByElement.has(item) || passedItems.has(item.id)) {
       return false;
     }
     let list: (Element & { [attachedHandle]?: unknown }) | null = item.parentElement;
-    while (list !== null && list !== element && list[attachedHandle] === undefined) {
+    while (list !== null && list !== element && list[attachedHandle] === undefined && !list.hasAttribute(PORTAL)) {
       list = list.parentElement;
     }
     return list === null || list === element;
