@@ -205,7 +205,7 @@ describe('number-field module: the input role', () => {
       // A step key is intercepted and reported (the red check's positive half).
       expect(key(input, { key: 'ArrowUp' }).defaultPrevented).toBe(true);
       settle(input);
-      expect(fake.reports.map((r) => r.method)).toEqual(['OnInputBlur', 'OnKeyStep', 'OnInputBlur']);
+      expect(fake.reports.map((r) => r.method)).toEqual(['OnInputBlur', 'OnKeyStep', 'OnEventBehind', 'OnInputBlur']);
     });
 
     it('port: lets a sign through only when the text has none, all of it is selected, or the selection covers the sign (NUM-KEY-08)', () => {
@@ -283,7 +283,7 @@ describe('number-field module: the input role', () => {
       const active = mount(EN_US);
       key(active.input, { key: 'ArrowUp' });
       settle(active.input);
-      expect(active.fake.reports.map((r) => r.method)).toEqual(['OnKeyStep', 'OnInputBlur']);
+      expect(active.fake.reports.map((r) => r.method)).toEqual(['OnKeyStep', 'OnEventBehind', 'OnInputBlur']);
     });
 
     it('port: a C# veto at input-key keeps the key from acting on WebAssembly (design point 1 (a))', () => {
@@ -500,7 +500,7 @@ describe('number-field module: the input role', () => {
         stepper.click();
         // The field's next report goes behind them.
         settle(input);
-        expect(fake.reports.map((report) => report.method)).toEqual(['OnStepperPress', 'OnStepperPress', 'OnStepperPress', 'OnInputBlur']);
+        expect(fake.reports.map((report) => report.method)).toEqual(['OnStepperPress', 'OnStepperPress', 'OnStepperPress', 'OnEventBehind', 'OnInputBlur']);
         button.click();
         expect(submits).toEqual([]);
       });
@@ -576,7 +576,7 @@ describe('number-field module: the input role', () => {
       key(input, { key: 'ArrowUp' });
       input.dispatchEvent(new FocusEvent('blur'));
 
-      expect(fake.reports.map((r) => r.method)).toEqual(['OnKeyStep', 'OnInputBlur']);
+      expect(fake.reports.map((r) => r.method)).toEqual(['OnKeyStep', 'OnEventBehind', 'OnInputBlur']);
     });
 
     // Coverage (ADR 11 Amendments 2026-11-19): pins what the fix keeps: on WebAssembly the step report still goes in the dispatch (review commit e99fbabe).

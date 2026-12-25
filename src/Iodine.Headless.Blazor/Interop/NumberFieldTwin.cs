@@ -53,6 +53,9 @@ internal sealed class NumberFieldTwin(IJSRuntime jsRuntime)
     /// <summary>Occurs when the browser autofilled the hidden input.</summary>
     public event Action<NumberFieldAutofillReport>? Autofilled;
 
+    /// <summary>Occurs when an event the application can have a handler for comes behind the reports sent so far, on Server.</summary>
+    public event Action? EventBehind;
+
     /// <summary>Gets or sets the C# handler chain of the <c>input-focus</c> point.</summary>
     /// <value>A function that returns <see cref="DecisionPolicy.Stop"/> when a consumer vetoed the focus; <see langword="null"/> runs.</value>
     public Func<EventSnapshot, DecisionPolicy>? FocusDecider { get; set; }
@@ -134,6 +137,11 @@ internal sealed class NumberFieldTwin(IJSRuntime jsRuntime)
     /// <exception cref="System.Text.Json.JsonException">The payload is not valid.</exception>
     [JSInvokable]
     public void OnAutofill(string payloadJson) => Autofilled?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.NumberFieldAutofillReport));
+
+    /// <summary>Hears that the page's next event comes behind the reports sent so far, and that the application can have a handler for it.</summary>
+    /// <param name="payloadJson">Not used.</param>
+    [JSInvokable]
+    public void OnEventBehind(string payloadJson) => EventBehind?.Invoke();
 
     /// <inheritdoc />
     protected override DecisionPolicy OnDecide(string point, EventSnapshot snapshot)

@@ -34,11 +34,113 @@ export interface OpenReports {
   stop(): void;
 }
 
+/** The keys that change what other keys do. */
+const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock']);
+
+/**
+ * Tells whether a key pressed in a field is the field's own: its reports say what the key did.
+ * @param event The key's event.
+ * @param handles Tells whether the field takes a key pressed by itself.
+ * @returns Whether it is.
+ */
+export function isFieldKey(event: Event, handles: (key: string) => boolean): boolean {
+  const { key, ctrlKey, metaKey, altKey } = event as KeyboardEvent;
+  if (event.type !== 'keydown' || typeof key !== 'string') {
+    // The browser's autofill fires a `keydown` without a key.
+    return false;
+  }
+  // Undo, copy, paste, cut and select all; AltGr, which types, sets Ctrl and Alt on Windows.
+  return MODIFIER_KEYS.has(key) || (key.length === 1 && (ctrlKey || metaKey) && !altKey ? 'zycvxa'.includes(key.toLowerCase()) : handles(key));
+}
+
+/** Watches for the application's events behind a field's reports. */
+export interface EventWatch {
+  /** Says that the field sent a report, or has one to send. */
+  reported(): void;
+  /** Says that C# answered every report. */
+  answered(): void;
+  /** Ends the watch with the field. */
+  stop(): void;
+}
+
+// Whether an element of the page was seen with Blazor's record of its handlers.
+let recordsRead = false;
+
+/**
+ * Tells whether the application handles a focus event. The report of a focus that leaves asks for a refused number again, so it waits for the
+ * application's answer unless a handler comes right behind it. Blazor 10 and 11 keep an element's handlers in a property of it.
+ * @param event The event.
+ * @returns Whether it does; `true` where Blazor's record can't be read.
+ */
+function isFocusHandled(event: Event): boolean {
+  const handlesIt = (element: Element) =>
+    Object.keys(element).some((key) => {
+      const handlers = key.startsWith('_blazorEvents_') ? (element as unknown as Record<string, { getHandler?(name: string): unknown }>)[key] : null;
+      recordsRead ||= typeof handlers?.getHandler === 'function';
+      return handlers != null && handlers.getHandler?.(event.type) != null;
+    });
+  const path = event.composedPath().filter((target) => target instanceof Element);
+  if ((event.bubbles ? path : path.slice(0, 1)).some(handlesIt)) {
+    return true;
+  }
+  if (!recordsRead) {
+    [...document.querySelectorAll('*')].some((element) => handlesIt(element) || recordsRead);
+  }
+  return !recordsRead;
+}
+
+/**
+ * Tells C# of an event the application can have a handler for, when it comes behind reports C# has yet to answer (ADR 04
+ * Amendments 2026-12-25, "the application's event behind edits that wait for a render"). A busy circuit holds the consumer's render back, and an
+ * edit waits for it; Blazor's own message of the event waits for nothing, so the handler of a press or of an Enter ran before edits
+ * made ahead of it, which then replaced what it set.
+ * @param element An element of the field.
+ * @param own Tells whether an event is one of the field's own acts, behind which the reports go on waiting.
+ * @param tell Tells C#, once per report at most. The window's capture phase comes before Blazor's listener on the document.
+ * @returns The watch.
+ */
+export function watchEventsBehind(element: Element, own: (event: Event) => boolean, tell: () => void): EventWatch {
+  const win = ownerWindow(element);
+  // `focusout` comes behind `blur`, whose own report it follows, and the focus of the next control behind both.
+  const focusTypes = ['blur', 'focusout', 'focus', 'focusin'];
+  const types = ['pointerdown', 'click', 'keydown', 'input', 'change', ...focusTypes];
+  let untold = false;
+  let listens = false;
+  const onEvent = (event: Event) => {
+    if (untold && !own(event) && (!focusTypes.includes(event.type) || isFocusHandled(event))) {
+      // It can send reports of its own first.
+      tell();
+      untold = false;
+    }
+  };
+  const listen = (on: boolean) => {
+    if (listens !== on) {
+      listens = on;
+      for (const type of types) {
+        win[on ? 'addEventListener' : 'removeEventListener'](type, onEvent, true);
+      }
+    }
+  };
+  const answered = () => {
+    untold = false;
+    listen(false);
+  };
+  return {
+    reported() {
+      untold = true;
+      listen(true);
+    },
+    answered,
+    stop: answered,
+  };
+}
+
 /**
  * Creates the list of a field's unanswered reports.
+ * @param watch The watch for the application's events behind them, or `null` where every report is answered at once.
  * @returns The list.
  */
-export function openReports(): OpenReports {
+export function openReports(watch: EventWatch | null): OpenReports {
   let open: { revision: number; deliver(again: boolean): void }[] = [];
   let heardAt = 0;
   let resent = false;
@@ -63,6 +165,7 @@ export function openReports(): OpenReports {
         heardAt = Date.now();
       }
       open.push({ revision, deliver });
+      watch?.reported();
       timer ??= setInterval(resend, RESEND_AFTER_MS / 4);
       deliver(false);
     },
@@ -73,12 +176,14 @@ export function openReports(): OpenReports {
       heardAt = Date.now();
       if (open.length === 0) {
         rest();
+        watch?.answered();
       }
       return lost;
     },
     stop() {
       open = [];
       rest();
+      watch?.stop();
     },
   };
 }

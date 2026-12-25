@@ -36,6 +36,11 @@ const rows: Row[] = [
   [{ case: 'select', own: 'true' }, 'trigger', '@trigger ArrowDown Enter @set ~ @submit', 'city=Bern', 'Oslo'],
   [{ case: 'select', own: 'true' }, 'trigger', 'l Tab Space ~ @submit', 'city=Bern', 'Lima'],
   [{ case: 'select', own: 'true' }, 'trigger', 'ArrowDown ArrowDown Enter Tab Enter ~ @submit', 'city=Bern', 'Oslo'],
+  // So do the other fields: a number, a box, a slider and a text, each changed more often than Blazor renders ahead of the page.
+  [{ case: 'number', own: 'true' }, 'input', 'ArrowUp '.repeat(12) + '@set ~ @submit', 'amount=40', '17'],
+  [{ case: 'boxes', own: 'true' }, 'checkbox', 'Space '.repeat(11) + '@set ~ @submit', 'size=small', 'agree=True'],
+  [{ case: 'slider', own: 'true' }, 'other', '@track ' + 'ArrowRight ArrowLeft '.repeat(6) + '@set ~ @submit', 'volume=1', '5'],
+  [{ case: 'input', own: 'true' }, 'note', 'End ' + 'b '.repeat(12) + '@set ~ @submit', 'note=set', 'a' + 'b'.repeat(12)],
   // A refused change (`cancel`) and one that is not applied (`keep`), the value of an unchecked box (`off`), and a group's parent box.
   [{ case: 'boxes' }, 'other', '@checkbox @submit', 'agree=on&size=small', 'agree=True'],
   [{ case: 'boxes' }, 'other', '@all @submit', 'size=small&lima=Lima&oslo=Oslo', 'Lima,Oslo'],
@@ -132,7 +137,7 @@ function define(row: Row, tag: string, speeds: number[][]): void {
 for (const row of rows) {
   const [query] = row;
   // WebAssembly's own first list takes about 100 ms to come, as in `popup.reopen.spec.ts`.
-  define(row, '@coverage-wasm', query.case === 'select' ? [[110, 50], [110, 100], [220, 100]] : [[30, 50], [75, 100], [220, 100]]);
+  define(row, '@coverage-wasm', query.case === 'select' ? [[110, 50], [110, 100], [220, 100]] : query.own === 'true' ? [[15, 50], [15, 150], [60, 150]] : [[30, 50], [75, 100], [220, 100]]);
 }
 
 for (const row of presses) {

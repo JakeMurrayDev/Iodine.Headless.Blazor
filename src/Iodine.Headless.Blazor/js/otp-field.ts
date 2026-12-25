@@ -5,11 +5,11 @@
 // `handleInputFocus`, `requestSubmit`). C# owns normalization and distribution: the module reports each edit once and
 // writes the slot values C# answers.
 import { decide } from './decide';
-import { contains, ownerWindow, platform as runtimePlatform, selectAll, trackComposition, writeTextValue } from './dom';
+import { contains, getTarget, ownerWindow, platform as runtimePlatform, selectAll, trackComposition, writeTextValue } from './dom';
 import type { CompositionTracker, Platform } from './dom';
 import { eventInfo } from './event-info';
 import type { EventInfo } from './event-info';
-import { holdSubmits, openReports } from './held-submit';
+import { holdSubmits, isFieldKey, openReports, watchEventsBehind } from './held-submit';
 import { createTwinChannel, disposeOnLost, parseOptions, resolveElement, keyedAttach } from './twin';
 import type { DotNetTwin, TwinCaptures, TwinHandle, TwinOptions, TwinReferences } from './twin';
 
@@ -64,6 +64,9 @@ export interface OtpFieldOptions extends TwinOptions {
   /** Whether the development warnings need the module's reports. */
   developmentChecks?: boolean;
 }
+
+/** The keys, besides characters, that change the code or move between its slots. */
+const EDIT_KEYS = new Set(['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
 
 /** The kinds of edit the module reports. */
 export type OtpFieldEditKind = 'input' | 'paste' | 'backspace' | 'delete' | 'clear';
@@ -314,7 +317,15 @@ function attachWith(
     }
   };
   // C# writes the hidden input before it answers the edit, so a submit goes ahead with the answer.
-  const reports = openReports();
+  const isOwnEvent = (event: Event) => {
+    const { type } = event;
+    if (type === 'blur' || type === 'focusout') {
+      // From slot to slot.
+      return indexOf((event as FocusEvent).relatedTarget) >= 0;
+    }
+    return indexOf(getTarget(event)) >= 0 && (type === 'keydown' ? isFieldKey(event, (key) => key.length === 1 || EDIT_KEYS.has(key)) : type !== 'change');
+  };
+  const reports = openReports(twin.synchronous ? null : watchEventsBehind(root, isOwnEvent, () => twin.report('OnEventBehind', null)));
   const submits = holdSubmits(root, { form: owningForm, behind: () => answered < lastEdit });
 
   const apply = (next: OtpFieldOptions, initial: boolean) => {

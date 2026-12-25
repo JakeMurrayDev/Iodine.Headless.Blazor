@@ -44,6 +44,7 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
     private readonly Action<NumberFieldPasteReport> pasted;
     private readonly Action<NumberFieldWheelReport> wheelStepped;
     private readonly Action<NumberFieldAutofillReport> autofilled;
+    private readonly Action eventBehind;
     private NumberFieldRootContext? context;
     private NumberFieldTwin? twin;
     private TwinHandle<NumberFieldOptions>? handle;
@@ -109,6 +110,7 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         pasted = report => context!.Root.Report(report.Revision, () => context.Root.HandleInputPasteAsync(report));
         wheelStepped = report => context!.Root.Report(report.Revision, () => context.Root.HandleWheelStepAsync(report.Direction, report.Event, report.Revision));
         autofilled = report => context!.Root.Report(() => context.Root.HandleAutofillAsync(report.Value, report.Event));
+        eventBehind = () => context!.Root.MakeReportsNow();
     }
 
     [Inject]
@@ -343,6 +345,7 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
                 twin.InputPasted -= pasted;
                 twin.WheelStepped -= wheelStepped;
                 twin.Autofilled -= autofilled;
+                twin.EventBehind -= eventBehind;
                 twin.FocusDecider = null;
                 twin.BlurDecider = null;
                 twin.KeyDecider = null;
@@ -483,6 +486,7 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         created.InputPasted += pasted;
         created.WheelStepped += wheelStepped;
         created.Autofilled += autofilled;
+        created.EventBehind += eventBehind;
         return created;
     }
 

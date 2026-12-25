@@ -11,6 +11,7 @@ namespace Iodine.Headless.Blazor.Rendering;
 internal sealed class RenderTurn(Action stateHasChanged)
 {
     private TaskCompletionSource? waiting;
+    private TaskCompletionSource? held;
     private int renders;
 
     /// <summary>Reports that the part rendered, or that it will not render again.</summary>
@@ -21,6 +22,18 @@ internal sealed class RenderTurn(Action stateHasChanged)
         {
             waiting = null;
             turn.SetResult();
+        }
+    }
+
+    // ADR 04 Amendments 2026-12-25, "the application's event behind edits that wait for a render". The work goes on inside this call, not
+    // after it: Blazor's dispatch of the event is the circuit's next message.
+    /// <summary>Lets the work that waits in <see cref="ReachOrGoAheadAsync"/> go on without the render.</summary>
+    public void GoAhead()
+    {
+        if (held is { } work)
+        {
+            held = null;
+            work.SetResult();
         }
     }
 
@@ -38,5 +51,34 @@ internal sealed class RenderTurn(Action stateHasChanged)
         // The waiting work resumes after the batch, not inside the part's render.
         waiting ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         return waiting.Task;
+    }
+
+    /// <summary>Renders the part as <see cref="ReachAsync"/> does, for work that <see cref="GoAhead"/> can let go on before the render.</summary>
+    /// <returns>A completed task when the renderer ran the render at once; otherwise a task that completes after it, or with <see cref="GoAhead"/>.</returns>
+    public Task ReachOrGoAheadAsync()
+    {
+        Task reached = ReachAsync();
+        if (reached.IsCompleted)
+        {
+            return reached;
+        }
+
+        if (held is null)
+        {
+            held = new TaskCompletionSource();
+            _ = GoAheadAfterAsync(reached, held);
+        }
+
+        return held.Task;
+    }
+
+    // The render lets the work go on behind its batch, as work of its own. GoAhead can come before that, and then runs it at once.
+    private async Task GoAheadAfterAsync(Task reached, TaskCompletionSource work)
+    {
+        await reached;
+        if (ReferenceEquals(held, work))
+        {
+            GoAhead();
+        }
     }
 }

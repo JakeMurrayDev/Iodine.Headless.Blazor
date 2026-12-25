@@ -47,6 +47,7 @@ export const SUITE: readonly string[] = [
   'context-menu.spec.ts',
   'dialog.spec.ts',
   'drawer.spec.ts',
+  'field.own-event.spec.ts',
   'focus-manager.spec.ts',
   'form.spec.ts',
   'held-presses.spec.ts',

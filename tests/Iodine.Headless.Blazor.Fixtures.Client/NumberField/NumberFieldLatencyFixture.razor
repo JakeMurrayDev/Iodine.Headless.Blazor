@@ -9,10 +9,24 @@
     writes it), `own` (the value as DefaultValue, kept by the field), `refuse` (Value stays at the first value), `cap` (the app
     stores at most 50) and `cancel` (every change is canceled). data-value is the app's value (the last change's in `own`),
     data-changes and data-commits record `value/reason`; data-attached is rendered once the input's module is attached. The `read`
-    button is the app's own: data-read is the value it finds when it is pressed.
+    button is the app's own: data-read is the value it finds when it is pressed; the button `set` makes the value 40. With `?saves=true` the
+    app records the value it finds at each Enter in the field, and as the focus leaves it (data-saved). With `?leaves=true` the app makes the
+    value 40 as the focus leaves.
 *@
-<FixtureContainer Name="number-field-latency" data-attached="@(attached ? "true" : "false")" data-value="@Show(value)" data-read="@read" data-changes="@string.Join(' ', changes)" data-commits="@string.Join(' ', commits)">
-    @if (Mode == "own")
+<FixtureContainer Name="number-field-latency" data-attached="@(attached ? "true" : "false")" data-value="@Show(value)" data-read="@read" data-saved="@string.Join(' ', saved)" data-changes="@string.Join(' ', changes)" data-commits="@string.Join(' ', commits)">
+    @if (Saves == true)
+    {
+        <div @onkeydown="@(e => Save(e.Key == "Enter"))" @onfocusout="@(() => Save(true))">
+            <NumberFieldRoot Value="value" Min="Min" Max="Max" Step="Step" AllowWheelScrub="true" Culture="CultureValue" OnValueChange="Change" OnValueCommitted="Commit">@Parts</NumberFieldRoot>
+        </div>
+    }
+    else if (Leaves == true)
+    {
+        <div @onfocusout="() => value = 40">
+            <NumberFieldRoot Value="value" OnValueChange="Change" OnValueCommitted="Commit">@Parts</NumberFieldRoot>
+        </div>
+    }
+    else if (Mode == "own")
     {
         <NumberFieldRoot DefaultValue="First" Min="Min" Max="Max" Step="Step" AllowWheelScrub="true" Culture="CultureValue" OnValueChange="Change" OnValueCommitted="Commit">@Parts</NumberFieldRoot>
     }
@@ -22,11 +36,13 @@
     }
     <button type="button" data-testid="after">After</button>
     <button type="button" data-testid="read" @onclick="() => read = Show(value)">Read</button>
+    <button type="button" data-testid="set" @onclick="() => value = 40">Set</button>
 </FixtureContainer>
 
 @code {
     private readonly List<string> changes = [];
     private readonly List<string> commits = [];
+    private readonly List<string> saved = [];
     private NumberFieldInput? input;
     private double? value;
     private bool attached;
@@ -49,6 +65,12 @@
 
     [SupplyParameterFromQuery(Name = "culture")]
     public string? CultureName { get; set; }
+
+    [SupplyParameterFromQuery(Name = "saves")]
+    public bool? Saves { get; set; }
+
+    [SupplyParameterFromQuery(Name = "leaves")]
+    public bool? Leaves { get; set; }
 
     private StepValue Step => StepSize ?? 1;
 
@@ -96,6 +118,14 @@
     }
 
     private void Commit(ValueCommittedEventArgs<double?> e) => commits.Add($"{Show(e.Value)}/{e.Details.Reason.ToLiteral()}");
+
+    private void Save(bool now)
+    {
+        if (now)
+        {
+            saved.Add(Show(value));
+        }
+    }
 
     private static string Show(double? number) => number is double given ? given.ToString(CultureInfo.InvariantCulture) : "null";
 }

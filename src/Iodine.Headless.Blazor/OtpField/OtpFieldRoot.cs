@@ -105,6 +105,8 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
     private RenderTurn? turn;
     private string? heldValue;
     private bool leftWhileHeld;
+    private int receivedEdit;
+    private int passedEdit;
     private string? pendingCompleteValue;
     private GenericEventDetails? pendingCompleteDetails;
     private int pendingCompleteVersion;
@@ -517,6 +519,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
                 twin.SlotFocused -= OnSlotFocused;
                 twin.SlotBlurred -= OnSlotBlurred;
                 twin.PasteUnreadable -= OnPasteUnreadable;
+                twin.EventBehind -= MakeEditsNow;
                 fieldHalf!.Autofilled -= OnAutofilled;
                 _ = twin.DisposeAsync().AsTask();
                 twin = null;
@@ -720,7 +723,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
             return;
         }
 
-        await SettleAsync().ConfigureAwait(true);
+        await SettleAsync(edit.Revision).ConfigureAwait(true);
         if (IsDisposed)
         {
             return;
@@ -790,25 +793,47 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
     // Base UI raises onValueComplete, and the consumer can answer it with another value, inside the last digit's own event
     // (OTP-EVT-10); here both wait for the render that shows the code. An edit that comes first lets them go ahead, or the
     // consumer never hears of the code. It also waits for a held back render once focus left the field: the press outside can
-    // have changed the value.
-    private async Task SettleAsync()
+    // have changed the value. An edit made before an event the application can have a handler for waits no longer than that event
+    // (MakeEditsNow).
+    private async Task SettleAsync(int edit)
     {
-        if (heldValue is not null && (leftWhileHeld || string.Equals(pendingCompleteValue, heldValue, StringComparison.Ordinal)))
+        if (edit > passedEdit && heldValue is not null && (leftWhileHeld || string.Equals(pendingCompleteValue, heldValue, StringComparison.Ordinal)))
         {
-            await turn!.ReachAsync().ConfigureAwait(true);
+            await turn!.ReachOrGoAheadAsync().ConfigureAwait(true);
         }
 
-        if (pendingCompleteValue is not null && pendingCompleteVersion < valueVersion && TakeCompletion() is { } details)
+        if (!IsDisposed && CompleteLatest() && edit > passedEdit)
         {
-            ConsumerTasks.Observe(CompleteAsync(normalized, details), this);
-            await (turn ??= new RenderTurn(StateHasChanged)).ReachAsync().ConfigureAwait(true);
+            await (turn ??= new RenderTurn(StateHasChanged)).ReachOrGoAheadAsync().ConfigureAwait(true);
         }
     }
 
-    // The completion queued for the value shown, if any; one queued for another value is dropped.
-    private GenericEventDetails? TakeCompletion()
+    // ADR 04 Amendments 2026-12-25, "the application's event behind edits that wait for a render": Blazor calls the application's handler for a
+    // press or a key right after this, and in Base UI every edit before that event, and the completion, have been made by then.
+    private void MakeEditsNow()
     {
-        GenericEventDetails? details = string.Equals(pendingCompleteValue, normalized, StringComparison.Ordinal) ? pendingCompleteDetails : null;
+        passedEdit = receivedEdit;
+        turn?.GoAhead();
+        CompleteLatest();
+        leftWhileHeld |= heldValue is not null;
+    }
+
+    // Raises the completion of the value the consumer took, rendered or not.
+    private bool CompleteLatest()
+    {
+        if (pendingCompleteValue is null || (heldValue is null && pendingCompleteVersion >= valueVersion) || TakeCompletion(LatestValue) is not { } details)
+        {
+            return false;
+        }
+
+        ConsumerTasks.Observe(CompleteAsync(LatestValue, details), this);
+        return true;
+    }
+
+    // The completion queued for a value, if any; one queued for another value is dropped.
+    private GenericEventDetails? TakeCompletion(string code)
+    {
+        GenericEventDetails? details = string.Equals(pendingCompleteValue, code, StringComparison.Ordinal) ? pendingCompleteDetails : null;
         pendingCompleteValue = null;
         pendingCompleteDetails = null;
         return details;
@@ -1021,7 +1046,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
         }
 
         FocusFollowingEdit();
-        if (pendingCompleteValue is not null && pendingCompleteVersion < valueVersion && TakeCompletion() is { } details)
+        if (pendingCompleteValue is not null && pendingCompleteVersion < valueVersion && TakeCompletion(normalized) is { } details)
         {
             await CompleteAsync(normalized, details).ConfigureAwait(true);
         }
@@ -1062,7 +1087,11 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
         Refresh();
     }
 
-    private void OnEdited(OtpFieldEditReport edit) => InvokeObserved(() => Enqueue(handleEdit, edit));
+    private void OnEdited(OtpFieldEditReport edit)
+    {
+        receivedEdit = Math.Max(receivedEdit, edit.Revision);
+        InvokeObserved(() => Enqueue(handleEdit, edit));
+    }
 
     // Audit F2 (SliderRoot.Enqueue is the precedent): edits and autofills run one at a time, in the order they
     // were reported, each after the previous one's request and callbacks finished. Base UI's onValueChange is synchronous, so
@@ -1070,15 +1099,16 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
     // value from before the commit. With nothing queued the work starts at once, inside a WebAssembly dispatch too.
     private Task Enqueue<T>(Func<T, Task> work, T item)
     {
+        // Only the next edit awaits this one, which .NET then runs inside this one's end (MakeEditsNow). Of several awaiters it
+        // runs one there and posts the others, so the edit's failure is observed on the way, not beside it.
         Task previous = edits;
-        Task next = previous.IsCompleted ? work(item) : RunAfterAsync(previous, work, item);
-        edits = next;
-        return next;
+        edits = ConsumerTasks.Observed(previous.IsCompleted ? work(item) : RunAfterAsync(previous, work, item), this);
+        return Task.CompletedTask;
     }
 
     private static async Task RunAfterAsync<T>(Task previous, Func<T, Task> work, T item)
     {
-        // The previous edit's exception reached its own caller; this edit runs regardless.
+        // The previous edit's exception was dispatched already; this edit runs regardless.
         await previous.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
         await work(item).ConfigureAwait(true);
     }
@@ -1131,8 +1161,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
 
         if (edit is not null)
         {
-            // The sweep of 2026-12-02: the edit's failure reaches the part whether it failed at once or after the answer.
-            ConsumerTasks.Observe(Enqueue(handleEdit, edit), this);
+            _ = Enqueue(handleEdit, edit);
         }
 
         return DecisionPolicy.Run;
@@ -1294,6 +1323,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
             twin.SlotFocused += OnSlotFocused;
             twin.SlotBlurred += OnSlotBlurred;
             twin.PasteUnreadable += OnPasteUnreadable;
+            twin.EventBehind += MakeEditsNow;
             fieldHalf!.Autofilled += OnAutofilled;
         }
 
