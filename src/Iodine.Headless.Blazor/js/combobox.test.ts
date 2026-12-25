@@ -3568,18 +3568,27 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       await vi.waitFor(() => expect(heard).toEqual(['Enter', 'ArrowDown']));
     });
 
-    it('port: on Server the dialog that tells of a lost connection takes the focus from no Enter that waits', () => {
+    // An application can give the dialog an id of its own. Blazor marks an element of the application's with classes, and builds one otherwise.
+    it.each([
+      ['the usual id', (dialog: HTMLElement) => { dialog.id = 'components-reconnect-modal'; }],
+      ['an id of the application\'s', (dialog: HTMLElement) => { dialog.id = 'lost'; dialog.className = 'my-dialog components-reconnect-show'; }],
+      ['an id of the application\'s, built by Blazor', (dialog: HTMLElement) => {
+        dialog.id = 'lost';
+        dialog.tabIndex = -1;
+        dialog.attachShadow({ mode: 'open' }).innerHTML = '<div class="components-reconnect-overlay"><button type="button">Retry</button></div>';
+      }],
+    ] as const)('port: on Server the dialog that tells of a lost connection, with %s, takes the focus from no Enter that waits', (_, mark) => {
       const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo']);
       const input = harness.reference as HTMLInputElement;
       const dialog = document.createElement('div');
-      dialog.id = 'components-reconnect-modal';
       dialog.innerHTML = '<button type="button">Retry</button>';
+      mark(dialog);
       document.body.append(dialog);
       cleanups.push(() => dialog.remove());
       input.focus();
       typeInto(input, 'l');
       ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
-      dialog.querySelector('button')!.focus();
+      (dialog.shadowRoot === null ? dialog.querySelector('button')! : dialog).focus();
       input.focus();
       answerAll(handle, fake, { ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
 

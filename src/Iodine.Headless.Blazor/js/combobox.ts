@@ -22,7 +22,7 @@
 // Transcribed from Base UI v1.9.0: combobox/input/ComboboxInput.tsx:212-430, combobox/root/AriaCombobox.tsx:681-707,
 // combobox/popup/ComboboxPopup.tsx:85-99, combobox/item/ComboboxItem.tsx:146-185, combobox/utils/parts.ts:46-58.
 import { dropListKeys, expectListOpen, hearListMatch, highlightListEdge, holdListKey, isListKeyHeld, keepHeldKeys, listHighlightActs, listHoldsKeys, listShownHighlight, setCloseBehindOwnKeys, setPointerBehindOwnKeys } from './composite';
-import { activeElement, closest, contains, getTarget, isHTMLElement, isMouseWithinBounds, isScrollableY, ownerWindow, platform as runtimePlatform } from './dom';
+import { activeElement, closest, contains, getTarget, isHTMLElement, isInConnectionDialog, isMouseWithinBounds, isScrollableY, ownerWindow, platform as runtimePlatform } from './dom';
 import { eventInfo } from './event-info';
 import { dropAwaitedFocusOut, dropReferenceFocusOut, noteReferenceFocusOut, returnReferenceFocus } from './focus-manager';
 import { addPressOwner, spokenText } from './held-press';
@@ -1939,7 +1939,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       !queues ||
       personMoves ||
       (!element.disabled && (!answers || activeElement(doc) === element)) ||
-      closest(event.relatedTarget as Element | null, '#components-reconnect-modal') !== null;
+      isInConnectionDialog(event.relatedTarget as Element | null);
     // An Enter typed before the focus left chose its item first, as in Base UI, so the list still runs the keys it holds.
     const chooses = moves && (heldEnters.length > 0 || (lastEnter !== null && isListKeyHeld(element, lastEnter)));
     const waits = moves && !running && queues && (chooses || waitingKeys.some(changesValue));

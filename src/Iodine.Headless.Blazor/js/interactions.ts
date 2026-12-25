@@ -19,7 +19,7 @@
 // useHoverInteractionSharedState.ts; safePolygon.ts; utils/createEventEmitter.ts, event.ts, element.ts, nodes.ts.
 import { classifyClick, dispatchClickWithModifiers, isButtonElement, isValidLinkElement, type InteractionType } from './button';
 import { decide } from './decide';
-import { activeElement, closest, contains, getElementAtPoint, getTarget, isElement, isHTMLElement, isMouseWithinBounds, observeBackdropInsertions, ownerDocument, ownerWindow, PART_OPEN_SELECTOR, platform } from './dom';
+import { activeElement, closest, contains, getElementAtPoint, getTarget, isElement, isHTMLElement, isInConnectionDialog, isMouseWithinBounds, observeBackdropInsertions, ownerDocument, ownerWindow, PART_OPEN_SELECTOR, platform } from './dom';
 import { takeEarlyPress } from './early-press';
 import { eventInfo, type EventInfo } from './event-info';
 import { cancelFrame, requestFrame } from './transitions';
@@ -1939,7 +1939,7 @@ function claimClose(record: SessionRecord, byRequest: boolean, reason: string, o
     return null;
   }
   const focused = record.floatingElement === null ? null : activeElement(ownerDocument(record.floatingElement));
-  const claim: CloseClaim = { byRequest, reason, onLost, byConnectionDialog: closest(focused, '#components-reconnect-modal') !== null };
+  const claim: CloseClaim = { byRequest, reason, onLost, byConnectionDialog: isInConnectionDialog(focused) };
   record.closeInFlight = claim;
   return claim;
 }

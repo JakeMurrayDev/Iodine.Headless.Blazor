@@ -188,6 +188,19 @@ export function closest<E extends Element = Element>(node: Node | null | undefin
 }
 
 /**
+ * Whether a node is in the dialog Blazor shows while the connection is away. An application can give it an id of its own: Blazor marks an
+ * element of the application's with a class for each state, and builds the dialog in a shadow root otherwise.
+ * @param node The node.
+ * @returns Whether it is.
+ */
+export function isInConnectionDialog(node: Node | null | undefined): boolean {
+  return (
+    closest(node, '#components-reconnect-modal, [class*="components-reconnect-"]') !== null ||
+    (isElement(node) && node.shadowRoot?.querySelector('.components-reconnect-overlay') != null)
+  );
+}
+
+/**
  * Returns the real target of an event: the first node of its composed path while it is dispatched, which lies inside
  * shadow roots, and `event.target` once the dispatch has completed.
  * @param event The event.
