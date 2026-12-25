@@ -894,6 +894,8 @@ test.describe('<Autocomplete.Root /> attach order', () => {
 
       await release();
       await expect(fixture).toHaveAttribute('data-attached', 'true');
+      // The first letter comes once the input has its handle: typed before it, both letters are one edit.
+      await expect.poll(() => input(page).evaluate((element) => Object.getOwnPropertySymbols(element).some((symbol) => symbol.description === 'iodine.combobox.handle'))).toBe(true);
 
       await typeText(page, 'ch');
       await expect(options(page)).toHaveCount(1);
