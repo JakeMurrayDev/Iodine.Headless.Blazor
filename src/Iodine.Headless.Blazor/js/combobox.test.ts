@@ -2507,6 +2507,24 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
     expect(clicks).toEqual(['apple']);
   });
 
+  // ADR 04 Amendments 2026-12-25, "an arrow over a list opened again before its input hears of it": the open's render shows the list, and
+  // this handle's update comes a round trip later. The items the render added are not in the list yet, so the arrow meets the one left.
+  it.each([true, false])('port: on Server an arrow over a list a letter opened again, before the input hears of the open, runs again over its items (input in the popup: %s)', (insidePopup) => {
+    const { harness, handle, listId, clicks, fake } = setupList(['Oslo', 'Lisbon', 'Lille'], { open: false, insidePopup });
+    const input = harness.reference as HTMLInputElement;
+    typeInto(input, 'b');
+    const lisbon = harness.item(1);
+    harness.item(2).remove();
+    harness.item(0).remove();
+    keyDown(input, 'ArrowDown');
+    keyDown(input, 'Enter');
+    expect([lisbon.hasAttribute('data-highlighted'), clicks]).toEqual([true, []]);
+
+    harness.setItems(['Bern', 'Lisbon', 'Bergen']);
+    answer(handle, fake, { open: true, mounted: true, listId, insidePopup, inputAck: 1, value: 'b', valueRevision: 1 });
+    expect(clicks).toEqual(['Bern']);
+  });
+
   // The review of issues 541, 544 and 545 (2026-12-21): Base UI 1.9.0 completes a typed letter in its own commit under
   // autoHighlight (AriaCombobox.tsx:1104-1113, AutocompleteRoot.tsx:90-105), so a Backspace right after it shortens the
   // completion, and an arrow then moves on from the first match: b, Backspace, ArrowDown and Enter choose Bergen.

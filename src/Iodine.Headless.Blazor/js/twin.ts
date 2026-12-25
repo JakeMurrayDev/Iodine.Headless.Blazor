@@ -91,9 +91,10 @@ export interface TwinChannel {
    * such as the one for a list no render shows. A server that is seconds behind does not end it. The answer of one that has
    * just caught up comes ahead of what its renders still send, so `QUESTIONS_IN_A_ROW` are asked, each after the last answer.
    * @param callback Called at most once.
+   * @param now Asks at once, for a wait that ends by itself within those round trips.
    * @returns Ends the wait.
    */
-  whenAnswering(callback: () => void): () => void;
+  whenAnswering(callback: () => void, now?: boolean): () => void;
   /**
    * Calls `callback` once, if C# never took a message: the connection lost it, or the answer that would have settled its call.
    * From `ASK_AFTER_MS` on, while the call has not settled, the channel asks C# a question every `ASK_AGAIN_MS`; an answer
@@ -301,7 +302,7 @@ export function createTwinChannel(twin: DotNetTwin): TwinChannel {
         };
       });
     },
-    whenAnswering(callback) {
+    whenAnswering(callback, now = false) {
       if (supportsSynchronousInvoke()) {
         const timer = setTimeout(callback, ASK_AFTER_MS);
         return () => clearTimeout(timer);
@@ -316,7 +317,7 @@ export function createTwinChannel(twin: DotNetTwin): TwinChannel {
           answers += 1;
           return answers >= QUESTIONS_IN_A_ROW || 'ask again';
         };
-      });
+      }, now ? 0 : ASK_AFTER_MS);
     },
     whenLost(delivery, callback) {
       if (lost || supportsSynchronousInvoke()) {

@@ -5633,6 +5633,60 @@ describe('highlightListEdge (port)', () => {
     expect(descendantOf(stale.reference)).toBe(three.id);
   });
 
+  // ADR 04 Amendments 2026-12-25, "a key over items C# has still to register": the batch shows new items a round trip before C#'s registration
+  // of them. The items the list knew counted alone, so the arrow went to the first of those.
+  describe('a key over items C# has still to register', () => {
+    function rendersFirst(props: Parameters<typeof app>[0] = {}): { harness: ListHarness; added: HTMLElement } {
+      const harness = app({ reference: 'input', items: ['two', 'three'], itemAttributes: () => ({ role: 'option' }), list: { virtual: true }, session: { open: true }, ...props });
+      harness.reference.focus();
+      const added = harness.item(0).cloneNode(true) as HTMLElement;
+      added.id = 'added';
+      added.setAttribute('data-testid', 'item-added');
+      menu(harness).prepend(added);
+      return { harness, added };
+    }
+
+    it('port: on Server an arrow waits for the registration, and counts from the new items', async () => {
+      const { harness, added } = rendersFirst();
+      const event = keyDown(harness.reference, 'ArrowDown');
+      expect([event.defaultPrevented, descendantOf(harness.reference)]).toEqual([true, null]);
+
+      harness.update({});
+      await waitFor(() => {
+        expect(descendantOf(harness.reference)).toBe(added.id);
+      });
+    });
+
+    it('port: on WebAssembly an arrow acts at once', async () => {
+      const { harness } = rendersFirst({ synchronous: true });
+      keyDown(harness.reference, 'ArrowDown');
+      await waitFor(() => {
+        expect(descendantOf(harness.reference)).toBe(harness.item(0).id);
+      });
+    });
+
+    it('port: on Server an arrow over a virtualized window acts at once', async () => {
+      const { harness } = rendersFirst({ itemRegistration: (index) => ({ index }) });
+      keyDown(harness.reference, 'ArrowDown');
+      await waitFor(() => {
+        expect(descendantOf(harness.reference)).toBe(harness.item(0).id);
+      });
+    });
+
+    // An option the application writes itself, which no part registers, ends the wait once C# has answered as often as a registration takes.
+    it('port: on Server an option that is no part of the list holds one arrow for four answers, and none after it', async () => {
+      const { harness } = rendersFirst();
+      keyDown(harness.reference, 'ArrowDown');
+      expect(descendantOf(harness.reference)).toBeNull();
+      await waitFor(() => {
+        expect(descendantOf(harness.reference)).toBe(harness.item(0).id);
+      });
+
+      keyDown(harness.reference, 'ArrowDown');
+      expect(highlighted(harness.item(1))).toBe(true);
+    });
+  });
+
   // The last review of the field-refresh-order branch, item 5 (the coordinator's decision: no known divergence): Base UI
   // calls onItemHighlighted on every keyboard move, in the keydown (AriaCombobox.tsx:1433-1449 onNavigate -> setIndices ->
   // emitHighlight). Moves committed while the registry was stale were reported once it caught up, but only the last; each

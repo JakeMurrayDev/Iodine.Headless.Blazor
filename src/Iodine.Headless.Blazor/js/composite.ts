@@ -2840,6 +2840,9 @@ function resolveById(scopeElement: Element, id: string): HTMLElement | null {
   return isHTMLElement(element) ? element : null;
 }
 
+/** The roles of the items of a popup's list. */
+const LIST_ITEMS = '[role="option"], [role="gridcell"], [role^="menuitem"]';
+
 /** The floating handle's half of a list: its element, its registry and its items. */
 interface ListFloating {
   readonly element: HTMLElement;
@@ -2858,6 +2861,10 @@ interface ListFloating {
   awaitsOrder(): boolean;
   /** Whether C# has not taken the last order report yet, on its way or lost with the connection. */
   orderUnderWay(): boolean;
+  /** Whether the page shows items C# has still to register. */
+  awaitsItems(): boolean;
+  /** Counts the items `awaitsItems` waits for as none of the list's: C# has had the time to register its own. */
+  passItems(): void;
   /** Whether the list hands the key to the composite around it, a bar's arrow along the bar. */
   relays(event: KeyboardEvent): boolean;
   /** Whether C# registered the item as the trigger of a submenu. */
@@ -4404,7 +4411,7 @@ function holdingOpenOf(state: ListState, handle: ListHandle): boolean | null {
   }
   const waits = state.floating === null || state.floating.awaitsOrder() || (state.heldForText && state.heldKeys.length > 0);
   if (isOpen(state, handle.session)) {
-    return waits || awaitsPopupFocus(state, handle) || state.stopReopenWatch !== null || isLeftClosed(state.floating!.element) || placementOf(state, handle)?.awaited() === true ? true : null;
+    return waits || state.floating!.awaitsItems() || awaitsPopupFocus(state, handle) || state.stopReopenWatch !== null || isLeftClosed(state.floating!.element) || placementOf(state, handle)?.awaited() === true ? true : null;
   }
   const list = handle.list();
   if (list.mountsWhileClosed !== true || list.typeahead == null || list.typeahead.labels != null) {
@@ -4660,15 +4667,24 @@ function pushHeldKey(state: ListState, key: HeldKey): void {
 // review of the lost answers, 2026-12-17). An open that awaits C# has a bound of its own: the keys wait as long as it does.
 function boundHeldKeys(state: ListState, handle: ListHandle): void {
   state.heldBound?.();
+  const awaitsItems = state.heldOpen && state.floating?.awaitsItems() === true;
   state.heldBound = handle.channel.whenAnswering(() => {
     state.heldBound = null;
+    if (awaitsItems) {
+      state.floating?.passItems();
+      replayHeldKeys(state, handle.session);
+      if (state.heldKeys.length > 0 && state.heldBound === null) {
+        boundHeldKeys(state, handle);
+      }
+      return;
+    }
     const orderComes = !state.heldOpen && state.floating !== null && state.floating.awaitsOrder() && state.floating.orderUnderWay();
     if (state.heldForText || orderComes || (state.heldOpen && openingTriggerOf(handle.session) !== null)) {
       boundHeldKeys(state, handle);
     } else {
       runHeldKeys(state, handle.session, true);
     }
-  });
+  }, awaitsItems);
 }
 
 // Whether the page still has the list as its last close left it: the batch of the open takes a Positioner's `hidden` and
@@ -5083,7 +5099,7 @@ function runHeldKeys(state: ListState, session: InteractionSession, expired: boo
   if (state.heldKeys.length === 0) {
     return;
   }
-  if (!expired && (state.floating === null || state.initialSync !== null || state.heldForTrigger !== null || state.heldForText || state.floating.awaitsOrder() || (state.heldOpen && openingTriggerOf(session) !== null))) {
+  if (!expired && (state.floating === null || state.initialSync !== null || state.heldForTrigger !== null || state.heldForText || state.floating.awaitsOrder() || (state.heldOpen && (openingTriggerOf(session) !== null || state.floating.awaitsItems())))) {
     return;
   }
   const first = state.heldKeys[0]!.handle;
@@ -5620,6 +5636,17 @@ function attachList(
     return changed;
   };
 
+  // The items the list shows and C# has not registered, but those of a list inside it.
+  const passedItems = new WeakSet<Element>();
+  const unregisteredItems = (): Element[] =>
+    [...element.querySelectorAll(LIST_ITEMS)].filter((item) => {
+      let list: (Element & { [attachedHandle]?: unknown }) | null = item.parentElement;
+      while (list !== null && list !== element && list[attachedHandle] === undefined) {
+        list = list.parentElement;
+      }
+      return (list === null || list === element) && !itemsByElement.has(item);
+    });
+
   let floatingPart: ListFloating | null = null;
   let referencePart: ListReference | null = null;
 
@@ -5639,6 +5666,15 @@ function attachList(
       awaitsOrder: () =>
         options.reportItems === true && handle.list().mountsWhileClosed === true && options.orderApplied !== true && registry.elements.length > 0,
       orderUnderWay: () => orderReports.underWay(),
+      // ADR 04 Amendments 2026-12-25, "a key over items C# has still to register". An item with an index of C#'s is part of a window that moves
+      // with the keys, which count past what it shows.
+      awaitsItems: () => {
+        if (channel.synchronous || [...items.values()].some((attached) => attached.index !== null)) {
+          return false;
+        }
+        return unregisteredItems().some((item) => !passedItems.has(item));
+      },
+      passItems: () => unregisteredItems().forEach((item) => passedItems.add(item)),
       relays: (event) =>
         handle.list().relayElement != null && event.key.startsWith('Arrow') && !isMainOrientationKey(event.key, orientationOf(handle.list())),
       opensSubmenu: (item) => itemsByElement.get(item)?.submenuTrigger === true,

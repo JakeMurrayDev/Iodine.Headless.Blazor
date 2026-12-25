@@ -1855,7 +1855,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
 
   // Keeps an arrow the list ran before C# acknowledged the report it follows.
   const keepArrow = (event: KeyboardEvent, after: number): void => {
-    if ((options.inputAck ?? 0) >= after || !isListShown()) {
+    // ADR 04 Amendments 2026-12-25, "an arrow over a list opened again before its input hears of it": the session has the open from its render.
+    if ((options.inputAck ?? 0) >= after || !(isListShown() || (isOpenAt(element) && isListRendered()))) {
       return;
     }
     if (navigationKeys.length >= MAX_KEPT_KEYS) {

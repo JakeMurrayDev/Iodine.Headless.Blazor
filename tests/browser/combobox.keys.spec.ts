@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { delayCircuit, writeClipboard } from './helpers';
+import { delayCircuit, waitForPositioned, writeClipboard } from './helpers';
 import { recorded } from './combobox.helpers';
 import { expect, test, type RenderMode } from './helpers/test';
 import { pointOf, tapAt } from './helpers/touch';
@@ -215,6 +215,26 @@ for (const keyed of [true, false]) {
   }
 }
 
+// ADR 04 Amendments 2026-12-25, "a key over items C# has still to register": a text that replaces another over a list that is there. The new
+// items show a round trip before the list knows them, and the arrow counted from the one that had stayed: Lisbon.
+for (const root of ['Combobox', 'mode="list"'] as const) {
+  for (const [pace, delay] of [[110, 50], [150, 50], [230, 100], [330, 100]] as const) {
+    test(`port: ${root}: ArrowDown and Enter behind a text that replaces another choose its first item: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, delay);
+      }
+      const fixture = await open(page, mode, root === 'Combobox' ? ROOTS.Combobox : autocomplete('list'));
+      await page.keyboard.press('l');
+      await expect(page.getByRole('option', { name: 'Oslo' })).toBeVisible();
+      // The list and its items are known to the page as well.
+      await page.waitForTimeout(10 * delay);
+      await page.keyboard.press('ControlOrMeta+a');
+      await type(page, 'b ArrowDown Enter', pace);
+      await endsAs(page, fixture, { text: 'Bern', value: 'Bern:item-press' }, 3 * delay);
+    });
+  }
+}
+
 // A press on an item comes after the keys before it: the letters of keys that still wait are not written behind its label.
 for (const root of ['mode="inline"', 'mode="both" with autoHighlight'] as const) {
   for (const [pace, delay] of [[15, 50], [75, 100]] as const) {
@@ -231,6 +251,7 @@ for (const root of ['mode="inline"', 'mode="both" with autoHighlight'] as const)
       // The letter's own answer: its completion or, without one, its value change.
       await expect.poll(async () => (await recorded(fixture, 'data-value-changes')).length).toBe(1);
       await page.waitForTimeout(3 * delay);
+      await waitForPositioned(page.getByRole('listbox').locator('xpath=ancestor-or-self::*[@data-side][last()]'));
       const box = (await oslo.boundingBox())!;
       await type(page, 'ArrowDown i', pace);
       await page.waitForTimeout(pace);
