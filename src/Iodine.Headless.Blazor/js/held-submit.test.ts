@@ -21,6 +21,8 @@ interface Field {
   type(value: string): void;
   /** The revisions of the edits sent to C#. */
   sent(): number[];
+  /** The revisions of everything sent to C#, in the order it went. */
+  told(): number[];
   /** C#'s answer to everything typed so far, or to what gave `value`; `write` is false while the hidden input has yet to take the value. */
   answer(options?: { write?: boolean; submitRevision?: number; submitValue?: string; value?: string }): void;
 }
@@ -65,6 +67,7 @@ function numberField(name: string, form: HTMLFormElement, required: boolean): Fi
     hidden,
     handle,
     sent: () => fake.reported<{ revision: number }>('OnInputChange').map((report) => report.revision),
+    told: () => fake.reports.map(({ payload }) => (payload as { revision?: number } | null)?.revision).filter((revision) => revision !== undefined),
     type(value) {
       input.value = value;
       input.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
@@ -100,6 +103,7 @@ function otpField(name: string, form: HTMLFormElement, required: boolean): Field
     hidden,
     handle,
     sent: () => fake.reported<{ revision: number }>('OnEdit').map((report) => report.revision),
+    told: () => fake.reports.map(({ payload }) => (payload as { revision?: number } | null)?.revision).filter((revision) => revision !== undefined),
     type(value) {
       const slot = slots[value.length - 1]!;
       typed = value;
@@ -461,6 +465,7 @@ describe('held-submit: the fields of one form', () => {
     it.each([
       ['typed on', () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '5', bubbles: true }))],
       ['pressed elsewhere', () => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))],
+      ['put the focus into a text without either', () => document.querySelector<HTMLInputElement>('#form input')!.focus()],
     ])('port: leaves the focus to a person who %s', async (_, goOn) => {
       const posts = recordPosts();
       const { field, reported } = refusable();
@@ -609,6 +614,21 @@ describe('held-submit: what comes behind a held submit', () => {
     await settled();
 
     expect(posts).toEqual(['form a=7 action=save', 'form a=78 action=save']);
+  });
+
+  // C# takes a report behind a later one for one it has had.
+  it('port: what the field reports as the browser refuses the submission comes behind the edits that wait', async () => {
+    const number = add('number', 'a');
+    vi.spyOn(formOf('form'), 'requestSubmit').mockImplementationOnce(() => number.element.querySelector('input')!.dispatchEvent(new FocusEvent('blur')));
+    number.type('7');
+    press();
+    number.type('78');
+    const [first] = number.told();
+
+    number.answer({ value: '7' });
+    await settled();
+
+    expect(number.told()).toEqual([first!, first! + 1, first! + 2]);
   });
 
   it('port: a code changed behind a submission goes as it was, also where the browser checks its slots', async () => {

@@ -227,7 +227,7 @@ interface HeldSubmit {
   by: PostingField | null;
   /** Runs the submit of that field. */
   post?: (submit: () => void) => void;
-  /** Whether the person pressed a key, or pressed elsewhere, since. */
+  /** Whether the person pressed a key, pressed elsewhere or went into a text since. */
   left?: boolean;
 }
 
@@ -365,9 +365,13 @@ function watch(root: EventTarget, win: Window): FieldTree {
     }
   };
 
-  const onLeave = () => {
-    for (const submit of held.values()) {
-      submit.left = true;
+  const onLeave = (event: Event) => {
+    const target = getTarget(event);
+    // A focus alone counts where the keys would go: dictation and other tools put it into a text without a press.
+    if (event.type !== 'focusin' || (isElement(target) && target.closest(TEXTS) !== null)) {
+      for (const submit of held.values()) {
+        submit.left = true;
+      }
     }
   };
   // A Combobox waits for keys its list holds as well, and the list says nothing when it has run or dropped them: while a submit is
@@ -393,8 +397,10 @@ function watch(root: EventTarget, win: Window): FieldTree {
   let pressing = false;
   const keys = new Set<string>();
   const holds = () => held.size > 0 && !overdue;
+  // Whether held submits are being issued. The browser moves the focus to a control it refuses, and the report of that comes behind the line.
+  let settling = false;
   const after = (run: () => void) => {
-    if (holds()) {
+    if (holds() || (settling && line.length > 0)) {
       line.push(run);
     } else {
       run();
@@ -461,8 +467,9 @@ function watch(root: EventTarget, win: Window): FieldTree {
   };
   const listen = (on: boolean) => {
     const change = on ? 'addEventListener' : 'removeEventListener';
-    root[change]('keydown', onLeave, true);
-    root[change]('pointerdown', onLeave, true);
+    for (const type of ['keydown', 'pointerdown', 'focusin']) {
+      root[change](type, onLeave, true);
+    }
     for (const type of ACTS) {
       root[change](type, onAct, true);
     }
@@ -485,14 +492,23 @@ function watch(root: EventTarget, win: Window): FieldTree {
   };
 
   const settle = () => {
-    for (const [form, submit] of [...held]) {
-      if (!waits(form, submit.by)) {
-        held.delete(form);
-        check();
-        if (form.isConnected) {
-          issue(form, submit);
+    if (settling) {
+      // A field that goes, or catches up, inside a submission: the next frame looks again.
+      return;
+    }
+    settling = true;
+    try {
+      for (const [form, submit] of [...held]) {
+        if (!waits(form, submit.by)) {
+          held.delete(form);
+          check();
+          if (form.isConnected) {
+            issue(form, submit);
+          }
         }
       }
+    } finally {
+      settling = false;
     }
     if (held.size === 0) {
       listen(false);
