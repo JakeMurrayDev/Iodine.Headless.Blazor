@@ -221,3 +221,9 @@ The gate runs with `retries: 0`; `--fail-on-flaky-tests` is set so that enabling
 
 - *The setting.* `browser-server` has eight shards and `browser-wasm` six, on pull requests and on `main`. No limit of these jobs was raised. `ci-workflow.test.mjs` pins that each matrix holds every shard its job divides the suite into.
 - *The red check.* It ran every title of each browser file that gained one. It now passes Playwright the added titles (`--test-list`). The time each test may take, and the job's limit, are unchanged.
+
+**2026-12-25, the red check in parts (settled by the 1.0.0 readiness work, not by the owner, who may overturn it).** The red check of [PR 559](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/pull/559) took 38 of its 45 minutes, nearly all of them for 317 browser titles, and the pull request has more now.
+
+- *The setting.* One job checks L1, L2, the generators and L3 (`--layers`). Two check L4, each half of the added titles (`--share 1/2` and `2/2`). The limit stays at 45 minutes, and no time a test may take changed.
+- *How the titles are shared.* `--share n/m` takes every m-th added name, not a stretch of the list as Playwright's `--shard` does, because the slow titles lie side by side. Each share lists the same names, so every added title is judged once. A share that is no part of a whole is refused.
+- *Pinned.* `ci-workflow.test.mjs`: the jobs cover every layer and every share.

@@ -277,6 +277,14 @@ jobs:
     if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        # The layers without a browser, then the added browser titles in equal shares (ADR 11 Amendments 2026-12-25).
+        part:
+          - "--layers l1,l2,generators,l3"
+          - "--layers l4 --share 1/2"
+          - "--layers l4 --share 2/2"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -302,7 +310,7 @@ jobs:
       - name: Run the added tests against the base branch's src/
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
-        run: node .github/scripts/red-check.mjs --base-sha "$BASE_SHA" --base-dir ../base
+        run: node .github/scripts/red-check.mjs --base-sha "$BASE_SHA" --base-dir ../base ${{ matrix.part }}
 
   # ADR 10 decision 5, ADR 11 section 1: every build of main attaches the package, after asserting its content, and the
   # JavaScript build output that the manual skip-js-build workflow reuses.
