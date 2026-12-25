@@ -3860,10 +3860,28 @@ export function holdKeysFrom(session: InteractionSession, event: KeyboardEvent, 
 export function noteInitialFocus(session: InteractionSession, toCome: () => boolean, open: boolean): void {
   const record = session as SessionRecord;
   if (open) {
+    const first = record.initialFocusToCome === null;
     record.initialFocusToCome = toCome;
+    if (first) {
+      record.events.emit(FOCUS_MANAGED_EVENT);
+    }
   } else if (record.initialFocusToCome === toCome) {
     record.initialFocusToCome = null;
   }
+}
+
+/** The session event of a focus manager that takes over the initial focus of the open popup. */
+export const FOCUS_MANAGED_EVENT = 'focusmanaged';
+
+/**
+ * Whether a press has opened the popup and no focus manager has attached yet to move the focus into it: the trigger still has it.
+ * @param session The session.
+ * @param isSubmenu Whether the popup belongs to another menu, or to a menu bar, whose menus take the focus.
+ * @returns `true` until the manager attaches.
+ */
+export function awaitsFocusManager(session: InteractionSession, isSubmenu: boolean): boolean {
+  const record = session as SessionRecord;
+  return record.open && (!isSubmenu || isBarMenu(record)) && record.initialFocusToCome === null && isClickLikeOpenEvent(record.dataRef.current.openEvent?.type, false);
 }
 
 function holdBehindAnswer(closing: readonly SessionRecord[], choice: HeldChoice): ChoiceHold {

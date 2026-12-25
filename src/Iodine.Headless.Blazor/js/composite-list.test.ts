@@ -30,7 +30,7 @@ import {
 import { stopCompositeKeyAt } from './dom';
 import { recordEarlyPresses } from './early-press';
 import { attach as attachFocusManager, enqueueFocus, isFocusQueued, resetFocusManagerState } from './focus-manager';
-import { attach as attachInteractions, claimSessionClose, COLLAPSED_REOPEN_KEY, type CollapsedReopen, getSession, hasMovedOn, resetInteractionsForTest } from './interactions';
+import { attach as attachInteractions, claimSessionClose, COLLAPSED_REOPEN_KEY, type CollapsedReopen, getSession, hasMovedOn, noteInitialFocus, resetInteractionsForTest } from './interactions';
 import { resetFrameScheduler } from './transitions';
 import type { DotNetTwin, TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
@@ -4449,6 +4449,25 @@ describe('list navigation rows without a Base UI title (port)', () => {
         await settle();
         harness.setOpen(false);
         await waitFor(() => expect(heard).toEqual(['l on the trigger', 'page click']));
+      });
+
+      // ADR 04 Amendments 2026-12-25, "the keys behind the click that opens a menu, before its focus manager attaches".
+      it.each([true, false])('the keys behind the click that opens a menu wait for its focus manager and run in it (synchronous: %s)', async (synchronous) => {
+        const harness = app({ synchronous, list: { loopFocus: true } });
+        const { reference } = harness;
+        reference.focus();
+        reference.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, detail: 1 }));
+        await settle();
+        const end = keyDown(reference, 'End');
+        const enter = keyDown(reference, 'Enter');
+        const heard: string[] = [];
+        menu(harness).addEventListener('keydown', ({ key, target }) => heard.push(`${key} on ${(target as Element).textContent}`));
+        await settle();
+        expect([end.defaultPrevented, enter.defaultPrevented, harness.activeIndex, heard]).toEqual([true, true, null, []]);
+
+        noteInitialFocus(getSession(harness.popup.token)!, () => false, true);
+        await settle();
+        expect([harness.activeIndex, heard]).toEqual([2, ['End on onetwothree', 'Enter on three']]);
       });
 
       // ADR 04 Amendments 2026-12-25, "the keys behind the arrow that opens a menu with a filter": they waited behind a press on the trigger only.

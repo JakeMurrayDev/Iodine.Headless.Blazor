@@ -30,6 +30,7 @@ import { addPreviouslyFocusedElement, enqueueFocus, isFocusQueued, tabbable } fr
 import {
   CLICK_TRIGGER_ATTRIBUTE,
   acquireSession,
+  awaitsFocusManager,
   expectTypedOpen,
   getSession,
   isDialogSession,
@@ -54,6 +55,7 @@ import {
   moveByTab,
   noteCloseRequest,
   noteListFloating,
+  FOCUS_MANAGED_EVENT,
   onSessionChange,
   OPEN_DECLINED_EVENT,
   openingTriggerOf,
@@ -2961,6 +2963,8 @@ interface ListState {
   readonly typeahead: TypeaheadState;
   readonly onOpenChange: (details: SessionOpenChangeDetails) => void;
   readonly onOpenDeclined: (lost?: boolean) => void;
+  /** Runs the keys that waited for the popup's focus manager. */
+  readonly onFocusManaged: () => void;
   /** The element the highlight was last written on, for an item change's comparison (itemsChangeHighlight). */
   highlightedItem: HTMLElement | null;
   /**
@@ -3828,8 +3832,10 @@ function createListState(session: InteractionSession, list: CompositeListOptions
         }
       }
     },
+    onFocusManaged: () => queueMicrotask(() => replayHeldKeys(state, session)),
   };
   session.events.on('openchange', state.onOpenChange);
+  session.events.on(FOCUS_MANAGED_EVENT, state.onFocusManaged);
   session.events.on(OPEN_DECLINED_EVENT, state.onOpenDeclined);
   (session.dataRef.current as ListData)[LIST_STATE] = state;
   session.dataRef.current[LIST_KEPT_KEYS_KEY] = ((to, close) => closeBehindKeptKeys(state, to, close)) satisfies CloseBehindKeptKeys;
@@ -3841,6 +3847,7 @@ function releaseListState(state: ListState, session: InteractionSession): void {
     return;
   }
   session.events.off('openchange', state.onOpenChange);
+  session.events.off(FOCUS_MANAGED_EVENT, state.onFocusManaged);
   session.events.off(OPEN_DECLINED_EVENT, state.onOpenDeclined);
   state.focusFrame.cancel();
   state.waitFrame.cancel();
@@ -4397,7 +4404,7 @@ function holdingOpenOf(state: ListState, handle: ListHandle): boolean | null {
   }
   const waits = state.floating === null || state.floating.awaitsOrder() || (state.heldForText && state.heldKeys.length > 0);
   if (isOpen(state, handle.session)) {
-    return waits || state.stopReopenWatch !== null || isLeftClosed(state.floating!.element) || placementOf(state, handle)?.awaited() === true ? true : null;
+    return waits || awaitsPopupFocus(state, handle) || state.stopReopenWatch !== null || isLeftClosed(state.floating!.element) || placementOf(state, handle)?.awaited() === true ? true : null;
   }
   const list = handle.list();
   if (list.mountsWhileClosed !== true || list.typeahead == null || list.typeahead.labels != null) {
@@ -4405,6 +4412,12 @@ function holdingOpenOf(state: ListState, handle: ListHandle): boolean | null {
   }
   return waits ? false : null;
 }
+
+// ADR 04 Amendments 2026-12-25, "the keys behind the click that opens a menu, before its focus manager attaches": Base UI's popup has the
+// focus from the open's commit. Until then the trigger has it, which acts on some of the popup's keys and not on others, and a bar on
+// Home and End. A highlighted item takes the focus itself, and a submenu's trigger keeps it.
+const awaitsPopupFocus = (state: ListState, handle: ListHandle): boolean =>
+  state.activeIndex === null && handle.element !== state.floating?.element && handle.list().virtual !== true && awaitsFocusManager(handle.session, handle.list().nested === true);
 
 // What the list makes of a key while it holds them: a navigation key of the open list (stopped, as its navigation stops
 // it), a typeahead character (stopped while open, as useTypeahead.ts:156-160 stops it, and left to the element while
@@ -5073,7 +5086,8 @@ function runHeldKeys(state: ListState, session: InteractionSession, expired: boo
   if (!expired && (state.floating === null || state.initialSync !== null || state.heldForTrigger !== null || state.heldForText || state.floating.awaitsOrder() || (state.heldOpen && openingTriggerOf(session) !== null))) {
     return;
   }
-  if (!expired && (awaitsShow(state, session) || (state.heldOpen && isOpen(state, session) && placementOf(state, state.heldKeys[0]!.handle)?.awaited() === true))) {
+  const first = state.heldKeys[0]!.handle;
+  if (!expired && (awaitsShow(state, session) || (state.heldOpen && isOpen(state, session) && (awaitsPopupFocus(state, first) || placementOf(state, first)?.awaited() === true)))) {
     return;
   }
   const held = state.heldKeys;

@@ -335,6 +335,17 @@ for (const [row, speeds] of ROWS) {
   define(row, speeds, click);
 }
 // ADR 04 Amendments 2026-12-25, "a page's first popup opens before its scripts": the first popup loads its scripts, on WebAssembly with the open.
+// ADR 04 Amendments 2026-12-25, "the keys behind the click that opens a menu, before its focus manager attaches": the trigger has the focus until
+// then. It lost some of the menu's keys, its bar acted on Home and End, and an Enter closed the menu.
+const BEHIND_CLICK: typeof REOPENED = [
+  ['Menu', { case: 'menu' }, '@trigger End Enter', { open: false, ran: 'Print' }],
+  ['Menubar', { case: 'menubar' }, '@trigger End Enter', { open: false, ran: 'Open' }],
+  ['Menubar', { case: 'menubar' }, '@trigger ArrowUp Enter', { open: false, ran: 'Open' }],
+  ['Menubar', { case: 'menubar' }, '@trigger Tab', { open: false, focus: 'check' }],
+];
+for (const row of BEHIND_CLICK) {
+  define(row, [[150, 0], [220, 0]], click, 'focus-manager', []);
+}
 for (const late of ['popup', 'portal', 'positioning']) {
   define(['Select', { case: 'select' }, '@trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press' }], [[30, 50], [75, 50], [150, 50]], click, late, '@coverage-server');
 }
