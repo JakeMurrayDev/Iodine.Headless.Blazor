@@ -1824,7 +1824,7 @@ describe('FloatingFocusManager', () => {
         expect(manager.fake.reported(FOCUS_OUT_CLOSE_REPORT)).toHaveLength(0);
       });
 
-      it('port: a handle that saw the popup open leaves the return to its close', async () => {
+      it('port: a handle that saw the popup open leaves the return to its close', { tags: ['coverage'] }, async () => {
         const app = renderApp();
         app.reference.focus();
         const manager = app.open({}, {});
@@ -1881,23 +1881,25 @@ describe('FloatingFocusManager', () => {
 
       // The second review of 2026-12-23: the focus stayed on such a guard for good, as nobody was going to run it. A Select has no
       // trigger guards, so the one beside its trigger is the portal's; and a Popover's own had run while the portal hid the popup.
-      it.each([
-        ['the portal\'s own guard beside the trigger', (guard: HTMLElement) => guard.setAttribute('data-type', 'outside')],
-        ['a trigger\'s guard that its handle has run', hearTriggerGuard],
-      ] as const)('port: the initial focus takes a Tab that stands on %s', async (_, prepare) => {
-        const app = renderApp({ modal: false });
-        const guard = insideGuard();
-        guard.removeAttribute('data-type');
-        prepare(guard);
-        app.reference.after(guard);
-        app.reference.focus();
-        guard.focus();
+      for (const [on, prepare, tags] of [
+        ['the portal\'s own guard beside the trigger', (guard) => guard.setAttribute('data-type', 'outside'), ['coverage']],
+        ['a trigger\'s guard that its handle has run', hearTriggerGuard, []],
+      ] as [string, (guard: HTMLElement) => void, string[]][]) {
+        it(`port: the initial focus takes a Tab that stands on ${on}`, { tags }, async () => {
+          const app = renderApp({ modal: false });
+          const guard = insideGuard();
+          guard.removeAttribute('data-type');
+          prepare(guard);
+          app.reference.after(guard);
+          app.reference.focus();
+          guard.focus();
 
-        app.open();
-        await settle();
+          app.open();
+          await settle();
 
-        expect(app.floating.contains(document.activeElement)).toBe(true);
-      });
+          expect(app.floating.contains(document.activeElement)).toBe(true);
+        });
+      }
     });
   });
 
@@ -3858,7 +3860,7 @@ describe('FloatingFocusManager', () => {
       });
 
       for (const left of [false, true]) {
-        it(`port: a press closed the popup, ${left ? 'and it left the page' : 'still in the page'}, before the manager came: the focus returns to the element that had it before the press`, { tags: left ? [] : ['coverage'] }, async () => {
+        it(`port: a press closed the popup, ${left ? 'and it left the page' : 'still in the page'}, before the manager came: the focus returns to the element that had it before the press`, async () => {
           const { floating, popup } = sessionApp();
           const { dispose } = popup.attachFloating(floating);
           const own = element('button', 'own');
@@ -3889,7 +3891,7 @@ describe('FloatingFocusManager', () => {
         });
       }
 
-      it('port: takes its initial focus in the next open', async () => {
+      it('port: takes its initial focus in the next open', { tags: ['coverage'] }, async () => {
         const { floating, one, popup, outer } = await lateManagers();
         popup.setOpen(false);
         floating.removeAttribute('data-open');
@@ -4033,7 +4035,7 @@ describe('FloatingFocusManager', () => {
       });
 
       // ADR 04 Amendments 2026-12-25, "a focus that is in the popup already": the arrow waited, and the arrow that moves the caret dropped it.
-      it('port: on Server a key in the popup acts at once where the focus came there ahead of the popup\'s own', async () => {
+      it('port: on Server a key in the popup acts at once where the focus came there ahead of the popup\'s own', { tags: ['coverage'] }, async () => {
         const app = opening();
         app.trigger.click();
         await settle();
@@ -4092,7 +4094,7 @@ describe('FloatingFocusManager', () => {
         expect([repeated.defaultPrevented, app.heard]).toEqual([true, []]);
       });
 
-      it('port: on Server an Escape right behind the press closes the popup, and the keys behind it act on the trigger', { tags: ['coverage'] }, async () => {
+      it('port: on Server an Escape right behind the press closes the popup, and the keys behind it act on the trigger', async () => {
         const app = opening();
         app.popup.line.set('slow');
         app.trigger.click();

@@ -236,7 +236,7 @@ describe('number-field module: the input role', () => {
       expect(key(input, { key: '.' }).defaultPrevented).toBe(false);
     });
 
-    it('port: ArrowUp and ArrowDown, with Alt or Shift too, are prevented and reported as steps with the event (NUM-KEY-01)', { tags: ['coverage'] }, () => {
+    it('port: ArrowUp and ArrowDown, with Alt or Shift too, are prevented and reported as steps with the event (NUM-KEY-01)', () => {
       const { input, fake } = mount(EN_US, {}, '1.5');
 
       const up = key(input, { key: 'ArrowUp' });

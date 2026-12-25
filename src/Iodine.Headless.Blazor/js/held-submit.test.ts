@@ -155,7 +155,7 @@ describe('held-submit: the fields of one form', () => {
   for (const [first, second] of pairs) {
     for (const required of [true, false]) {
       for (const order of ['first', 'second'] as const) {
-        it(`port: a submit waits for both fields, ${first} then ${second}${required ? ', required' : ''}, the ${order} answered first`, { tags: !required && first === second ? ['coverage'] : [] }, async () => {
+        it(`port: a submit waits for both fields, ${first} then ${second}${required ? ', required' : ''}, the ${order} answered first`, async () => {
           const fields = [add(first, 'a', { required }), add(second, 'b', { required })] as const;
           const posts = recordPosts();
           fields[0].type(last(first));
@@ -230,7 +230,7 @@ describe('held-submit: the fields of one form', () => {
     expect(posts).toHaveLength(2);
   });
 
-  it('port: a form that is not checked stays so, and one that is gets its check back', { tags: ['coverage'] }, async () => {
+  it('port: a form that is not checked stays so, and one that is gets its check back', async () => {
     const [form, other] = [formOf('form'), formOf('other')];
     form.noValidate = true;
     const fields = [add('number', 'a'), add('number', 'b', { form: other })];
@@ -251,7 +251,7 @@ describe('held-submit: the fields of one form', () => {
     expect([form.noValidate, other.noValidate]).toEqual([true, false]);
   });
 
-  it('port: a submit whose last answer came during the press is checked by the browser', { tags: ['coverage'] }, async () => {
+  it('port: a submit whose last answer came during the press is checked by the browser', async () => {
     const number = add('number', 'a', { required: true });
     const posts = recordPosts();
     number.type('-');
@@ -263,7 +263,7 @@ describe('held-submit: the fields of one form', () => {
     expect(posts).toEqual([]);
   });
 
-  it('port: a form submits while a field of another form on the page is unanswered', { tags: ['coverage'] }, async () => {
+  it('port: a form submits while a field of another form on the page is unanswered', async () => {
     const number = add('number', 'a');
     add('number', 'b', { form: formOf('other') });
     const posts = recordPosts();
@@ -333,7 +333,7 @@ describe('held-submit: the fields of one form', () => {
   }
 
   // A lost circuit disposes each handle in turn (`disposeOnLost`), and no answer comes.
-  it('port: a held submit goes once the last field that holds it lost its connection', { tags: ['coverage'] }, async () => {
+  it('port: a held submit goes once the last field that holds it lost its connection', async () => {
     const [first, second] = [add('number', 'a'), add('number', 'b')];
     const posts = recordPosts();
     first.type('7');
@@ -411,7 +411,7 @@ describe('held-submit: the fields of one form', () => {
     expect(posts).toEqual(['form a=78 action=save']);
   });
 
-  it('port: a value C# wrote to the hidden input meanwhile stays when that wait ends', { tags: ['coverage'] }, () => {
+  it('port: a value C# wrote to the hidden input meanwhile stays when that wait ends', () => {
     vi.useFakeTimers();
     const number = add('number', 'a', { required: true });
     const posts = recordPosts();
@@ -426,7 +426,7 @@ describe('held-submit: the fields of one form', () => {
     expect(posts).toEqual(['form a=8 action=save']);
   });
 
-  it('port: a report that is answered is not sent again while a person types on', { tags: ['coverage'] }, () => {
+  it('port: a report that is answered is not sent again while a person types on', () => {
     vi.useFakeTimers();
     const field = add('number', 'a');
     recordPosts();
@@ -512,13 +512,12 @@ describe('held-submit: the fields of one form', () => {
   });
 
   // The review's third P3 group: by the time the submit goes, the button can be another than it was at the press.
-  for (const { how, change, expected, held } of [
-    { how: 'is disabled', change: (button: HTMLButtonElement) => (button.disabled = true), expected: 'form a=7 action=save', held: false },
-    { how: 'submits no more', change: (button: HTMLButtonElement) => (button.type = 'button'), expected: 'form a=7', held: true },
-    { how: 'left the form', change: (button: HTMLButtonElement) => button.remove(), expected: 'form a=7', held: true },
+  for (const { how, change, expected } of [
+    { how: 'is disabled', change: (button: HTMLButtonElement) => (button.disabled = true), expected: 'form a=7 action=save' },
+    { how: 'submits no more', change: (button: HTMLButtonElement) => (button.type = 'button'), expected: 'form a=7' },
+    { how: 'left the form', change: (button: HTMLButtonElement) => button.remove(), expected: 'form a=7' },
   ]) {
-    // `held` names what already held before the fix.
-    it(`port: a held submit whose button ${how} goes`, { tags: held ? ['coverage'] : [] }, async () => {
+    it(`port: a held submit whose button ${how} goes`, async () => {
       const field = add('number', 'a');
       const posts = recordPosts();
       const button = document.getElementById('go') as HTMLButtonElement;
@@ -534,7 +533,7 @@ describe('held-submit: the fields of one form', () => {
     });
   }
 
-  it('port: a submit the page prevented is not held, and goes nowhere', { tags: ['coverage'] }, async () => {
+  it('port: a submit the page prevented is not held, and goes nowhere', async () => {
     // A listener added before the field's own on the same target has its say first.
     window.addEventListener('submit', (event) => event.preventDefault(), { capture: true, once: true });
     const field = add('number', 'a');
@@ -547,7 +546,7 @@ describe('held-submit: the fields of one form', () => {
     expect(posts).toEqual([]);
   });
 
-  it('port: a held submit of a form taken out of the page goes nowhere', { tags: ['coverage'] }, async () => {
+  it('port: a held submit of a form taken out of the page goes nowhere', async () => {
     const field = add('number', 'a');
     const posts = recordPosts();
     const form = formOf('form');

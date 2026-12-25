@@ -444,7 +444,7 @@ describe('slider module: a form submitted behind a change', () => {
     expect(sent).toEqual([wanted, wanted]);
   });
 
-  it('port: a slider that goes away holds no submission', async () => {
+  it('port: a slider that goes away holds no submission', { tags: ['coverage'] }, async () => {
     const { inputs, submit, sent, handle } = mountInForm();
 
     key(inputs[0]!, 'ArrowRight');
@@ -454,7 +454,7 @@ describe('slider module: a form submitted behind a change', () => {
     await vi.waitFor(() => expect(sent).toEqual(['volume=26']));
   });
 
-  it('port: on WebAssembly a change is answered inside the key, so a submission goes at once', () => {
+  it('port: on WebAssembly a change is answered inside the key, so a submission goes at once', { tags: ['coverage'] }, () => {
     const { inputs, submit, sent } = mountInForm(true);
 
     key(inputs[0]!, 'ArrowRight');
@@ -945,7 +945,7 @@ describe('a request the connection took', () => {
     expect(fake.reported('OnValueRequest')).toHaveLength(3);
   });
 
-  it('port: is sent once when C# took it', async () => {
+  it('port: is sent once when C# took it', { tags: ['coverage'] }, async () => {
     const { inputs, fake } = mount();
     key(inputs[0]!, 'ArrowRight');
     await vi.advanceTimersByTimeAsync(60_000);

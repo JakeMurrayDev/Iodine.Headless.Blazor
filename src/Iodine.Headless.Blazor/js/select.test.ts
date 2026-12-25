@@ -1442,7 +1442,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
   });
 
   // On Server a list shows a round trip before its session hears of the open. Nothing closes it.
-  it('port: on Server a press on an item of a list that shows before its session has heard of the open goes at once', async () => {
+  it('port: on Server a press on an item of a list that shows before its session has heard of the open goes at once', { tags: ['coverage'] }, async () => {
     const { item, fake, heard, acknowledge } = await render();
     acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number, true);
     const popup = createPopupHarness();
@@ -1459,7 +1459,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
 
   // The dialog Blazor shows while the connection is away takes the focus, and the list asks for its close. The person closed nothing, and still
   // sees the list once the dialog has gone.
-  it('port: on Server a press on an item of a list that closes because the dialog of the lost connection took the focus goes at once', async () => {
+  it('port: on Server a press on an item of a list that closes because the dialog of the lost connection took the focus goes at once', { tags: ['coverage'] }, async () => {
     const { item, fake, heard, acknowledge } = await render();
     acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number, true);
     const popup = createPopupHarness();
@@ -1827,7 +1827,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
       popup.dispose();
     });
 
-    it('port: on Server the keys behind a choice whose close the application refused go on in the list', async () => {
+    it('port: on Server the keys behind a choice whose close the application refused go on in the list', { tags: ['coverage'] }, async () => {
       const { item, heard, popup, answer } = await chosen();
       type(item, 'l');
       answer(false);
@@ -1940,7 +1940,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
       popup.dispose();
     });
 
-    it('port: on Server a press held behind an answered choice goes on when the closed list goes with its positioner', async () => {
+    it('port: on Server a press held behind an answered choice goes on when the closed list goes with its positioner', { tags: ['coverage'] }, async () => {
       const { trigger, heard, popup, leave, answer } = await chosen();
       press(trigger);
       answer();
@@ -1971,7 +1971,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
 
   // The same run, the close and the acknowledgement in one packet: the closed popup lets a press through once `positioning`'s
   // observer has seen the close, a microtask after the packet. The press made again inside it chose the item over the trigger.
-  it('port: on Server a press held behind a choice is made again after the page has seen the close that came in the same packet', async () => {
+  it('port: on Server a press held behind a choice is made again after the page has seen the close that came in the same packet', { tags: ['coverage'] }, async () => {
     const { trigger, item, fake, heard, putUnder, acknowledge } = await render();
     putUnder(item);
     press(trigger);
@@ -1987,7 +1987,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
   // says it is open, and the press on it waited then too, with no choice made by a key.
   // Found by reading, 2026-12-24: the listeners went with the last Select, so the release was not heard, the hold never ended, and every
   // later press of the page ran one press late.
-  it('port: on Server a press held as the last Select leaves the page holds no later press', async () => {
+  it('port: on Server a press held as the last Select leaves the page holds no later press', { tags: ['coverage'] }, async () => {
     const first = await render();
     first.trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, button: 0, buttons: 1 }));
     first.leave();
@@ -2012,7 +2012,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     expect(heard).toEqual(['trigger pointerdown', 'trigger mousedown', 'trigger pointerup', 'trigger mouseup', 'trigger click']);
   });
 
-  it('port: on Server a press on a list that shows open before its update goes on at once, with no choice made by a key', () => {
+  it('port: on Server a press on a list that shows open before its update goes on at once, with no choice made by a key', { tags: ['coverage'] }, () => {
     const trigger = document.createElement('button');
     const positioner = document.createElement('div');
     const popup = document.createElement('div');
@@ -2030,7 +2030,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     expect(heard).toEqual(['item pointerdown']);
   });
 
-  it('port: on Server a press on the list as it opens again after an acknowledged choice goes on at once', async () => {
+  it('port: on Server a press on the list as it opens again after an acknowledged choice goes on at once', { tags: ['coverage'] }, async () => {
     const { item, fake, heard, acknowledge } = await render();
     acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
     // The next open's render, a round trip before its update.
@@ -2070,7 +2070,7 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     expect([heard, document.activeElement]).toEqual([['notes', 'notes'], notes]);
   });
 
-  it('port: on WebAssembly a press right behind an Enter that chose goes on at once, the choice committed inside the key', async () => {
+  it('port: on WebAssembly a press right behind an Enter that chose goes on at once, the choice committed inside the key', { tags: ['coverage'] }, async () => {
     const { trigger, heard } = await render(true);
     press(trigger);
     expect(heard).toEqual(['trigger pointerdown', 'trigger mousedown', 'trigger pointerup', 'trigger mouseup', 'trigger click']);

@@ -453,7 +453,7 @@ describe('control', () => {
 
   // The second review of the lost answers, 2026-12-17: a server that is seconds behind answers an early letter long after the last
   // one. No wait, however long, makes that answer newer than what the person typed.
-  it('port: a controlled value older than the last input is not written however late it comes', { tags: ['coverage'] }, () => {
+  it('port: a controlled value older than the last input is not written however late it comes', () => {
     vi.useFakeTimers();
     const element = input('<input id="control" value="" />');
     const { handle } = attachControl(element, { controlled: true, value: '' });

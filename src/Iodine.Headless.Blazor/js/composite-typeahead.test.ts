@@ -535,7 +535,7 @@ describe('typeahead before the list attaches (port)', () => {
     expect([harness.matches.map((match) => match.index), harness.openRequests]).toEqual([[0, 2], []]);
   });
 
-  it('port: an arrow a closed list holds alone is dropped when focus leaves the reference', { tags: ['coverage'] }, () => {
+  it('port: an arrow a closed list holds alone is dropped when focus leaves the reference', () => {
     const harness = menu({ list: { typeahead: { resetMs: 750, skip: 'attribute' }, mountsWhileClosed: true } });
     const outside = document.createElement('button');
     document.body.append(outside);

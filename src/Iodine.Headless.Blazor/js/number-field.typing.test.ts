@@ -126,7 +126,7 @@ describe('number-field module: the edit in a report (NUM-EVT-15)', () => {
     expect(edits(fake)).toMatchObject([{ insert: '1', erase: 0 }, { insert: '2', erase: 0 }, { insert: '3', erase: 2 }]);
   });
 
-  it('port: a text written whole, by a script or the autofill of the browser, is reported without an edit', { tags: ['coverage'] }, () => {
+  it('port: a text written whole, by a script or the autofill of the browser, is reported without an edit', () => {
     const { input, fake } = mount('5');
     input.value = '8';
     input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertReplacementText' }));
@@ -154,7 +154,7 @@ describe('number-field module: the edit in a report (NUM-EVT-15)', () => {
     expect(changes(fake).map(({ text }) => text)).toEqual(['12']);
   });
 
-  it('port: a text committed in one step, with no input during the composition, is reported once', { tags: ['coverage'] }, () => {
+  it('port: a text committed in one step, with no input during the composition, is reported once', () => {
     const { input, fake } = mount('1');
     input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
     input.value = '12';
@@ -207,7 +207,7 @@ describe('number-field module: the caret under an unanswered step (NUM-KEY-01)',
     expect(changes(fake)[2]).toMatchObject({ revision: 4, seen: 3 });
   });
 
-  it('port: stays where it is when the answer changed nothing (a step at a bound)', { tags: ['coverage'] }, () => {
+  it('port: stays where it is when the answer changed nothing (a step at a bound)', () => {
     const { input, fake, update } = mount('15');
     input.setSelectionRange(1, 1);
     key(input, 'ArrowUp');
@@ -230,7 +230,7 @@ describe('number-field module: the caret under an unanswered step (NUM-KEY-01)',
     expect(caret(input)).toEqual([1, 1]);
   });
 
-  it('port: goes behind a pasted text, also when that is the text it replaced', { tags: ['coverage'] }, () => {
+  it('port: goes behind a pasted text, also when that is the text it replaced', () => {
     const { input, update } = mount('5');
     input.setSelectionRange(0, 1);
     const event = new Event('paste', { bubbles: true, cancelable: true });
@@ -352,14 +352,14 @@ describe('number-field module: the caret under an unanswered step (NUM-KEY-01)',
     expect(changes(fake)).toHaveLength(4);
   });
 
-  it("port: the app's own change puts the caret at the end, as the browser does", { tags: ['coverage'] }, () => {
+  it("port: the app's own change puts the caret at the end, as the browser does", () => {
     const { input, update } = mount('15');
     input.setSelectionRange(1, 1);
     update('1,234', 0, 1);
     expect(caret(input)).toEqual([5, 5]);
   });
 
-  it('port: an input without the focus keeps its selection to itself', { tags: ['coverage'] }, () => {
+  it('port: an input without the focus keeps its selection to itself', () => {
     const { input, update } = mount('15', { focus: false });
     input.setSelectionRange(0, 1);
     update('15', 0, 1);
@@ -453,7 +453,7 @@ describe('number-field module: what the person typed before the module attached 
     expect(fake.reported('OnInputBlur')).toMatchObject([{ revision: 2 }]);
   });
 
-  it('port: a read-only field gets its text back, and an untouched one reports nothing', { tags: ['coverage'] }, () => {
+  it('port: a read-only field gets its text back, and an untouched one reports nothing', () => {
     const { input, fake } = mount('5', { shown: '577', focus: false, gate: { readOnly: true } });
     expect(input.value).toBe('5');
     expect(fake.reports).toEqual([]);
