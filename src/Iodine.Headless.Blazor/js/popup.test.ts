@@ -44,8 +44,15 @@ const session = vi.hoisted(() => ({
     },
   },
 }));
+const opens = vi.hoisted(() => new Set<() => void>());
 vi.mock('./interactions', () => ({
   setTabMove: () => {},
+  onSessionOpened: (listener: () => void) => {
+    opens.add(listener);
+    return () => {
+      opens.delete(listener);
+    };
+  },
   getSession: (token: string) => (token === session.token ? session : { token }),
   acquireSession: () => {
     session.references += 1;
@@ -773,6 +780,43 @@ describe('the viewport attached before the portal\'s move', () => {
     handles.push(module.attach(rendered.viewport, JSON.stringify(openViewport), twin.twin));
     expect(rendered.viewport.querySelectorAll('[data-previous]')).toHaveLength(1);
     expect(twin.reported<PopupViewportReport>(module.VIEWPORT_REPORT)).toEqual([{ activationDirection: 'right down', transitioning: true }]);
+  });
+
+  // ADR 04 Amendments 2026-12-25, "a page's first popup finds its scripts loaded": the page fetched the module before the popup opened, so
+  // its load finds no Viewport, and C#'s first attach still comes a round trip after the Viewport.
+  it('port: a viewport that comes after the module morphs a trigger change rendered before C#\'s first attach, which adopts it', async () => {
+    opens.clear();
+    const module = await loadModule();
+    const rendered = renderInsertedViewport(false);
+    activate(rendered, 0);
+    // On Server C#'s commit of the open comes ahead of its render.
+    opens.forEach((opened) => opened());
+    document.body.appendChild(rendered.node);
+    flushFrames();
+    expect(rendered.positioner.style.getPropertyValue('--positioner-width')).toBe('120px');
+
+    activate(rendered, 1);
+    remount(rendered, 'Two');
+    await settle();
+    expect(rendered.viewport.firstElementChild!.hasAttribute('data-previous')).toBe(true);
+    expect(rendered.viewport.getAttribute('data-activation-direction')).toBe('right down');
+
+    const twin = createFakeTwin();
+    handles.push(module.attach(rendered.viewport, JSON.stringify(openViewport), twin.twin));
+    expect(twin.reported<PopupViewportReport>(module.VIEWPORT_REPORT)).toEqual([{ activationDirection: 'right down', transitioning: true }]);
+    // C# has the module from here on, and its attaches come before any later change.
+    expect(opens.size).toBe(0);
+  });
+
+  it('port: a module that comes before the page\'s first popup looks for a viewport for a bounded time', { tags: ['coverage'] }, async () => {
+    opens.clear();
+    await loadModule();
+    opens.forEach((opened) => opened());
+    let looks = 0;
+    for (; frames.length > 0 && looks < 1_000; looks += 1) {
+      flushFrames();
+    }
+    expect(looks).toBeLessThanOrEqual(60);
   });
 
   it('port: a role the module attached at its load ends when C# attaches the element in another role, when the session closes, or after its bound', async () => {

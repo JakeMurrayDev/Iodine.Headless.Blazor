@@ -1350,7 +1350,8 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
       record.events.emit('openchange', details);
     }
   }
-  if (open && !record.open) {
+  const opened = open && !record.open;
+  if (opened) {
     openCounter += 1;
     record.openOrder = openCounter;
     record.focusBeforePress = null;
@@ -1416,6 +1417,9 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
     notifyPositionListeners(record);
   }
   notifySessionChange(record);
+  if (opened) {
+    [...openedListeners].forEach((listener) => listener());
+  }
   if (!record.open) {
     // A committed closed state ends any close a module dropped meanwhile, as Base UI's later close finds the popup closed.
     if (before === null && (!closeWasInFlight || record.closeInFlight !== null)) {
@@ -2551,6 +2555,20 @@ export function onSessionChange(session: InteractionSession, listener: () => voi
   record.changeListeners.add(listener);
   return () => {
     record.changeListeners.delete(listener);
+  };
+}
+
+const openedListeners = new Set<() => void>();
+
+/**
+ * Subscribes to the opens of every session: called after C#'s commit of an open is applied, which can be ahead of the open's render.
+ * @param listener The listener.
+ * @returns The unsubscribe function.
+ */
+export function onSessionOpened(listener: () => void): Cleanup {
+  openedListeners.add(listener);
+  return () => {
+    openedListeners.delete(listener);
   };
 }
 
@@ -9383,8 +9401,26 @@ function attachSession(token: string, initialOptions: InteractionsOptions, twinR
   return handle;
 }
 
+// ADR 04 Amendments 2026-12-25, "a page's first popup finds its scripts loaded": the modules every popup needs, fetched once the page has a
+// popup's trigger. The URLs are the ones C# imports them by, so an import map gives both the same module.
+const POPUP_MODULES = ['popup', 'portal', 'positioning', 'focus-manager', 'transitions'];
+let popupModulesAsked = false;
+
+function fetchPopupModules(): void {
+  if (popupModulesAsked) {
+    return;
+  }
+  popupModulesAsked = true;
+  for (const name of POPUP_MODULES) {
+    import(/* @vite-ignore */ new URL(`./_content/Iodine.Headless.Blazor/js/${name}.js`, document.baseURI).href).catch(() => {
+      // C# imports the module again with the first popup, and reports one that is missing.
+    });
+  }
+}
+
 function attachTrigger(element: HTMLElement, token: string, initialOptions: InteractionsOptions, twinReference: DotNetTwin): TwinHandle {
   const record = acquireRecord(token);
+  fetchPopupModules();
   let triggerId = initialOptions.trigger?.triggerId ?? element.id;
   record.triggers.set(triggerId, element);
   const handle = composeHandle(

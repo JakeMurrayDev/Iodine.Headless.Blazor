@@ -27,7 +27,7 @@
 import { activeElement, cutoutPolygon, getCssDimensions, isShadowRoot, observeBackdropInsertions, ownerDocument, ownerWindow, stopCompositeKeyAt, styleWriter, type Dimensions, type StyleLayer, isPartOpen, OVERRIDDEN_MARKER } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
 import { getTabbableNearElement, guardFocusOrigin, hearTriggerGuard, isOutsideEvent, noteGuardFocus } from './focus-manager';
-import { acquireSession, awaitSessionAnswer, claimSessionClose, getSession, nameRelayTrigger, releaseSession, type InteractionSession } from './interactions';
+import { acquireSession, awaitSessionAnswer, claimSessionClose, getSession, nameRelayTrigger, onSessionOpened, releaseSession, type InteractionSession } from './interactions';
 import { platform } from './platform';
 import { readPlacement } from './positioning';
 import { acquireScrollLock } from './scroll-lock';
@@ -260,6 +260,7 @@ function attachHandle(
     return existing;
   }
 
+  stopAttachingAtOpens();
   const channel = createTwinChannel(twinReference);
   const options = parseOptions<PopupOptions>(optionsJson);
   const releaseBackdropObserver = observeBackdropInsertions(ownerDocument(element));
@@ -1250,11 +1251,36 @@ function attachLoadedViewport(element: AttachedElement): void {
   role.update(options, undefined);
 }
 
-// One query when the module loads; nothing after.
+function attachLoadedViewports(): boolean {
+  const viewports = document.querySelectorAll<HTMLElement>(`[${VIEWPORT_MARKER}]`);
+  viewports.forEach(attachLoadedViewport);
+  return viewports.length > 0;
+}
+
+// ADR 04 Amendments 2026-12-25, "a page's first popup finds its scripts loaded": a page that fetched the module before its first popup has no
+// Viewport yet when it loads, and C#'s first import still takes a round trip on Server. Until C# attaches a first time, each open looks for
+// one: C#'s commit of an open can reach the page ahead of its render, so once a frame for about a second.
+const OPENING_FRAMES = 60;
+const openingFrame = createFrameSlot();
+const stopListeningToOpens = onSessionOpened(() => {
+  let left = OPENING_FRAMES;
+  const look = (): void => {
+    if (!attachLoadedViewports() && left > 0) {
+      left -= 1;
+      openingFrame.request(look);
+    }
+  };
+  look();
+});
+
+function stopAttachingAtOpens(): void {
+  stopListeningToOpens();
+  openingFrame.cancel();
+}
+
+// One query when the module loads.
 if (typeof document !== 'undefined') {
-  for (const element of document.querySelectorAll<HTMLElement>(`[${VIEWPORT_MARKER}]`)) {
-    attachLoadedViewport(element);
-  }
+  attachLoadedViewports();
 }
 
 // Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.

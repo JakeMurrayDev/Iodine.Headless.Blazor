@@ -298,6 +298,35 @@ export function viewportConformanceTests(config: ViewportConformanceConfig): voi
         await expect(getContent(page, 'Content 2')).toBeVisible();
       });
 
+      // ADR 04 Amendments 2026-12-25, "a page's first popup finds its scripts loaded": what is left, a known limitation. Blazor has replaced the
+      // first trigger's content before the script could keep it, so there is nothing to animate from, and nothing comes back later.
+      if (!only) {
+        test('port: a move to another trigger before js/popup.js has come changes the content without an animation, then and later', { tag: '@coverage' }, async ({ page, mode }) => {
+          let release = (): void => {};
+          const released = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          await page.route(/\/js\/popup[.][^/]*js$/, async (route) => {
+            await released;
+            await route.continue();
+          });
+          await renderPositionedTriggers(page, mode, { top: 10, left: 10 }, { top: 100, left: 200 }, '0.3s');
+          const activate = (number: number) => (openOn === 'click' ? getTrigger(page, number).click() : getTrigger(page, number).focus());
+
+          await activate(1);
+          await expect(getContent(page, 'Content 1')).toBeVisible();
+          await recordViewport(page);
+          await activate(2);
+          await expect(getContent(page, 'Content 2')).toBeVisible();
+          await expect(getContent(page, 'Content 1')).toHaveCount(0);
+
+          release();
+          await waitForHandle(getViewport(page), 'iodine.popup.handle', 'iodine.popup.loadedViewport');
+          await waitFrames(page, 4);
+          expect((await viewportRecords(page)).filter((record) => record.transitioning || record.previous !== null)).toEqual([]);
+        });
+      }
+
       morph('sets `data-activation-direction` from the previous to the new trigger', async ({ page, mode }) => {
         // `getActivationDirection` unit tests cover every direction and the tolerance.
         // This case checks the measured trigger centers reach the attribute.

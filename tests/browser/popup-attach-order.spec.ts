@@ -5,7 +5,7 @@
 // and so are Popover's, which has no second render while it is closed.
 import { type Locator, type Route } from '@playwright/test';
 import { expect, Fixture, fixtureUrl, isScrollLocked, test, type Page, type RenderMode } from './helpers';
-import { settle } from './suites/popupFixture';
+import { gotoPopupFixture, settle } from './suites/popupFixture';
 
 /** Holds back one script of the library until the returned function runs, and tells whether the page asked for it. */
 async function hold(page: Page, script: string): Promise<{ asked: () => number; release: () => Promise<void> }> {
@@ -91,4 +91,55 @@ test.describe('js/popup.js loads after the popup opened', () => {
       expect(await reached(button)).toBe(true);
     });
   }
+});
+
+// ADR 04 Amendments 2026-12-25, "a page's first popup finds its scripts loaded".
+test.describe('the scripts of a page\'s first popup', () => {
+  const MODULES = ['focus-manager', 'popup', 'portal', 'positioning', 'transitions'];
+
+  /** Notes the first popup's scripts as the page asks for them, one entry per request. */
+  const watchModules = (page: Page): string[] => {
+    const asked: string[] = [];
+    page.on('request', (request) => {
+      const name = /\/js\/([a-z-]+)[.][^/]*js$/.exec(new URL(request.url()).pathname)?.[1];
+      if (name !== undefined && MODULES.includes(name)) {
+        asked.push(name);
+      }
+    });
+    return asked;
+  };
+
+  for (const [popup, query, role] of [['Select', 'select', 'listbox'], ['Menu', 'menu', 'menu'], ['Popover', 'popover', 'dialog'], ['Dialog', 'dialog', 'dialog']] as const) {
+    test(`port: a page with a ${popup} fetches them before the first open, each once`, async ({ page, mode }) => {
+      const asked = watchModules(page);
+      await gotoPopupFixture(page, mode, 'form-comparison', { case: query });
+      await expect.poll(() => [...asked].sort()).toEqual(MODULES);
+
+      await page.getByTestId('trigger').click();
+      await expect(page.getByRole(role)).toBeVisible();
+      await expect(page.getByTestId('trigger')).toHaveAttribute('aria-expanded', 'true');
+      expect([...asked].sort()).toEqual(MODULES);
+    });
+  }
+
+  test('port: a page without a popup fetches none of them', { tag: '@coverage' }, async ({ page, mode }) => {
+    const asked = watchModules(page);
+    await gotoPopupFixture(page, mode, 'form-comparison', { case: 'boxes' });
+    await page.waitForTimeout(1_000);
+    expect(asked).toEqual([]);
+  });
+
+  test('port: a script that failed to load is fetched again as the popup opens', async ({ page, mode }) => {
+    let requests = 0;
+    await page.route(/\/js\/popup[.][^/]*js$/, async (route) => {
+      requests += 1;
+      await (requests === 1 ? route.abort('connectionfailed') : route.continue());
+    });
+    await gotoPopupFixture(page, mode, 'form-comparison', { case: 'menu' });
+    await expect.poll(() => requests).toBe(1);
+
+    await page.getByTestId('trigger').click();
+    await page.getByRole('menuitem').first().click();
+    await expect(page.getByRole('menu')).toHaveCount(0);
+  });
 });
