@@ -3,7 +3,7 @@
 // and the focus and blur reports with their `defaultPrevented` checks and the `input-focus` / `input-blur` decision points
 // (fallback run). 6b adds the gate, paste, wheel and scrub.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { attach, resetInputRevisionsForTest, type NumberFieldInputOptions, type NumberFieldOptions } from './number-field';
+import { attach, HELD_SUBMIT_BOUND_MS, resetInputRevisionsForTest, type NumberFieldInputOptions, type NumberFieldOptions } from './number-field';
 import type { TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin, type FakeTwinOptions } from './test-support/fake-twin';
 
@@ -546,6 +546,26 @@ describe('number-field module: the input role', () => {
         vi.useRealTimers();
       }
     });
+  });
+
+  // The application's button behind an edit: C#'s answer to the edit and the value the application set can come in one packet.
+  it('port: the hidden input keeps the value the application set back right behind an edit', { tags: ['coverage'] }, async () => {
+    vi.useFakeTimers();
+    try {
+      const { input, hidden, handle } = mount({ ...EN_US, hidden: '40' }, {}, '40');
+      hidden.value = '40';
+      type(input, '403');
+
+      handle.update(optionsJson({ value: '403', revision: 1, hidden: '403' }));
+      hidden.value = '403';
+      hidden.value = '40';
+      handle.update(optionsJson({ value: '40', revision: 1, hidden: '40' }));
+      await vi.advanceTimersByTimeAsync(HELD_SUBMIT_BOUND_MS + 1);
+
+      expect([input.value, hidden.value]).toEqual(['40', '40']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // The review of the audit fixes (2026-12-01; finding F9): on Server the step report must reach C# after Blazor's dispatch

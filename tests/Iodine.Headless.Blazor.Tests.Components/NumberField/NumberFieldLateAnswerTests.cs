@@ -256,6 +256,26 @@ public sealed class NumberFieldLateAnswerTests : IDisposable
         Assert.Equal("57", JsonDocument.Parse(test.NumberFieldOptions[^1]).RootElement.GetProperty("hidden").GetString());
     }
 
+    // The page puts the last hidden value it was told of in place when none was written, and the application's came with another text alone.
+    [Fact(DisplayName = "port: a value the application sets behind an edit names the hidden input's value")]
+    [Trait("Requirement", "NUM-FRM-01")]
+    public async Task A_value_the_application_sets_behind_an_edit_names_the_hidden_value()
+    {
+        IRenderedComponent<BusyScreen<double?>> cut = test.Context.Render<BusyScreen<double?>>(p => p
+            .Add(x => x.Value, 40)
+            .Add(x => x.ChildContent, screen => SliderTestContext.Part<NumberFieldRoot>(root => root
+                .Add(x => x.Value, screen.Value)
+                .Add(x => x.ValueChanged, screen.ValueChanged)
+                .Add(x => x.ChildContent, SliderTestContext.Part<NumberFieldInput>()))));
+        await test.EditAsync(cut, new { insert = "3", start = 2, end = 2 }, text: "403");
+        await test.BlurAsync(cut, "403");
+
+        await cut.InvokeAsync(() => cut.Instance.ValueChanged.InvokeAsync(40));
+
+        JsonElement update = JsonDocument.Parse(test.NumberFieldOptions[^1]).RootElement;
+        Assert.Equal(("40", "40"), (update.GetProperty("value").GetString(), update.TryGetProperty("hidden", out JsonElement hidden) ? hidden.GetString() : "none"));
+    }
+
     [Fact(DisplayName = "port: the reports of an input rendered anew start again")]
     [Trait("Requirement", "NUM-EVT-15")]
     public async Task The_reports_of_an_input_rendered_anew_start_again()
