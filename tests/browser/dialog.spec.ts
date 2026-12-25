@@ -311,7 +311,7 @@ for (const { name, triggers } of triggerModes) {
 
       // Issue 166: the popup's handles attach after its portal moved it into the shadow root, a round trip or more after it
       // shows there on Server, and a press before them is lost. The focus manager's initial focus lands a frame after its
-      // own handle attached, beside the others, so the modal titles press once focus is in the popup (a stable end state,
+      // own handle attached, beside the others, so these titles press once focus is in the popup (a stable end state,
       // ADR 06 §2), with the circuit delayed 100 ms each way on Server, which loses the press without that wait.
       const focusInShadow = (page: Page, selector: string) =>
         page.evaluate((s) => (globalThis as unknown as { iodineFixtureDom: { lastClosedShadowRoot: ShadowRoot | null } }).iodineFixtureDom.lastClosedShadowRoot?.activeElement?.closest(s) != null, selector);
@@ -333,6 +333,7 @@ for (const { name, triggers } of triggerModes) {
       test('closing via outside press: works when clicking another element inside the same shadow root', async ({ page, mode }) => {
         const fixture = await root(page, mode, { defaultOpen: true, modal: false, container: 'shadow' });
         await expect.poll(() => inShadow(page, '[role="dialog"]')).toBe(true);
+        await expect.poll(() => focusInShadow(page, '[role="dialog"]')).toBe(true);
         await page.evaluate(() => {
           const shadow = (globalThis as unknown as { iodineFixtureDom: { lastClosedShadowRoot: ShadowRoot } }).iodineFixtureDom.lastClosedShadowRoot;
           const button = document.createElement('button');
@@ -491,7 +492,8 @@ for (const { name, triggers } of triggerModes) {
       await page.getByRole('button', { name: 'Open nested 1' }).dispatchEvent('click');
       await expect(page.getByRole('button', { name: 'Open nested 2' })).toBeFocused();
       await page.getByRole('button', { name: 'Open nested 2' }).dispatchEvent('click');
-      await expect(page.getByTestId('level-3')).toHaveCount(1);
+      // Before its portal has moved it behind the others, the third backdrop in the page is the second dialog's.
+      await expect(page.getByTestId('level-3')).toBeFocused();
       const backdrops = page.locator('[role="presentation"]');
       await expect(backdrops).toHaveCount(3);
 
