@@ -1932,7 +1932,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         // CMB-STA-18: setOpen returns at once when the requested state is the current one.
         if (IsOpen == open)
         {
-            return false;
+            return FindsClosed(open, details);
         }
 
         // CMB-DIS-02 (AriaCombobox.tsx:765-775): with items, nothing filtered and no empty state, Escape may close a parent.

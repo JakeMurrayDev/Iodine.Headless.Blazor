@@ -70,7 +70,8 @@
 
         await RequestAsync(true, EventReason.TriggerPress);
         await RequestAsync(false, EventReason.ItemPress);
-        Assert.False(await RequestAsync(false, EventReason.FocusOut));
+        // The page hears that the list is closed (ADR 04 Amendments 2026-12-25, "one close is told once").
+        Assert.True(await RequestAsync(false, EventReason.FocusOut));
         await RequestAsync(true, EventReason.TriggerPress);
         Assert.True(await RequestAsync(false, EventReason.FocusOut));
 

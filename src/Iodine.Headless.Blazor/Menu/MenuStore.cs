@@ -117,7 +117,7 @@ internal sealed class MenuStore<TPayload> : PopupStore<MenuStoreState<TPayload>,
         bool currentlyOpen = state.Popup.EffectiveOpen;
         if (!open && !currentlyOpen)
         {
-            return false;
+            return FindsClosed(open, details);
         }
 
         if (open == currentlyOpen && state.OpenChangeReason == details.Reason && IsActiveTrigger(state, details.Trigger))

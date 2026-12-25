@@ -151,12 +151,55 @@ public sealed class PopupLifecycleTests
 
         await store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.TriggerPress));
         await store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.ClosePress));
-        Assert.False(await store.RequestOpenAsync(false, new OpenChangeEventDetails(reason)));
+        Assert.True(await store.RequestOpenAsync(false, new OpenChangeEventDetails(reason)));
         Assert.Equal(2, store.OpenChangeRevision);
         await store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.TriggerPress));
         Assert.True(await store.RequestOpenAsync(false, new OpenChangeEventDetails(reason)));
 
         Assert.Equal([(true, EventReason.TriggerPress), (false, EventReason.ClosePress), (true, EventReason.TriggerPress), (false, reason)], changes);
+    }
+
+    // The same where the application closed the popup by its own Open, which raises no OnOpenChange at all. An open it has yet to apply is
+    // no closed popup, also behind such a close.
+    [Theory(DisplayName = "port: a dismissal that meets a popup the application closed by its own Open raises no close")]
+    [InlineData(EventReason.FocusOut)]
+    [InlineData(EventReason.OutsidePress)]
+    [InlineData(EventReason.EscapeKey)]
+    [Trait("Requirement", "PSH-EVT-01")]
+    public async Task A_dismissal_that_meets_a_popup_the_application_closed_raises_no_close(EventReason reason)
+    {
+        List<(bool Open, EventReason Reason)> changes = [];
+        TestLifecycleStore store = new() { OnOpenChange = new EventCallback<ValueChangeEventArgs<bool>>(null, (Action<ValueChangeEventArgs<bool>>)(args => changes.Add((args.Value, args.Details.Reason)))) };
+        void Apply(bool open)
+        {
+            store.OpenState.Update(true, open, false, false);
+            store.ApplyOpenParameters(openProp: open, defaultOpen: false);
+        }
+
+        Apply(false);
+        await store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.TriggerPress));
+        Apply(true);
+        Apply(false);
+        Assert.True(await store.RequestOpenAsync(false, new OpenChangeEventDetails(reason)));
+        Assert.Equal([(true, EventReason.TriggerPress)], changes);
+
+        await store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.TriggerPress));
+        await store.RequestOpenAsync(false, new OpenChangeEventDetails(reason));
+        Assert.Equal([(true, EventReason.TriggerPress), (true, EventReason.TriggerPress), (false, reason)], changes);
+    }
+
+    [Fact(DisplayName = "port: a dismissal that meets a popup the application disabled raises no close, and the popup is open again once it is enabled")]
+    [Trait("Requirement", "PSH-EVT-01")]
+    public async Task A_dismissal_that_meets_a_popup_the_application_disabled_raises_no_close()
+    {
+        int changes = 0;
+        TestLifecycleStore store = new() { OnOpenChange = new EventCallback<ValueChangeEventArgs<bool>>(null, (Action<ValueChangeEventArgs<bool>>)(_ => changes++)) };
+        store.ApplyOpenParameters(openProp: null, defaultOpen: true);
+        store.WriteLifecycle(store.State.Lifecycle with { Disabled = true });
+        Assert.True(await store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.FocusOut)));
+
+        store.WriteLifecycle(store.State.Lifecycle with { Disabled = false });
+        Assert.Equal((0, true), (changes, store.IsOpen));
     }
 
     // NavigationMenu's constraint (ADR 05 Amendments 2026-11-03; ADR 08 Amendments 2026-11-03 (2)): a family whose open state

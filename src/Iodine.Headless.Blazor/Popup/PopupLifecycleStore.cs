@@ -44,6 +44,9 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
     private bool requestedOpen;
     private OpenChangeEventDetails? recordedRequest;
 
+    // Whether the application closed the popup by its own Open, which leaves the requested open state as it was.
+    private bool closedByParameter;
+
     /// <summary>Occurs when the store needs a render-batch boundary that no part's render will bring: the root renders.</summary>
     public event Action? BoundaryRequested;
 
@@ -174,6 +177,7 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
 
         if (current.OpenProp != openProp)
         {
+            closedByParameter = current.OpenProp == true && openProp == false;
             PopupLifecycleState next = current with { OpenProp = openProp };
             Write(TState.WithLifecycle(ApplyBoundChange(State, next), next));
         }
@@ -182,7 +186,10 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
     /// <summary>Runs the open-change sequence for a requested open state.</summary>
     /// <param name="open">The requested open state.</param>
     /// <param name="details">The details of the request.</param>
-    /// <returns><see langword="true"/> if the change was applied; <see langword="false"/> if it was canceled or the store is inert.</returns>
+    /// <returns>
+    /// <see langword="true"/> if the change was applied, or if a dismissal found the popup closed; <see langword="false"/> if it was canceled
+    /// or the store is inert.
+    /// </returns>
     /// <remarks>
     /// The consumer step runs first; a canceled request stops there. Then the family's <see cref="BeforeDispatch"/> step, the
     /// relay of the change, and one write of the committed state.
@@ -195,13 +202,10 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
             return false;
         }
 
-        // ADR 04 Amendments 2026-12-25, "one close is told once": on Server a dismissal of the page's can cross a close C# has
-        // made, such as a Close part's. In Base UI the popup is closed by then, and nothing dismisses it. An open a controlled
-        // parent has yet to apply is no closed popup.
-        if (!open && details.Reason is EventReason.FocusOut or EventReason.OutsidePress or EventReason.EscapeKey && State.Lifecycle is { Open: false, EffectiveOpen: false })
+        if (FindsClosed(open, details))
         {
             OnDismissedClosed(details);
-            return false;
+            return true;
         }
 
         PrepareOpenChange(open, details);
@@ -282,6 +286,7 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
         }
 
         lastChangeClosed = !open;
+        closedByParameter = false;
         OnOpenChangeDispatched(relay);
 
         TState state = State;
@@ -478,6 +483,22 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
     /// <param name="details">The request's details, which the step may complete.</param>
     protected virtual void PrepareOpenChange(bool open, OpenChangeEventDetails details)
     {
+    }
+
+    // ADR 04 Amendments 2026-12-25, "one close is told once": on Server a dismissal of the page's can cross a close C# has made, such as a
+    // Close part's or the application's own, by its Open or its Disabled. In Base UI the popup is closed by then, and nothing dismisses it. An
+    // open a controlled parent has yet to apply is no closed popup.
+    /// <summary>Determines whether a request is a dismissal of the page's that finds the popup closed.</summary>
+    /// <param name="open">The requested open state.</param>
+    /// <param name="details">The details of the request.</param>
+    /// <returns><see langword="true"/> if the page is to hear that the popup is closed, and the application nothing.</returns>
+    protected bool FindsClosed(bool open, OpenChangeEventDetails details)
+    {
+        ArgumentNullException.ThrowIfNull(details);
+        return !open
+            && details.Reason is EventReason.FocusOut or EventReason.OutsidePress or EventReason.EscapeKey
+            && State.Lifecycle is { EffectiveOpen: false } lifecycle
+            && (!lifecycle.Open || lifecycle.Disabled || closedByParameter);
     }
 
     /// <summary>Runs the family's work for a dismissal that found the popup closed, which the application does not hear of.</summary>
