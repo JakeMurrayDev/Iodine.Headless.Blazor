@@ -1254,6 +1254,40 @@ describe('list highlight writer (port)', () => {
   });
 });
 
+// ADR 04 Amendments 2026-12-25, "the key that closed a list": in Base UI the close commits after the keydown, whose handler still finds
+// the list open. On WebAssembly C# closes it inside the keydown, and the Enter counted as one that opens the list.
+describe('the key that closed the list (port)', () => {
+  it('port: on WebAssembly the next open by a press highlights nothing behind an Enter that chose', async () => {
+    let closes = (): void => {};
+    const harness = app({
+      synchronous: true,
+      reference: 'input',
+      list: { virtual: true },
+      beforeAttach: (reference) => reference.addEventListener('keydown', (event) => event.key === 'Enter' && closes()),
+    });
+    harness.setOpen(true, 'input-press');
+    keyDown(harness.reference, 'ArrowDown');
+    await waitFor(() => {
+      expect(harness.activeIndex).toBe(0);
+    });
+
+    closes = () => harness.setOpen(false, 'item-press');
+    keyDown(harness.reference, 'Enter');
+    harness.setOpen(true, 'input-press');
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    expect(harness.activeIndex).toBeNull();
+    // An Enter on the closed list still opens it at its first item.
+    harness.setOpen(false, 'escape-key');
+    closes = () => {};
+    keyDown(harness.reference, 'Enter');
+    harness.setOpen(true, 'list-navigation');
+    await waitFor(() => {
+      expect(harness.activeIndex).toBe(0);
+    });
+  });
+});
+
 // CMP-KEY-22's dated note of 2026-11-10 (found by TLB-STR-05; settled by the orchestrator 2026-11-10): Base UI's useButton
 // returns from a disabled button's keydown before the trigger's merged handlers run, list navigation's and typeahead's
 // among them (internals/use-button/useButton.ts:116-119; MenuTrigger.tsx:261 merges `getButtonProps` last). The gate reads

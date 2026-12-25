@@ -769,6 +769,22 @@ for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ..
   }
 }
 
+// ADR 04 Amendments 2026-12-25, "the key that closed a list": the Enter counted as one on the closed list, whose next open highlights the first
+// item. The Enter behind the click then chose Bern.
+test('port: Combobox with a Clear: the click behind a cleared choice highlights nothing, and an Enter submits', { tag: '@coverage-server' }, async ({ page, mode }) => {
+  const fixture = await open(page, mode, combobox({ ...BEHIND, clear: 'true' }));
+  await type(page, 'l ArrowDown Enter', 75);
+  await expect(page.getByTestId('input')).toHaveValue('Oslo');
+  await page.getByTestId('clear').click();
+  await expect(page.getByTestId('input')).toHaveValue('');
+  await page.getByTestId('input').click();
+  await expect(page.getByRole('option')).toHaveCount(7);
+  await expect(page.locator('[role="option"][data-highlighted]')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+
+  await endsAs(page, fixture, { text: '', value: 'null:clear-press', submits: [''] }, LATER);
+});
+
 // The same comparison (ADR 04 Amendments 2026-12-24, "the keys behind an emptied text start from the chosen item"): C# answered the text before
 // it had highlighted the chosen item again, so the arrow started from no item, and the Enter took the chosen one out.
 for (const [pace, delay] of [[30, 50], [75, 50], [90, 50], [105, 50], [90, 100], [180, 100]] as const) {

@@ -2900,6 +2900,8 @@ interface ListState {
   activeIndex: number | null;
   /** `keyRef`, the navigation key recorded on the trigger. */
   key: string | null;
+  /** The keydown that began on the open list, which can have closed it by the time the trigger's handler runs. */
+  keyOnOpenList: KeyboardEvent | null;
   pointerModality: boolean;
   /** Where the pointer moved last in the list. */
   pointerAt: Pick<MouseEvent, 'screenX' | 'screenY'> | null;
@@ -3760,6 +3762,7 @@ function createListState(session: InteractionSession, list: CompositeListOptions
     staleHighlight: false,
     staleMoves: [],
     key: null,
+    keyOnOpenList: null,
     pointerModality: true,
     pointerAt: null,
     forceSyncFocus: false,
@@ -4313,8 +4316,10 @@ function triggerKeyDown(state: ListState, handle: ListHandle, dispatch: KeyDispa
     return;
   }
 
-  // CMP-KEY-21: the key the open's initial highlight reads.
-  if (isNavigationKey) {
+  // CMP-KEY-21: the key the open's initial highlight reads. ADR 04 Amendments 2026-12-25, "the key that closed a list": an Enter that chose
+  // on WebAssembly has closed the list by now, and opens none.
+  const closedTheList = !currentOpen && state.keyOnOpenList === event;
+  if (isNavigationKey && !closedTheList) {
     const isParentMainKey = isMainOrientationKey(event.key, parentOrientation);
     state.key = list.nested && isParentMainKey ? null : event.key;
   }
@@ -5863,6 +5868,9 @@ function attachList(
   // Base UI's item handler does (useMenuItemCommonProps.ts:85-88, SelectItem.tsx:161-169); `button` skips a prevented
   // Space on a `menuitem*`, `option` or `gridcell`.
   const onKeyDownCapture = (event: KeyboardEvent): void => {
+    if (!isFloating) {
+      state.keyOnOpenList = isOpen(state, handle.session) ? event : null;
+    }
     if (holdPressedKey(state, handle, event, isFloating) || !isFloating) {
       return;
     }
