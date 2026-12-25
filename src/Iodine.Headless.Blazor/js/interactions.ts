@@ -20,7 +20,7 @@
 import { classifyClick, dispatchClickWithModifiers, isButtonElement, isValidLinkElement, type InteractionType } from './button';
 import { decide } from './decide';
 import { activeElement, closest, contains, getElementAtPoint, getTarget, isElement, isHTMLElement, isInConnectionDialog, isMouseWithinBounds, observeBackdropInsertions, ownerDocument, ownerWindow, PART_OPEN_SELECTOR, platform } from './dom';
-import { takeEarlyPress } from './early-press';
+import { hasEarlyInput, takeEarlyPress } from './early-press';
 import { eventInfo, type EventInfo } from './event-info';
 import { cancelFrame, requestFrame } from './transitions';
 import {
@@ -286,6 +286,8 @@ export interface TriggerRoleOptions {
   menu?: MenuTriggerOptions | null;
   /** Whether the keys on the trigger are a list's, whose script (`composite`) attaches a handle of its own. */
   list?: boolean | null;
+  /** Whether the trigger is a Combobox's, whose own handle keeps the keys pressed on it (`setOwnKeyHold`). */
+  field?: boolean | null;
 }
 
 // M5 track 6 (ADR 04 Amendments 2026-11-03 (4)): Menu's trigger additions.
@@ -2417,30 +2419,53 @@ export function noteListTrigger(element: Element, opening: () => boolean): void 
   listTriggers.set(element, opening);
 }
 
+// The triggers of a Combobox (`InteractionsTriggerOptions.field`).
+const fieldTriggers = new WeakSet<Element>();
+
+// ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script": the own handle of its input and of its trigger, which holds their keys,
+// has to attach as well, and the input's to report the text typed before it. Until then the list's keys would act on the items from before
+// that text.
+function awaitsField(trigger: Element): boolean {
+  return (isTypeableElement(trigger) || fieldTriggers.has(trigger)) && (!ownKeyHolds.has(trigger) || hasEarlyInput(trigger));
+}
+
 function awaitsList(record: SessionRecord, trigger: Element): boolean {
-  return sessions.get(record.token) === record && (listTriggers.get(trigger)?.() ?? true);
+  return sessions.get(record.token) === record && (awaitsField(trigger) || (listTriggers.get(trigger)?.() ?? true));
 }
 
 // The triggers and inputs whose list's handle is still to come.
 const awaitingLists = new WeakSet<Element>();
 
 function isBeforeList(trigger: Element): boolean {
-  return awaitingLists.has(trigger) && !listTriggers.has(trigger);
+  return awaitingLists.has(trigger) && (!listTriggers.has(trigger) || awaitsField(trigger));
 }
 
 // The first key that waits. An input's other keys edit its text; Enter and Space press a button, whose popup's keys wait behind that press
-// (`holdKeysBehindOpening`).
+// (`holdKeysBehindOpening`). Before the input's own handle an Escape waits too, but for one that closes the list a press opened, and so do
+// the keys that an empty field gives to its chips.
 function startsListKeys(element: HTMLElement, event: KeyboardEvent): boolean {
-  if (event.key === 'Escape' || event.key === 'Tab' || behindEscapeKindOf(event) !== 'keep') {
+  const { key } = event;
+  if (key === 'Escape') {
+    return awaitsField(element) && (hasEarlyInput(element) || element.getAttribute('aria-expanded') !== 'true');
+  }
+  if (key === 'Tab' || behindEscapeKindOf(event) !== 'keep') {
     return false;
   }
-  const isPress = event.key === 'Enter' || event.key === ' ';
-  return isTypeableElement(element) ? event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Enter' : !isPress;
+  if (!isTypeableElement(element)) {
+    return key !== 'Enter' && key !== ' ';
+  }
+  return (
+    key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter' ||
+    (['Backspace', 'ArrowLeft', 'ArrowRight'].includes(key) && awaitsField(element) && (element as HTMLInputElement).value === '')
+  );
 }
 
 function createListKeysController({ record, element, options }: HandleContext): Controller {
   const trigger = element as HTMLElement;
-  if (options.trigger?.list !== true || listTriggers.has(trigger)) {
+  if (options.trigger?.field === true) {
+    fieldTriggers.add(trigger);
+  }
+  if (options.trigger?.list !== true || (listTriggers.has(trigger) && !awaitsField(trigger))) {
     return { dispose() {} };
   }
   awaitingLists.add(trigger);
@@ -3262,7 +3287,7 @@ const ownKeyHolds = new Map<Element, () => boolean>();
 /**
  * Names a field that holds the keys pressed behind an Escape itself while the Escape closes only the field's own popup: a
  * Combobox's input, which has one queue for every key that waits, and gets its text back in its own update after the render
- * that ends the popup.
+ * that ends the popup. The keys pressed in such a field, or on its trigger, before that wait for it (`awaitsField`).
  * @param element The field.
  * @param holds Whether it holds them now.
  * @returns Removes it.
@@ -3871,8 +3896,10 @@ function holdKeysBehindOpening(record: SessionRecord, asked: () => boolean, trig
   const isFocusInside = (): boolean => record.open && contains(record.floatingElement, activeElement(ownerDocument(trigger)));
   const awaitsFocus = (): boolean => sessions.get(record.token) === record && record.open && !isFocusInside() && (record.initialFocusToCome?.() ?? true);
   if (isBeforeList(trigger) && !isTypeableElement(trigger)) {
-    // The list can be there while its popup has still to take the focus.
-    holdBehindAnswer([record], { pending: () => awaitsList(record, trigger) || awaitsFocus(), holds: (event) => event.key !== 'Escape', opens: record, list: true });
+    // The list can be there while its popup has still to take the focus. A Combobox's input has the focus before the trigger's own handle has
+    // come, and holds its keys itself.
+    const awaitsTrigger = (): boolean => !(fieldTriggers.has(trigger) && isFocusInside()) && awaitsList(record, trigger);
+    holdBehindAnswer([record], { pending: () => awaitsTrigger() || awaitsFocus(), holds: (event) => event.key !== 'Escape', opens: record, list: true });
     return;
   }
   const opensField = fieldSubmenuTriggers.has(trigger);
@@ -4316,7 +4343,8 @@ export function swallowKeyUps(win: Window, keys: KeptKey[]): void {
 
 // Runs the held keys on the element with the focus, in order, each a microtask after the one before, as a menu bar moves the
 // focus a microtask after its key. A key that starts another hold (an Escape that closes the next popup) hands it the keys
-// after it.
+// after it. So does one that closed a popup at once, as WebAssembly's do: at typing speed the popup has gone by the next key, and has
+// given a Combobox's input its text back (ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script").
 function runKeysBehindEscape(hold: EscapeHold): void {
   if (escapeHolds.get(hold.doc) !== hold) {
     return;
@@ -4335,7 +4363,12 @@ function runInOrder(doc: Document, keys: KeptKey[]): void {
     }
     const key = keys.shift();
     if (key !== undefined) {
+      const open = keys.length > 0 ? [...sessions.values()].filter((record) => record.open && record.floatingElement?.ownerDocument === doc) : [];
       runKeyBehindEscape(doc, key);
+      const closing = open.filter((record) => !record.open && sessions.get(record.token) === record);
+      if (closing.length > 0 && !escapeHolds.has(doc)) {
+        holdBehindAnswer(closing, { pending: () => false, holds: () => true });
+      }
       queueMicrotask(next);
     }
   };

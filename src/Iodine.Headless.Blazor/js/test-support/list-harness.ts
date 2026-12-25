@@ -20,6 +20,7 @@ import {
   type CompositeOptions,
 } from '../composite';
 import type { EventInfo } from '../event-info';
+import { setOwnKeyHold } from '../interactions';
 import type { DecisionPolicy, DotNetTwin, TwinHandle } from '../twin';
 import { createPopupHarness, type HarnessOptions, type PopupHarness } from './interactions-harness';
 
@@ -88,6 +89,8 @@ export interface ListHarnessOptions {
   beforeAttach?: (reference: HTMLElement) => void;
   /** Whether the list's script comes after the trigger's: no list handle attaches before `loadScript`. */
   lateScript?: boolean;
+  /** Whether the own handle of a Combobox's input or trigger comes after the `interactions` one: the test names its key hold itself. */
+  lateField?: boolean;
 }
 
 export interface ListHarness {
@@ -353,7 +356,10 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
 
   renderAfterCommit = render;
   popup.attachSession();
-  popup.attachTrigger(reference, { trigger: { click: {}, list: true } });
+  popup.attachTrigger(reference, { trigger: { click: {}, list: true, ...(options.lateField === true ? { field: true } : {}) } });
+  if (options.reference === 'input' && options.lateField !== true) {
+    setOwnKeyHold(reference, () => false);
+  }
   popup.setReference(reference);
   let referenceHandle = scriptLoaded ? attach(reference, referenceOptions(), twin) : null;
   render();

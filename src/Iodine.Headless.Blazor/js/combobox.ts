@@ -23,6 +23,7 @@
 // combobox/popup/ComboboxPopup.tsx:85-99, combobox/item/ComboboxItem.tsx:146-185, combobox/utils/parts.ts:46-58.
 import { dropListKeys, expectListOpen, hearListMatch, highlightListEdge, holdListKey, isListKeyHeld, keepHeldKeys, listHighlightActs, listHoldsKeys, listShownHighlight, setCloseBehindOwnKeys, setPointerBehindOwnKeys } from './composite';
 import { activeElement, closest, contains, getTarget, isHTMLElement, isInConnectionDialog, isMouseWithinBounds, isScrollableY, ownerWindow, platform as runtimePlatform } from './dom';
+import { hasEarlyInput, takeEarlyInput } from './early-press';
 import { eventInfo } from './event-info';
 import { dropAwaitedFocusOut, dropReferenceFocusOut, noteReferenceFocusOut, returnReferenceFocus } from './focus-manager';
 import { addPressOwner, spokenText } from './held-press';
@@ -760,6 +761,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   };
 
   const onInput = (event: Event): void => {
+    takeEarlyInput(element);
     // An `input` after compositionend (Firefox's, and at times Chromium's) that repeats the text of one before it is no change.
     if (!composing && compositionText !== null && element.value === compositionText) {
       compositionText = null;
@@ -2172,6 +2174,23 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   if (initial.focusOnAttach) {
     element.focus();
   }
+  // ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script": the text typed before this handle, told to C# as Base UI would have
+  // heard of it. The keys that wait for this handle wait for it too. Where the person has gone on, the popup a typed text opened in Base UI
+  // has closed since.
+  if (hasEarlyInput(element)) {
+    queueMicrotask(() => {
+      const event = takeEarlyInput(element);
+      if (event === null || element.value === reportedText) {
+        return;
+      }
+      if (activeElement(doc) === element || !isTypedInput(event, false)) {
+        onInput(event);
+      } else {
+        seq = ++inputSeqs;
+        report(element.value, true, false, event, false, { closed: true });
+      }
+    });
+  }
 
   return {
     update(optionsJson: string, references?: TwinReferences) {
@@ -2764,6 +2783,8 @@ function attachTrigger(element: HTMLElement, initial: ComboboxOptions, channel: 
     channel.report('OnOpenRequest', eventInfo(event));
     (options.inputId ? doc.getElementById(options.inputId) : null)?.focus();
   };
+  // The keys pressed before this handle wait for it (`interactions`); from now on the keeping is its own.
+  const stopOwnKeyHold = setOwnKeyHold(element, () => false);
   element.addEventListener('pointerdown', trackPointer);
   element.addEventListener('pointerenter', trackPointer);
   element.addEventListener('mousedown', onMouseDownCapture, true);
@@ -2787,6 +2808,7 @@ function attachTrigger(element: HTMLElement, initial: ComboboxOptions, channel: 
     dispose() {
       stopWaiting();
       stopKeeping();
+      stopOwnKeyHold();
       removePressOwner();
       if (submits !== null) {
         hearListMatch(element, null);

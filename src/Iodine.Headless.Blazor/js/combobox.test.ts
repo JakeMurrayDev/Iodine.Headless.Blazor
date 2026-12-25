@@ -20,6 +20,7 @@ import {
 import { listShownHighlight } from './composite';
 import { FOCUS_OUT_CLOSE_REPORT, attach as attachFocusManager, resetFocusManagerState } from './focus-manager';
 import { awaitsCloseAt, claimSessionClose, type CloseBehindKeptKeys, getSession, LIST_KEPT_KEYS_KEY, resetInteractionsForTest, submitImplicitly, takeReferenceFocusOut } from './interactions';
+import { recordEarlyInputs } from './early-press';
 import { detectPlatform, type Platform } from './platform';
 import type { TwinHandle } from './twin';
 import { attach as attachTransitions, resetFrameScheduler } from './transitions';
@@ -54,6 +55,70 @@ function setupInput(value = '', overrides: Partial<ComboboxOptions> = {}, synchr
   handles.push(handle);
   return { input, fake, handle };
 }
+
+// ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script": C# never heard of the text, so the list stayed the whole one.
+describe.each([['WebAssembly', true], ['Server', false]] as const)('port: a text typed before the input\'s handle attached, on %s', (_, synchronous) => {
+  function attachLate(act: (input: HTMLInputElement) => void, overrides: Partial<ComboboxOptions> = { value: 'Bern' }): { input: HTMLInputElement; fake: FakeTwin; texts: () => unknown[] } {
+    recordEarlyInputs();
+    const input = document.createElement('input');
+    input.value = 'Bern';
+    document.body.append(input);
+    act(input);
+    const fake = createFakeTwin({ synchronous });
+    handles.push(createAttach(desktop)(input, options(overrides), fake.twin));
+    return { input, fake, texts: () => changesOf(fake).map(({ text, typed, seq, closed }) => ({ text, typed, seq, closed })) };
+  }
+  const changesOf = (fake: FakeTwin): ComboboxInputChange[] => fake.reported<ComboboxInputChange>('OnInputChange');
+
+  it('is told to C# once it has', async () => {
+    const { input, fake, texts } = attachLate((field) => {
+      field.focus();
+      typeInto(field, 'l');
+      typeInto(field, 'li');
+    });
+    expect(texts()).toEqual([]);
+    await Promise.resolve();
+    expect(texts()).toEqual([{ text: 'li', typed: true, seq: expect.any(Number) as number, closed: undefined }]);
+    expect(changesOf(fake)[0]!.event).toMatchObject({ type: 'input' });
+
+    typeInto(input, 'lis');
+    expect(texts()).toHaveLength(2);
+    handles.splice(0).forEach((handle) => handle.dispose());
+    const again = createFakeTwin({ synchronous });
+    handles.push(createAttach(desktop)(input, options({ value: 'Bern' }), again.twin));
+    await Promise.resolve();
+    expect(changesOf(again)).toEqual([]);
+  });
+
+  it('opens nothing where the person has left the field', async () => {
+    const { texts } = attachLate((field) => {
+      field.focus();
+      typeInto(field, 'l');
+      field.blur();
+    });
+    await Promise.resolve();
+    expect(texts()).toEqual([{ text: 'l', typed: true, seq: expect.any(Number) as number, closed: true }]);
+  });
+
+  it('is no change where the field shows C#\'s text again', async () => {
+    const { texts } = attachLate((field) => {
+      field.focus();
+      typeInto(field, 'Bernl');
+      typeInto(field, 'Bern');
+    });
+    await Promise.resolve();
+    expect(texts()).toEqual([]);
+  });
+
+  it('is the browser\'s where it filled the field in', async () => {
+    const { texts } = attachLate((field) => {
+      field.value = 'Oslo';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await Promise.resolve();
+    expect(texts()).toEqual([{ text: 'Oslo', typed: false, seq: expect.any(Number) as number, closed: undefined }]);
+  });
+});
 
 function typeInto(input: HTMLInputElement, text: string, inputType = 'insertText'): void {
   input.value = text;

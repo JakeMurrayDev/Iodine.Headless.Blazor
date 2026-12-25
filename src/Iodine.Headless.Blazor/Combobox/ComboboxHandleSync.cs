@@ -24,6 +24,11 @@ internal sealed class ComboboxHandleSync<TTwin, TOptions>
     /// <summary>Gets the handle once the attach completed, or <see langword="null"/>.</summary>
     public TwinHandle<TOptions>? Handle { get; private set; }
 
+    // ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script": a change that comes while the attach is in flight is a sync too, which
+    // waits for the attach. The input's module reports the text typed before it ahead of the attach's answer.
+    /// <summary>Gets a value indicating whether the handle is attached or on its way, so a sync sends what changed.</summary>
+    public bool IsStarted => attaching is not null;
+
     /// <summary>Gets a task that completes when the handle is attached.</summary>
     public Task Attached => attaching ?? Task.CompletedTask;
 

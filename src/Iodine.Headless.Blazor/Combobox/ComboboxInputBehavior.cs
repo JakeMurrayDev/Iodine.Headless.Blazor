@@ -509,7 +509,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         // The F6 follow-up: while a list has not rendered the filtered items, the module keeps the text, the revision and the
         // acknowledgement it has, and the newer ones go once the list has rendered them; an Autocomplete's, also until the
         // completion of the typed text is written (the store's CompletionPending, 2026-12-21).
-        bool holdAck = sync.Handle is not null && (root.ItemsRenderPending || root.CompletionPending);
+        bool holdAck = sync.IsStarted && (root.ItemsRenderPending || root.CompletionPending);
         if (holdAck)
         {
             syncAfterItems = true;
@@ -563,7 +563,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             SubmitRevision = state.SubmitRevision == 0 ? null : state.SubmitRevision,
             SubmitFormElement = (state.SubmitRevision != 0 || insidePopup || root.Form is not null) && root.HiddenInput is not null ? 0 : null,
             DecidesKeyDown = consumerKeyDown.IsHandler,
-            FocusOnAttach = sync.Handle is null && root.TakeInputFocus(),
+            FocusOnAttach = !sync.IsStarted && root.TakeInputFocus(),
         };
         // The hidden input travels with the update that moves the submit revision (AriaCombobox.tsx:945-948), and with each one where
         // the form it posts in need not be the input's own.
@@ -810,7 +810,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
 
     private void OnInputValueCommitted()
     {
-        if (!disposed && sync.Handle is not null)
+        if (!disposed && sync.IsStarted)
         {
             // Issue 545: Base UI renders the items a page filters itself in the change's commit, so a key after the text meets them.
             // C# cannot know whether the text changes them; the page renders them from its handler, before this commit, and the
@@ -835,7 +835,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
     private void OnHighlightAnswered()
     {
         ComboboxStore root = Store;
-        if (!disposed && sync.Handle is not null && root.HighlightFillsInput && !syncAfterItems && !ackAfterRender && !root.ItemsRenderPending && !root.CompletionPending)
+        if (!disposed && sync.IsStarted && root.HighlightFillsInput && !syncAfterItems && !ackAfterRender && !root.ItemsRenderPending && !root.CompletionPending)
         {
             _ = Observe(SyncTwinAsync(lastElement));
         }
@@ -845,7 +845,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
     // 2026-12-21).
     private void OnUnmountCleanupEnded()
     {
-        if (!disposed && sync.Handle is not null)
+        if (!disposed && sync.IsStarted)
         {
             _ = Observe(SyncTwinAsync(lastElement));
         }
@@ -867,7 +867,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             itemsRenderBound = null;
         }
 
-        if (!disposed && syncAfterItems && sync.Handle is not null)
+        if (!disposed && syncAfterItems && sync.IsStarted)
         {
             syncAfterItems = false;
             _ = Observe(SyncTwinAsync(lastElement));

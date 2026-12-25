@@ -28,9 +28,9 @@ import {
   type CompositeOptions,
 } from './composite';
 import { stopCompositeKeyAt } from './dom';
-import { recordEarlyPresses } from './early-press';
+import { recordEarlyInputs, recordEarlyPresses, takeEarlyInput } from './early-press';
 import { attach as attachFocusManager, enqueueFocus, isFocusQueued, resetFocusManagerState } from './focus-manager';
-import { attach as attachInteractions, claimSessionClose, COLLAPSED_REOPEN_KEY, type CollapsedReopen, getSession, hasMovedOn, noteInitialFocus, resetInteractionsForTest } from './interactions';
+import { attach as attachInteractions, claimSessionClose, COLLAPSED_REOPEN_KEY, type CollapsedReopen, getSession, hasMovedOn, noteInitialFocus, resetInteractionsForTest, setOwnKeyHold } from './interactions';
 import { resetFrameScheduler } from './transitions';
 import type { DotNetTwin, TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
@@ -5831,6 +5831,79 @@ describe('highlightListEdge (port)', () => {
       const harness = app({ synchronous, lateScript: true, reference: 'input', list: { virtual: true } });
       harness.reference.focus();
       expect(['l', 'Backspace', 'Home', 'Escape', 'Tab', 'ArrowDown', 'Enter'].map((key) => keyDown(harness.reference, key).defaultPrevented)).toEqual([false, false, false, false, false, true, true]);
+    });
+
+    // ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script": the list's script was there first, and the keys ran on the
+    // items from before the text.
+    it.each([
+      ['a text the page has not reported', 'l', ['ArrowDown', 'Enter'], [true, true]],
+      ['a text the page has not reported', 'l', ['Escape', 'Tab'], [true, true]],
+      ['nothing typed, the keys an empty field gives to its list or its chips', '', ['Backspace', 'a', 'ArrowDown'], [true, true, true]],
+      ['nothing typed, an Escape', '', ['Escape'], [true]],
+      ['a text, the keys that edit it and a Tab', 'l', ['Backspace', 'ArrowLeft', 'a', 'Tab'], [false, false, false, false]],
+    ])('port: behind %s ("%s") %j wait for the input\'s own script', async (_title, text, keys, waits) => {
+      recordEarlyInputs();
+      const harness = app({ synchronous, lateField: true, reference: 'input', list: { virtual: true } });
+      const input = harness.reference as HTMLInputElement;
+      input.focus();
+      if (text !== '') {
+        input.value = text;
+        input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+      }
+      const seen: string[] = [];
+      expect(keys.map((key) => keyDown(input, key).defaultPrevented)).toEqual(waits);
+      input.addEventListener('keydown', (event) => seen.push(event.key));
+
+      setOwnKeyHold(input, () => false);
+      input.addEventListener('input', () => takeEarlyInput(input));
+      if (text !== '') {
+        await nextTask();
+        expect(seen).toEqual([]);
+        takeEarlyInput(input);
+      }
+      if (waits[0] === true) {
+        await waitFor(() => {
+          expect(seen).toEqual(keys);
+        });
+      }
+    });
+
+    it('port: an arrow on a closed ComboboxTrigger waits for the trigger\'s own script', async () => {
+      const harness = app({ synchronous, lateField: true });
+      harness.reference.focus();
+      expect([keyDown(harness.reference, 'ArrowDown').defaultPrevented, harness.popup.open]).toEqual([true, false]);
+
+      const seen: string[] = [];
+      harness.reference.addEventListener('keydown', (event) => seen.push(event.key));
+      await nextTask();
+      expect(seen).toEqual([]);
+      setOwnKeyHold(harness.reference, () => false);
+      await waitFor(() => {
+        expect(seen).toEqual(['ArrowDown']);
+      });
+    });
+
+    it('port: the keys behind a press on a ComboboxTrigger wait for the focus in the input, not for the script', async () => {
+      const harness = app({ synchronous, lateField: true });
+      harness.reference.focus();
+      harness.reference.click();
+      await waitFor(() => {
+        expect(harness.popup.open).toBe(true);
+      });
+      const popup = menu(harness);
+      popup.setAttribute('data-open', '');
+      noteInitialFocus(getSession(harness.popup.token)!, () => true, true);
+      const input = document.createElement('input');
+      popup.append(input);
+      const seen: string[] = [];
+      input.addEventListener('keydown', (event) => seen.push(event.key));
+      expect(['l', 'i'].map((key) => keyDown(harness.reference, key).defaultPrevented)).toEqual([true, true]);
+
+      input.focus();
+      await waitFor(() => {
+        expect([seen, input.value]).toEqual([['l', 'i'], 'li']);
+      });
+      expect(keyDown(input, 's').defaultPrevented).toBe(false);
     });
 
     // ADR 04 Amendments 2026-12-25, "a text behind a key that waits for the list": the hold dropped every key behind the arrow with it.

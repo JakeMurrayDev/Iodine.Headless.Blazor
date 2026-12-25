@@ -17,6 +17,7 @@ import {
   getSession,
   LIST_KEPT_KEYS_KEY,
   madeAgain,
+  holdKeysFrom,
   setOwnKeyHold,
   setOutsidePressGate,
   isTopmostOpenSession,
@@ -4217,6 +4218,37 @@ describe('useDismiss', () => {
       const nextUp = dispatch(trigger, new KeyboardEvent('keyup', { key: ' ', code: 'Space', bubbles: true, cancelable: true }));
 
       expect([seen, ownUp.defaultPrevented, nextUp.defaultPrevented]).toEqual([['Space up@trigger', 'Space up@trigger'], true, false]);
+    });
+
+    // ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script": the keys run back to back, and the Backspace edited the text the
+    // closing popup had still to give back.
+    it('port: on WebAssembly the keys that run again wait for the end of the popup one of them closed', async () => {
+      const popup = harness({ open: true, synchronous: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true } });
+      const field = element('input') as HTMLInputElement;
+      popup.attachTrigger(field);
+      const floating = element('div');
+      floating.setAttribute('data-open', '');
+      popup.attachFloating(floating);
+      field.focus();
+      let waits = true;
+      const first = (event: Event): void => {
+        field.removeEventListener('keydown', first, true);
+        holdKeysFrom(getSession(popup.token)!, event as KeyboardEvent, () => waits);
+      };
+      field.addEventListener('keydown', first, true);
+      keyDown(field);
+      keyDown(field, { key: 'Backspace' });
+      const seen: string[] = [];
+      field.addEventListener('keydown', (event) => seen.push(event.key), true);
+
+      waits = false;
+      await vi.advanceTimersByTimeAsync(100);
+      expect([popup.open, seen]).toEqual([false, ['Escape']]);
+      floating.remove();
+      popup.updateSession({ session: { dismiss: {}, mounted: false } });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(seen).toEqual(['Escape', 'Backspace']);
     });
 
     // ADR 04 Amendments 2026-12-23: a Combobox's input has one queue for every key that waits, the ones behind its own popup's

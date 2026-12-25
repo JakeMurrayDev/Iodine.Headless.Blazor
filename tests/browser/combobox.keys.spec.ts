@@ -94,14 +94,16 @@ const rows: [keyof typeof ROOTS, string, Ending][] = [
 
 const input = (page: Page): Locator => page.getByTestId('input');
 
-/** @param late Whether a script the root's handles need is held back, so that only the input's own handle is waited for. */
-async function open(page: Page, mode: RenderMode, root: Root, late = false): Promise<Locator> {
+/** @param first The one handle of the input that is waited for, where another script of the root's is held back. */
+async function open(page: Page, mode: RenderMode, root: Root, first: 'combobox' | 'composite' | null = null): Promise<Locator> {
   await page.goto(`/${mode}/${root.fixture}?${new URLSearchParams(root.query)}`);
-  const fixture = page.locator(`[data-fixture="${root.fixture}"][data-interactive="true"]${late ? '' : '[data-attached="true"]'}`);
+  const fixture = page.locator(`[data-fixture="${root.fixture}"][data-interactive="true"]${first ? '' : '[data-attached="true"]'}`);
   await expect(fixture).toBeAttached();
-  if (late) {
-    await expect.poll(() => input(page).evaluate((element) => Object.getOwnPropertySymbols(element).some((symbol) => symbol.description === 'iodine.combobox.handle'))).toBe(true);
-    await expect(fixture).toHaveAttribute('data-attached', root.query?.case === 'auto' ? 'true' : 'false');
+  if (first) {
+    await expect.poll(() => input(page).evaluate((element, handle) => Object.getOwnPropertySymbols(element).some((symbol) => symbol.description === handle), `iodine.${first}.handle`)).toBe(true);
+    // The script that is held back has not come yet.
+    const other = first === 'combobox' ? 'composite' : 'combobox';
+    expect(await input(page).evaluate((element, handle) => Object.getOwnPropertySymbols(element).some((symbol) => symbol.description === handle), `iodine.${other}.handle`)).toBe(false);
   }
   // The text the form would post, as the browser submits it.
   await page.evaluate(() => {
@@ -329,7 +331,7 @@ for (const [title, root, ends] of [['Combobox', 'one', ['Oslo', 'Oslo', 'Lima']]
           await route.continue();
         });
         const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
-        const fixture = await open(page, mode, { fixture: 'combobox-comparison', query: { case: root } }, true);
+        const fixture = await open(page, mode, { fixture: 'combobox-comparison', query: { case: root } }, 'combobox');
         // The input's handles attach right behind the page's own; the person finds the page loaded.
         await page.waitForTimeout(150);
         if (circuit !== null) {
@@ -344,6 +346,58 @@ for (const [title, root, ends] of [['Combobox', 'one', ['Oslo', 'Oslo', 'Lima']]
   }
 }
 
+// ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script": the text was in the input and C# never heard of it. The list stayed the
+// whole one, or closed, so an Enter chose an item nobody had filtered for, or submitted the form.
+async function holdBack(page: Page, script: string): Promise<void> {
+  await page.route(new RegExp(`/js/${script}[.][^/]*js$`), async (route) => {
+    await new Promise((done) => setTimeout(done, 1_500));
+    await route.continue();
+  });
+}
+
+for (const [title, root, sequences] of [
+  ['Combobox', 'one', { l: { text: 'l', value: '', open: true }, 'l ArrowDown Enter': { text: 'Oslo', value: 'Oslo:item-press' }, 'l Escape': { text: '', value: '' }, 'ArrowDown ArrowDown Enter': { text: 'Oslo', value: 'Oslo:item-press' } }],
+  ['Autocomplete', 'auto', { l: { text: 'l', value: '', open: true }, 'l ArrowDown Enter': { text: 'Oslo', value: '' }, 'l Escape': { text: 'l', value: '' }, 'ArrowDown ArrowDown Enter': { text: 'Bern', value: '' } }],
+] as const) {
+  for (const [keys, ending] of Object.entries(sequences)) {
+    for (const [pace, delay] of [[30, 50], [75, 100]] as const) {
+      test(`port: ${title}: ${keys}: ${pace} ms a key, ${delay} ms each way, the combobox script late`, { tag: [] }, async ({ page, mode }) => {
+        await holdBack(page, 'combobox');
+        const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+        const fixture = await open(page, mode, { fixture: 'combobox-comparison', query: { case: root } }, 'composite');
+        await page.waitForTimeout(150);
+        if (circuit !== null) {
+          circuit.oneWayMs = delay;
+        }
+        await type(page, keys, pace);
+        await endsAs(page, fixture, ending, 1_000);
+      });
+    }
+  }
+}
+
+for (const [how, press] of [['Enter', (page: Page) => page.keyboard.press('Enter')], ['a click', (page: Page) => page.getByTestId('trigger').click()]] as const) {
+  for (const [keys, chosen] of [['ArrowDown Enter', 'Bern'], ['l ArrowDown Enter', 'Oslo']] as const) {
+    test(`port: Combobox with its input in the popup: ${how} on the trigger and ${keys}: 30 ms a key, 50 ms each way, the combobox script late`, { tag: [] }, async ({ page, mode }) => {
+      await holdBack(page, 'combobox');
+      const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+      await page.goto(`/${mode}/combobox-comparison?case=inside`);
+      const fixture = page.locator('[data-fixture="combobox-comparison"][data-interactive="true"]');
+      await expect(fixture).toBeAttached();
+      await page.waitForTimeout(300);
+      if (circuit !== null) {
+        circuit.oneWayMs = 50;
+      }
+      await page.getByTestId('trigger').focus();
+      await press(page);
+      await page.waitForTimeout(30);
+      await type(page, keys, 30);
+      await expect.poll(async () => (await recorded(fixture, 'data-value-changes')).at(-1)).toBe(`${chosen}:item-press`);
+      await expect(page.getByTestId('trigger')).toBeFocused();
+    });
+  }
+}
+
 // ADR 04 Amendments 2026-12-25, "a text behind a key that waits for the list": the text was dropped with the arrow it waited behind.
 for (const root of ['one', 'auto'] as const) {
   for (const [behind, act] of [
@@ -352,7 +406,7 @@ for (const root of ['one', 'auto'] as const) {
   ] as const) {
     test(`port: ${root === 'one' ? 'Combobox' : 'Autocomplete'}: a text behind an ArrowDown is there after ${behind}, the composite script never`, { tag: [] }, async ({ page, mode }) => {
       await page.route(/\/js\/composite[.][^/]*js$/, () => {});
-      const fixture = await open(page, mode, { fixture: 'combobox-comparison', query: { case: root } }, true);
+      const fixture = await open(page, mode, { fixture: 'combobox-comparison', query: { case: root } }, 'combobox');
       await page.waitForTimeout(150);
       await type(page, 'ArrowDown o s x Backspace l o Enter', 30);
       await expect(input(page)).toHaveValue('');

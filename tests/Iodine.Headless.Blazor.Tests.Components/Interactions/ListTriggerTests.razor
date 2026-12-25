@@ -45,6 +45,35 @@
         });
     }
 
+    // ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script".
+    [Fact(DisplayName = "port: a ComboboxTrigger, whose own handle keeps its keys, says so to its interactions handle, and no other does")]
+    [Trait("Requirement", "CMB-KEY-11")]
+    public void A_ComboboxTrigger_says_that_its_own_handle_keeps_its_keys()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        Services.AddIodineHeadlessBlazor();
+        Renderer.SetRendererInfo(new RendererInfo("Server", isInteractive: true));
+        BunitJSModuleInterop interactions = SetupModule("interactions");
+        BunitJSModuleInterop combobox = SetupModule("combobox");
+
+        IRenderedComponent<IComponent> cut = Render(
+            @<text>
+                <SelectRoot TValue="string"><SelectTrigger /></SelectRoot>
+                <MenuRoot TPayload="object"><MenuTrigger TPayload="object" /></MenuRoot>
+                <ComboboxRoot TValue="string" Items="@(["one"])"><ComboboxInput /><ComboboxTrigger /></ComboboxRoot>
+                <AutocompleteRoot TValue="string" Items="@(["one"])"><AutocompleteInput /><AutocompleteTrigger /></AutocompleteRoot>
+            </text>);
+
+        cut.WaitForAssertion(() =>
+        {
+            string[] own = [.. AttachesOf(combobox).Where(attach => attach.Options.GetProperty("part").GetString() == "trigger").Select(attach => attach.Element)];
+            string[] told = [.. AttachesOf(interactions).Where(attach => attach.Options.TryGetProperty("trigger", out JsonElement trigger) && trigger.TryGetProperty("field", out _)).Select(attach => attach.Element)];
+
+            Assert.Equal(2, own.Length);
+            Assert.Equal(own.Order(StringComparer.Ordinal), told.Order(StringComparer.Ordinal));
+        });
+    }
+
     private static (string Element, JsonElement Options)[] AttachesOf(BunitJSModuleInterop module) =>
         [.. module.Invocations["attach"].Where(call => call.Arguments[0] is ElementReference).Select(call => (((ElementReference)call.Arguments[0]!).Id, JsonDocument.Parse((string)call.Arguments[1]!).RootElement))];
 

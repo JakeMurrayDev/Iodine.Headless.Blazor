@@ -241,6 +241,10 @@ internal sealed record InteractionsTriggerOptions
     /// <value><see langword="true"/> for a trigger or an input with a list handle beside this one; the default <see langword="false"/> is not sent.</value>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool List { get; init; }
+
+    /// <summary>Gets a value indicating whether the trigger is a Combobox's, whose own handle (<c>combobox</c>) keeps the keys pressed on it.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Field { get; init; }
 }
 
 /// <summary>The menu configuration of a trigger.</summary>

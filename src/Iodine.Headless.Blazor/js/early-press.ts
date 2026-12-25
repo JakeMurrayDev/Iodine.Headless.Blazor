@@ -65,6 +65,44 @@ export function recordEarlyPresses(doc: Document = document): void {
   );
 }
 
+// ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script": a text typed into an input whose handle has not attached is in the
+// field, and nobody has told C# of it. The initializer notes the last `input` event of each field, and the handle takes it as it attaches.
+const inputsKey = Symbol.for('iodine.earlyInputs');
+
+type InputHost = Record<symbol, WeakMap<EventTarget, Event> | undefined>;
+
+const earlyInputs = (): WeakMap<EventTarget, Event> | undefined => (globalThis as unknown as InputHost)[inputsKey];
+
+/** Notes the document's `input` events, each until a handle takes it; idempotent. */
+export function recordEarlyInputs(doc: Document = document): void {
+  const inputs = globalThis as unknown as InputHost;
+  if (inputs[inputsKey] !== undefined) {
+    return;
+  }
+  const noted = (inputs[inputsKey] = new WeakMap());
+  doc.addEventListener('input', (event) => noted.set(event.composedPath()[0] ?? event.target!, event), { capture: true, passive: true });
+}
+
+/**
+ * Whether a field's text changed without its handle.
+ * @param element The field.
+ * @returns Whether it did.
+ */
+export function hasEarlyInput(element: Element): boolean {
+  return earlyInputs()?.has(element) === true;
+}
+
+/**
+ * Takes the last change of a field's text its handle has not heard.
+ * @param element The field.
+ * @returns The `input` event, whose dispatch is over; `null` when there is none.
+ */
+export function takeEarlyInput(element: Element): Event | null {
+  const event = earlyInputs()?.get(element) ?? null;
+  earlyInputs()?.delete(element);
+  return event;
+}
+
 /**
  * Takes the press the user made on a trigger before anything listened to it.
  * @param element The trigger.
