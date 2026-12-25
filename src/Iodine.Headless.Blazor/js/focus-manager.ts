@@ -1780,7 +1780,9 @@ function attachHandle(
     // Server, onto the relayed stand-in of the reopen's event), so the open it names is the one whose recorded event it
     // holds.
     const collapsed = dataRef().current[COLLAPSED_REOPEN_KEY] as CollapsedReopen | undefined;
-    if (collapsed !== undefined) {
+    // ADR 04 Amendments 2026-12-25, "a collapsed reopen asked for before the first open's focus manager": on Server this effect can
+    // be that of the open before, whose reopen is still on its way.
+    if (collapsed !== undefined && collapsed.awaited !== true) {
       delete dataRef().current[COLLAPSED_REOPEN_KEY];
       if (dataRef().current.openEvent === collapsed.event) {
         return;

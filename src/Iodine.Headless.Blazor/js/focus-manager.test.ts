@@ -30,7 +30,7 @@ import {
 } from './focus-manager';
 import { attach as attachComposite, LIST_OPEN_REQUEST_REPORT, type CompositeOptions } from './composite';
 import { attach as attachPortal, getPortalState } from './portal';
-import { awaitSessionAnswer, claimSessionClose, getSession, LIST_KEPT_KEYS_KEY, resetInteractionsForTest, type CloseBehindKeptKeys } from './interactions';
+import { awaitSessionAnswer, claimSessionClose, COLLAPSED_REOPEN_KEY, getSession, LIST_KEPT_KEYS_KEY, noteCloseRequest, resetInteractionsForTest, type CloseBehindKeptKeys } from './interactions';
 import { createPopupHarness, type PopupHarness } from './test-support/interactions-harness';
 import { resetFrameScheduler } from './transitions';
 import { createTwinChannel, type TwinHandle } from './twin';
@@ -4578,6 +4578,40 @@ describe('FloatingFocusManager', () => {
       await settle();
       expect(document.activeElement).toBe(one);
       expect(data['iodine.interactions.collapsedReopen']).toBeUndefined();
+      manager.handle.dispose();
+    });
+
+    // ADR 04 Amendments 2026-12-25, "a collapsed reopen asked for before the first open's focus manager": on Server the focus manager
+    // of an open can come behind the key that closes the popup and focuses its trigger again.
+    it('port: a focus manager that comes behind the reopen\'s request leaves its mark to the reopen', async () => {
+      const popup = sessionPopup({ deferred: true });
+      popup.attachSession();
+      const reference = element('button', 'reference', { id: 'reference' });
+      const floating = element('div', undefined, { 'data-open': '' });
+      floating.append(element('button', 'one'));
+      document.body.append(reference, floating);
+      popup.attachTrigger(reference, { trigger: { focus: {} } });
+      popup.setReference(reference);
+      popup.setOpen(true, 'list-navigation', reference.id, 'keydown');
+
+      const session = getSession(popup.token)!;
+      noteCloseRequest(session);
+      claimSessionClose(session, 'list-navigation');
+      reference.focus();
+      expect(session.dataRef.current[COLLAPSED_REOPEN_KEY]).toBeDefined();
+      const options: FocusManagerOptions = { modal: false, domReferenceId: 'reference', initialFocus: false, sessionToken: popup.token };
+      const manager = attachManager(floating, options);
+      await settle();
+
+      popup.setOpen(false, 'list-navigation');
+      floating.removeAttribute('data-open');
+      manager.update({ ...options, disabled: true });
+      popup.runRequests();
+      floating.setAttribute('data-open', '');
+      manager.update({ ...options, initialFocus: true, disabled: false });
+      await settle();
+
+      expect(document.activeElement).toBe(reference);
       manager.handle.dispose();
     });
 

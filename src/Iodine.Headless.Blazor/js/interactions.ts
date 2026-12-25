@@ -757,6 +757,8 @@ export interface CollapsedReopen {
   readonly event: Event;
   /** The reason of the reopen's request. */
   readonly reason: string;
+  /** Whether the reopen has yet to commit: a focus manager that comes meanwhile is for the open before it, and leaves the mark. */
+  readonly awaited?: true;
 }
 
 /** The `composite` module's open-focus mark. */
@@ -1468,10 +1470,10 @@ function reconcileCollapsedReopen(record: SessionRecord, reason: string, event: 
   const mark = record.dataRef.current[COLLAPSED_REOPEN_KEY] as CollapsedReopen | undefined;
   // An open committed: the mark's request is no longer one C# can decline.
   record.collapsedReopenRequest = 0;
-  if (mark === undefined || event === mark.event) {
+  if (mark === undefined) {
     return;
   }
-  if (event !== undefined && event.type === mark.event.type && reason === mark.reason) {
+  if (event !== undefined && (event === mark.event || (event.type === mark.event.type && reason === mark.reason))) {
     const settled: CollapsedReopen = { event, reason };
     record.dataRef.current[COLLAPSED_REOPEN_KEY] = settled;
     return;
@@ -1828,7 +1830,7 @@ export function noteCloseRequest(session: InteractionSession): void {
 // ADR 04 Amendments 2026-12-01: the mark remembers its request's number, which C# names if its store declines it.
 function markCollapsedReopen(record: SessionRecord, event: Event | undefined, reason: string, number: number): void {
   if (record.closeRequestedInTask && event !== undefined) {
-    const mark: CollapsedReopen = { event, reason };
+    const mark: CollapsedReopen = { event, reason, awaited: true };
     record.dataRef.current[COLLAPSED_REOPEN_KEY] = mark;
     record.collapsedReopenRequest = number;
   } else {
