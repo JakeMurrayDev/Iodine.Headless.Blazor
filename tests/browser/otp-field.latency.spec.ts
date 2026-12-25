@@ -286,3 +286,15 @@ for (const delay of [0, 100, 400]) {
     await expectOutcome(page, field, delay, { slots: '123456', hidden: '123456' });
   });
 }
+
+// ADR 04 Amendments 2026-12-25, "what comes behind a submission that waits": the key behind the Enter belongs to the next submission.
+for (const delay of [0, 100, 300]) {
+  test(`port: a code changed right behind an Enter goes as it was, ${delay} ms each way`, { tag: delay === 0 ? ['@coverage'] : [] }, async ({ page, mode }) => {
+    const { field, expectSubmits } = await openForm(page, mode, delay, '?case=plain');
+
+    await act(page, field, ['=123456', 'Enter', 'Backspace']);
+
+    await expectSubmits(['123456']);
+    await expectOutcome(page, field, delay, { slots: '12345_', hidden: '12345' });
+  });
+}

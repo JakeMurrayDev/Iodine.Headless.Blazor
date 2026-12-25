@@ -72,6 +72,27 @@ const presses: Row[] = [
   [{ case: 'boxes' }, 'other', '@switch @switch @switch ~ @submit', 'mail=on&size=small', 'mail=True'],
 ];
 
+// What comes behind a submission goes with the next one (ADR 04 Amendments 2026-12-25, "what comes behind a submission that waits"). rc.2 has
+// the second list right: it held no submission behind a box or a slider.
+const behind: Row[] = [
+  [{ case: 'number' }, 'input', 'ArrowUp Enter ArrowUp', 'amount=6', '6'],
+  [{ case: 'number' }, 'input', 'End 7 Enter 8', 'amount=57', '57'],
+  [{ case: 'number' }, 'input', 'End 7 @submit @increment', 'amount=57', '57'],
+  [{ case: 'number', own: 'true' }, 'input', 'ArrowUp '.repeat(12) + 'Enter @set', 'amount=17', '17'],
+  [{ case: 'select' }, 'trigger', 'l @submit @trigger', 'city=Lima', 'Lima'],
+  [{ case: 'select', own: 'true' }, 'trigger', 'l @submit @set', 'city=Lima', 'Lima'],
+];
+const behindInRc2: Row[] = [
+  [{ case: 'number', own: 'true' }, 'input', 'ArrowUp Enter @set', 'amount=6', '6'],
+  [{ case: 'input', own: 'true' }, 'note', 'End b Enter @set', 'note=ab', 'ab'],
+  [{ case: 'boxes' }, 'other', '@checkbox @submit @switch', 'agree=on&size=small', 'agree=True'],
+  [{ case: 'boxes' }, 'other', '@checkbox @submit @checkbox', 'agree=on&size=small', 'agree=True'],
+  [{ case: 'boxes' }, 'other', '@checkbox @submit @large', 'agree=on&size=small', 'agree=True'],
+  [{ case: 'boxes', own: 'true' }, 'checkbox', 'Space @submit @set', 'agree=on&size=small', 'agree=True'],
+  [{ case: 'slider' }, 'other', '@track ArrowRight Enter ArrowRight', 'volume=6', '6'],
+  [{ case: 'slider', own: 'true' }, 'other', '@track ArrowRight Enter @set', 'volume=6', '6'],
+];
+
 /** What the form sent, as the browser would send it: behind the library's own listeners. */
 async function watchSubmits(page: Page): Promise<() => Promise<string[]>> {
   await page.evaluate(() => {
@@ -142,6 +163,14 @@ for (const row of rows) {
 
 for (const row of presses) {
   define(row, '@coverage', [[60, 50], [60, 150], [120, 150], [200, 300]]);
+}
+
+for (const row of behind) {
+  define(row, '@coverage-wasm', row[0].case === 'select' ? [[110, 50], [220, 100]] : [[30, 50], [75, 100]]);
+}
+
+for (const row of behindInRc2) {
+  define(row, '@coverage', [[30, 50], [75, 100], [60, 150]]);
 }
 
 // The boxes load the hold behind their own script, on Server alone (ADR 04 Amendments 2026-12-25).

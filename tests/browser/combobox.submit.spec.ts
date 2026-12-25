@@ -35,6 +35,11 @@ const rows: [Record<string, string>, string, string, string][] = [
   [{ case: 'chips', defaultValues: 'Bern,Oslo' }, 'Backspace @submit', 'city=Bern', 'Bern:none'],
   [{ case: 'chips', defaultValues: 'Bern,Oslo' }, 'ArrowLeft Delete @submit', 'city=Bern', 'Bern:none'],
   [{ case: 'chips', defaultValues: 'Bern,Oslo' }, '#Bern @submit', 'city=Oslo', 'Oslo:chip-remove-press'],
+  // What comes behind the submission goes with the next one (ADR 04 Amendments 2026-12-25, "what comes behind a submission that waits").
+  [{}, 'l ArrowDown Enter Enter x', 'city=Oslo', 'Oslo:item-press'],
+  [{}, 'l ArrowDown Enter Enter ControlOrMeta+a Backspace', 'city=Oslo', 'Oslo:item-press'],
+  [{ case: 'chips', defaultValues: 'Bern' }, 'l ArrowDown Enter Enter Backspace', 'city=Bern&city=Oslo', 'Bern,Oslo:item-press'],
+  [{ case: 'chips', defaultValues: 'Bern,Oslo' }, 'Backspace @submit #Bern', 'city=Bern', 'Bern:none'],
 ];
 
 /** What the form sent, as the browser would send it: behind the library's own listeners. */

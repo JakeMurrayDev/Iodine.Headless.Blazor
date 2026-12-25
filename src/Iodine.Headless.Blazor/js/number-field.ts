@@ -498,9 +498,18 @@ function attachHandle(
         twin.report('OnEventBehind', null);
       });
   const reports = openReports(watch);
+  // The last report handed over. One made behind a held submit waits for it, so the submit doesn't wait for that one's answer.
+  let asked = 0;
+  const hand = (at: number, deliver: (again: boolean) => void) =>
+    submits.after(() => {
+      if (!disposed) {
+        asked = at;
+        reports.send(at, deliver);
+      }
+    });
   const reportStep = (deliver: (revision: number, again: boolean) => void) => {
     const step = nextRevision();
-    reports.send(step, (again) => deliver(step, again));
+    hand(step, (again) => deliver(step, again));
   };
   input[inputReports] = reportStep;
   const releaseMirror = hidden !== null ? mirrorValueAttribute(hidden) : null;
@@ -521,7 +530,7 @@ function attachHandle(
   };
   const submits = holdSubmits(input, {
     form: () => hidden?.form ?? input.form,
-    behind: () => answered < revision || (unwritten !== undefined && hidden!.value !== expectedHidden),
+    behind: () => answered < asked || (unwritten !== undefined && hidden!.value !== expectedHidden),
   });
   const onHiddenWritten = () => {
     if (unwritten !== undefined && hidden!.value === expectedHidden) {
@@ -553,6 +562,11 @@ function attachHandle(
     (stepChannel.port1 as MessagePort & { unref?: () => void }).unref?.();
   }
   const defer = (at: number, deliver: (again: boolean) => void, asks: boolean) => {
+    if (submits.holds()) {
+      hand(at, deliver);
+      return;
+    }
+    asked = at;
     deferred.push({ revision: at, deliver, asks });
     watch?.reported();
     if (stepChannel !== null) {
@@ -565,9 +579,9 @@ function attachHandle(
     flushStep(payload.revision !== undefined);
     const deliver = (again: boolean) => twin.report(method, payload, again);
     if (payload.revision === undefined) {
-      deliver(false);
+      submits.after(() => !disposed && deliver(false));
     } else {
-      reports.send(payload.revision, deliver);
+      hand(payload.revision, deliver);
     }
   };
   // The `form` module writes the hidden input's value through the mirror below, which keeps the attribute equal to it.

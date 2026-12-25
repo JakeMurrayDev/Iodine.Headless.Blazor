@@ -444,6 +444,22 @@ describe('slider module: a form submitted behind a change', () => {
     expect(sent).toEqual([wanted, wanted]);
   });
 
+  // ADR 04 Amendments 2026-12-25, "what comes behind a submission that waits".
+  it('port: a key behind a submission that waits moves the slider once it has gone', async () => {
+    const { inputs, submit, sent, fake, update } = mountInForm();
+
+    key(inputs[0]!, 'ArrowRight');
+    submit.click();
+    expect(key(inputs[0]!, 'ArrowRight').defaultPrevented).toBe(true);
+    expect(inputs[0]!.value).toBe('26');
+    expect(fake.reported('OnValueRequest')).toHaveLength(1);
+
+    update({ values: [26], revision: 1 });
+    await vi.waitFor(() => expect(sent).toEqual(['volume=26']));
+    expect(inputs[0]!.value).toBe('27');
+    expect(fake.reported('OnValueRequest')).toHaveLength(2);
+  });
+
   it('port: a slider that goes away holds no submission', { tags: ['coverage'] }, async () => {
     const { inputs, submit, sent, handle } = mountInForm();
 

@@ -948,6 +948,12 @@ function attachHandle(
     }
     const input = inputs[index]!;
 
+    // ADR 04 Amendments 2026-12-25, "what comes behind a submission that waits".
+    if (submits?.holds() === true && !event.defaultPrevented && ALL_KEYS.has(event.key)) {
+      submits.later(event);
+      return;
+    }
+
     // SLD-API-22, SLD-EVT-09: the consumer's C# handler first, inside the dispatch on WebAssembly.
     if (options.keyHandlers) {
       const verdict = decide(twin, KEY_POINT, event, 'run');
