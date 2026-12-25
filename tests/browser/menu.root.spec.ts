@@ -1552,10 +1552,12 @@ test.describe('<Menu.Popup /> before its focus manager attaches', () => {
   });
 
   // Issue 552 (ADR 04 Amendments 2026-12-23): the guards render with the open menu, before js/popup.js has loaded on a page's
-  // first popup. A Tab in that time stands on a guard that nobody hears; the menu stayed open and took the focus back.
+  // first popup. A Tab in that time stood on a guard that nobody heard; the menu stayed open and took the focus back.
+  // ADR 04 Amendments 2026-12-25, "the keys behind the click that opens a menu, before its focus manager attaches": the Tab waits, and
+  // acts from the popup as it does with every script there, where a Shift+Tab goes to the trigger.
   for (const key of ['Tab', 'Shift+Tab']) {
     for (const last of ['popup', 'focus-manager']) {
-      test(`port: a ${key} out of the trigger before its focus guards are listened to closes the menu with focus-out and moves the focus on: js/${last}.js loads last`, async ({ page, mode }) => {
+      test(`port: a ${key} right behind the click, before the scripts of its focus have loaded, closes the menu as it does once they have: js/${last}.js loads last`, async ({ page, mode }) => {
         const stalls = { popup: await stallModule(page, 'popup'), 'focus-manager': await stallModule(page, 'focus-manager') };
         const fixture = await render(page, mode, { inputs: true });
 
@@ -1564,14 +1566,13 @@ test.describe('<Menu.Popup /> before its focus manager attaches', () => {
         await expect.poll(stalls.popup.hits).toBeGreaterThan(0);
         await expect.poll(stalls['focus-manager'].hits).toBeGreaterThan(0);
         await page.keyboard.press(key);
-        await expect(page.locator('[data-base-ui-focus-guard]:focus')).toHaveCount(1);
         await stalls[last === 'popup' ? 'focus-manager' : 'popup'].release();
         // Both orders end the same; this only gives the first script the time to attach.
         await page.waitForTimeout(100);
         await stalls[last === 'popup' ? 'popup' : 'focus-manager'].release();
 
         await expect(popup(page)).toHaveCount(0);
-        await expect(page.getByTestId(key === 'Tab' ? 'after' : 'before')).toBeFocused();
+        await expect(page.getByTestId(key === 'Tab' ? 'after' : 'trigger')).toBeFocused();
         await settle(fixture);
         expect(await openChanges(fixture)).toEqual(['true:trigger-press', 'false:focus-out']);
       });

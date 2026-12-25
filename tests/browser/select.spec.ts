@@ -125,7 +125,9 @@ test.describe('Select: keyboard open', () => {
 
 // The second review of issue 552's fix (ADR 04 Amendments 2026-12-23): a Select's trigger has no focus guards of its own, so the
 // guard beside it is the portal's. A Tab before the focus manager had loaded stood on it, and the focus stayed there for good.
-test('port: a Tab out of the trigger before the focus manager has loaded ends in the open list', async ({ page, mode }) => {
+// ADR 04 Amendments 2026-12-25, "the keys behind the click that opens a menu, before its focus manager attaches": the Tab waits, and closes
+// the list as it does with the script there. Without that wait it ended in the open list.
+test('port: a Tab right behind the click, before the focus manager has loaded, closes the list as it does once it has', async ({ page, mode }) => {
   const stalled = await stallModule(page, 'focus-manager');
   await page.goto(fixtureUrl(mode, 'select-focus'), { waitUntil: 'commit' });
   await page.locator(Fixture.started).waitFor({ state: 'attached' });
@@ -134,18 +136,11 @@ test('port: a Tab out of the trigger before the focus manager has loaded ends in
   await trigger.click();
   await expect(page.getByTestId('popup')).toBeVisible();
   await expect.poll(stalled.hits).toBeGreaterThan(0);
-  // Until the list has attached and heard of the open, a Tab moves on past the popup and closes it. The `composite` module says so on the trigger.
-  await expect.poll(() => trigger.evaluate((element) => {
-    const query = Object.getOwnPropertySymbols(element).find((symbol) => symbol.description === 'iodine.composite.shown-highlight-query');
-    return query === undefined ? 'no list' : (element as unknown as Record<symbol, () => number | null | 'opening'>)[query]!();
-  })).toBeNull();
+  // The list has attached, so nothing but the focus manager is missing.
+  await expect.poll(() => page.getByTestId('popup').evaluate((element) => Object.getOwnPropertySymbols(element).some((symbol) => symbol.description === 'iodine.composite.handle'))).toBe(true);
   await page.keyboard.press('Tab');
-  await expect(page.locator('[data-base-ui-focus-guard]:focus')).toHaveCount(1);
   await stalled.release();
 
-  await expect(page.getByTestId('popup')).toBeFocused();
-  await expect(trigger).toHaveAttribute('aria-expanded', 'true');
-  await page.keyboard.press('Tab');
   await expect(page.getByTestId('outside-target')).toBeFocused();
   await expect(page.locator(Fixture.container('select-focus'))).toHaveAttribute('data-open-changes', 'true:trigger-press false:focus-out');
 });

@@ -810,16 +810,17 @@ test.describe('port: the keys and presses on chips with and without a @key', () 
     }
 
     // Two changes of the application's on their way: the page shows the first one, and C# is two renders ahead of what it has heard of.
+    // The page shows the first 200 ms behind its click and the second 150 ms after that, so a press 240 or 280 ms behind the first is between them.
     for (const by of ['remove button', 'Delete'] as const) {
-      for (const wait of [60, 90]) {
-        test(`port: a chip's ${by} ${wait} ms behind the second of two new orders removes that chip ${withKey} a @key`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
-          await open(page, mode, 50, keyed, { turns: 'true' });
+      for (const wait of [90, 130]) {
+        test(`port: a chip's ${by} ${wait} ms behind the second of two new orders removes that chip ${withKey} a @key`, { tag: keyed ? '@coverage' : '@coverage-wasm' }, async ({ page, mode }) => {
+          await open(page, mode, 100, keyed, { turns: 'true' });
 
           const pressed = await page.evaluate(async ([way, ms]) => {
             const pause = (time: number): Promise<void> => new Promise((done) => setTimeout(done, time));
             const turn = document.querySelector<HTMLButtonElement>('[data-testid=turn]')!;
             turn.click();
-            await pause(60);
+            await pause(150);
             turn.click();
             await pause(ms);
             const button = document.querySelector<HTMLButtonElement>('[aria-label^="Remove "]')!;

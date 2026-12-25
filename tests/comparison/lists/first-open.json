@@ -22,7 +22,10 @@
     "menubar": { "page": "form-comparison", "query": { "case": "menubar" }, "focus": "trigger" },
     "dialog-select": { "page": "form-comparison", "query": { "case": "dialog-select" }, "focus": "trigger" },
     "popover": { "page": "form-comparison", "query": { "case": "popover" }, "focus": "trigger" },
-    "dialog": { "page": "form-comparison", "query": { "case": "dialog" }, "focus": "trigger" }
+    "dialog": { "page": "form-comparison", "query": { "case": "dialog" }, "focus": "trigger" },
+    "auto both": { "page": "autocomplete-root", "query": { "items": "cities", "mode": "both" } },
+    "auto both autoHighlight": { "page": "autocomplete-root", "query": { "items": "cities", "mode": "both", "autoHighlight": "true" } },
+    "auto inline": { "page": "autocomplete-root", "query": { "items": "cities", "mode": "inline" } }
   },
   "cells": {
     "cb": [
@@ -203,6 +206,51 @@
       "@click:trigger x",
       "@click:trigger E",
       "N x N"
+    ],
+    "auto both": [
+      "D N",
+      "D D N",
+      "U N",
+      "l N",
+      "l D N",
+      "l D D N",
+      "l E",
+      "l D N B",
+      "D D N T",
+      "D D E",
+      "D l N",
+      "D n N",
+      "D B N"
+    ],
+    "auto both autoHighlight": [
+      "D N",
+      "D D N",
+      "U N",
+      "l N",
+      "l D N",
+      "l D D N",
+      "l E",
+      "l D N B",
+      "D D N T",
+      "D D E",
+      "D l N",
+      "D n N",
+      "D B N"
+    ],
+    "auto inline": [
+      "D N",
+      "D D N",
+      "U N",
+      "l N",
+      "l D N",
+      "l D D N",
+      "l E",
+      "l D N B",
+      "D D N T",
+      "D D E",
+      "D l N",
+      "D n N",
+      "D B N"
     ]
   }
 }
