@@ -68,6 +68,27 @@ describe('listing tests', () => {
   });
 });
 
+// ADR 11 Amendments 2026-12-16: the check ran every title of each file that gained one, 3,470 of them for 732 added.
+describe('the list of titles Playwright runs against the base', () => {
+  const spec = (title) => ({ title, tags: [], tests: [] });
+  const listing = JSON.stringify({
+    suites: [
+      { title: 'tabs.spec.ts', file: 'tabs.spec.ts', specs: [spec('top level'), spec('old')], suites: [{ title: 'indicator', specs: [spec('moves > back'), spec('odd \u203a title'), spec('stays ')] }] },
+      { title: 'menu.spec.ts', file: 'menu.spec.ts', specs: [spec('top level')] },
+    ],
+  });
+
+  it('holds the added titles and no other title of their files', () => {
+    const lines = redCheck.playwrightTestList(listing, ['tests/browser/tabs.spec.ts::top level', 'tests/browser/tabs.spec.ts::indicator > moves > back']);
+    expect(lines).toEqual(['tabs.spec.ts \u203a top level', 'tabs.spec.ts \u203a indicator \u203a moves > back']);
+  });
+
+  it('runs the whole group of a title Playwright could not read back from a line', () => {
+    expect(redCheck.playwrightTestList(listing, ['tests/browser/tabs.spec.ts::indicator > odd \u203a title'])).toEqual(['tabs.spec.ts \u203a indicator']);
+    expect(redCheck.playwrightTestList(listing, ['tests/browser/tabs.spec.ts::indicator > stays '])).toEqual(['tabs.spec.ts \u203a indicator']);
+  });
+});
+
 describe('Playwright output lists a test once per project', () => {
   const project = (projectName, status) => ({ projectName, results: [{ status }], status: 'skipped' });
 
@@ -130,6 +151,25 @@ describe('added names', () => {
   it('are empty when nothing was added or tests were only removed', () => {
     expect(addedNames(['a', 'b'], ['a'])).toEqual([]);
     expect(addedNames([], [])).toEqual([]);
+  });
+});
+
+// ADR 11 Amendments 2026-12-25: the added browser titles of a large pull request over several jobs.
+describe('a share of the added names', () => {
+  const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+
+  it('is every name exactly once over all the shares, neighbours apart', () => {
+    const shares = [1, 2, 3].map((part) => redCheck.shareOf(names, `${part}/3`));
+    expect(shares).toEqual([['a', 'd', 'g'], ['b', 'e'], ['c', 'f']]);
+    expect(shares.flat().toSorted()).toEqual(names);
+  });
+
+  it('is all of them without a share', () => {
+    expect(redCheck.shareOf(names, undefined)).toEqual(names);
+  });
+
+  it.each(['0/3', '4/3', '1', '1/0', 'x/3', '1/3/5', ''])('refuses "%s", which would leave names out in silence', (share) => {
+    expect(() => redCheck.shareOf(names, share)).toThrow('--share');
   });
 });
 

@@ -216,3 +216,8 @@ The gate runs with `retries: 0`; `--fail-on-flaky-tests` is set so that enabling
 
 
 **2026-12-12, two fixture hosts in every L4 run ([ADR 06](06-testing-harness.md) Amendments 2026-12-12, chosen by the user the same day).** `playwright.config.ts` starts two webServers: the Debug host as before, then the same host published in Release (`127.0.0.1:5198`, development warnings off), on which the `*.production.spec.ts` titles run. The browser jobs, their shards, the scoped run's spec selection and the red check are unchanged: the production specs are in the `server` and `wasm` projects, and the red check uses the head's config, so it publishes the head's fixture host against the base's `src/`. Every L4 run pays one Release publish (about 20 s warm, a few minutes cold; its timeout is `IODINE_PRODUCTION_WEBSERVER_TIMEOUT`, 480 s by default). A failed publish shows its build output: the command sends it to stderr, which the webServer pipes.
+
+**2026-12-16, more shards, and a red check that runs the added titles alone (settled by the 1.0.0 readiness work after its final review, not by the owner, who may overturn it).** The readiness work adds many L4 titles that wait on a slow circuit on purpose and lie side by side in the file order.
+
+- *The setting.* `browser-server` has eight shards and `browser-wasm` six, on pull requests and on `main`. No limit of these jobs was raised. `ci-workflow.test.mjs` pins that each matrix holds every shard its job divides the suite into.
+- *The red check.* It ran every title of each browser file that gained one. It now passes Playwright the added titles (`--test-list`). The time each test may take, and the job's limit, are unchanged.

@@ -190,8 +190,8 @@ jobs:
           retention-days: 7
 
   # L4 (ADR 06 section 2, ADR 11 sections 1 and 2): one job per render mode against the fixture host that Playwright's
-  # webServer starts with `dotnet run`. browser-server is a two-shard matrix on pull requests and four shards on main;
-  # browser-wasm has four shards on both (ADR 11 Amendments 2026-11-04, issue 158). A scoped run passes the spec files
+  # webServer starts with `dotnet run`. browser-server has eight shards and browser-wasm six, on pull requests and on main
+  # (ADR 11 Amendments 2026-11-04, issue 158, and 2026-12-16). A scoped run passes the spec files
   # of the changed families; a full run passes none. The steps live in .github/actions/browser-tests.
   browser-server:
     needs: changes
@@ -201,7 +201,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(github.event_name == 'push' && '[1,2,3,4]' || '[1,2]') }}
+        # Eight (ADR 11 Amendments 2026-12-16): the titles that wait on a slow circuit lie side by side in the file order, so
+        # at four shards one of them reached the 30 minutes.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -210,10 +212,10 @@ jobs:
         with:
           project: server
           shard: ${{ matrix.shard }}
-          shards: ${{ github.event_name == 'push' && 4 || 2 }}
+          shards: 8
           specs: ${{ needs.changes.outputs.specs }}
 
-  # Four shards on pull requests too: a worker's trace volume grows with the square of its test count, and at two shards
+  # As many shards on pull requests as on main: a worker's trace volume grows with the square of its test count, and at two shards
   # the gate's WebAssembly contexts ran out of disk at their close (ADR 11 Amendments 2026-11-04, issue 158).
   browser-wasm:
     needs: changes
@@ -224,7 +226,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -238,7 +240,7 @@ jobs:
         with:
           project: wasm
           shard: ${{ matrix.shard }}
-          shards: 4
+          shards: 6
           specs: ${{ needs.changes.outputs.specs }}
       - uses: ./.github/actions/disk-sampler
         if: always()
