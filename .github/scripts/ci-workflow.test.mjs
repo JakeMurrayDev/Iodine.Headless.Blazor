@@ -116,11 +116,11 @@ describe('the jobs of ci.yml', () => {
 // ADR 11 Amendments 2026-12-16: a matrix with fewer shards than its jobs divide the suite by leaves titles unrun, in silence.
 describe('the sharded browser jobs', () => {
   it.each([
-    ['ci.yml', 'browser-server', 8],
-    ['ci.yml', 'browser-wasm', 6],
-    ['nightly.yml', 'browser-server', 8],
-    ['nightly.yml', 'browser-wasm', 12],
-    ['nightly.yml', 'browser-release', 4],
+    ['ci.yml', 'browser-server', 16],
+    ['ci.yml', 'browser-wasm', 10],
+    ['nightly.yml', 'browser-server', 32],
+    ['nightly.yml', 'browser-wasm', 24],
+    ['nightly.yml', 'browser-release', 8],
   ])('%s %s runs every shard it divides the suite into', (file, job, count) => {
     const workflow = readFileSync(`.github/workflows/${file}`, 'utf8');
     const start = workflow.indexOf(`\n  ${job}:\n`);

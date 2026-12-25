@@ -1,7 +1,7 @@
 name: nightly
 
-# ADR 11 sections 1 and 4: the full L4 suite on main in both render modes, every test three times (eight Server shards,
-# twelve WebAssembly shards: ADR 11 Amendments 2026-11-18, 2026-12-05 and 2026-12-16, issue 261), as the flake hunt. The gate runs with retries 0 and --fail-on-flaky-tests; here a test that fails once in three runs is a
+# ADR 11 sections 1 and 4: the full L4 suite on main in both render modes, every test three times (ADR 11 Amendments
+# 2026-11-18, 2026-12-05, 2026-12-16 and 2026-12-25, issue 261, have the shard counts), as the flake hunt. The gate runs with retries 0 and --fail-on-flaky-tests; here a test that fails once in three runs is a
 # failure, and the summary lists the failures, the flaky count (a guard: it stays 0) and the quarantine count.
 on:
   schedule:
@@ -26,7 +26,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        # Thirty-two (ADR 11 Amendments 2026-12-25): the longest shard is about 45 min by the titles' times.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -39,7 +40,7 @@ jobs:
         with:
           project: server
           shard: ${{ matrix.shard }}
-          shards: 8
+          shards: 32
           repeat-each: 3
       - uses: ./.github/actions/disk-sampler
         if: always()
@@ -57,7 +58,8 @@ jobs:
         # median of 2.2 s on two workers, 52-60 min, and most nights hit the 60-minute timeout.
         # Twelve shards (ADR 11 Amendments 2026-12-05): at eight the shards had grown to 35-56 min, and on 2026-12-04
         # one was cancelled at the 60-minute timeout while still passing.
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        # Twenty-four (ADR 11 Amendments 2026-12-25): twice the titles, about 47 min for the longest.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -70,7 +72,7 @@ jobs:
         with:
           project: wasm
           shard: ${{ matrix.shard }}
-          shards: 12
+          shards: 24
           repeat-each: 3
       - uses: ./.github/actions/disk-sampler
         if: always()
@@ -87,7 +89,7 @@ jobs:
       fail-fast: false
       matrix:
         project: [server, wasm]
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -96,7 +98,7 @@ jobs:
         with:
           project: ${{ matrix.project }}
           shard: ${{ matrix.shard }}
-          shards: 4
+          shards: 8
           release: "true"
 
   # ADR 05's trim and AOT rule at run time (ADR 11 Amendments 2026-12-16): the standalone application of tests/consumers,
