@@ -116,6 +116,15 @@ describe.each([['WebAssembly', true], ['Server', false]] as const)('port: a text
     expect(input.value).toBe('Bern');
   });
 
+  it('is no change where it is the text C# rendered', async () => {
+    const { texts } = attachLate((field) => {
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      typeInto(field, 'Bernl');
+    });
+    await Promise.resolve();
+    expect(texts().map((change) => (change as { text: string }).text)).toEqual(['Bernl']);
+  });
+
   it('stays where the application writes another behind the one before it', async () => {
     recordEarlyInputs();
     const input = lateInput('');

@@ -2185,6 +2185,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
           element.value = last;
           element.setSelectionRange(from, to);
         }
+        // React's value tracker: an event that leaves the text as it was is no change.
+        if (text === reportedText) {
+          return;
+        }
         if (activeElement(doc) === element || !isTypedInput(event, false)) {
           takeText(text, event);
         } else {
