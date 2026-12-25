@@ -1275,13 +1275,24 @@ for (const [variant, name] of [['contained', 'contained triggers'], ['detached',
 
       await trigger.click();
       await expect(popup).toBeVisible();
+      // The exit's transition waits for the test: its 500 ms could pass on a busy computer before the Tab.
+      await popup.evaluate((element) => {
+        new MutationObserver(() => {
+          if (element.hasAttribute('data-ending-style')) {
+            element.getAnimations().forEach((animation) => animation.pause());
+          }
+        }).observe(element, { attributes: true, attributeFilter: ['data-ending-style'] });
+      });
       await trigger.click();
       await expect(popup).toHaveAttribute('data-ending-style');
       await expect(trigger).toBeFocused();
+      expect(await popup.evaluate((element) => element.getAnimations().map((animation) => animation.playState))).toEqual(['paused']);
 
       await page.keyboard.press('Tab');
 
       await expect(page.getByTestId('focus-target')).toBeFocused();
+      await expect(popup).toHaveAttribute('data-ending-style');
+      await popup.evaluate((element) => element.getAnimations().forEach((animation) => animation.finish()));
       await expect(popup).toHaveCount(0);
       await expect(page.getByTestId('focus-target')).toBeFocused();
     });
