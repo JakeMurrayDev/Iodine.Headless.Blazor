@@ -1513,8 +1513,16 @@ test.describe('<Drawer.Viewport /> swipe from an SVG in scrollable content', () 
 // timeline, as ADR 06 Amendments 2026-11-18 sets for the velocity-dependent titles; `swipeOnTimeline` steps evenly, and
 // these steps are Base UI's own. The fixture's popup is fixed at the top left, 200 px wide and 600 px tall by default, so
 // every point of those timelines lands on it, as Base UI's mocked `elementFromPoint` makes it.
-const snapCase = (page: Page, mode: RenderMode, options: Record<string, string> = {}) =>
-  gotoPopupFixture(page, mode, 'drawer-swipe', { case: 'snap', ...options });
+// The snap points need the popup's height, which the popup's own handle measures once `portal.js` has moved it.
+const waitForMeasured = (page: Page) => expect(page.getByTestId('popup')).toHaveAttribute('style', /--drawer-frontmost-height/);
+
+const snapCase = async (page: Page, mode: RenderMode, options: Record<string, string> = {}) => {
+  const fixture = await gotoPopupFixture(page, mode, 'drawer-swipe', { case: 'snap', ...options });
+  if (options.closed !== 'true' && options.ph !== '0') {
+    await waitForMeasured(page);
+  }
+  return fixture;
+};
 
 interface TimedStep {
   type: 'down' | 'move' | 'up';
@@ -2289,6 +2297,7 @@ test.describe('<Drawer.Viewport /> nested snap points', () => {
   // DrawerViewport.test.tsx:3898-3972: a diagonal drag has no attributed direction, so its release settles in place.
   test('clears nested swipe state after an unattributed snap point gesture', async ({ page, mode }) => {
     await stackCase(page, mode, 'nested-snap');
+    await waitForMeasured(page);
     const parentPopup = page.getByTestId('parent-popup');
 
     await timedSwipe(page, [
@@ -2307,6 +2316,7 @@ test.describe('<Drawer.Viewport /> nested snap points', () => {
   // DrawerViewport.test.tsx:3974-4072: a straight drag down ending in a slight reversal settles back on its snap point.
   test('clears nested swipe state after an attributed drag settles on a snap point', async ({ page, mode }) => {
     await stackCase(page, mode, 'nested-snap');
+    await waitForMeasured(page);
     const parentPopup = page.getByTestId('parent-popup');
     const childPopup = page.getByTestId('popup');
 
