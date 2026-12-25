@@ -561,8 +561,12 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // after the arrow edit that label. On Server the label comes once C# has heard of the highlight, a round trip or more after
   // the arrow, and after the open: the keys typed meanwhile edited the text before it, and Enter chose another item. On Server
   // the keys typed behind such an arrow wait until the list shows the open and C# has answered the highlight it shows
-  // (`highlighted`, sent with the text). Whether an arrow's label is awaited:
+  // (`highlighted`, sent with the text). ADR 04 Amendments 2026-12-25, "an arrow's label before the page's first list": on
+  // WebAssembly the label is there with the arrow, but for one whose list has still to attach, which the scripts of a page's first
+  // popup can hold back. Whether an arrow's label is awaited:
   let fillAwaited = false;
+  // Whether keys can wait here at all; elsewhere what a waiting key asks of the page is left out.
+  const queues = !channel.synchronous || options.highlighted != null;
 
   // `again`: the last text, whose report the connection took, with what the person did since (`resend`).
   const report = (text: string, typed: boolean, isComposing: boolean, event: Event, compositionEnd = false, again: Pick<ComboboxInputChange, 'acted' | 'closed'> | null = null): void => {
@@ -795,7 +799,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // In Base UI the choice before a submission has been made, so on Server the form's submission waits for it: for the keys that
   // wait here, for an Enter the list holds, and for C#'s answer. The submission of a key that runs now is that key's.
   const isBehind = (): boolean => !running && (heldEnters.length > 0 || waitingKeys.length > 0 || valueAwaited() || (lastEnter !== null && isListKeyHeld(element, lastEnter)));
-  const submits = channel.synchronous ? null : holdSubmits(element, { form: postingForm, behind: isBehind });
+  const submits = queues ? holdSubmits(element, { form: postingForm, behind: isBehind }) : null;
 
   // A press on an item or on Clear, or a chip's removal, changes the value as well: C# is asked to say when it has, and the keys behind
   // the press wait for that. A letter waits only for the text the press leaves, which C# answers first, with the number before.
@@ -998,7 +1002,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       return true;
     }
     if (channel.synchronous) {
-      return false;
+      return event?.key !== 'Enter' && !(event !== null && isVerticalArrow(event.key)) && arrowAwaitsFill();
     }
     if (!answeredFor(event !== null && typesText(event)) || escapeCloses || textAwaitsAnswer() || isClosing(event)) {
       return true;
@@ -1152,7 +1156,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     leaveBehindKeys();
   };
   (element as ComboboxElement)[waitEndKey] = () => {
-    if (!channel.synchronous && !running) {
+    if (queues && !running) {
       dropWaiting();
     }
   };
@@ -1165,7 +1169,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // The focus leaves the popup, or a press lands outside it, while an Enter waits here: the popup closes once, when that Enter has
   // run, as in Base UI, where it ran first.
   const closeBehindEnter = (close: () => void): boolean => {
-    if (channel.synchronous || running || cameBack === 'free' || !(heldEnters.length > 0 || waitingKeys.some(changesValue))) {
+    if (!queues || running || cameBack === 'free' || !(heldEnters.length > 0 || waitingKeys.some(changesValue))) {
       return false;
     }
     if (cameBack === 'enter') {
@@ -1481,8 +1485,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
     if (
       getTarget(event) === element &&
-      !channel.synchronous &&
       options.highlighted != null &&
+      (!channel.synchronous || !isOpenAt(element) || listShownHighlight(element) === 'opening') &&
       (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
       !event.ctrlKey &&
       !event.metaKey &&
@@ -1923,13 +1927,13 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     // answers nothing.
     const answers = answeredSeq() < seq || answeredNumber() < actNumber || escapeCloses;
     const moves =
-      channel.synchronous ||
+      !queues ||
       personMoves ||
       (!element.disabled && (!answers || activeElement(doc) === element)) ||
       closest(event.relatedTarget as Element | null, '#components-reconnect-modal') !== null;
     // An Enter typed before the focus left chose its item first, as in Base UI, so the list still runs the keys it holds.
     const chooses = moves && (heldEnters.length > 0 || (lastEnter !== null && isListKeyHeld(element, lastEnter)));
-    const waits = moves && !running && !channel.synchronous && (chooses || waitingKeys.some(changesValue));
+    const waits = moves && !running && queues && (chooses || waitingKeys.some(changesValue));
     if (waits) {
       // Behind the last of them only a query or a highlight is left, which the popup's close would end.
       waitingKeys = waitingKeys.slice(0, waitingKeys.map(changesValue).lastIndexOf(true) + 1);
@@ -2045,7 +2049,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // the popup, so this queue holds the keys behind an Escape too, with those that wait already. The keys of an input inside its
   // popup wait in the Escape's own hold, and run where the focus returns to.
   setCloseBehindOwnKeys(element, closeBehindEnter);
-  if (!channel.synchronous) {
+  if (queues) {
     setPointerBehindOwnKeys(element, holdPointer);
   }
   const stopOwnKeyHold = setOwnKeyHold(element, () => options.insidePopup !== true);
@@ -2053,7 +2057,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   const stopExitHold = channel.synchronous
     ? null
     : holdExit(element, (animated) => options.insidePopup === true && ((animated && waitingKeys.length > 0) || (exitTextSeq !== 0 && exitTextSeq === seq && openPending)));
-  const stopPressGate = channel.synchronous ? null : setPressGate(element, holdPress);
+  const stopPressGate = queues ? setPressGate(element, holdPress) : null;
   (element as ComboboxElement)[pressGateKey] = holdPress;
   (element as ComboboxElement)[removalGateKey] = holdRemoval;
   (element as ComboboxElement)[behindKey] = isBehind;
@@ -2062,7 +2066,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // word, and drops the letters and arrows before it (`onPointerDownCapture`).
   const enterWaits = (): boolean => heldEnters.length > 0 || awaitsEnter() || waitingKeys.some((key) => key.key === 'Enter');
   const isInList = (target: Element): boolean => options.listId != null && contains(doc.getElementById(options.listId), target);
-  const removePressOwner = channel.synchronous
+  const removePressOwner = !queues
     ? null
     : addPressOwner({
         element,
@@ -2109,7 +2113,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   doc.addEventListener('keydown', onKeyDownCapture, true);
   doc.addEventListener('pointerdown', onPointerDownCapture, true);
   doc.addEventListener('click', onDocumentClick, true);
-  if (!channel.synchronous) {
+  if (queues) {
     MOVES.forEach((type) => doc.addEventListener(type, onPersonMoves, true));
     doc.addEventListener('focusin', onDocumentFocusIn, true);
   }

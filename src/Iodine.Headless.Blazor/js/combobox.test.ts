@@ -4007,7 +4007,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
   // The review of the fixes, 2026-12-16: an arrow typed after a query had two owners, the list's hold and the input's, and ran
   // twice; and the open that typing asks for was unknown to the list, so an arrow asked for it again.
   describe('whose list is still on its way', () => {
-    function typed(extra: Partial<ComboboxOptions> = {}, attaches = (): boolean => true, platform = desktop): { harness: ListHarness; handle: TwinHandle; fake: FakeTwin; input: HTMLInputElement; clicks: string[]; allowOpen: () => void; show: (ack: number) => void } {
+    function typed(extra: Partial<ComboboxOptions> = {}, attaches = (): boolean => true, platform = desktop, synchronous = false): { harness: ListHarness; handle: TwinHandle; fake: FakeTwin; input: HTMLInputElement; clicks: string[]; allowOpen: () => void; show: (ack: number) => void } {
       let hold = true;
       const harness = createListHarness({
         reference: 'input',
@@ -4016,11 +4016,12 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         itemAttributes: () => ({ role: 'option' }),
         list: { virtual: true, focusItemOnOpen: false },
         attaches,
+        synchronous,
         session: { onOpenChange: (open, details) => (hold && open ? details.cancel() : undefined) },
       });
       cleanups.push(() => harness.dispose());
-      harness.popup.answering = false;
-      const fake = createFakeTwin();
+      harness.popup.answering = synchronous;
+      const fake = createFakeTwin({ synchronous });
       const handle = createAttach(platform)(harness.reference, options({ open: false, ...extra }), fake.twin);
       handles.push(handle);
       const clicks: string[] = [];
@@ -4203,6 +4204,43 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       answer(handle, fake, { ...state, inputAck: 1 });
 
       expect(input.value).toBe('appll');
+    });
+
+    // ADR 04 Amendments 2026-12-25, "an arrow's label before the page's first list": the same on WebAssembly while the popup's scripts are on
+    // their way, which its label waits for. ArrowDown, `n` and Enter chose Bern, where the label there gives "Bernn", which matches nothing.
+    it.each([
+      ['an arrow that opens the list', '', ['ArrowDown'], 0, 'appl'],
+      ['arrows in the list a text opens', 'p', ['ArrowDown', 'ArrowDown'], 1, 'banan'],
+    ] as const)('port: on WebAssembly the keys behind %s of a root whose highlight fills the input wait for a label its scripts hold back', async (_, text, arrows, reached, edited) => {
+      const fills = { selection: 'none', highlighted: -1 } as const;
+      let attached = false;
+      const { harness, handle, fake, input, allowOpen } = typed(fills, () => attached, desktop, true);
+      const listId = `${harness.popup.token}-floating`;
+      allowOpen();
+      if (text !== '') {
+        typeInto(input, text);
+        harness.setOpen(true, 'input-change');
+      }
+      arrows.forEach((key) => keyDown(input, key));
+      const state = { ...fills, open: true, mounted: true, listId, inputAck: text.length } as const;
+      handle.update(options(state));
+      const keys = [keyDown(input, 'Backspace'), keyDown(input, 'x')];
+      expect([harness.popup.open, keys.map((event) => event.defaultPrevented), input.value]).toEqual([true, [true, true], text]);
+
+      attached = true;
+      harness.setOpen(true);
+      harness.update({ highlight: { index: harness.activeIndex ?? 0, revision: 1 } });
+      const label = ['apple', 'banana'][reached]!;
+      const filled = { ...state, highlighted: reached, value: label, valueRevision: 1 };
+      handle.update(options(filled));
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      const left = input.value;
+      handle.update(options({ ...filled, inputAck: text.length + 1 }));
+      await new Promise((resolve) => setTimeout(resolve, 40));
+
+      expect([harness.activeIndex, left, input.value, fake.reported('OnKeysWait')]).toEqual([reached, edited, `${edited}x`, []]);
+      // With the label there, the next key is the browser's.
+      expect(keyDown(input, 'Backspace').defaultPrevented).toBe(false);
     });
 
     // Issue 540 (decided by the owner 2026-12-20): Base UI's typed change clears the highlight (CMB-KEY-17), so an Enter typed

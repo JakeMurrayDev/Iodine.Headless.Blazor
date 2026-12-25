@@ -275,6 +275,37 @@ test.describe('<Autocomplete.Root />', () => {
     });
   }
 
+  // ADR 04 Amendments 2026-12-25, "an arrow's label before the page's first list": the same keys on WebAssembly while the page's first popup
+  // loads its scripts, which the label waits for. They edited the text without it, and Enter chose Bern or Oslo.
+  for (const pace of [35, 75, 130]) {
+    for (const [keys, change, value, submits] of [
+      ['ArrowDown n Enter', 'Bernn:input-change', 'Bernn', ['Bernn']],
+      ['ArrowDown Backspace l ArrowDown Backspace ArrowDown Enter', 'Bergen:item-press', 'Bergen', []],
+      ['l ArrowDown ArrowDown Backspace Enter Enter', 'Lisbon:item-press', 'Lisbon', ['Lisbon']],
+    ] as const) {
+      test(`port: mode="both" with autoHighlight: ${keys} ${pace} ms apart end in ${value}, the portal script late`, { tag: '@coverage-server' }, async ({ page, mode }) => {
+        await page.route(/\/js\/portal[.][^/]*js$/, async (route) => {
+          await new Promise((done) => setTimeout(done, 600));
+          await route.continue();
+        });
+        const fixture = await goto(page, mode, { autoHighlight: 'true', items: 'cities', mode: 'both' });
+        await watchSubmits(page);
+        await input(page).focus();
+        for (const [index, key] of keys.split(' ').entries()) {
+          if (index > 0) {
+            await page.waitForTimeout(pace);
+          }
+          await page.keyboard.press(key);
+        }
+
+        await expect.poll(async () => (await recorded(fixture, 'data-value-changes')).at(-1)).toBe(change);
+        await expect(page.getByRole('listbox')).toBeHidden();
+        await expect(input(page)).toHaveValue(value);
+        await expect.poll(() => submitted(page)).toEqual(submits);
+      });
+    }
+  }
+
   // Issue 543: Base UI gives the typed text back as the list closes, which without an exit animation is the Escape's commit.
   // On Server it came a round trip later, and a Backspace right after the Escape shortened the completion.
   test('port: mode="both": a Backspace right after the Escape shortens the typed text, not the completion, 100 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
