@@ -58,11 +58,15 @@ function setupInput(value = '', overrides: Partial<ComboboxOptions> = {}, synchr
 
 // ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script": C# never heard of the text, so the list stayed the whole one.
 describe.each([['WebAssembly', true], ['Server', false]] as const)('port: a text typed before the input\'s handle attached, on %s', (_, synchronous) => {
+  function lateInput(text: string): HTMLInputElement {
+    const input = Object.assign(document.createElement('input'), { value: text });
+    input.setAttribute('role', 'combobox');
+    document.body.append(input);
+    return input;
+  }
   function attachLate(act: (input: HTMLInputElement) => void, overrides: Partial<ComboboxOptions> = { value: 'Bern' }): { input: HTMLInputElement; fake: FakeTwin; texts: () => unknown[] } {
     recordEarlyInputs();
-    const input = document.createElement('input');
-    input.value = 'Bern';
-    document.body.append(input);
+    const input = lateInput('Bern');
     act(input);
     const fake = createFakeTwin({ synchronous });
     handles.push(createAttach(desktop)(input, options(overrides), fake.twin));
@@ -78,11 +82,12 @@ describe.each([['WebAssembly', true], ['Server', false]] as const)('port: a text
     });
     expect(texts()).toEqual([]);
     await Promise.resolve();
-    expect(texts()).toEqual([{ text: 'li', typed: true, seq: expect.any(Number) as number, closed: undefined }]);
+    // Each of them, as in Base UI: a text can open the list, or clear the value, that the last one alone would not.
+    expect(texts()).toEqual(['l', 'li'].map((text) => ({ text, typed: true, seq: expect.any(Number) as number, closed: undefined })));
     expect(changesOf(fake)[0]!.event).toMatchObject({ type: 'input' });
 
     typeInto(input, 'lis');
-    expect(texts()).toHaveLength(2);
+    expect(texts()).toHaveLength(3);
     handles.splice(0).forEach((handle) => handle.dispose());
     const again = createFakeTwin({ synchronous });
     handles.push(createAttach(desktop)(input, options({ value: 'Bern' }), again.twin));
@@ -100,14 +105,51 @@ describe.each([['WebAssembly', true], ['Server', false]] as const)('port: a text
     expect(texts()).toEqual([{ text: 'l', typed: true, seq: expect.any(Number) as number, closed: true }]);
   });
 
-  it('is no change where the field shows C#\'s text again', async () => {
-    const { texts } = attachLate((field) => {
+  it('is told to C# too where the field shows C#\'s text again', async () => {
+    const { input, texts } = attachLate((field) => {
       field.focus();
       typeInto(field, 'Bernl');
       typeInto(field, 'Bern');
     });
     await Promise.resolve();
-    expect(texts()).toEqual([]);
+    expect(texts().map((change) => (change as { text: string }).text)).toEqual(['Bernl', 'Bern']);
+    expect(input.value).toBe('Bern');
+  });
+
+  it('stays where the application writes another behind the one before it', async () => {
+    recordEarlyInputs();
+    const input = lateInput('');
+    input.focus();
+    typeInto(input, 'l');
+    typeInto(input, 'li');
+    const fake = createFakeTwin({ synchronous });
+    const handle = createAttach(desktop)(input, options({ value: '' }), fake.twin);
+    handles.push(handle);
+    const send = fake.twin.invokeMethodAsync.bind(fake.twin);
+    vi.spyOn(fake.twin, 'invokeMethodAsync').mockImplementation(async (method, ...args) => {
+      const sent = send(method, ...args);
+      if (synchronous && method === 'OnInputChange' && fake.reported(method).length === 1) {
+        handle.update(options({ value: 'L', valueRevision: 1, inputAck: 1e6 }));
+      }
+      return sent as never;
+    });
+    await Promise.resolve();
+    expect([changesOf(fake).map(({ text }) => text), input.value]).toEqual([['l', 'li'], 'li']);
+  });
+
+  it('is the end of a composition, not each step of it', async () => {
+    const { texts } = attachLate((field) => {
+      field.focus();
+      for (const text of ['Bern\u00b4', 'Bern\u00e9']) {
+        field.value = text;
+        field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', isComposing: true }));
+      }
+      // Firefox repeats the text behind the composition's end; the Backspace is a text of its own.
+      typeInto(field, 'Bern\u00e9', 'insertCompositionText');
+      typeInto(field, 'Bern', 'deleteContentBackward');
+    });
+    await Promise.resolve();
+    expect(texts().map((change) => (change as { text: string }).text)).toEqual(['Bern\u00e9', 'Bern']);
   });
 
   it('is the browser\'s where it filled the field in', async () => {

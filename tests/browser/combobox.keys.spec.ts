@@ -381,6 +381,26 @@ for (const [title, root, sequences] of [
   }
 }
 
+// The texts before the last one count too: `l` opens the list, whose place Backspace leaves on the value, and an emptied text clears it.
+for (const [title, root, keys, ending] of [
+  ['Combobox of several values with Bern selected', combobox({ behind: 'true', case: 'chips', defaultValues: 'Bern' }), 'l Backspace ArrowDown Enter', { text: '', value: 'Bern,Oslo:item-press', chips: 'Bern,Oslo', open: true }],
+  ['Combobox with Bern selected', combobox({ behind: 'true', defaultValue: 'Bern' }), 'ControlOrMeta+a Backspace x Escape', { text: '', value: 'null:input-clear' }],
+] as const) {
+  for (const [pace, delay] of [[30, 50], [75, 100]] as const) {
+    test(`port: ${title}: ${keys}: ${pace} ms a key, ${delay} ms each way, the combobox script late`, { tag: [] }, async ({ page, mode }) => {
+      await holdBack(page, 'combobox');
+      const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+      const fixture = await open(page, mode, root, 'composite');
+      await page.waitForTimeout(150);
+      if (circuit !== null) {
+        circuit.oneWayMs = delay;
+      }
+      await type(page, keys, pace);
+      await endsAs(page, fixture, ending, 1_000);
+    });
+  }
+}
+
 for (const [how, press] of [['Enter', (page: Page) => page.keyboard.press('Enter')], ['a click', (page: Page) => page.getByTestId('trigger').click()]] as const) {
   for (const [keys, chosen] of [['ArrowDown Enter', 'Bern'], ['l ArrowDown Enter', 'Oslo']] as const) {
     test(`port: Combobox with its input in the popup: ${how} on the trigger and ${keys}: 30 ms a key, 50 ms each way, the combobox script late`, { tag: [] }, async ({ page, mode }) => {

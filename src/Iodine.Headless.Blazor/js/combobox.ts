@@ -23,7 +23,7 @@
 // combobox/popup/ComboboxPopup.tsx:85-99, combobox/item/ComboboxItem.tsx:146-185, combobox/utils/parts.ts:46-58.
 import { dropListKeys, expectListOpen, hearListMatch, highlightListEdge, holdListKey, isListKeyHeld, keepHeldKeys, listHighlightActs, listHoldsKeys, listShownHighlight, setCloseBehindOwnKeys, setPointerBehindOwnKeys } from './composite';
 import { activeElement, closest, contains, getTarget, isHTMLElement, isInConnectionDialog, isMouseWithinBounds, isScrollableY, ownerWindow, platform as runtimePlatform } from './dom';
-import { hasEarlyInput, takeEarlyInput } from './early-press';
+import { hasEarlyInput, takeEarlyInput, takeEarlyTexts } from './early-press';
 import { eventInfo } from './event-info';
 import { dropAwaitedFocusOut, dropReferenceFocusOut, noteReferenceFocusOut, returnReferenceFocus } from './focus-manager';
 import { addPressOwner, PRESSED_CONTROLS, spokenText } from './held-press';
@@ -755,15 +755,14 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     report(element.value, true, false, event, true);
   };
 
-  const onInput = (event: Event): void => {
-    takeEarlyInput(element);
+  const takeText = (text: string, event: Event): void => {
     // An `input` after compositionend (Firefox's, and at times Chromium's) that repeats the text of one before it is no change.
-    if (!composing && compositionText !== null && element.value === compositionText) {
+    if (!composing && compositionText !== null && text === compositionText) {
       compositionText = null;
       return;
     }
     compositionText = null;
-    trackedText = element.value;
+    trackedText = text;
     if (composesBehind !== null) {
       return;
     }
@@ -773,7 +772,11 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     if (typed && !composing) {
       resetListScroll();
     }
-    report(element.value, typed, composing, event);
+    report(text, typed, composing, event);
+  };
+  const onInput = (event: Event): void => {
+    takeEarlyInput(element);
+    takeText(element.value, event);
   };
 
   // The number of a report C# acknowledges; none on WebAssembly, which has run it once the report returns.
@@ -2174,16 +2177,21 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // has closed since.
   if (hasEarlyInput(element)) {
     queueMicrotask(() => {
-      const event = takeEarlyInput(element);
-      if (event === null || element.value === reportedText) {
-        return;
-      }
-      if (activeElement(doc) === element || !isTypedInput(event, false)) {
-        onInput(event);
-      } else {
-        seq = ++inputSeqs;
-        report(element.value, true, false, event, false, { closed: true });
-      }
+      const { value: last, selectionStart: from, selectionEnd: to } = element;
+      const texts = takeEarlyTexts(element);
+      texts.forEach(({ text, event }, index) => {
+        // On WebAssembly C# answers inside the report; the person has typed on by then.
+        if (index === texts.length - 1 && element.value !== last) {
+          element.value = last;
+          element.setSelectionRange(from, to);
+        }
+        if (activeElement(doc) === element || !isTypedInput(event, false)) {
+          takeText(text, event);
+        } else {
+          seq = ++inputSeqs;
+          report(text, true, false, event, false, { closed: true });
+        }
+      });
     });
   }
 
