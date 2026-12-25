@@ -284,6 +284,8 @@ export interface TriggerRoleOptions {
   // MenuTrigger.tsx:121-171, 240-256; MenuRoot.tsx:640-648; M5 track 6.
   /** A menu trigger's press-drag-release arm and the pointer move it records. */
   menu?: MenuTriggerOptions | null;
+  /** Whether the keys on the trigger are a list's, whose script (`composite`) attaches a handle of its own. */
+  list?: boolean | null;
 }
 
 // M5 track 6 (ADR 04 Amendments 2026-11-03 (4)): Menu's trigger additions.
@@ -2387,6 +2389,61 @@ function createAnchorFocusOutController(context: HandleContext): Controller {
   return { dispose: cleanup };
 }
 
+// ADR 04 Amendments 2026-12-25, "a list's keys before its script": Base UI's trigger and its list come in one script. Here `composite` can
+// attach after the trigger, which opened its popup by then while nothing heard the arrows. The triggers and inputs that have its handle,
+// with what tells whether their list is still opening:
+const listTriggers = new WeakMap<Element, () => boolean>();
+
+/**
+ * Notes that the list's handle has attached to a trigger or an input, whose keys waited for it.
+ * @param element The element.
+ * @param opening Whether an open of the list is on its way, or its first highlight is.
+ */
+export function noteListTrigger(element: Element, opening: () => boolean): void {
+  listTriggers.set(element, opening);
+}
+
+function awaitsList(record: SessionRecord, trigger: Element): boolean {
+  return sessions.get(record.token) === record && (listTriggers.get(trigger)?.() ?? true);
+}
+
+// The triggers and inputs whose list's handle is still to come.
+const awaitingLists = new WeakSet<Element>();
+
+function isBeforeList(trigger: Element): boolean {
+  return awaitingLists.has(trigger) && !listTriggers.has(trigger);
+}
+
+// The first key that waits. An input's other keys edit its text; Enter and Space press a button, whose popup's keys wait behind that press
+// (`holdKeysBehindOpening`).
+function startsListKeys(element: HTMLElement, event: KeyboardEvent): boolean {
+  if (event.key === 'Escape' || event.key === 'Tab' || behindEscapeKindOf(event) !== 'keep') {
+    return false;
+  }
+  const isPress = event.key === 'Enter' || event.key === ' ';
+  return isTypeableElement(element) ? event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Enter' : !isPress;
+}
+
+function createListKeysController({ record, element, options }: HandleContext): Controller {
+  const trigger = element as HTMLElement;
+  if (options.trigger?.list !== true || listTriggers.has(trigger)) {
+    return { dispose() {} };
+  }
+  awaitingLists.add(trigger);
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (isBeforeList(trigger) && startsListKeys(trigger, event)) {
+      holdKeysFrom(record, event, () => awaitsList(record, trigger), true);
+    }
+  };
+  const stop = listen(trigger, 'keydown', onKeyDown, true);
+  return {
+    dispose() {
+      stop();
+      awaitingLists.delete(trigger);
+    },
+  };
+}
+
 /** A handle's channel to its twin, with the request path whose invocation settles once C# ran the request. */
 interface HandleChannel extends TwinChannel {
   /**
@@ -3759,6 +3816,8 @@ interface HeldChoice {
   readonly sideArrows?: boolean;
   /** The element outside the popups that has the focus, whose keys wait as well: the filter of the menu around a submenu. */
   readonly from?: Element | null;
+  /** Whether the keys wait for the script of a list, which holds none itself before. */
+  readonly list?: boolean;
 }
 
 /**
@@ -3788,14 +3847,19 @@ export function holdKeysBehindSubmenuClose(session: InteractionSession, pending:
 // the focus a frame later, so the next key meets it. On Server it met the trigger, and a Tab left for the page's next control, where an
 // Enter pressed it; on WebAssembly too while the page's first popup loads its scripts. A list's trigger holds such keys itself (`composite`).
 function holdKeysBehindOpening(record: SessionRecord, asked: () => boolean, trigger: Element): void {
+  // ADR 04 Amendments 2026-12-25, "a focus that is in the popup already": it stays there, as in Base UI, so no focus is waited for.
+  const isFocusInside = (): boolean => record.open && contains(record.floatingElement, activeElement(ownerDocument(trigger)));
+  const awaitsFocus = (): boolean => sessions.get(record.token) === record && record.open && !isFocusInside() && (record.initialFocusToCome?.() ?? true);
+  if (isBeforeList(trigger) && !isTypeableElement(trigger)) {
+    // The list can be there while its popup has still to take the focus.
+    holdBehindAnswer([record], { pending: () => awaitsList(record, trigger) || awaitsFocus(), holds: (event) => event.key !== 'Escape', opens: record, list: true });
+    return;
+  }
   const opensField = fieldSubmenuTriggers.has(trigger);
   if (!opensField && (!trigger.hasAttribute(CLICK_TRIGGER_ATTRIBUTE) || ['menu', 'listbox'].includes(trigger.getAttribute('aria-haspopup') ?? ''))) {
     return;
   }
-  // ADR 04 Amendments 2026-12-25, "a focus that is in the popup already": it stays there, as in Base UI, so no focus is waited for.
-  const isFocusInside = (): boolean => record.open && contains(record.floatingElement, activeElement(ownerDocument(trigger)));
-  const pending = (): boolean =>
-    sessions.get(record.token) === record && (asked() || (record.open && !isFocusInside() && (record.initialFocusToCome?.() ?? true)));
+  const pending = (): boolean => (sessions.get(record.token) === record && asked()) || awaitsFocus();
   // The dismissal counts the popup as open for an Escape (`isOpenForDismissal`).
   holdBehindAnswer([record], { pending, holds: (event) => event.key !== 'Escape' && !isFocusInside(), opens: record, from: opensField ? activeElement(ownerDocument(trigger)) : null });
 }
@@ -3842,13 +3906,14 @@ function holdKeysBehindClosing(record: SessionRecord, number: number, trigger: E
  * @param session The popup's session.
  * @param event The key's keydown, which goes no further.
  * @param pending Whether C# has still to render them.
+ * @param list Whether the keys wait for the script of a list, which holds none itself before.
  * @returns The hold.
  */
-export function holdKeysFrom(session: InteractionSession, event: KeyboardEvent, pending: () => boolean): ChoiceHold {
+export function holdKeysFrom(session: InteractionSession, event: KeyboardEvent, pending: () => boolean, list = false): ChoiceHold {
   event.preventDefault();
   event.stopImmediatePropagation();
   const record = session as SessionRecord;
-  const held = holdBehindAnswer([record], { pending, holds: () => true, sideArrows: true });
+  const held = holdBehindAnswer([record], { pending, holds: () => true, sideArrows: true, list });
   escapeHolds.get(ownerDocument(getTarget(event) as Element))?.keys.push({ key: keptKeyOf(event), up: runBehindEscape.has(event) });
   return held;
 }
@@ -4083,6 +4148,7 @@ function isHeldByField(hold: EscapeHold, event: KeyboardEvent): boolean {
   const target = getTarget(event) as Element | null;
   return (
     target !== null &&
+    !hold.choices.some(({ list }) => list === true) &&
     ownKeyHolds.get(target)?.() === true &&
     [...hold.sessions.keys()].every((record) => record.domReferenceElement === target || record.triggerElements.hasElement(target))
   );
@@ -9225,6 +9291,7 @@ function attachTrigger(element: HTMLElement, token: string, initialOptions: Inte
       createHoveredLineController,
       createMenuTriggerController,
       createAnchorFocusOutController,
+      createListKeysController,
     ],
     (options) => {
       const nextId = options.trigger?.triggerId ?? element.id;

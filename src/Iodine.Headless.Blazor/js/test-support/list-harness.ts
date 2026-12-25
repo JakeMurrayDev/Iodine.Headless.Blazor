@@ -85,6 +85,8 @@ export interface ListHarnessOptions {
   attaches?: () => boolean;
   /** Runs while the reference is on the page and no handle has attached yet, as on Server before the first answer. */
   beforeAttach?: (reference: HTMLElement) => void;
+  /** Whether the list's script comes after the trigger's: no list handle attaches before `loadScript`. */
+  lateScript?: boolean;
 }
 
 export interface ListHarness {
@@ -123,6 +125,8 @@ export interface ListHarness {
   showList(): HTMLElement;
   /** Re-renders the items with new labels, sending the floating handle's registrations. */
   setItems(items: string[]): void;
+  /** Attaches the list handles that a late script held back. */
+  loadScript(): void;
   /** Disposes the handles and removes the elements. */
   dispose(): void;
 }
@@ -318,6 +322,7 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
     return element;
   };
 
+  let scriptLoaded = options.lateScript !== true;
   // C#'s render after a commit: the popup mounts with the open, unmounts with the close (unless kept mounted).
   const render = (): void => {
     if (options.attaches?.() === false) {
@@ -329,7 +334,9 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
       floating = shown ?? createList();
       shown = null;
       popup.attachFloating(floating);
-      floatingHandle = attach(floating, floatingOptions(true), twin, options.references);
+      if (scriptLoaded) {
+        floatingHandle = attach(floating, floatingOptions(true), twin, options.references);
+      }
     } else if (!shouldMount && mounted) {
       mounted = false;
       floatingHandle?.dispose();
@@ -341,9 +348,9 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
 
   renderAfterCommit = render;
   popup.attachSession();
-  popup.attachTrigger(reference, { trigger: { click: {} } });
+  popup.attachTrigger(reference, { trigger: { click: {}, list: true } });
   popup.setReference(reference);
-  const referenceHandle = attach(reference, referenceOptions(), twin);
+  let referenceHandle = scriptLoaded ? attach(reference, referenceOptions(), twin) : null;
   render();
 
   return {
@@ -375,12 +382,12 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
     },
     update(next) {
       list = { ...list, ...next };
-      referenceHandle.update(referenceOptions());
+      referenceHandle?.update(referenceOptions());
       floatingHandle?.update(floatingOptions());
     },
     updateBeforeItems(next) {
       list = { ...list, ...next };
-      referenceHandle.update(referenceOptions());
+      referenceHandle?.update(referenceOptions());
       floatingHandle?.update(floatingOptions(false, false));
     },
     setOpen(open, reason = 'none') {
@@ -406,10 +413,17 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
         floatingHandle?.update(floatingOptions());
       }
     },
+    loadScript() {
+      scriptLoaded = true;
+      referenceHandle ??= attach(reference, referenceOptions(), twin);
+      if (floating !== null) {
+        floatingHandle ??= attach(floating, floatingOptions(true), twin, options.references);
+      }
+    },
     dispose() {
       shown?.remove();
       floatingHandle?.dispose();
-      referenceHandle.dispose();
+      referenceHandle?.dispose();
       popup.dispose();
       floating?.remove();
       reference.remove();

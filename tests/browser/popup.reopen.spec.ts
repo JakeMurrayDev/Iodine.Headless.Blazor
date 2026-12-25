@@ -335,6 +335,10 @@ for (const [row, speeds] of ROWS) {
   define(row, speeds, click);
 }
 // ADR 04 Amendments 2026-12-25, "a page's first popup opens before its scripts": the first popup loads its scripts, on WebAssembly with the open.
+for (const late of ['popup', 'portal', 'positioning']) {
+  define(['Select', { case: 'select' }, '@trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press' }], [[30, 50], [75, 50], [150, 50]], click, late, '@coverage-server');
+}
+define(['Menu with a filter', { case: 'menu-filter' }, 'ArrowDown Enter', { open: false, ran: 'Bern', focus: 'trigger' }], [[30, 50], [75, 50], [150, 50]], click, 'focus-manager', []);
 // ADR 04 Amendments 2026-12-25, "the keys behind the click that opens a menu, before its focus manager attaches": the trigger has the focus until
 // then. It lost some of the menu's keys, its bar acted on Home and End, and an Enter closed the menu.
 const BEHIND_CLICK: typeof REOPENED = [
@@ -346,10 +350,24 @@ const BEHIND_CLICK: typeof REOPENED = [
 for (const row of BEHIND_CLICK) {
   define(row, [[150, 0], [220, 0]], click, 'focus-manager', []);
 }
-for (const late of ['popup', 'portal', 'positioning']) {
-  define(['Select', { case: 'select' }, '@trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press' }], [[30, 50], [75, 50], [150, 50]], click, late, '@coverage-server');
+// ADR 04 Amendments 2026-12-25, "a list's keys before its script": the trigger opened its popup, and nothing heard the keys behind it.
+const BEFORE_LIST: typeof REOPENED = [
+  ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter', { open: false, ran: 'Oslo:item-press' }],
+  ['Select', { case: 'select' }, '@trigger ArrowDown ArrowDown Enter', { open: false, ran: 'Lima:item-press' }],
+  ['Menu', { case: 'menu' }, 'ArrowDown ArrowDown Enter', { open: false, ran: 'Open' }],
+  ['Menu', { case: 'menu' }, '@trigger ArrowDown ArrowDown Enter', { open: false, ran: 'Open' }],
+  // An Enter on the trigger opens the menu with its first item highlighted.
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter', { open: false, ran: 'Open' }],
+  // No item begins with the letter, and the Enter runs none. It pressed the trigger, which closed the menu.
+  ['Menu', { case: 'menu' }, '@trigger l Enter', { open: true }],
+  ['Menubar', { case: 'menubar' }, 'ArrowDown ArrowDown Enter', { open: false, ran: 'Open' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'ArrowDown ArrowDown Enter', { open: false, ran: 'Oslo' }],
+  ['Menu with a filter', { case: 'menu-filter' }, '@trigger ArrowUp Enter', { open: false, ran: 'Elis' }],
+  ['Menu with a filter', { case: 'menu-filter' }, '@trigger l Enter', { open: true, text: 'l' }],
+];
+for (const row of BEFORE_LIST) {
+  define(row, [[30, 50], [75, 50]], click, 'composite', []);
 }
-define(['Menu with a filter', { case: 'menu-filter' }, 'ArrowDown Enter', { open: false, ran: 'Bern', focus: 'trigger' }], [[30, 50], [75, 50], [150, 50]], click, 'focus-manager', []);
 test.describe('with a finger', () => {
   test.use({ hasTouch: true });
   for (const row of TAPPED) {

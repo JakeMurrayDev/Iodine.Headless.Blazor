@@ -11,6 +11,7 @@
     "cb-auto": { "page": "combobox-root-b", "query": { "items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "autoHighlight": "true" } },
     "cb-def": { "page": "combobox-root-b", "query": { "items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true", "defaultValue": "Bern" } },
     "chips values=Bern": { "page": "combobox-comparison", "query": { "case": "chips", "values": "Bern" } },
+    "one value": { "page": "combobox-comparison", "query": {} },
     "inside": { "page": "combobox-comparison", "query": { "case": "inside" }, "focus": "trigger" },
     "auto": { "page": "combobox-comparison", "query": { "case": "auto" } },
     "auto autoHighlight": { "page": "combobox-comparison", "query": { "case": "auto", "autoHighlight": "true" } },
@@ -82,6 +83,18 @@
       "@click:trigger D N",
       "@click:trigger l D N",
       "N l E"
+    ],
+    "one value": [
+      "D N",
+      "D D N",
+      "U N",
+      "l N",
+      "l D N",
+      "l D D N",
+      "l E",
+      "l D N B",
+      "D D N T",
+      "D D E"
     ],
     "auto": [
       "D N",

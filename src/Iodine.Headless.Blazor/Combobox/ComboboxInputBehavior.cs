@@ -601,7 +601,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         InteractionsClickOptions? click = clickEnabled ? insidePopup ? s_clickInside : s_clickOutside : null;
         if (!string.Equals(interactions.Options.TriggerId, id, StringComparison.Ordinal) || !ReferenceEquals(interactions.Options.Click, click))
         {
-            interactions.Options = new InteractionsTriggerOptions { TriggerId = id, Click = click };
+            interactions.Options = new InteractionsTriggerOptions { TriggerId = id, Click = click, List = true };
         }
     }
 

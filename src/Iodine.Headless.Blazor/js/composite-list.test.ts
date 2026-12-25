@@ -5720,6 +5720,47 @@ describe('highlightListEdge (port)', () => {
     });
   });
 
+  // ADR 04 Amendments 2026-12-25, "a list's keys before its script": the trigger opened its popup and nothing heard the arrows, so an Enter chose
+  // the first item, or submitted the form.
+  describe.each([['WebAssembly', true], ['Server', false]] as const)('a list whose script comes after its trigger, on %s', (_, synchronous) => {
+    it('port: the arrows wait for the script, and act in order', async () => {
+      const harness = app({ synchronous, lateScript: true });
+      harness.reference.focus();
+      const keys = [keyDown(harness.reference, 'ArrowDown'), keyDown(harness.reference, 'ArrowDown')];
+      expect([keys.map((event) => event.defaultPrevented), harness.popup.open]).toEqual([[true, true], false]);
+
+      harness.loadScript();
+      await waitFor(() => {
+        expect(highlighted(harness.item(1))).toBe(true);
+      });
+    });
+
+    it('port: the keys behind the click that opens the list wait too', async () => {
+      const harness = app({ synchronous, lateScript: true });
+      harness.reference.focus();
+      harness.reference.click();
+      await waitFor(() => {
+        expect(harness.popup.open).toBe(true);
+      });
+      menu(harness).setAttribute('data-open', '');
+      noteInitialFocus(getSession(harness.popup.token)!, () => false, true);
+      const keys = [keyDown(harness.reference, 'ArrowDown'), keyDown(harness.reference, 'ArrowDown')];
+      expect(keys.map((event) => event.defaultPrevented)).toEqual([true, true]);
+
+      harness.loadScript();
+      // The click was a key's, so the open highlights the first item.
+      await waitFor(() => {
+        expect(highlighted(harness.item(2))).toBe(true);
+      });
+    });
+
+    it('port: a text typed into the input does not wait, and the arrow and the Enter behind it do', () => {
+      const harness = app({ synchronous, lateScript: true, reference: 'input', list: { virtual: true } });
+      harness.reference.focus();
+      expect(['l', 'Backspace', 'Home', 'Escape', 'Tab', 'ArrowDown', 'Enter'].map((key) => keyDown(harness.reference, key).defaultPrevented)).toEqual([false, false, false, false, false, true, true]);
+    });
+  });
+
   // The last review of the field-refresh-order branch, item 5 (the coordinator's decision: no known divergence): Base UI
   // calls onItemHighlighted on every keyboard move, in the keydown (AriaCombobox.tsx:1433-1449 onNavigate -> setIndices ->
   // emitHighlight). Moves committed while the registry was stale were reported once it caught up, but only the last; each

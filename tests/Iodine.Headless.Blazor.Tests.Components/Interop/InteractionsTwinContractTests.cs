@@ -154,6 +154,7 @@ public sealed class InteractionsTwinContractTests
                 Focus = new InteractionsFocusOptions(100),
                 ClientPoint = new InteractionsClientPointOptions("x"),
                 HoveredLine = true,
+                List = true,
             },
         });
 
@@ -163,7 +164,7 @@ public sealed class InteractionsTwinContractTests
 
         JSRuntimeInvocation update = Assert.Single(handle.Invocations["update"]);
         Assert.Equal(
-            """{"sessionToken":"base-ui-1","trigger":{"triggerId":"custom","click":{"event":"mousedown","toggle":false,"ignoreMouse":true,"stickIfOpen":false,"patientClick":true,"touchOpenDelay":100,"reason":"input-press"},"referencePress":true,"cancelPendingOpenOnPress":true,"hover":{"delayOpen":600,"delayClose":0,"restMs":600,"move":false,"mouseOnly":true,"safePolygon":true,"blockPointerEvents":true,"guardStaleOpen":true,"nestedTooltipTriggers":true,"delayGroupToken":"base-ui-6"},"focus":{"delay":100},"clientPoint":{"axis":"x"},"hoveredLine":true}}""",
+            """{"sessionToken":"base-ui-1","trigger":{"triggerId":"custom","click":{"event":"mousedown","toggle":false,"ignoreMouse":true,"stickIfOpen":false,"patientClick":true,"touchOpenDelay":100,"reason":"input-press"},"referencePress":true,"cancelPendingOpenOnPress":true,"hover":{"delayOpen":600,"delayClose":0,"restMs":600,"move":false,"mouseOnly":true,"safePolygon":true,"blockPointerEvents":true,"guardStaleOpen":true,"nestedTooltipTriggers":true,"delayGroupToken":"base-ui-6"},"focus":{"delay":100},"clientPoint":{"axis":"x"},"hoveredLine":true,"list":true}}""",
             update.Arguments[0]);
     }
 

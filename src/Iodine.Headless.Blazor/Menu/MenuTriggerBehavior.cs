@@ -487,11 +487,12 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
         // keeps the arm when its menu closes (MenuTrigger.tsx:120-124, 240-256; MBR §16 Q9).
         InteractionsMenuTriggerOptions menu = new() { RootId = state.RootId, Release = topLevel || InBar, TrackMouseEnter = true, KeepArmedWhenClosed = InBar };
         InteractionsFocusOptions? focus = !disabled && barMenuOpen ? s_focus : null;
+        bool list = store.Context?.List is not null;
         InteractionsTriggerOptions current = interactions.Options;
         if (!string.Equals(current.TriggerId, id, StringComparison.Ordinal) || !Equals(current.Click, click) || !Equals(current.Hover, hoverOptions)
-            || !Equals(current.Focus, focus) || !Equals(current.Menu, menu))
+            || !Equals(current.Focus, focus) || !Equals(current.Menu, menu) || current.List != list)
         {
-            interactions.Options = new InteractionsTriggerOptions { TriggerId = id, Click = click, Hover = hoverOptions, Focus = focus, Menu = menu };
+            interactions.Options = new InteractionsTriggerOptions { TriggerId = id, Click = click, Hover = hoverOptions, Focus = focus, Menu = menu, List = list };
         }
     }
 

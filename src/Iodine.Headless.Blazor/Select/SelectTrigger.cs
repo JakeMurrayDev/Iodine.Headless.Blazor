@@ -455,7 +455,7 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
         InteractionsTriggerOptions current = interactions.Options;
         if (!string.Equals(current.TriggerId, TriggerId, StringComparison.Ordinal) || !ReferenceEquals(current.Click, click))
         {
-            interactions.Options = new InteractionsTriggerOptions { TriggerId = TriggerId, Click = click };
+            interactions.Options = new InteractionsTriggerOptions { TriggerId = TriggerId, Click = click, List = true };
         }
     }
 

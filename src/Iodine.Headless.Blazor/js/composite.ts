@@ -74,6 +74,7 @@ import {
   type PopupInitialFocus,
   type SessionData,
   type SessionOpenChangeDetails,
+  noteListTrigger,
 } from './interactions';
 import { createFrameSlot, type FrameSlot } from './transitions';
 import {
@@ -3744,6 +3745,13 @@ function syncOpenAndMount(state: ListState, handle: ListHandle): void {
   typeaheadOnOpenOrSelectedChange(state, handle);
 }
 
+// ADR 04 Amendments 2026-12-25, "a list's keys before its script": the click that opened the popup came before `checkVirtualMouse` could hear it.
+function focusItemOnOpenBehindClick(session: InteractionSession, list: CompositeListOptions): boolean | 'auto' {
+  const opener = session.open || openingTriggerOf(session) !== null ? session.dataRef.current.openEvent : undefined;
+  const given = focusItemOnOpenOf(list);
+  return given === 'auto' && opener?.type === 'click' && isVirtualClick(opener as MouseEvent) ? list.virtual !== true : given;
+}
+
 function createListState(session: InteractionSession, list: CompositeListOptions): ListState {
   const state: ListState = {
     index: selectedIndexOf(list) ?? -1,
@@ -3756,7 +3764,7 @@ function createListState(session: InteractionSession, list: CompositeListOptions
     pointerAt: null,
     forceSyncFocus: false,
     forceScrollIntoView: false,
-    focusItemOnOpen: focusItemOnOpenOf(list),
+    focusItemOnOpen: focusItemOnOpenBehindClick(session, list),
     emittingOpen: null,
     previousOpen: session.open,
     previousMounted: false,
@@ -5556,6 +5564,9 @@ function attachList(
     },
   };
   state.handles.add(handle);
+  if (!isFloating) {
+    noteListTrigger(element, () => listShownHighlight(element) === 'opening');
+  }
   warnListOptions(handle.list());
 
   // The floating half: the registry and the items, resolved by id from C#'s registrations.

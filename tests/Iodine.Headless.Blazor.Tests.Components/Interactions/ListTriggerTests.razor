@@ -1,0 +1,59 @@
+@namespace Iodine.Headless.Blazor.Tests.Components
+@inherits BunitContext
+@using System.Text.Json
+@using Bunit
+@using Microsoft.Extensions.DependencyInjection
+@using Microsoft.JSInterop
+@*
+    L2 (ADR 04 Amendments 2026-12-25, "a list's keys before its script"): a trigger or an input with a list handle beside its
+    `interactions` handle says so there, since the keys wait for that handle.
+*@
+
+@code {
+    private const string ModuleFolder = "./_content/Iodine.Headless.Blazor/js/";
+
+    [Fact(DisplayName = "port: every trigger and input with a list handle says so to its interactions handle, and no other does")]
+    [Trait("Requirement", "CMP-STA-33")]
+    public void Every_trigger_with_a_list_handle_says_so()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        Services.AddIodineHeadlessBlazor();
+        Renderer.SetRendererInfo(new RendererInfo("Server", isInteractive: true));
+        BunitJSModuleInterop interactions = SetupModule("interactions");
+        BunitJSModuleInterop composite = SetupModule("composite");
+
+        IRenderedComponent<IComponent> cut = Render(
+            @<text>
+                <SelectRoot TValue="string"><SelectTrigger /></SelectRoot>
+                <MenuRoot TPayload="object"><MenuTrigger TPayload="object" /></MenuRoot>
+                <Menubar><MenuRoot TPayload="object"><MenuTrigger TPayload="object" /></MenuRoot></Menubar>
+                <ComboboxRoot TValue="string" Items="@(["one"])"><ComboboxInput /><ComboboxTrigger /></ComboboxRoot>
+                <AutocompleteRoot TValue="string" Items="@(["one"])"><AutocompleteInput /></AutocompleteRoot>
+                <DialogRoot TPayload="object"><DialogTrigger TPayload="object" /></DialogRoot>
+                <PopoverRoot TPayload="object"><PopoverTrigger TPayload="object" /></PopoverRoot>
+            </text>);
+
+        cut.WaitForAssertion(() =>
+        {
+            Dictionary<string, bool> triggers = AttachesOf(interactions).Where(attach => attach.Options.TryGetProperty("trigger", out _))
+                .ToDictionary(attach => attach.Element, attach => attach.Options.GetProperty("trigger").TryGetProperty("list", out JsonElement list) && list.GetBoolean(), StringComparer.Ordinal);
+            string[] lists = [.. AttachesOf(composite).Where(attach => attach.Options.TryGetProperty("list", out JsonElement list) && list.ValueKind == JsonValueKind.Object).Select(attach => attach.Element)];
+
+            Assert.Equal(8, triggers.Count);
+            Assert.Equal(6, lists.Length);
+            Assert.All(triggers, trigger => Assert.Equal(lists.Contains(trigger.Key, StringComparer.Ordinal), trigger.Value));
+        });
+    }
+
+    private static (string Element, JsonElement Options)[] AttachesOf(BunitJSModuleInterop module) =>
+        [.. module.Invocations["attach"].Where(call => call.Arguments[0] is ElementReference).Select(call => (((ElementReference)call.Arguments[0]!).Id, JsonDocument.Parse((string)call.Arguments[1]!).RootElement))];
+
+    private BunitJSModuleInterop SetupModule(string name)
+    {
+        BunitJSModuleInterop module = JSInterop.SetupModule(ModuleFolder + name + ".js");
+        BunitJSModuleInterop handle = module.SetupModule("attach", _ => true);
+        handle.SetupVoid("update", _ => true).SetVoidResult();
+        handle.SetupVoid("dispose", _ => true).SetVoidResult();
+        return module;
+    }
+}

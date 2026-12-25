@@ -235,6 +235,12 @@ internal sealed record InteractionsTriggerOptions
     /// <summary>Gets a menu trigger's configuration: the press-drag-release arm and the pointer move it records.</summary>
     /// <value>The configuration, or <see langword="null"/> for a trigger that is not a menu's.</value>
     public InteractionsMenuTriggerOptions? Menu { get; init; }
+
+    // ADR 04 Amendments 2026-12-25, "a list's keys before its script".
+    /// <summary>Gets a value indicating whether the keys on the trigger are a list's, which the list's own handle hears.</summary>
+    /// <value><see langword="true"/> for a trigger or an input with a list handle beside this one; the default <see langword="false"/> is not sent.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool List { get; init; }
 }
 
 /// <summary>The menu configuration of a trigger.</summary>

@@ -390,7 +390,7 @@ internal sealed class ComboboxTriggerBehavior : IAsyncDisposable
         InteractionsClickOptions? click = Disabled ? null : s_click;
         if (!string.Equals(interactions.Options.TriggerId, id, StringComparison.Ordinal) || !ReferenceEquals(interactions.Options.Click, click))
         {
-            interactions.Options = new InteractionsTriggerOptions { TriggerId = id, Click = click };
+            interactions.Options = new InteractionsTriggerOptions { TriggerId = id, Click = click, List = true };
         }
     }
 

@@ -254,6 +254,34 @@ for (const root of ['Combobox', 'mode="list"', 'mode="none"'] as const) {
   }
 }
 
+// ADR 04 Amendments 2026-12-25, "a list's keys before its script": the input opened its popup, and nothing heard the arrows; the Enter chose the
+// first item, or submitted the form.
+// The arrow that opens a Combobox highlights its first item, an Autocomplete's none.
+for (const [title, root, ends] of [['Combobox', 'one', ['Oslo', 'Oslo', 'Lima']], ['Autocomplete', 'auto', ['Oslo', 'Bern', 'Oslo']]] as const) {
+  for (const [index, keys] of ['l ArrowDown Enter', 'ArrowDown ArrowDown Enter', 'ArrowDown ArrowDown ArrowDown Enter Tab'].entries()) {
+    const chosen = ends[index]!;
+    for (const [pace, delay] of [[30, 50], [75, 50]] as const) {
+      test(`port: ${title}: ${keys}: ${pace} ms a key, ${delay} ms each way, the composite script late`, { tag: [] }, async ({ page, mode }) => {
+        await page.route(/\/js\/composite[.][^/]*js$/, async (route) => {
+          await new Promise((done) => setTimeout(done, 600));
+          await route.continue();
+        });
+        const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+        const fixture = await open(page, mode, { fixture: 'combobox-comparison', query: { case: root } });
+        // The input's handles attach right behind the page's own; the person finds the page loaded.
+        await page.waitForTimeout(150);
+        if (circuit !== null) {
+          circuit.oneWayMs = delay;
+        }
+        await type(page, keys, pace);
+        // The page records an Autocomplete's choice with its texts.
+        await endsAs(page, fixture, { text: chosen, value: root === 'one' ? `${chosen}:item-press` : '' }, 1_000);
+        expect((await recorded(fixture, 'data-input-changes')).at(-1)).toBe(`${chosen}:item-press`);
+      });
+    }
+  }
+}
+
 // A press on an item comes after the keys before it: the letters of keys that still wait are not written behind its label.
 for (const root of ['mode="inline"', 'mode="both" with autoHighlight'] as const) {
   for (const [pace, delay] of [[15, 50], [75, 100]] as const) {
