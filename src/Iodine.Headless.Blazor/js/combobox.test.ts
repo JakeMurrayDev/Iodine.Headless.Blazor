@@ -4261,6 +4261,41 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect(keyDown(input, 'Backspace').defaultPrevented).toBe(false);
     });
 
+    // An application can change `Mode` later, and with it whether keys wait on WebAssembly. A submission behind them went ahead of the choice.
+    it('port: on WebAssembly a submission waits for the keys of an Autocomplete whose highlight fills the input only since it attached', async () => {
+      let attached = false;
+      const { harness, handle, input, clicks, allowOpen } = typed({ selection: 'none' }, () => attached, desktop, true);
+      const form = Object.assign(document.createElement('form'), { id: 'the-form' });
+      const save = Object.assign(document.createElement('button'), { type: 'submit' });
+      form.append(save);
+      document.body.append(form);
+      input.setAttribute('form', form.id);
+      const submits: string[][] = [];
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        submits.push(clicks.filter(Boolean));
+      });
+      const fills = { selection: 'none', highlighted: -1 } as const;
+      handle.update(options({ ...fills, open: false }));
+      allowOpen();
+      keyDown(input, 'ArrowDown');
+      const state = { ...fills, open: true, mounted: true, listId: `${harness.popup.token}-floating` } as const;
+      handle.update(options(state));
+      keyDown(input, 'Backspace');
+      keyDown(input, 'Enter');
+      save.click();
+      expect(submits).toEqual([]);
+
+      attached = true;
+      harness.setOpen(true);
+      harness.update({ highlight: { index: 0, revision: 1 } });
+      handle.update(options({ ...state, highlighted: 0, value: 'apple', valueRevision: 1 }));
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      handle.update(options({ ...state, highlighted: 0, value: 'appl', valueRevision: 2, inputAck: 1 }));
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      expect(submits).toEqual([['apple']]);
+    });
+
     // Issue 540 (decided by the owner 2026-12-20): Base UI's typed change clears the highlight (CMB-KEY-17), so an Enter typed
     // before the query's open with nothing to highlight closes the list. It waited two more round trips for the list's attach.
     it.each([

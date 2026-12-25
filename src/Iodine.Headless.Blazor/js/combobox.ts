@@ -567,8 +567,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // WebAssembly the label is there with the arrow, but for one whose list has still to attach, which the scripts of a page's first
   // popup can hold back. Whether an arrow's label is awaited:
   let fillAwaited = false;
-  // Whether keys can wait here at all; elsewhere what a waiting key asks of the page is left out.
-  const queues = !channel.synchronous || options.highlighted != null;
+  // Whether keys can wait here at all; elsewhere what a waiting key asks of the page is left out (`startQueue`).
+  let queues = false;
 
   // `again`: the last text, whose report the connection took, with what the person did since (`resend`).
   const report = (text: string, typed: boolean, isComposing: boolean, event: Event, compositionEnd = false, again: Pick<ComboboxInputChange, 'acted' | 'closed'> | null = null): void => {
@@ -802,7 +802,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // In Base UI the choice before a submission has been made, so on Server the form's submission waits for it: for the keys that
   // wait here, for an Enter the list holds, and for C#'s answer. The submission of a key that runs now is that key's.
   const isBehind = (): boolean => !running && (heldEnters.length > 0 || waitingKeys.length > 0 || valueAwaited() || (lastEnter !== null && isListKeyHeld(element, lastEnter)));
-  const submits = queues ? holdSubmits(element, { form: postingForm, behind: isBehind }) : null;
+  let submits: ReturnType<typeof holdSubmits> | null = null;
 
   // A press on an item or on Clear, or a chip's removal, changes the value as well: C# is asked to say when it has, and the keys behind
   // the press wait for that. A letter waits only for the text the press leaves, which C# answers first, with the number before.
@@ -2058,15 +2058,12 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // the popup, so this queue holds the keys behind an Escape too, with those that wait already. The keys of an input inside its
   // popup wait in the Escape's own hold, and run where the focus returns to.
   setCloseBehindOwnKeys(element, closeBehindEnter);
-  if (queues) {
-    setPointerBehindOwnKeys(element, holdPointer);
-  }
   const stopOwnKeyHold = setOwnKeyHold(element, () => options.insidePopup !== true);
   // The keys that wait meet the input of a popup that fades out, also those from before its close. A text typed there since opens it again.
   const stopExitHold = channel.synchronous
     ? null
     : holdExit(element, (animated) => options.insidePopup === true && ((animated && waitingKeys.length > 0) || (exitTextSeq !== 0 && exitTextSeq === seq && openPending)));
-  const stopPressGate = queues ? setPressGate(element, holdPress) : null;
+  let stopPressGate: (() => void) | null = null;
   (element as ComboboxElement)[pressGateKey] = holdPress;
   (element as ComboboxElement)[removalGateKey] = holdRemoval;
   (element as ComboboxElement)[behindKey] = isBehind;
@@ -2075,27 +2072,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // word, and drops the letters and arrows before it (`onPointerDownCapture`).
   const enterWaits = (): boolean => heldEnters.length > 0 || awaitsEnter() || waitingKeys.some((key) => key.key === 'Enter');
   const isInList = (target: Element): boolean => options.listId != null && contains(doc.getElementById(options.listId), target);
-  const removePressOwner = !queues
-    ? null
-    : addPressOwner({
-        element,
-        choicePending: holdsPress,
-        keysBehind: () => false,
-        answered: () => true,
-        opening: () => false,
-        owns: () => false,
-        awaits: (target) => {
-          const control = closest(target, PRESSED_CONTROLS) as ComboboxElement | null;
-          return control !== null && (isInList(target) ? enterWaits() : control[ownWaitKey] !== true || options.insidePopup === true);
-        },
-        // What an application's own control does is C#'s to say. Clear and an item have asked already.
-        pressed: () => {
-          if (answered()) {
-            valueChanges('reported');
-          }
-        },
-        whenAnswering: (callback) => channel.whenAnswering(callback),
-      });
+  let removePressOwner: (() => void) | null = null;
   element.addEventListener('focusout', onFocusOut);
   element.addEventListener('focusin', onFocusIn);
   element.addEventListener('compositionstart', onCompositionStart);
@@ -2122,10 +2099,39 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   doc.addEventListener('keydown', onKeyDownCapture, true);
   doc.addEventListener('pointerdown', onPointerDownCapture, true);
   doc.addEventListener('click', onDocumentClick, true);
-  if (queues) {
+  // What the keys that wait ask of the page. An application can change an Autocomplete's `Mode` later, and with it whether keys wait on
+  // WebAssembly.
+  const startQueue = (): void => {
+    if (queues || (channel.synchronous && options.highlighted == null)) {
+      return;
+    }
+    queues = true;
+    submits = holdSubmits(element, { form: postingForm, behind: isBehind });
+    setPointerBehindOwnKeys(element, holdPointer);
+    stopPressGate = setPressGate(element, holdPress);
+    removePressOwner = addPressOwner({
+      element,
+      choicePending: holdsPress,
+      keysBehind: () => false,
+      answered: () => true,
+      opening: () => false,
+      owns: () => false,
+      awaits: (target) => {
+        const control = closest(target, PRESSED_CONTROLS) as ComboboxElement | null;
+        return control !== null && (isInList(target) ? enterWaits() : control[ownWaitKey] !== true || options.insidePopup === true);
+      },
+      // What an application's own control does is C#'s to say. Clear and an item have asked already.
+      pressed: () => {
+        if (answered()) {
+          valueChanges('reported');
+        }
+      },
+      whenAnswering: (callback) => channel.whenAnswering(callback),
+    });
     MOVES.forEach((type) => doc.addEventListener(type, onPersonMoves, true));
     doc.addEventListener('focusin', onDocumentFocusIn, true);
-  }
+  };
+  startQueue();
   // A chip's arrow key opened the popup and focused an input that had not mounted yet (ComboboxChip.tsx); it takes the focus
   // as it attaches.
   if (initial.focusOnAttach) {
@@ -2136,6 +2142,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     update(optionsJson: string, references?: TwinReferences) {
       const wasOpen = options.open;
       options = parseOptions<ComboboxOptions>(optionsJson);
+      startQueue();
       shownExpanded = options.open === true && element.getAttribute('aria-expanded') === 'true';
       shownOpen = options.mounted === true && (shownOpen || isOpenAt(element));
       if ((options.inputAck ?? 0) >= seq) {
