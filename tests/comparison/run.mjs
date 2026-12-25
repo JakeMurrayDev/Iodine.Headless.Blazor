@@ -11,6 +11,7 @@
 //   --keep-wasm        takes WebAssembly's runs from the last time; needed where a host serves another build
 //   --workers <n>      pages at a time (6)
 //   --repeat <n>       runs of a cell at each speed on Server
+//   --again            runs nothing, and sorts the runs kept from the last time
 //   --all              lists the sequences of every difference, also where only the focus or a callback differs
 //   --late <script>    compares WebAssembly with itself instead, with this script (`popup`) 600 ms late, as on a page's first open
 //   --log              keeps what happened on each page, in the runs' file
@@ -29,7 +30,7 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     only: { type: 'string' }, host: { type: 'string' }, name: { type: 'string' }, with: { type: 'string' },
-    workers: { type: 'string', default: '6' }, repeat: { type: 'string' }, 'keep-wasm': { type: 'boolean' }, all: { type: 'boolean' }, log: { type: 'boolean' }, late: { type: 'string' },
+    workers: { type: 'string', default: '6' }, repeat: { type: 'string' }, 'keep-wasm': { type: 'boolean' }, again: { type: 'boolean' }, all: { type: 'boolean' }, log: { type: 'boolean' }, late: { type: 'string' },
   },
 });
 const name = values.name ?? (values.late ? `late-${values.late}` : 'server');
@@ -56,10 +57,12 @@ function run(mode, build, late) {
   }
 }
 
-if (!values['keep-wasm']) {
+if (!values['keep-wasm'] && !values.again) {
   run('wasm', 'wasm');
 }
-run(values.late ? 'wasm' : 'server', name, values.late);
+if (!values.again) {
+  run(values.late ? 'wasm' : 'server', name, values.late);
+}
 
 const mine = (/** @type {import('./compare.ts').Run} */ { list, name, steps }) => lists.includes(list) && (!values.only || `${name}: ${steps}`.includes(values.only));
 const builds = [name, ...(values.with?.split(',') ?? [])];

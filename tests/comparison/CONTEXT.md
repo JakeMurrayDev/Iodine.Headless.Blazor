@@ -19,6 +19,7 @@ The comparison of Blazor Server with WebAssembly, key by key. On WebAssembly C# 
 | compare one list on the working tree | `node tests/comparison/run.mjs combobox-returns` |
 | look at one sequence, with what happened on the page | `node tests/comparison/run.mjs combobox-returns --only 'one value: l D N T' --log` |
 | try a page's first open, whose scripts can come after its keys | `node tests/comparison/run.mjs first-open --late popup`; the other scripts are `portal`, `positioning`, `focus-manager`, `transitions` and `composite` |
+| sort the runs of the last time again, after a change to `compare.ts` | `node tests/comparison/run.mjs combobox-typed --again` |
 | compare with an older build | start that build's fixture host on a port of its own, run once with `--host http://127.0.0.1:<port> --name before --keep-wasm`, then once on the working tree with `--with before` |
 
 Two runs at a time need two values of `--name`, and `--keep-wasm` on one of them.
@@ -26,7 +27,8 @@ Two runs at a time need two values of `--name`, and `--keep-wasm` on one of them
 ## Outputs
 
 - A table of the runs by kind, then the sequences of each fault with the speeds they fail at. The exit code is 1 when a run ended on another choice, submission or text, lost one, or left a popup open.
-- *A popup closed* and *only the focus or a callback* don't count as faults. `--all` lists them too. Neither does *a press that met something else*: the tool aims at an item or a button and presses a moment later, and the page can have moved it or changed it since, as it can for a person. The row says what the press met.
+- *A popup closed* and *only the focus or a callback* don't count as faults. `--all` lists them too.
+- *Of these, a press that met something else* counts the runs above it whose press didn't meet what the step names: the tool aims at an item or a button and presses a moment later, and the page can have moved it or changed it since, as it can for a person. Their end decides what they are, as for every run, and the row of the sequence says what the press met.
 
 ## Human check
 

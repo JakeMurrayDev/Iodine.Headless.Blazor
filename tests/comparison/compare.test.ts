@@ -42,10 +42,14 @@ describe('the comparison with WebAssembly', () => {
     expect([kindOf(empty, [empty, empty]), kindOf(run(), [run(), empty]), kindOf(run({ submits: [] }), [empty])]).toEqual(['empty', 'same', 'unsent']);
   });
 
-  it('names a run whose press met another item than the one it was aimed at, unless it ends as on WebAssembly', () => {
+  // Such a run was no fault once, whatever it ended on.
+  it('sorts a run whose press met another item than the one it was aimed at by its end, and counts it once more', () => {
     const missed = { missed: ['Bern for item:Oslo'] };
+    const runs = [run({ ...missed, records: bern }), run({ ...missed, submits: ['city=Oslo', 'city=Oslo'] }), run({ ...missed, submits: [] }), run({ ...missed, focus: '' }), run(missed)];
+    const { text, faults } = report([run({ mode: 'wasm' })], new Map([['now', runs]]), FAULTS);
 
-    expect([kindOf(run({ ...missed, records: bern }), [run()]), kindOf(run(missed), [run()]), kindOf(run({ ...missed, records: bern }), [run(missed)])]).toEqual(['missed', 'same', 'other']);
+    expect(runs.map((other) => kindOf(other, [run()]))).toEqual(['other', 'submit', 'unsent', 'rest', 'same']);
+    expect([faults, /of these, a press that met something else +4 /.test(text), text.includes('pressed Bern for item:Oslo')]).toEqual([true, true, true]);
   });
 
   // 46 cells pressed buttons their page did not have, and ended alike on both.

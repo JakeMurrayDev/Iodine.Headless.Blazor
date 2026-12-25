@@ -25,7 +25,6 @@ export const KINDS = {
   rest: 'only the focus or a callback',
   same: 'as WebAssembly',
   empty: 'as WebAssembly, a step with nothing to act on',
-  missed: 'a press that met something else',
   failed: 'the run failed',
   unknown: 'no WebAssembly run',
 } as const;
@@ -72,10 +71,6 @@ export function kindOf(run: Run, wanted: readonly Run[]): Kind {
     // A cell whose step found nothing on WebAssembly either says less than it seems to.
     const alike = right.every((other) => other.note?.includes('nothing at')) ? 'empty' : 'same';
     return like(values, submits, texts, popups, (other) => JSON.stringify([other.focus, other.records])) ? alike : 'rest';
-  }
-  // The page did what it was pressed for, which isn't what the step names.
-  if (run.missed !== undefined && !right.some((other) => other.missed !== undefined)) {
-    return 'missed';
   }
   if (!like(values)) {
     // Something the application was told that WebAssembly never says is a wrong choice; without that, one is missing.
@@ -134,6 +129,9 @@ export function report(wasm: readonly Run[], builds: ReadonlyMap<string, readonl
       return runs.length === 0 ? '0' : `${runs.length} (${new Set(runs.map(keyOf)).size} sequences)`;
     })].map((cell, index) => cell.padEnd(index === 0 ? 46 : 26)).join(''));
   }
+  // The page can have done what it was pressed for, which isn't what the step names. The end decides about the run all the same.
+  lines.push(['of these, a press that met something else', ...[...counts.values()].map((byKind) => String([...byKind].filter(([kind]) => kind !== 'same' && kind !== 'empty').flatMap(([, runs]) => runs).filter((run) => run.missed !== undefined).length))]
+    .map((cell, index) => cell.padEnd(index === 0 ? 46 : 26)).join(''));
   for (const kind of shown) {
     const keys = [...new Set([...counts.values()].flatMap((byKind) => (byKind.get(kind) ?? []).map(keyOf)))].sort();
     if (keys.length > 0) {
