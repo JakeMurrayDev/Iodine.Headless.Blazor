@@ -1,5 +1,5 @@
 {
-  "about": "A text that replaces another over a list that is there: its new items show a round trip before the page's list knows them.",
+  "about": "A text over a list that is there: one that replaces it, whose new items show a round trip before the page's list knows them, and one that leaves the items as they are.",
   "speeds": [[60, 50], [110, 50], [150, 50], [230, 100], [330, 100]],
   "roots": {
     "cb": {"page": "combobox-root-b", "query": {"items": "Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis", "form": "true"}},
@@ -28,7 +28,13 @@
       "b @wait:1200 A l D N",
       "l i @wait:1200 B D N",
       "l @wait:1200 A b E D N",
-      "l D N @wait:1200 A b D N"
+      "l D N @wait:1200 A b D N",
+      "b e @wait:1200 D r D N",
+      "b e @wait:1200 D D r D N",
+      "b e @wait:1200 D r U N",
+      "b e @wait:1200 D r N",
+      "b e r @wait:1200 D B D N",
+      "b e D r D N"
     ],
     "cb-auto": [
       "l @wait:1200 A b D N",
@@ -41,7 +47,13 @@
       "b @wait:1200 A l D N",
       "l i @wait:1200 B D N",
       "l @wait:1200 A b E D N",
-      "l D N @wait:1200 A b D N"
+      "l D N @wait:1200 A b D N",
+      "b e @wait:1200 D r D N",
+      "b e @wait:1200 D D r D N",
+      "b e @wait:1200 D r U N",
+      "b e @wait:1200 D r N",
+      "b e r @wait:1200 D B D N",
+      "b e D r D N"
     ],
     "cb-def": [
       "A l @wait:1200 A b D N",
@@ -54,7 +66,13 @@
       "A b @wait:1200 A l D N",
       "A l i @wait:1200 B D N",
       "A l @wait:1200 A b E D N",
-      "A l D N @wait:1200 A b D N"
+      "A l D N @wait:1200 A b D N",
+      "A b e @wait:1200 D r D N",
+      "A b e @wait:1200 D D r D N",
+      "A b e @wait:1200 D r U N",
+      "A b e @wait:1200 D r N",
+      "A b e r @wait:1200 D B D N",
+      "A b e D r D N"
     ],
     "chips": [
       "l @wait:1200 A b D N",
@@ -67,7 +85,13 @@
       "b @wait:1200 A l D N",
       "l i @wait:1200 B D N",
       "l @wait:1200 A b E D N",
-      "l D N @wait:1200 A b D N"
+      "l D N @wait:1200 A b D N",
+      "b e @wait:1200 D r D N",
+      "b e @wait:1200 D D r D N",
+      "b e @wait:1200 D r U N",
+      "b e @wait:1200 D r N",
+      "b e r @wait:1200 D B D N",
+      "b e D r D N"
     ],
     "chips-auto": [
       "l @wait:1200 A b D N",
@@ -80,7 +104,13 @@
       "b @wait:1200 A l D N",
       "l i @wait:1200 B D N",
       "l @wait:1200 A b E D N",
-      "l D N @wait:1200 A b D N"
+      "l D N @wait:1200 A b D N",
+      "b e @wait:1200 D r D N",
+      "b e @wait:1200 D D r D N",
+      "b e @wait:1200 D r U N",
+      "b e @wait:1200 D r N",
+      "b e r @wait:1200 D B D N",
+      "b e D r D N"
     ],
     "ac-list": [
       "l @wait:1200 A b D N",
@@ -93,7 +123,13 @@
       "b @wait:1200 A l D N",
       "l i @wait:1200 B D N",
       "l @wait:1200 A b E D N",
-      "l D N @wait:1200 A b D N"
+      "l D N @wait:1200 A b D N",
+      "b e @wait:1200 D r D N",
+      "b e @wait:1200 D D r D N",
+      "b e @wait:1200 D r U N",
+      "b e @wait:1200 D r N",
+      "b e r @wait:1200 D B D N",
+      "b e D r D N"
     ],
     "ac-list-auto": [
       "l @wait:1200 A b D N",
@@ -106,7 +142,13 @@
       "b @wait:1200 A l D N",
       "l i @wait:1200 B D N",
       "l @wait:1200 A b E D N",
-      "l D N @wait:1200 A b D N"
+      "l D N @wait:1200 A b D N",
+      "b e @wait:1200 D r D N",
+      "b e @wait:1200 D D r D N",
+      "b e @wait:1200 D r U N",
+      "b e @wait:1200 D r N",
+      "b e r @wait:1200 D B D N",
+      "b e D r D N"
     ],
     "ac-both": [
       "l @wait:1200 A b D N",
@@ -119,7 +161,13 @@
       "b @wait:1200 A l D N",
       "l i @wait:1200 B D N",
       "l @wait:1200 A b E D N",
-      "l D N @wait:1200 A b D N"
+      "l D N @wait:1200 A b D N",
+      "b e @wait:1200 D r D N",
+      "b e @wait:1200 D D r D N",
+      "b e @wait:1200 D r U N",
+      "b e @wait:1200 D r N",
+      "b e r @wait:1200 D B D N",
+      "b e D r D N"
     ],
     "ac-both-auto": [
       "l @wait:1200 A b D N",
@@ -132,7 +180,13 @@
       "b @wait:1200 A l D N",
       "l i @wait:1200 B D N",
       "l @wait:1200 A b E D N",
-      "l D N @wait:1200 A b D N"
+      "l D N @wait:1200 A b D N",
+      "b e @wait:1200 D r D N",
+      "b e @wait:1200 D D r D N",
+      "b e @wait:1200 D r U N",
+      "b e @wait:1200 D r N",
+      "b e r @wait:1200 D B D N",
+      "b e D r D N"
     ],
     "ac-none": [
       "l @wait:1200 A b D N",
@@ -145,7 +199,13 @@
       "b @wait:1200 A l D N",
       "l i @wait:1200 B D N",
       "l @wait:1200 A b E D N",
-      "l D N @wait:1200 A b D N"
+      "l D N @wait:1200 A b D N",
+      "b e @wait:1200 D r D N",
+      "b e @wait:1200 D D r D N",
+      "b e @wait:1200 D r U N",
+      "b e @wait:1200 D r N",
+      "b e r @wait:1200 D B D N",
+      "b e D r D N"
     ],
     "cb animated": [
       "l @wait:1200 A b D N",
@@ -158,7 +218,13 @@
       "b @wait:1200 A l D N",
       "l i @wait:1200 B D N",
       "l @wait:1200 A b E D N",
-      "l D N @wait:1200 A b D N"
+      "l D N @wait:1200 A b D N",
+      "b e @wait:1200 D r D N",
+      "b e @wait:1200 D D r D N",
+      "b e @wait:1200 D r U N",
+      "b e @wait:1200 D r N",
+      "b e r @wait:1200 D B D N",
+      "b e D r D N"
     ],
     "inside": [
       "N @wait:900 l @wait:1200 A b D N",
@@ -171,7 +237,13 @@
       "N @wait:900 b @wait:1200 A l D N",
       "N @wait:900 l i @wait:1200 B D N",
       "N @wait:900 l @wait:1200 A b E D N",
-      "N @wait:900 l D N @wait:1200 A b D N"
+      "N @wait:900 l D N @wait:1200 A b D N",
+      "N @wait:900 b e @wait:1200 D r D N",
+      "N @wait:900 b e @wait:1200 D D r D N",
+      "N @wait:900 b e @wait:1200 D r U N",
+      "N @wait:900 b e @wait:1200 D r N",
+      "N @wait:900 b e r @wait:1200 D B D N",
+      "N @wait:900 b e D r D N"
     ],
     "menu-filter": [
       "N @wait:900 l @wait:1200 A b D N",
@@ -184,7 +256,13 @@
       "N @wait:900 b @wait:1200 A l D N",
       "N @wait:900 l i @wait:1200 B D N",
       "N @wait:900 l @wait:1200 A b E D N",
-      "N @wait:900 l D N @wait:1200 A b D N"
+      "N @wait:900 l D N @wait:1200 A b D N",
+      "N @wait:900 b e @wait:1200 D r D N",
+      "N @wait:900 b e @wait:1200 D D r D N",
+      "N @wait:900 b e @wait:1200 D r U N",
+      "N @wait:900 b e @wait:1200 D r N",
+      "N @wait:900 b e r @wait:1200 D B D N",
+      "N @wait:900 b e D r D N"
     ]
   }
 }

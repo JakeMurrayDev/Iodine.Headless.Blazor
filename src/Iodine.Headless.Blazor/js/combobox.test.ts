@@ -5382,6 +5382,41 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       show(2);
       expect(clicks).toEqual(['apple']);
     });
+
+    // ADR 04 Amendments 2026-12-25, "an arrow behind a text that leaves the items as they are": a typed text clears the highlight, whatever
+    // items it brings (ComboboxInput.tsx:311-315).
+    it.each([
+      ['an arrow', ['ArrowDown'], 'apple'],
+      ['two arrows', ['ArrowDown', 'ArrowDown'], 'banana'],
+    ])('port: %s behind a letter that leaves the items as they are start from none of them', (_title, arrows, expected) => {
+      const { harness, input, clicks, show } = typed();
+      typeInto(input, 'p');
+      harness.showList();
+      show(1);
+      harness.setOpen(true);
+      keyDown(input, 'ArrowDown');
+      expect(harness.activeIndex).toBe(0);
+      typeInto(input, 'pp');
+      [...arrows, 'Enter'].forEach((key) => keyDown(input, key));
+      show(2);
+      expect(clicks).toEqual([expected]);
+    });
+
+    it('port: an arrow behind such a letter goes on from the item the pointer highlighted since', { tags: ['coverage'] }, () => {
+      const { harness, input, clicks, show } = typed();
+      typeInto(input, 'p');
+      harness.showList();
+      show(1);
+      harness.setOpen(true);
+      keyDown(input, 'ArrowDown');
+      expect(harness.activeIndex).toBe(0);
+      typeInto(input, 'pp');
+      harness.item(1).dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, composed: true, movementX: 10, movementY: 10 }));
+      keyDown(input, 'ArrowDown');
+      keyDown(input, 'Enter');
+      show(2);
+      expect(clicks).toEqual(['pineapple']);
+    });
   });
 
   // The same order on a list that shows: the arrow moved over the list the Enter closes, and the next Enter chose its item.

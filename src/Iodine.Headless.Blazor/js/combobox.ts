@@ -452,7 +452,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // runs after the arrows. Where the query was lost with the connection, both are dropped (`forgetText`).
   // An arrow the list itself holds, because its open is on its way or its handle has not attached, is kept here only once
   // the list has run it (the review of the fixes, 2026-12-16): kept from its press, it ran twice.
-  let navigationKeys: { readonly key: KeptKey; readonly seq: number }[] = [];
+  let navigationKeys: { readonly key: KeptKey; readonly seq: number; readonly cleared: boolean }[] = [];
+  // Whether the last typed text found a highlight, which it clears (ComboboxInput.tsx:311-315). The page shows it until C# has answered.
+  let clearsHighlight = false;
   // The list's items, by id, when the first kept arrow moved over them.
   let navigatedItems: string | null = null;
   // `pending`: the typed open was on its way; C# may answer without it, and the Enter is then the closed input's.
@@ -607,6 +609,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       escapedSinceText &&= again !== null;
       actedSinceText &&= again !== null;
       actsAtText = listHighlightActs(element);
+      clearsHighlight = typed && element.getAttribute('aria-activedescendant') !== null;
       listAtText = isListRendered() && isOpenAt(element);
       if (!channel.synchronous) {
         // The keys held for that open stay for an emptied text under autoHighlight, whose highlight stays where they move it
@@ -1805,13 +1808,16 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       // Issue 541: the arrows after a text that kept the highlight's place moved on from it, as Base UI's do on the items the text
       // left; their place stands although the items changed under it.
       const kept = ack !== 0 && ack === placeKeptAt;
-      if (first || !activeId || doc.getElementById(activeId) === null || (!kept && itemsBefore !== listItems())) {
+      if (first || !activeId || doc.getElementById(activeId) === null || (!kept && (itemsBefore !== listItems() || keys[0]?.cleared === true))) {
+        const acts = listHighlightActs(element);
         highlightListEdge(element, first ? 'first' : null, undefined);
         for (const { key } of keys) {
           const replay = new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true, composed: true });
           replayedKeys.add(replay);
           element.dispatchEvent(replay);
         }
+        // No new acts of the person, for a text typed since.
+        actsAtText += listHighlightActs(element) - acts;
       }
     }
     runHeldEnters(ack);
@@ -1868,7 +1874,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     if (navigationKeys.length === 0) {
       navigatedItems = listItems();
     }
-    navigationKeys.push({ key: keptKeyOf(event), seq: after });
+    // ADR 04 Amendments 2026-12-25, "an arrow behind a text that leaves the items as they are": the arrow the list has just
+    // run went on from the highlight the text clears, unless the pointer had highlighted another item since.
+    navigationKeys.push({ key: keptKeyOf(event), seq: after, cleared: clearsHighlight && listHighlightActs(element) - actsAtText <= 1 });
   };
 
   // ADR 04 Amendments 2026-12-24, "a press ends on the control it began on". An item or a chip's remove button under a point can be another

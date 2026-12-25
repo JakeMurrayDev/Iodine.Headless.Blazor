@@ -235,6 +235,25 @@ for (const root of ['Combobox', 'mode="list"'] as const) {
   }
 }
 
+// ADR 04 Amendments 2026-12-25, "an arrow behind a text that leaves the items as they are": the letter clears the highlight, and the next
+// arrow went on from it: Bergen, or Oslo where nothing is filtered.
+for (const root of ['Combobox', 'mode="list"', 'mode="none"'] as const) {
+  for (const [pace, delay] of [[30, 50], [60, 50], [230, 200]] as const) {
+    test(`port: ${root}: ArrowDown and Enter behind a letter that leaves the items as they are choose the first item: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, delay);
+      }
+      const fixture = await open(page, mode, root === 'Combobox' ? ROOTS.Combobox : autocomplete(root.slice(6, 10)));
+      await type(page, 'b e', pace);
+      await expect(page.getByRole('option', { name: 'Bergen' })).toBeVisible();
+      // The list and its items are known to the page as well.
+      await page.waitForTimeout(10 * delay);
+      await type(page, 'ArrowDown r ArrowDown Enter', pace);
+      await endsAs(page, fixture, { text: 'Bern', value: 'Bern:item-press' }, 3 * delay);
+    });
+  }
+}
+
 // A press on an item comes after the keys before it: the letters of keys that still wait are not written behind its label.
 for (const root of ['mode="inline"', 'mode="both" with autoHighlight'] as const) {
   for (const [pace, delay] of [[15, 50], [75, 100]] as const) {
