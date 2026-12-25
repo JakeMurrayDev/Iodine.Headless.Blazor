@@ -11,6 +11,7 @@ import {
   LIST_HIGHLIGHT_REPORT,
   LIST_MATCH_REPORT,
   LIST_OPEN_REQUEST_REPORT,
+  setListPlacement,
   type CompositeItemRegistration,
   type CompositeListHighlightReport,
   type CompositeListMatchReport,
@@ -319,6 +320,10 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
     element.setAttribute('tabindex', '-1');
     renderItems(element);
     container.appendChild(element);
+    // A Select's Positioner, whose handle attaches as the page loads.
+    if (options.list?.mountsWhileClosed === true && options.container === undefined) {
+      setListPlacement(element, { awaited: () => false, highlightsFirst: false });
+    }
     return element;
   };
 

@@ -297,7 +297,8 @@ function define([name, query, steps, ending]: (typeof REOPENED)[number], speeds:
       test.skip(press === tapAt && browserName !== 'chromium', 'the DevTools protocol makes the touches');
       if (late !== undefined) {
         await page.route(new RegExp(`/js/${late}[.][^/]*js$`), async (route) => {
-          await new Promise((done) => setTimeout(done, 600));
+          // The page asks for a Select's own script as it starts, before it says that it is ready.
+          await new Promise((done) => setTimeout(done, late === 'select' ? 1_200 : 600));
           await route.continue();
         });
       }
@@ -367,6 +368,10 @@ const BEFORE_LIST: typeof REOPENED = [
 ];
 for (const row of BEFORE_LIST) {
   define(row, [[30, 50], [75, 50]], click, 'composite', []);
+}
+// The same with the script of the Select's Positioner, which hears the clicks on the items and places the list.
+for (const row of BEFORE_LIST.filter(([title]) => title === 'Select')) {
+  define(row, [[30, 50], [75, 50], [150, 50]], click, 'select', []);
 }
 test.describe('with a finger', () => {
   test.use({ hasTouch: true });

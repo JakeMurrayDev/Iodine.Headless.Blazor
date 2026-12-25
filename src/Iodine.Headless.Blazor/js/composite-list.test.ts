@@ -3656,6 +3656,32 @@ describe('list navigation rows without a Base UI title (port)', () => {
       });
     });
 
+    // ADR 04 Amendments 2026-12-25, "a list's keys before its script": the Positioner of a Select hears the clicks on its items and places the
+    // list. Before its script had come the first Enter chose nothing, or the item before.
+    it.each([
+      ['with an item chosen', { selectedIndex: 1 }, false, 'item-2'],
+      ['with none chosen', { focusItemOnOpen: false }, true, 'item-1'],
+    ] as const)('port: after a press on a Select wait for the script that places its list, %s', async (_, list, highlightsFirst, expected) => {
+      const positioner = document.createElement('div');
+      document.body.append(positioner);
+      const { harness, chosen, commit } = pending({ mountsWhileClosed: true, ...list }, positioner);
+      setListPlacement(positioner, null);
+      fireClick(harness.reference);
+      keyDown(harness.reference, 'ArrowDown');
+      commit();
+      await settle();
+      await settle();
+      keyDown(harness.reference, 'Enter');
+      await settle();
+      expect(chosen).toEqual([]);
+
+      setListPlacement(positioner, { awaited: () => false, highlightsFirst });
+      endListPlacement(harness.floating);
+      await waitFor(() => {
+        expect(chosen).toEqual([expected]);
+      });
+    });
+
     // The second review of the fixes, 2026-12-16: the trigger of a Select of several values has no typeahead until its list opens.
     // The letter was lost, and the Enter after it took the chosen item out of the value.
     it.each(open)('port: a letter pressed after %s waits for the open list\'s typeahead where the closed trigger has none', async (_, request) => {

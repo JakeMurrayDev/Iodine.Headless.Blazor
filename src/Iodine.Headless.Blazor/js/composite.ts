@@ -4419,7 +4419,7 @@ function holdingOpenOf(state: ListState, handle: ListHandle): boolean | null {
   }
   const waits = state.floating === null || state.floating.awaitsOrder() || (state.heldForText && state.heldKeys.length > 0);
   if (isOpen(state, handle.session)) {
-    return waits || state.floating!.awaitsItems() || awaitsPopupFocus(state, handle) || state.stopReopenWatch !== null || isLeftClosed(state.floating!.element) || placementOf(state, handle)?.awaited() === true ? true : null;
+    return waits || awaitsPositioner(state, handle) || state.floating!.awaitsItems() || awaitsPopupFocus(state, handle) || state.stopReopenWatch !== null || isLeftClosed(state.floating!.element) || placementOf(state, handle)?.awaited() === true ? true : null;
   }
   const list = handle.list();
   if (list.mountsWhileClosed !== true || list.typeahead == null || list.typeahead.labels != null) {
@@ -4753,15 +4753,22 @@ function awaitsShow(state: ListState, session: InteractionSession): boolean {
 // SEL-POS-10 (ADR 04 Amendments 2026-12-24, "a Select's first highlight comes with its placement"): the placement of the Positioner around
 // the list, where no item is highlighted or selected.
 function placementOf(state: ListState, handle: ListHandle): ListPlacement | null {
-  if (state.activeIndex !== null || selectedIndexOf(handle.list()) !== null) {
-    return null;
-  }
+  return state.activeIndex !== null || selectedIndexOf(handle.list()) !== null ? null : placementAround(state);
+}
+
+function placementAround(state: ListState): ListPlacement | null {
   for (let element: AttachedElement | null = state.floating?.element ?? null; element !== null; element = element.parentElement) {
     if (element[listPlacement] !== undefined) {
       return element[listPlacement];
     }
   }
   return null;
+}
+
+// ADR 04 Amendments 2026-12-25, "a list's keys before its script": whether the script of a Select has still to come. Its Positioner hears the
+// clicks on the items, places the list and makes the first highlight. Only a Select's list mounts while closed.
+function awaitsPositioner(state: ListState, handle: ListHandle): boolean {
+  return handle.list().mountsWhileClosed === true && state.floating !== null && placementAround(state) === null;
 }
 
 // Highlights the first item for a placement that did so. It can come before the session's open, and after the open's initial highlight
@@ -5111,7 +5118,7 @@ function runHeldKeys(state: ListState, session: InteractionSession, expired: boo
     return;
   }
   const first = state.heldKeys[0]!.handle;
-  if (!expired && (awaitsShow(state, session) || (state.heldOpen && isOpen(state, session) && (awaitsPopupFocus(state, first) || placementOf(state, first)?.awaited() === true)))) {
+  if (!expired && (awaitsShow(state, session) || (state.heldOpen && isOpen(state, session) && (awaitsPositioner(state, first) || awaitsPopupFocus(state, first) || placementOf(state, first)?.awaited() === true)))) {
     return;
   }
   const held = state.heldKeys;
