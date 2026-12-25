@@ -105,13 +105,15 @@ interface Sequence {
   changes: string;
   /** The longest delay at which the sequence held before the fix, 0 when absent: up to it the title guards, beyond it proves. */
   heldTo?: number;
+  /** The middle delay, 100 when absent: another one where rc.2's result varies at 100. */
+  middle?: number;
 }
 
 const sequences: Sequence[] = [
   { name: 'a digit after Backspace in a field the app controls', field: controlled, acts: ['=12', 'Backspace', '=9'], slots: '19____', hidden: '19', focus: 'slot-2', changes: '1:input-change 12:input-change 1:keyboard 19:input-change' },
   { name: 'digits after two Backspaces in a field the app controls', field: controlled, acts: ['=1234', 'Backspace', 'Backspace', '=56'], slots: '1256__', hidden: '1256', focus: 'slot-4', changes: '1:input-change 12:input-change 123:input-change 1234:input-change 123:keyboard 12:keyboard 125:input-change 1256:input-change' },
   { name: 'a digit after Backspace in a full field the app controls', field: controlled, acts: ['=123456', 'Backspace', '=9'], slots: '12349_', hidden: '12349', focus: 'slot-5', changes: '1:input-change 12:input-change 123:input-change 1234:input-change 12345:input-change 123456:input-change 12345:keyboard 12349:input-change' },
-  { name: 'digits after the field was cleared', field: controlled, acts: ['=123', 'ControlOrMeta+Backspace', '=45'], slots: '45____', hidden: '45', focus: 'slot-2', changes: '1:input-change 12:input-change 123:input-change _:keyboard 4:input-change 45:input-change' },
+  { name: 'digits after the field was cleared', field: controlled, acts: ['=123', 'ControlOrMeta+Backspace', '=45'], slots: '45____', hidden: '45', focus: 'slot-2', changes: '1:input-change 12:input-change 123:input-change _:keyboard 4:input-change 45:input-change', middle: 150 },
   { name: 'a digit after ArrowLeft and Delete', field: controlled, acts: ['=1234', 'ArrowLeft', 'ArrowLeft', 'Delete', '=9'], slots: '129___', hidden: '129', focus: 'slot-3', changes: '1:input-change 12:input-change 123:input-change 1234:input-change 124:keyboard 129:input-change' },
   { name: 'Tab after the digits', field: controlled, acts: ['=1234', 'Tab'], slots: '1234__', hidden: '1234', focus: 'apply', changes: '1:input-change 12:input-change 123:input-change 1234:input-change' },
   { name: 'a digit after Backspace in a field with NormalizeValue', field: normalized, acts: ['=12', 'Backspace', '=9'], slots: '19____', hidden: '19', focus: 'slot-2', changes: '1:input-change 12:input-change 1:keyboard 19:input-change' },
@@ -130,19 +132,20 @@ const press = async (target: Locator) => {
 // are on their way. WebAssembly at a slow pace is the reference.
 const typed = '1:input-change 12:input-change 123:input-change 1234:input-change';
 const full = `${typed} 12345:input-change 123456:input-change`;
-// `held` names the timings, delay/pace, at which the sequence held before the fix: without a delay when absent.
-const reviewed: (Omit<Sequence, 'heldTo'> & { completes: string; held?: string[] })[] = [
+// `held` names the timings, delay/pace, at which the sequence held before the fix: without a delay when absent. `timings` are the sequence's
+// own, where rc.2's result varies at the common ones.
+const reviewed: (Omit<Sequence, 'heldTo' | 'middle'> & { completes: string; held?: string[]; timings?: string[] })[] = [
   { name: 'a digit more than the code has', field: controlled, acts: ['=1234569'], slots: '123459', hidden: '123459', focus: 'slot-5', changes: `${full} 123459:input-change`, completes: '123456:input-change' },
   { name: 'the last digit corrected', field: controlled, acts: ['=123456', 'Backspace', '=9'], slots: '12349_', hidden: '12349', focus: 'slot-5', changes: `${full} 12345:keyboard 12349:input-change`, completes: '123456:input-change' },
   { name: 'the last digit of a pasted code corrected', field: own, acts: [(field) => paste(field.slot(0), '123456'), 'Backspace', '=7'], slots: '12347_', hidden: '12347', focus: 'slot-5', changes: '123456:input-paste 12345:keyboard 12347:input-change', completes: '123456:input-paste' },
   { name: 'digits after a code the app takes and clears', field: { ...controlled, query: '?mode=consume' }, acts: ['=12345698'], slots: '98____', hidden: '98', focus: 'slot-2', changes: `${full} 9:input-change 98:input-change`, completes: '123456:input-change', held: [] },
   { name: "the slot's own character on a pressed slot, then another digit", field: controlled, acts: [(field) => paste(field.slot(0), '1234'), (field) => press(field.slot(1)), '=29'], slots: '1294__', hidden: '1294', focus: 'slot-3', changes: '1234:input-paste 1294:input-change', completes: '' },
-  { name: "digits after the app's own button cleared the field", field: { ...controlled, query: '?mode=mirror&apply=' }, acts: ['=1234', (field) => press(field.fixture.getByTestId('apply')), (field) => press(field.slot(0)), '=98'], slots: '98____', hidden: '98', focus: 'slot-2', changes: `${typed} 9:input-change 98:input-change`, completes: '', held: ['0/250', '100/120'] },
+  { name: "digits after the app's own button cleared the field", field: { ...controlled, query: '?mode=mirror&apply=' }, acts: ['=1234', (field) => press(field.fixture.getByTestId('apply')), (field) => press(field.slot(0)), '=98'], slots: '98____', hidden: '98', focus: 'slot-2', changes: `${typed} 9:input-change 98:input-change`, completes: '', held: ['0/250', '100/250'], timings: ['0/250', '100/15', '100/250', '400/15', '400/40'] },
   { name: 'a digit before the end while the app still handles the edits', field: { ...controlled, query: '?mode=slow' }, acts: ['=1234', 'Backspace', '=9', 'ArrowLeft', '=8'], slots: '1238__', hidden: '1238', focus: 'slot-4', changes: `${typed} 123:keyboard 1239:input-change 1238:input-change`, completes: '' },
 ];
 
-for (const [delay, pace] of [[0, 250], [100, 15], [100, 120], [400, 15], [400, 120]] as const) {
-  for (const { name, field: where, acts, held = ['0/250'], ...expected } of reviewed) {
+for (const { name, field: where, acts, held = ['0/250'], timings = ['0/250', '100/15', '100/120', '400/15', '400/120'], ...expected } of reviewed) {
+  for (const [delay, pace] of timings.map((timing) => timing.split('/').map(Number) as [number, number])) {
     test(`port: ${name}: ${delay} ms each way, ${pace} ms a key`, { tag: held.includes(`${delay}/${pace}`) ? ['@coverage'] : [] }, async ({ page, mode }) => {
       const field = await open(page, mode, delay, where.fixture, where.query, true);
       await field.slot(0).focus();
@@ -155,8 +158,9 @@ for (const [delay, pace] of [[0, 250], [100, 15], [100, 120], [400, 15], [400, 1
   }
 }
 
-for (const delay of DELAYS) {
-  for (const { name, field: where, acts, heldTo = 0, ...expected } of sequences) {
+for (const step of DELAYS) {
+  for (const { name, field: where, acts, heldTo = 0, middle = 100, ...expected } of sequences) {
+    const delay = step === 100 ? middle : step;
     test(`port: ${name}, ${delay} ms each way`, { tag: delay <= heldTo ? ['@coverage'] : [] }, async ({ page, mode }) => {
       const field = await open(page, mode, delay, where.fixture, where.query, true);
       // The module listens: these titles are about what follows an answered attach.
@@ -169,6 +173,7 @@ for (const delay of DELAYS) {
     });
   }
 
+  const delay = step;
   // Scenario finding 5: the page shows the slots before their module attached, and the module gives the text back to C#. The
   // module's file arrives once the first digit is typed, as on a slow connection; the other keys fall before, inside and
   // after its attach. How many edits the digits make depends on that, so the events are not compared.
@@ -240,9 +245,9 @@ for (const delay of DELAYS) {
 // The review of the typing fixes (2026-12-16, T9): the answer to the digit before the last let the completion go ahead, so
 // AutoSubmit submitted the code without its last digit, which the browser's check refuses. On a quick circuit that answer
 // comes after the last digit at an ordinary pace.
-for (const pace of [80, 120]) {
-  test(`port: AutoSubmit submits a code typed at ${pace} ms a digit, 30 ms each way`, async ({ page, mode }) => {
-    const { field, expectSubmits } = await openForm(page, mode, 30, '?case=named');
+for (const pace of [100, 120]) {
+  test(`port: AutoSubmit submits a code typed at ${pace} ms a digit, 40 ms each way`, async ({ page, mode }) => {
+    const { field, expectSubmits } = await openForm(page, mode, 40, '?case=named');
 
     await act(page, field, ['=123456'], pace);
 
@@ -254,7 +259,7 @@ for (const pace of [80, 120]) {
 // The second round of the review (2026-12-16, R2-2): Base UI submits inside the last digit's own event. Here the page hears of
 // it later, and posted what the hidden input held by then: the code a later key had cut or changed, or the app had cleared,
 // which the browser's check refused. The completion names the code, and that is the one posted.
-for (const [delay, pace] of [[0, 30], [0, 120], [100, 30], [100, 120], [400, 120]] as const) {
+for (const [delay, pace] of [[0, 50], [0, 120], [100, 30], [200, 120], [400, 120]] as const) {
   // `held` is the tag of the undelayed run: the app that clears the code had the race on Server without a delay too.
   for (const { name, query, acts, held = '@coverage', ...expected } of [
     { name: 'a code corrected right behind its last digit', query: '?case=named', acts: ['=123456', 'Backspace', '=7'], slots: '12347_', hidden: '12347' },

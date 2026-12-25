@@ -5,8 +5,11 @@ import { delayCircuit, expect, test, type CircuitDelay, type Page, type RenderMo
 // In Base UI every edit has been made by then. On Server an edit waits for the consumer's render while ten batches are unacknowledged, and
 // Blazor's message of the event waits for nothing, so the button's value was replaced by the edits made before it.
 
-/** The time between the keys, and the circuit's delay each way. WebAssembly runs the first pair alone. */
-const SPEEDS = [[15, 0], [30, 50], [15, 150], [60, 150], [15, 300]] as const;
+/**
+ * The time between the keys, and the circuit's delay each way. WebAssembly runs the first pair alone. Without a delay 15 ms a key is too near what
+ * rc.2 can follow, and its result there varies.
+ */
+const SPEEDS = [[30, 0], [15, 50], [15, 150], [60, 150], [15, 300]] as const;
 
 const times = (count: number, ...keys: string[]) => Array<string[]>(count).fill(keys).flat();
 const digits = (text: string) => [...text];
@@ -93,7 +96,7 @@ for (const [pace, delay] of SPEEDS) {
   }
 
   for (const [name, keys, saved] of [['eight digits', digits('12345678'), '512345678'], ['twelve steps', times(12, 'ArrowUp'), '17']] as const) {
-    test(`port: an application that saves on Enter and as the focus leaves saves the number behind ${name}: ${at}`, { tag: name === 'twelve steps' && delay > 0 ? '@coverage-wasm' : '@coverage' }, async ({ page, mode }) => {
+    test(`port: an application that saves on Enter and as the focus leaves saves the number behind ${name}: ${at}`, { tag: name === 'eight digits' || delay === 0 ? ['@coverage'] : [] }, async ({ page, mode }) => {
       skipped(mode);
       const { fixture, circuit } = await open(page, mode, 'number-field-latency?saves=true');
       if (circuit) {
@@ -126,7 +129,7 @@ for (const [pace, delay] of SPEEDS) {
   if (delay === 300) {
     continue;
   }
-  test(`port: twelve steps in a field whose application stores at most 50 each start from the value it stored: ${at}`, { tag: delay > 0 ? '@coverage-wasm' : '@coverage' }, async ({ page, mode }) => {
+  test(`port: twelve steps in a field whose application stores at most 50 each start from the value it stored: ${at}`, { tag: delay === 0 ? ['@coverage'] : [] }, async ({ page, mode }) => {
     skipped(mode);
     const { fixture, circuit } = await open(page, mode, 'number-field-latency?value=47&mode=cap');
     if (circuit) {

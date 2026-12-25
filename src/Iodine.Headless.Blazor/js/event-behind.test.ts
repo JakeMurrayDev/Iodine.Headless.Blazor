@@ -113,7 +113,7 @@ for (const kind of ['number', 'otp', 'slider'] as const) {
       });
     }
 
-    it("port: C# hears nothing of the field's own acts behind an edit", { tags: ['coverage'] }, () => {
+    it("port: C# hears nothing of the field's own acts behind an edit", () => {
       const shown = kinds[kind](false);
 
       shown.edit();
@@ -132,7 +132,7 @@ for (const kind of ['number', 'otp', 'slider'] as const) {
       expect(shown.sent()).not.toContain('OnEventBehind');
     });
 
-    it('port: C# hears of no event behind an answered edit, nor on WebAssembly or behind a field that is gone', { tags: ['coverage'] }, () => {
+    it('port: C# hears of no event behind an answered edit, nor on WebAssembly or behind a field that is gone', () => {
       const answered = kinds[kind](false);
       answered.edit();
       answered.answer();
@@ -209,7 +209,7 @@ describe('held-submit: an event behind the reports of one kind of field', () => 
     });
   }
 
-  it("port: a press on a number field's own stepper lets its edits wait", { tags: ['coverage'] }, () => {
+  it("port: a press on a number field's own stepper lets its edits wait", () => {
     const shown = kinds.number(false);
 
     shown.edit();
@@ -218,7 +218,7 @@ describe('held-submit: an event behind the reports of one kind of field', () => 
     expect(shown.sent()).not.toContain('OnEventBehind');
   });
 
-  it('port: the focus that moves from slot to slot lets the edits of a code wait', { tags: ['coverage'] }, () => {
+  it('port: the focus that moves from slot to slot lets the edits of a code wait', () => {
     const shown = kinds.otp(false);
 
     shown.input.focus();

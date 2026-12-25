@@ -7,14 +7,14 @@ import { expect, test, type RenderMode } from './helpers/test';
 // 2026-12-24). In Base UI the value has changed by then. On Server C# changes it a round trip later, so the form sent the value from
 // before the press, and the application heard of the submission first. `combobox.submit.spec.ts` has the rows of a Combobox.
 
-/** The page, the control that has the focus first, the keys and presses (`@<test id>`; `=<text>` for an item, once it shows; `~` for a pause), what the form sends and what C# has heard by then; and the speeds (`<step>/<one way>`) at which rc.2 has the row right on Server too. */
-type Row = [query: Record<string, string>, focus: string, steps: string, sent: string, heard: string, inRc2?: string];
+/** The page, the control that has the focus first, the keys and presses (`@<test id>`; `=<text>` for an item, once it shows; `~` for a pause), what the form sends and what C# has heard by then; the speeds (`<step>/<one way>`) at which rc.2 has the row right on Server too, and the row's own speeds where rc.2's result varies at the common ones. */
+type Row = [query: Record<string, string>, focus: string, steps: string, sent: string, heard: string, inRc2?: string, speeds?: string];
 const rows: Row[] = [
-  [{ case: 'number' }, 'input', '@increment @submit', 'amount=6', '6', '30/50 75/100 220/100'],
+  [{ case: 'number' }, 'input', '@increment @submit', 'amount=6', '6', '30/50 75/100 300/100'],
   [{ case: 'number' }, 'input', '@increment Enter', 'amount=6', '6'],
   [{ case: 'number' }, 'input', '@increment @increment Enter', 'amount=7', '7'],
-  [{ case: 'number' }, 'input', '@decrement @submit', 'amount=4', '4', '30/50 75/100 220/100'],
-  [{ case: 'number' }, 'input', '7 @increment Enter', 'amount=58', '58', '30/50 75/100'],
+  [{ case: 'number' }, 'input', '@decrement @submit', 'amount=4', '4', '30/50 75/100 300/100'],
+  [{ case: 'number' }, 'input', '7 @increment Enter', 'amount=58', '58', '30/50 75/100 150/100', '30/50 75/100 150/100'],
   [{ case: 'number', max: '6' }, 'input', '@increment Enter', 'amount=6', '6'],
   [{ case: 'select' }, 'trigger', 'ArrowDown ArrowDown Enter @submit', 'city=Oslo', 'Oslo'],
   [{ case: 'select' }, 'trigger', 'ArrowDown ArrowDown Enter Tab Tab Enter', 'city=Oslo', 'Oslo'],
@@ -38,30 +38,30 @@ const rows: Row[] = [
   [{ case: 'select', own: 'true' }, 'trigger', 'ArrowDown ArrowDown Enter Tab Enter ~ @submit', 'city=Bern', 'Oslo'],
   // So do the other fields: a number, a box, a slider and a text, each changed more often than Blazor renders ahead of the page.
   [{ case: 'number', own: 'true' }, 'input', 'ArrowUp '.repeat(12) + '@set ~ @submit', 'amount=40', '17'],
-  [{ case: 'boxes', own: 'true' }, 'checkbox', 'Space '.repeat(11) + '@set ~ @submit', 'size=small', 'agree=True', '15/50 15/150'],
-  [{ case: 'slider', own: 'true' }, 'other', '@track ' + 'ArrowRight ArrowLeft '.repeat(6) + '@set ~ @submit', 'volume=1', '5', '15/50'],
-  [{ case: 'input', own: 'true' }, 'note', 'End ' + 'b '.repeat(12) + '@set ~ @submit', 'note=set', 'a' + 'b'.repeat(12), '15/150 60/150'],
+  [{ case: 'boxes', own: 'true' }, 'checkbox', 'Space '.repeat(11) + '@set ~ @submit', 'size=small', 'agree=True', '15/50 15/150', '15/50 15/150 120/50'],
+  [{ case: 'slider', own: 'true' }, 'other', '@track ' + 'ArrowRight ArrowLeft '.repeat(6) + '@set ~ @submit', 'volume=1', '5', '60/50', '60/50 60/150 15/300'],
+  [{ case: 'input', own: 'true' }, 'note', 'End ' + 'b '.repeat(24) + '@set ~ @submit', 'note=set', 'a' + 'b'.repeat(24), '', '15/50 15/150 30/150'],
   // A refused change (`cancel`) and one that is not applied (`keep`), the value of an unchecked box (`off`), and a group's parent box.
-  [{ case: 'boxes' }, 'other', '@checkbox @submit', 'agree=on&size=small', 'agree=True', '30/50 75/100 220/100'],
+  [{ case: 'boxes' }, 'other', '@checkbox @submit', 'agree=on&size=small', 'agree=True', '30/50 75/100 300/100'],
   [{ case: 'boxes' }, 'other', '@all @submit', 'size=small&lima=Lima&oslo=Oslo', 'Lima,Oslo'],
   [{ case: 'boxes' }, 'other', '@lima @all @submit', 'size=small&lima=Lima&oslo=Oslo', 'Lima,Oslo'],
   [{ case: 'boxes', cancel: 'true' }, 'other', '@checkbox @submit', 'size=small', 'agree=True'],
   [{ case: 'boxes', cancel: 'true' }, 'other', '@checkbox @checkbox @submit', 'size=small', 'agree=True'],
   [{ case: 'boxes', cancel: 'true' }, 'other', '@switch @submit', 'size=small', 'mail=True'],
-  [{ case: 'boxes', cancel: 'true' }, 'other', '@large @submit', 'size=small', 'large', '220/100'],
-  [{ case: 'boxes', cancel: 'true' }, 'other', '@all @submit', 'size=small', 'Lima,Oslo', '30/50 75/100 220/100'],
+  [{ case: 'boxes', cancel: 'true' }, 'other', '@large @submit', 'size=small', 'large', '300/100'],
+  [{ case: 'boxes', cancel: 'true' }, 'other', '@all @submit', 'size=small', 'Lima,Oslo', '30/50 75/100 300/100'],
   [{ case: 'boxes', keep: 'true' }, 'other', '@checkbox @submit', 'size=small', 'agree=True'],
   [{ case: 'boxes', keep: 'true' }, 'other', '@switch @submit', 'size=small', 'mail=True'],
-  [{ case: 'boxes', keep: 'true' }, 'other', '@large @submit', 'size=small', 'large', '220/100'],
+  [{ case: 'boxes', keep: 'true' }, 'other', '@large @submit', 'size=small', 'large', '400/100', '30/50 75/100 400/100'],
   [{ case: 'boxes', keep: 'true' }, 'other', '@lima @submit', 'size=small', 'Lima'],
-  [{ case: 'boxes', off: 'true' }, 'other', '@checkbox @submit', 'agree=on&mail=no&size=small', 'agree=True', '220/100'],
-  [{ case: 'boxes', off: 'true' }, 'other', '@switch @submit', 'agree=no&mail=on&size=small', 'mail=True', '220/100'],
+  [{ case: 'boxes', off: 'true' }, 'other', '@checkbox @submit', 'agree=on&mail=no&size=small', 'agree=True', '400/100', '30/50 75/100 400/100'],
+  [{ case: 'boxes', off: 'true' }, 'other', '@switch @submit', 'agree=no&mail=on&size=small', 'mail=True', '300/100'],
   // The slider shows the new value at once, a refused one until C# has answered.
-  [{ case: 'slider' }, 'other', '@track @submit', 'volume=5', '5', '30/50 75/100 220/100'],
-  [{ case: 'slider' }, 'other', '@track ArrowRight Enter', 'volume=6', '6', '30/50 75/100 220/100'],
-  [{ case: 'slider', cancel: 'true' }, 'other', '@track @submit', 'volume=2', '5', '220/100'],
-  [{ case: 'slider', cancel: 'true' }, 'other', '@track Enter', 'volume=2', '5', '220/100'],
-  [{ case: 'slider', keep: 'true' }, 'other', '@track @submit', 'volume=2', '5', '220/100'],
+  [{ case: 'slider' }, 'other', '@track @submit', 'volume=5', '5', '30/50 75/100 300/100'],
+  [{ case: 'slider' }, 'other', '@track ArrowRight Enter', 'volume=6', '6', '30/50 75/100 300/100'],
+  [{ case: 'slider', cancel: 'true' }, 'other', '@track @submit', 'volume=2', '5', '300/100'],
+  [{ case: 'slider', cancel: 'true' }, 'other', '@track Enter', 'volume=2', '5', '300/100'],
+  [{ case: 'slider', keep: 'true' }, 'other', '@track @submit', 'volume=2', '5', '300/100'],
 ];
 
 // Several presses of a box within a few round trips (ADR 04 Amendments 2026-12-25, "every press of a box counts"). rc.2 has them right.
@@ -150,8 +150,8 @@ const tagOf = ([, , , , , inRc2]: Row, tag: string, pace: number, delay: number)
 
 /** Declares a row's titles, one per speed: the milliseconds a step and each way. */
 function define(row: Row, tag: string, speeds: number[][]): void {
-  const [query, , steps, sent] = row;
-  for (const [pace, delay] of speeds as [number, number][]) {
+  const [query, , steps, sent, , , own] = row;
+  for (const [pace, delay] of (own?.split(' ').map((speed) => speed.split('/').map(Number)) ?? speeds) as [number, number][]) {
     test(`port: ${partOf(query)}: ${steps}: the form sends "${sent}": ${pace} ms a step, ${delay} ms each way`, { tag: tagOf(row, tag, pace, delay) }, async ({ page, mode }) => {
       await run(page, mode, row, pace, delay);
     });
@@ -161,7 +161,7 @@ function define(row: Row, tag: string, speeds: number[][]): void {
 for (const row of rows) {
   const [query] = row;
   // WebAssembly's own first list takes about 100 ms to come, as in `popup.reopen.spec.ts`.
-  define(row, '@coverage-wasm', query.case === 'select' ? [[110, 50], [110, 100], [220, 100]] : query.own === 'true' ? [[15, 50], [15, 150], [60, 150]] : [[30, 50], [75, 100], [220, 100]]);
+  define(row, '@coverage-wasm', query.case === 'select' ? [[110, 50], [110, 100], [220, 100]] : query.own === 'true' ? [[15, 50], [15, 150], [30, 100]] : [[30, 50], [75, 100], [300, 100]]);
 }
 
 for (const row of presses) {

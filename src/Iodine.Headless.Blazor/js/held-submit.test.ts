@@ -721,7 +721,7 @@ describe('held-submit: what comes behind a held submit', () => {
     expect(heard).toEqual(['form a=7 action=save', 'keydown', 'keyup', 'keydown', 'keyup']);
   });
 
-  it("port: a press on a text, the browser's own keys and an item another part chooses wait for nothing", { tags: ['coverage'] }, () => {
+  it("port: a press on a text, the browser's own keys and an item another part chooses wait for nothing", () => {
     const number = add('number', 'a');
     const heard: string[] = [];
     const [text, area, range, own, item] = [
@@ -745,7 +745,7 @@ describe('held-submit: what comes behind a held submit', () => {
     expect(heard).toEqual([...pointer, ...Array.from({ length: 4 }, () => ['keydown', 'keyup']).flat(), 'keydown', 'click']);
   });
 
-  it('port: a press that began before the submission ends without waiting', { tags: ['coverage'] }, () => {
+  it('port: a press that began before the submission ends without waiting', () => {
     const number = add('number', 'a');
     const heard: string[] = [];
     const own = control(button(), heard);

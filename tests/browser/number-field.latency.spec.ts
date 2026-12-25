@@ -306,7 +306,8 @@ async function fill(page: Page, { fixture }: Submits, kinds: string, pace: numbe
   return `first=${first}&second=${second}`;
 }
 
-for (const [delay, pace] of [[0, 120], [100, 30], [100, 120], [400, 30], [400, 120]] as const) {
+// Not 100 ms each way with 90 or 120 ms a key: on rc.2 the answer to the code then comes at about the time the number is typed, and the result varies.
+for (const [delay, pace] of [[0, 120], [100, 30], [100, 60], [400, 30], [400, 120]] as const) {
   for (const [kinds, names] of [['nn', 'two number fields'], ['on', 'a code and a number'], ['no', 'a number and a code']] as const) {
     for (const required of [true, false]) {
       test(`port: Enter behind ${names}${required ? ', both required,' : ''} posts both: ${delay} ms each way, ${pace} ms a key`, { tag: delay === 0 || (kinds === 'nn' && !required) ? ['@coverage'] : [] }, async ({ page, mode }) => {

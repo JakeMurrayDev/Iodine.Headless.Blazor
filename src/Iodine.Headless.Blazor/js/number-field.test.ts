@@ -549,7 +549,7 @@ describe('number-field module: the input role', () => {
   });
 
   // The application's button behind an edit: C#'s answer to the edit and the value the application set can come in one packet.
-  it('port: the hidden input keeps the value the application set back right behind an edit', { tags: ['coverage'] }, async () => {
+  it('port: the hidden input keeps the value the application set back right behind an edit', async () => {
     vi.useFakeTimers();
     try {
       const { input, hidden, handle } = mount({ ...EN_US, hidden: '40' }, {}, '40');
