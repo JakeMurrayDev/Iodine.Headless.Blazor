@@ -67,13 +67,14 @@ public sealed class OtpFieldTwinContractTests
             Optimistic = true,
             SlotPattern = @"\d{1}",
             SubmitRevision = 1,
+            SubmitValue = "123456",
             Form = "checkout",
             Points = [OtpFieldTwin.KeyPoint, OtpFieldTwin.PressPoint],
             DevelopmentChecks = true,
         });
 
         Assert.Equal(
-            """{"slots":["code"],"length":1,"value":"","revision":2,"rollback":true,"activeIndex":0,"focus":{"index":0,"revision":4},"disabled":true,"readOnly":true,"rtl":true,"optimistic":true,"slotPattern":"\\d{1}","submitRevision":1,"form":"checkout","points":["key","press"],"developmentChecks":true}""",
+            """{"slots":["code"],"length":1,"value":"","revision":2,"rollback":true,"activeIndex":0,"focus":{"index":0,"revision":4},"disabled":true,"readOnly":true,"rtl":true,"optimistic":true,"slotPattern":"\\d{1}","submitRevision":1,"submitValue":"123456","form":"checkout","points":["key","press"],"developmentChecks":true}""",
             Assert.Single(module.Invocations["attach"]).Arguments[1]);
     }
 

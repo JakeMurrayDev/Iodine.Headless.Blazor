@@ -184,7 +184,6 @@ public sealed partial class FieldLabel : PartBase<FieldLabelState>
     protected override void OnParametersSet()
     {
         consumerHandlers.Set(AdditionalAttributes);
-        renderedControlId = scope!.ControlId;
 
         // A disabled label renders no element, so it publishes no id.
         string? id = Enabled ? Id : null;
@@ -195,11 +194,11 @@ public sealed partial class FieldLabel : PartBase<FieldLabelState>
 
         if (id is not null)
         {
-            scope.Label.Publish(id);
+            scope!.Label.Publish(id);
         }
         else if (publishedId is not null)
         {
-            scope.Label.Withdraw(publishedId);
+            scope!.Label.Withdraw(publishedId);
         }
 
         publishedId = id;
@@ -269,8 +268,12 @@ public sealed partial class FieldLabel : PartBase<FieldLabelState>
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        // Recorded here and not where the parameters are set: a parent that passes the same content again is answered without a
+        // render (PartBase.ShouldRender), and the label then still has to follow the id when the field's change reaches it.
+        renderedControlId = scope!.ControlId;
+
         // FLD-DOM-06/07: a consumer `for` replaces this one (the pipeline merges the consumer last).
-        if (NativeLabel && scope!.ControlId is { } controlId)
+        if (NativeLabel && renderedControlId is { } controlId)
         {
             attributes.Set("for", controlId);
         }

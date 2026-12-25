@@ -69,7 +69,7 @@ public sealed class NumberFieldRootTypingTests : IDisposable
         Assert.Equal(1, Assert.Single(changes).Value);
 
         Assert.Empty(commits);
-        await test.BlurAsync(root!, "一", revision: 3);
+        await test.BlurAsync(root!, "一");
         Assert.Equal(1, Assert.Single(commits).Value);
     }
 
@@ -92,7 +92,7 @@ public sealed class NumberFieldRootTypingTests : IDisposable
         Assert.Equal([1d, 1d, 12d, 123d, 1234d], changes.Select(c => c.Value));
 
         Assert.Empty(commits);
-        await test.BlurAsync(root!, $"1{group}234", revision: 5);
+        await test.BlurAsync(root!, $"1{group}234");
         Assert.Equal(1234, Assert.Single(commits).Value);
     }
 
@@ -111,7 +111,7 @@ public sealed class NumberFieldRootTypingTests : IDisposable
         Assert.Equal([0.12, 0.12], changes.Select(c => c.Value));
         Assert.Empty(commits);
 
-        await test.BlurAsync(root!, "12%", revision: 2);
+        await test.BlurAsync(root!, "12%");
         Assert.Equal(0.12, Assert.Single(commits).Value);
     }
 
@@ -127,7 +127,7 @@ public sealed class NumberFieldRootTypingTests : IDisposable
         // Typing `2` after the rendered `1%` yields `1%2`, which reformats to `12%` on blur.
         await test.FocusAsync(root!);
         await test.ChangeAsync(root!, "1%2");
-        await test.BlurAsync(root!, "1%2", revision: 1);
+        await test.BlurAsync(root!, "1%2");
 
         Assert.Equal("12%", test.Text);
         Assert.Equal(0.12, Assert.Single(commits).Value);
@@ -225,7 +225,7 @@ public sealed class NumberFieldRootTypingTests : IDisposable
 
         await test.ChangeAsync(root!, ".");
         Assert.Equal(".", test.Text);
-        await test.BlurAsync(root!, ".", revision: 1);
+        await test.BlurAsync(root!, ".");
 
         Assert.Empty(commits);
     }
@@ -240,7 +240,7 @@ public sealed class NumberFieldRootTypingTests : IDisposable
 
         await test.FocusAsync(root!);
         await test.ChangeAsync(root!, "123.");
-        await test.BlurAsync(root!, "123.", revision: 1);
+        await test.BlurAsync(root!, "123.");
 
         // Canonicalizes to 123.
         Assert.Equal(123, Assert.Single(commits).Value);
@@ -255,7 +255,7 @@ public sealed class NumberFieldRootTypingTests : IDisposable
 
         await test.FocusAsync(root!);
         await test.ChangeAsync(root!, string.Empty);
-        await test.BlurAsync(root!, string.Empty, revision: 1);
+        await test.BlurAsync(root!, string.Empty);
 
         Assert.Null(Assert.Single(commits).Value);
     }
@@ -269,7 +269,7 @@ public sealed class NumberFieldRootTypingTests : IDisposable
 
         await test.FocusAsync(root!);
         await test.ChangeAsync(root!, "1000");
-        await test.BlurAsync(root!, "1000", revision: 1);
+        await test.BlurAsync(root!, "1000");
 
         Assert.Equal(10, Assert.Single(commits).Value);
         Assert.Equal("10", test.Text);
@@ -284,7 +284,7 @@ public sealed class NumberFieldRootTypingTests : IDisposable
 
         await test.FocusAsync(root!);
         await test.ChangeAsync(root!, "-50");
-        await test.BlurAsync(root!, "-50", revision: 1);
+        await test.BlurAsync(root!, "-50");
 
         Assert.Equal(0, Assert.Single(commits).Value);
         Assert.Equal("0", test.Text);
@@ -333,7 +333,7 @@ public sealed class NumberFieldRootTypingTests : IDisposable
         await test.FocusAsync(root!);
 
         await test.ChangeAsync(root!, "");
-        await test.BlurAsync(root!, "", revision: 1);
+        await test.BlurAsync(root!, "");
 
         Assert.Empty(commits);
         Assert.Equal(5, root!.Instance.CurrentValue);

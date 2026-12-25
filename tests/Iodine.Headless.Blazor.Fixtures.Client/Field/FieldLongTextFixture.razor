@@ -1,0 +1,29 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.FieldFixtures
+@using Iodine.Headless.Blazor
+@inherits FieldFixtureBase
+
+@*
+    The `field-long-text` fixture (tests/browser/field.spec.ts): texts longer than the 32 KB message the host's hub accepts,
+    the default of every Blazor Server application. `filled`: a control that starts with such a text. `empty`: one the spec
+    pastes it into.
+*@
+<FixtureContainer Name="field-long-text" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync">
+    <button type="button" data-sync-button @onclick="() => Sync++">Sync</button>
+
+    <FieldRoot data-testid="filled-root">
+        <FieldControl @ref="filled" data-testid="filled" DefaultValue="@s_longText" />
+    </FieldRoot>
+
+    <FieldRoot data-testid="empty-root">
+        <FieldControl @ref="empty" data-testid="empty" />
+    </FieldRoot>
+</FixtureContainer>
+
+@code {
+    private static readonly string s_longText = new('x', 40_000);
+    private FieldControl? filled;
+    private FieldControl? empty;
+
+    /// <inheritdoc />
+    protected override IEnumerable<object?> Parts => [filled, empty];
+}

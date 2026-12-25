@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Linq.Expressions;
+using Iodine.Headless.Blazor.Interop;
 using Iodine.Headless.Blazor.Rendering;
 using Iodine.Headless.Blazor.Store;
 using Iodine.Headless.Blazor.Utilities;
@@ -65,8 +66,14 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     private object? boxedValue;
     private int mountedInputs;
     private int echoedRevision;
+    private int receivedRevision;
     private string? inputId;
     private string inputValue = string.Empty;
+    private string? shownText;
+    private int textVersion;
+    private NumberFieldCaret textCaret;
+    private int personVersion;
+    private int runningSteps;
     private NumberFormatter? formatter;
     private NumberFormatter? allowedFor;
     private bool allowedMinus;
@@ -78,6 +85,7 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     private Task reports = Task.CompletedTask;
     private int refreshedRevision;
     private string serializedValue = string.Empty;
+    private RenderTurn? turn;
     private bool disposed;
     private NumberFieldRootState? state;
     private RenderFragment? cascade;
@@ -87,7 +95,7 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     public NumberFieldRoot()
     {
         context = new NumberFieldRootContext(this);
-        fieldChanged = Refresh;
+        fieldChanged = () => Refresh();
         captureHiddenInput = element => hiddenInput = element;
     }
 
@@ -366,9 +374,24 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     /// <summary>Gets the text the visible input shows.</summary>
     internal string InputValue => inputValue;
 
+    /// <summary>Gets how often the text changed otherwise than by an edit of the text the input showed.</summary>
+    internal int TextVersion => textVersion;
+
+    /// <summary>Gets the caret or selection the input takes with the text of <see cref="TextVersion"/>.</summary>
+    internal NumberFieldCaret TextCaret => textCaret;
+
     // Design point 7 (a): the revision of the last input report applied, echoed to the module with the text.
     /// <summary>Gets the revision of the last input report the root applied.</summary>
     internal int EchoedRevision => echoedRevision;
+
+    // The second round of the typing review (2026-12-16): the after-render of an earlier batch comes when the page acknowledges
+    // it, which can be in between. An answer sent from there said the hidden input was current, and a held submit went with the
+    // number before.
+    /// <summary>Gets a value indicating whether a requested value still waits for the render that brings it.</summary>
+    internal bool AwaitsRender { get; private set; }
+
+    /// <summary>Gets how many reports the module sent again, each of which the input answers with all it ever sent.</summary>
+    internal int RepeatedReports { get; private set; }
 
     /// <summary>Gets the hidden input, once rendered.</summary>
     internal ElementReference? HiddenInput => hiddenInput;
@@ -462,11 +485,15 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
         if (disposing)
         {
             disposed = true;
+            turn?.Rendered();
             fieldHalf?.Dispose();
         }
 
         base.Dispose(disposing);
     }
+
+    /// <inheritdoc />
+    protected override void AddPartAttributes(AttributeList attributes) => turn?.Rendered();
 
     // NUM-STR-01, NUM-DOM-06/07, NUM-ARIA-10; number-field/root/NumberFieldRoot.tsx:500-540.
     /// <inheritdoc />
@@ -548,31 +575,65 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
         bool shouldFireChange = !Equality.StrictEquals(validated, current)
             || (isInputReason && (!Equality.StrictEquals(unvalidated, current) || !AllowInputSync));
 
-        if (shouldFireChange)
+        // The text a step leaves is one the person asked for, whoever writes it (UpdateState).
+        int steps = isInputReason ? 0 : 1;
+        runningSteps += steps;
+        try
         {
-            // NUM-EVT-04 (ADR 05 Amendments 2026-12-01): a canceled change of every reason is not stored, typed and cleared
-            // text included; the text stays as typed (the caller set it first), as NumberFieldRoot.tsx:251-257 returns.
-            if (!await value!.RequestAsync(validated, details, OnValueChange, ValueChanged))
+            if (shouldFireChange)
             {
-                return false;
+                // NUM-EVT-04 (ADR 05 Amendments 2026-12-01): a canceled change of every reason is not stored, typed and cleared
+                // text included; the text stays as typed (the caller set it first), as NumberFieldRoot.tsx:251-257 returns.
+                if (!await value!.RequestAsync(validated, details, OnValueChange, ValueChanged))
+                {
+                    return false;
+                }
+
+                fieldHalf!.SetDirty(validated);
+                HasPendingCommit = true;
             }
 
-            fieldHalf!.SetDirty(validated);
-            HasPendingCommit = true;
+            LastChangedValue = validated;
+
+            // Keep the text in sync at once for steps; while the user types the text stays until blur.
+            if (AllowInputSync)
+            {
+                SetInputValue(FormatText(validated));
+            }
+
+            // The format can change the text even when the value did not, so the parts render either way.
+            UpdateState();
+            if (shouldFireChange && !Equality.StrictEquals(validated, CurrentValue))
+            {
+                // A busy circuit runs the consumer's render after this point (RenderTurn), so the next report, a step from the
+                // value that render brings, waits for it.
+                Task reached = (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
+                if (!reached.IsCompleted)
+                {
+                    AwaitsRender = true;
+                    try
+                    {
+                        await reached;
+                    }
+                    finally
+                    {
+                        AwaitsRender = false;
+                    }
+
+                    // The input left its answer to this render.
+                    context.Notify();
+                }
+
+                return true;
+            }
+
+            StateHasChanged();
+            return shouldFireChange;
         }
-
-        LastChangedValue = validated;
-
-        // Keep the text in sync at once for steps; while the user types the text stays until blur.
-        if (AllowInputSync)
+        finally
         {
-            SetInputValue(FormatText(validated));
+            runningSteps -= steps;
         }
-
-        // The format can change the text even when the value did not, so the parts render either way.
-        UpdateState();
-        StateHasChanged();
-        return shouldFireChange;
     }
 
     // NUM-STA-17; number-field/root/NumberFieldRoot.tsx:279-298 (incrementValue).
@@ -624,12 +685,13 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     }
 
     // NUM-EVT-06..09, NUM-FRM-07, NUM-FRM-09, NUM-EDGE-05 (NumberFieldInput.tsx:137-230, the onBlur handler).
-    /// <summary>Applies a blur of the visible input: touched and focused, then the commit of the text it showed.</summary>
-    /// <param name="text">The text the input showed.</param>
+    // The text is the field's own (Base UI's `inputValue` state), which the reports before this one brought up to date: the
+    // page may still show the text before a step that C# answered while the blur was on its way.
+    /// <summary>Applies a blur of the visible input: touched and focused, then the commit of the field's text.</summary>
     /// <param name="revision">The revision of the module's report, echoed in the next options.</param>
     /// <param name="snapshot">The blur.</param>
     /// <returns>A task that completes when the commit and its callbacks have run.</returns>
-    internal async Task HandleInputBlurAsync(string text, int revision, EventSnapshot snapshot)
+    internal async Task HandleInputBlurAsync(int revision, EventSnapshot snapshot)
     {
         echoedRevision = Math.Max(echoedRevision, revision);
         if (EffectiveDisabled)
@@ -651,6 +713,7 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
         AllowInputSync = true;
         double? value = CurrentValue;
         bool onBlurMode = fieldHalf.InField && fieldHalf.ValidationMode == ValidationMode.OnBlur;
+        string text = inputValue;
 
         if (NumberParser.IsBlank(text))
         {
@@ -746,11 +809,10 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     // NUM-KEY-01, NUM-KEY-02, NUM-KEY-12 (NumberFieldInput.tsx:351-404): the module prevented the key; C# steps.
     /// <summary>Applies a step key pressed in the visible input.</summary>
     /// <param name="key">The key: <c>ArrowUp</c>, <c>ArrowDown</c>, <c>Home</c> or <c>End</c>.</param>
-    /// <param name="text">The text the input showed.</param>
     /// <param name="revision">The revision of the module's report, echoed in the next options.</param>
     /// <param name="snapshot">The keydown.</param>
     /// <returns>A task that completes when the step and its commit have run.</returns>
-    internal async Task HandleKeyStepAsync(string key, string text, int revision, EventSnapshot snapshot)
+    internal async Task HandleKeyStepAsync(string key, int revision, EventSnapshot snapshot)
     {
         echoedRevision = Math.Max(echoedRevision, revision);
         if (EffectiveDisabled || ReadOnly)
@@ -773,7 +835,7 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
             return;
         }
 
-        double? currentValue = hadManualInput ? ParseText(text) : null;
+        double? currentValue = hadManualInput ? ParseText(inputValue) : null;
         AllowInputSync = true;
         bool changed;
         if (isStepKey)
@@ -799,17 +861,37 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     }
 
     // NUM-EVT-13, NUM-EVT-15, NUM-EDGE-06 (NumberFieldInput.tsx:225-262): the text is shown as typed; a parse requests it.
-    /// <summary>Applies an edit of the visible input.</summary>
-    /// <param name="text">The text the input shows.</param>
-    /// <param name="revision">The revision of the module's report, echoed in the next options.</param>
-    /// <param name="snapshot">The input event.</param>
-    /// <param name="rejected"><see langword="true"/> when the module reverted an edit with a character the input does not accept.</param>
+    /// <summary>Applies an edit of the visible input, or a move of its caret while it did not show the field's text.</summary>
+    /// <param name="report">The module's report.</param>
     /// <returns>A task that completes when the request has run.</returns>
-    internal async Task HandleInputChangeAsync(string text, int revision, EventSnapshot snapshot, bool rejected = false)
+    internal async Task HandleInputChangeAsync(NumberFieldChangeReport report)
     {
-        echoedRevision = Math.Max(echoedRevision, revision);
+        echoedRevision = Math.Max(echoedRevision, report.Revision);
         if (EffectiveDisabled || ReadOnly)
         {
+            Refresh();
+            return;
+        }
+
+        NumberFieldEdit? edit = report.Edit;
+        (bool behind, string text, NumberFieldCaret caret) = Make(edit, report.Text, report.Seen);
+
+        // NUM-KEY-08, NUM-KEY-09: where the page shows the field's text, the module prevents a second symbol's key.
+        if (edit is { Unjudged: true } && NumberInputCharacters.Repeats(edit.Insert, inputValue, text, Formatter.LocaleDetails()))
+        {
+            WriteText(inputValue, behind ? textCaret : new(edit.Start, edit.End));
+            Refresh();
+            return;
+        }
+
+        // A move, or a key that found nothing to remove: React's onChange fires for a new text alone.
+        if (edit is not null && string.Equals(text, inputValue, StringComparison.Ordinal))
+        {
+            if (behind)
+            {
+                WriteText(text, caret);
+            }
+
             Refresh();
             return;
         }
@@ -817,31 +899,32 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
         // NumberFieldInput.tsx:237 marks the text as typed before it checks the characters, so a reverted edit (an IME
         // commit, a drop, a script) still makes the next step parse the text the input shows (audit finding F13).
         AllowInputSync = false;
-        if (rejected)
-        {
-            Refresh();
-            return;
-        }
-
-        if (NumberParser.IsBlank(text))
-        {
-            SetInputValue(text);
-            await SetValueAsync(null, new NumberFieldChangeEventDetails(EventReason.InputClear, null, snapshot)).ConfigureAwait(true);
-            Refresh();
-            return;
-        }
 
         // C# runs the module's character test again: a text it would not accept goes back to the last accepted one.
-        if (!NumberInputCharacters.IsAllowedText(text, AllowedCharacters()))
+        bool blank = NumberParser.IsBlank(text);
+        if (report.Rejected || (!blank && !NumberInputCharacters.IsAllowedText(text, AllowedCharacters())))
         {
             Refresh();
             return;
         }
 
-        SetInputValue(text);
-        if (ParseText(text) is double parsed)
+        if (behind)
         {
-            await SetValueAsync(parsed, new NumberFieldChangeEventDetails(EventReason.InputChange, null, snapshot)).ConfigureAwait(true);
+            WriteText(text, caret);
+        }
+        else
+        {
+            inputValue = text;
+            shownText = text;
+        }
+
+        if (blank)
+        {
+            await SetValueAsync(null, new NumberFieldChangeEventDetails(EventReason.InputClear, null, report.Event)).ConfigureAwait(true);
+        }
+        else if (ParseText(text) is double parsed)
+        {
+            await SetValueAsync(parsed, new NumberFieldChangeEventDetails(EventReason.InputChange, null, report.Event)).ConfigureAwait(true);
         }
 
         Refresh();
@@ -849,15 +932,14 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
 
     // NUM-EVT-13, NUM-EVT-16 (NumberFieldInput.tsx:406-445): a spliced paste that parses is requested and shown.
     /// <summary>Applies a paste into the visible input.</summary>
-    /// <param name="text">The display text with the pasted text spliced in.</param>
-    /// <param name="revision">The revision of the module's report, echoed in the next options.</param>
-    /// <param name="snapshot">The paste event.</param>
+    /// <param name="report">The module's report.</param>
     /// <returns>A task that completes when the request has run.</returns>
-    internal async Task HandleInputPasteAsync(string text, int revision, EventSnapshot snapshot)
+    internal async Task HandleInputPasteAsync(NumberFieldPasteReport report)
     {
         // Audit finding F4: the paste's revision is echoed whatever happens to it, or the module, a revision ahead, drops
         // every later text C# sends; a paste that does not parse changes nothing and the text stays as it was.
-        echoedRevision = Math.Max(echoedRevision, revision);
+        echoedRevision = Math.Max(echoedRevision, report.Revision);
+        (_, string text, NumberFieldCaret caret) = Make(report.Edit, report.Text, report.Seen);
         if (EffectiveDisabled || ReadOnly || ParseText(text) is not double parsed)
         {
             Refresh();
@@ -868,9 +950,10 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
 
         // NumberFieldInput.tsx:450-451 sets the value and the text in one React batch; here the change's own render (on
         // WebAssembly, inside the request) must already carry the spliced text, or the module sees the old text answer its
-        // paste and drops the caret it was to restore.
-        SetInputValue(text);
-        await SetValueAsync(parsed, new NumberFieldChangeEventDetails(EventReason.InputPaste, null, snapshot)).ConfigureAwait(true);
+        // paste and drops the caret it was to restore. The caret goes behind the pasted text, also when that is the text it
+        // replaced (NumberFieldRoot.tsx:275, `forceRender`).
+        WriteText(text, caret);
+        await SetValueAsync(parsed, new NumberFieldChangeEventDetails(EventReason.InputPaste, null, report.Event)).ConfigureAwait(true);
         Refresh();
     }
 
@@ -1038,18 +1121,38 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     /// <param name="handler">The handler.</param>
     internal void Report(int revision, Func<Task> handler)
     {
+        // A connection that dropped can have taken a report or its answer, so the module sends the report again: what it says
+        // is done once, and the answer comes behind the handler, which can still run.
+        if (revision != 0 && revision <= receivedRevision)
+        {
+            handler = AnswerAgainAsync;
+        }
+        else if (revision != 0)
+        {
+            receivedRevision = revision;
+        }
+
         // A twin's callback runs on the renderer's dispatcher (the circuit's on Server, which invokes .NET from JS through
         // it; the one thread on WebAssembly), so the chain is extended in place, with no lock and no dispatch to allocate.
         reports = RunReportAsync(reports, revision, handler);
     }
 
+    /// <summary>Starts the line of revisions anew, for the module that attaches to a new input.</summary>
+    internal void RestartReports()
+    {
+        receivedRevision = 0;
+        echoedRevision = 0;
+        refreshedRevision = 0;
+    }
+
     /// <summary>Re-renders the root and its parts after a change of the fields a part renders.</summary>
-    internal void Refresh()
+    /// <param name="syncText">Whether the text follows the value again, where it does.</param>
+    internal void Refresh(bool syncText = true)
     {
         refreshedRevision = echoedRevision;
 
         // The parts render fields beside the state (the echoed revision, the bounds), so they are told either way.
-        if (!UpdateState())
+        if (!UpdateState(syncText))
         {
             context.Notify();
         }
@@ -1088,6 +1191,22 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
             SetInputValue(FormatText(current));
         }
 
+        // The text to render is another one than the input has: writing it puts the caret at its end.
+        if (!string.Equals(shownText, inputValue, StringComparison.Ordinal))
+        {
+            if (shownText is not null)
+            {
+                textVersion++;
+                textCaret = NumberFieldCaret.After(inputValue);
+                if (runningSteps > 0)
+                {
+                    personVersion = textVersion;
+                }
+            }
+
+            shownText = inputValue;
+        }
+
         FieldStateSnapshot snapshot = fieldHalf!.Snapshot;
         bool disabled = snapshot.Disabled;
 
@@ -1116,6 +1235,48 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
         refreshedRevision = echoedRevision;
         context.SetState(state);
         return true;
+    }
+
+    // Settled by the release-readiness work 2026-12-16, the owner may overturn it (NUM-EVT-15, NUM-EVT-16). Base UI's field
+    // has one text, so a digit typed after ArrowUp lands in the stepped text. On Server the page shows that text a round trip
+    // later, and a person types meanwhile: taken as the whole text, the edit undid the step (5, ArrowUp, 3 gave 53). The
+    // reports arrive in the order the person made them, so what the keys did is done again in the field's own text, at the
+    // caret that text has; everything that reaches the circuit after a key finds it made. The parser, the formatter and the
+    // value stay here alone.
+    /// <summary>Gets the text a report leaves in the field, and its caret.</summary>
+    /// <param name="edit">What the person did, or <see langword="null"/> for a text written whole.</param>
+    /// <param name="text">The text the input shows after it.</param>
+    /// <param name="seen">The version of the text the input showed before it.</param>
+    /// <returns>Whether the input showed an older text than the field's, the text, and the caret.</returns>
+    private (bool Behind, string Text, NumberFieldCaret Caret) Make(NumberFieldEdit? edit, string text, int seen)
+    {
+        bool behind = seen != textVersion;
+        if (edit is null)
+        {
+            return (behind, text, NumberFieldCaret.After(text));
+        }
+
+        // The app or the browser's locale changed the text, and the page showed all the person had done: an edit that left
+        // nothing of that text, such as a number typed over the selected one, leaves nothing of this one either.
+        if (behind && seen >= personVersion && edit.Move is null && string.Equals(edit.Insert, text, StringComparison.Ordinal))
+        {
+            return (true, text, NumberFieldCaret.After(text));
+        }
+
+        (string made, NumberFieldCaret caret) = edit.MakeIn(inputValue, behind ? textCaret : new(edit.Start, edit.End));
+        return (behind, behind ? made : text, caret);
+    }
+
+    /// <summary>Sets the text and the caret the input has yet to take, so a report made before it took them is done again in that text.</summary>
+    /// <param name="text">The text.</param>
+    /// <param name="caret">The caret.</param>
+    private void WriteText(string text, NumberFieldCaret caret)
+    {
+        inputValue = text;
+        shownText = text;
+        textCaret = caret;
+        textVersion++;
+        personVersion = textVersion;
     }
 
     private static string Serialize(double? number) => number is double n ? NumberSerializer.Serialize(n) : string.Empty;
@@ -1167,6 +1328,13 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
         Refresh();
     }
 
+    private Task AnswerAgainAsync()
+    {
+        RepeatedReports++;
+        Refresh(syncText: false);
+        return Task.CompletedTask;
+    }
+
     // The chain of Report. Each run routes its handler's exception to the renderer, and a fault of the run before (the
     // renderer's own dispatch failing) never stops the chain: the review of the audit fixes, 2026-12-01.
     private async Task RunReportAsync(Task previous, int revision, Func<Task> handler)
@@ -1192,11 +1360,12 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
         {
             // A path that returned before rendering (disabled, a text that does not parse, a canceled request) or threw still
             // echoes the report's revision, so the module neither drops C#'s next text nor holds a submit for an answer that
-            // never comes (audit finding F7).
+            // never comes (audit finding F7). The echo leaves the text alone: the one a canceled blur keeps is not the value's
+            // (NUM-STA-06, design point 11 (b)).
             if (revision > refreshedRevision)
             {
                 echoedRevision = Math.Max(echoedRevision, revision);
-                Refresh();
+                Refresh(syncText: false);
             }
         }
     }

@@ -116,8 +116,8 @@ test.describe('OtpField', () => {
   });
 
   // OTP-KEY-10 on a controlled field (audit F1, the half the optimistic act cannot cover): its slots follow the committed
-  // value, so every press inside the round trip comes from slot 5, past the value's end once C# shortened it. Such a press
-  // acts on the end slot, where the focus redirect of OTP-FOC-03 would have put it, so none is lost. A controlled value
+  // value, so every press inside the round trip comes from slot 5, where focus still is. Since 2026-12-16 each is made at the
+  // slot the press before it moves focus to, so none is lost and focus ends where it does on WebAssembly. A controlled value
   // reaches the root through its parent's render, which Blazor Server stops after 10 unacknowledged render batches
   // (MaxBufferedUnacknowledgedRenderBatches) and the held circuit acknowledges none: three presses stay under that limit.
   test('port: on a controlled field Backspace presses inside the round trip are not lost', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
@@ -137,9 +137,7 @@ test.describe('OtpField', () => {
 
     await expect(field.fixture).toHaveAttribute('data-changes', '12345:keyboard 1234:keyboard 123:keyboard');
     await expect.poll(() => slotValues(field)).toBe('123___');
-    // Server: the last press came from slot 5 and acted on the end slot, so focus ends there. WebAssembly: each press ran in
-    // its dispatch from the slot the one before it focused, as in Base UI, so focus ends on the last character's slot.
-    await expect(field.slot(mode === 'server' ? 3 : 2)).toBeFocused();
+    await expect(field.slot(2)).toBeFocused();
   });
 
   // OTP-STA-01, OTP-EVT-01 with an asynchronous OnValueChange (audit F2): Base UI's onValueChange is synchronous, so every
@@ -158,7 +156,8 @@ test.describe('OtpField', () => {
   });
 
   // OTP-FOC-10 under the revision rule (audit F3): a focus request answers one edit. The paste's answer is held while a digit
-  // is typed into the slot that still has focus; once let go, the paste's focus move is stale and is not performed.
+  // is typed into the slot that still has focus. Since 2026-12-16 the digit goes to the slot the paste moves focus to, and
+  // once let go only the digit's own focus move is performed: both modes end with the same slots and focus.
   test('port: a focus request answering a paste is not performed after a digit typed inside the round trip', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
     const hold = await holdCircuit(page, {
       armOn: (text) => text.includes('OnEdit'),
@@ -171,13 +170,11 @@ test.describe('OtpField', () => {
     await paste(field.slot(0), '123');
     await expect(field.hidden).toHaveValue('123');
     await page.keyboard.type('9');
-    // Server: the digit lands in slot 0, which still has focus, and the module advances; WebAssembly answered the paste.
-    await expect(field.slot(mode === 'server' ? 1 : 4)).toBeFocused();
     await hold.release();
 
-    await expect(field.fixture).toHaveAttribute('data-changes', mode === 'server' ? '123:input-paste 923:input-change' : '123:input-paste 1239:input-change');
-    await expect.poll(() => slotValues(field)).toBe(mode === 'server' ? '923___' : '1239__');
-    await expect(field.slot(mode === 'server' ? 1 : 4)).toBeFocused();
+    await expect(field.fixture).toHaveAttribute('data-changes', '123:input-paste 1239:input-change');
+    await expect.poll(() => slotValues(field)).toBe('1239__');
+    await expect(field.slot(4)).toBeFocused();
   });
 
   // OTP-KEY-15 on a controlled field (audit F7): Base UI focuses and selects the last slot after its commit, so a second

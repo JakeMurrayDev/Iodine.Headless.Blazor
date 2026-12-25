@@ -3,13 +3,14 @@
 // and the focus and blur reports with their `defaultPrevented` checks and the `input-focus` / `input-blur` decision points
 // (fallback run). 6b adds the gate, paste, wheel and scrub.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { attach, type NumberFieldInputOptions, type NumberFieldOptions } from './number-field';
+import { attach, resetInputRevisionsForTest, type NumberFieldInputOptions, type NumberFieldOptions } from './number-field';
 import type { TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin, type FakeTwinOptions } from './test-support/fake-twin';
 
 const handles: TwinHandle[] = [];
 
 afterEach(() => {
+  resetInputRevisionsForTest();
   for (const handle of handles.splice(0)) {
     handle.dispose();
   }
@@ -95,8 +96,8 @@ describe('number-field module: the visible input', () => {
 
     input.value = '7';
     input.dispatchEvent(new FocusEvent('blur'));
-    const [blur] = fake.reported<{ text: string; revision: number }>('OnInputBlur');
-    expect(blur).toMatchObject({ text: '7', revision: 1 });
+    const [blur] = fake.reported<{ revision: number }>('OnInputBlur');
+    expect(blur).toMatchObject({ revision: 1 });
 
     // A C# update that predates the blur (it echoes revision 0) does not overwrite the text the user left.
     handle.update(optionsJson({ value: '5', revision: 0 }));
@@ -235,7 +236,7 @@ describe('number-field module: the input role', () => {
       expect(key(input, { key: '.' }).defaultPrevented).toBe(false);
     });
 
-    it('port: ArrowUp and ArrowDown, with Alt or Shift too, are prevented and reported as steps with the text and the event (NUM-KEY-01)', () => {
+    it('port: ArrowUp and ArrowDown, with Alt or Shift too, are prevented and reported as steps with the event (NUM-KEY-01)', () => {
       const { input, fake } = mount(EN_US, {}, '1.5');
 
       const up = key(input, { key: 'ArrowUp' });
@@ -244,9 +245,9 @@ describe('number-field module: the input role', () => {
 
       expect(up.defaultPrevented).toBe(true);
       expect(down.defaultPrevented).toBe(true);
-      expect(fake.reported<{ key: string; text: string; revision: number }>('OnKeyStep')).toEqual([
-        expect.objectContaining({ key: 'ArrowUp', text: '1.5', revision: 1 }),
-        expect.objectContaining({ key: 'ArrowDown', text: '1.5', revision: 2 }),
+      expect(fake.reported<{ key: string; revision: number }>('OnKeyStep')).toEqual([
+        expect.objectContaining({ key: 'ArrowUp', revision: 1 }),
+        expect.objectContaining({ key: 'ArrowDown', revision: 2 }),
       ]);
     });
 
@@ -433,6 +434,20 @@ describe('number-field module: the input role', () => {
       });
     }
 
+    it("port: the browser's check of the hidden input waits for C#'s value too (F7)", async () => {
+      const { input, hidden, handle } = mount({ ...EN_US, hidden: '' });
+      const { button, submits } = form(input, hidden);
+      hidden.required = true;
+
+      type(input, '5');
+      button.click();
+      hidden.value = '5';
+      handle.update(optionsJson({ value: '5', revision: 1, hidden: '5' }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+
+      expect(submits).toEqual([{ value: '5', submitter: 'go' }]);
+    });
+
     // Coverage (ADR 11 Amendments 2026-11-19): pairs the red held-submit titles: a submit after C# answered every report must still go through at once.
     it('port: a submit after C# answered every report goes through at once (F7)', { tags: ['coverage'] }, () => {
       const { input, hidden, handle } = mount(EN_US);
@@ -444,6 +459,58 @@ describe('number-field module: the input role', () => {
       button.click();
 
       expect(submits).toEqual([{ value: '5', submitter: 'go' }]);
+    });
+
+    // The owner's list of 2026-12-24, group 2: the steps of a stepper are the `button` module's reports, which carry no revision, so the
+    // form sent the number from before the press.
+    describe('behind a press on a stepper', () => {
+      const pressed = (synchronous = false) => {
+        const { input, hidden, handle, fake } = mount({ ...EN_US, hidden: '5' }, { synchronous }, '5');
+        input.id = 'amount';
+        hidden.value = '5';
+        const { element, button, submits } = form(input, hidden);
+        const stepper = document.createElement('button');
+        stepper.type = 'button';
+        stepper.setAttribute('aria-controls', input.id);
+        // The `button` module's own report.
+        const order: string[] = [];
+        stepper.addEventListener('pointerdown', () => order.push(`tick behind ${fake.reported('OnStepperPress').length} questions`));
+        element.append(stepper);
+        return { input, hidden, handle, fake, button, submits, stepper, order };
+      };
+
+      it('port: waits for C#\'s answer to the question that follows the press', async () => {
+        const { hidden, handle, fake, button, submits, stepper, order } = pressed();
+        stepper.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }));
+        button.click();
+        expect(submits).toEqual([]);
+        await vi.waitFor(() => expect(fake.reported('OnStepperPress')).toHaveLength(1));
+        expect(order).toEqual(['tick behind 0 questions']);
+
+        const { revision } = fake.reported<{ revision: number }>('OnStepperPress')[0]!;
+        hidden.value = '6';
+        handle.update(optionsJson({ value: '6', revision, hidden: '6' }));
+        await vi.waitFor(() => expect(submits).toEqual([{ value: '6', submitter: 'go' }]));
+      });
+
+      it('port: waits for a step that a click makes, or a release beside the button ends', () => {
+        const { fake, button, submits, stepper, input } = pressed();
+        stepper.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch' }));
+        window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
+        stepper.click();
+        // The field's next report goes behind them.
+        settle(input);
+        expect(fake.reports.map((report) => report.method)).toEqual(['OnStepperPress', 'OnStepperPress', 'OnStepperPress', 'OnInputBlur']);
+        button.click();
+        expect(submits).toEqual([]);
+      });
+
+      it('port: asks nothing on WebAssembly', () => {
+        const { fake, button, submits, stepper } = pressed(true);
+        stepper.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }));
+        button.click();
+        expect([submits.length, fake.reported('OnStepperPress')]).toEqual([1, []]);
+      });
     });
 
     it('port: a held submit goes ahead when the field is disposed (F7)', () => {
@@ -461,7 +528,7 @@ describe('number-field module: the input role', () => {
     // The review of the audit fixes (2026-12-01): a hidden input that never takes C#'s value (a browser that sanitises it, a
     // `form` module that does not write it) must not hold the submit for ever; after 2 s from C#'s answer it goes with the
     // value the hidden input holds.
-    it('port: a held submit goes 2 s after C#\'s answer with the value the hidden input holds when it never takes C#\'s (F7)', () => {
+    it('port: a held submit goes 2 s after C#\'s answer with C#\'s value when the hidden input never took it (F7)', () => {
       vi.useFakeTimers();
       try {
         const { input, hidden, handle } = mount({ ...EN_US, hidden: '' });
@@ -474,7 +541,7 @@ describe('number-field module: the input role', () => {
         expect(submits).toEqual([]);
         vi.advanceTimersByTime(1);
 
-        expect(submits).toEqual([{ value: '', submitter: 'go' }]);
+        expect(submits).toEqual([{ value: '50', submitter: 'go' }]);
       } finally {
         vi.useRealTimers();
       }
@@ -533,7 +600,7 @@ describe('number-field module: the input role', () => {
       const [report] = fake.reported<{ text: string; revision: number }>('OnInputPaste');
       expect(report).toEqual(expect.objectContaining({ text: '1453', revision: 1 }));
 
-      handle.update(optionsJson({ ...EN_US, value: '1453', revision: 1 }));
+      handle.update(optionsJson({ ...EN_US, value: '1453', revision: 1, version: 1, caret: [3, 3] }));
       expect(input.value).toBe('1453');
       expect([input.selectionStart, input.selectionEnd]).toEqual([3, 3]);
     });
