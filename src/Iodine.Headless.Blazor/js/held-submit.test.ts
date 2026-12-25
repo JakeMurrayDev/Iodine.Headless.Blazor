@@ -195,6 +195,23 @@ describe('held-submit: the fields of one form', () => {
     });
   }
 
+  // The held one goes within a frame of the value.
+  it('port: a submit that goes before the held one has takes it with it', async () => {
+    const number = add('number', 'a');
+    const posts = recordPosts();
+    number.type('7');
+
+    press();
+    number.answer({ write: false });
+    expect(posts).toEqual([]);
+    number.hidden.value = '7';
+    press();
+    expect(posts).toEqual(['form a=7 action=save']);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(posts).toHaveLength(1);
+  });
+
   it('port: a submit made after the answer waits for the hidden input too, and no longer than its bound', () => {
     vi.useFakeTimers();
     const number = add('number', 'a');
