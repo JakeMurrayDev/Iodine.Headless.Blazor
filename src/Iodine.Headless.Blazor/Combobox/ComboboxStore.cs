@@ -2730,9 +2730,21 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         handlingEvent = true;
         try
         {
-            await (compositionEnd
-                ? SetInputValueCoreAsync(text, CreateDetails(EventReason.InputChange, @event), typed: true, seq)
-                : HandleInputChangeCoreAsync(text, typed, composing, @event, seq, opens));
+            if (compositionEnd)
+            {
+                try
+                {
+                    await SetInputValueCoreAsync(text, CreateDetails(EventReason.InputChange, @event), typed: true, seq);
+                }
+                finally
+                {
+                    AcknowledgeReport(seq);
+                }
+            }
+            else
+            {
+                await HandleInputChangeCoreAsync(text, typed, composing, @event, seq, opens);
+            }
         }
         finally
         {
@@ -2800,15 +2812,19 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
                 NoteTypedMembership(State.MembershipRevision);
             }
 
-            // The F6 follow-up (ADR 04 Amendments 2026-12-02): every report C# ran is acknowledged, one that committed no new
-            // text included (the input's handle holds the keys typed after a report until it is), as the newest report only.
-            if (report != 0 && report == inputSeq && inputAck < report)
-            {
-                inputAck = report;
-                NotifyInputValueCommitted();
-            }
-
+            AcknowledgeReport(report);
             ResumeInputValueCommitted();
+        }
+    }
+
+    // The F6 follow-up (ADR 04 Amendments 2026-12-02): every report C# ran is acknowledged, one that committed no new text included (the
+    // input's handle holds the keys typed after a report until it is), as the newest report only.
+    private void AcknowledgeReport(int report)
+    {
+        if (report != 0 && report == inputSeq && inputAck < report)
+        {
+            inputAck = report;
+            NotifyInputValueCommitted();
         }
     }
 

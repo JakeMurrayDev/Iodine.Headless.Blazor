@@ -1995,3 +1995,9 @@ Tests: [L3] `popup.test.ts` "port: a viewport that comes after the module morphs
 - An arrow to the side, which the list doesn't use, still drops them: it can take the focus to a chip. At a Combobox's input it waits in the input's own queue and comes after them.
 
 Tests: [L3] `combobox.test.ts` "port: %s behind the text that opens the list: the key between moves the caret alone"; [L4] `combobox.keys.spec.ts`, the rows with Home and End.
+
+**2026-12-25, a composition that ends as it began (CMB-KEY-14; Combobox, Autocomplete; both modes; in part in rc.2 too; settled by the fix, not by the owner, who may overturn it).** Completes 2026-12-02, "every report C# ran is acknowledged, one that committed no new text included". A composition's end is reported on a path of its own, which acknowledged a text it committed and no other. A composition that Escape ends, or one that writes the text there was, commits none. The input went on waiting for C#: an Enter behind it waited until the wait's bound of five seconds, on both modes and in rc.2. With the keys that wait at the input (2026-12-23) every later key waited too on Server, and the next Escape or arrow did nothing (never published).
+
+- *C# acknowledges a composition's end* as it does any other report, also where the application's callback throws.
+
+Tests: [L2] `ComboboxInputTests` "port: a composition that ends on the text there was is acknowledged"; [L4] `combobox.keys.spec.ts`, the rows with a composition that Escape ends, and `cross-browser.spec.ts` "port: an Escape that ends a composition leaves the popup open, the next one closes it", which failed on Server and which no run of the popup families held.

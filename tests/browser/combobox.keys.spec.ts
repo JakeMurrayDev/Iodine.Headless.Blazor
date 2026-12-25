@@ -901,6 +901,39 @@ for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ..
   }
 }
 
+// ADR 04 Amendments 2026-12-25, "a composition that ends as it began": the keys behind it waited for an answer C# never gave, until the wait's
+// bound of five seconds. `^` is a composition that Escape ends, which takes back its letter.
+const ABANDONED: [string, Root, string, Ending][] = [
+  ['Combobox', combobox(BEHIND), 'ArrowDown ^ Escape', { text: '', value: '', open: false, opens: ['true:list-navigation', 'false:escape-key'] }],
+  ['Combobox', combobox(BEHIND), 'l ^ ArrowDown Enter', { text: 'Oslo', value: 'Oslo:item-press' }],
+  ['mode="list"', autocomplete('list'), 'l ^ ArrowDown Enter', { text: 'Oslo', value: 'Oslo:item-press' }],
+];
+for (const [name, root, steps, ending] of ABANDONED) {
+  for (const [pace, delay] of [[75, 50], [220, 100]] as const) {
+    test(`port: ${name}: ${steps}, a composition that Escape ends: ${pace} ms a step, ${delay} ms each way`, { tag: steps.endsWith('Enter') ? [] : '@coverage' }, async ({ page, mode, browserName }) => {
+      test.skip(browserName !== 'chromium', 'the DevTools protocol makes the text');
+      if (mode === 'server') {
+        await delayCircuit(page, delay);
+      }
+      const fixture = await open(page, mode, root);
+      const session = await page.context().newCDPSession(page);
+      for (const step of steps.split(' ')) {
+        if (step === '^') {
+          await session.send('Input.imeSetComposition', { text: '´', selectionStart: 1, selectionEnd: 1 });
+          await page.waitForTimeout(200);
+          await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 229 });
+          await session.send('Input.imeSetComposition', { text: '', selectionStart: 0, selectionEnd: 0 });
+        } else {
+          await page.keyboard.press(step);
+        }
+        await page.waitForTimeout(pace);
+      }
+      await expect(input(page)).toHaveAttribute('aria-expanded', 'false', { timeout: 2_000 });
+      await endsAs(page, fixture, ending, LATER);
+    });
+  }
+}
+
 // ADR 04 Amendments 2026-12-25, "the key that closed a list": the Enter counted as one on the closed list, whose next open highlights the first
 // item. The Enter behind the click then chose Bern.
 test('port: Combobox with a Clear: the click behind a cleared choice highlights nothing, and an Enter submits', { tag: '@coverage-server' }, async ({ page, mode }) => {

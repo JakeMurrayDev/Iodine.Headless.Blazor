@@ -229,6 +229,25 @@ public sealed class ComboboxInputTests : IDisposable
         Assert.Equal(string.Empty, cut.Instance.Root!.Store.State.InputValue);
     }
 
+    // ADR 04 Amendments 2026-12-25, "a composition that ends as it began": the keys behind a text wait until C# has acknowledged it, and one that
+    // changed nothing was not. Every later key was held.
+    [Theory(DisplayName = "port: a composition that ends on the text there was is acknowledged")]
+    [Trait("Requirement", "CMB-KEY-14")]
+    [InlineData("")]
+    [InlineData("ap")]
+    public async Task A_composition_that_ends_on_the_text_there_was_is_acknowledged(string text)
+    {
+        IRenderedComponent<ComboboxHarness> cut = test.Context.Render<ComboboxHarness>(p => p
+            .Add(x => x.RootParameters, new Dictionary<string, object?> { ["Items"] = (IReadOnlyList<string>)["apple", "banana"], ["DefaultInputValue"] = text }));
+        ComboboxTwin twin = test.TwinOf(ComboboxTwin.InputPart);
+        string end = $$"""{"text":"{{text}}","typed":true,"composing":false,"compositionEnd":true,"seq":4,"event":{{ComboboxTestContext.InputEvent}}}""";
+
+        await cut.InvokeAsync(() => twin.OnInputChange(end));
+
+        Assert.Equal((text, 4), (cut.Instance.Root!.Store.State.InputValue, cut.Instance.Root.Store.InputAck));
+        Assert.Contains("\"inputAck\":4", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
+    }
+
     // The independent review of the audit's F4 (2026-12-01): a typed report whose consumer callback is still awaiting when a
     // newer report arrives is superseded; it commits nothing after the await, so neither C#'s text nor the module's writer goes
     // back to the older text (Base UI handles each change synchronously, so the older one can never land after the newer).
