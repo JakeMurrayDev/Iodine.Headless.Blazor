@@ -20,6 +20,8 @@ interface Ending {
   other?: string;
   /** Whether the page's checkbox is checked. */
   checked?: boolean;
+  /** How many times the application heard that the popup opened or closed. */
+  changes?: number;
 }
 
 const REOPENED: [string, Record<string, string>, string, Ending][] = [
@@ -286,7 +288,8 @@ async function endOf(page: Page, expected: Ending): Promise<Ending> {
   const text = expected.text !== undefined && (await field.count()) > 0 && (await field.inputValue());
   const other = expected.other !== undefined && { other: await page.getByTestId('other').inputValue() };
   const checked = expected.checked !== undefined && { checked: await page.getByTestId('check').isChecked() };
-  return { open: (await page.getByTestId('trigger').getAttribute('aria-expanded')) === 'true', ...(ran && { ran }), ...(focus && { focus }), ...(text !== false && { text }), ...other, ...checked };
+  const changes = expected.changes !== undefined && { changes: ((await fixture.getAttribute('data-open-changes')) ?? '').split(' ').length };
+  return { open: (await page.getByTestId('trigger').getAttribute('aria-expanded')) === 'true', ...(ran && { ran }), ...(focus && { focus }), ...(text !== false && { text }), ...other, ...checked, ...changes };
 }
 
 type Press = (page: Page, at: { x: number; y: number }) => Promise<void>;
@@ -335,6 +338,10 @@ const click: Press = (page, { x, y }) => page.mouse.click(x, y);
 for (const [row, speeds] of ROWS) {
   define(row, speeds, click);
 }
+// ADR 04 Amendments 2026-12-25, "one close is told once": the page dismissed a popup that C# had closed meanwhile, and the application heard
+// of two closes.
+define(['Select', { case: 'select' }, 'Enter @plain @trigger', { open: true, changes: 3 }], [[150, 50], [170, 50]], click);
+define(['Popover', { case: 'popover' }, 'Enter ~ @close @other', { open: false, focus: 'other', changes: 2 }], [[30, 50], [75, 50]], click);
 // ADR 04 Amendments 2026-12-25, "a page's first popup opens before its scripts": the first popup loads its scripts, on WebAssembly with the open.
 for (const late of ['popup', 'portal', 'positioning']) {
   define(['Select', { case: 'select' }, '@trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press' }], [[30, 50], [75, 50], [150, 50]], click, late, '@coverage-server');

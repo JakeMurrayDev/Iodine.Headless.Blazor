@@ -195,6 +195,15 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
             return false;
         }
 
+        // ADR 04 Amendments 2026-12-25, "one close is told once": on Server a dismissal of the page's can cross a close C# has
+        // made, such as a Close part's. In Base UI the popup is closed by then, and nothing dismisses it. An open a controlled
+        // parent has yet to apply is no closed popup.
+        if (!open && details.Reason is EventReason.FocusOut or EventReason.OutsidePress or EventReason.EscapeKey && State.Lifecycle is { Open: false, EffectiveOpen: false })
+        {
+            OnDismissedClosed(details);
+            return false;
+        }
+
         PrepareOpenChange(open, details);
 
         // Issue 148 (issue 147's (B1), chosen by the user 2026-10-29, ADR 04 Amendments 2026-10-29): a close's opt-out is
@@ -468,6 +477,12 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
     /// <param name="open">The requested open state.</param>
     /// <param name="details">The request's details, which the step may complete.</param>
     protected virtual void PrepareOpenChange(bool open, OpenChangeEventDetails details)
+    {
+    }
+
+    /// <summary>Runs the family's work for a dismissal that found the popup closed, which the application does not hear of.</summary>
+    /// <param name="details">The dismissal's details.</param>
+    protected virtual void OnDismissedClosed(OpenChangeEventDetails details)
     {
     }
 

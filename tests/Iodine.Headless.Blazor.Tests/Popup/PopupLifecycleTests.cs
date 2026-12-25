@@ -137,6 +137,28 @@ public sealed class PopupLifecycleTests
         Assert.Equal(1, store.Lifecycle.OpenChange?.Revision);
     }
 
+    // ADR 04 Amendments 2026-12-25, "one close is told once": on Server the page's dismissal can cross a close C# has made.
+    [Theory(DisplayName = "port: a dismissal that meets a popup closed already raises no second close")]
+    [InlineData(EventReason.FocusOut)]
+    [InlineData(EventReason.OutsidePress)]
+    [InlineData(EventReason.EscapeKey)]
+    [Trait("Requirement", "PSH-EVT-01")]
+    public async Task A_dismissal_that_meets_a_popup_closed_already_raises_no_second_close(EventReason reason)
+    {
+        List<(bool Open, EventReason Reason)> changes = [];
+        TestLifecycleStore store = new() { OnOpenChange = new EventCallback<ValueChangeEventArgs<bool>>(null, (Action<ValueChangeEventArgs<bool>>)(args => changes.Add((args.Value, args.Details.Reason)))) };
+        store.ApplyOpenParameters(openProp: null, defaultOpen: false);
+
+        await store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.TriggerPress));
+        await store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.ClosePress));
+        Assert.False(await store.RequestOpenAsync(false, new OpenChangeEventDetails(reason)));
+        Assert.Equal(2, store.OpenChangeRevision);
+        await store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.TriggerPress));
+        Assert.True(await store.RequestOpenAsync(false, new OpenChangeEventDetails(reason)));
+
+        Assert.Equal([(true, EventReason.TriggerPress), (false, EventReason.ClosePress), (true, EventReason.TriggerPress), (false, reason)], changes);
+    }
+
     // NavigationMenu's constraint (ADR 05 Amendments 2026-11-03; ADR 08 Amendments 2026-11-03 (2)): a family whose open state
     // is derived from its own value runs its own consumer step, with cancel, and the lifecycle commits after it in ADR 05
     // §2's order (consumer, cancel, the family step, relay, one write) without its Controlled<bool>.
