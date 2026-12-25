@@ -4687,6 +4687,16 @@ function pushHeldKey(state: ListState, key: HeldKey): void {
   }
 }
 
+// Holds the keys again that a run of them has not come to, with where their last Enter or Space is: a key that leaves the list closes it behind that one.
+function holdAgain(state: ListState, keys: readonly HeldKey[]): void {
+  for (const key of keys) {
+    pushHeldKey(state, key);
+    if (!key.typeahead && activatesItem(key.event)) {
+      state.heldForEnter = state.heldKeys.length;
+    }
+  }
+}
+
 // The review of 2026-12-01: an attach or an order report that never comes (lost, or a list no render shows) must not hold
 // the keys for ever. Past the bound of five seconds, counted from the first key held or from the open when it came later, the
 // held keys run as they would have without the hold: against the list as it is. Not on an open list whose family never applied
@@ -4963,10 +4973,11 @@ function settleHighlight(state: ListState, handle: ListHandle): void {
 }
 
 const isPlain = ({ ctrlKey, metaKey, altKey }: KeyboardEvent): boolean => !ctrlKey && !metaKey && !altKey;
+const activatesItem = (event: KeyboardEvent): boolean => (event.key === 'Enter' || event.key === ' ') && isPlain(event);
 
 // Where the Enter or the Space is that chooses, among the keys the list holds; -1 without one.
 function choiceAt(state: ListState): number {
-  return state.heldKeys.findIndex(({ event, typeahead }) => !typeahead && (event.key === 'Enter' || event.key === ' ') && isPlain(event));
+  return state.heldKeys.findIndex(({ event, typeahead }) => !typeahead && activatesItem(event));
 }
 
 // Whether the opening list holds a key that leaves it: a press behind it comes to the closed list.
@@ -4999,8 +5010,8 @@ function leaveOpeningList(state: ListState, handle: ListHandle, event: KeyboardE
   // of a dialog would close the list.
   const stays = event.shiftKey || next === undefined || handle.list().nested === true;
   // ADR 04 Amendments 2026-12-24, "a Tab behind keys that wait": there it comes in its turn, and so it does behind a key that chooses
-  // after the item, on the trigger. Going ahead, it took that key with it to the next control.
-  if (state.heldForEnter > 0 && (stays || choosesInSubmenu(state, handle) || choosesBehindEnter(state)) && holdBehindKeys(state, event)) {
+  // after the item, on the trigger. Going ahead, it took that key with it to the next control. Behind a Tab that waits it is the next control's.
+  if (state.heldForEnter > 0 && (stays || choosesInSubmenu(state, handle) || choosesBehindEnter(state) || holdsLeave(state)) && holdBehindKeys(state, event)) {
     return true;
   }
   const close = (): void => requestFocusOutClose(handle, event);
@@ -5084,7 +5095,7 @@ function holdPressedKey(state: ListState, handle: ListHandle, event: KeyboardEve
   if (replayedKeys.get(event)?.list === state || isComposingKey(event) || !enabledOf(handle.list())) {
     return false;
   }
-  const activates = (event.key === 'Enter' || event.key === ' ') && !event.ctrlKey && !event.metaKey && !event.altKey;
+  const activates = activatesItem(event);
   let trigger: AttachedElement | null = null;
   if (holdingOpenOf(state, handle) !== true) {
     if (followsFocusIntoList(state, handle, event, activates) || (!isFloating && (holdBehindCharacters(state, handle, event, activates) || goesAheadOfFocus(state, handle, event, activates)))) {
@@ -5191,9 +5202,7 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
     }
     const trigger = expired ? null : silentSubmenuTrigger(state, key.event);
     if (trigger !== null) {
-      for (const rest of held.slice(position)) {
-        pushHeldKey(state, rest);
-      }
+      holdAgain(state, held.slice(position));
       holdForTrigger(state, session, trigger);
       return;
     }
@@ -5228,9 +5237,7 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
     if (!state.heldOpen && openingTriggerOf(session) !== null) {
       // The key asked for the open, again after C# declined one: the rest wait for it.
       beginHolding(state, true);
-      for (const waiting of rest) {
-        pushHeldKey(state, waiting);
-      }
+      holdAgain(state, rest);
       return;
     }
     if (relayed) {

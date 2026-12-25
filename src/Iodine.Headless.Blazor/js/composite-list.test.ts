@@ -3758,6 +3758,29 @@ describe('list navigation rows without a Base UI title (port)', () => {
         });
       });
 
+      // The letter has opened the list, which holds the keys behind it once more. A Tab of that time dropped them, and the form had the letter's item.
+      it.each([
+        ['a Tab', []],
+        ['a Tab behind another that waits', ['Tab']],
+      ])('port: on Server %s, once the letter has run, leaves behind the item the Enter chooses', async (_, waiting) => {
+        const { harness, chosen, commit } = behindLetter();
+        const { reference } = harness;
+        const fields = [document.createElement('input'), document.createElement('input')];
+        document.body.append(...fields);
+        ['Enter', 'ArrowDown', 'Enter', ...waiting].forEach((key) => keyDown(reference, key));
+        harness.forceMount();
+        harness.applyOrder();
+        harness.update({ selectedIndex: 1 });
+        keyDown(reference, 'Tab');
+        // The first Tab goes ahead, as from any list that opens. The next one is the next control's.
+        expect(document.activeElement).toBe(waiting.length === 0 ? fields[0] : reference);
+        commit();
+        await waitFor(() => {
+          expect(chosen).toEqual(['item-2']);
+        });
+        fields.forEach((field) => field.remove());
+      });
+
       it.each(['Enter', 'ArrowDown'])('port: on Server an Escape behind %s waits as well, and closes the list', async (key) => {
         const { harness, commit } = behindLetter();
         harness.popup.updateSession({ session: { dismiss: {} } });

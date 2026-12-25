@@ -2062,3 +2062,10 @@ Tests: [L2] `AwaitedToggleTests` "port: every press asks for the opposite of wha
 - *Not chosen:* building the form's data at the moment of the submission and sending that. A form the browser submits itself takes its entries as it goes, and an application's `onsubmit` handler reads its own values, which only the order of the messages puts right.
 
 Tests: [L3] `held-submit.test.ts` "held-submit: what comes behind a held submit", `slider.test.ts` "port: a key behind a submission that waits moves the slider once it has gone"; [L4] `form.submit.spec.ts` and `combobox.submit.spec.ts`, their rows with something behind the submission, and the former's Select rows with a second choice before it; `otp-field.latency.spec.ts` "port: a code changed right behind an Enter goes as it was".
+
+**2026-12-26, a Tab behind the keys a list holds behind a letter (SEL-KEY-11, SEL-KEY-05; Select, Menu; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** Extends 2026-12-24, "what opens a closed list waits for the letters before it" and "a Tab behind keys that wait". `l`, ArrowDown, ArrowDown, `Enter`, `Tab` on a closed Select chooses Lisbon in Base UI. On Server the letter runs once the list has its items, the arrow behind it opens the list, and the keys behind that arrow are held a second time until the open has come. The second hold didn't note the `Enter` among them, so a `Tab` pressed then closed the list and dropped them: the form sent the letter's item, Lima.
+
+- *Keys that are held a second time* are held as at their press: a Tab behind an Enter or a Space among them leaves the list once that key has chosen. The same goes for the keys behind an item whose submenu has still to be known.
+- *A second Tab behind one that waits* waits as well. It is the next control's, and went on from the trigger ahead of the first.
+
+Tests: [L3] `composite-list.test.ts` "port: on Server %s, once the letter has run, leaves behind the item the Enter chooses"; [L4] `form.submit.spec.ts` "port: select: l ArrowDown ArrowDown Enter Tab Tab Enter" at three speeds (`@coverage-wasm`).

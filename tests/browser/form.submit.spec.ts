@@ -32,6 +32,8 @@ const rows: Row[] = [
   [{ case: 'select' }, 'trigger', 'ArrowDown ArrowDown Enter ArrowDown ArrowDown Enter Tab Tab Enter', 'city=Lima', 'Lima', '', '110/100 110/150 160/200'],
   [{ case: 'select' }, 'trigger', 'ArrowDown ArrowDown Enter ArrowDown ArrowDown Enter Tab Tab Space', 'city=Lima', 'Lima', '', '110/100 110/150 160/200'],
   [{ case: 'select' }, 'trigger', 'Enter Escape ArrowDown ArrowDown Enter Tab Tab Enter', 'city=Oslo', 'Oslo', '', '110/100 110/150 160/200'],
+  // The letter runs only once the first items have come, and opens the list behind it, which holds the other keys again.
+  [{ case: 'select' }, 'trigger', 'l ArrowDown ArrowDown Enter Tab Tab Enter', 'city=Lisbon', 'Lisbon', '', '220/100 260/100 320/150'],
   [{ case: 'select', multiple: 'true' }, 'trigger', 'ArrowDown ArrowDown Enter Escape @submit', 'city=Oslo', 'Oslo'],
   // The page holds the value, and its own button `set` makes it Bern: the choice before it is older (ADR 04 Amendments 2026-12-25).
   [{ case: 'select', own: 'true' }, 'trigger', 'l @set ~ @submit', 'city=Bern', 'Lima'],
