@@ -1275,6 +1275,8 @@ for (const [variant, name] of [['contained', 'contained triggers'], ['detached',
 
       await trigger.click();
       await expect(popup).toBeVisible();
+      // The open has ended, as Base UI's act() leaves it: a page's first popup closed before js/transitions.js has come has no exit transition.
+      await expect(popup).not.toHaveAttribute('data-starting-style');
       // The exit's transition waits for the test: its 500 ms could pass on a busy computer before the Tab.
       await popup.evaluate((element) => {
         new MutationObserver(() => {
