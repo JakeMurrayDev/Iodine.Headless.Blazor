@@ -1621,8 +1621,8 @@ describe.each([
 describe('button module: a form submitted behind a toggle of the hidden input', () => {
   const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 
-  /** A box in a form, with the submissions the application hears. */
-  async function mountInForm(synchronous: boolean) {
+  /** A box in a form, with the submissions the application hears. The hold's script is still to come. */
+  function mountBeforeHold(synchronous: boolean) {
     const form = document.createElement('form');
     document.body.appendChild(form);
     const submit = document.createElement('button');
@@ -1635,11 +1635,68 @@ describe('button module: a form submitted behind a toggle of the hidden input', 
       event.preventDefault();
       sent.push([...new FormData(form).entries()].map(([name, value]) => `${name}=${String(value)}`).join('&'));
     });
+    return { ...bridged, form, submit, sent };
+  }
+
+  async function mountInForm(synchronous: boolean) {
+    const mounted = mountBeforeHold(synchronous);
     // The hold's script loads behind the attach.
     await import('./held-submit');
     await nextFrame();
-    return { ...bridged, form, submit, sent };
+    return mounted;
   }
+
+  it('port: a submission before the hold\'s script has come waits for the answer too, and goes once', async () => {
+    const { root, form, input, submit, sent, fake } = mountBeforeHold(false);
+    submit.name = 'by';
+    submit.value = 'button';
+    const submitters: (HTMLElement | null)[] = [];
+    form.addEventListener('submit', (event) => submitters.push(event.submitter));
+    fake.line.set('slow');
+
+    click(root);
+    submit.click();
+    submit.click();
+
+    expect(sent).toEqual([]);
+
+    await import('./held-submit');
+    await nextFrame();
+    expect(sent).toEqual([]);
+
+    input.checked = false;
+    fake.line.set('up');
+    await vi.waitFor(() => expect(sent).toEqual(['']));
+    await nextFrame();
+
+    expect(sent).toHaveLength(1);
+    expect(submitters).toEqual([submit]);
+  });
+
+  it('port: a submission before the hold\'s script has come goes when the box is gone', () => {
+    const { root, submit, sent, fake, handle } = mountBeforeHold(false);
+    fake.line.set('slow');
+
+    click(root);
+    submit.click();
+    expect(sent).toEqual([]);
+    handle.dispose();
+
+    expect(sent).toEqual(['agree=on']);
+  });
+
+  it('port: before the hold\'s script has come, a submission goes at once without a toggle, and when C# has confirmed it', () => {
+    const { root, form, submit, sent, fake } = mountBeforeHold(false);
+    submit.click();
+    expect(sent).toEqual(['']);
+
+    fake.line.set('slow');
+    click(root);
+    (form as unknown as Record<symbol, boolean>)[Symbol.for('iodine.form.confirmed')] = true;
+    submit.click();
+
+    expect(sent).toEqual(['', 'agree=on']);
+  });
 
   it('port: on Server the submission waits until C# has answered the toggle, and goes once with what the input has by then', async () => {
     const { root, input, submit, sent, fake } = await mountInForm(false);

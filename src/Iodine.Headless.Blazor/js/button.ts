@@ -413,6 +413,9 @@ function createPressAndHold(element: HTMLElement, twin: TwinChannel, current: ()
 
 const handleKey = Symbol('iodine.button.handle');
 
+/** Marks a form while the `form` module issues a submission C# has confirmed, with the values it confirmed (`held-submit`). */
+const submitConfirmed = Symbol.for('iodine.form.confirmed');
+
 /**
  * Whether an element has its `button` handle, which acts on its Enter and Space.
  * @param element The element.
@@ -502,16 +505,48 @@ function attachHandle(
   let stopWatch = (): void => {};
   let submits: SubmitHold | null = null;
   let holds = false;
+  const awaitsToggle = () => toggled?.received === false;
+
+  // A submission made before the hold's script has come, 2026-12-25: kept, and issued again once the hold is there, which then judges it.
+  let releaseSubmission = noop;
+  const keepSubmissions = () => {
+    const rootNode = element.getRootNode();
+    const root: EventTarget = rootNode.nodeType === 11 ? rootNode : ownerWindow(element);
+    let kept: { form: HTMLFormElement; submitter: HTMLElement | null } | null = null;
+    const onSubmit = (event: Event) => {
+      const form = event.target as HTMLFormElement & { [submitConfirmed]?: boolean };
+      if (event.defaultPrevented || form !== boundInput?.form || !awaitsToggle() || form[submitConfirmed] === true) {
+        return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      kept = { form, submitter: (event as SubmitEvent).submitter ?? null };
+    };
+    root.addEventListener('submit', onSubmit, true);
+    releaseSubmission = () => {
+      releaseSubmission = noop;
+      root.removeEventListener('submit', onSubmit, true);
+      if (kept?.form.isConnected === true) {
+        const { form, submitter } = kept;
+        const own = submitter?.isConnected === true && (submitter as HTMLButtonElement).form === form;
+        form.requestSubmit(own ? submitter : null);
+      }
+    };
+  };
+
   const holdBehindToggles = () => {
     if (holds || !options.hiddenInput || twin.synchronous) {
       return;
     }
     holds = true;
-    void import('./held-submit').then(({ holdSubmits }) => {
-      if (!disposed) {
-        submits = holdSubmits(element, { form: () => boundInput?.form ?? null, behind: () => toggled?.received === false });
-      }
-    });
+    keepSubmissions();
+    void import('./held-submit')
+      .then(({ holdSubmits }) => {
+        if (!disposed) {
+          submits = holdSubmits(element, { form: () => boundInput?.form ?? null, behind: awaitsToggle });
+        }
+      })
+      .finally(() => releaseSubmission());
   };
   const reportToggle = (checked: boolean, event: MouseEvent) => {
     const awaited = holds && boundInput?.form != null;
@@ -815,6 +850,7 @@ function attachHandle(
       stopWatch();
       toggled = null;
       submits?.dispose();
+      releaseSubmission();
       bindInput();
     },
   });
