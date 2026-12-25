@@ -794,9 +794,10 @@ const REOPENED: [string, Root, string, Ending][] = [
   ['Combobox with a Trigger', combobox({ ...BEHIND, trigger: 'true' }), 'l Tab @trigger ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
   ['Combobox with a Trigger', combobox({ ...BEHIND, trigger: 'true' }), 'l Escape @trigger ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
   ['Combobox with a Trigger', combobox({ ...BEHIND, trigger: 'true' }), 'l Escape @trigger l ArrowDown Enter', { text: 'Oslo', value: 'Oslo:item-press' }],
+  // On Server the press waits for the close, and the Tab leaves before it: the list doesn't open. WebAssembly opens and closes it.
   ['Combobox with a Trigger', combobox({ ...BEHIND, trigger: 'true' }), 'l Escape @trigger Tab', { text: '', value: '' }],
-  ['Combobox', combobox(BEHIND), 'ArrowDown Tab', { text: '', value: '' }],
-  ['Combobox with a Trigger', combobox({ ...BEHIND, trigger: 'true' }), '@trigger Tab', { text: '', value: '' }],
+  ['Combobox', combobox(BEHIND), 'ArrowDown Tab', { text: '', value: '', opens: ['true:list-navigation', 'false:focus-out'] }],
+  ['Combobox with a Trigger', combobox({ ...BEHIND, trigger: 'true' }), '@trigger Tab', { text: '', value: '', opens: ['true:trigger-press', 'false:focus-out'] }],
   ['Combobox', combobox(BEHIND), 'ArrowDown Tab Shift+Tab l ArrowDown Enter', { text: 'Oslo', value: 'Oslo:item-press' }],
   ['Combobox with a Trigger', combobox({ ...BEHIND, trigger: 'true' }), '@trigger @trigger ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
   ['Combobox with a Trigger', combobox({ ...BEHIND, trigger: 'true' }), '@trigger @trigger ArrowDown ArrowDown Enter', { text: 'Oslo', value: 'Oslo:item-press' }],

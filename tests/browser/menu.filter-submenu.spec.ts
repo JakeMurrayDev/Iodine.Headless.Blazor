@@ -1,5 +1,6 @@
 import { type Locator } from '@playwright/test';
 import { delayCircuit, expect, Fixture, test, type Page, type RenderMode } from './helpers';
+import { waitForHandle } from './suites/popupFixture';
 
 // MenuFilterSubmenuRoot.test.tsx and the filterable-submenu titles of MenuFilterRoot.test.tsx (M5 track 12, issue 197;
 // docs/components/menu.md), on `menu-filter-submenu` (its parameters are in the fixture's header), titles verbatim unless
@@ -22,6 +23,20 @@ async function render(page: Page, mode: RenderMode, query: Query = {}): Promise<
 }
 
 const plain = { parent: 'plain' } as const;
+
+/**
+ * One move of the mouse in a filterable submenu, as Base UI's `fireEvent.mouseMove`. A person's mouse goes on moving; the single event comes once
+ * the popup listens for it, and behind a hover once the parent's items are locked, which the move ends (FLT-DOM-19).
+ * @param input The submenu's input.
+ * @param hovered The trigger whose hover opened the submenu.
+ */
+async function moveInside(input: Locator, hovered?: Locator): Promise<void> {
+  await waitForHandle(input.locator('xpath=ancestor::*[@role="dialog"][1]'), 'iodine.menu-filter.handle');
+  if (hovered !== undefined) {
+    await expect.poll(() => hovered.evaluate((element) => element.style.pointerEvents)).toBe('auto');
+  }
+  await input.evaluate((element) => element.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true })));
+}
 
 function trigger(page: Page): Locator {
   return page.getByTestId('submenu-trigger');
@@ -141,7 +156,7 @@ test.describe('<Menu.FilterProvider><Menu.SubmenuRoot/></Menu.FilterProvider>', 
       await expect(submenuInput(page)).toBeVisible();
 
       // The pointer enters the submenu and typing starts.
-      await submenuInput(page).evaluate((element) => element.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true })));
+      await moveInside(submenuInput(page), trigger(page));
       await expect(submenuInput(page)).toBeFocused();
       await page.keyboard.type('ar');
       await expect(submenuInput(page)).toHaveValue('ar');
@@ -409,10 +424,6 @@ test.describe('closing a filtered submenu from the keyboard', () => {
 test.describe('<Menu.FilterProvider><Menu.Root/></Menu.FilterProvider> with a filterable submenu', () => {
   const parentInput = (page: Page): Locator => page.getByRole('searchbox', { name: 'Filter actions' });
 
-  function mouseMove(locator: Locator): Promise<boolean> {
-    return locator.evaluate((element) => element.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true })));
-  }
-
   async function idOf(locator: Locator): Promise<string> {
     return (await locator.getAttribute('id')) ?? 'missing';
   }
@@ -426,7 +437,7 @@ test.describe('<Menu.FilterProvider><Menu.Root/></Menu.FilterProvider> with a fi
     await page.keyboard.press('ArrowLeft');
 
     await expect(submenuInput(page)).toBeVisible();
-    await mouseMove(submenuInput(page));
+    await moveInside(submenuInput(page));
     await expect(submenuInput(page)).toBeFocused();
 
     await page.keyboard.press('ArrowRight');
@@ -444,7 +455,7 @@ test.describe('<Menu.FilterProvider><Menu.Root/></Menu.FilterProvider> with a fi
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('ArrowRight');
     await expect(submenuInput(page)).toBeVisible();
-    await mouseMove(submenuInput(page));
+    await moveInside(submenuInput(page));
     await expect(submenuInput(page)).toBeFocused();
 
     await page.keyboard.press('Escape');
@@ -468,7 +479,7 @@ test.describe('<Menu.FilterProvider><Menu.Root/></Menu.FilterProvider> with a fi
     await page.keyboard.press('ArrowRight');
     const submenuTrigger = item(page, 'Move to folder');
     await expect(submenuInput(page)).toBeVisible();
-    await mouseMove(submenuInput(page));
+    await moveInside(submenuInput(page));
     await expect(submenuInput(page)).toBeFocused();
     const nestedTrigger = item(page, 'More folders');
     await expect(submenuInput(page)).toHaveAttribute('aria-activedescendant', await idOf(nestedTrigger));
@@ -559,7 +570,7 @@ test.describe('<Menu.FilterProvider><Menu.Root/></Menu.FilterProvider> with a fi
     // Hovering only opens the submenu; the parent input keeps focus until the pointer enters.
     await expect(submenuInput(page)).toBeVisible();
     await expect(parentInput(page)).toBeFocused();
-    await mouseMove(submenuInput(page));
+    await moveInside(submenuInput(page), submenuTrigger);
     await expect(submenuInput(page)).toBeFocused();
     await expect(submenuInput(page)).toHaveAttribute('data-highlighted', '');
     await expect(submenuInput(page)).not.toHaveAttribute('aria-activedescendant', /.+/);
@@ -710,7 +721,7 @@ test.describe('filterable submenu navigation, focus and pointer', () => {
     const submenuTrigger = item(page, 'Move to folder');
     await submenuTrigger.hover();
     await expect(submenuInput(page)).toBeVisible();
-    await mouseMove(submenuInput(page));
+    await moveInside(submenuInput(page), submenuTrigger);
     await expect(submenuInput(page)).toBeFocused();
     await expect(parentInput(page)).toHaveAttribute('aria-activedescendant', await idOf(submenuTrigger));
 
@@ -892,7 +903,7 @@ test.describe('filterable submenu navigation, focus and pointer', () => {
     await render(page, mode, { label: 'Move to folder', after: '', children: 'Documents', delay: 0, closeDelay: 0 });
     await item(page, 'Move to folder').hover();
     await expect(submenuInput(page)).toBeVisible();
-    await mouseMove(submenuInput(page));
+    await moveInside(submenuInput(page), item(page, 'Move to folder'));
     await expect(submenuInput(page)).toBeFocused();
 
     await item(page, 'Rename').hover();
@@ -909,7 +920,7 @@ test.describe('filterable submenu navigation, focus and pointer', () => {
     await item(page, 'Move to folder').hover();
     const firstInput = submenuInput(page);
     await expect(firstInput).toBeVisible();
-    await mouseMove(firstInput);
+    await moveInside(firstInput, item(page, 'Move to folder'));
     await expect(firstInput).toBeFocused();
 
     await item(page, 'Share').hover();
@@ -920,7 +931,7 @@ test.describe('filterable submenu navigation, focus and pointer', () => {
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await expect(parentInput(page)).toBeFocused();
 
-    await mouseMove(secondInput);
+    await moveInside(secondInput, item(page, 'Share'));
 
     await expect(secondInput).toBeFocused();
   });
@@ -1271,7 +1282,7 @@ test.describe('hover-opened submenu ownership', () => {
     await item(page, 'Share').hover();
     const input = submenuInput(page);
     await expect(input).toBeVisible();
-    await input.evaluate((element) => element.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true })));
+    await moveInside(input, item(page, 'Share'));
     return input;
   }
 

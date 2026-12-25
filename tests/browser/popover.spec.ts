@@ -2606,6 +2606,9 @@ for (const [variant, name] of [['contained', 'contained triggers'], ['detached',
       await expect(page.getByTestId('popover-popup')).toBeVisible();
       const comboboxPopup = page.getByTestId('combobox-popup');
       await expect(comboboxPopup).toBeVisible();
+      // Before its place is known the popup stands transparent in the page's corner, and a touch there is one outside.
+      await waitForPositioned(page.getByTestId('popover-popup').locator('xpath=..'));
+      await waitForPositioned(comboboxPopup.locator('xpath=..'));
       const start = await pointOf(comboboxPopup);
 
       await touchDrag(page, [[start, { x: start.x, y: start.y - 50 }]], { steps: 5 });
