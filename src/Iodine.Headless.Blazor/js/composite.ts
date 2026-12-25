@@ -1566,7 +1566,7 @@ interface AttachedElement extends HTMLElement {
   [listPlacementEnd]?: () => void;
   [heldKeyQuery]?: (event: KeyboardEvent | null) => boolean;
   [ownKeysClose]?: (close: () => void) => boolean;
-  [ownKeysPointer]?: (highlight: () => void) => boolean;
+  [ownKeysPointer]?: (highlight: () => void, moved: boolean) => boolean;
   [heldChoiceQuery]?: () => boolean;
   [heldBehindChoiceQuery]?: () => boolean;
   [shownHighlightQuery]?: () => number | null | 'opening';
@@ -2695,9 +2695,10 @@ export function setCloseBehindOwnKeys(element: Element, wait: ((close: () => voi
 /**
  * Lets an input put the highlight the pointer moves in its list behind the keys that wait at the input itself.
  * @param element The input with a reference list handle.
- * @param wait Takes what moves the highlight and tells whether it waits; `null` ends it.
+ * @param wait Takes what moves the highlight, and whether the pointer moved or only the items did under it, and tells whether it waits;
+ * `null` ends it.
  */
-export function setPointerBehindOwnKeys(element: Element, wait: ((highlight: () => void) => boolean) | null): void {
+export function setPointerBehindOwnKeys(element: Element, wait: ((highlight: () => void, moved: boolean) => boolean) | null): void {
   if (wait === null) {
     delete (element as AttachedElement)[ownKeysPointer];
   } else {
@@ -5413,9 +5414,9 @@ let itemPress: ItemPress | null = null;
 
 // ADR 04 Amendments 2026-12-24, "a press on a control waits for the keys before it at a Combobox's input": moves the highlight for the
 // pointer, behind the keys that wait at the list's input, which would move on from an item they were not typed for.
-function highlightForPointer(state: ListState, highlight: () => void): void {
+function highlightForPointer(state: ListState, highlight: () => void, moved: boolean): void {
   for (const handle of state.handles) {
-    if ((handle.element as AttachedElement)[ownKeysPointer]?.(highlight) === true) {
+    if ((handle.element as AttachedElement)[ownKeysPointer]?.(highlight, moved) === true) {
       return;
     }
   }
@@ -5427,7 +5428,7 @@ function itemMouseMove(state: ListState, handle: ListHandle, event: MouseEvent):
   if (!item || isStationaryWebKitPointer(event)) {
     return;
   }
-  highlightForPointer(state, () => highlightForMouse(state, handle, item, event));
+  highlightForPointer(state, () => highlightForMouse(state, handle, item, event), event.movementX !== 0 || event.movementY !== 0);
 }
 
 function highlightForMouse(state: ListState, handle: ListHandle, item: HTMLElement, event: MouseEvent): void {
@@ -5452,7 +5453,7 @@ function itemPointerLeave(state: ListState, handle: ListHandle, event: PointerEv
     // The list closes or moves under a resting pointer: no act of the person that came behind the keys before it.
     leaveItem(state, handle, event);
   } else {
-    highlightForPointer(state, () => leaveItem(state, handle, event));
+    highlightForPointer(state, () => leaveItem(state, handle, event), false);
   }
 }
 

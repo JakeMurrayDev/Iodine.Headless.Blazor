@@ -262,6 +262,55 @@ for (const root of ['Combobox', 'mode="list"', 'mode="none"'] as const) {
   }
 }
 
+// The same with autoHighlight, where the letter highlights the first item again and the arrow goes on from there. The mode that completes the text
+// writes Bern behind the first letter, so the ones after it match nothing.
+for (const [name, root, ending] of [
+  ['Combobox with autoHighlight', combobox({ autoHighlight: 'true' }), { text: 'Bergen', value: 'Bergen:item-press' }],
+  ['mode="list" with autoHighlight', autocomplete('list', { autoHighlight: 'true' }), { text: 'Bergen', value: 'Bergen:item-press' }],
+  ['mode="both" with autoHighlight', autocomplete('both', { autoHighlight: 'true' }), { text: 'Berner', value: 'Berner:input-change', submits: ['Berner'] }],
+] as [string, Root, Ending][]) {
+  for (const [pace, delay] of [[30, 50], [60, 50], [230, 200]] as const) {
+    test(`port: ${name}: b e ArrowDown r ArrowDown Enter: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, delay);
+      }
+      const fixture = await open(page, mode, root);
+      await type(page, 'b e', pace);
+      await expect(page.getByRole('option', { name: 'Bergen' })).toHaveCount(ending.text === 'Bergen' ? 1 : 0);
+      await page.waitForTimeout(10 * delay);
+      await type(page, 'ArrowDown r ArrowDown Enter', pace);
+      await endsAs(page, fixture, ending, 3 * delay);
+    });
+  }
+}
+
+// ADR 04 Amendments 2026-12-25, "an arrow behind the pointer": the arrow goes on from the item the mouse has highlighted since the letter, Bern,
+// and C#'s answer to the letter started it from the first item again. `~` moves the mouse to an item.
+for (const [name, autoHighlight, steps] of [
+  ['Combobox with autoHighlight', 'true', 'r ~Bern ArrowDown Enter'],
+  ['Combobox with autoHighlight', 'true', 'r ArrowDown ~Bern ArrowDown Enter'],
+  ['Combobox', 'false', 'r ArrowDown ~Bern ArrowDown Enter'],
+] as const) {
+  for (const [pace, delay] of [[30, 50], [60, 100], [150, 200]] as const) {
+    test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, delay);
+      }
+      const fixture = await open(page, mode, combobox({ items: 'Berlin|Bern|Bergen|Berkeley', autoHighlight }));
+      // A page's first move of the mouse says that it moved by nothing, as one says that comes when the items move under a resting mouse.
+      await page.mouse.move(2, 2);
+      await type(page, 'b e', pace);
+      await expect(page.getByRole('option', { name: 'Berkeley' })).toBeVisible();
+      await page.waitForTimeout(10 * delay);
+      for (const step of steps.split(' ')) {
+        await (step.startsWith('~') ? page.getByRole('option', { name: step.slice(1), exact: true }).hover() : page.keyboard.press(step));
+        await page.waitForTimeout(pace);
+      }
+      await endsAs(page, fixture, { text: 'Bergen', value: 'Bergen:item-press' }, 3 * delay);
+    });
+  }
+}
+
 // ADR 04 Amendments 2026-12-25, "a list's keys before its script": the input opened its popup, and nothing heard the arrows; the Enter chose the
 // first item, or submitted the form.
 // The arrow that opens a Combobox highlights its first item, an Autocomplete's none.

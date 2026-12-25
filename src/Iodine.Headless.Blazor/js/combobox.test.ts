@@ -5580,6 +5580,53 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect(clicks).toEqual([expected]);
     });
 
+    // ADR 04 Amendments 2026-12-25, "an arrow behind the pointer": the first item the text highlights came again after the
+    // pointer's.
+    it.each(['input-change', 'always'] as const)('port: with autoHighlight %s an arrow behind such a letter goes on from the item the pointer highlighted since', (autoHighlight) => {
+      const { harness, input, clicks, show } = typed({ autoHighlight });
+      typeInto(input, 'p');
+      harness.showList();
+      show(1);
+      harness.setOpen(true);
+      keyDown(input, 'ArrowDown');
+      typeInto(input, 'pp');
+      harness.item(1).dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, composed: true, movementX: 10, movementY: 10 }));
+      keyDown(input, 'ArrowDown');
+      keyDown(input, 'Enter');
+      show(2);
+      expect(clicks).toEqual(['pineapple']);
+    });
+
+    // The pointer's move can come between two arrows.
+    it.each([null, 'input-change'] as const)('port: two arrows with the pointer between them go on from its item (autoHighlight: %s)', (autoHighlight) => {
+      const { harness, input, clicks, show } = typed({ autoHighlight });
+      typeInto(input, 'p');
+      harness.showList();
+      show(1);
+      harness.setOpen(true);
+      keyDown(input, 'ArrowDown');
+      typeInto(input, 'pp');
+      keyDown(input, 'ArrowDown');
+      harness.item(1).dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true, composed: true, movementX: 10, movementY: 10 }));
+      keyDown(input, 'ArrowDown');
+      keyDown(input, 'Enter');
+      show(2);
+      expect(clicks).toEqual(['pineapple']);
+    });
+
+    it('port: with autoHighlight arrows alone behind such a letter still start from the first item', { tags: ['coverage'] }, () => {
+      const { harness, input, clicks, show } = typed({ autoHighlight: 'input-change' });
+      typeInto(input, 'p');
+      harness.showList();
+      show(1);
+      harness.setOpen(true);
+      keyDown(input, 'ArrowDown');
+      typeInto(input, 'pp');
+      ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      show(2);
+      expect(clicks).toEqual(['banana']);
+    });
+
     it('port: an arrow behind such a letter goes on from the item the pointer highlighted since', { tags: ['coverage'] }, () => {
       const { harness, input, clicks, show } = typed();
       typeInto(input, 'p');
