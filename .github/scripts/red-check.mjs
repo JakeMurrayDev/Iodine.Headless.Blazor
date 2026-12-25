@@ -1,6 +1,9 @@
 // ADR 11 section 3, the red check: a test added by a pull request must fail against the base branch's src/.
 //
-//   node .github/scripts/red-check.mjs --base-sha <sha> --base-dir <checkout of that sha> [--layers l1,l2,generators,l3,l4]
+//   node .github/scripts/red-check.mjs --base-sha <sha> --base-dir <checkout of that sha> [--layers l1,l2,generators,l3,l4] [--share 2/5]
+//
+// `--share` takes one of several equal shares of the added browser titles, for a pull request that adds more than one job can
+// run (ADR 11 Amendments 2026-12-25); the other layers run whole.
 //
 // Run at the root of the pull request's head checkout, after `npm ci`. For each layer it lists the tests in the base
 // checkout and in the head checkout, takes the names the head added, swaps the head checkout's src/ for the base's
@@ -151,6 +154,17 @@ export function addedNames(base, head) {
     else added.push(name);
   }
   return added;
+}
+
+/**
+ * One share of the added names, every n-th one: titles that wait on a slow circuit lie side by side in a file, so each share gets its part of them.
+ * @param {string[]} names @param {string | undefined} share `2/5`, or nothing for all names
+ */
+export function shareOf(names, share) {
+  if (share === undefined) return names;
+  const [part, of] = /^(\d+)\/(\d+)$/.exec(share)?.slice(1).map(Number) ?? [];
+  if (part === undefined || of === undefined || part < 1 || part > of) throw new Error(`--share takes a part of a whole, such as 2/5, not "${share}"`);
+  return names.filter((_, index) => index % of === part - 1);
 }
 
 /**
@@ -801,6 +815,7 @@ function main() {
   const baseDir = options['base-dir'];
   if (!baseSha || !baseDir) throw new Error('usage: red-check.mjs --base-sha <sha> --base-dir <dir> [--layers l1,l2,...]');
   const selected = (options['layers'] ?? Object.keys(layers).join(',')).split(',');
+  shareOf([], options['share']);
   const changed = execFileSync('git', ['diff', '--name-only', baseSha, 'HEAD'], { encoding: 'utf8' }).split('\n').filter(Boolean);
   // ADR 11 Amendments 2026-12-08: the renames, with no limit on the inexact search (`-l0`), and the names they carry.
   const renames = parseRenames(execFileSync('git', ['diff', '-M', '-l0', '-z', '--name-status', '--diff-filter=R', baseSha, 'HEAD'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }));
@@ -820,7 +835,8 @@ function main() {
     const basePath = headPath === undefined ? undefined : basePathOf(headPath, renames, existsAtBase);
     const listed = listLayer(layer, baseDir, basePath);
     const baseNames = toHeadNames(config.kind, listed, { renames, names });
-    const all = addedNames(baseNames, listLayer(layer, process.cwd()));
+    const allAdded = addedNames(baseNames, listLayer(layer, process.cwd()));
+    const all = config.kind === 'playwright' ? shareOf(allAdded, options['share']) : allAdded;
     const marked = new Set(listCoverage(layer, process.cwd()));
     results.push({
       layer,

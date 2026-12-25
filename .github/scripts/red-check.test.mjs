@@ -154,6 +154,25 @@ describe('added names', () => {
   });
 });
 
+// ADR 11 Amendments 2026-12-25: the added browser titles of a large pull request over several jobs.
+describe('a share of the added names', () => {
+  const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+
+  it('is every name exactly once over all the shares, neighbours apart', () => {
+    const shares = [1, 2, 3].map((part) => redCheck.shareOf(names, `${part}/3`));
+    expect(shares).toEqual([['a', 'd', 'g'], ['b', 'e'], ['c', 'f']]);
+    expect(shares.flat().toSorted()).toEqual(names);
+  });
+
+  it('is all of them without a share', () => {
+    expect(redCheck.shareOf(names, undefined)).toEqual(names);
+  });
+
+  it.each(['0/3', '4/3', '1', '1/0', 'x/3', '1/3/5', ''])('refuses "%s", which would leave names out in silence', (share) => {
+    expect(() => redCheck.shareOf(names, share)).toThrow('--share');
+  });
+});
+
 describe('exempt tests', () => {
   it('lint tests verify the repository, not the base branch\'s src, so the check leaves them to their own planted-violation run', () => {
     expect(isExempt('l1', 'Iodine.Headless.Blazor.Tests.Lints.OwnershipLintTests.Flags_a_js_row_without_an_entry')).toBe(true);

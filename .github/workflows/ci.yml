@@ -281,9 +281,20 @@ jobs:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-26.04
-    # 90, not 45 (ADR 11 Amendments 2026-12-16): the 1.0.0 readiness work adds 732 browser titles per render mode, which take
-    # 38 to 48 minutes here. It bounds the job alone; no test waits longer.
+    # 90, not 45 (ADR 11 Amendments 2026-12-16). It bounds the job alone; no test waits longer.
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # The layers without a browser, then the added browser titles in equal shares (ADR 11 Amendments 2026-12-25): 2,077 runs
+        # took 78 of the 90 minutes, and the 1.0.0 readiness work has 5,876.
+        part:
+          - "--layers l1,l2,generators,l3"
+          - "--layers l4 --share 1/5"
+          - "--layers l4 --share 2/5"
+          - "--layers l4 --share 3/5"
+          - "--layers l4 --share 4/5"
+          - "--layers l4 --share 5/5"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -309,7 +320,7 @@ jobs:
       - name: Run the added tests against the base branch's src/
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
-        run: node .github/scripts/red-check.mjs --base-sha "$BASE_SHA" --base-dir ../base
+        run: node .github/scripts/red-check.mjs --base-sha "$BASE_SHA" --base-dir ../base ${{ matrix.part }}
 
   # ADR 10 decision 5, ADR 11 section 1: every build of main attaches the package, after asserting its content, and the
   # JavaScript build output that the manual skip-js-build workflow reuses.
