@@ -18,7 +18,7 @@ The comparison of Blazor Server with WebAssembly, key by key. On WebAssembly C# 
 |---|---|
 | compare one list on the working tree | `node tests/comparison/run.mjs combobox-returns` |
 | look at one sequence, with what happened on the page | `node tests/comparison/run.mjs combobox-returns --only 'one value: l D N T' --log` |
-| try a page's first open, whose scripts can come after its keys | `node tests/comparison/run.mjs first-open --late popup`; the other scripts are `portal`, `positioning`, `focus-manager`, `transitions` and `composite` |
+| try a page's first open, whose scripts can come after its keys | `node tests/comparison/run.mjs first-open --late popup`; the other scripts are `portal`, `positioning`, `focus-manager`, `transitions`, `composite`, `combobox`, `select` and `button`, and `--late "(popup\|portal)"` holds back several. A run ends once the page's scripts have come |
 | sort the runs of the last time again, after a change to `compare.ts` | `node tests/comparison/run.mjs combobox-typed --again` |
 | compare with an older build | start that build's fixture host on a port of its own, run once with `--host http://127.0.0.1:<port> --name before --keep-wasm`, then once on the working tree with `--with before` |
 

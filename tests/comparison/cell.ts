@@ -286,16 +286,29 @@ export async function runCell(context: BrowserContext, mode: RenderMode, root: R
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message.slice(0, 200)));
   page.on('console', (message) => (message.type() === 'error' ? errors.push(message.text().slice(0, 200)) : undefined));
+  // A page's scripts, whose arrival starts what waits for them.
+  let loading = 0;
+  let loaded = Date.now();
+  const isScript = (url: string): boolean => /\/js\/.*\.js$/.test(url);
+  page.on('request', (request) => void (loading += isScript(request.url()) ? 1 : 0));
+  for (const ends of ['requestfinished', 'requestfailed'] as const) {
+    page.on(ends as 'requestfinished', (request) => {
+      if (isScript(request.url())) {
+        loading -= 1;
+        loaded = Date.now();
+      }
+    });
+  }
   try {
     const circuit = await connect(page);
     await open(page, mode, root);
     circuit.slow(mode === 'server' ? delay : 0, mode === 'server' ? frame : 0);
-    // Nothing has moved on the page and no message has passed for a round trip and more.
+    // Nothing has moved on the page, no message has passed and no script has come for a round trip and more.
     const quiet = async (): Promise<void> => {
       const need = mode === 'server' ? 2 * delay + frame + 350 : 350;
       for (const limit = Date.now() + 15_000; Date.now() < limit; ) {
         const still = await page.evaluate(() => performance.now() - (window as unknown as { seen: { at: number } }).seen.at);
-        const left = need - Math.min(still, mode === 'server' ? Date.now() - circuit.last() : still);
+        const left = loading > 0 ? need : need - Math.min(still, Date.now() - loaded, mode === 'server' ? Date.now() - circuit.last() : still);
         if (left <= 0) {
           return;
         }

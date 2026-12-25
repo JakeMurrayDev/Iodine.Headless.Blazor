@@ -13,7 +13,7 @@
 //   --repeat <n>       runs of a cell at each speed on Server
 //   --again            runs nothing, and sorts the runs kept from the last time
 //   --all              lists the sequences of every difference, also where only the focus or a callback differs
-//   --late <script>    compares WebAssembly with itself instead, with this script (`popup`) 600 ms late, as on a page's first open
+//   --late <script>    compares WebAssembly with itself instead, with this script (`popup`, or `(popup|portal)` for several) 600 ms late, as on a page's first open
 //   --log              keeps what happened on each page, in the runs' file
 //
 // The exit code is 0 when no run ended on another value, submission or text than WebAssembly's, or with a popup left open.
