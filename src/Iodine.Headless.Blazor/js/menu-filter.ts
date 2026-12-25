@@ -27,7 +27,7 @@ import {
 } from './composite';
 import { hasEarlyInput, takeEarlyInput } from './early-press';
 import { eventInfo } from './event-info';
-import { getCommittedOpen, getSession, holdKeysBehindSubmenuOpen, holdKeysFrom, isVirtualPointerEvent, noteFieldSubmenuTrigger, runAheadOfHeldKeys, setOwnKeyHold, type ChoiceHold } from './interactions';
+import { getCommittedOpen, getSession, holdKeysBehindSubmenuOpen, holdKeysFrom, isInNestedPopup, isVirtualPointerEvent, noteFieldSubmenuTrigger, runAheadOfHeldKeys, setOwnKeyHold, type ChoiceHold } from './interactions';
 import { platform } from './platform';
 import {
   createTwinChannel,
@@ -1185,7 +1185,8 @@ function attachPopup(popup: HTMLElement, initial: MenuFilterOptions, channel: Tw
   let pointerType = 'mouse';
   // useMenuFilterPopup.ts:25-28: focus that entered a nested popup by keyboard or click stays there while the pointer
   // crosses this popup; focus that merely followed the pointer in (a refocus) follows it back out. The nested popup is
-  // portaled outside this one, so its focus is seen on the document.
+  // portaled outside this one, so its focus is seen on the document, where every other popup's is too: a plain parent menu
+  // takes the focus as the pointer leaves its item for this popup.
   let nestedFocus: Element | null = null;
 
   const ownerOf = (): FocusOwner | undefined => (options.menuKey ? owners.get(options.menuKey) : undefined);
@@ -1235,8 +1236,11 @@ function attachPopup(popup: HTMLElement, initial: MenuFilterOptions, channel: Tw
     const target = event.target;
     if (owner !== undefined && target === owner.input) {
       nestedFocus = null;
-    } else if (target instanceof Element && !popup.contains(target) && !refocusing && target.closest('[role="dialog"], [data-rootownerid]') !== null) {
-      nestedFocus = target;
+    } else if (target instanceof Element && !popup.contains(target) && !refocusing) {
+      const session = options.menuKey ? getSession(options.menuKey) : undefined;
+      if (session !== undefined && isInNestedPopup(session, target)) {
+        nestedFocus = target;
+      }
     }
   };
   const onFocusIn = (event: FocusEvent): void => {

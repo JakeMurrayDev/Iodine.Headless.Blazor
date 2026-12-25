@@ -1,5 +1,5 @@
 import { type Locator } from '@playwright/test';
-import { delayCircuit, expect, Fixture, test, type Page, type RenderMode } from './helpers';
+import { delayCircuit, expect, Fixture, test, waitForPositioned, type Page, type RenderMode } from './helpers';
 import { waitForHandle } from './suites/popupFixture';
 
 // MenuFilterSubmenuRoot.test.tsx and the filterable-submenu titles of MenuFilterRoot.test.tsx (M5 track 12, issue 197;
@@ -169,6 +169,27 @@ test.describe('<Menu.FilterProvider><Menu.SubmenuRoot/></Menu.FilterProvider>', 
       await expect(submenuInput(page)).toHaveValue('arc');
       await expect(item(page, 'Archive')).toBeVisible();
     });
+
+    // MNU-PTR-22: the parent's popup takes the focus as the pointer leaves its item, and is no popup nested in the submenu (useMenuFilterPopup.ts:127-141).
+    for (const list of [false, true]) {
+      test(`port: a mouse that moves from the trigger into the submenu gives its input the focus${list ? ', the parent with a list' : ''}`, async ({ page, mode }) => {
+        await render(page, mode, { ...plain, before: '', label: 'Move to folder', after: '', delay: 0, list });
+        // A page's first mouse move has no movement, which opens nothing.
+        await page.mouse.move(2, 2);
+        const from = (await trigger(page).boundingBox())!;
+        await page.mouse.move(from.x + 10, from.y + from.height / 2, { steps: 2 });
+        await expect.poll(() => trigger(page).evaluate((element) => element.style.pointerEvents)).toBe('auto');
+        await expect(submenuInput(page)).toBeVisible();
+        await waitForPositioned(submenuInput(page).locator('xpath=ancestor::*[@data-side][last()]'));
+
+        const to = (await submenuInput(page).boundingBox())!;
+        await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 4 });
+
+        await expect(submenuInput(page)).toBeFocused();
+        await page.keyboard.type('ar');
+        await expect(submenuInput(page)).toHaveValue('ar');
+      });
+    }
 
     // MNU-KEY-18.
     test('leaves a key that is neither an axis nor an activation key to the parent', async ({ page, mode }) => {

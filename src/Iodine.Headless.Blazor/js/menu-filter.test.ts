@@ -10,6 +10,7 @@ import { acquireSession, getSession, noteInitialFocus, resetInteractionsForTest 
 
 import { attach, getMenuFilterKeyAction, type MenuFilterKey, type MenuFilterKeyAction, type MenuFilterOptions } from './menu-filter';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
+import { createPopupHarness, type PopupHarness } from './test-support/interactions-harness';
 import { createListHarness, type ListHarness } from './test-support/list-harness';
 import { resetFrameScheduler } from './transitions';
 import type { TwinHandle } from './twin';
@@ -1003,6 +1004,64 @@ describe('the keys behind the one that opens a filterable submenu', () => {
     await frames();
     expect([app.heard, app.input.value]).toEqual([['o', 'k'], '']);
     app.end();
+  });
+});
+
+// useMenuFilterPopup.ts:127-141: the popup hears the focus that bubbles to it, from the popups nested in it alone.
+describe('the Popup handle and the focus outside it', () => {
+  const handles: TwinHandle[] = [];
+
+  afterEach(() => {
+    handles.splice(0).forEach((handle) => handle.dispose());
+    resetInteractionsForTest();
+    document.body.replaceChildren();
+  });
+
+  // A popup with a control in it; a menu's names its tree.
+  function popupIn(around: PopupHarness | null, attributes: Record<string, string>) {
+    const harness = createPopupHarness();
+    handles.push(harness.attachSession({ session: { parentToken: around?.token ?? null } }));
+    const popup = document.createElement('div');
+    const control = document.createElement('input');
+    for (const [name, value] of Object.entries(attributes)) {
+      popup.setAttribute(name, value);
+    }
+    popup.append(control);
+    document.body.append(popup);
+    handles.push(harness.attachFloating(popup));
+    return { harness, popup, control };
+  }
+
+  const MENU = { role: 'presentation', 'data-rootownerid': 'root' };
+
+  function moveOver(where: 'parent' | 'elsewhere' | 'submenu' | 'dialog' | 'select'): 'popup' | 'other' {
+    const parent = popupIn(null, MENU);
+    const own = popupIn(parent.harness, MENU);
+    const submenu = popupIn(own.harness, MENU);
+    const others = { parent, submenu, elsewhere: popupIn(null, { role: 'dialog' }), dialog: popupIn(submenu.harness, { role: 'dialog' }), select: popupIn(own.harness, { role: 'listbox' }) };
+    const menuKey = own.harness.token;
+    handles.push(attach(own.popup, JSON.stringify({ part: 'popup', menuKey, open: true }), createFakeTwin().twin));
+    handles.push(attach(own.control, JSON.stringify({ part: 'input', menuKey, open: true }), createFakeTwin().twin));
+    others[where].control.focus();
+
+    own.popup.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, cancelable: true }));
+
+    return document.activeElement === own.control ? 'popup' : 'other';
+  }
+
+  it.each([
+    ['takes the focus from its parent menu', 'parent', 'popup'],
+    ['takes the focus from a dialog elsewhere on the page', 'elsewhere', 'popup'],
+    ['leaves the focus in a select nested in it', 'select', 'other'],
+  ] as const)('port: a mouse moving over the popup %s', (_, where, focus) => {
+    expect(moveOver(where)).toBe(focus);
+  });
+
+  it.each([
+    ['a menu nested in it', 'submenu'],
+    ['a dialog nested in that menu', 'dialog'],
+  ] as const)('port: a mouse moving over the popup leaves the focus in %s', { tags: ['coverage'] }, (_, where) => {
+    expect(moveOver(where)).toBe('other');
   });
 });
 

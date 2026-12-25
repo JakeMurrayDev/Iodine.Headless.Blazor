@@ -4136,6 +4136,21 @@ function sessionsAround(record: SessionRecord): SessionRecord[] {
 }
 
 /**
+ * Whether an element is in a popup nested in another one, at any depth: what bubbles there in Base UI's component tree reaches the outer popup.
+ * @param session The outer popup's session.
+ * @param element The element.
+ * @returns Whether it is.
+ */
+export function isInNestedPopup(session: InteractionSession, element: Element): boolean {
+  for (const nested of sessions.values()) {
+    if (nested !== session && contains(nested.floatingElement, element) && sessionsAround(nested).includes(session as SessionRecord)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * Whether an element belongs to a popup or to one around it: it is in the portal of one, where its backdrop is too, or in its trigger,
  * or it is another trigger of the menu bar.
  * @param session The popup's session.
