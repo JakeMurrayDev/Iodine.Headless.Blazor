@@ -226,7 +226,17 @@ internal sealed record CompositeTypeaheadOptions
 
 // The reference role of CMP-STR-06: the trigger's handlers and, under virtual focus, `aria-activedescendant`.
 /// <summary>The role of the element that holds the focus outside the list: the active trigger, or the input under virtual focus.</summary>
-internal sealed record CompositeReferenceOptions;
+internal sealed record CompositeReferenceOptions
+{
+    // ADR 04 Amendments 2026-12-25, "the keys in a menu's filter before its script".
+    /// <summary>Gets a value indicating whether the element is the field of a menu's filter, whose own handle decides what its keys do.</summary>
+    /// <value>
+    /// <see langword="true"/> so that the module holds the keys until that handle is there; the default is <see langword="false"/>, which is
+    /// not sent.
+    /// </value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Field { get; init; }
+}
 
 // The trigger role of CMP-STR-06: an inactive or detached trigger, or the trigger whose list is navigated from an input.
 /// <summary>The role of a trigger that opens the list but is not its reference.</summary>

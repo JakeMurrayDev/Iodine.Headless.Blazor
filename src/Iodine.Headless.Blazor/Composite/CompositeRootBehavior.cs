@@ -48,6 +48,7 @@ internal sealed class CompositeRootBehavior : IDisposable
 {
     private static readonly IReadOnlyList<string> s_noModifierKeys = [];
     private static readonly CompositeReferenceOptions s_referenceRole = new();
+    private static readonly CompositeReferenceOptions s_fieldRole = new() { Field = true };
     private static readonly CompositeTriggerOptions s_triggerRole = new();
     private static readonly CompositeFloatingOptions s_floatingRole = new();
 
@@ -218,6 +219,10 @@ internal sealed class CompositeRootBehavior : IDisposable
     /// <summary>Gets or sets a value indicating whether the part's own module may let a decided keydown reach Blazor, so each decision marks the consumer's handler as run.</summary>
     /// <value><see langword="false"/>, the default.</value>
     public bool DecidedKeysMayPropagate { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the part is the field of a menu's filter; set before the first render.</summary>
+    /// <value><see langword="false"/>, the default. A field's keys wait until its own <c>menu-filter</c> handle is there.</value>
+    public bool IsFilterField { get; set; }
 
     /// <summary>Gets or sets the part's chain of the selection decision point, such as an item's consumer focus handler.</summary>
     /// <value>
@@ -929,7 +934,7 @@ internal sealed class CompositeRootBehavior : IDisposable
             SessionToken = list?.List.SessionToken,
             List = ListOptions(),
             TypeaheadOnly = list is not null && TypeaheadOnly,
-            Reference = list is not null && listRole == CompositeListRole.Reference ? s_referenceRole : null,
+            Reference = list is not null && listRole == CompositeListRole.Reference ? (IsFilterField ? s_fieldRole : s_referenceRole) : null,
             Trigger = list is not null && listRole == CompositeListRole.Trigger ? s_triggerRole : null,
             Floating = list is not null && listRole == CompositeListRole.Floating ? s_floatingRole : null,
         };

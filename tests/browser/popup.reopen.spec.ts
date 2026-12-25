@@ -300,8 +300,8 @@ function define([name, query, steps, ending]: (typeof REOPENED)[number], speeds:
       test.skip(press === tapAt && browserName !== 'chromium', 'the DevTools protocol makes the touches');
       if (late !== undefined) {
         await page.route(new RegExp(`/js/${late}[.][^/]*js$`), async (route) => {
-          // The page asks for these two as it starts, before it says that it is ready.
-          await new Promise((done) => setTimeout(done, ['select', 'button'].includes(late) ? 1_200 : 600));
+          // The page asks for these as it starts, before it says that it is ready.
+          await new Promise((done) => setTimeout(done, ['select', 'button', 'menu-filter'].includes(late) ? 1_200 : 600));
           await route.continue();
         });
       }
@@ -387,6 +387,18 @@ const BEFORE_ITEM: typeof REOPENED = [
 ];
 for (const row of BEFORE_ITEM) {
   define(row, [[30, 50], [75, 50]], click, 'button', []);
+}
+// ADR 04 Amendments 2026-12-25, "the keys in a menu's filter before its script": the filter's input had the focus, and nothing told C# of its text.
+const BEFORE_FILTER: typeof REOPENED = [
+  ['Menu with a filter', { case: 'menu-filter' }, 'Enter ArrowDown Enter', { open: false, ran: 'Oslo', focus: 'trigger' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'ArrowDown ArrowDown Enter Tab', { open: false, ran: 'Oslo', focus: 'check' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'Enter l ArrowDown Enter', { open: false, ran: 'Oslo', focus: 'trigger' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'Enter l i ArrowDown Enter', { open: false, ran: 'Lima', focus: 'trigger' }],
+  ['Menu with a filter', { case: 'menu-filter' }, '@trigger l Enter', { open: true, text: 'l' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'Enter l Escape', { open: false, focus: 'trigger' }],
+];
+for (const row of BEFORE_FILTER) {
+  define(row, [[30, 50], [75, 50], [150, 50]], click, 'menu-filter', []);
 }
 test.describe('with a finger', () => {
   test.use({ hasTouch: true });

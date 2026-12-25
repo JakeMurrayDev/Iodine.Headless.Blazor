@@ -2426,7 +2426,16 @@ const fieldTriggers = new WeakSet<Element>();
 // has to attach as well, and the input's to report the text typed before it. Until then the list's keys would act on the items from before
 // that text.
 function awaitsField(trigger: Element): boolean {
-  return (isTypeableElement(trigger) || fieldTriggers.has(trigger)) && (!ownKeyHolds.has(trigger) || hasEarlyInput(trigger));
+  return (isTypeableElement(trigger) || fieldTriggers.has(trigger)) && awaitsFieldHandle(trigger);
+}
+
+/**
+ * Whether a field's own handle, which holds its keys, is still to come, or has still to report the text typed before it.
+ * @param field The field.
+ * @returns Whether it is.
+ */
+export function awaitsFieldHandle(field: Element): boolean {
+  return !ownKeyHolds.has(field) || hasEarlyInput(field);
 }
 
 function awaitsList(record: SessionRecord, trigger: Element): boolean {
@@ -3295,7 +3304,9 @@ const ownKeyHolds = new Map<Element, () => boolean>();
 export function setOwnKeyHold(element: Element, holds: () => boolean): () => void {
   ownKeyHolds.set(element, holds);
   return () => {
-    ownKeyHolds.delete(element);
+    if (ownKeyHolds.get(element) === holds) {
+      ownKeyHolds.delete(element);
+    }
   };
 }
 

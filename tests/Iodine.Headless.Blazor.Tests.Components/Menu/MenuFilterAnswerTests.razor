@@ -12,6 +12,8 @@
 
 @code {
     private readonly BunitJSModuleInterop filter;
+    private readonly BunitJSModuleInterop filterHandle;
+    private readonly BunitJSModuleInterop composite;
     private readonly List<string> sent = [];
 
     public MenuFilterAnswerTests()
@@ -19,8 +21,10 @@
         JSInterop.Mode = JSRuntimeMode.Loose;
         Services.AddIodineHeadlessBlazor();
         filter = JSInterop.SetupModule("./_content/Iodine.Headless.Blazor/js/menu-filter.js");
-        filter.SetupModule("attach", _ => true).SetupVoid("update", call => Note(call, "\"part\":\"input\"", "\"inputAck\":1", "number")).SetVoidResult();
-        JSInterop.SetupModule("./_content/Iodine.Headless.Blazor/js/composite.js").SetupModule("attach", _ => true)
+        filterHandle = filter.SetupModule("attach", _ => true);
+        filterHandle.SetupVoid("update", call => Note(call, "\"part\":\"input\"", "\"inputAck\":1", "number")).SetVoidResult();
+        composite = JSInterop.SetupModule("./_content/Iodine.Headless.Blazor/js/composite.js");
+        composite.SetupModule("attach", _ => true)
             .SetupVoid("update", call => Note(call, "\"floating\":{", "\"items\":[{", "items")).SetVoidResult();
     }
 
@@ -63,12 +67,60 @@
         cut.WaitForAssertion(() => Assert.Equal("false", cut.Find("button").GetAttribute("aria-expanded")));
     }
 
+    // ADR 04 Amendments 2026-12-25, "the keys in a menu's filter before its script": the input reports the text typed before its script ahead of
+    // its attach's answer, and the number of that text was never sent.
+#pragma warning disable BL0016 // A test double, not interop.
+    [Fact(DisplayName = "port: a text the filter's input reports as it attaches is answered once it has")]
+    [Trait("Requirement", "MNU-STA-18")]
+    public async Task A_text_reported_during_the_attach_is_answered()
+    {
+        HeldAttachRuntime runtime = new(JSInterop.JSRuntime, "menu-filter.js", dispatcher: () => Renderer.Dispatcher, holdAnswer: true);
+        Services.AddSingleton<IJSRuntime>(runtime);
+        IRenderedComponent<BusyScreen<string>> cut = Render<BusyScreen<string>>(Filterable(null));
+        await runtime.WaitForHeldAttachAsync(options => options.Contains("\"part\":\"input\"", StringComparison.Ordinal));
+
+        await cut.InvokeAsync(() => TwinOf("input").OnValueChange("""{"value":"re","reason":"input-change","seq":1,"event":null}"""));
+        await cut.InvokeAsync(() => { });
+        Assert.DoesNotContain("number", sent);
+        runtime.Release();
+
+        Assert.True(await HeldAttachRuntime.SentUpdateAsync(Renderer.Dispatcher, filterHandle, options => options.Contains("\"inputAck\":1", StringComparison.Ordinal) && options.Contains("\"value\":\"re\"", StringComparison.Ordinal)));
+    }
+#pragma warning restore BL0016
+
+    [Fact(DisplayName = "port: a filter's input, whose own handle decides its keys, says so to its list, and no other reference does")]
+    [Trait("Requirement", "MNU-KEY-22")]
+    public void The_filters_input_says_that_its_own_handle_decides_its_keys()
+    {
+        Render<BusyScreen<string>>(Filterable(null));
+        Render<BusyScreen<string>>(
+            @<BusyScreen TValue="string">
+                <MenuRoot TPayload="NoPayload" DefaultOpen="true">
+                    <MenuTrigger TPayload="NoPayload">Actions</MenuTrigger>
+                    <MenuPortal><MenuPositioner><MenuPopup><MenuItem>Rename</MenuItem></MenuPopup></MenuPositioner></MenuPortal>
+                </MenuRoot>
+                <ComboboxRoot TValue="string" Items="@(["one"])"><ComboboxInput /></ComboboxRoot>
+            </BusyScreen>);
+
+        string[] references = [.. composite.Invocations["attach"].Select(attach => (string)attach.Arguments[1]!).Where(options => options.Contains("\"reference\":{", StringComparison.Ordinal))];
+        Assert.Equal([true, false, false], references.Select(options => options.Contains("\"reference\":{\"field\":true}", StringComparison.Ordinal)));
+    }
+
     /// <summary>An open menu whose query, "x", has left out its only item.</summary>
     private async Task<(IRenderedComponent<BusyScreen<string>> Cut, MenuFilterTwin Input)> FilteredAsync()
     {
-        IRenderedComponent<BusyScreen<string>> cut = Render<BusyScreen<string>>(
+        IRenderedComponent<BusyScreen<string>> cut = Render<BusyScreen<string>>(Filterable("x"));
+
+        // The page reads what an item says once it has rendered.
+        string id = cut.Find("[role=menuitem]").Id!;
+        await cut.InvokeAsync(() => TwinOf("list").OnTexts($$"""{"ids":["{{id}}"],"texts":["Rename"]}"""));
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=menuitem]")));
+        return (cut, TwinOf("input"));
+    }
+
+    private static RenderFragment Filterable(string? query) =>
             @<BusyScreen TValue="string">
-                <MenuFilterProvider DefaultValue="x">
+                <MenuFilterProvider DefaultValue="@query">
                     <MenuRoot TPayload="NoPayload" DefaultOpen="true">
                         <MenuTrigger TPayload="NoPayload">Actions</MenuTrigger>
                         <MenuPortal>
@@ -83,14 +135,7 @@
                         </MenuPortal>
                     </MenuRoot>
                 </MenuFilterProvider>
-            </BusyScreen>);
-
-        // The page reads what an item says once it has rendered.
-        string id = cut.Find("[role=menuitem]").Id!;
-        await cut.InvokeAsync(() => TwinOf("list").OnTexts($$"""{"ids":["{{id}}"],"texts":["Rename"]}"""));
-        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=menuitem]")));
-        return (cut, TwinOf("input"));
-    }
+            </BusyScreen>;
 
     private MenuFilterTwin TwinOf(string part) =>
         ((DotNetObjectReference<MenuFilterTwin>)filter.Invocations["attach"].Last(attach => ((string)attach.Arguments[1]!).Contains($"\"part\":\"{part}\"", StringComparison.Ordinal)).Arguments[2]!).Value;

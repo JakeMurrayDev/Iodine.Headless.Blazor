@@ -112,6 +112,7 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
         // real focus and carries the list's reference handle (aria-activedescendant, the navigation keys).
         reference = new CompositeRootBehavior(JSRuntime, IdGenerator, StateHasChanged, DispatchExceptionAsync, onKeyDown);
         reference.SetList(RootContext.List, CompositeListRole.Reference);
+        reference.IsFilterField = true;
 
         // Design point 6 (a): the router asks `navigate` before composite's handle; both read one verdict per keydown.
         module.Twin.NavigationDecider = reference.DecideKeyDownOnce;

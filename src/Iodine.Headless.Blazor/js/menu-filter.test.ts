@@ -4,6 +4,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { highlightListEdge } from './composite';
+import { recordEarlyInputs } from './early-press';
 import { resetFocusManagerState } from './focus-manager';
 import { acquireSession, getSession, noteInitialFocus, resetInteractionsForTest } from './interactions';
 
@@ -606,20 +607,31 @@ describe('the key router', () => {
   describe('the keys behind an edit C# has still to answer', () => {
     const frames = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 
-    async function typing({ synchronous = false, submenu = -1 } = {}) {
+    async function typing({ synchronous = false, submenu = -1, late = false } = {}) {
       const harness = createListHarness({
         reference: 'input',
         items: ['one', 'two', 'three', 'four'],
         list: { virtual: true, itemsChangeHighlight: 'clear' },
         itemAttributes: (index) => ({ role: 'menuitem', ...(index === submenu ? { 'aria-haspopup': 'menu' } : {}) }),
+        referenceExtra: { reference: { field: true } },
+        lateField: late,
+        listTrigger: false,
+        synchronous,
         session: { open: true },
       });
       harnesses.push(harness);
+      recordEarlyInputs();
       const input = harness.reference as HTMLInputElement;
       const fake = createFakeTwin(synchronous ? { synchronous: true } : {});
       const optionsOf = (next: Partial<MenuFilterOptions> = {}): string => JSON.stringify({ part: 'input', menuKey: harness.popup.token, open: true, orientation: 'vertical', ...next });
-      const handle = attach(input, optionsOf(), fake.twin);
-      handles.push(attach(harness.floating!, JSON.stringify({ part: 'list', menuKey: harness.popup.token }), createFakeTwin().twin), handle);
+      let handle: TwinHandle | null = null;
+      const load = (next: Partial<MenuFilterOptions> = {}): void => {
+        handle = attach(input, optionsOf(next), fake.twin);
+        handles.push(attach(harness.floating!, JSON.stringify({ part: 'list', menuKey: harness.popup.token }), createFakeTwin().twin), handle);
+      };
+      if (!late) {
+        load();
+      }
       harness.floating!.setAttribute('data-open', '');
       input.focus();
       const clicked: string[] = [];
@@ -630,11 +642,11 @@ describe('the key router', () => {
         harness,
         input,
         fake,
-        handle,
+        load,
         clicked,
         highlighted,
         seqs,
-        update: (next: Partial<MenuFilterOptions>) => handle.update(optionsOf(next)),
+        update: (next: Partial<MenuFilterOptions>) => handle!.update(optionsOf(next)),
         type(text: string): void {
           input.value += text;
           input.dispatchEvent(new InputEvent('input', { bubbles: true }));
@@ -646,7 +658,7 @@ describe('the key router', () => {
           items.forEach((item) => item.remove());
           harness.update({});
           highlightListEdge(input, null, undefined);
-          handle.update(optionsOf({ inputAck: seqs().at(-1)! }));
+          handle!.update(optionsOf({ inputAck: seqs().at(-1)! }));
           await frames();
         },
       };
@@ -671,6 +683,75 @@ describe('the key router', () => {
 
       await app.answer(0, 3);
       expect([app.highlighted(), app.clicked, app.input.value]).toEqual([null, [], 't']);
+    });
+
+    // ADR 04 Amendments 2026-12-25, "the keys in a menu's filter before its script": the list's script was there first. An Enter did nothing, and
+    // C# never heard of the text.
+    describe.each([['WebAssembly', true], ['Server', false]] as const)('before the filter\'s own script, on %s', (_, synchronous) => {
+      it('port: the keys wait for it', async () => {
+        const app = await typing({ synchronous, late: true });
+        expect([app.press('ArrowDown', 'ArrowDown', 'Enter'), app.highlighted(), app.clicked]).toEqual([[true, true, true], null, []]);
+        await frames();
+        expect([app.highlighted(), app.clicked]).toEqual([null, []]);
+
+        app.load();
+        await vi.waitFor(() => {
+          expect([app.highlighted(), app.clicked]).toEqual(['two', ['two']]);
+        });
+      });
+
+      it('port: a text typed before it is reported as it comes, and the keys behind the text act on the items of that text', async () => {
+        const app = await typing({ synchronous, late: true });
+        app.type('t');
+        expect(app.press('ArrowDown', 'Enter')).toEqual([true, true]);
+        if (synchronous) {
+          vi.spyOn(app.fake.twin, 'invokeMethodAsync').mockImplementation((method) => {
+            if (method === 'OnValueChange') {
+              [0, 3].map((index) => app.harness.item(index)).forEach((item) => item.remove());
+              app.harness.update({});
+            }
+            return Promise.resolve(undefined as never);
+          });
+        }
+        app.load();
+        await frames();
+        if (!synchronous) {
+          expect([app.fake.reported<ValueChange>('OnValueChange').map(({ value }) => value), app.clicked]).toEqual([['t'], []]);
+          await app.answer(0, 3);
+        }
+        await vi.waitFor(() => {
+          expect([app.highlighted(), app.clicked, app.input.value]).toEqual(['two', ['two'], 't']);
+        });
+      });
+
+      it('port: Home and the side arrows move the caret of a text at once', async () => {
+        const app = await typing({ synchronous, late: true });
+        app.type('t');
+        expect([app.press('Home', 'ArrowRight', 'End', 'ArrowLeft'), app.highlighted()]).toEqual([[false, false, false, false], null]);
+      });
+
+      it('port: after five seconds without it the keys wait no more', async () => {
+        const app = await typing({ synchronous, late: true });
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'] });
+        try {
+          app.press('ArrowDown', 'o');
+          expect([app.highlighted(), app.input.value]).toEqual([null, '']);
+          await vi.advanceTimersByTimeAsync(20_000);
+          expect([app.highlighted(), app.input.value]).toEqual([null, 'o']);
+          app.press('ArrowDown');
+          expect(app.highlighted()).toBe('one');
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it('port: a text typed into a menu that has closed since is taken back', async () => {
+        const app = await typing({ synchronous, late: true });
+        app.type('t');
+        app.load({ open: false });
+        await frames();
+        expect([app.fake.reported('OnValueChange'), app.input.value]).toEqual([[], '']);
+      });
     });
 
     // `N D D l D N` in the comparison with WebAssembly: Oslo is highlighted, the letter leaves it first, and the arrow chooses it.

@@ -38,6 +38,7 @@ import {
   holdBehindClose,
   hoverBehindBarChoice,
   holdBehindEscape,
+  awaitsFieldHandle,
   holdKeysBehindChoice,
   holdKeysBehindSubmenuClose,
   holdKeysFrom,
@@ -1384,7 +1385,10 @@ export interface CompositeListOptions {
 }
 
 /** The reference role: the active trigger, or the input under virtual focus, which carries `aria-activedescendant`. */
-export type CompositeReferenceOptions = Record<string, never>;
+export interface CompositeReferenceOptions {
+  /** Whether the element is the field of a menu's filter, whose own handle (`menu-filter`) decides what its keys do; absent for `false`. */
+  field?: boolean | undefined;
+}
 
 /** The trigger role: a trigger that opens the list but is not its reference. */
 export type CompositeTriggerOptions = Record<string, never>;
@@ -2477,6 +2481,9 @@ function attachGroup(
 const LIST_STATE = 'iodine.composite.list';
 
 const TAB = 'Tab';
+
+// The keys of a menu's filter that go to its list.
+const FIELD_LIST_KEYS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageDown', 'PageUp', 'Enter']);
 const ESCAPE = 'Escape';
 
 /** The report of a list's highlight. */
@@ -5877,6 +5884,9 @@ function attachList(
   const onKeyDownCapture = (event: KeyboardEvent): void => {
     if (!isFloating) {
       state.keyOnOpenList = isOpen(state, handle.session) ? event : null;
+      if (options.reference?.field === true && holdForField(event)) {
+        return;
+      }
     }
     if (holdPressedKey(state, handle, event, isFloating) || !isFloating) {
       return;
@@ -5889,6 +5899,29 @@ function attachList(
     if (item !== null && awaitsButton(item) && !event.defaultPrevented) {
       holdKeysFrom(session, event, () => awaitsButton(item), true);
     }
+  };
+
+  // ADR 04 Amendments 2026-12-25, "the keys in a menu's filter before its script": the filter's handle reports the typed text and says what each
+  // key does (`getMenuFilterKeyAction`). Until it is there the keys that go to the list, and a Shift+Tab, wait; those that move the caret of a
+  // text do so at once. A script that has not come by the bound of the first wait may never come: the next keys wait no more.
+  let fieldGivenUp = false;
+  let stopFieldBound: (() => void) | null = null;
+  const holdForField = (event: KeyboardEvent): boolean => {
+    if (fieldGivenUp || !awaitsFieldHandle(element) || !isOpen(state, session) || isComposingKey(event) || event.ctrlKey || event.metaKey || event.altKey) {
+      return false;
+    }
+    if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) && (element as HTMLInputElement).value !== '') {
+      skipListNavigation(event);
+      return false;
+    }
+    if (event.key === TAB ? !event.shiftKey : event.shiftKey || !FIELD_LIST_KEYS.has(event.key)) {
+      return false;
+    }
+    stopFieldBound ??= channel.whenAnswering(() => {
+      fieldGivenUp = true;
+    });
+    holdKeysFrom(session, event, () => element.isConnected && awaitsFieldHandle(element), true);
+    return true;
   };
 
   // ADR 04 Amendments 2026-12-25, "an Enter on a menu's item before the item's script": an item the list doesn't act for has a `button` handle of
@@ -6086,6 +6119,7 @@ function attachList(
       for (const [type, listener, capture] of listeners) {
         element.removeEventListener(type, listener, capture);
       }
+      stopFieldBound?.();
       stopOwningPresses?.();
       stopTypeaheadWitness?.();
       state.handles.delete(handle);

@@ -25,8 +25,9 @@ import {
   resolveListItems,
   skipListNavigation,
 } from './composite';
+import { hasEarlyInput, takeEarlyInput } from './early-press';
 import { eventInfo } from './event-info';
-import { getCommittedOpen, getSession, holdKeysBehindSubmenuOpen, holdKeysFrom, isVirtualPointerEvent, noteFieldSubmenuTrigger, runAheadOfHeldKeys, type ChoiceHold } from './interactions';
+import { getCommittedOpen, getSession, holdKeysBehindSubmenuOpen, holdKeysFrom, isVirtualPointerEvent, noteFieldSubmenuTrigger, runAheadOfHeldKeys, setOwnKeyHold, type ChoiceHold } from './interactions';
 import { platform } from './platform';
 import {
   createTwinChannel,
@@ -372,7 +373,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   let lastRevision = options.valueRevision ?? null;
 
   // The text the input last showed as the query: what it reported, or what C# wrote.
-  let shownValue = input.value;
+  let shownValue = hasEarlyInput(input) ? (options.value ?? '') : input.value;
 
   // MNU-STA-18 (FilterDropdownRoot.tsx:98-184): Base UI filters in the input's change event, so a navigation key always
   // moves through the items of the query typed before it. Here the query reaches C# and its filtered items render a round
@@ -479,6 +480,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   };
 
   const onInput = (event: Event): void => {
+    takeEarlyInput(input);
     // React's value tracker: an event that leaves the text as it was is no change. Firefox sends one after compositionend.
     if (composing || input.value === shownValue) {
       return;
@@ -708,6 +710,17 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
       refocusOwner(input);
     }
   }
+  // ADR 04 Amendments 2026-12-25, "the keys in a menu's filter before its script": the keys that wait for this handle wait for the report of the
+  // text typed before it too.
+  const removeKeyHold = setOwnKeyHold(input, () => false);
+  if (hasEarlyInput(input)) {
+    queueMicrotask(() => {
+      const event = takeEarlyInput(input);
+      if (event !== null && !disposed) {
+        onInput(event);
+      }
+    });
+  }
   syncHighlighted();
   // MNU-A11Y-02 (MenuInput.tsx:32-55): the mount-time check; focus and aria-activedescendant can both precede the handle.
   syncSelected();
@@ -741,6 +754,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
       }
       disposed = true;
       dropKeys();
+      removeKeyHold();
       observer.disconnect();
       syncSelected();
       input.removeEventListener('input', onInput);
