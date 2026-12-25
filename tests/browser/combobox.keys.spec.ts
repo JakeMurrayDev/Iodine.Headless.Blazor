@@ -94,10 +94,15 @@ const rows: [keyof typeof ROOTS, string, Ending][] = [
 
 const input = (page: Page): Locator => page.getByTestId('input');
 
-async function open(page: Page, mode: RenderMode, root: Root): Promise<Locator> {
+/** @param late Whether a script the root's handles need is held back, so that only the input's own handle is waited for. */
+async function open(page: Page, mode: RenderMode, root: Root, late = false): Promise<Locator> {
   await page.goto(`/${mode}/${root.fixture}?${new URLSearchParams(root.query)}`);
-  const fixture = page.locator(`[data-fixture="${root.fixture}"][data-interactive="true"][data-attached="true"]`);
+  const fixture = page.locator(`[data-fixture="${root.fixture}"][data-interactive="true"]${late ? '' : '[data-attached="true"]'}`);
   await expect(fixture).toBeAttached();
+  if (late) {
+    await expect.poll(() => input(page).evaluate((element) => Object.getOwnPropertySymbols(element).some((symbol) => symbol.description === 'iodine.combobox.handle'))).toBe(true);
+    await expect(fixture).toHaveAttribute('data-attached', root.query?.case === 'auto' ? 'true' : 'false');
+  }
   // The text the form would post, as the browser submits it.
   await page.evaluate(() => {
     const submits: string[] = [];
@@ -320,11 +325,11 @@ for (const [title, root, ends] of [['Combobox', 'one', ['Oslo', 'Oslo', 'Lima']]
     for (const [pace, delay] of [[30, 50], [75, 50]] as const) {
       test(`port: ${title}: ${keys}: ${pace} ms a key, ${delay} ms each way, the composite script late`, { tag: [] }, async ({ page, mode }) => {
         await page.route(/\/js\/composite[.][^/]*js$/, async (route) => {
-          await new Promise((done) => setTimeout(done, 600));
+          await new Promise((done) => setTimeout(done, 1_500));
           await route.continue();
         });
         const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
-        const fixture = await open(page, mode, { fixture: 'combobox-comparison', query: { case: root } });
+        const fixture = await open(page, mode, { fixture: 'combobox-comparison', query: { case: root } }, true);
         // The input's handles attach right behind the page's own; the person finds the page loaded.
         await page.waitForTimeout(150);
         if (circuit !== null) {
