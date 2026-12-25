@@ -5685,6 +5685,39 @@ describe('highlightListEdge (port)', () => {
       keyDown(harness.reference, 'ArrowDown');
       expect(highlighted(harness.item(1))).toBe(true);
     });
+
+    // A row of the application's own, "Create new" for example, that comes anew with each text. C# registers its items by their ids.
+    it.each([
+      ['with no id', (row: HTMLElement) => row.removeAttribute('id'), 0],
+      ['with the id it had before', (row: HTMLElement) => row.setAttribute('id', 'create-new'), 1],
+    ] as const)('port: on Server a row of the application rendered anew, %s, holds no arrow again', async (_, mark, waits) => {
+      const { harness, added } = rendersFirst();
+      mark(added);
+      keyDown(harness.reference, 'ArrowDown');
+      expect(highlighted(harness.item(0))).toBe(waits === 0);
+      await waitFor(() => {
+        expect(highlighted(harness.item(0))).toBe(true);
+      });
+
+      added.replaceWith(added.cloneNode(true));
+      keyDown(harness.reference, 'ArrowDown');
+      expect(highlighted(harness.item(1))).toBe(true);
+    });
+
+    it('port: on Server an item C# registered after the wait for it had ended is waited for again', async () => {
+      const { harness, added } = rendersFirst();
+      keyDown(harness.reference, 'ArrowDown');
+      await waitFor(() => {
+        expect(descendantOf(harness.reference)).toBe(harness.item(0).id);
+      });
+      harness.update({});
+      added.remove();
+      harness.update({});
+      menu(harness).append(added);
+      const before = descendantOf(harness.reference);
+      keyDown(harness.reference, 'ArrowDown');
+      expect(descendantOf(harness.reference)).toBe(before);
+    });
   });
 
   // The last review of the field-refresh-order branch, item 5 (the coordinator's decision: no known divergence): Base UI

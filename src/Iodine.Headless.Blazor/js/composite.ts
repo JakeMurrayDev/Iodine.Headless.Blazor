@@ -2840,8 +2840,8 @@ function resolveById(scopeElement: Element, id: string): HTMLElement | null {
   return isHTMLElement(element) ? element : null;
 }
 
-/** The roles of the items of a popup's list. */
-const LIST_ITEMS = '[role="option"], [role="gridcell"], [role^="menuitem"]';
+/** The items of a popup's list. C# registers them by their ids, so a row without one is the application's own. */
+const LIST_ITEMS = '[role="option"][id], [role="gridcell"][id], [role^="menuitem"][id]';
 
 /** The floating handle's half of a list: its element, its registry and its items. */
 interface ListFloating {
@@ -5562,6 +5562,8 @@ function attachList(
   const registry = isFloating ? createCompositeRegistry() : null;
   let items = new Map<string, AttachedItem>();
   let itemsByElement = new Map<Element, AttachedItem>();
+  // The ids of the elements with an item's role that C# had the time to register, and did not.
+  const passedItems = new Set<string>();
   let reportedIds: string[] | null = null;
   const orderReports = createOrderReports(channel);
   let derived: number[] = [];
@@ -5629,23 +5631,25 @@ function attachList(
     });
     items = next;
     itemsByElement = new Map();
-    next.forEach((attached) => {
+    next.forEach((attached, id) => {
       itemsByElement.set(attached.element, attached);
+      passedItems.delete(id);
       correctDelegatedDisabled(attached);
     });
     return changed;
   };
 
   // The items the list shows and C# has not registered, but those of a list inside it.
-  const passedItems = new WeakSet<Element>();
-  const unregisteredItems = (): Element[] =>
-    [...element.querySelectorAll(LIST_ITEMS)].filter((item) => {
-      let list: (Element & { [attachedHandle]?: unknown }) | null = item.parentElement;
-      while (list !== null && list !== element && list[attachedHandle] === undefined) {
-        list = list.parentElement;
-      }
-      return (list === null || list === element) && !itemsByElement.has(item);
-    });
+  const isUnregistered = (item: Element): boolean => {
+    if (itemsByElement.has(item) || passedItems.has(item.id)) {
+      return false;
+    }
+    let list: (Element & { [attachedHandle]?: unknown }) | null = item.parentElement;
+    while (list !== null && list !== element && list[attachedHandle] === undefined) {
+      list = list.parentElement;
+    }
+    return list === null || list === element;
+  };
 
   let floatingPart: ListFloating | null = null;
   let referencePart: ListReference | null = null;
@@ -5672,9 +5676,9 @@ function attachList(
         if (channel.synchronous || [...items.values()].some((attached) => attached.index !== null)) {
           return false;
         }
-        return unregisteredItems().some((item) => !passedItems.has(item));
+        return [...element.querySelectorAll(LIST_ITEMS)].some(isUnregistered);
       },
-      passItems: () => unregisteredItems().forEach((item) => passedItems.add(item)),
+      passItems: () => [...element.querySelectorAll(LIST_ITEMS)].filter(isUnregistered).forEach((item) => passedItems.add(item.id)),
       relays: (event) =>
         handle.list().relayElement != null && event.key.startsWith('Arrow') && !isMainOrientationKey(event.key, orientationOf(handle.list())),
       opensSubmenu: (item) => itemsByElement.get(item)?.submenuTrigger === true,
