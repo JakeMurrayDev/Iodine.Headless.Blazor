@@ -4068,6 +4068,30 @@ describe('list navigation rows without a Base UI title (port)', () => {
       expect([queued, document.activeElement]).toEqual([true, harness.reference]);
     });
 
+    // ADR 04 Amendments 2026-12-25, "a list opened again as its closing ends": the `transitions` handle shows the popup in an observer of the open's batch.
+    it('port: on WebAssembly a list opened again as its closing ends takes the focus once its popup is shown', async () => {
+      const harness = app({ synchronous: true, items: ['one', 'two', 'three'], keepMounted: true, list: { focusItemOnOpen: true, selectedIndex: 1 } });
+      const list = menu(harness);
+      // The mouse moves over the list that closes, so the next focus of an item comes at once.
+      mouseMove(harness.item(2));
+      list.hidden = true;
+      // jsdom focuses what is not displayed too.
+      const item = harness.item(1);
+      item.focus = (options) => {
+        if (!list.hidden) {
+          HTMLElement.prototype.focus.call(item, options);
+        }
+      };
+      harness.reference.focus();
+      queueMicrotask(() => {
+        list.hidden = false;
+      });
+      harness.setOpen(true);
+      await settle();
+
+      expect(document.activeElement).toBe(item);
+    });
+
     it('port: a list opened again while it closes takes the focus once it shows', async () => {
       const harness = app({ items: ['one', 'two', 'three'], keepMounted: true, list: { focusItemOnOpen: true, selectedIndex: 1 } });
       const list = menu(harness);

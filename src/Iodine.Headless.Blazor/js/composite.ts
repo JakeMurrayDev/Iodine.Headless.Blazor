@@ -3400,6 +3400,12 @@ function awaitsStay(state: ListState, handle: ListHandle, item: HTMLElement): bo
     state.focusBehindReopen = land;
     return true;
   }
+  // ADR 04 Amendments 2026-12-25, "a list opened again as its closing ends": the popup is still `hidden`, and its `transitions` handle
+  // shows it in an observer of the open's batch. On WebAssembly the session hears the open in the same task, before that observer.
+  if (closest(item, '[hidden]') !== null) {
+    queueMicrotask(land);
+    return true;
+  }
   return false;
 }
 
