@@ -182,4 +182,42 @@
 
         cut.WaitForAssertion(() => Assert.Equal([1], inputsAtAnswer));
     }
+
+    // ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render"; the other parts are in Rendering/HeldAnswerTests.razor.
+    [Fact(DisplayName = "port: items of a list of several values pressed behind each other are all chosen, also where their renders are held back")]
+    [Trait("Requirement", "SEL-EVT-05")]
+    public async Task Items_pressed_behind_each_other_are_all_chosen()
+    {
+        List<string> asked = [];
+        IRenderedComponent<SelectHost> cut = RenderSelect(@<BusyScreen TValue="IReadOnlyList<string>" Context="screen">
+            <SelectRoot TValue="string" Multiple="true" Values="screen.Value ?? []" ValuesChanged="@(new EventCallback<IReadOnlyList<string>>(null, (IReadOnlyList<string> values) => { asked.Add(string.Join('+', values)); return screen.ValueChanged.InvokeAsync(values); }))">
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectPortal>
+                    <SelectPositioner AlignItemWithTrigger="false">
+                        <SelectPopup>
+                            <SelectItem Value="@("a")">a</SelectItem>
+                            <SelectItem Value="@("b")">b</SelectItem>
+                        </SelectPopup>
+                    </SelectPositioner>
+                </SelectPortal>
+            </SelectRoot>
+        </BusyScreen>);
+        await OpenAsync(cut);
+        SelectTwin positioner = SelectTwinOf("\"part\":\"positioner\"")!;
+        string[] ids = [.. cut.FindAll("[role=\"option\"]").Select(option => option.Id!)];
+        BusyScreen<IReadOnlyList<string>> screen = cut.FindComponent<BusyScreen<IReadOnlyList<string>>>().Instance;
+
+        await screen.WhileRendersAreHeldBackAsync(() =>
+        {
+            int number = 1;
+            foreach (int index in new[] { 0, 1, 0 })
+            {
+                positioner.OnActivate($$"""{"itemId":"{{ids[index]}}","number":{{number++}},"event":{{Click()}}}""");
+            }
+        });
+
+        cut.WaitForAssertion(() => Assert.Equal(["a", "a+b", "b"], asked));
+        Assert.Equal(["b"], screen.Value);
+        Assert.Equal(["false", "true"], cut.FindAll("[role=\"option\"]").Select(option => option.GetAttribute("aria-selected")));
+    }
 }

@@ -614,7 +614,7 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
 // ItemSlot<TValue> (UTL's equality over spans; never a HashSet<T>, the lesson of track 4 on the WebAssembly interpreter).
 /// <summary>The store of a combobox-family root, with its values and items.</summary>
 /// <typeparam name="TValue">The type of the items' values.</typeparam>
-internal sealed class ComboboxStore<TValue> : ComboboxStore
+internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwner
 {
     // AriaCombobox.tsx's INITIAL_LAST_HIGHLIGHT: nothing emitted yet.
     private static readonly bool s_nullable = default(TValue) is null || Nullable.GetUnderlyingType(typeof(TValue)) is not null;
@@ -834,6 +834,11 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
         valuesState = new Controlled<IReadOnlyList<TValue>>("Combobox", "selectedValue", logger, this);
         inputValueState = new Controlled<string>("Combobox", "inputValue", logger, this);
     }
+
+    // ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render".
+    /// <summary>Gets the values the next choice or removal starts from.</summary>
+    /// <value>What the last one asked for while the render that brings its answer is held back; otherwise, <see cref="SelectedValues"/>.</value>
+    private IReadOnlyList<TValue> LatestValues => valuesState.Latest ?? [];
 
     private bool Single => State.SelectionMode == ComboboxSelectionMode.Single;
 
@@ -1083,7 +1088,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
         if (Multiple)
         {
-            IReadOnlyList<TValue> current = SelectedValues;
+            IReadOnlyList<TValue> current = LatestValues;
             bool wasSelected = ItemEquality.Includes(current, value, inputs.IsItemEqualToValue);
             IReadOnlyList<TValue> next = wasSelected ? ItemEquality.RemoveItem(current, value, inputs.IsItemEqualToValue) : [.. current, value];
             if (!await SetSelectedValuesAsync(next, details))
@@ -1284,13 +1289,14 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     {
         // ComboboxInput.tsx:369-391: Backspace into an empty input removes the last rendered chip's value. The chips are the ones
         // C# has rendered: the page learns of a chip a round trip after it shows (ADR 04 Amendments 2026-12-23).
-        IReadOnlyList<TValue> current = SelectedValues;
+        IReadOnlyList<TValue> current = LatestValues;
         if (!Multiple || current.Count == 0)
         {
             return;
         }
 
-        int renderedChips = Chips?.Count ?? 0;
+        // The chips show the values before the last request while its answer is held back.
+        int renderedChips = valuesState.AwaitsAnswer ? 0 : Chips?.Count ?? 0;
         int removal = renderedChips > 0 ? renderedChips - 1 : current.Count - 1;
 
         // An application that renders more chips than values removes nothing, as Base UI's filter does.
@@ -1310,7 +1316,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
     /// <inheritdoc />
     public override async Task<ChangeEventDetails?> RemoveChipAsync(ComboboxChipContext chip, EventReason reason, EventSnapshot @event)
     {
-        IReadOnlyList<TValue> current = SelectedValues;
+        IReadOnlyList<TValue> current = LatestValues;
         if (!Multiple)
         {
             return null;
@@ -2055,6 +2061,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore
 
     /// <summary>Applies a controlled value the consumer changed between parameter sets.</summary>
     public void OnControlledSelectionChanged() => OnSelectionCommitted();
+
+    /// <inheritdoc />
+    Task IControlledValueOwner.ReachAnswerAsync(object state) => ReferenceEquals(state, valuesState) ? ReachRenders?.Invoke() ?? Task.CompletedTask : Task.CompletedTask;
 
     /// <inheritdoc />
     /// <remarks>

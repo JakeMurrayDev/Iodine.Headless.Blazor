@@ -22,7 +22,7 @@ namespace Iodine.Headless.Blazor;
 //   never on the first one nor while no item has a value.
 /// <summary>Holds the state of one select whose values are <typeparamref name="TValue"/>.</summary>
 /// <typeparam name="TValue">The type of the select's values.</typeparam>
-internal sealed class SelectStore<TValue> : SelectStore
+internal sealed class SelectStore<TValue> : SelectStore, IControlledValueOwner
 {
     private static readonly IReadOnlyList<TValue> s_empty = [];
     private static readonly bool s_nullableValue = ValueNull.IsNull(default(TValue));
@@ -100,6 +100,10 @@ internal sealed class SelectStore<TValue> : SelectStore
 
     /// <summary>Gets the multiple-mode values; the shared empty list when nothing is selected.</summary>
     public IReadOnlyList<TValue> Values => ValuesState.Value ?? s_empty;
+
+    // ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render".
+    /// <summary>Gets or sets the wait for the renders asked for so far, which the hidden inputs supply.</summary>
+    public Func<Task>? ReachRenders { get; set; }
 
     /// <summary>Gets a value indicating whether the single-mode value is a value, rather than Base UI's <c>null</c>.</summary>
     public bool HasValue => ValueState.IsControlled || defaultSupplied || committedOnce;
@@ -451,9 +455,10 @@ internal sealed class SelectStore<TValue> : SelectStore
 
         if (state.Multiple)
         {
-            IReadOnlyList<TValue> current = Values;
+            IReadOnlyList<TValue> current = ValuesState.Latest ?? s_empty;
             TValue itemValue = registration.Slot.Value;
-            IReadOnlyList<TValue> next = IsSelected(registration.Slot) ? ItemEquality.RemoveItem(current, itemValue, Comparer) : Append(current, itemValue);
+            bool selected = registration.Slot.Present && ItemEquality.Includes(current, itemValue, Comparer);
+            IReadOnlyList<TValue> next = selected ? ItemEquality.RemoveItem(current, itemValue, Comparer) : Append(current, itemValue);
             await RequestValuesAsync(next, new ChangeEventDetails(EventReason.ItemPress, snapshot));
             return;
         }
@@ -555,6 +560,9 @@ internal sealed class SelectStore<TValue> : SelectStore
             closingTextsChanged = UpdateTexts();
         }
     }
+
+    /// <inheritdoc />
+    Task IControlledValueOwner.ReachAnswerAsync(object state) => ReferenceEquals(state, ValuesState) ? ReachRenders?.Invoke() ?? Task.CompletedTask : Task.CompletedTask;
 
     // Issue 311: the closed sync moves the selected index a value changed while open left behind, and the text the next
     // aligned placement measures moves with it, in the same write.

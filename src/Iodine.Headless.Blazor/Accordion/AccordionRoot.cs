@@ -51,13 +51,15 @@ public static class AccordionRootDataAttributes
 /// initialized.
 /// </remarks>
 [CascadingTypeParameter(nameof(TValue))]
-public sealed partial class AccordionRoot<TValue> : PartBase<AccordionRootState<TValue>>
+public sealed partial class AccordionRoot<TValue> : PartBase<AccordionRootState<TValue>>, IControlledValueOwner
 {
     private const string DefaultTag = "div";
 
     private readonly RenderFragment renderPart;
     private readonly Action committed;
     private AccordionRootContext<TValue>? context;
+    private RenderTurn? turn;
+    private bool disposed;
     private CompositeListBehavior? list;
     private RenderFragment? cascade;
     private RenderFragment? cascadedContent;
@@ -249,6 +251,8 @@ public sealed partial class AccordionRoot<TValue> : PartBase<AccordionRootState<
     /// <inheritdoc />
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
+        turn?.Rendered();
+
         // Base UI's provider wraps the root's element; the cascade is fixed and the items listen (ADR 16 rule 9).
         builder.OpenComponent<CascadingValue<AccordionRootContext<TValue>>>(0);
         builder.AddComponentParameter(1, nameof(CascadingValue<AccordionRootContext<TValue>>.Value), context);
@@ -268,6 +272,8 @@ public sealed partial class AccordionRoot<TValue> : PartBase<AccordionRootState<
     {
         if (disposing)
         {
+            disposed = true;
+            turn?.Rendered();
             list?.Dispose();
         }
 
@@ -279,6 +285,9 @@ public sealed partial class AccordionRoot<TValue> : PartBase<AccordionRootState<
     {
         list!.AddAttributes(attributes, Id);
     }
+
+    /// <inheritdoc />
+    Task IControlledValueOwner.ReachAnswerAsync(object state) => disposed ? Task.CompletedTask : (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
 
     // ACC-EDGE-01 (the PRG-EDGE-01 precedent: `Iodine: ` for `Base UI: `, the part names for the context names).
     internal static InvalidOperationException MissingRoot() =>

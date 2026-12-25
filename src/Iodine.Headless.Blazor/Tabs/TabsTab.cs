@@ -440,12 +440,12 @@ public sealed partial class TabsTab<TValue> : PartBase<TabsTabState>
     // active or disabled tab (TAB-PTR-02/03).
     private Task<bool> Request(EventSnapshot snapshot, TabsActivationDirection direction)
     {
-        if (Disabled || IsActive)
+        if (Disabled || root!.IsLatest(Value))
         {
             return Task.FromResult(false);
         }
 
-        return root!.Request(Value, new TabsChangeEventDetails(EventReason.None, direction, snapshot));
+        return root.Request(Value, new TabsChangeEventDetails(EventReason.None, direction, snapshot));
     }
 
     private DecisionPolicy DecideActivation(EventSnapshot snapshot, TabsActivationDirection direction)

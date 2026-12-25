@@ -19,6 +19,7 @@ using Iodine.Headless.Blazor.Fixtures.Client.FieldsetFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.FloatingFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.FocusManagerFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.FormFixtures;
+using Iodine.Headless.Blazor.Fixtures.Client.HeldPresses;
 using Iodine.Headless.Blazor.Fixtures.Client.InputFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.ListValuesFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.Interactions;
@@ -71,6 +72,7 @@ public static class FixtureCatalog
         ["interactions-mousedown"] = new(typeof(InteractionsMouseDownFixture)),
         ["interactions-platform-flags"] = new(typeof(InteractionsPlatformFlagsFixture)),
         ["keep-alive"] = new(typeof(KeepAliveFixture)),
+        ["held-presses"] = new(typeof(HeldPressesFixture)),
         ["soak"] = new(typeof(SoakFixtures.SoakFixture)),
         ["element-change"] = new(typeof(ElementChangeFixtures.ElementChangeFixture)),
         ["button-behavior"] = new(typeof(ButtonBehaviorFixture)),

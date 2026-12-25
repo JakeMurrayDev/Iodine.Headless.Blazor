@@ -310,6 +310,10 @@ internal sealed class CheckableFieldBehavior : IDisposable, IFieldControlSource,
     /// <summary>Records a render of the control, in a field or outside one.</summary>
     public void InputRendered() => turn?.Rendered();
 
+    /// <summary>Renders the control, behind every render asked for before it.</summary>
+    /// <returns>A completed task when the renderer ran the render at once; otherwise a task that completes after it.</returns>
+    public Task ReachRenderAsync() => disposed ? Task.CompletedTask : (turn ??= new RenderTurn(stateHasChanged)).ReachAsync();
+
     // ADR 04 Amendments 2026-12-24, "a submission waits for a box C# has yet to answer". The control's render follows every other one the
     // toggle asked for (the application's, which brings a controlled value back, and the group's), also where Blazor Server holds renders
     // back. The states go at once then: the after-renders that send them otherwise come once the page has acknowledged the renders.
@@ -322,8 +326,7 @@ internal sealed class CheckableFieldBehavior : IDisposable, IFieldControlSource,
             return;
         }
 
-        turn ??= new RenderTurn(stateHasChanged);
-        await turn.ReachAsync().ConfigureAwait(true);
+        await ReachRenderAsync().ConfigureAwait(true);
         if (!disposed)
         {
             SyncInput?.Invoke();

@@ -296,6 +296,6 @@ public sealed partial class CollapsibleTrigger : PartBase<CollapsibleTriggerStat
         }
 
         CollapsibleRootContext root = RootContext!;
-        return root.RequestOpenAsync(!root.State.Open, new ChangeEventDetails(EventReason.TriggerPress, EventSnapshot.FromEventArgs(e)));
+        return root.RequestOpenAsync(!root.LatestOpen, new ChangeEventDetails(EventReason.TriggerPress, EventSnapshot.FromEventArgs(e)));
     }
 }

@@ -1,0 +1,148 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.HeldPresses
+@using Iodine.Headless.Blazor.Fixtures.Client.ComboboxFixtures
+@inherits ComboboxL4FixtureBase
+
+@*
+    A `part` whose next value depends on the one before, with a value the page owns (ADR 05 Amendments 2026-12-25, "a request whose answer waits for a
+    render"): `toggle`, `toggles`, `accordion`, `collapsible`, `tabs`, `checkbox`, `switch`, `boxes`, `radios`, `menu` (its checkbox items), `select` and
+    `combobox` (several values). `busy`: a number on the page renders every 15 ms. At 200 ms each way more than ten render batches then wait for the
+    page's acknowledgement all the time, so Blazor Server holds the renders back, and the part gets the page's answer late. What the part asks for is recorded in `data-asked`, what
+    the page holds is in `data-held`.
+*@
+<FixtureContainer Name="held-presses" data-held="@held" @attributes="Records">
+    @if (QueryFlag("busy") == true)
+    {
+        <HeldPressesClock />
+    }
+    <div style="margin-top: 40px">
+        @switch (Part)
+        {
+            case "toggle":
+                <Toggle Pressed="on" PressedChanged="On" data-testid="a">a</Toggle>
+                break;
+            case "toggles":
+                <ToggleGroup Multiple="true" Value="several" ValueChanged="Several">
+                    <Toggle Value="a" data-testid="a">a</Toggle>
+                    <Toggle Value="b" data-testid="b">b</Toggle>
+                    <Toggle Value="c" data-testid="c">c</Toggle>
+                </ToggleGroup>
+                break;
+            case "accordion":
+                <AccordionRoot TValue="string" Multiple="true" Value="several" ValueChanged="Several">
+                    @foreach (string value in s_values)
+                    {
+                        <AccordionItem TValue="string" Value="value">
+                            <AccordionHeader><AccordionTrigger data-testid="@value">@value</AccordionTrigger></AccordionHeader>
+                        </AccordionItem>
+                    }
+                </AccordionRoot>
+                break;
+            case "collapsible":
+                <CollapsibleRoot Open="on" OpenChanged="On">
+                    <CollapsibleTrigger data-testid="a">a</CollapsibleTrigger>
+                </CollapsibleRoot>
+                break;
+            case "tabs":
+                <TabsRoot TValue="string" Value="one" ValueChanged="One">
+                    <TabsList>
+                        <TabsTab TValue="string" Value="@("a")" data-testid="a">a</TabsTab>
+                        <TabsTab TValue="string" Value="@("b")" data-testid="b">b</TabsTab>
+                    </TabsList>
+                </TabsRoot>
+                break;
+            case "checkbox":
+                <CheckboxRoot Checked="on" CheckedChanged="On" data-testid="a" style="@Box" />
+                break;
+            case "switch":
+                <SwitchRoot Checked="on" CheckedChanged="On" data-testid="a" style="@Box" />
+                break;
+            case "boxes":
+                <CheckboxGroup Value="several" ValueChanged="Several">
+                    @foreach (string value in s_values)
+                    {
+                        <CheckboxRoot Name="@value" data-testid="@value" style="@Box" />
+                    }
+                </CheckboxGroup>
+                break;
+            case "radios":
+                <RadioGroup TValue="string" Value="one" ValueChanged="One">
+                    @foreach (string value in s_values)
+                    {
+                        <RadioRoot TValue="string" Value="value" data-testid="@value" style="@Box" />
+                    }
+                </RadioGroup>
+                break;
+            case "menu":
+                <MenuRoot TPayload="NoPayload">
+                    <MenuTrigger data-testid="trigger">Menu</MenuTrigger>
+                    <MenuPortal>
+                        <MenuPositioner>
+                            <MenuPopup>
+                                @foreach (string value in s_values)
+                                {
+                                    <MenuCheckboxItem Checked="several.Contains(value)" CheckedChanged="@(shown => Several(shown ? [.. several, value] : [.. several.Where(other => other != value)]))" data-testid="@value">@value</MenuCheckboxItem>
+                                }
+                            </MenuPopup>
+                        </MenuPositioner>
+                    </MenuPortal>
+                </MenuRoot>
+                break;
+            case "select":
+                <SelectRoot TValue="string" Multiple="true" Values="several" ValuesChanged="Several">
+                    <SelectTrigger data-testid="trigger">Select</SelectTrigger>
+                    <SelectPortal>
+                        <SelectPositioner AlignItemWithTrigger="false">
+                            <SelectPopup>
+                                @foreach (string value in s_values)
+                                {
+                                    <SelectItem TValue="string" Value="value" data-testid="@value">@value</SelectItem>
+                                }
+                            </SelectPopup>
+                        </SelectPositioner>
+                    </SelectPortal>
+                </SelectRoot>
+                break;
+            case "combobox":
+                <ComboboxRoot TValue="string" Items="s_values" Multiple="true" Values="several" ValuesChanged="Several">
+                    <ComboboxInput />
+                    <ComboboxTrigger data-testid="trigger">Combobox</ComboboxTrigger>
+                    <ComboboxPortal>
+                        <ComboboxPositioner>
+                            <ComboboxPopup>
+                                <ComboboxList>
+                                    @foreach (string value in s_values)
+                                    {
+                                        <ComboboxItem TValue="string" Value="value" data-testid="@value">@value</ComboboxItem>
+                                    }
+                                </ComboboxList>
+                            </ComboboxPopup>
+                        </ComboboxPositioner>
+                    </ComboboxPortal>
+                </ComboboxRoot>
+                break;
+        }
+    </div>
+</FixtureContainer>
+
+@code {
+    private const string Box = "display: inline-block; width: 20px; height: 20px; border: 1px solid";
+    private static readonly string[] s_values = ["a", "b", "c"];
+    private bool on;
+    private string one = "a";
+    private IReadOnlyList<string> several = [];
+    private string held = "";
+
+    private string? Part => Query("part");
+
+    private void On(bool value) => Hold(on = value);
+
+    private void One(string value) => Hold(one = value);
+
+    private void Several(IReadOnlyList<string> values) => Hold(string.Join(',', several = values));
+
+    private void Hold(object value)
+    {
+        held = value.ToString()!;
+        Record("asked", held.Length == 0 ? "none" : held);
+    }
+}

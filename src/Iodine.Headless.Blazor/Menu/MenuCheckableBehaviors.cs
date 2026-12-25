@@ -67,7 +67,7 @@ internal sealed class MenuCheckboxItemBehavior
     /// <returns>A task that completes when the request has run.</returns>
     public async Task ToggleAsync(EventSnapshot snapshot)
     {
-        bool next = !Checked;
+        bool next = !(state?.Latest ?? false);
         if (await state!.RequestAsync(next, new ChangeEventDetails(EventReason.ItemPress, snapshot), onCheckedChange, checkedChanged))
         {
             itemContext.Update(Checked, itemContext.Disabled, itemContext.Highlighted);

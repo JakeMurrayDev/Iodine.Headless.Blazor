@@ -634,7 +634,7 @@ public sealed partial class RadioRoot<TValue> : PartBase<RadioRootState>, IRegis
     {
         // RDG-EVT-06: a click on the radio that is already selected is not a change (the native input fires no `change`);
         // C# holds the value, so this also covers a click that races a commit on Server.
-        if (IsChecked)
+        if (group is null ? IsChecked : group.IsLatest(Value))
         {
             return true;
         }

@@ -1,0 +1,43 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.HeldPresses
+@implements IDisposable
+
+@* A number that renders every 15 ms, as the figures of a live dashboard do between them: one render batch each. *@
+<output data-testid="clock">@ticks</output>
+
+@code {
+    private readonly CancellationTokenSource stopping = new();
+    private int ticks;
+
+    /// <inheritdoc />
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender && RendererInfo.IsInteractive)
+        {
+            _ = TickAsync();
+        }
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        stopping.Cancel();
+        stopping.Dispose();
+    }
+
+    private async Task TickAsync()
+    {
+        // The system clock, not the session's fake one, as in the keep-alive fixture.
+        using PeriodicTimer timer = new(TimeSpan.FromMilliseconds(15));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(stopping.Token))
+            {
+                ticks++;
+                await InvokeAsync(StateHasChanged);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+}

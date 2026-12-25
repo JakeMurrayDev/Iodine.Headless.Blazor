@@ -30,6 +30,14 @@ internal sealed class CheckboxGroupContext
     /// <value>The identities of the ticked members.</value>
     public IReadOnlyList<string> Value { get; private set; }
 
+    // ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render".
+    /// <summary>Gets the state that holds the group's value, which knows the last request while the render that brings its answer is held back.</summary>
+    public Controlled<IReadOnlyList<string>>? ValueState { get; init; }
+
+    /// <summary>Gets the value a box's request starts from.</summary>
+    /// <value>What the last request asked for while the render that brings its answer is held back; otherwise, <see cref="Value"/>.</value>
+    public IReadOnlyList<string> Latest => ValueState is { AwaitsAnswer: true } state ? state.Latest ?? [] : Value;
+
     /// <summary>Gets the identities of all members.</summary>
     /// <value>The list, or <see langword="null"/> when the group has no parent behavior.</value>
     public IReadOnlyList<string>? AllValues { get; private set; }

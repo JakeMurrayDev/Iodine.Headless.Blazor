@@ -257,6 +257,10 @@ internal sealed class AccordionItemContext<TValue> : AccordionItemContext, IAcco
         }
     }
 
+    // ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render".
+    /// <summary>Gets a value indicating whether the item is open in the value the next request starts from, which the next press turns around.</summary>
+    public bool LatestOpen => AccordionValues.Contains(Root.LatestValue, Identity);
+
     /// <summary>Gets or sets the consumer's callback that the item's request runs first.</summary>
     /// <value>The item's <c>OnOpenChange</c>; the latest one is always the one invoked.</value>
     public EventCallback<ValueChangeEventArgs<bool>> OnOpenChange { get; set; }

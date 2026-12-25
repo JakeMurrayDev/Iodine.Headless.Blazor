@@ -89,7 +89,7 @@ public static class SwitchRootDataAttributes
 /// Represents a control that turns a setting on or off: Base UI's <c>Switch.Root</c>, rendered as a <c>span</c> with
 /// <c>role="switch"</c> followed by the hidden inputs that take part in forms, native validation and label activation.
 /// </summary>
-public sealed partial class SwitchRoot : PartBase<SwitchRootState>
+public sealed partial class SwitchRoot : PartBase<SwitchRootState>, IControlledValueOwner
 {
     private const string DefaultTag = "span";
     private const string CheckboxType = "checkbox";
@@ -114,7 +114,6 @@ public sealed partial class SwitchRoot : PartBase<SwitchRootState>
     private string? controlId;
     private bool? renderedChecked;
     private int checkedRestores;
-    private int shownRestores;
     private SwitchRootState? state;
     private RenderFragment? cascade;
     private RenderFragment? cascadedContent;
@@ -511,14 +510,18 @@ public sealed partial class SwitchRoot : PartBase<SwitchRootState>
         builder.CloseElement();
     }
 
+    /// <inheritdoc />
+    Task IControlledValueOwner.ReachAnswerAsync(object state) => fieldBehavior!.ReachRenderAsync();
+
     // SWT-STA-02/03, SWT-EVT-01..07: the request of one toggle of the hidden input. `reported` is the input's new value from
     // the module's report; on WebAssembly the toggle is decided inside the click and the next value is the opposite of the
     // switch's, which the `dom` primitive keeps on the input. The result says whether the switch now shows what the box
     // shows; when it does not, the module reverts the box (WebAssembly) or the part restores it (RestoreInput).
     private async Task<bool> RequestToggleAsync(bool? reported, EventSnapshot snapshot)
     {
-        // A second press before the page has the restore of a refused one toggles the input back to what C# holds: it asks for the change again.
-        bool next = reported is { } shown && (shown != IsChecked || shownRestores == checkedRestores) ? shown : !IsChecked;
+        // ADR 04 Amendments 2026-12-25, "every press of a box counts": the page writes C#'s answers between the presses, so what the input
+        // shows after one says nothing about what was asked for.
+        bool next = !checkedState!.Latest;
         if (ReadOnly || EffectiveDisabled)
         {
             return IsChecked == (reported ?? next);
@@ -578,7 +581,6 @@ public sealed partial class SwitchRoot : PartBase<SwitchRootState>
         if (domHandle is { } handle && !handle.IsDisposed)
         {
             await handle.UpdateAsync(options);
-            shownRestores = Math.Max(shownRestores, options.CheckedRestores);
             return;
         }
 

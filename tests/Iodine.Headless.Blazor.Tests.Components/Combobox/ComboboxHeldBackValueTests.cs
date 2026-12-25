@@ -1,5 +1,6 @@
 using Bunit;
 using Iodine.Headless.Blazor.Interop;
+using Microsoft.AspNetCore.Components;
 
 // Family tests use the project's root namespace.
 namespace Iodine.Headless.Blazor.Tests.Components;
@@ -59,6 +60,32 @@ public sealed class ComboboxHeldBackValueTests : IDisposable
         Assert.Equal(["highlight", "answer"], await SentWhileEmptiedAsync(screen, ""));
     }
 
+    // ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render"; the other parts are in Rendering/HeldAnswerTests.razor.
+    [Theory(DisplayName = "port: every choice and removal behind another one starts from the values that one asked for, also where its render is held back")]
+    [Trait("Requirement", "CMB-PTR-05")]
+    [InlineData("Oslo Lima", "Bern+Oslo Bern+Oslo+Lima")]
+    [InlineData("Oslo Bern Oslo", "Bern+Oslo Oslo ")]
+    [InlineData("Oslo Backspace", "Bern+Oslo Bern")]
+    public async Task Every_choice_and_removal_starts_from_the_values_the_last_one_asked_for(string acts, string expected)
+    {
+        List<string> asked = [];
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = test.Context.Render<BusyScreen<IReadOnlyList<string>>>(p => p
+            .Add(x => x.Value, (IReadOnlyList<string>)["Bern"])
+            .Add(x => x.ChildContent, busy => Cities(busy, asked)));
+        ComboboxStore<string> store = (ComboboxStore<string>)(object)screen.FindComponent<ComboboxHarness>().Instance.Root!.Store;
+
+        await screen.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            foreach (string act in acts.Split(' '))
+            {
+                _ = act == "Backspace" ? store.RemoveLastAsync(new EventSnapshot()) : store.SelectAsync(act, new EventSnapshot());
+            }
+        });
+
+        Assert.Equal(expected, string.Join(' ', asked));
+        Assert.Equal(expected.Split(' ')[^1], string.Join('+', screen.Instance.Value));
+    }
+
     /// <summary>Types while the renders are held back, with a key that waits behind it, and names what the page is sent for them, in order.</summary>
     private async Task<IEnumerable<string>> SentWhileEmptiedAsync(IRenderedComponent<BusyScreen<string?>> screen, params string[] texts)
     {
@@ -96,6 +123,24 @@ public sealed class ComboboxHeldBackValueTests : IDisposable
 
     private void Type(string text, int number) => test.TwinOf(ComboboxTwin.InputPart).OnInputChange(
         $$"""{"text":"{{text}}","typed":true,"composing":false,"seq":{{number}},"event":{{ComboboxTestContext.InputEvent}}}""");
+
+    /// <summary>A Combobox whose values a screen holds, with what it asked the screen for.</summary>
+    private static RenderFragment Cities(BusyScreen<IReadOnlyList<string>> screen, List<string> asked) => builder =>
+    {
+        builder.OpenComponent<ComboboxHarness>(0);
+        builder.AddComponentParameter(1, nameof(ComboboxHarness.RootParameters), new Dictionary<string, object?>
+        {
+            ["Items"] = s_cities,
+            ["Multiple"] = true,
+            ["Values"] = screen.Value,
+            ["ValuesChanged"] = EventCallback.Factory.Create<IReadOnlyList<string>>(new object(), values =>
+            {
+                asked.Add(string.Join('+', values));
+                return screen.ValueChanged.InvokeAsync(values);
+            }),
+        });
+        builder.CloseComponent();
+    };
 
     /// <summary>A Combobox whose value a screen holds.</summary>
     private IRenderedComponent<BusyScreen<string?>> Screen(string value, bool refuses, bool multiple = false) =>

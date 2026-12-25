@@ -48,7 +48,7 @@ public static class CheckboxGroupDataAttributes
 /// <c>CheckboxGroup</c>, rendered as a <c>div</c> with <c>role="group"</c>. A <see cref="CheckboxRoot"/> with
 /// <see cref="CheckboxRoot.Parent"/> set ticks or clears all of them when <see cref="AllValues"/> lists them.
 /// </summary>
-public sealed partial class CheckboxGroup : PartBase<CheckboxGroupState>
+public sealed partial class CheckboxGroup : PartBase<CheckboxGroupState>, IControlledValueOwner
 {
     private const string DefaultTag = "div";
 
@@ -74,6 +74,7 @@ public sealed partial class CheckboxGroup : PartBase<CheckboxGroupState>
     private bool claimRegistered;
     private string? renderedLabelId;
     private string? renderedDescribedBy;
+    private RenderTurn? turn;
     private bool disposed;
 
     [Inject]
@@ -189,7 +190,7 @@ public sealed partial class CheckboxGroup : PartBase<CheckboxGroupState>
 
         // Design point G2: the registration id without a consumer id, drawn in render order and never rendered (CKG-API-06).
         registrationId = IdGenerator.Next();
-        context = new CheckboxGroupContext(CurrentValue, RequestAsync, OnBoxRendered) { ValueReaction = FlushValueReaction };
+        context = new CheckboxGroupContext(CurrentValue, RequestAsync, OnBoxRendered) { ValueState = valueState, ValueReaction = FlushValueReaction };
         participation = new EditContextParticipation(OnEditContextMessages);
         fieldScope = FieldContext;
         if (fieldScope is not null)
@@ -234,6 +235,7 @@ public sealed partial class CheckboxGroup : PartBase<CheckboxGroupState>
         if (disposing && !disposed)
         {
             disposed = true;
+            turn?.Rendered();
             participation?.Dispose();
             if (fieldScope is not null)
             {
@@ -252,6 +254,7 @@ public sealed partial class CheckboxGroup : PartBase<CheckboxGroupState>
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        turn?.Rendered();
         attributes.Set("role", "group");
         renderedLabelId = scope?.Label.Id;
         if (renderedLabelId is not null)
@@ -280,6 +283,9 @@ public sealed partial class CheckboxGroup : PartBase<CheckboxGroupState>
             attributes.Remove("aria-describedby");
         }
     }
+
+    /// <inheritdoc />
+    Task IControlledValueOwner.ReachAnswerAsync(object state) => disposed ? Task.CompletedTask : (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
 
     // CHK-EVT-09, CKG-EVT-01..05: the group's half of a box's request, with the box's details.
     private async Task<bool> RequestAsync(IReadOnlyList<string> next, ChangeEventDetails details)

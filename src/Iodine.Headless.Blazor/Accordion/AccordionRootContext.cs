@@ -108,6 +108,11 @@ internal sealed class AccordionRootContext<TValue> : AccordionRootContext
     /// <value>The current value; the shared empty list while none was given.</value>
     public IReadOnlyList<TValue> Value { get; private set; } = AccordionValues.Empty<TValue>();
 
+    // ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render".
+    /// <summary>Gets the value an item's request starts from.</summary>
+    /// <value>What the last request asked for while the render that brings its answer is held back; otherwise, <see cref="Value"/>.</value>
+    public IReadOnlyList<TValue> LatestValue => valueState.AwaitsAnswer ? valueState.Latest : Value;
+
     /// <summary>Gets a value indicating whether several items can be open at once.</summary>
     /// <value>The root's <c>Multiple</c> parameter.</value>
     public bool Multiple { get; private set; }
@@ -208,7 +213,7 @@ internal sealed class AccordionRootContext<TValue> : AccordionRootContext
     /// <returns>A task whose result is <see langword="true"/> when the request was not canceled.</returns>
     public Task<bool> RequestAsync(TValue identity, bool nextOpen, ChangeEventDetails details)
     {
-        IReadOnlyList<TValue> next = AccordionValues.Next(Value, identity, nextOpen, Multiple);
+        IReadOnlyList<TValue> next = AccordionValues.Next(LatestValue, identity, nextOpen, Multiple);
         if (!OnValueChange.HasDelegate && !ValueChanged.HasDelegate && !details.IsCanceled)
         {
             valueState.SetValueIfUncontrolled(next);

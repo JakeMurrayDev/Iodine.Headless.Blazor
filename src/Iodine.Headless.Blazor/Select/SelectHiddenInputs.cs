@@ -1,3 +1,4 @@
+using Iodine.Headless.Blazor.Rendering;
 using Iodine.Headless.Blazor.Store;
 using Iodine.Headless.Blazor.Utilities;
 using Microsoft.AspNetCore.Components;
@@ -23,6 +24,8 @@ internal sealed class SelectHiddenInputs<TValue> : ComponentBase, IDisposable
     private bool handedOver;
     private int questioned;
     private Action? questionReceived;
+    private RenderTurn? turn;
+    private Func<Task>? reachRenders;
     private int boxedVersion = -1;
     private object? formValue;
     private Func<object?>? getValue;
@@ -67,6 +70,8 @@ internal sealed class SelectHiddenInputs<TValue> : ComponentBase, IDisposable
         Store.FieldStateChanged += fieldChanged;
         questionReceived = StateHasChanged;
         Store.ValueQuestioned = questionReceived;
+        reachRenders = () => (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
+        Store.ReachRenders = reachRenders;
         getValue = GetFormValue;
         dirty = IsDirty;
         Root.Field.PendingValueReaction = FlushValueReaction;
@@ -75,6 +80,7 @@ internal sealed class SelectHiddenInputs<TValue> : ComponentBase, IDisposable
     /// <inheritdoc />
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
+        turn?.Rendered();
         SelectStore<TValue> store = Store;
         SelectStoreState state = store.State;
         SelectField field = Root.Field;
@@ -163,6 +169,13 @@ internal sealed class SelectHiddenInputs<TValue> : ComponentBase, IDisposable
         {
             Store.ValueQuestioned = null;
         }
+
+        if (Store.ReachRenders == reachRenders)
+        {
+            Store.ReachRenders = null;
+        }
+
+        turn?.Rendered();
     }
 
     // ADR 05 Amendments 2026-12-03: what this part's after-render reacts to, run before a blur's or a dismissal's commit.

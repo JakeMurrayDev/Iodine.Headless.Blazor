@@ -195,6 +195,7 @@ Source: `collapsible/panel/CollapsiblePanel.tsx:92-95,135-140`.
   Source: `collapsible/root/useCollapsibleRoot.ts:31-42`. Test: [L2] `CollapsibleRoot.test.tsx` "uncontrolled mode", "eventDetails.cancel() prevents opening while uncontrolled".
 - **COL-STA-03** — MUST. In consumer-owned mode, a trigger press calls `onOpenChange(!open, details)` and changes nothing; the state changes only when the consumer renders a new `open` value. A consumer-owned `open` that later becomes `undefined` falls back to the initial `defaultOpen` value (and logs COL-EDGE-05).
   Source: `collapsible/root/useCollapsibleRoot.ts:31-42`; `packages/utils/src/useControlled.ts:46,83-90`. Test: [L2] `CollapsibleRoot.test.tsx` "controlled trigger presses request open and close state changes", "does not change controlled open state without an external update".
+  Port note 2026-12-25 (ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render"; settled by the fix, not by the owner, who may overturn it): on a Server circuit whose renders are held back, `!open` is the inverse of what the press before it asked for. Test (added): [L2] `HeldAnswerTests` "port: every press of a part that opens or toggles asks for the opposite of what the last one asked for, also where its render is held back".
 
 ### 4.2 Mounted flag and transition status
 

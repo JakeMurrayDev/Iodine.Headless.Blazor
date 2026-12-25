@@ -1471,7 +1471,7 @@ On WebAssembly nothing is asked and nothing waits. Tests: [L2] `SelectItemActiva
 
 - *The answer.* The `button` module says in `OnToggle` that it awaits the toggle (`awaited`) when the input is in a form. The call's own answer is what it waits for: `ButtonTwin.OnToggle` returns a task that completes once the hidden inputs are on their way. The part renders behind every render the toggle asked for (`RenderTurn`), also where Blazor Server holds renders back, and then sends its input's state and those of its group at once, not from the after-renders, which come once the page has acknowledged the renders. A refused change is so restored after one round trip instead of two. A toggle outside a form says nothing and is answered as before.
 - *The hold.* The form's submission waits for the answer (`held-submit`), goes once with its button and the browser's check, and goes at once when the connection took the toggle or its answer (`whenLost`). Only a page with such a part loads the hold: the module imports it when it attaches one on Server, so a plain button loads no further script. It is the first `import()` in a module.
-- *A second press before the page has the restore.* The input still shows the refused press, so the second one turns it back to what C# holds, and the application was told `false` where WebAssembly says `true` again. While a restore is on its way, a Checkbox or a Switch takes such a report as the same request again.
+- *A second press before the page has the restore.* The input still shows the refused press, so the second one turns it back to what C# holds, and the application was told `false` where WebAssembly says `true` again. While a restore is on its way, a Checkbox or a Switch takes such a report as the same request again. (Replaced 2026-12-25, "every press of a box counts": what the input shows no longer decides.)
 - On WebAssembly the change is decided inside the press, so nothing is awaited.
 
 Tests: [L2] `AwaitedToggleTests`, `ButtonTwinContractTests` "port: the answer to a toggle the page awaits comes once the settler, called behind the event, completes; one it does not await has none"; [L3] `button.test.ts` "a form submitted behind a toggle of the hidden input"; [L4] `form.submit.spec.ts`, its `boxes` sequences at three speeds (`@coverage-wasm`).
@@ -2023,3 +2023,11 @@ Tests: [L3] `select.test.ts` "on Server a press on the application's button come
 - No browser title: which of the server's messages come together changes from run to run, and a title that made the timer late failed on the old code in 7 of 20 runs only.
 
 Test: [L3] `focus-manager.test.ts` "port: a focus manager that comes behind the reopen's request leaves its mark to the reopen".
+
+**2026-12-25, every press of a box counts (CHK-STA-04, SWT-STA-02; Checkbox, Switch; Server; from "a submission waits for a box C# has yet to answer" of 2026-12-24, never published; settled by the fix, not by the owner, who may overturn it).** Replaces that amendment's third point. The answer to each toggle writes the hidden input's state. Behind a second press that state is one press old, so the third press toggled the input from the wrong side, and C# took what the input then showed as the wish: three presses of Space within two round trips could leave the box as two do.
+
+- C# asks for the opposite of what it last asked for, whatever the input reports, as Base UI does with the state it holds. The report says that a press was made, and which event it was.
+- What it last asked for is known also while the render that brings the application's answer is held back (ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render").
+- The input's state is still written with each answer, so the last answer leaves it right.
+
+Tests: [L2] `AwaitedToggleTests` "port: every press asks for the opposite of what the box holds, whatever the hidden input shows by then", "port: a change the application does not take while renders are held back is put back once they have run"; [L4] `form.submit.spec.ts`, its `boxes` rows with several presses.

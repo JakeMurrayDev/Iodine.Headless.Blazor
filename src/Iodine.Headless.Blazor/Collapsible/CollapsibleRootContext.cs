@@ -80,6 +80,11 @@ internal sealed class CollapsibleRootContext : ComponentStore<CollapsibleRootSto
     /// </value>
     public bool PanelReportsStatus { get; set; }
 
+    // ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render".
+    /// <summary>Gets a value indicating whether the last request asked for the open state, which the next press turns around.</summary>
+    /// <value>What was asked for while the render that brings the consumer's answer is held back; otherwise, the open state.</value>
+    public bool LatestOpen => open.AwaitsAnswer ? open.Latest : State.Open;
+
     // ADR 04 Amendments 2026-12-03 (the pre-release audit's popup F3): the panel sends it with its options and judges each
     // exit report against it.
     /// <summary>Gets the number of times the open state has changed since the first parameter set.</summary>

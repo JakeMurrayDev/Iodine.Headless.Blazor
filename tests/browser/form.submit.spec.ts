@@ -59,6 +59,14 @@ const rows: Row[] = [
   [{ case: 'slider', keep: 'true' }, 'other', '@track @submit', 'volume=2', '5'],
 ];
 
+// Several presses of a box within a few round trips (ADR 04 Amendments 2026-12-25, "every press of a box counts"). rc.2 has them right.
+const presses: Row[] = [
+  [{ case: 'boxes' }, 'checkbox', 'Space Space Space ~ @submit', 'agree=on&size=small', 'agree=True'],
+  [{ case: 'boxes' }, 'checkbox', 'Space Space Space Space ~ @submit', 'size=small', 'agree=False'],
+  [{ case: 'boxes' }, 'checkbox', 'Space Space Space Space Space ~ @submit', 'agree=on&size=small', 'agree=True'],
+  [{ case: 'boxes' }, 'other', '@switch @switch @switch ~ @submit', 'mail=on&size=small', 'mail=True'],
+];
+
 /** What the form sent, as the browser would send it: behind the library's own listeners. */
 async function watchSubmits(page: Page): Promise<() => Promise<string[]>> {
   await page.evaluate(() => {
@@ -111,14 +119,24 @@ async function run(page: Page, mode: RenderMode, [query, focus, steps, sent, hea
 /** A row's page, as the titles name it. */
 const partOf = (query: Record<string, string>) => Object.entries(query).map(([name, value]) => (name === 'case' ? value : `${name}=${value}`)).join(' ');
 
-for (const row of rows) {
+/** Declares a row's titles, one per speed: the milliseconds a step and each way. */
+function define(row: Row, tag: string, speeds: number[][]): void {
   const [query, , steps, sent] = row;
-  // WebAssembly's own first list takes about 100 ms to come, as in `popup.reopen.spec.ts`.
-  for (const [pace, delay] of query.case === 'select' ? ([[110, 50], [110, 100], [220, 100]] as const) : ([[30, 50], [75, 100], [220, 100]] as const)) {
-    test(`port: ${partOf(query)}: ${steps}: the form sends "${sent}": ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+  for (const [pace, delay] of speeds as [number, number][]) {
+    test(`port: ${partOf(query)}: ${steps}: the form sends "${sent}": ${pace} ms a step, ${delay} ms each way`, { tag }, async ({ page, mode }) => {
       await run(page, mode, row, pace, delay);
     });
   }
+}
+
+for (const row of rows) {
+  const [query] = row;
+  // WebAssembly's own first list takes about 100 ms to come, as in `popup.reopen.spec.ts`.
+  define(row, '@coverage-wasm', query.case === 'select' ? [[110, 50], [110, 100], [220, 100]] : [[30, 50], [75, 100], [220, 100]]);
+}
+
+for (const row of presses) {
+  define(row, '@coverage', [[60, 50], [60, 150], [120, 150], [200, 300]]);
 }
 
 // The boxes load the hold behind their own script, on Server alone (ADR 04 Amendments 2026-12-25).

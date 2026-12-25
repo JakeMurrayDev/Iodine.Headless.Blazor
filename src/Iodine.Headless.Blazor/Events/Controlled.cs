@@ -43,6 +43,10 @@ public sealed class Controlled<T>
     private bool initialized;
     private bool isControlled;
     private bool controlledSupplied;
+
+    // Whether the parameters were set since the last request began, and the request whose answer waits for a render (HoldUntilAnswered).
+    private bool answered;
+    private HeldRequest? held;
     private T controlledValue = default!;
     private T uncontrolledValue = default!;
     private bool initialDefaultSupplied;
@@ -97,6 +101,14 @@ public sealed class Controlled<T>
     /// </value>
     public T Value => isControlled && controlledSupplied ? controlledValue : uncontrolledValue;
 
+    // ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render".
+    /// <summary>Gets a value indicating whether the render that brings the last request's answer is held back.</summary>
+    internal bool AwaitsAnswer => held is not null;
+
+    /// <summary>Gets the value the next request starts from.</summary>
+    /// <value>The value of the last request while the render that brings its answer is held back; otherwise, <see cref="Value"/>.</value>
+    internal T Latest => held is { } request ? request.Value : Value;
+
     /// <summary>
     /// Reads the value and default parameters from a parameter set.
     /// </summary>
@@ -127,6 +139,8 @@ public sealed class Controlled<T>
     {
         controlledSupplied = valueSupplied;
         controlledValue = valueSupplied ? value : default!;
+        answered = true;
+        held = null;
         if (!initialized)
         {
             initialized = true;
@@ -202,6 +216,7 @@ public sealed class Controlled<T>
     public Task<bool> NotifyAsync(T value, ChangeEventDetails details, EventCallback<ValueChangeEventArgs<T>> onValueChange)
     {
         ArgumentNullException.ThrowIfNull(details);
+        answered = !onValueChange.HasDelegate;
         if (!onValueChange.HasDelegate)
         {
             return details.IsCanceled ? s_falseTask : s_trueTask;
@@ -226,6 +241,7 @@ public sealed class Controlled<T>
         if (!valueChanged.HasDelegate)
         {
             SetValueIfUncontrolled(value);
+            HoldUntilAnswered(value);
             return Task.CompletedTask;
         }
 
@@ -283,8 +299,47 @@ public sealed class Controlled<T>
 
     private async Task CommitSlowAsync(T value, EventCallback<T> valueChanged)
     {
+        answered = false;
         await SynchronousPart(valueChanged.InvokeAsync(value));
         SetValueIfUncontrolled(value);
+        HoldUntilAnswered(value);
+    }
+
+    // Blazor Server holds renders back while ten batches wait for the page's acknowledgement, so the consumer has stored the value and its
+    // parameter comes later. A second request in between starts from what the first one asked for, as in Base UI, where the consumer has
+    // rendered by then. What the part shows stays the consumer's value.
+    /// <summary>Keeps the requested value as the <see cref="Latest"/> one until the render that brings the consumer's answer has run.</summary>
+    /// <param name="value">The value the consumer's callbacks received.</param>
+    private void HoldUntilAnswered(T value)
+    {
+        // No callback, no answer: a consumer without one renders nothing for the request.
+        if (answered || !isControlled || owner is not IControlledValueOwner part)
+        {
+            return;
+        }
+
+        Task answer = part.ReachAnswerAsync(this);
+        if (answer.IsCompleted)
+        {
+            return;
+        }
+
+        bool waits = ReferenceEquals(held?.Answer, answer);
+        held = new HeldRequest(value, answer);
+        if (!waits)
+        {
+            _ = TakeAnswerAsync(answer);
+        }
+    }
+
+    // A parameter has ended the wait by then; without one the consumer kept its value.
+    private async Task TakeAnswerAsync(Task answer)
+    {
+        await answer;
+        if (ReferenceEquals(held?.Answer, answer))
+        {
+            held = null;
+        }
     }
 
     private async Task<bool> RequestSlowAsync(
@@ -370,4 +425,6 @@ public sealed class Controlled<T>
             DevelopmentWarnings.Write(logger!, message);
         }
     }
+
+    private sealed record HeldRequest(T Value, Task Answer);
 }

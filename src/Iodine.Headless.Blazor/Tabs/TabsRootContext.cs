@@ -190,6 +190,10 @@ internal sealed class TabsRootContext<TValue> : TabsRootContext
     /// <value>The list's context, set once by the root.</value>
     public CompositeListContext? PanelList { get; init; }
 
+    // ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render".
+    /// <summary>Gets the state that holds the root's value, which knows the last request while the render that brings its answer is held back.</summary>
+    public Controlled<TValue>? ValueState { get; init; }
+
     // TAB-STA-04: the List's Tabs in document order, as the composite module last reported them.
     /// <summary>Gets the tabs of the root's list, in document order.</summary>
     /// <value>Empty until the list's first report.</value>
@@ -229,6 +233,11 @@ internal sealed class TabsRootContext<TValue> : TabsRootContext
 
         return HasSelection && !ValueNull.IsNull(Value) && Equality.StrictEquals(Value, value);
     }
+
+    /// <summary>Determines whether the tab with the given value is the one a press starts from.</summary>
+    /// <param name="value">The tab's value.</param>
+    /// <returns>Whether the last press asked for it while the render that brings its answer is held back; otherwise, <see cref="IsActive"/>.</returns>
+    public bool IsLatest(TValue value) => ValueState is { AwaitsAnswer: true } state ? Equality.StrictEquals(state.Latest, value) : IsActive(value);
 
     /// <summary>Takes the root's value and notifies the parts when it changed.</summary>
     /// <param name="value">The value.</param>

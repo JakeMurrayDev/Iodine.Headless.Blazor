@@ -27,6 +27,10 @@ internal sealed class ToggleGroupContext
     /// <value>The identities of the pressed toggles.</value>
     public IReadOnlyList<string> Value { get; private set; }
 
+    // ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render".
+    /// <summary>Gets the state that holds the group's value, which knows the last request while the render that brings its answer is held back.</summary>
+    public Controlled<IReadOnlyList<string>>? ValueState { get; init; }
+
     /// <summary>Gets a value indicating whether every toggle of the group is disabled.</summary>
     /// <value>The group's effective disabled state.</value>
     public bool Disabled { get; private set; }
@@ -46,19 +50,12 @@ internal sealed class ToggleGroupContext
     /// <summary>Determines whether the group's value holds an identity.</summary>
     /// <param name="identity">The toggle's identity.</param>
     /// <returns><see langword="true"/> when the value holds it.</returns>
-    public bool Contains(string identity)
-    {
-        IReadOnlyList<string> value = Value;
-        for (int i = 0; i < value.Count; i++)
-        {
-            if (string.Equals(value[i], identity, StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
+    public bool Contains(string identity) => Contains(Value, identity);
 
-        return false;
-    }
+    /// <summary>Determines whether the value the next request starts from holds an identity.</summary>
+    /// <param name="identity">The toggle's identity.</param>
+    /// <returns>Whether the last request's value does while the render that brings its answer is held back; otherwise, <see cref="Contains(string)"/>.</returns>
+    public bool ContainsLatest(string identity) => Contains(ValueState is { AwaitsAnswer: true } state ? state.Latest ?? [] : Value, identity);
 
     // TGG-EVT-01..05, TGL-EVT-05: the toggle's details instance reaches the group's callback unchanged.
     /// <summary>Runs the group's half of a toggle's request.</summary>
@@ -108,6 +105,19 @@ internal sealed class ToggleGroupContext
         builder.AddComponentParameter(3, nameof(CascadingValue<ToggleGroupContext>.ChildContent), content);
         builder.CloseComponent();
     };
+
+    private static bool Contains(IReadOnlyList<string> value, string identity)
+    {
+        for (int i = 0; i < value.Count; i++)
+        {
+            if (string.Equals(value[i], identity, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private void Notify()
     {
