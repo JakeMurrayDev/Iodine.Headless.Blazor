@@ -6,7 +6,7 @@
 @*
     The `form-comparison` page of the comparison with WebAssembly (tests/comparison/CONTEXT.md): one part of `case` in a form, among the controls a person
     goes to before and after it. `popup.reopen.spec.ts` presses its triggers. The cases, each with what it records:
-    - `select` (`value`, `multiple`): a Select named `city` (`value-changes`);
+    - `select` (`value`, `multiple`; `own`: the page holds the value, and the button `set` makes it Bern): a Select named `city` (`value-changes`);
     - `menu`: a Menu with items, a checkbox item and a submenu; `menu-filter`: a Menu with a filter (`clicks`: the items run, in order);
     - `menubar`: a Menubar whose first menu has two items and whose second has one (`clicks`);
     - `popover`, `dialog`: with a field (`inside`) and a Close in the popup; `dialog-select`: a Select at the end of a Dialog;
@@ -26,6 +26,10 @@
         {
             case "select":
                 @City
+                @if (QueryFlag("own") == true)
+                {
+                    <button type="button" data-testid="set" @onclick="@(() => city = "Bern")">Set</button>
+                }
                 break;
             case "menu":
                 <MenuRoot TPayload="NoPayload" @ref="menu" OnOpenChange="RecordOpenChange">
@@ -180,6 +184,7 @@
     private string size = "small";
     private IReadOnlyList<string> ports = [];
     private double volume = 2;
+    private string? city;
 
     private string? Off => QueryFlag("off") == true ? "no" : null;
 
@@ -246,6 +251,10 @@
     // A Select refuses the parameters of the mode it isn't in.
     private RenderFragment City => QueryFlag("multiple") == true
         ? @<SelectRoot TValue="string" @ref="select" Name="city" Multiple="true" OnValuesChange="@(args => Told(string.Join(',', args.Value ?? []), args.Details.Reason))" OnOpenChange="RecordOpenChange">
+            @Cities
+        </SelectRoot>
+        : QueryFlag("own") == true
+        ? @<SelectRoot TValue="string" @ref="select" Name="city" Value="city" OnValueChange="@(args => { Told(args.Value, args.Details.Reason); city = args.Value; })" OnOpenChange="RecordOpenChange">
             @Cities
         </SelectRoot>
         : @<SelectRoot TValue="string" @ref="select" Name="city" DefaultValue="@Query("value")" OnValueChange="@(args => Told(args.Value, args.Details.Reason))" OnOpenChange="RecordOpenChange">

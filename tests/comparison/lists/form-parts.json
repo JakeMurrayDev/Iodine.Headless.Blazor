@@ -11,6 +11,7 @@
   "roots": {
     "select": { "page": "form-comparison", "query": { "case": "select" }, "focus": "trigger" },
     "select value=Bern": { "page": "form-comparison", "query": { "case": "select", "value": "Bern" }, "focus": "trigger" },
+    "select own": { "page": "form-comparison", "query": { "case": "select", "own": "true" }, "focus": "trigger" },
     "select multiple": { "page": "form-comparison", "query": { "case": "select", "multiple": "true" }, "focus": "trigger" },
     "menu": { "page": "form-comparison", "query": { "case": "menu" }, "focus": "trigger" },
     "menu-filter": { "page": "form-comparison", "query": { "case": "menu-filter" }, "focus": "trigger" },
@@ -26,6 +27,21 @@
     "boxes off": { "page": "form-comparison", "query": { "case": "boxes", "off": "true" }, "focus": "other" }
   },
   "cells": {
+    "select own": [
+      "l @click:set",
+      "l @tap:set",
+      "o l @click:set",
+      "D D N @click:set",
+      "N D N @click:set",
+      "l N N @click:set",
+      "l @click:set @click:submit",
+      "D D N @click:set @click:submit",
+      "l @click:set o",
+      "D D N @click:set l",
+      "l T Space",
+      "D D N T Space",
+      "l @click:set @click:trigger D N"
+    ],
     "select": [
       "D D N",
       "N D N",
