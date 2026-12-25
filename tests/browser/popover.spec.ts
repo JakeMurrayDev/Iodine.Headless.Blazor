@@ -1189,7 +1189,7 @@ for (const [variant, name] of [['contained', 'contained triggers'], ['detached',
     });
 
     // The second review of the same fix: the trigger's guard had run, but the portal still hid the popup, so the focus stayed on it.
-    test('port: a Tab out of the trigger before the portal has loaded ends in the open popup', async ({ page, mode }) => {
+    test('port: a Tab out of the trigger before the portal has loaded ends in the open popup', { tag: '@coverage' }, async ({ page, mode }) => {
       const stalled = await stallModule(page, 'portal');
       await goto(page, mode, { before: 'plain', after: 'plain', defaultOpen: true, inside: 'input', afterTrigger: 'focus-target' });
       await page.getByTestId('trigger').focus();
@@ -1573,7 +1573,7 @@ test.describe('<Popover.Popup /> before its focus manager acts', () => {
   });
 
   for (const keepMounted of [false, true]) {
-    test(`port: a${keepMounted ? ' kept-mounted' : ''} popover closed before its focus manager attaches moves the focus to FinalFocus`, async ({ page, mode }) => {
+    test(`port: a${keepMounted ? ' kept-mounted' : ''} popover closed before its focus manager attaches moves the focus to FinalFocus`, { tag: keepMounted ? '@coverage-server' : [] }, async ({ page, mode }) => {
       const stalled = await stallModule(page, 'focus-manager');
       const fixture = await gotoPopupFixture(page, mode, 'popover-focus', { popupInputs: true, finalFocus: 'ref', keepMounted });
 

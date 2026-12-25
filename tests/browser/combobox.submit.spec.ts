@@ -9,17 +9,17 @@ import { expect, test } from './helpers/test';
 
 const CITIES = 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis';
 
-/** The root, the keys and presses (`@<test id>`, `#<name>` for a chip's remove button, `%<name>` for an option; `!<test id>` puts the focus there, `~<test id>` waits for it), what the form sends and what C# has heard by then. */
-const rows: [Record<string, string>, string, string, string][] = [
+/** The root, the keys and presses (`@<test id>`, `#<name>` for a chip's remove button, `%<name>` for an option; `!<test id>` puts the focus there, `~<test id>` waits for it), what the form sends and what C# has heard by then; and the milliseconds a step at which rc.2 has the row right on Server too. */
+const rows: [Record<string, string>, string, string, string, number?][] = [
   [{}, 'l ArrowDown Enter @submit', 'city=Oslo', 'Oslo:item-press'],
   [{}, 'l ArrowDown Enter Tab Enter', 'city=Oslo', 'Oslo:item-press'],
   [{}, 'l ArrowDown Enter Enter', 'city=Oslo', 'Oslo:item-press'],
   [{ required: 'true' }, 'l ArrowDown Enter @submit', 'city=Oslo', 'Oslo:item-press'],
   [{ autoHighlight: 'true' }, 'l Enter @submit', 'city=Oslo', 'Oslo:item-press'],
   [{}, 'l ArrowDown %Lima @submit', 'city=Lima', 'Lima:item-press'],
-  [{ defaultValue: 'Bern' }, 'ControlOrMeta+a Backspace @submit', 'city=', 'null:input-clear'],
-  [{ defaultValue: 'Bern' }, 'Escape @submit', 'city=', 'null:escape-key'],
-  [{ defaultValue: 'Bern', clear: 'true' }, '@clear @submit', 'city=', 'null:clear-press'],
+  [{ defaultValue: 'Bern' }, 'ControlOrMeta+a Backspace @submit', 'city=', 'null:input-clear', 220],
+  [{ defaultValue: 'Bern' }, 'Escape @submit', 'city=', 'null:escape-key', 220],
+  [{ defaultValue: 'Bern', clear: 'true' }, '@clear @submit', 'city=', 'null:clear-press', 220],
   [{ popupInput: 'true', trigger: 'true' }, '@trigger ~input l ArrowDown Enter @submit', 'city=Oslo', 'Oslo:item-press'],
   // A Tab out of the popup goes to the control behind the trigger.
   [{ popupInput: 'true', trigger: 'true' }, '@trigger ~input l ArrowDown Enter Tab Enter', 'city=Oslo', 'Oslo:item-press'],
@@ -28,9 +28,9 @@ const rows: [Record<string, string>, string, string, string][] = [
   [{ popupInput: 'true', trigger: 'true' }, '@trigger l ArrowDown Enter Tab Enter', 'city=Oslo', 'Oslo:item-press'],
   // A letter on the closed trigger chooses (ADR 04 Amendments 2026-12-24, "a submission waits for a letter that chooses on a closed
   // ComboboxTrigger").
-  [{ popupInput: 'true', trigger: 'true' }, '!trigger o @submit', 'city=Oslo', 'Oslo:none'],
-  [{ popupInput: 'true', trigger: 'true', defaultValue: 'Bern' }, '!trigger l Tab Enter', 'city=Lima', 'Lima:none'],
-  [{ trigger: 'true' }, '!trigger o @submit', 'city=Oslo', 'Oslo:none'],
+  [{ popupInput: 'true', trigger: 'true' }, '!trigger o @submit', 'city=Oslo', 'Oslo:none', 220],
+  [{ popupInput: 'true', trigger: 'true', defaultValue: 'Bern' }, '!trigger l Tab Enter', 'city=Lima', 'Lima:none', 220],
+  [{ trigger: 'true' }, '!trigger o @submit', 'city=Oslo', 'Oslo:none', 220],
   [{ case: 'chips', defaultValues: 'Bern' }, 'l ArrowDown Enter @submit', 'city=Bern&city=Oslo', 'Bern,Oslo:item-press'],
   [{ case: 'chips', defaultValues: 'Bern,Oslo' }, 'Backspace @submit', 'city=Bern', 'Bern:none'],
   [{ case: 'chips', defaultValues: 'Bern,Oslo' }, 'ArrowLeft Delete @submit', 'city=Bern', 'Bern:none'],
@@ -54,10 +54,10 @@ async function watchSubmits(page: Page): Promise<() => Promise<string[]>> {
   return () => page.evaluate(() => (window as unknown as { sent: string[] }).sent);
 }
 
-for (const [query, steps, sent, heard] of rows) {
+for (const [query, steps, sent, heard, inRc2] of rows) {
   for (const [pace, delay] of [[30, 50], [75, 100], [220, 100]] as const) {
     const root = Object.entries(query).map(([name, value]) => `${name}=${value}`).join(' ') || 'one value';
-    test(`port: ${root}: ${steps}: the form sends "${sent}": ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    test(`port: ${root}: ${steps}: the form sends "${sent}": ${pace} ms a step, ${delay} ms each way`, { tag: pace === inRc2 ? '@coverage' : '@coverage-wasm' }, async ({ page, mode }) => {
       if (mode === 'server') {
         await delayCircuit(page, delay);
       }

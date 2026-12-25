@@ -97,6 +97,17 @@ const rows: [keyof typeof ROOTS, string, Ending][] = [
   ['mode="list" with autoHighlight', 'l Enter x ControlOrMeta+Backspace y', { text: 'y', value: 'y:input-change', open: true }],
 ];
 
+// The mark of a row (ADR 11 Amendments 2026-11-19 and 2026-12-01). 1.0.0-rc.2 has most of them right on WebAssembly alone; these on Server too, or
+// on neither.
+const RIGHT_BEFORE = new Set([
+  'Combobox in a Dialog, with the value Bern: Backspace Escape',
+  'Combobox of several values with Bern, Oslo and Lima selected: ArrowLeft Backspace Backspace',
+  'Combobox with Bern selected: ControlOrMeta+a l e Backspace Escape Tab',
+  'Combobox: ArrowDown Tab Shift+Tab l ArrowDown Enter',
+]);
+const WRONG_BEFORE = new Set(['Combobox with a Trigger: @trigger Tab', 'Combobox with a Trigger: l Escape @trigger Tab']);
+const tagOf = (row: string): string | string[] => (WRONG_BEFORE.has(row) ? [] : RIGHT_BEFORE.has(row) ? '@coverage' : '@coverage-wasm');
+
 const input = (page: Page): Locator => page.getByTestId('input');
 
 /** @param first The one handle of the input that is waited for, where another script of the root's is held back. */
@@ -152,7 +163,7 @@ async function endsAs(page: Page, fixture: Locator, ending: Ending, quietMs: num
 
 for (const [root, keys, ending] of rows) {
   for (const [pace, delay] of [[15, 50], [130, 50], [75, 100]] as const) {
-    test(`port: ${root}: ${keys}: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    test(`port: ${root}: ${keys}: ${pace} ms a key, ${delay} ms each way`, { tag: tagOf(`${root}: ${keys}`) }, async ({ page, mode }) => {
       if (mode === 'server') {
         await delayCircuit(page, delay);
       }
@@ -195,7 +206,7 @@ const EXITS: [boolean, string, string[], string | null][] = [
 ];
 for (const [fades, steps, values, text] of EXITS) {
   for (const [pace, delay] of [[50, 50], [90, 50], [90, 100], [110, 100]] as const) {
-    test(`port: Combobox with its input in a popup ${fades ? 'that fades out' : 'without an exit animation'}: ${steps}: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    test(`port: Combobox with its input in a popup ${fades ? 'that fades out' : 'without an exit animation'}: ${steps}: ${pace} ms a key, ${delay} ms each way`, { tag: fades && steps === 'l Escape b' ? '@coverage' : '@coverage-wasm' }, async ({ page, mode }) => {
       if (mode === 'server') {
         await delayCircuit(page, delay);
       }
@@ -220,7 +231,7 @@ for (const [fades, steps, values, text] of EXITS) {
 // left; without a `@key` Blazor then gives the button the next chip.
 for (const keyed of [true, false]) {
   for (const [pace, delay] of [[30, 100], [150, 100], [400, 50]] as const) {
-    test(`port: the remove buttons of two chips ${keyed ? 'with' : 'without'} a @key, pressed one after the other, remove those chips: ${pace} ms a press, ${delay} ms each way`, { tag: keyed ? '@coverage-wasm' : [] }, async ({ page, mode }) => {
+    test(`port: the remove buttons of two chips ${keyed ? 'with' : 'without'} a @key, pressed one after the other, remove those chips: ${pace} ms a press, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
       if (mode === 'server') {
         await delayCircuit(page, delay);
       }
@@ -366,7 +377,7 @@ for (const [title, root, sequences] of [
 ] as const) {
   for (const [keys, ending] of Object.entries(sequences)) {
     for (const [pace, delay] of [[30, 50], [75, 100]] as const) {
-      test(`port: ${title}: ${keys}: ${pace} ms a key, ${delay} ms each way, the combobox script late`, { tag: [] }, async ({ page, mode }) => {
+      test(`port: ${title}: ${keys}: ${pace} ms a key, ${delay} ms each way, the combobox script late`, { tag: title === 'Autocomplete' && keys === 'l Escape' ? '@coverage' : [] }, async ({ page, mode }) => {
         await holdBack(page, 'combobox');
         const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
         const fixture = await open(page, mode, { fixture: 'combobox-comparison', query: { case: root } }, 'composite');
@@ -403,7 +414,7 @@ for (const [title, root, keys, ending] of [
 
 // A list without a popup, in a Dialog: the arrows waited for a popup that never came, and were dropped.
 for (const script of ['combobox', 'composite']) {
-  test(`port: Combobox whose list shows in a Dialog: ArrowDown ArrowDown: 30 ms a key, 50 ms each way, the ${script} script late`, { tag: [] }, async ({ page, mode }) => {
+  test(`port: Combobox whose list shows in a Dialog: ArrowDown ArrowDown: 30 ms a key, 50 ms each way, the ${script} script late`, { tag: script === 'combobox' ? '@coverage' : [] }, async ({ page, mode }) => {
     await holdBack(page, script);
     const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
     await page.goto(`/${mode}/combobox-root-c?case=dialog-inline`);
@@ -463,7 +474,7 @@ for (const root of ['one', 'auto'] as const) {
 // A press on an item comes after the keys before it: the letters of keys that still wait are not written behind its label.
 for (const root of ['mode="inline"', 'mode="both" with autoHighlight'] as const) {
   for (const [pace, delay] of [[15, 50], [75, 100]] as const) {
-    test(`port: ${root}: a press on an item right behind ArrowDown and a letter chooses it, with its label as the text: ${pace} ms a key, ${delay} ms each way`, { tag: root === 'mode="inline"' ? '@coverage-wasm' : [] }, async ({ page, mode }) => {
+    test(`port: ${root}: a press on an item right behind ArrowDown and a letter chooses it, with its label as the text: ${pace} ms a key, ${delay} ms each way`, { tag: root === 'mode="inline"' ? '@coverage' : [] }, async ({ page, mode }) => {
       test.skip(mode === 'wasm' && root !== 'mode="inline"', 'there the letter, behind the label and its completion, has emptied the list before the press');
       if (mode === 'server') {
         await delayCircuit(page, delay);
@@ -523,7 +534,7 @@ async function hold(page: Page, key: string, until: () => Promise<boolean>): Pro
 }
 
 for (const delay of [50, 100]) {
-  test(`port: a Backspace held on the chips and let go removes no more of them: ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+  test(`port: a Backspace held on the chips and let go removes no more of them: ${delay} ms each way`, { tag: '@coverage' }, async ({ page, mode }) => {
     if (mode === 'server') {
       await delayCircuit(page, delay);
     }
@@ -536,7 +547,7 @@ for (const delay of [50, 100]) {
     expect(await chips.count()).toBeGreaterThanOrEqual(left - 1);
   });
 
-  test(`port: an ArrowDown held behind an emptied text and let go stays on its item, which Enter chooses: ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+  test(`port: an ArrowDown held behind an emptied text and let go stays on its item, which Enter chooses: ${delay} ms each way`, { tag: '@coverage' }, async ({ page, mode }) => {
     if (mode === 'server') {
       await delayCircuit(page, delay);
     }
@@ -558,7 +569,7 @@ for (const delay of [50, 100]) {
 const LATER = 1_500;
 for (const [pace, delay] of [[15, 50], [75, 100]] as const) {
   for (const keys of ['l ArrowDown Enter', 'l Backspace ArrowDown Enter', 'l Escape ArrowDown Enter']) {
-    test(`port: Clear pressed right behind ${keys} leaves no value: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    test(`port: Clear pressed right behind ${keys} leaves no value: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage' }, async ({ page, mode }) => {
       if (mode === 'server') {
         await delayCircuit(page, delay);
       }
@@ -575,7 +586,7 @@ for (const [pace, delay] of [[15, 50], [75, 100]] as const) {
     });
   }
 
-  test(`port: the remove button of a chip pressed right behind l ArrowDown Enter removes it for good: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+  test(`port: the remove button of a chip pressed right behind l ArrowDown Enter removes it for good: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage' }, async ({ page, mode }) => {
     if (mode === 'server') {
       await delayCircuit(page, delay);
     }
@@ -588,7 +599,7 @@ for (const [pace, delay] of [[15, 50], [75, 100]] as const) {
     expect((await recorded(fixture, 'data-value-changes')).at(-1)).not.toContain('Oslo');
   });
 
-  test(`port: a paste behind a select-all that waits replaces the text: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode, browserName }) => {
+  test(`port: a paste behind a select-all that waits replaces the text: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage' }, async ({ page, mode, browserName }) => {
     test.skip(browserName !== 'chromium', 'the clipboard needs a click or a permission in the other browsers');
     if (mode === 'server') {
       await delayCircuit(page, delay);
@@ -768,7 +779,7 @@ const PAUSED: [string, Root, Ending][] = [
 ];
 for (const [name, root, ending] of PAUSED) {
   for (const [delay, pause] of [[50, 300], [100, 450], [100, 600], [150, 750]] as const) {
-    test(`port: ${name}: l Escape, ${pause} ms, ArrowDown Enter: ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    test(`port: ${name}: l Escape, ${pause} ms, ArrowDown Enter: ${delay} ms each way`, { tag: name === 'Combobox whose application refuses the close an Escape asks for' ? '@coverage' : '@coverage-wasm' }, async ({ page, mode }) => {
       if (mode === 'server') {
         await delayCircuit(page, delay);
       }
@@ -915,7 +926,7 @@ async function compose(page: Page, text: string): Promise<void> {
 
 for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ...CLEARED, ...REMOVED, ...EMPTIED, ...PRESSED, ...ESCAPED, ...SHORTCUTS, ...INSIDE, ...COMPOSED]) {
   for (const [pace, delay] of [[75, 50], [150, 50], [90, 100], [220, 100]] as const) {
-    test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode, browserName }) => {
+    test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: tagOf(`${name}: ${steps}`) }, async ({ page, mode, browserName }) => {
       test.skip(/[\^+](?=[^\x00-\x7f])/.test(steps) && browserName !== 'chromium', 'the DevTools protocol makes the text');
       if (mode === 'server') {
         await delayCircuit(page, delay);
@@ -1013,7 +1024,7 @@ for (const [pace, delay] of [[30, 50], [75, 50], [90, 50], [105, 50], [90, 100],
 // The same comparison (ADR 04 Amendments 2026-12-24, "an application that moves the focus ends a held Enter too"): in Base UI the arrow and the
 // Enter go to the field the application chose. Here they came before it could.
 for (const [pace, delay] of [[15, 50], [30, 100], [75, 100]] as const) {
-  test(`port: the keys before the focus an application moves on typed text choose nothing: l ArrowDown Enter: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+  test(`port: the keys before the focus an application moves on typed text choose nothing: l ArrowDown Enter: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage' }, async ({ page, mode }) => {
     if (mode === 'server') {
       await delayCircuit(page, delay);
     }

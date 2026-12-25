@@ -994,7 +994,7 @@ test.describe('<Combobox.Root />', () => {
     // (combobox.root-a.spec.ts, the virtualized restore while the page answers late). Enter then met an open list with nothing
     // highlighted and closed it with no choice; Base UI chooses the selected item again (ComboboxInput.tsx:404-418). The page
     // answers C#'s calls 400 ms late here; WebAssembly has no circuit.
-    test('port: Enter after a cleared query chooses the selected item again and submits nothing, while the page answers late', async ({ page, mode }) => {
+    test('port: Enter after a cleared query chooses the selected item again and submits nothing, while the page answers late', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
       await delayCircuitMessages(page, 0, 'EndInvokeJSFromDotNet', 400);
       const box = await gotoRoot(page, mode, { items: 'Bern|Oslo|Lima', defaultValue: 'Oslo', popupInput: true, trigger: true, form: true });
       await page.getByTestId('trigger').click();

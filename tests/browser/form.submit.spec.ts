@@ -7,14 +7,14 @@ import { expect, test, type RenderMode } from './helpers/test';
 // 2026-12-24). In Base UI the value has changed by then. On Server C# changes it a round trip later, so the form sent the value from
 // before the press, and the application heard of the submission first. `combobox.submit.spec.ts` has the rows of a Combobox.
 
-/** The page, the control that has the focus first, the keys and presses (`@<test id>`; `=<text>` for an item, once it shows; `~` for a pause), what the form sends and what C# has heard by then. */
-type Row = [query: Record<string, string>, focus: string, steps: string, sent: string, heard: string];
+/** The page, the control that has the focus first, the keys and presses (`@<test id>`; `=<text>` for an item, once it shows; `~` for a pause), what the form sends and what C# has heard by then; and the speeds (`<step>/<one way>`) at which rc.2 has the row right on Server too. */
+type Row = [query: Record<string, string>, focus: string, steps: string, sent: string, heard: string, inRc2?: string];
 const rows: Row[] = [
-  [{ case: 'number' }, 'input', '@increment @submit', 'amount=6', '6'],
+  [{ case: 'number' }, 'input', '@increment @submit', 'amount=6', '6', '30/50 75/100 220/100'],
   [{ case: 'number' }, 'input', '@increment Enter', 'amount=6', '6'],
   [{ case: 'number' }, 'input', '@increment @increment Enter', 'amount=7', '7'],
-  [{ case: 'number' }, 'input', '@decrement @submit', 'amount=4', '4'],
-  [{ case: 'number' }, 'input', '7 @increment Enter', 'amount=58', '58'],
+  [{ case: 'number' }, 'input', '@decrement @submit', 'amount=4', '4', '30/50 75/100 220/100'],
+  [{ case: 'number' }, 'input', '7 @increment Enter', 'amount=58', '58', '30/50 75/100'],
   [{ case: 'number', max: '6' }, 'input', '@increment Enter', 'amount=6', '6'],
   [{ case: 'select' }, 'trigger', 'ArrowDown ArrowDown Enter @submit', 'city=Oslo', 'Oslo'],
   [{ case: 'select' }, 'trigger', 'ArrowDown ArrowDown Enter Tab Tab Enter', 'city=Oslo', 'Oslo'],
@@ -38,30 +38,30 @@ const rows: Row[] = [
   [{ case: 'select', own: 'true' }, 'trigger', 'ArrowDown ArrowDown Enter Tab Enter ~ @submit', 'city=Bern', 'Oslo'],
   // So do the other fields: a number, a box, a slider and a text, each changed more often than Blazor renders ahead of the page.
   [{ case: 'number', own: 'true' }, 'input', 'ArrowUp '.repeat(12) + '@set ~ @submit', 'amount=40', '17'],
-  [{ case: 'boxes', own: 'true' }, 'checkbox', 'Space '.repeat(11) + '@set ~ @submit', 'size=small', 'agree=True'],
-  [{ case: 'slider', own: 'true' }, 'other', '@track ' + 'ArrowRight ArrowLeft '.repeat(6) + '@set ~ @submit', 'volume=1', '5'],
-  [{ case: 'input', own: 'true' }, 'note', 'End ' + 'b '.repeat(12) + '@set ~ @submit', 'note=set', 'a' + 'b'.repeat(12)],
+  [{ case: 'boxes', own: 'true' }, 'checkbox', 'Space '.repeat(11) + '@set ~ @submit', 'size=small', 'agree=True', '15/50 15/150'],
+  [{ case: 'slider', own: 'true' }, 'other', '@track ' + 'ArrowRight ArrowLeft '.repeat(6) + '@set ~ @submit', 'volume=1', '5', '15/50'],
+  [{ case: 'input', own: 'true' }, 'note', 'End ' + 'b '.repeat(12) + '@set ~ @submit', 'note=set', 'a' + 'b'.repeat(12), '15/150 60/150'],
   // A refused change (`cancel`) and one that is not applied (`keep`), the value of an unchecked box (`off`), and a group's parent box.
-  [{ case: 'boxes' }, 'other', '@checkbox @submit', 'agree=on&size=small', 'agree=True'],
+  [{ case: 'boxes' }, 'other', '@checkbox @submit', 'agree=on&size=small', 'agree=True', '30/50 75/100 220/100'],
   [{ case: 'boxes' }, 'other', '@all @submit', 'size=small&lima=Lima&oslo=Oslo', 'Lima,Oslo'],
   [{ case: 'boxes' }, 'other', '@lima @all @submit', 'size=small&lima=Lima&oslo=Oslo', 'Lima,Oslo'],
   [{ case: 'boxes', cancel: 'true' }, 'other', '@checkbox @submit', 'size=small', 'agree=True'],
   [{ case: 'boxes', cancel: 'true' }, 'other', '@checkbox @checkbox @submit', 'size=small', 'agree=True'],
   [{ case: 'boxes', cancel: 'true' }, 'other', '@switch @submit', 'size=small', 'mail=True'],
-  [{ case: 'boxes', cancel: 'true' }, 'other', '@large @submit', 'size=small', 'large'],
-  [{ case: 'boxes', cancel: 'true' }, 'other', '@all @submit', 'size=small', 'Lima,Oslo'],
+  [{ case: 'boxes', cancel: 'true' }, 'other', '@large @submit', 'size=small', 'large', '220/100'],
+  [{ case: 'boxes', cancel: 'true' }, 'other', '@all @submit', 'size=small', 'Lima,Oslo', '30/50 75/100 220/100'],
   [{ case: 'boxes', keep: 'true' }, 'other', '@checkbox @submit', 'size=small', 'agree=True'],
   [{ case: 'boxes', keep: 'true' }, 'other', '@switch @submit', 'size=small', 'mail=True'],
-  [{ case: 'boxes', keep: 'true' }, 'other', '@large @submit', 'size=small', 'large'],
+  [{ case: 'boxes', keep: 'true' }, 'other', '@large @submit', 'size=small', 'large', '220/100'],
   [{ case: 'boxes', keep: 'true' }, 'other', '@lima @submit', 'size=small', 'Lima'],
-  [{ case: 'boxes', off: 'true' }, 'other', '@checkbox @submit', 'agree=on&mail=no&size=small', 'agree=True'],
-  [{ case: 'boxes', off: 'true' }, 'other', '@switch @submit', 'agree=no&mail=on&size=small', 'mail=True'],
+  [{ case: 'boxes', off: 'true' }, 'other', '@checkbox @submit', 'agree=on&mail=no&size=small', 'agree=True', '220/100'],
+  [{ case: 'boxes', off: 'true' }, 'other', '@switch @submit', 'agree=no&mail=on&size=small', 'mail=True', '220/100'],
   // The slider shows the new value at once, a refused one until C# has answered.
-  [{ case: 'slider' }, 'other', '@track @submit', 'volume=5', '5'],
-  [{ case: 'slider' }, 'other', '@track ArrowRight Enter', 'volume=6', '6'],
-  [{ case: 'slider', cancel: 'true' }, 'other', '@track @submit', 'volume=2', '5'],
-  [{ case: 'slider', cancel: 'true' }, 'other', '@track Enter', 'volume=2', '5'],
-  [{ case: 'slider', keep: 'true' }, 'other', '@track @submit', 'volume=2', '5'],
+  [{ case: 'slider' }, 'other', '@track @submit', 'volume=5', '5', '30/50 75/100 220/100'],
+  [{ case: 'slider' }, 'other', '@track ArrowRight Enter', 'volume=6', '6', '30/50 75/100 220/100'],
+  [{ case: 'slider', cancel: 'true' }, 'other', '@track @submit', 'volume=2', '5', '220/100'],
+  [{ case: 'slider', cancel: 'true' }, 'other', '@track Enter', 'volume=2', '5', '220/100'],
+  [{ case: 'slider', keep: 'true' }, 'other', '@track @submit', 'volume=2', '5', '220/100'],
 ];
 
 // Several presses of a box within a few round trips (ADR 04 Amendments 2026-12-25, "every press of a box counts"). rc.2 has them right.
@@ -145,11 +145,14 @@ async function run(page: Page, mode: RenderMode, [query, focus, steps, sent, hea
 /** A row's page, as the titles name it. */
 const partOf = (query: Record<string, string>) => Object.entries(query).map(([name, value]) => (name === 'case' ? value : `${name}=${value}`)).join(' ');
 
+/** A row's tag at a speed: a title that rc.2 has right in both modes covers what was there already (ADR 11). */
+const tagOf = ([, , , , , inRc2]: Row, tag: string, pace: number, delay: number) => (inRc2?.split(' ').includes(`${pace}/${delay}`) ? '@coverage' : tag);
+
 /** Declares a row's titles, one per speed: the milliseconds a step and each way. */
 function define(row: Row, tag: string, speeds: number[][]): void {
   const [query, , steps, sent] = row;
   for (const [pace, delay] of speeds as [number, number][]) {
-    test(`port: ${partOf(query)}: ${steps}: the form sends "${sent}": ${pace} ms a step, ${delay} ms each way`, { tag }, async ({ page, mode }) => {
+    test(`port: ${partOf(query)}: ${steps}: the form sends "${sent}": ${pace} ms a step, ${delay} ms each way`, { tag: tagOf(row, tag, pace, delay) }, async ({ page, mode }) => {
       await run(page, mode, row, pace, delay);
     });
   }
@@ -176,7 +179,7 @@ for (const row of behindInRc2) {
 // The boxes load the hold behind their own script, on Server alone (ADR 04 Amendments 2026-12-25).
 for (const row of rows.filter(([query]) => query.case === 'boxes' && query.cancel === 'true')) {
   const [query, , steps, sent] = row;
-  test(`port: ${partOf(query)}: ${steps}: the form sends "${sent}": 30 ms a step, 50 ms each way, the held-submit script late`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+  test(`port: ${partOf(query)}: ${steps}: the form sends "${sent}": 30 ms a step, 50 ms each way, the held-submit script late`, { tag: tagOf(row, '@coverage-wasm', 30, 50) }, async ({ page, mode }) => {
     await page.route(/\/js\/chunks\/held-submit[^/]*[.]js$/, async (route) => {
       await new Promise((resolve) => setTimeout(resolve, 1_200));
       await route.continue();

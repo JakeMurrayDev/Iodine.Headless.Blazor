@@ -853,7 +853,7 @@ test.describe('<Menu.Popup />', () => {
   // list was there before the open, so Base UI's popup focus manager queues its initial focus behind the list's, and the
   // link before the items takes it (`FloatingFocusManager.tsx:690-760`, `enqueueFocus.ts`), every time.
   for (const key of ['Enter', 'ArrowDown']) {
-    test(`port: a keyboard opening of a kept-mounted menu gives the focus to the element before the items, every time (${key})`, async ({ page, mode }) => {
+    test(`port: a keyboard opening of a kept-mounted menu gives the focus to the element before the items, every time (${key})`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
       const focused: string[] = [];
       for (const delay of [0, 50]) {
         if (mode === 'server' && delay > 0) {

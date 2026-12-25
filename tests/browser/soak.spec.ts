@@ -256,7 +256,7 @@ test('port: a control whose element went before its modules loaded leaves a work
 
 // ADR 04 Amendments 2026-12-25, "the portal of the last press is held weakly": the module that notes the last press in a popup kept the popup,
 // and with it the page it was removed with, until the next press.
-test('port: a popup that goes with its page behind a press in it stays in no memory', async ({ page, mode }) => {
+test('port: a popup that goes with its page behind a press in it stays in no memory', { tag: '@coverage' }, async ({ page, mode }) => {
   await gotoFixture(page, mode, 'soak');
   await page.getByTestId('mount').click();
   await expect(page.locator('[data-fixture="soak"]')).toHaveAttribute('data-ready', '1');

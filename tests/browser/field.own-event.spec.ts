@@ -93,7 +93,7 @@ for (const [pace, delay] of SPEEDS) {
   }
 
   for (const [name, keys, saved] of [['eight digits', digits('12345678'), '512345678'], ['twelve steps', times(12, 'ArrowUp'), '17']] as const) {
-    test(`port: an application that saves on Enter and as the focus leaves saves the number behind ${name}: ${at}`, { tag: '@coverage' }, async ({ page, mode }) => {
+    test(`port: an application that saves on Enter and as the focus leaves saves the number behind ${name}: ${at}`, { tag: name === 'twelve steps' && delay > 0 ? '@coverage-wasm' : '@coverage' }, async ({ page, mode }) => {
       skipped(mode);
       const { fixture, circuit } = await open(page, mode, 'number-field-latency?saves=true');
       if (circuit) {
@@ -126,7 +126,7 @@ for (const [pace, delay] of SPEEDS) {
   if (delay === 300) {
     continue;
   }
-  test(`port: twelve steps in a field whose application stores at most 50 each start from the value it stored: ${at}`, { tag: '@coverage' }, async ({ page, mode }) => {
+  test(`port: twelve steps in a field whose application stores at most 50 each start from the value it stored: ${at}`, { tag: delay > 0 ? '@coverage-wasm' : '@coverage' }, async ({ page, mode }) => {
     skipped(mode);
     const { fixture, circuit } = await open(page, mode, 'number-field-latency?value=47&mode=cap');
     if (circuit) {

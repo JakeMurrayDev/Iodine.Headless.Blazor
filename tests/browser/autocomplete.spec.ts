@@ -283,7 +283,7 @@ test.describe('<Autocomplete.Root />', () => {
       ['ArrowDown Backspace l ArrowDown Backspace ArrowDown Enter', 'Bergen:item-press', 'Bergen', []],
       ['l ArrowDown ArrowDown Backspace Enter Enter', 'Lisbon:item-press', 'Lisbon', ['Lisbon']],
     ] as const) {
-      test(`port: mode="both" with autoHighlight: ${keys} ${pace} ms apart end in ${value}, the portal script late`, { tag: '@coverage-server' }, async ({ page, mode }) => {
+      test(`port: mode="both" with autoHighlight: ${keys} ${pace} ms apart end in ${value}, the portal script late`, async ({ page, mode }) => {
         await page.route(/\/js\/portal[.][^/]*js$/, async (route) => {
           await new Promise((done) => setTimeout(done, 600));
           await route.continue();

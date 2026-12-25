@@ -39,8 +39,9 @@ type Ending = {
 const LATE = ['15/100', '120/100', '120/300'];
 // With a delay of 100 ms the open had come by the second key.
 const LATEST = ['15/100', '120/300'];
-// And the cell without a delay, on both render modes.
+// And the cell without a delay, on both render modes, or on Server alone.
 const EVERY = ['120/0', ...LATE];
+const EVERY_ON_SERVER = ['120/0 server', ...LATE];
 const OPENS = { still: /^\+[a-z]+$/, again: /^\+[a-z]+ -[a-z]+ \+[a-z]+$/, reopened: /^\+[a-z]+( -[a-z]+ \+[a-z]+){2,}$/, closed: /^\+[a-z]+ (.* )?-[a-z]+$/ };
 // The list opened, closed and opened again, whatever came after.
 const OPENED_TWICE = /^\+[a-z]+ -[a-z]+ \+[a-z]+/;
@@ -109,7 +110,7 @@ const rows: [List, string, Ending, string[]][] = [
   // Issues 540 and 542: the keys after an Escape meet the closed list, which opens again from its selected item. Base UI 1.9.0
   // gives the first arrow to the closing list at 120 ms a key and ends on Bern (12 of 12 runs, 2026-12-20,
   // artifacts/release-readiness/probes/baseui-select-1.9.0); WebAssembly does either, by when the key comes.
-  ['select', 'Enter ArrowDown Escape ArrowDown ArrowDown Enter', { ran: 'Lima', wasm: /^(Lima|Bern)$/ }, LATE],
+  ['select', 'Enter ArrowDown Escape ArrowDown ArrowDown Enter', { ran: 'Lima', wasm: /^(Lima|Bern)$/ }, EVERY_ON_SERVER],
   // A key during the exit of the list a choice closed meets that list in Base UI too: the Enter that opens the list again, and
   // the letter that a closed Combobox types after the text its value gives back. The Enter is lost then: the arrow behind it
   // opens the list on Lima, and the last Enter chooses Lima again. Base UI 1.9.0 ends so in 11 of 12 runs at 120 ms a key,
@@ -118,11 +119,11 @@ const rows: [List, string, Ending, string[]][] = [
   ['select', 'Enter ArrowDown Enter Enter ArrowDown Enter', { ran: /^Lima( Lisbon| Lima)?$/ }, LATE],
   ['menu', 'Enter Escape ArrowDown ArrowUp ArrowUp Enter', { ran: 'two', twice: true }, LATE],
   ['file', 'Enter ArrowRight Escape ArrowLeft Enter Enter', { ran: 'new' }, LATE],
-  ['chips', 'l Enter l Escape ArrowUp Enter', { ran: 'Paris', open: 'reopened' }, LATE],
+  ['chips', 'l Enter l Escape ArrowUp Enter', { ran: 'Paris', open: 'reopened' }, EVERY_ON_SERVER],
   ['combobox', 'b Enter b ArrowDown Enter', { ran: /^(Berlin)?$/ }, LATE],
   // The closing list gives the input back the text of its value, which has none.
-  ['combobox', 'b ArrowDown Escape Enter', { text: '' }, LATE],
-  ['autocomplete', 'b ArrowDown Escape Enter', { text: 'b' }, LATE],
+  ['combobox', 'b ArrowDown Escape Enter', { text: '' }, []],
+  ['autocomplete', 'b ArrowDown Escape Enter', { text: 'b' }, []],
   // The owner's list of 2026-12-19: Shift+Home behind an Enter selects the text, and the letter after it replaces it.
   ['autocomplete', 'b e Enter Shift+Home x', { open: 'again', hidden: true, text: 'x' }, LATE],
   // Issue 546: a trigger connected through a Handle, rendered before its Root, takes the keys as one inside its Root does.
@@ -147,7 +148,7 @@ for (const { delay, pace } of [
     test.beforeEach(({ mode }) => test.skip(mode === 'wasm' && delay > 0, 'no circuit'));
 
     for (const [list, keys, { ran: ranOnServer = '', wasm, open, twice = false, hidden = false, text, focus = list }, changed] of rows) {
-      test(`${list}: ${keys}`, sameOnRc2(!changed.includes(`${pace}/${delay}`)), async ({ page, mode }) => {
+      test(`${list}: ${keys}`, sameOnRc2(changed.includes(`${pace}/${delay} server`) ? 'wasm' : !changed.includes(`${pace}/${delay}`)), async ({ page, mode }) => {
         const ran = mode === 'wasm' && wasm !== undefined ? wasm : ranOnServer;
         const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay });
         const trigger = page.locator(`#${list}`);
@@ -197,7 +198,7 @@ test.describe('behind an Escape, after the exit', () => {
       ['combobox', /^(Bergen|Berlin)$/, OPENS.closed],
       ['chips', /^Bergen$/, OPENS.again],
     ] as const) {
-      test(`${list}: b ArrowDown Escape ArrowDown ArrowDown Enter, ${pace} ms a key, ${delay} ms one way`, async ({ page, mode }) => {
+      test(`${list}: b ArrowDown Escape ArrowDown ArrowDown Enter, ${pace} ms a key, ${delay} ms one way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
         test.skip(mode === 'wasm' && delay > 0, 'no circuit');
         const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay });
         await popupScripts(page);
@@ -638,7 +639,7 @@ test.describe('a press behind an Enter', () => {
   // The review of the fix, 2026-12-21 (F4): on Server every open shows the list a round trip before the Positioner's update
   // says it is open, and a press on the list then was held as if behind a choice, and made again later as an untrusted event.
   // No key chose anything here: the press goes to the item at once, as a trusted event.
-  test('port: a click on an item of a list opened by mouse, as it shows, goes to the item at once: 100 ms one way', async ({ page, mode }) => {
+  test('port: a click on an item of a list opened by mouse, as it shows, goes to the item at once: 100 ms one way', { tag: '@coverage' }, async ({ page, mode }) => {
     test.skip(mode === 'wasm', 'no circuit');
     const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay: 100 });
     await popupScripts(page);
@@ -667,7 +668,7 @@ test.describe('a press behind an Enter', () => {
   // Positioner's attach on, so the press always comes in that window.
   for (const target of ['notes', 'select'] as const) {
     const where = target === 'notes' ? 'elsewhere' : 'on its button';
-    test(`port: a press ${where} right behind the Enter that chooses, before the list's Positioner has attached, keeps the choice, and the letters after it go where it went`, target === 'select' ? { tag: '@coverage' } : {}, async ({ page, mode }) => {
+    test(`port: a press ${where} right behind the Enter that chooses, before the list's Positioner has attached, keeps the choice, and the letters after it go where it went`, async ({ page, mode }) => {
       test.skip(mode === 'wasm', 'no circuit');
       const hold = await holdCircuit(page, { from: (text) => text.includes('BeginInvokeJS') && text.includes('\\u0022part\\u0022:\\u0022positioner\\u0022') });
       const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1' });

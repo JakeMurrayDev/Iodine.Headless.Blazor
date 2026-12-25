@@ -728,7 +728,7 @@ test.describe("port: an application's own chips, whose values it loads again", (
   }
 
   for (const order of ['same', 'reversed'] as const) {
-    test(`port: the remove button and Backspace remove the chip they are on after a load in the ${order} order`, async ({ page, mode }) => {
+    test(`port: the remove button and Backspace remove the chip they are on after a load in the ${order} order`, { tag: '@coverage' }, async ({ page, mode }) => {
       await reload(page, mode, order);
       await expect(page.getByTestId('reload')).toHaveAttribute('data-loads', '2');
       await page.waitForTimeout(6 * DELAY);
@@ -745,7 +745,7 @@ test.describe("port: an application's own chips, whose values it loads again", (
     });
 
     for (const wait of [0, 60, 110, 160]) {
-      test(`port: a remove button pressed ${wait} ms after a load in the ${order} order removes no other chip`, async ({ page, mode }) => {
+      test(`port: a remove button pressed ${wait} ms after a load in the ${order} order removes no other chip`, { tag: order === 'same' ? '@coverage' : '@coverage-wasm' }, async ({ page, mode }) => {
         await reload(page, mode, order);
         await page.waitForTimeout(wait);
         // At once: between a mouse's aim and its press the chips may move.

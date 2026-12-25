@@ -202,7 +202,7 @@ test.describe('Select.Popup', () => {
     { value: 'none', key: 'Enter' },
     { value: 'none', key: 'ArrowDown' },
   ]) {
-    test(`port: a keyboard opening gives the focus to the element before the list, every time (value: ${value}, key: ${key})`, async ({ page, mode }) => {
+    test(`port: a keyboard opening gives the focus to the element before the list, every time (value: ${value}, key: ${key})`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
       const focused: string[] = [];
       for (const delay of [0, 50]) {
         if (mode === 'server' && delay > 0) {

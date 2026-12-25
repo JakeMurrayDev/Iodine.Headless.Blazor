@@ -652,7 +652,7 @@ test.describe('<Menu.Root /> multiple detached triggers', () => {
 
   // ADR 04 Amendments 2026-12-24, "a move between triggers before the module attaches": the positioner's handle waits for the portal's
   // move, so a move between triggers made meanwhile reached the page as the first trigger, and the instant never came.
-  test('port: a move to another trigger while the portal\'s script loads ends with the trigger-change instant', async ({ page, mode }) => {
+  test('port: a move to another trigger while the portal\'s script loads ends with the trigger-change instant', { tag: '@coverage' }, async ({ page, mode }) => {
     await recordInstants(page);
     let release = () => {};
     const released = new Promise<void>((resolve) => {

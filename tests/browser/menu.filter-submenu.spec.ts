@@ -249,7 +249,7 @@ test.describe('keys right behind the one that opens a filtered submenu', () => {
 
   for (const oneWayMs of [25, 100]) {
     for (const [parent, opener] of [['plain', 'ArrowRight'], ['plain', 'Enter'], ['plain', 'Space'], ['filter', 'ArrowRight'], ['filter', 'Enter']] as const) {
-      test(`port: a letter and an arrow behind ${opener} in a ${parent} menu types into the submenu's filter: ${oneWayMs} ms one way`, async ({ page, mode }) => {
+      test(`port: a letter and an arrow behind ${opener} in a ${parent} menu types into the submenu's filter: ${oneWayMs} ms one way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
         await openAtMore(page, mode, parent, oneWayMs);
 
         await pressEach(page, opener, 'o', 'ArrowDown');
@@ -264,7 +264,7 @@ test.describe('keys right behind the one that opens a filtered submenu', () => {
     }
 
     for (const parent of ['plain', 'filter'] as const) {
-      test(`port: an Escape behind the ArrowRight in a ${parent} menu closes only the submenu: ${oneWayMs} ms one way`, async ({ page, mode }) => {
+      test(`port: an Escape behind the ArrowRight in a ${parent} menu closes only the submenu: ${oneWayMs} ms one way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
         await openAtMore(page, mode, parent, oneWayMs);
 
         await pressEach(page, 'ArrowRight', 'Escape');
@@ -297,7 +297,7 @@ test.describe('closing a filtered submenu from the keyboard', () => {
   // trigger, which took the arrow for the submenu's list.
   for (const oneWayMs of [25, 100]) {
     for (const [arrow, expected] of [['ArrowDown', 'Last'], ['ArrowUp', 'First']] as const) {
-      test(`port: ${arrow} right behind the ArrowLeft that closes the submenu moves on in the parent menu: ${oneWayMs} ms one way`, async ({ page, mode }) => {
+      test(`port: ${arrow} right behind the ArrowLeft that closes the submenu moves on in the parent menu: ${oneWayMs} ms one way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
         await delayCircuit(page, oneWayMs);
         await render(page, mode, { ...plain, before: 'First', label: 'More', after: 'Last', children: 'Child', hover: false });
         await item(page, 'More').focus();
@@ -319,7 +319,7 @@ test.describe('closing a filtered submenu from the keyboard', () => {
   // ADR 04 Amendments 2026-12-25, "a highlight newer than the clear of a trigger's blur": the parent's highlight was cleared once more
   // behind the arrow, so the next one started from an end of the menu.
   for (const child of ['plain', 'filter'] as const) {
-    test(`port: arrows typed behind the one that opens a ${child} submenu, which close it and move on, leave the item they end on highlighted`, async ({ page, mode }) => {
+    test(`port: arrows typed behind the one that opens a ${child} submenu, which close it and move on, leave the item they end on highlighted`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
       await delayCircuit(page, 50);
       await render(page, mode, { ...plain, child, closed: true, before: 'First', label: 'More', after: 'Last', children: 'Child', hover: false });
       await page.getByRole('button', { name: 'Actions' }).focus();

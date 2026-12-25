@@ -254,6 +254,17 @@ const TABBED_BEHIND_CLOSE: typeof REOPENED = [
   ['Popover', { case: 'popover' }, 'Enter ~ @trigger Tab Space', { open: false, focus: 'check', checked: true }],
 ];
 
+// These 1.0.0-rc.2 has right on Server too (ADR 11 Amendments 2026-12-01); every other row on WebAssembly alone.
+const RIGHT_BEFORE = new Set([
+  'Menubar: Enter Escape Tab Space',
+  'Menubar: Enter Escape Shift+Tab',
+  'Menubar: Enter ~ Escape Tab Space',
+  'Popover: Enter Escape @trigger @plain',
+  'Popover: Enter Escape @trigger @text',
+  'Popover: Enter Escape @trigger Escape',
+  'Select: @trigger ~ Escape @trigger @text',
+]);
+
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
   ...TABBED_BEHIND_CLOSE.map((row) => [row, [[40, 50], [75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),
@@ -336,7 +347,7 @@ function define([name, query, steps, ending]: (typeof REOPENED)[number], speeds:
 
 const click: Press = (page, { x, y }) => page.mouse.click(x, y);
 for (const [row, speeds] of ROWS) {
-  define(row, speeds, click);
+  define(row, speeds, click, undefined, RIGHT_BEFORE.has(`${row[0]}: ${row[2]}`) ? '@coverage' : '@coverage-wasm');
 }
 // ADR 04 Amendments 2026-12-25, "one close is told once": the page dismissed a popup that C# had closed meanwhile, and the application heard
 // of two closes.
@@ -344,7 +355,7 @@ define(['Select', { case: 'select' }, 'Enter @plain @trigger', { open: true, cha
 define(['Popover', { case: 'popover' }, 'Enter ~ @close @other', { open: false, focus: 'other', changes: 2 }], [[30, 50], [75, 50]], click);
 // ADR 04 Amendments 2026-12-25, "a page's first popup opens before its scripts": the first popup loads its scripts, on WebAssembly with the open.
 for (const late of ['popup', 'portal', 'positioning']) {
-  define(['Select', { case: 'select' }, '@trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press' }], [[30, 50], [75, 50], [150, 50]], click, late, '@coverage-server');
+  define(['Select', { case: 'select' }, '@trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press' }], [[30, 50], [75, 50], [150, 50]], click, late, []);
 }
 define(['Menu with a filter', { case: 'menu-filter' }, 'ArrowDown Enter', { open: false, ran: 'Bern', focus: 'trigger' }], [[30, 50], [75, 50], [150, 50]], click, 'focus-manager', []);
 // ADR 04 Amendments 2026-12-25, "the keys behind the click that opens a menu, before its focus manager attaches": the trigger has the focus until
@@ -398,7 +409,7 @@ const BEFORE_FILTER: typeof REOPENED = [
   ['Menu with a filter', { case: 'menu-filter' }, 'Enter l Escape', { open: false, focus: 'trigger' }],
 ];
 for (const row of BEFORE_FILTER) {
-  define(row, [[30, 50], [75, 50], [150, 50]], click, 'menu-filter', []);
+  define(row, [[30, 50], [75, 50], [150, 50]], click, 'menu-filter', row[2] === 'Enter l Escape' ? '@coverage' : []);
 }
 test.describe('with a finger', () => {
   test.use({ hasTouch: true });

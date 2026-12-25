@@ -593,7 +593,7 @@ test.describe('<Combobox.Root />', () => {
       // waited for the page's answer was overtaken by the emptied text: its second clear wrote over the restored item, and the
       // restore, equal to the highlight the page had last reported, was not sent while the clear was still on its way. Here the
       // page answers C#'s calls 400 ms late, so the emptied text always overtakes the typed ones. WebAssembly has no circuit.
-      test('port: restores the selected item through an externally virtualized list while the page answers late', async ({ page, mode }) => {
+      test('port: restores the selected item through an externally virtualized list while the page answers late', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
         await delayCircuitMessages(page, 0, 'EndInvokeJSFromDotNet', 400);
         const fixture = await gotoRoot(page, mode, { case: 'external-virtualized', gen: '100|item-|3', defaultValue: 'item-080' });
 

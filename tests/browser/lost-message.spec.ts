@@ -628,7 +628,7 @@ test('port: the keys that wait for the place of the item chosen in a Select begi
 // The same review: C# had opened the list, and the focus that Blazor's dialog of the lost connection gave back to the button closed
 // it again before the page heard of either. The keys took that for an open the app refused: the first arrow opened the list again,
 // and the Enter chose Lima, one short of WebAssembly's Lisbon. Now they go with the list, and the next letter acts.
-test('port: the keys typed for a Select that opened and closed while the connection was away choose nothing', async ({ page }) => {
+test('port: the keys typed for a Select that opened and closed while the connection was away choose nothing', { tag: '@coverage' }, async ({ page }) => {
   const circuit = await open(page, 'scenario-keys');
   await page.locator('#select').focus();
   await page.keyboard.press('Enter');
@@ -668,7 +668,7 @@ const cases = [
 for (const [list, target, lost] of cases) {
   const where = target === 'trigger' ? 'on its button' : 'elsewhere';
   const what = lost === 'report' ? 'activation' : 'answer';
-  test(`port: a press ${where} held behind the Enter that chooses on ${list}, whose ${what} the connection took, chooses no other item`, lost === 'answer' ? { tag: ['@coverage'] } : {}, async ({ page }) => {
+  test(`port: a press ${where} held behind the Enter that chooses on ${list}, whose ${what} the connection took, chooses no other item`, { tag: '@coverage' }, async ({ page }) => {
     const circuit = await open(page, 'scenario-keys');
     const trigger = page.locator(`#${list}`);
     const box = (await page.locator(target === 'trigger' ? `#${list}` : '#notes').boundingBox())!;
@@ -706,7 +706,7 @@ for (const [list, target, lost] of cases) {
 // are dropped, and nothing is made again after the reconnect, whenever it comes.
 for (const target of ['trigger', 'backdrop'] as const) {
   const where = target === 'trigger' ? 'on its button' : 'elsewhere';
-  test(`port: a press ${where} held behind the Enter that chooses, whose answer the connection gave back a second later, is dropped with the letters after it`, async ({ page }) => {
+  test(`port: a press ${where} held behind the Enter that chooses, whose answer the connection gave back a second later, is dropped with the letters after it`, { tag: '@coverage' }, async ({ page }) => {
     const circuit = await open(page, 'scenario-keys');
     const trigger = page.locator('#select');
     const box = (await page.locator(target === 'trigger' ? '#select' : '#notes').boundingBox())!;
@@ -742,7 +742,7 @@ for (const target of ['trigger', 'backdrop'] as const) {
 // The independent review of 2026-12-23: the page passed over a chip whose removal it had reported, also once the connection had
 // lost that report, so the next Delete took out the chip before it.
 for (const keys of ['ArrowLeft Delete', 'Backspace'] as const) {
-  test(`port: a chip whose removal by ${keys} the connection took is the next one to go`, { tag: keys === 'Backspace' ? ['@coverage'] : [] }, async ({ page }) => {
+  test(`port: a chip whose removal by ${keys} the connection took is the next one to go`, { tag: '@coverage' }, async ({ page }) => {
     const circuit = await droppingCircuit(page, DELAY);
     await page.goto(`/server/combobox-root-b?${new URLSearchParams({ case: 'chips', items: 'Bern|Oslo|Lima', defaultValues: 'Bern,Oslo,Lima' })}`);
     await expect(page.locator('[data-fixture="combobox-root-b"][data-interactive="true"][data-attached="true"]')).toBeAttached();
