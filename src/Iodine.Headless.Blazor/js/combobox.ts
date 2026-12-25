@@ -1821,7 +1821,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     // A close drops them, unless it answers an earlier text than the one whose open they wait for.
     const awaited = openPending && ack < openingSeq;
     // An arrow before a later text moved nothing the later items show: Base UI clears the highlight on every typed change.
-    const keys = navigationKeys.splice(0, shown || awaited ? count : navigationKeys.length).filter((kept) => kept.seq === ack);
+    let keys = navigationKeys.splice(0, shown || awaited ? count : navigationKeys.length).filter((kept) => kept.seq === ack);
     const itemsBefore = navigatedItems;
     if (navigationKeys.length === 0) {
       navigatedItems = null;
@@ -1831,6 +1831,11 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     // An item the pointer had highlighted when the Enter was pressed is the one it chooses, unless the items have changed since. So is
     // the one an arrow reached that the list held until now (`moved`).
     const enter = heldEnters.find((held) => held.seq === ack);
+    // ADR 04 Amendments 2026-12-26, "an arrow a later text has overtaken": it does not run again, unless an Enter before that text chooses
+    // its item. Run again now, it passed for an act behind the text, and C#'s highlight for the text lost to it.
+    if (ack < seq && enter === undefined) {
+      keys = [];
+    }
     const pointed = enter?.pointed != null && enter.pointed === activeId && doc.getElementById(activeId) !== null;
     const chooses = first && (lastTyped || options.autoHighlight === 'always') && enter !== undefined && !pointed && !moved;
     if (shown && (keys.length > 0 || chooses)) {

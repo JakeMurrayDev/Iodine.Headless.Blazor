@@ -17,7 +17,7 @@ import {
   type ComboboxOptions,
   resetInputSeqsForTest,
 } from './combobox';
-import { listShownHighlight } from './composite';
+import { listHighlightActs, listShownHighlight } from './composite';
 import { FOCUS_OUT_CLOSE_REPORT, attach as attachFocusManager, resetFocusManagerState } from './focus-manager';
 import { awaitsCloseAt, claimSessionClose, type CloseBehindKeptKeys, getSession, LIST_KEPT_KEYS_KEY, resetInteractionsForTest, submitImplicitly, takeReferenceFocusOut } from './interactions';
 import { recordEarlyInputs } from './early-press';
@@ -5711,6 +5711,27 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       [...arrows, 'Enter'].forEach((key) => keyDown(input, key));
       show(2);
       expect(clicks).toEqual([expected]);
+    });
+
+    // ADR 04 Amendments 2026-12-26, "an arrow a later text has overtaken": C#'s first item for the letter lost to that arrow, and the next
+    // arrow went on from there.
+    it('port: with autoHighlight an arrow typed before such a letter does not run again behind it', () => {
+      const { harness, input, clicks, show } = typed({ autoHighlight: 'input-change' });
+      typeInto(input, 'p');
+      harness.showList();
+      show(0);
+      harness.setOpen(true);
+      harness.update({ highlight: { index: 0, revision: 1 } });
+      keyDown(input, 'ArrowDown');
+      const act = listHighlightActs(input);
+      typeInto(input, 'pp');
+      show(1);
+      show(2);
+      harness.update({ highlight: { index: 0, revision: 2, act } });
+
+      expect(harness.activeIndex).toBe(0);
+      ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      expect(clicks).toEqual(['banana']);
     });
 
     // ADR 04 Amendments 2026-12-25, "an arrow behind the pointer": the first item the text highlights came again after the

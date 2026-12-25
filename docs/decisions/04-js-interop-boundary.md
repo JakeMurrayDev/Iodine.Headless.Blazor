@@ -2069,3 +2069,10 @@ Tests: [L3] `held-submit.test.ts` "held-submit: what comes behind a held submit"
 - *A second Tab behind one that waits* waits as well. It is the next control's, and went on from the trigger ahead of the first.
 
 Tests: [L3] `composite-list.test.ts` "port: on Server %s, once the letter has run, leaves behind the item the Enter chooses"; [L4] `form.submit.spec.ts` "port: select: l ArrowDown ArrowDown Enter Tab Tab Enter" at three speeds (`@coverage-wasm`).
+
+**2026-12-26, an arrow a later text has overtaken (CMB-KEY-17, CMB-STA-26; Combobox, Autocomplete; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** Completes 2026-12-25, "an arrow behind a text that leaves the items as they are". With `autoHighlight`, `b`, `e`, ArrowDown, `r`, ArrowDown, `Enter` chooses Bergen in Base UI: the `r` highlights the first item again, and the arrow goes on from there. An arrow runs again once C# has answered the text before it. Where that answer came behind the next letter, the first arrow ran again behind the `r`. It passed for something the person did since, so C#'s first item for the `r` lost to it, and the second arrow went on from Bergen, round to Bern.
+
+- *An arrow runs again only while its text is the last.* A later text puts the highlight on its first item or clears it, whatever the arrow did.
+- *An `Enter` before that text* still chooses the arrow's item, so there the arrow runs again as before.
+
+Tests: [L3] `combobox.test.ts` "port: with autoHighlight an arrow typed before such a letter does not run again behind it"; [L4] `combobox.keys.spec.ts`, its rows "b e ArrowDown r ArrowDown Enter without a pause", 6 of 6 red before (`@coverage`: rc.2 fails at other speeds).

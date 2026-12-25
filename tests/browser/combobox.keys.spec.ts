@@ -307,6 +307,24 @@ for (const [name, root, ending] of [
   }
 }
 
+// ADR 04 Amendments 2026-12-26, "an arrow a later text has overtaken": the list opens with the first arrow, whose answer comes behind the `r`. That arrow
+// ran again then, C#'s first item for the `r` lost to it, and the next arrow went round from Bergen to Bern. (In rc.2 at other speeds.)
+for (const [name, root] of [
+  ['Combobox with autoHighlight', combobox({ autoHighlight: 'true' })],
+  ['mode="list" with autoHighlight', autocomplete('list', { autoHighlight: 'true' })],
+] as const) {
+  for (const [pace, delay] of [[150, 50], [165, 50], [300, 100]] as const) {
+    test(`port: ${name}: b e ArrowDown r ArrowDown Enter without a pause: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage' }, async ({ page, mode }) => {
+      if (mode === 'server') {
+        await delayCircuit(page, delay);
+      }
+      const fixture = await open(page, mode, root);
+      await type(page, 'b e ArrowDown r ArrowDown Enter', pace);
+      await endsAs(page, fixture, { text: 'Bergen', value: 'Bergen:item-press' }, 3 * delay);
+    });
+  }
+}
+
 // ADR 04 Amendments 2026-12-25, "an arrow behind the pointer": the arrow goes on from the item the mouse has highlighted since the letter, Bern,
 // and C#'s answer to the letter started it from the first item again. `~` moves the mouse to an item.
 for (const [name, autoHighlight, steps] of [
