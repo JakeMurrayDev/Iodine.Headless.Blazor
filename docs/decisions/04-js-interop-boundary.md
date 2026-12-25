@@ -1973,3 +1973,10 @@ Tests: [L3] `button.test.ts` "port: a submission before the hold's script has co
 - *A popup that closed before the manager came* returns the focus from C#'s request ("a popup closed before its focus manager attached", 2026-12-20). The noted element joins the manager's list of elements that had the focus, from which that return takes its target. A popup that was opened by its trigger returns to the trigger, as before.
 
 Tests: [L3] `focus-manager.test.ts` "port: a press in the popup has moved the focus: a popup opened by the application returns it to the element that had it before the press" and "port: a press closed the popup, and it left the page, before the manager came: …", with two coverage titles; [L4] `detachedTriggersConformanceTests.ts` "port: returns the focus to the button that opened the popup, though it was pressed closed before the focus manager's script had come", for Dialog and Popover, contained and detached.
+
+**2026-12-25, Home and End behind an arrow the list still holds (CMB-KEY-06, CMP-KEY-28; Combobox, Autocomplete; Server; in rc.2 too; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-23, "what ends or holds the wait of a key at a Combobox's input", which kept the held arrows behind a shortcut, a function key, PageUp and PageDown. Home and End still dropped them, though in Base UI they move the caret alone and the list navigation of a typeable reference skips them. `l` ArrowDown End Enter, typed before the list had come, found no highlight: it submitted the form without a choice and emptied the text. `l` ArrowDown End ArrowDown Enter chose the item before the right one.
+
+- Home and End leave the keys the list holds. The caret moves at once, as before.
+- An arrow to the side, which the list doesn't use, still drops them: it can take the focus to a chip. At a Combobox's input it waits in the input's own queue and comes after them.
+
+Tests: [L3] `combobox.test.ts` "port: %s behind the text that opens the list: the key between moves the caret alone"; [L4] `combobox.keys.spec.ts`, the rows with Home and End.

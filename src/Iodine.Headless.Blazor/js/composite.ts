@@ -4514,15 +4514,16 @@ function holdBehindCharacters(state: ListState, handle: ListHandle, event: Keybo
 }
 
 // Whether a key the open list cannot hold drops the keys it holds, as their replay would follow it: one that closes the list
-// or leaves it, and on an input a typed character, which changes the items the keys would move over, and a caret's move. Enter is
-// the input's own, and waits there for the query. Another key, such as PageDown, does nothing to a list in Base UI either: nor does
-// a shortcut to an input's list, and what it does to the text the text itself tells (the review of 2026-12-23: the Enter behind the
-// dropped keys met no highlight and submitted the form).
+// or leaves it, and on an input a typed character, which changes the items the keys would move over, and an arrow that is not the list's,
+// which can leave the input for a chip. Enter is the input's own, and waits there for the query. Another key, such as PageDown, does nothing
+// to a list in Base UI either: nor do Home and End in an input, which move the caret alone (ComboboxInput.tsx:335-349), nor a shortcut, and
+// what that does to the text the text itself tells (the review of 2026-12-23: the Enter behind the dropped keys met no highlight and submitted
+// the form).
 // Issue 541: a deletion is left to the text it makes, which the input tells of (expectListOpen): one that empties the input
 // keeps the highlight under autoHighlight, so the keys before it keep their place.
 function dropsHeldKeys(event: KeyboardEvent, list: CompositeListOptions): boolean {
   if (list.virtual === true) {
-    const changes = event.key === 'Escape' || event.key === TAB || Array.from(event.key).length === 1 || event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End';
+    const changes = event.key === 'Escape' || event.key === TAB || Array.from(event.key).length === 1 || event.key.startsWith('Arrow');
     return changes && !event.ctrlKey && !event.metaKey && !event.altKey && !isComposingKey(event);
   }
   return event.key === TAB || event.key === 'Escape';

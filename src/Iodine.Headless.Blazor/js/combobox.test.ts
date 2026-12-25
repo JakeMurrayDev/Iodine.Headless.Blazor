@@ -4407,6 +4407,23 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect([clicks, fake.reported('OnEnterClose')]).toEqual([['apple'], []]);
     });
 
+    // ADR 04 Amendments 2026-12-25, "Home and End behind an arrow the list still holds": they move the caret and leave the highlight.
+    it.each([
+      ['ArrowDown Home Enter', 0, ['apple']],
+      ['ArrowDown End Enter', 1, ['apple']],
+      ['ArrowDown End ArrowDown Enter', 1, ['banana']],
+    ])('port: %s behind the text that opens the list: the key between moves the caret alone', (keys, caret, chosen) => {
+      const { harness, input, clicks, show, fake } = typed();
+      typeInto(input, 'p');
+      keys.split(' ').forEach((name) => keyDown(input, name));
+      const at = input.selectionStart;
+      harness.showList();
+      show(1);
+      harness.setOpen(true);
+
+      expect([at, clicks, fake.reported('OnEnterClose')]).toEqual([caret, chosen, []]);
+    });
+
     // The review of the issue 541, 544 and 545 fixes (2026-12-21): Base UI's open, which an arrow on the closed popup asks for,
     // highlights the first item in the arrow's commit, and writes its label into an input the highlight fills
     // (AutocompleteRoot.tsx:90-105). ArrowDown, Backspace, l, ArrowDown, Backspace, ArrowDown and Enter chose Bern on Server,

@@ -88,6 +88,11 @@ const rows: [keyof typeof ROOTS, string, Ending][] = [
   // Enter's wait, which would submit the form or choose from a list nobody saw.
   ['Combobox', 'l ArrowDown Enter PageDown', { text: 'Oslo', value: 'Oslo:item-press' }],
   ['Combobox', 'l ArrowDown Enter F8', { text: 'Oslo', value: 'Oslo:item-press' }],
+  // Home and End move the caret alone (ADR 04 Amendments 2026-12-25, "Home and End behind an arrow the list still holds").
+  ['Combobox', 'l ArrowDown End Enter', { text: 'Oslo', value: 'Oslo:item-press' }],
+  ['Combobox', 'l ArrowDown Home ArrowDown Enter', { text: 'Lima', value: 'Lima:item-press' }],
+  ['mode="list" with autoHighlight', 'l ArrowDown Home Enter', { text: 'Lima', value: 'Lima:item-press' }],
+  ['mode="both"', 'l ArrowDown End Enter', { text: 'Oslo', value: 'Oslo:item-press' }],
   ['mode="list" with autoHighlight', 'l Enter ControlOrMeta+Backspace x', { text: 'x', value: 'x:input-change', open: true }],
   ['mode="list" with autoHighlight', 'l Enter x ControlOrMeta+Backspace y', { text: 'y', value: 'y:input-change', open: true }],
 ];
