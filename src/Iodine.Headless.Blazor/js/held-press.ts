@@ -36,7 +36,7 @@ export interface PressOwner {
   opening(): boolean;
   /** Whether an element is the part's own: a press on it waits. */
   owns(target: Element): boolean;
-  /** Whether a press on an element that is not the part's own waits as well: a Combobox's input knows none but by its control. */
+  /** Whether a press on an element that is not the part's own waits as well: one on a control of the page, while the list still holds the choice. */
   awaits?(target: Element): boolean;
   /** Hears that a press it held has been made again, before the keys behind it run. */
   pressed?(): void;
@@ -66,6 +66,13 @@ export function isBehindBackdropOf(trigger: Element, target: Element): boolean {
   }
   return false;
 }
+
+/**
+ * The controls a press on which only acts once it is over, so it can be made again behind the keys before it. Not a text field, where the
+ * browser puts the caret, nor a thumb, a `select` or a color, whose press begins something.
+ */
+export const PRESSED_CONTROLS =
+  'a[href], button, summary, input:is([type="button"], [type="checkbox"], [type="image"], [type="radio"], [type="reset"], [type="submit"]), [role="button"], [role="checkbox"], [role="option"], [role="radio"], [role="switch"], [role="tab"]';
 
 /** The most keys a held press keeps behind it; one more drops them all, as behind an Escape. */
 const MAX_KEYS_BEHIND_PRESS = 64;
@@ -104,12 +111,19 @@ interface KeyRun {
   readonly keys: HeldKeptKey[];
 }
 
+/** An Enter or a Space on a control of the page, which does what a press on it does. */
+interface HeldActivation {
+  readonly held: HeldKeptKey;
+  /** The control, which has the focus. */
+  readonly on: Element;
+}
+
 /** A press that waits for the choices before it, and what came behind it. */
 interface PressHold {
   readonly win: Window;
   /** The part whose choice the first press waited for, or `null` when it waited for keys behind an answered one. */
   readonly owner: PressOwner | null;
-  readonly press: HeldPress;
+  readonly press: HeldPress | HeldActivation;
   /** The keys and the presses behind it, in the order they were made. The next press has a hold of its own once this one is over. */
   readonly rest: Array<HeldKeptKey | HeldPress>;
   /**
@@ -129,8 +143,9 @@ interface PressHold {
 }
 
 const isPress = (held: HeldKeptKey | HeldPress): held is HeldPress => 'init' in held;
-const pressesOf = ({ press, rest }: PressHold): HeldPress[] => [press, ...rest.filter(isPress)];
-const keysOf = ({ rest }: PressHold): HeldKeptKey[] => rest.filter((held): held is HeldKeptKey => !isPress(held));
+const isActivation = (press: HeldPress | HeldActivation): press is HeldActivation => 'on' in press;
+const pressesOf = ({ press, rest }: PressHold): HeldPress[] => [...(isActivation(press) ? [] : [press]), ...rest.filter(isPress)];
+const keysOf = ({ press, rest }: PressHold): HeldKeptKey[] => [...(isActivation(press) ? [press.held] : []), ...rest.filter((held): held is HeldKeptKey => !isPress(held))];
 
 const pressHolds = new WeakMap<Window, PressHold>();
 // The keys behind a press that has been made again, until they have run: a key the person presses meanwhile waits behind them.
@@ -146,6 +161,16 @@ const isPersons = (event: Event): boolean => event.isTrusted || (platform.env.js
 // The part a press on an element comes after: its choice is under way, and the element is its own or keys wait behind the choice.
 const ownerBefore = (target: Element): PressOwner | null =>
   partsIn(ownerWindow(target)).find((part) => part.choicePending() && (part.keysBehind() || part.owns(target) || part.awaits?.(target) === true)) ?? null;
+
+// The part whose choice comes before an Enter or a Space on a control, after a Tab that went ahead of it (ADR 04 Amendments 2026-12-25, "the
+// application's button behind a choice the list still holds").
+function ownerBeforeActivation(event: KeyboardEvent): PressOwner | null {
+  const target = getTarget(event);
+  if ((event.key !== 'Enter' && event.key !== ' ') || !isElement(target) || behindEscapeKindOf(event) !== 'keep') {
+    return null;
+  }
+  return partsIn(ownerWindow(target)).find((part) => part.choicePending() && !part.owns(target) && part.awaits?.(target) === true) ?? null;
+}
 
 setWaitsBehindChoice((target) => pressHolds.has(ownerWindow(target)) || ownerBefore(target) !== null);
 
@@ -343,7 +368,15 @@ function hearPresses(win: Window): () => void {
     const onKeyDown = (event: KeyboardEvent): void => {
       const hold = pressHolds.get(win);
       const run = hold === undefined ? keyRuns.get(win) : undefined;
-      if (replaying || !isPersons(event) || (hold === undefined && run === undefined) || hold?.dropped === true) {
+      if (replaying || !isPersons(event) || hold?.dropped === true) {
+        return;
+      }
+      if (hold === undefined && run === undefined) {
+        const owner = ownerBeforeActivation(event);
+        if (owner !== null) {
+          stopEvent(event);
+          startPressHold(win, owner, { held: { key: keptKeyOf(event), up: false }, on: getTarget(event) as Element }, null);
+        }
         return;
       }
       const kind = behindEscapeKindOf(event);
@@ -418,7 +451,7 @@ function stopHearingUnused(win: Window): void {
   }
 }
 
-function startPressHold(win: Window, owner: PressOwner | null, press: HeldPress, after: KeyRun | null, rest: PressHold['rest'] = [], behindKeys = false): void {
+function startPressHold(win: Window, owner: PressOwner | null, press: HeldPress | HeldActivation, after: KeyRun | null, rest: PressHold['rest'] = [], behindKeys = false): void {
   const hold: PressHold = { win, owner, press, rest, dropped: false, behindKeys, after, fate: null, frame: 0, stopBound: () => {} };
   noteKeysBefore(hold);
   pressHolds.set(win, hold);
@@ -490,7 +523,8 @@ function dropKeys(win: Window, keys: readonly HeldKeptKey[]): void {
 // Ends the hold once its press is over, the choices before it have committed and the keys behind those have run, and makes it
 // again, unless a key dropped it. A key can open a list, a submenu's included, that chooses in its turn.
 function checkHold(hold: PressHold): void {
-  if (pressHolds.get(hold.win) !== hold || !(hold.dropped ? pressesOf(hold) : [hold.press]).every((press) => press.settled)) {
+  const { press } = hold;
+  if (pressHolds.get(hold.win) !== hold || !(hold.dropped ? pressesOf(hold) : isActivation(press) ? [] : [press]).every(({ settled }) => settled)) {
     return;
   }
   if (!hold.dropped) {
@@ -500,7 +534,8 @@ function checkHold(hold: PressHold): void {
     if (noteKeysBefore(hold) || partsIn(hold.win).some((part) => part.choicePending() || (hold.behindKeys && part.opening())) || (hold.behindKeys && isClosingIn(hold.win.document))) {
       return;
     }
-    if (hold.fate?.dropped === true) {
+    // The application can have moved the focus: the key was for the control it was pressed on.
+    if (hold.fate?.dropped === true || (isActivation(press) && activeElement(hold.win.document) !== press.on)) {
       dropHold(hold);
       return;
     }
@@ -512,8 +547,11 @@ function checkHold(hold: PressHold): void {
     stopHearingUnused(hold.win);
     return;
   }
-  if (!hold.press.canceled) {
-    runPress(hold.win.document, hold.press);
+  if (isActivation(press)) {
+    runHeldKey(hold.win, press.held);
+    hold.owner?.pressed?.();
+  } else if (!press.canceled) {
+    runPress(hold.win.document, press);
     hold.owner?.pressed?.();
   }
   // The keys come in the frame after the press, as a trigger's press opens its popup in the next frame (FLT-PTR-02), and then

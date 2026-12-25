@@ -826,6 +826,9 @@ const PRESSED: [string, Root, string, Ending][] = [
   ['Combobox with a Clear and Bern selected', combobox({ ...BEHIND, clear: 'true', defaultValue: 'Bern' }), 'ControlOrMeta+a l ArrowDown Enter @clear', { text: '', value: 'null:clear-press', values: ['Oslo:item-press', 'null:clear-press'] }],
   ['Combobox', combobox(BEHIND), 'l ArrowDown Enter @reset', { text: '', value: 'null:reset', values: ['Oslo:item-press', 'null:reset'] }],
   ['Combobox', combobox(BEHIND), 'l ArrowDown Enter @empty', { text: '', value: 'null:empty', values: ['Oslo:item-press', 'null:empty'] }],
+  // By the keyboard too (ADR 04 Amendments 2026-12-25, "the application's button behind a choice the list still holds").
+  ['Combobox', combobox(BEHIND), 'l ArrowDown Enter Tab Tab Tab Tab Space', { text: '', value: 'null:empty', values: ['Oslo:item-press', 'null:empty'] }],
+  ['Combobox', combobox(BEHIND), 'l ArrowDown Enter Tab Tab Tab Enter', { text: '', value: 'null:reset', values: ['Oslo:item-press', 'null:reset'] }],
   // The mouse reaches the item before its press does, and the arrows that waited moved on from there: Lisbon.
   ['Combobox of several values with Bern selected', several('Bern'), 'l Backspace ArrowDown Enter =Lima', { text: '', value: 'Bern,Oslo,Lima:item-press', chips: 'Bern,Oslo,Lima', open: true, values: ['Bern,Oslo:item-press', 'Bern,Oslo,Lima:item-press'] }],
   ['Combobox of several values with Bern selected', several('Bern'), 'l Backspace ArrowDown ArrowDown Enter =Lima', { text: '', value: 'Bern:item-press', chips: 'Bern', open: true, values: ['Bern,Lima:item-press', 'Bern:item-press'] }],

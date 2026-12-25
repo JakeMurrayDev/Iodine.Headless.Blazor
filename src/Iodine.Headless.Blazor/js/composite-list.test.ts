@@ -4479,6 +4479,39 @@ describe('list navigation rows without a Base UI title (port)', () => {
         }
       });
 
+      // ADR 04 Amendments 2026-12-25, "the application's button behind a choice the list still holds".
+      it("on Server a press on the application's button behind the Enter that chooses in an opening menu comes after it", async () => {
+        const harness = app({ list: { focusItemOnOpen: true, loopFocus: true }, itemRegistration: () => ({ closesOnClick: true, delegateButton: true }), beforeAttach: (element) => element.setAttribute('aria-haspopup', 'menu') });
+        const { reference } = harness;
+        const button = document.createElement('button');
+        button.textContent = 'button';
+        document.body.append(button);
+        reference.focus();
+        Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => button });
+        const heard: string[] = [];
+        document.body.addEventListener('click', (event) => heard.push(`${(event.target as Element).textContent} click`));
+        harness.popup.line.set('slow');
+        for (const key of ['ArrowDown', 'ArrowDown', 'Enter']) {
+          keyDown(reference, key);
+        }
+        press(button);
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        expect(heard).toEqual([]);
+
+        // The keys and the click are the list's own from here on, which only a browser tells from a person's.
+        const env = platform.env as { jsdom: boolean };
+        env.jsdom = false;
+        try {
+          harness.popup.line.set('up');
+          await waitFor(() => expect(heard).toEqual(['two click']));
+          harness.setOpen(false, 'item-press');
+          reference.focus();
+          await waitFor(() => expect(heard).toEqual(['two click', 'button click']));
+        } finally {
+          env.jsdom = true;
+        }
+      });
+
       // ADR 04 Amendments 2026-12-24, "the keys behind a letter in a menu's filter": the trigger of a menu with a filter opens a dialog, whose keys wait
       // for its field. A press on the page dropped them.
       it('on Server a press on the page behind keys for the filter of an opening menu comes after them', async () => {

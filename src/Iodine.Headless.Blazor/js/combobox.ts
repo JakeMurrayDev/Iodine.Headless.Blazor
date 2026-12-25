@@ -26,7 +26,7 @@ import { activeElement, closest, contains, getTarget, isHTMLElement, isInConnect
 import { hasEarlyInput, takeEarlyInput } from './early-press';
 import { eventInfo } from './event-info';
 import { dropAwaitedFocusOut, dropReferenceFocusOut, noteReferenceFocusOut, returnReferenceFocus } from './focus-manager';
-import { addPressOwner, spokenText } from './held-press';
+import { addPressOwner, PRESSED_CONTROLS, spokenText } from './held-press';
 import { holdSubmits } from './held-submit';
 import {
   awaitsCloseAt,
@@ -177,11 +177,6 @@ const behindKey = Symbol('iodine.combobox.behind');
 
 /** Marks the Trigger and a chip's remove button, whose presses wait for the input's keys in ways of their own. */
 const ownWaitKey = Symbol('iodine.combobox.ownWait');
-
-// The controls a press on which only acts once it is over, so it can be made again behind the keys before it (`held-press`). Not a text
-// field, where the browser puts the caret, nor a thumb, a `select` or a color, whose press begins something.
-const PRESSED_CONTROLS =
-  'a[href], button, summary, input:is([type="button"], [type="checkbox"], [type="image"], [type="radio"], [type="reset"], [type="submit"]), [role="button"], [role="checkbox"], [role="option"], [role="radio"], [role="switch"], [role="tab"]';
 
 // The chips whose removal the handle reported.
 const chipRemovalsKey = Symbol('iodine.combobox.chipRemovals');

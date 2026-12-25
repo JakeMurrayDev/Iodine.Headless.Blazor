@@ -36,7 +36,7 @@ import {
 } from './dom';
 import { decide } from './decide';
 import { eventInfo } from './event-info';
-import { addPressOwner, dropPressHolds, isBehindBackdropOf, type PressOwner } from './held-press';
+import { addPressOwner, dropPressHolds, isBehindBackdropOf, PRESSED_CONTROLS, type PressOwner } from './held-press';
 import { holdSubmits } from './held-submit';
 import { closeBehindKeysAt, holdKeysBehindChoice, isMadeAgain, isOpenAt, isVirtualClick, onFocusLeftBehindClose, sessionAt, type ChoiceHold } from './interactions';
 import { platform } from './platform';
@@ -1248,6 +1248,11 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
       // The internal backdrop is the Positioner's previous sibling (SEL-STR-07; `popup`'s cut-out finds it so too).
       return target === element.previousElementSibling && target.getAttribute('role') === 'presentation';
     },
+    awaits(target) {
+      const trigger = resolve(options.trigger);
+      return trigger !== null && listHoldsChoice(trigger) && target.closest(PRESSED_CONTROLS) !== null;
+    },
+    pressed: () => (resolve(options.trigger) as SelectElement | null)?.[valueChosen]?.(),
     whenAnswering: (callback) => twin.whenAnswering(callback),
   };
   element[positionerHandle] = state;
@@ -1495,6 +1500,10 @@ function attachTrigger(element: SelectElement, initial: SelectOptions, twinRefer
     answered: () => false,
     opening: () => listShownHighlight(element) === 'opening',
     owns: (target) => contains(element, target) || isBehindBackdropOf(element, target),
+    // ADR 04 Amendments 2026-12-25, "the application's button behind a choice the list still holds": the button can set the value the choice sets.
+    awaits: (target) => listHoldsChoice(element) && target.closest(PRESSED_CONTROLS) !== null,
+    // What the button did is C#'s to say, and a form's submission behind it waits for that.
+    pressed: () => element[valueChosen]?.(),
     whenAnswering: (callback) => twin.whenAnswering(callback),
   };
   const removePressOwner = addPressOwner(pressOwner);

@@ -1668,6 +1668,66 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     expect(heard).toEqual(['mousedown']);
   });
 
+  // ADR 04 Amendments 2026-12-25, "the application's button behind a choice the list still holds": its value came first, and the older choice over it.
+  it.each([true, false])("on Server a press on the application's button comes behind the choice its list still holds, and a form's submission behind the button (Positioner attached: %s)", async (attached) => {
+    const form = document.createElement('form');
+    const [trigger, button, notes, positioner] = ['button', 'button', 'input', 'div'].map((name) => document.createElement(name)) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+    form.append(trigger, button, notes);
+    document.body.append(form, positioner);
+    let under = button;
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => under });
+    const fake = createFakeTwin();
+    handles.push(attach(trigger, JSON.stringify({ part: TRIGGER_PART, open: false }), fake.twin, []));
+    if (attached) {
+      handles.push(attach(positioner, JSON.stringify({ part: POSITIONER_PART, open: true, mounted: true, trigger: 0 }), createFakeTwin().twin, [trigger]));
+    }
+    const heard: string[] = [];
+    button.addEventListener('click', () => heard.push('button'));
+    notes.addEventListener('click', () => heard.push('notes'));
+    heldChoice.value = true;
+    press(button);
+    await frame();
+    expect(heard).toEqual([]);
+
+    heldChoice.value = false;
+    await frame();
+    await frame();
+    expect([heard, fake.reported('OnValueAwait').length]).toEqual([['button'], 1]);
+
+    // A text field has its caret from the press.
+    heldChoice.value = true;
+    under = notes;
+    press(notes);
+    expect(heard).toEqual(['button', 'notes']);
+    heldChoice.value = false;
+  });
+
+  it.each([
+    ['Enter', false, ['button keydown Enter', 'button click', 'button keydown p']],
+    [' ', false, ['button keydown  ', 'button click', 'button keydown p']],
+    ['Enter', true, []],
+  ] as const)('on Server "%s" on the application\'s button comes behind the choice the list still holds, with the keys after it (focus moved by the application: %s)', async (key, moved, comes) => {
+    const [trigger, button, other] = ['button', 'button', 'input'].map((name) => document.createElement(name)) as [HTMLElement, HTMLElement, HTMLElement];
+    document.body.append(trigger, button, other);
+    handles.push(attach(trigger, JSON.stringify({ part: TRIGGER_PART, open: false }), createFakeTwin().twin, []));
+    const heard: string[] = [];
+    button.addEventListener('keydown', (event) => heard.push(`button keydown ${event.key}`));
+    button.addEventListener('click', () => heard.push('button click'));
+    button.focus();
+    heldChoice.value = true;
+    const events = [type(button, key), type(button, 'p')];
+    await frame();
+    expect([events.map(({ defaultPrevented }) => defaultPrevented), heard]).toEqual([[true, true], []]);
+
+    if (moved) {
+      other.focus();
+    }
+    heldChoice.value = false;
+    await frame();
+    await frame();
+    expect(heard).toEqual(comes);
+  });
+
   // The review of the fix, 2026-12-21 (F1): the wait ended at the channel's bound and made the press again, on the list C#
   // had not closed, where it chose the item under it.
   it('port: on Server a press held behind a choice C# never acknowledges is dropped with the keys behind it once the wait has gone wrong', async () => {

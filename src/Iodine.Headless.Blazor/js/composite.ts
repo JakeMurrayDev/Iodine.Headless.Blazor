@@ -25,7 +25,7 @@ import { decide } from './decide';
 import { activeElement, closest, compositeKeyBoundaryOf, contains, getTarget, isElement, isElementVisible, isHiddenByStyles, isHTMLElement, isKeyClaimed, ownerDocument, ownerWindow, platform } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
 import { readEarlyPress } from './early-press';
-import { addPressOwner, dropHeldPress, isBehindBackdropOf } from './held-press';
+import { addPressOwner, dropHeldPress, isBehindBackdropOf, PRESSED_CONTROLS } from './held-press';
 import { addPreviouslyFocusedElement, enqueueFocus, isFocusQueued, tabbable } from './focus-manager';
 import {
   CLICK_TRIGGER_ATTRIBUTE,
@@ -6036,6 +6036,8 @@ function attachList(
           answered: () => true,
           opening: () => [...state.references].some((reference) => listShownHighlight(reference.element) === 'opening'),
           owns: (target) => isInPopupTree(session, target) || (!isFloating && isBehindBackdropOf(element, target)),
+          // ADR 04 Amendments 2026-12-25, "the application's button behind a choice the list still holds".
+          awaits: (target) => !isFloating && listHoldsChoice(element) && target.closest(PRESSED_CONTROLS) !== null,
           whenAnswering: (callback) => channel.whenAnswering(callback),
         });
   applyHighlightRequest(state, handle);

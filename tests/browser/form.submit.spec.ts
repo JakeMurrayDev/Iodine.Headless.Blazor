@@ -7,7 +7,7 @@ import { expect, test, type RenderMode } from './helpers/test';
 // 2026-12-24). In Base UI the value has changed by then. On Server C# changes it a round trip later, so the form sent the value from
 // before the press, and the application heard of the submission first. `combobox.submit.spec.ts` has the rows of a Combobox.
 
-/** The page, the control that has the focus first, the keys and presses (`@<test id>`; `=<text>` for an item, once it shows), what the form sends and what C# has heard by then. */
+/** The page, the control that has the focus first, the keys and presses (`@<test id>`; `=<text>` for an item, once it shows; `~` for a pause), what the form sends and what C# has heard by then. */
 type Row = [query: Record<string, string>, focus: string, steps: string, sent: string, heard: string];
 const rows: Row[] = [
   [{ case: 'number' }, 'input', '@increment @submit', 'amount=6', '6'],
@@ -29,6 +29,13 @@ const rows: Row[] = [
   [{ case: 'select' }, 'trigger', 'ArrowDown ArrowDown Enter l @submit', 'city=Lima', 'Lima'],
   [{ case: 'select' }, 'trigger', 'ArrowDown ArrowDown Enter ArrowDown ArrowDown Enter @submit', 'city=Lima', 'Lima'],
   [{ case: 'select', multiple: 'true' }, 'trigger', 'ArrowDown ArrowDown Enter Escape @submit', 'city=Oslo', 'Oslo'],
+  // The page holds the value, and its own button `set` makes it Bern: the choice before it is older (ADR 04 Amendments 2026-12-25).
+  [{ case: 'select', own: 'true' }, 'trigger', 'l @set ~ @submit', 'city=Bern', 'Lima'],
+  [{ case: 'select', own: 'true' }, 'trigger', 'ArrowDown ArrowDown Enter @set ~ @submit', 'city=Bern', 'Oslo'],
+  [{ case: 'select', own: 'true' }, 'trigger', 'ArrowDown ArrowDown Enter @set @submit', 'city=Bern', 'Oslo'],
+  [{ case: 'select', own: 'true' }, 'trigger', '@trigger ArrowDown Enter @set ~ @submit', 'city=Bern', 'Oslo'],
+  [{ case: 'select', own: 'true' }, 'trigger', 'l Tab Space ~ @submit', 'city=Bern', 'Lima'],
+  [{ case: 'select', own: 'true' }, 'trigger', 'ArrowDown ArrowDown Enter Tab Enter ~ @submit', 'city=Bern', 'Oslo'],
   // A refused change (`cancel`) and one that is not applied (`keep`), the value of an unchecked box (`off`), and a group's parent box.
   [{ case: 'boxes' }, 'other', '@checkbox @submit', 'agree=on&size=small', 'agree=True'],
   [{ case: 'boxes' }, 'other', '@all @submit', 'size=small&lima=Lima&oslo=Oslo', 'Lima,Oslo'],
@@ -78,7 +85,10 @@ async function run(page: Page, mode: RenderMode, [query, focus, steps, sent, hea
   const submits = await watchSubmits(page);
   await page.getByTestId(focus).focus();
   for (const step of steps.split(' ')) {
-    if (step.startsWith('=')) {
+    if (step === '~') {
+      // The person has seen what the page shows.
+      await page.waitForTimeout(1_000);
+    } else if (step.startsWith('=')) {
       await page.getByRole('option', { name: step.slice(1), exact: true }).click();
     } else if (step.startsWith('@')) {
       // Where the control is, whatever covers it: a click of Playwright's would wait for the popup to go.
