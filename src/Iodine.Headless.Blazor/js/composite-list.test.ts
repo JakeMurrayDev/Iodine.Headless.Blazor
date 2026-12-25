@@ -5955,6 +5955,22 @@ describe('highlightListEdge (port)', () => {
       }
     });
 
+    // The session of such a list is open for as long as the list shows, and no popup ever says so: the keys waited for one and were dropped.
+    it.each([[true, false], [false, true], [true, true]])('port: the arrows in an input whose list shows without a popup run once its scripts have come (the list\'s late: %s, its own late: %s)', async (lateScript, lateField) => {
+      const harness = app({ synchronous, lateScript, lateField, inline: true, reference: 'input', list: { virtual: true }, session: { open: true } });
+      const input = harness.reference;
+      input.focus();
+      expect(['ArrowDown', 'ArrowDown'].map((key) => keyDown(input, key).defaultPrevented)).toEqual([true, true]);
+      await nextTask();
+      expect([0, 1, 2].filter((index) => highlighted(harness.item(index)))).toEqual([]);
+
+      harness.loadScript();
+      setOwnKeyHold(input, () => false);
+      await waitFor(() => {
+        expect([0, 1, 2].filter((index) => highlighted(harness.item(index)))).toEqual([1]);
+      });
+    });
+
     it('port: an arrow on a closed ComboboxTrigger waits for the trigger\'s own script', async () => {
       const harness = app({ synchronous, lateField: true });
       harness.reference.focus();

@@ -66,6 +66,11 @@ internal sealed record InteractionsSessionOptions
     /// <value>The id, or <see langword="null"/> while the popup renders no element.</value>
     public string? FloatingId { get; init; }
 
+    /// <summary>Gets a value indicating whether the list shows without a popup, so the session is open and no popup ever shows it.</summary>
+    /// <value><see langword="true"/> for an inline Combobox; the default <see langword="false"/> is not sent.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Inline { get; init; }
+
     /// <summary>Gets a value indicating whether the popup is in its closing transition.</summary>
     /// <value><see langword="true"/> while the exit animation runs; the default <see langword="false"/> is not sent.</value>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

@@ -142,6 +142,8 @@ export interface SessionRoleOptions {
   parentToken?: string | null;
   /** The popup element's id (Base UI's `floatingId`). */
   floatingId?: string | null;
+  /** Whether the list shows without a popup (Combobox's `Inline`): the session is open, and no popup ever shows it. */
+  inline?: boolean | null;
   // FLT-PTR-13
   /** Whether the popup is in its closing transition (`transitionStatus === 'ending'`). */
   ending?: boolean | null;
@@ -864,6 +866,7 @@ interface SessionRecord extends InteractionSession {
   activeTriggerId: string | null;
   parentToken: string | null;
   floatingId: string | undefined;
+  inline: boolean;
   floatingElement: HTMLElement | null;
   hasNode: boolean;
   placement: string | undefined;
@@ -1031,6 +1034,7 @@ function createSessionRecord(token: string): SessionRecord {
     activeTriggerId: null,
     parentToken: null,
     floatingId: undefined,
+    inline: false,
     floatingElement: null,
     hasNode: false,
     placement: undefined,
@@ -1290,6 +1294,7 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   const closeWasInFlight = claim !== null || before !== null;
   record.parentToken = role.parentToken ?? null;
   record.floatingId = role.floatingId ?? undefined;
+  record.inline = role.inline === true;
   record.ending = role.ending === true;
   // ADR 04 Amendments 2026-10-29 (design point 11.2 of M4 track 7): PreviewCardStore.ts resets the hovered-line record when
   // the card unmounts, so a controlled reopen of the same trigger positions against the side-aligned line.
@@ -4086,9 +4091,9 @@ function holdBehindAnswer(closing: readonly SessionRecord[], choice: HeldChoice)
     }
   }
   hold.answered = false;
-  // The session hears of the close a round trip after the page shows it.
+  // The session hears of the close a round trip after the page shows it. A list without a popup has none to show.
   const underWay = (): boolean =>
-    choice.pending() || closing.some((around) => sessions.get(around.token) === around && around.open && around.floatingElement?.matches(PART_OPEN_SELECTOR) !== true);
+    choice.pending() || closing.some((around) => sessions.get(around.token) === around && around.open && !around.inline && around.floatingElement?.matches(PART_OPEN_SELECTOR) !== true);
   hold.choices.push({ ...choice, pending: underWay });
   let frame = 0;
   const look = (): void => {

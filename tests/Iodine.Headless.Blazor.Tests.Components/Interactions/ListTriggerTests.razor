@@ -74,6 +74,33 @@
         });
     }
 
+    // The keys that wait for a script wait for the popup to show too, and such a list has none.
+    [Fact(DisplayName = "port: the session of a Combobox whose list shows without a popup says so, and no other does")]
+    [Trait("Requirement", "CMB-KEY-11")]
+    public void The_session_of_an_inline_Combobox_says_so()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        Services.AddIodineHeadlessBlazor();
+        Renderer.SetRendererInfo(new RendererInfo("Server", isInteractive: true));
+        BunitJSModuleInterop interactions = SetupModule("interactions");
+
+        IRenderedComponent<IComponent> cut = Render(
+            @<text>
+                <ComboboxRoot TValue="string" Items="@(["one"])" Inline="true"><ComboboxInput /><ComboboxList /></ComboboxRoot>
+                <ComboboxRoot TValue="string" Items="@(["one"])"><ComboboxInput /></ComboboxRoot>
+                <SelectRoot TValue="string"><SelectTrigger /></SelectRoot>
+            </text>);
+
+        cut.WaitForAssertion(() =>
+        {
+            bool?[] sessions = [.. interactions.Invocations["attach"].Select(call => JsonDocument.Parse((string)call.Arguments[1]!).RootElement)
+                .Where(options => options.TryGetProperty("session", out JsonElement session) && session.ValueKind == JsonValueKind.Object)
+                .Select(options => options.GetProperty("session").TryGetProperty("inline", out JsonElement inline) ? inline.GetBoolean() : (bool?)null)];
+
+            Assert.Equal([true, null, null], sessions);
+        });
+    }
+
     private static (string Element, JsonElement Options)[] AttachesOf(BunitJSModuleInterop module) =>
         [.. module.Invocations["attach"].Where(call => call.Arguments[0] is ElementReference).Select(call => (((ElementReference)call.Arguments[0]!).Id, JsonDocument.Parse((string)call.Arguments[1]!).RootElement))];
 

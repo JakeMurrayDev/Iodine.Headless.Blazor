@@ -91,6 +91,8 @@ export interface ListHarnessOptions {
   lateScript?: boolean;
   /** Whether the own handle of a Combobox's input or trigger comes after the `interactions` one: the test names its key hold itself. */
   lateField?: boolean;
+  /** Whether the list shows without a popup, as an `Inline` Combobox's: its session is open and has no floating element. */
+  inline?: boolean;
   /** `false` for an input in the popup, whose keys no trigger's `interactions` handle hears first. */
   listTrigger?: boolean;
 }
@@ -343,7 +345,9 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
       mounted = true;
       floating = shown ?? createList();
       shown = null;
-      popup.attachFloating(floating);
+      if (options.inline !== true) {
+        popup.attachFloating(floating);
+      }
       if (scriptLoaded) {
         floatingHandle = attach(floating, floatingOptions(true), twin, options.references);
       }
@@ -357,7 +361,7 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
   };
 
   renderAfterCommit = render;
-  popup.attachSession();
+  popup.attachSession(options.inline === true ? { session: { inline: true, floatingId: `${popup.token}-floating` } } : {});
   popup.attachTrigger(reference, { trigger: { click: {}, list: options.listTrigger !== false, ...(options.lateField === true ? { field: true } : {}) } });
   if (options.reference === 'input' && options.lateField !== true) {
     setOwnKeyHold(reference, () => false);

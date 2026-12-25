@@ -581,6 +581,7 @@ internal sealed class ComboboxRootBehavior<TValue> : IAsyncDisposable
         // AriaCombobox.tsx:1333-1340: the floating context is open while inline (CMB-ARIA-02).
         session!.Open = state.Inline || lifecycle.EffectiveOpen;
         session.FloatingId = lifecycle.FloatingId;
+        session.Inline = state.Inline;
 
         // AriaCombobox.tsx:1336-1338: the floating root's reference is the trigger while the input is inside the popup (or there
         // is none), else the input, which the focus manager resolves by its id. A press on the trigger takes the reference for

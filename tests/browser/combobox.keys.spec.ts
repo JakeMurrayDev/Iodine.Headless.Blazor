@@ -401,6 +401,24 @@ for (const [title, root, keys, ending] of [
   }
 }
 
+// A list without a popup, in a Dialog: the arrows waited for a popup that never came, and were dropped.
+for (const script of ['combobox', 'composite']) {
+  test(`port: Combobox whose list shows in a Dialog: ArrowDown ArrowDown: 30 ms a key, 50 ms each way, the ${script} script late`, { tag: [] }, async ({ page, mode }) => {
+    await holdBack(page, script);
+    const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+    await page.goto(`/${mode}/combobox-root-c?case=dialog-inline`);
+    await expect(page.locator('[data-fixture="combobox-root-c"][data-interactive="true"]')).toBeAttached();
+    await page.waitForTimeout(300);
+    if (circuit !== null) {
+      circuit.oneWayMs = 50;
+    }
+    await page.getByRole('button', { name: 'Choose fruit' }).click();
+    await expect(page.getByRole('combobox')).toBeFocused();
+    await type(page, 'ArrowDown ArrowDown', 30);
+    await expect(page.getByRole('option', { name: 'Banana' })).toHaveAttribute('data-highlighted', '');
+  });
+}
+
 for (const [how, press] of [['Enter', (page: Page) => page.keyboard.press('Enter')], ['a click', (page: Page) => page.getByTestId('trigger').click()]] as const) {
   for (const [keys, chosen] of [['ArrowDown Enter', 'Bern'], ['l ArrowDown Enter', 'Oslo']] as const) {
     test(`port: Combobox with its input in the popup: ${how} on the trigger and ${keys}: 30 ms a key, 50 ms each way, the combobox script late`, { tag: [] }, async ({ page, mode }) => {
