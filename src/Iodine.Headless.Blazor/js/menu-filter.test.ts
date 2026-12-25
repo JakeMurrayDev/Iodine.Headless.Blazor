@@ -625,9 +625,17 @@ describe('the key router', () => {
       const fake = createFakeTwin(synchronous ? { synchronous: true } : {});
       const optionsOf = (next: Partial<MenuFilterOptions> = {}): string => JSON.stringify({ part: 'input', menuKey: harness.popup.token, open: true, orientation: 'vertical', ...next });
       let handle: TwinHandle | null = null;
-      const load = (next: Partial<MenuFilterOptions> = {}): void => {
+      harness.floating!.id ||= 'filtered-list';
+      input.setAttribute('aria-controls', harness.floating!.id);
+      const loadList = (): void => {
+        handles.push(attach(harness.floating!, JSON.stringify({ part: 'list', menuKey: harness.popup.token }), createFakeTwin().twin));
+      };
+      const load = (next: Partial<MenuFilterOptions> = {}, list = true): void => {
         handle = attach(input, optionsOf(next), fake.twin);
-        handles.push(attach(harness.floating!, JSON.stringify({ part: 'list', menuKey: harness.popup.token }), createFakeTwin().twin), handle);
+        handles.push(handle);
+        if (list) {
+          loadList();
+        }
       };
       if (!late) {
         load();
@@ -643,6 +651,7 @@ describe('the key router', () => {
         input,
         fake,
         load,
+        loadList,
         clicked,
         highlighted,
         seqs,
@@ -722,6 +731,27 @@ describe('the key router', () => {
         await vi.waitFor(() => {
           expect([app.highlighted(), app.clicked, app.input.value]).toEqual(['two', ['two'], 't']);
         });
+      });
+
+      // C# compares the text with those of the items, which the list's own handle reports. In 6 of 150 runs on Server the text came first: C#
+      // answered it with every item shown, and the arrow behind it moved over them.
+      it.each([['before the input\'s handle', true], ['between the two handles', false]])('port: a text typed %s waits for the list\'s, which reports the items\' texts', async (_when, before) => {
+        const app = await typing({ synchronous, late: true });
+        if (before) {
+          app.type('t');
+        }
+        app.load({}, false);
+        await frames();
+        if (!before) {
+          app.type('t');
+        }
+        expect(app.press('ArrowDown', 'Enter')).toEqual([true, true]);
+        await frames();
+        expect([app.seqs(), app.highlighted(), app.clicked]).toEqual([[], null, []]);
+
+        app.loadList();
+        await frames();
+        expect(app.fake.reported<ValueChange>('OnValueChange').map(({ value }) => value)).toEqual(['t']);
       });
 
       it('port: Home and the side arrows move the caret of a text at once', async () => {

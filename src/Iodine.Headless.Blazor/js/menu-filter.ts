@@ -194,6 +194,8 @@ interface FocusOwner {
   options: () => MenuFilterOptions;
   /** Ends the keyboard modality the input's `data-highlighted` reads: a pointer on the input or the list. */
   endKeyboardModality: () => void;
+  /** Reports the text typed before the list's handle had reported the texts of its items. */
+  reportEarlyText: () => void;
 }
 
 const owners = new Map<string, FocusOwner>();
@@ -479,7 +481,17 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     }
   };
 
+  const controlledList = (): HTMLElement | null => {
+    const id = input.getAttribute('aria-controls');
+    return id ? input.ownerDocument.getElementById(id) : null;
+  };
+  // C# compares a text with those of the items. Until the list's handle has reported them the text stays noted as an early one, for which the keys wait.
+  const staysEarly = (): boolean => hasEarlyInput(input) && listOf() === undefined && controlledList() !== null;
+
   const onInput = (event: Event): void => {
+    if (staysEarly()) {
+      return;
+    }
     takeEarlyInput(input);
     // React's value tracker: an event that leaves the text as it was is no change. Firefox sends one after compositionend.
     if (composing || input.value === shownValue) {
@@ -507,8 +519,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     // the item, so focus coming back from an item is the user's, and the highlight no longer says where they are; the
     // module's own refocus and an "always" highlight keep it.
     const from = event.relatedTarget;
-    const listId = input.getAttribute('aria-controls');
-    const list = listId ? input.ownerDocument.getElementById(listId) : null;
+    const list = controlledList();
     if (!refocusing && options.autoHighlight !== 'always' && from instanceof Element && list !== null && list.contains(from) && from.closest('[role^="menuitem"]') !== null) {
       highlightListEdge(input, null, undefined);
     }
@@ -702,7 +713,19 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   input.addEventListener('pointerdown', onPointer);
   input.addEventListener('mouseenter', onPointer);
   const ownerKey = options.menuKey ?? null;
-  const owner: FocusOwner = { input, options: () => options, endKeyboardModality: onPointer };
+  // ADR 04 Amendments 2026-12-25, "the keys in a menu's filter before its script": the keys that wait for this handle wait for the report of the
+  // text typed before it too.
+  const reportEarlyText = (): void => {
+    if (hasEarlyInput(input)) {
+      queueMicrotask(() => {
+        const event = disposed || staysEarly() ? null : takeEarlyInput(input);
+        if (event !== null) {
+          onInput(event);
+        }
+      });
+    }
+  };
+  const owner: FocusOwner = { input, options: () => options, endKeyboardModality: onPointer, reportEarlyText };
   if (ownerKey !== null) {
     owners.set(ownerKey, owner);
     // MNU-PTR-19: a virtual press the popup took before this handle attached focuses the input now.
@@ -710,17 +733,8 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
       refocusOwner(input);
     }
   }
-  // ADR 04 Amendments 2026-12-25, "the keys in a menu's filter before its script": the keys that wait for this handle wait for the report of the
-  // text typed before it too.
   const removeKeyHold = setOwnKeyHold(input, () => false);
-  if (hasEarlyInput(input)) {
-    queueMicrotask(() => {
-      const event = takeEarlyInput(input);
-      if (event !== null && !disposed) {
-        onInput(event);
-      }
-    });
-  }
+  reportEarlyText();
   syncHighlighted();
   // MNU-A11Y-02 (MenuInput.tsx:32-55): the mount-time check; focus and aria-activedescendant can both precede the handle.
   syncSelected();
@@ -908,6 +922,9 @@ function attachList(list: HTMLElement, initial: MenuFilterOptions, channel: Twin
   list.addEventListener('pointermove', onPointer);
   list.addEventListener('pointerdown', onPointer);
   reportTexts();
+  if (listKey !== null) {
+    owners.get(listKey)?.reportEarlyText();
+  }
 
   return {
     update(optionsJson: string): void {
