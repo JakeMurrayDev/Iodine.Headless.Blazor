@@ -68,9 +68,9 @@ async function watchSubmits(page: Page): Promise<() => Promise<string[]>> {
 async function run(page: Page, mode: RenderMode, [query, focus, steps, sent, heard]: Row, pace: number, delay: number): Promise<void> {
   const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
   await page.goto(`/${mode}/form-comparison?${new URLSearchParams(query)}`);
-  const fixture = page.locator('[data-fixture="form-comparison"][data-interactive="true"][data-attached="true"]');
+  const fixture = page.locator('[data-fixture="form-comparison"][data-interactive="true"][data-attached="true"][data-trigger-attached="true"]');
   await expect(fixture).toBeAttached();
-  // The controls' handles attach right behind the page's own; the person finds the page loaded.
+  // The person finds the page loaded.
   await page.waitForTimeout(300);
   if (circuit !== null) {
     circuit.oneWayMs = delay;

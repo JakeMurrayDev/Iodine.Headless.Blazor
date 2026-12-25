@@ -307,8 +307,8 @@ function define([name, query, steps, ending]: (typeof REOPENED)[number], speeds:
       }
       const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
       await page.goto(`/${mode}/form-comparison?${new URLSearchParams(query)}`);
-      await expect(page.locator('[data-fixture="form-comparison"][data-interactive="true"][data-attached="true"]')).toBeAttached();
-      // The trigger's handles attach right behind the page's own; the person finds the page loaded.
+      // With a script held back the person is at the trigger before its handles are; else they find the page loaded.
+      await expect(page.locator(`[data-fixture="form-comparison"][data-interactive="true"][data-attached="true"]${late === undefined ? '[data-trigger-attached="true"]' : ''}`)).toBeAttached();
       await page.waitForTimeout(300);
       if (circuit !== null) {
         circuit.oneWayMs = delay;

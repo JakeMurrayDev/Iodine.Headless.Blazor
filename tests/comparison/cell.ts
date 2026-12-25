@@ -121,7 +121,9 @@ async function open(page: Page, mode: RenderMode, root: Root): Promise<void> {
   }
   await page.goto(`/${mode}/${root.page}?${new URLSearchParams(root.query)}`, { waitUntil: 'commit' });
   await page.locator('html[data-iodine-started]').waitFor({ state: 'attached', timeout: 90_000 });
-  await page.locator(`[data-fixture="${root.page}"][data-interactive="true"]:not([data-attached="false"])`).waitFor({ state: 'attached', timeout: 90_000 });
+  // With a script held back the keys come before a trigger's handles do; else the person finds the page loaded.
+  const ready = `[data-fixture="${root.page}"][data-interactive="true"]:not([data-attached="false"])${late ? '' : ':not([data-trigger-attached="false"])'}`;
+  await page.locator(ready).waitFor({ state: 'attached', timeout: 90_000 });
   if (root.css) {
     await page.addStyleTag({ content: root.css });
   }
@@ -178,7 +180,7 @@ async function read(page: Page, errors: readonly string[], log: boolean): Promis
     const seen = (window as unknown as { seen: { submits: string[]; log: string[]; missed: string[] } }).seen;
     const nameOf = (element: Element): string => element.getAttribute('data-testid') ?? element.getAttribute('aria-label') ?? element.textContent!.slice(0, 20);
     // What says who renders the page and whether it is ready, and what only follows an open or a highlight.
-    const own = new Set(['data-fixture', 'data-interactive', 'data-attached', 'data-sync', 'data-renderer', 'data-session', 'data-development-warnings', 'data-highlights', 'data-open-change-completes']);
+    const own = new Set(['data-fixture', 'data-interactive', 'data-attached', 'data-trigger-attached', 'data-sync', 'data-renderer', 'data-session', 'data-development-warnings', 'data-highlights', 'data-open-change-completes']);
     const active = document.activeElement;
     return {
       fields: Object.fromEntries([...document.querySelectorAll('input, textarea')].filter((field) => field.hasAttribute('data-testid')).map((field) => {
