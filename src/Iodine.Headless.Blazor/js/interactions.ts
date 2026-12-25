@@ -1419,7 +1419,7 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   }
   notifySessionChange(record);
   if (opened) {
-    [...openedListeners].forEach((listener) => listener());
+    [...openedListeners].forEach((listener) => listener(record));
   }
   if (!record.open) {
     // A committed closed state ends any close a module dropped meanwhile, as Base UI's later close finds the popup closed.
@@ -2559,14 +2559,14 @@ export function onSessionChange(session: InteractionSession, listener: () => voi
   };
 }
 
-const openedListeners = new Set<() => void>();
+const openedListeners = new Set<(session: InteractionSession) => void>();
 
 /**
  * Subscribes to the opens of every session: called after C#'s commit of an open is applied, which can be ahead of the open's render.
- * @param listener The listener.
+ * @param listener Called with the session that opened.
  * @returns The unsubscribe function.
  */
-export function onSessionOpened(listener: () => void): Cleanup {
+export function onSessionOpened(listener: (session: InteractionSession) => void): Cleanup {
   openedListeners.add(listener);
   return () => {
     openedListeners.delete(listener);

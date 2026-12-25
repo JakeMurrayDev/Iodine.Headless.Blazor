@@ -16,6 +16,8 @@ const watched = vi.hoisted(() => [] as { token: string; delivery: { received: bo
 // The interactions session the Viewport reads its active trigger from (design point 13.13): one stub for every token.
 const session = vi.hoisted(() => ({
   token: 'session',
+  open: true,
+  floatingElement: null as HTMLElement | null,
   domReferenceElement: null as Element | null,
   triggerElements: { elements: () => document.querySelectorAll('button') },
   references: 0,
@@ -44,10 +46,10 @@ const session = vi.hoisted(() => ({
     },
   },
 }));
-const opens = vi.hoisted(() => new Set<() => void>());
+const opens = vi.hoisted(() => new Set<(opened: typeof session) => void>());
 vi.mock('./interactions', () => ({
   setTabMove: () => {},
-  onSessionOpened: (listener: () => void) => {
+  onSessionOpened: (listener: (opened: typeof session) => void) => {
     opens.add(listener);
     return () => {
       opens.delete(listener);
@@ -790,7 +792,7 @@ describe('the viewport attached before the portal\'s move', () => {
     const rendered = renderInsertedViewport(false);
     activate(rendered, 0);
     // On Server C#'s commit of the open comes ahead of its render.
-    opens.forEach((opened) => opened());
+    opens.forEach((opened) => opened(session));
     document.body.appendChild(rendered.node);
     flushFrames();
     expect(rendered.positioner.style.getPropertyValue('--positioner-width')).toBe('120px');
@@ -811,12 +813,30 @@ describe('the viewport attached before the portal\'s move', () => {
   it('port: a module that comes before the page\'s first popup looks for a viewport for a bounded time', { tags: ['coverage'] }, async () => {
     opens.clear();
     await loadModule();
-    opens.forEach((opened) => opened());
+    opens.forEach((opened) => opened(session));
     let looks = 0;
     for (; frames.length > 0 && looks < 1_000; looks += 1) {
       flushFrames();
     }
     expect(looks).toBeLessThanOrEqual(60);
+  });
+
+  it.each(['has closed again', 'is there without one'])('port: a look for a viewport ends once the popup %s', async (end) => {
+    opens.clear();
+    await loadModule();
+    opens.forEach((opened) => opened(session));
+    flushFrames();
+    expect(frames).toHaveLength(1);
+
+    try {
+      session.open = end !== 'has closed again';
+      session.floatingElement = session.open ? document.createElement('div') : null;
+      flushFrames();
+      expect(frames).toHaveLength(0);
+    } finally {
+      session.open = true;
+      session.floatingElement = null;
+    }
   });
 
   it('port: a role the module attached at its load ends when C# attaches the element in another role, when the session closes, or after its bound', async () => {

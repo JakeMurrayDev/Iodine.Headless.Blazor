@@ -1251,31 +1251,52 @@ function attachLoadedViewport(element: AttachedElement): void {
   role.update(options, undefined);
 }
 
-function attachLoadedViewports(): boolean {
-  const viewports = document.querySelectorAll<HTMLElement>(`[${VIEWPORT_MARKER}]`);
+/** @returns The tokens of the sessions whose Viewport is in the page. */
+function attachLoadedViewports(): Set<string | null> {
+  const viewports = [...document.querySelectorAll<HTMLElement>(`[${VIEWPORT_MARKER}]`)];
   viewports.forEach(attachLoadedViewport);
-  return viewports.length > 0;
+  return new Set(viewports.map((viewport) => viewport.getAttribute(VIEWPORT_MARKER)));
 }
 
 // ADR 04 Amendments 2026-12-25, "a page's first popup finds its scripts loaded": a page that fetched the module before its first popup has no
 // Viewport yet when it loads, and C#'s first import still takes a round trip on Server. Until C# attaches a first time, each open looks for
-// one: C#'s commit of an open can reach the page ahead of its render, so once a frame for about a second.
+// one: C#'s commit of an open can reach the page ahead of its render, so once a frame until the popup is there, for about a second at most.
 const OPENING_FRAMES = 60;
-const openingFrame = createFrameSlot();
-const stopListeningToOpens = onSessionOpened(() => {
-  let left = OPENING_FRAMES;
-  const look = (): void => {
-    if (!attachLoadedViewports() && left > 0) {
-      left -= 1;
-      openingFrame.request(look);
+const opening = new Map<InteractionSession, number>();
+// Its own frame, not the shared scheduler's, where a press that waits for a frame would join one that is already due.
+let openingFrame: number | null = null;
+
+function lookForViewports(): void {
+  cancelLook();
+  const found = attachLoadedViewports();
+  for (const [session, left] of opening) {
+    if (left === 0 || !session.open || session.floatingElement !== null || found.has(session.token)) {
+      opening.delete(session);
+    } else {
+      opening.set(session, left - 1);
     }
-  };
-  look();
+  }
+  if (opening.size > 0) {
+    openingFrame = requestAnimationFrame(lookForViewports);
+  }
+}
+
+function cancelLook(): void {
+  if (openingFrame !== null) {
+    cancelAnimationFrame(openingFrame);
+    openingFrame = null;
+  }
+}
+
+const stopListeningToOpens = onSessionOpened((session) => {
+  opening.set(session, OPENING_FRAMES);
+  lookForViewports();
 });
 
 function stopAttachingAtOpens(): void {
   stopListeningToOpens();
-  openingFrame.cancel();
+  opening.clear();
+  cancelLook();
 }
 
 // One query when the module loads.
