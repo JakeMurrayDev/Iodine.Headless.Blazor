@@ -433,7 +433,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
             registered = openAttributes;
         }
 
-        item!.SetRegistration(id, registered, Disabled, focusableWhenDisabled: true, label: parameters.Item.Label, submenuTrigger: true);
+        item!.SetRegistration(id, registered, Disabled, focusableWhenDisabled: true, label: parameters.Item.Label, submenuTrigger: true, ownButton: true);
     }
 
     private void OnFilterChanged()

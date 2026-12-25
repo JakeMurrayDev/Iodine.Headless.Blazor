@@ -234,6 +234,15 @@ internal sealed record CompositeItemRegistration(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool ButtonNative { get; init; }
 
+    // ADR 04 Amendments 2026-12-25, "an Enter on a menu's item before the item's script".
+    /// <summary>Gets a value indicating whether the item attaches a <c>button</c> handle of its own, which acts on its Enter and Space.</summary>
+    /// <value>
+    /// <see langword="true"/> for an item of a menu or a select that does not delegate its button behavior, and for a submenu's trigger, so that
+    /// the module holds such a key until that handle is there; the default is <see langword="false"/>, which is not sent.
+    /// </value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool OwnButton { get; init; }
+
     // The second review of the fixes, 2026-12-16: composite-and-list-navigation.md, the keys held for a submenu's trigger.
     /// <summary>Gets a value indicating whether the item opens a submenu, with a list of its own.</summary>
     /// <value>

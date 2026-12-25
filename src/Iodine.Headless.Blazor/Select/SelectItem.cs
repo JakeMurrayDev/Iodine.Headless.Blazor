@@ -352,7 +352,7 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
             }
         }
 
-        item?.SetRegistration(id, AdditionalAttributes, disabled, focusableWhenDisabled: true, label: Label, textId: textId, delegateButton: button is null, buttonNative: NativeButton);
+        item?.SetRegistration(id, AdditionalAttributes, disabled, focusableWhenDisabled: true, label: Label, textId: textId, delegateButton: button is null, buttonNative: NativeButton, ownButton: button is not null);
         item?.SetConsumerAttributes(disabled ? null : AdditionalAttributes);
         itemContext.SetSelected(IsSelected(current.State));
         consumerContent = ChildContent;
@@ -497,7 +497,7 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
             button.Disabled = disabled;
         }
 
-        item?.SetRegistration(Id, AdditionalAttributes, disabled, focusableWhenDisabled: true, label: Label, textId: textId, delegateButton: button is null, buttonNative: NativeButton);
+        item?.SetRegistration(Id, AdditionalAttributes, disabled, focusableWhenDisabled: true, label: Label, textId: textId, delegateButton: button is null, buttonNative: NativeButton, ownButton: button is not null);
         item?.SetConsumerAttributes(disabled ? null : AdditionalAttributes);
     }
 
@@ -514,7 +514,7 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
             store!.SetItemText(registration.Id, next);
         }
 
-        item?.SetRegistration(Id, AdditionalAttributes, EffectiveDisabled, focusableWhenDisabled: true, label: Label, textId: textId, delegateButton: button is null, buttonNative: NativeButton);
+        item?.SetRegistration(Id, AdditionalAttributes, EffectiveDisabled, focusableWhenDisabled: true, label: Label, textId: textId, delegateButton: button is null, buttonNative: NativeButton, ownButton: button is not null);
     }
 
     private void OnHighlightChanged()

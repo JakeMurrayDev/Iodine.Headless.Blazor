@@ -20,7 +20,7 @@
 // Decision points (ADR 04 §3, fallback run for both; names chosen by the user 2026-10-22, ADR 04 Amendments 2026-10-22):
 // `navigate`, the consumer's onKeyDown veto against key handling (EVD-EVT-26, CMP-EVT-12, RDG-API-12), and `select`,
 // the focus-driven selection (ADR 04 Amendments 2026-10-20).
-import { dispatchClickWithModifiers, findHiddenInput, isButtonElement, isElementDisabled, isValidLinkElement, markActivated, wasActivated } from './button';
+import { dispatchClickWithModifiers, findHiddenInput, hasButtonHandle, isButtonElement, isElementDisabled, isValidLinkElement, markActivated, wasActivated } from './button';
 import { decide } from './decide';
 import { activeElement, closest, compositeKeyBoundaryOf, contains, getTarget, isElement, isElementVisible, isHiddenByStyles, isHTMLElement, isKeyClaimed, ownerDocument, ownerWindow, platform } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
@@ -40,6 +40,7 @@ import {
   holdBehindEscape,
   holdKeysBehindChoice,
   holdKeysBehindSubmenuClose,
+  holdKeysFrom,
   isInPopupTree,
   isOpenTakenBack,
   isSessionCloseInFlight,
@@ -1251,6 +1252,8 @@ export interface CompositeItemRegistration {
   omitTabIndex?: boolean | undefined;
   /** Whether this composite root delegates button activation and disabled-press suppression for the item; absent for `false`. */
   delegateButton?: boolean | undefined;
+  /** Whether the item attaches a `button` handle of its own, which acts on its Enter and Space; absent for `false`. */
+  ownButton?: boolean | undefined;
   /** Whether a delegated button item is declared a native `<button>`; absent for `false`. */
   buttonNative?: boolean | undefined;
   /** Whether the item opens a submenu, with a list handle of its own that attaches after this list's; absent for `false`. */
@@ -1640,6 +1643,7 @@ interface AttachedItem {
   focusableWhenDisabled: boolean;
   omitTabIndex: boolean;
   delegateButton: boolean;
+  ownButton: boolean;
   buttonNative: boolean;
   submenuTrigger: boolean;
   closesOnClick: boolean;
@@ -2074,6 +2078,7 @@ function attachGroup(
           focusableWhenDisabled: registration.focusableWhenDisabled ?? false,
           omitTabIndex: registration.omitTabIndex ?? false,
           delegateButton: registration.delegateButton ?? false,
+          ownButton: registration.ownButton ?? false,
           buttonNative: registration.buttonNative ?? false,
           submenuTrigger: registration.submenuTrigger ?? false,
           closesOnClick: registration.closesOnClick ?? false,
@@ -5625,6 +5630,7 @@ function attachList(
           focusableWhenDisabled: registration.focusableWhenDisabled ?? false,
           omitTabIndex: registration.omitTabIndex ?? false,
           delegateButton: registration.delegateButton ?? false,
+          ownButton: registration.ownButton ?? false,
           buttonNative: registration.buttonNative ?? false,
           submenuTrigger: registration.submenuTrigger ?? false,
           closesOnClick: registration.closesOnClick ?? false,
@@ -5877,8 +5883,17 @@ function attachList(
     }
     if (event.key === ' ' && state.typeahead.typing && itemOfEvent(state, event)) {
       event.preventDefault();
+      return;
+    }
+    const item = event.key === 'Enter' || event.key === ' ' ? itemOfEvent(state, event) : null;
+    if (item !== null && awaitsButton(item) && !event.defaultPrevented) {
+      holdKeysFrom(session, event, () => awaitsButton(item), true);
     }
   };
+
+  // ADR 04 Amendments 2026-12-25, "an Enter on a menu's item before the item's script": an item the list doesn't act for has a `button` handle of
+  // its own, whose script can come after the list's.
+  const awaitsButton = (item: HTMLElement): boolean => item.isConnected && itemsByElement.get(item)?.ownButton === true && !hasButtonHandle(item);
 
   const onFocusOut = (event: FocusEvent): void => {
     if (isFloating && !contains(element, isElement(event.relatedTarget) ? event.relatedTarget : null)) {

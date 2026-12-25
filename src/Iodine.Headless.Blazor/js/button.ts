@@ -411,6 +411,17 @@ function createPressAndHold(element: HTMLElement, twin: TwinChannel, current: ()
   };
 }
 
+const handleKey = Symbol('iodine.button.handle');
+
+/**
+ * Whether an element has its `button` handle, which acts on its Enter and Space.
+ * @param element The element.
+ * @returns Whether it has.
+ */
+export function hasButtonHandle(element: Element): boolean {
+  return (element as { [handleKey]?: object })[handleKey] !== undefined;
+}
+
 /**
  * Attaches the button behavior to an element. The module writes no attribute and no style: the part renders the
  * attributes, and only the DOM `disabled` property of a composite `<button>` is corrected here.
@@ -439,6 +450,9 @@ function attachHandle(
   let shownDisabled = options.disabled && isElementDisabled(element);
   const current = (): ButtonOptions =>
     shownDisabled && !isElementDisabled(element) ? { ...options, disabled: false } : options;
+  const own = {};
+  const marked = element as { [handleKey]?: object };
+  marked[handleKey] = own;
 
   let hold: ReturnType<typeof createPressAndHold> | null = null;
   let holdListeners: [string, EventListener][] | null = null;
@@ -795,6 +809,9 @@ function attachHandle(
         }
       }
       hold?.dispose();
+      if (marked[handleKey] === own) {
+        delete marked[handleKey];
+      }
       stopWatch();
       toggled = null;
       submits?.dispose();

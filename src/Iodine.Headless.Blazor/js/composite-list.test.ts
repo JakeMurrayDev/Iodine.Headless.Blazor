@@ -28,6 +28,7 @@ import {
   type CompositeOptions,
 } from './composite';
 import { stopCompositeKeyAt } from './dom';
+import { attach as attachButton } from './button';
 import { recordEarlyInputs, recordEarlyPresses, takeEarlyInput } from './early-press';
 import { attach as attachFocusManager, enqueueFocus, isFocusQueued, resetFocusManagerState } from './focus-manager';
 import { attach as attachInteractions, claimSessionClose, COLLAPSED_REOPEN_KEY, type CollapsedReopen, getSession, hasMovedOn, noteInitialFocus, resetInteractionsForTest, setOwnKeyHold } from './interactions';
@@ -5790,6 +5791,42 @@ describe('highlightListEdge (port)', () => {
       const before = descendantOf(harness.reference);
       keyDown(harness.reference, 'ArrowDown');
       expect(descendantOf(harness.reference)).toBe(before);
+    });
+  });
+
+  // ADR 04 Amendments 2026-12-25, "an Enter on a menu's item before the item's script": an item with a `button` handle of its own takes its Enter
+  // from that handle, which was still to come, and the menu stayed open with nothing run.
+  describe.each([['WebAssembly', true], ['Server', false]] as const)('an item whose own button handle is still to come, on %s', (_, synchronous) => {
+    const buttonOptions = JSON.stringify({ native: false, disabled: false, focusableWhenDisabled: true, composite: true });
+    const opened = async (own: boolean) => {
+      const harness = app({ synchronous, list: { focusItemOnOpen: true }, itemAttributes: () => ({ role: 'menuitem' }), itemRegistration: () => (own ? { ownButton: true } : { delegateButton: true }) });
+      keyDown(harness.reference, 'ArrowDown');
+      await waitFor(() => {
+        expect(document.activeElement).toBe(harness.item(0));
+      });
+      menu(harness).setAttribute('data-open', '');
+      const clicks: string[] = [];
+      menu(harness).addEventListener('click', (event) => clicks.push((event.target as HTMLElement).textContent!));
+      return { harness, clicks };
+    };
+
+    it.each(['Enter', ' '])('port: "%s" waits for it, and the keys behind it with it', async (key) => {
+      const { harness, clicks } = await opened(true);
+      expect([keyDown(harness.item(0), key), keyDown(harness.item(0), 'ArrowDown')].map((event) => event.defaultPrevented)).toEqual([true, true]);
+      await nextTask();
+      expect([clicks, document.activeElement]).toEqual([[], harness.item(0)]);
+
+      const button = attachButton(harness.item(0), buttonOptions, createFakeTwin({ synchronous }).twin);
+      await waitFor(() => {
+        expect([clicks, document.activeElement]).toEqual([['one'], harness.item(1)]);
+      });
+      button.dispose();
+    });
+
+    it('port: an Enter on an item the list acts for does not wait', async () => {
+      const { harness, clicks } = await opened(false);
+      keyDown(harness.item(0), 'Enter');
+      expect(clicks).toEqual(['one']);
     });
   });
 

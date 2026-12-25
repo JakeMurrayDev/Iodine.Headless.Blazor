@@ -300,8 +300,8 @@ function define([name, query, steps, ending]: (typeof REOPENED)[number], speeds:
       test.skip(press === tapAt && browserName !== 'chromium', 'the DevTools protocol makes the touches');
       if (late !== undefined) {
         await page.route(new RegExp(`/js/${late}[.][^/]*js$`), async (route) => {
-          // The page asks for a Select's own script as it starts, before it says that it is ready.
-          await new Promise((done) => setTimeout(done, late === 'select' ? 1_200 : 600));
+          // The page asks for these two as it starts, before it says that it is ready.
+          await new Promise((done) => setTimeout(done, ['select', 'button'].includes(late) ? 1_200 : 600));
           await route.continue();
         });
       }
@@ -379,6 +379,14 @@ for (const row of BEFORE_LIST) {
 // The same with the script of the Select's Positioner, which hears the clicks on the items and places the list.
 for (const row of BEFORE_LIST.filter(([title]) => title === 'Select')) {
   define(row, [[30, 50], [75, 50], [150, 50]], click, 'select', []);
+}
+// ADR 04 Amendments 2026-12-25, "an Enter on a menu's item before the item's script": the item has the focus, and nothing heard its Enter.
+const BEFORE_ITEM: typeof REOPENED = [
+  ...BEFORE_LIST.filter(([title, , steps]) => (title === 'Menu' || title === 'Menubar') && !steps.includes(' l ')),
+  ['Menu', { case: 'menu' }, 'ArrowUp Enter', { open: false, ran: 'Print' }],
+];
+for (const row of BEFORE_ITEM) {
+  define(row, [[30, 50], [75, 50]], click, 'button', []);
 }
 test.describe('with a finger', () => {
   test.use({ hasTouch: true });
