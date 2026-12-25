@@ -42,8 +42,9 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IHandleAfter
     // Two bytes: they fill the flags' padding, so a part is not larger.
     private ushort configuration;
 
+    // Only the library derives from it: every protected member below would otherwise be a promise to consumers for 1.x.
     /// <summary>Initializes a new instance of the <see cref="PartBase{TState}"/> class.</summary>
-    protected PartBase()
+    private protected PartBase()
     {
     }
 

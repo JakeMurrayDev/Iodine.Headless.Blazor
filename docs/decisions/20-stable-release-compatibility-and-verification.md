@@ -39,7 +39,6 @@ Each item binds the project from 1.0.0 on, or needs a right only the owner has.
 | Item | Why it cannot be settled here | What was done meanwhile |
 |---|---|---|
 | The promises of the site's `overview/support-policy`, binary compatibility included | They cost the owner's time for as long as 1.x lives | Written so that each is enforced by a check or marked as an intention |
-| Whether `PartBase<TState>` stays open for consumers to derive from | Closing it after 1.0.0 breaks them; leaving it open makes its 24 protected members part of 1.x | Unchanged and recorded in `PublicAPI.Shipped.txt` |
 | Protection of `main` that requires `gate`, and a rule for `v*` tags | Repository settings | `gate` exists; `.github/RELEASING.md` names both |
 | Private vulnerability reporting | Repository setting; `SECURITY.md` sends reporters there | `SECURITY.md` names the fallback |
 | Whether 1.0.0 waits for a hand check in Safari on macOS and on an iPhone | Needs the devices; Playwright's WebKit covers neither | The support policy and the release notes say what was run |
@@ -51,3 +50,12 @@ Each item binds the project from 1.0.0 on, or needs a right only the owner has.
 * A committed copy of the API as a reference assembly: what package validation downloads anyway, and unreadable in a diff.
 * Claiming screen reader support from axe and the accessibility tree: both check the markup, and neither hears what a screen reader says.
 * Source compatibility alone: a component library built on this package would force its users to move in lockstep.
+
+## Amendments
+
+**2026-12-25, only the library derives from `PartBase<TState>` (decided by the owner the same day).** It was the second item of "Open for the owner" until then. Closing the class after 1.0.0 would break every consumer who derives from it, and leaving it open would have made its 24 protected members part of 1.x. Opening it later breaks nobody.
+- *The rule.* Its constructor is `private protected`, so a class outside the library can't derive from it. The class stays public, because the parts' public members are declared on it. Every part is sealed already.
+- *What a consumer uses.* `RenderElement<TState>`: the same pipeline, with `Render`, `RenderFunction`, a state record and `Props`.
+- *The surface.* `PublicAPI.Shipped.txt` loses the 24 protected members, the constructor among them. rc.2 was published with them, so the release notes name the change among those that can break a build.
+
+Tests: [L1] `AssemblyContractTests` "No_component_can_be_a_base_class_outside_the_library", red before; the consumer application's `Rating`, built on `RenderElement` from the packed library (`tests/consumers/`).
