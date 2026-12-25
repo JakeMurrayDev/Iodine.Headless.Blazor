@@ -9465,8 +9465,9 @@ function attachTrigger(element: HTMLElement, token: string, initialOptions: Inte
 }
 
 // ADR 04 Amendments 2026-12-25, "a press in a popup before its focus manager came": on Server the page shows a popup up to a round trip
-// before its session has its element. The last press inside a portal's node, with the element that had the focus before the presses there.
-let portalPress: { readonly portal: Element; readonly active: Element } | null = null;
+// before its session has its element. The last press inside a portal's node, with the element that had the focus before the presses there. Both
+// weakly: the popup can go with its page, and no press may come after it.
+let portalPress: { readonly portal: WeakRef<Element>; readonly active: WeakRef<Element> } | null = null;
 let notesPortalPresses = false;
 
 function notePortalPresses(): void {
@@ -9483,8 +9484,8 @@ function notePortalPresses(): void {
       const active = activeElement(document);
       if (portal === null || active === null) {
         portalPress = null;
-      } else if (portalPress?.portal !== portal || !contains(portal, active)) {
-        portalPress = { portal, active };
+      } else if (portalPress?.portal.deref() !== portal || !contains(portal, active)) {
+        portalPress = { portal: new WeakRef(portal), active: new WeakRef(active) };
       }
     },
     { capture: true, passive: true },
@@ -9494,8 +9495,10 @@ function notePortalPresses(): void {
 function attachFloating(element: HTMLElement, token: string, initialOptions: InteractionsOptions, twinReference: DotNetTwin): TwinHandle {
   const record = acquireRecord(token);
   record.floatingElement = element;
-  if (portalPress !== null && element.closest(`[${PORTAL_ATTRIBUTE}]`) === portalPress.portal && !contains(element, portalPress.active)) {
-    record.focusBeforePress = portalPress.active;
+  const pressed = portalPress?.portal.deref();
+  const active = portalPress?.active.deref();
+  if (pressed !== undefined && active !== undefined && element.closest(`[${PORTAL_ATTRIBUTE}]`) === pressed && !contains(element, active)) {
+    record.focusBeforePress = active;
   }
   record.hasNode = initialOptions.floating?.node !== false;
   // FLT-STR-05, FLT-STR-08: the latest floating context, never cleared once published (FLT §10 Q13, replicated).
