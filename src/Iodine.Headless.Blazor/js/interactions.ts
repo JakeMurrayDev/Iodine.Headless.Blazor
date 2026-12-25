@@ -3792,10 +3792,12 @@ function holdKeysBehindOpening(record: SessionRecord, asked: () => boolean, trig
   if (!opensField && (!trigger.hasAttribute(CLICK_TRIGGER_ATTRIBUTE) || ['menu', 'listbox'].includes(trigger.getAttribute('aria-haspopup') ?? ''))) {
     return;
   }
+  // ADR 04 Amendments 2026-12-25, "a focus that is in the popup already": it stays there, as in Base UI, so no focus is waited for.
+  const isFocusInside = (): boolean => record.open && contains(record.floatingElement, activeElement(ownerDocument(trigger)));
   const pending = (): boolean =>
-    sessions.get(record.token) === record && (asked() || (record.open && (record.initialFocusToCome?.() ?? true)));
+    sessions.get(record.token) === record && (asked() || (record.open && !isFocusInside() && (record.initialFocusToCome?.() ?? true)));
   // The dismissal counts the popup as open for an Escape (`isOpenForDismissal`).
-  holdBehindAnswer([record], { pending, holds: (event) => event.key !== 'Escape', opens: record, from: opensField ? activeElement(ownerDocument(trigger)) : null });
+  holdBehindAnswer([record], { pending, holds: (event) => event.key !== 'Escape' && !isFocusInside(), opens: record, from: opensField ? activeElement(ownerDocument(trigger)) : null });
 }
 
 // ADR 04 Amendments 2026-12-25, "the keys behind the one that opens a filterable submenu": its input takes the focus, so they are its.

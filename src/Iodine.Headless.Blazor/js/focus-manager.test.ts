@@ -3864,6 +3864,19 @@ describe('FloatingFocusManager', () => {
         expect([app.heard, app.two.value]).toEqual([['one Tab', 'two x', 'two y'], 'xy']);
       });
 
+      // ADR 04 Amendments 2026-12-25, "a focus that is in the popup already": the arrow waited, and the arrow that moves the caret dropped it.
+      it('port: on Server a key in the popup acts at once where the focus came there ahead of the popup\'s own', async () => {
+        const app = opening();
+        app.trigger.click();
+        await settle();
+        document.body.append(app.floating);
+        app.popup.attachFloating(app.floating);
+        app.two.focus();
+
+        const keys = [app.type('ArrowDown'), app.type('ArrowRight')];
+        expect([keys.map((event) => event.defaultPrevented), app.heard]).toEqual([[false, false], ['two ArrowDown', 'two ArrowRight']]);
+      });
+
       it('port: on Server the first Enter behind the press acts in the popup, not on the trigger', async () => {
         const app = opening();
         app.popup.line.set('slow');
