@@ -74,6 +74,9 @@ const MAX_KEYS_BEHIND_PRESS = 64;
 interface AimedControl {
   readonly says: string;
   readonly list: Element | null;
+  /** Which of the list's items that say the same, and how many of them. */
+  readonly nth: number;
+  readonly count: number;
 }
 
 /** One held press: its point and buttons, and how far it has gone. */
@@ -165,16 +168,29 @@ export const spokenText = (node: Node): string =>
 
 const saysOf = (element: Element): string => `${element.localName} ${element.getAttribute('aria-label') ?? spokenText(element)}`;
 
-const isOption = (element: Element): boolean => element.getAttribute('role') === 'option';
+// An item of a list: a Select's or a Combobox's, one in a Combobox's row, or a menu's.
+const ITEM = '[role="option"], [role="gridcell"], [role^="menuitem"]';
+
+const itemsSaying = (list: Element, says: string): Element[] => [...list.querySelectorAll(ITEM)].filter((other) => saysOf(other) === says);
 
 // The element a press was aimed at. An item of a list that stays can have another element by then, and without a `@key` its own shows
-// another item: it is the one that says the same now, or none.
-function aimedNow({ element, control: { says, list } }: NonNullable<HeldPress['aim']>): Element | null {
+// another item: it is the one that says the same now, or none. Of several that say the same it is the one in the same place, or none where
+// there are more or fewer of them now.
+function aimedNow({ element, control: { says, list, nth, count } }: NonNullable<HeldPress['aim']>): Element | null {
   if (list === null || (element.isConnected && saysOf(element) === says)) {
     return element;
   }
-  const same = [...list.querySelectorAll('[role="option"]')].find((other) => saysOf(other) === says);
-  return same ?? (element.isConnected ? null : element);
+  const same = itemsSaying(list, says);
+  return same.length === count ? same[nth]! : same.length > 0 || element.isConnected ? null : element;
+}
+
+const isLike = (one: AimedControl, other: AimedControl): boolean => one.says === other.says && one.nth === other.nth && one.count === other.count;
+
+function aimedControl(element: Element): AimedControl {
+  const says = saysOf(element);
+  const list = element.matches(ITEM) ? element.closest('[role="listbox"], [role="grid"], [role="menu"]') : null;
+  const same = list === null ? [] : itemsSaying(list, says);
+  return { says, list, nth: same.indexOf(element), count: same.length };
 }
 
 // The press an event begins: its pointer's, or a tap's first mouse event, which names no pointer.
@@ -188,7 +204,7 @@ function heldPressOf(event: MouseEvent, down: PointerEvent): HeldPress {
   const under = covered ? ownerDocument(target).elementsFromPoint(clientX, clientY).find((other) => other.getAttribute('role') !== 'presentation') : target;
   const element = isElement(under) ? (controlOf(under) ?? under) : null;
   return {
-    aim: element === null ? null : { element, bounds: element.getBoundingClientRect(), control: { says: saysOf(element), list: isOption(element) ? element.closest('[role="listbox"], [role="grid"]') : null } },
+    aim: element === null ? null : { element, bounds: element.getBoundingClientRect(), control: aimedControl(element) },
     init: { clientX, clientY, screenX, screenY, ctrlKey, shiftKey, altKey, metaKey, pointerId, pointerType, isPrimary: true, width: 1, height: 1 },
     tap,
     ended: tap !== null,
@@ -557,7 +573,7 @@ function movedInit({ init, aim }: HeldPress): PointerEventInit {
   return x === 0 && y === 0 ? init : { ...init, clientX: init.clientX! + x, clientY: init.clientY! + y, screenX: init.screenX! + x, screenY: init.screenY! + y };
 }
 
-const controlOf = (element: Element): Element | null => element.closest('a[href], button, input, select, textarea, summary, label, [tabindex], [role="option"]');
+const controlOf = (element: Element): Element | null => element.closest('a[href], button, input, select, textarea, summary, label, [tabindex], [role="option"], [role="gridcell"]');
 
 // ADR 04 Amendments 2026-12-24, "a held press goes to what it was aimed at". Whether a press would meet a control the person did not aim at: one
 // that has moved to the point, or lay under the list the person still saw. In Base UI they saw it there. A part's own elements
@@ -572,8 +588,8 @@ function meetsAnother(win: Window, target: Element, { aim }: HeldPress): boolean
     return true;
   }
   // A button that went meanwhile and came back, as Clear does with the value, is another element.
-  const isAimed = control === controlOf(aimed) || (!aimed.isConnected && saysOf(control) === aim.control.says);
-  return !isAimed && !isTypeableElement(control) && (!isOwned(win, target) || (aim.control.list !== null && isOption(control)));
+  const isAimed = control === controlOf(aimed) || (!aimed.isConnected && isLike(aimedControl(control), aim.control));
+  return !isAimed && !isTypeableElement(control) && (!isOwned(win, target) || (aim.control.list !== null && control.matches(ITEM)));
 }
 
 const isOwned = (win: Window, element: Element): boolean => partsIn(win).some((part) => part.owns(element));

@@ -308,6 +308,28 @@ for (const root of ['mode="inline"', 'mode="both" with autoHighlight'] as const)
   }
 }
 
+// ADR 04 Amendments 2026-12-25, "a held press on an item in a row": an item of a `ComboboxRow` is a grid's cell, and a press on it overtook the
+// Enter before it, which chooses and closes the list. As with an item outside a row, there is no list left to press then.
+for (const pace of [20, 60]) {
+  test(`port: Combobox with rows: a press on an item right behind the Enter that chooses another leaves that choice: ${pace} ms a key, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+    const fixture = await open(page, mode, { fixture: 'combobox-root-b', query: { case: 'grid', rows: 'Bern,Oslo|Lima,Elis', form: 'true' } });
+    // No arrow opens a list with rows, whose arrows left and right are its main ones.
+    await input(page).click();
+    const lima = page.getByRole('gridcell', { name: 'Lima' });
+    await expect(lima).toBeVisible();
+    // The list of rows is as wide as the page and fades in nowhere, so it is where it stays.
+    await page.waitForTimeout(500);
+    const box = (await lima.boundingBox())!;
+    if (circuit !== null) {
+      circuit.oneWayMs = 50;
+    }
+    await type(page, 'b Backspace ArrowDown Enter', pace);
+    await page.mouse.click(box.x + 8, box.y + box.height / 2);
+    await endsAs(page, fixture, { text: 'Bern', value: 'Bern:item-press' }, 1_000);
+  });
+}
+
 // The independent review of 2026-12-23. A held key repeats faster than C# answers. Its repeats waited, and went on removing chips
 // or moving the highlight for seconds after the key was let go, so the Enter chose another item than the person had stopped at.
 const MANY = Array.from({ length: 40 }, (_, index) => `v${index}`);

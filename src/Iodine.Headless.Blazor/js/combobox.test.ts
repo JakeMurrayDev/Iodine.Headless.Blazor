@@ -3107,6 +3107,44 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         expect([waits, chose(fake), clicks]).toEqual([[true, false], true, expected]);
       });
 
+      // Two items can say the same, two people with one name for example. The first of them took a press on the second.
+      describe.each([['listbox', 'option', true], ['listbox that comes back', 'option', false], ['grid', 'gridcell', true]] as const)('in a %s', (name, itemRole, listStays) => {
+        const listRole = name.split(' ')[0]!;
+        it.each([
+          ['chooses the same one of two items that say the same', ['Bern', 'Lima', 'Oslo', 'Lima'], 3, [3]],
+          ['presses nothing where one more item says the same', ['Lima', 'Bern', 'Lima', 'Lima'], 0, []],
+          ['presses nothing where one item fewer says the same', ['Bern', 'Oslo', 'Lima'], 2, []],
+        ])('port: on Server a press on an item behind keys that wait %s', async (_, shown, met, expected) => {
+          const { harness, handle, listId, fake } = setupList(['Lima', 'Lima'], { multiple: true });
+          const input = harness.reference as HTMLInputElement;
+          typeInto(input, 'l');
+          ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+          // The list stays, or comes back as another element with its items.
+          const floating = document.getElementById(listId)!;
+          const mark = (): void => {
+            const list = listStays ? floating : harness.item(0).parentElement!;
+            floating.removeAttribute('role');
+            list.setAttribute('role', listRole);
+            list.querySelectorAll('[data-testid]').forEach((item) => item.setAttribute('role', itemRole));
+          };
+          mark();
+          press(harness.item(1), () => harness.item(met));
+          answerAll(handle, fake, { ...state, listId, multiple: true, inputAck: 1, value: 'l', valueRevision: 1 });
+          const chosen: number[] = [];
+          harness.setItems(shown);
+          shown.forEach((text, index) => {
+            harness.item(index).textContent = text;
+            harness.item(index).addEventListener('click', () => chosen.push(index));
+          });
+          mark();
+          // The element the person pressed shows another item now, as without a `@key`.
+          answerAll(handle, fake, { ...state, listId, multiple: true, inputAck: 1, value: '', valueRevision: 2 });
+          await new Promise((resolve) => setTimeout(resolve, 60));
+
+          expect(chosen).toEqual(expected);
+        });
+      });
+
       // Clear goes with the value a text empties, and comes back with the next one: another element, the same button to the person.
       it.each([
         ['comes back as another element', 'Clear', ['Clear']],

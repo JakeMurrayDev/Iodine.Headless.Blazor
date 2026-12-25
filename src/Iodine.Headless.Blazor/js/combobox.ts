@@ -2117,8 +2117,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       opening: () => false,
       owns: () => false,
       awaits: (target) => {
-        const control = closest(target, PRESSED_CONTROLS) as ComboboxElement | null;
-        return control !== null && (isInList(target) ? enterWaits() : control[ownWaitKey] !== true || options.insidePopup === true);
+        // An item in a row is a grid's cell. A cell of the application's own can begin a selection with its press.
+        const inList = isInList(target);
+        const control = closest(target, inList ? `${PRESSED_CONTROLS}, [role="gridcell"]` : PRESSED_CONTROLS) as ComboboxElement | null;
+        return control !== null && (inList ? enterWaits() : control[ownWaitKey] !== true || options.insidePopup === true);
       },
       // What an application's own control does is C#'s to say. Clear and an item have asked already.
       pressed: () => {
