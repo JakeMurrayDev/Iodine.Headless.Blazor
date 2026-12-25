@@ -551,7 +551,8 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
                 _ => null,
             },
             Emptied = root.OpenOnInputClick ? null : "close",
-            Unmatched = state.HasItems && !state.EmptyMounted ? "passes" : null,
+            // Only the page of a Server circuit asks. On WebAssembly it would cost each key 136 bytes (ADR 16 rule 7).
+            Unmatched = !OperatingSystem.IsBrowser() && state.HasItems && !state.EmptyMounted ? "passes" : null,
             Completion = root.HighlightFillsInput && root.AutoHighlight != ComboboxAutoHighlightMode.Off ? "label" : null,
             Highlighted = root.HighlightFillsInput ? sentHighlighted : null,
             Open = state.Lifecycle.EffectiveOpen,

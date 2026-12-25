@@ -86,7 +86,7 @@ internal sealed record ComboboxOptions : TwinOptions
 
     // CMB-DIS-02 on Server (ADR 04 Amendments 2026-12-25, "an Escape behind a text that matches nothing"): a string, as Selection.
     /// <summary>Gets what an Escape does on the open list while no item matches the text, which the popup around the input may close with as well.</summary>
-    /// <value><c>passes</c> when the root has items and renders no empty state, or <see langword="null"/> when the Escape stays in the list and on handles other than the input.</value>
+    /// <value><c>passes</c> when the root has items and renders no empty state, or <see langword="null"/> when the Escape stays in the list, in WebAssembly, whose page has the answer in the key's own event, and on handles other than the input.</value>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Unmatched { get; init; }
 
