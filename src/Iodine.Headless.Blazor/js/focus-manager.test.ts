@@ -3828,6 +3828,35 @@ describe('FloatingFocusManager', () => {
         });
       }
 
+      // On Server the popup can be seen a round trip before its session knows its element.
+      it('port: a press in the popup before its session has its element: the focus returns to the element that had it before the press', async () => {
+        const { floating, popup } = sessionApp();
+        const portal = element('div', 'portal-node');
+        portal.setAttribute('data-base-ui-portal', '');
+        document.body.append(portal);
+        portal.append(floating);
+        const own = element('button', 'own');
+        const close = element('button', 'close');
+        document.body.append(own);
+        floating.append(close);
+        own.focus();
+        for (const pressed of [close, floating]) {
+          pressed.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+          close.focus();
+        }
+        popup.setOpen(true);
+        popup.attachFloating(floating);
+        const manager = attachManager(floating, { modal: true, domReferenceId: 'reference', sessionToken: popup.token, openInteractionType: null });
+        await settle();
+
+        popup.setOpen(false);
+        floating.removeAttribute('data-open');
+        manager.update({ disabled: true });
+        await settle();
+
+        expect(document.activeElement).toBe(own);
+      });
+
       for (const left of [false, true]) {
         it(`port: a press closed the popup, ${left ? 'and it left the page' : 'still in the page'}, before the manager came: the focus returns to the element that had it before the press`, { tags: left ? [] : ['coverage'] }, async () => {
           const { floating, popup } = sessionApp();

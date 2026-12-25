@@ -295,6 +295,21 @@ export function detachedTriggersConformanceTests(config: DetachedTriggersConfig)
               await waitForPopupClosed(page);
               await expect(openTrigger1).toBeFocused();
             });
+
+            // The same amendment: the page shows the popup up to a round trip before its session has its element. A positioned popup shows
+            // after that, so there the title passes on the base too.
+            it('port: returns the focus to the button that opened the popup, though it was pressed closed as soon as it showed, under a 60 ms one-way circuit delay on Server', async ({ page, mode }) => {
+              test.skip(mode !== 'server', 'No circuit to delay on WebAssembly');
+              await delayCircuit(page, 60);
+              await render(page, mode, { mode: triggerMode, case: 'controlled' });
+              const openTrigger1 = page.getByRole('button', { name: 'Open Trigger 1', includeHidden: true });
+              await openTrigger1.click();
+
+              await page.getByText('Close popup').click();
+
+              await waitForPopupClosed(page);
+              await expect(openTrigger1).toBeFocused();
+            }, positioner ? { tag: '@coverage' } : {});
           }
 
           if (viewport) {
