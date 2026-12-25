@@ -3736,6 +3736,88 @@ describe('FloatingFocusManager', () => {
       return { reference, outside, popup, floating, one };
     }
 
+    // ADR 04 Amendments 2026-12-25, "the focus a popup lost before its focus manager came": a page's first popup loads the manager's script
+    // after it shows. The person has clicked a field in it and the backdrop by then, and a dialog has opened over it.
+    describe('a manager that comes after the popup has lost the focus', () => {
+      async function lateManagers({ modal = true, lose = true, before }: { modal?: boolean; lose?: boolean; before?: () => Promise<void> } = {}) {
+        const { floating, one, popup } = sessionApp();
+        popup.attachFloating(floating);
+        const field = element('textarea', 'field');
+        floating.append(field);
+        if (lose) {
+          field.focus();
+          field.blur();
+        }
+        await before?.();
+        const outer = attachManager(floating, { modal, domReferenceId: 'reference', sessionToken: popup.token });
+        await settle();
+        return { floating, one, field, popup, outer };
+      }
+
+      it('port: leaves its own initial focus out, and a dialog over it returns the focus to the element that had it', async () => {
+        const { field } = await lateManagers();
+        expect(document.activeElement).toBe(document.body);
+
+        const confirmation = element('div', undefined, { 'data-open': '' });
+        const goBack = element('button', 'go back');
+        confirmation.append(goBack);
+        document.body.append(confirmation);
+        attachManager(confirmation, { modal: true, domReferenceId: null });
+        await settle();
+        expect(document.activeElement).toBe(goBack);
+
+        confirmation.remove();
+        await settle();
+        expect(document.activeElement).toBe(field);
+      });
+
+      it('port: leaves the focus in the dialog over it whose manager came first', async () => {
+        const goBack = element('button', 'go back');
+        await lateManagers({
+          before: async () => {
+            const confirmation = element('div', undefined, { 'data-open': '' });
+            confirmation.append(goBack);
+            document.body.append(confirmation);
+            attachManager(confirmation, { modal: true, domReferenceId: null });
+            await settle();
+          },
+        });
+        expect(document.activeElement).toBe(goBack);
+      });
+
+      it('port: leaves an element of a non-modal popup out of the dialogs\' memory, as Base UI does', async () => {
+        await lateManagers({ modal: false });
+        const confirmation = element('div', undefined, { 'data-open': '' });
+        const goBack = element('button', 'go back');
+        confirmation.append(goBack);
+        document.body.append(confirmation);
+        attachManager(confirmation, { modal: true, domReferenceId: null });
+        await settle();
+        confirmation.remove();
+        await settle();
+        expect(document.activeElement).toBe(document.body);
+      });
+
+      it('port: takes its initial focus where the popup never had the focus', { tags: ['coverage'] }, async () => {
+        const { one } = await lateManagers({ lose: false });
+        expect(document.activeElement).toBe(one);
+      });
+
+      it('port: takes its initial focus in the next open', async () => {
+        const { floating, one, popup, outer } = await lateManagers();
+        popup.setOpen(false);
+        floating.removeAttribute('data-open');
+        outer.update({ disabled: true });
+        await settle();
+        (document.activeElement as HTMLElement).blur();
+        popup.setOpen(true);
+        floating.setAttribute('data-open', '');
+        outer.update({ disabled: false });
+        await settle();
+        expect(document.activeElement).toBe(one);
+      });
+    });
+
     // ADR 04 Amendments 2026-12-24, "a Tab through the portal's guard behind an Enter the list keeps".
     it("port: the close a portal's guard asks for waits behind the keys the popup's list keeps", async () => {
       const { reference, outside, popup, floating } = sessionApp();

@@ -40,6 +40,7 @@ import {
   setTabMove,
   subscribeCloseSettled,
   subscribeListFloating,
+  takeFocusLostBefore,
   takeReferenceFocusOut,
   type CloseBehindKeptKeys,
   type InteractionSession,
@@ -1756,6 +1757,8 @@ function attachHandle(
 
   // Whether the open popup's initial focus is still to come, for the keys that wait for it (`noteInitialFocus`).
   let isInitialFocusToCome = (): boolean => false;
+  // The element that lost the focus to the page before this handle was there, until the open's first sync has read it.
+  let focusLostBefore: Element | null = null;
   const initialFocusToCome = (): boolean => isInitialFocusToCome();
 
   // Initial focus on open (FLT-FOC-06, A11Y-04), :679-769.
@@ -1785,6 +1788,7 @@ function attachHandle(
     recordInteractionType('');
 
     const previouslyFocusedElement = activeElement(doc);
+    const lostFocus = focusLostBefore !== null;
 
     // A close C# has committed reaches the session before the batch that hides the popup, whose `data-open` `open` follows. In
     // Base UI both are one commit, so a frame after it finds the popup closed (ADR 04 Amendments 2026-12-23).
@@ -1807,6 +1811,12 @@ function attachHandle(
       }
 
       if (contains(floatingFocusElement, previouslyFocusedElement)) {
+        return;
+      }
+
+      // ADR 04 Amendments 2026-12-25, "the focus a popup lost before its focus manager came": this open's initial focus is spent, and what
+      // opened since, such as a dialog over this one, takes its own.
+      if (lostFocus) {
         return;
       }
 
@@ -2074,6 +2084,10 @@ function attachHandle(
     const preferPreviousFocus = options.openInteractionType === null;
 
     addPreviouslyFocusedElement(elementFocusedBeforeOpen);
+    if (options.modal !== false) {
+      // As `handleFocusOutside` records it from now on.
+      addPreviouslyFocusedElement(focusLostBefore);
+    }
 
     // The batch that removes the popup, or any of its ancestors, releases return focus pre-paint, before C# disposes
     // the handle. Each ancestor's own child list is observed, not the document's subtree; a move (the portal's) is
@@ -2283,6 +2297,7 @@ function attachHandle(
     const nextFocusable = nextFocusableElement(reference);
     const triggerGuard = triggerBeforeGuard(reference);
 
+    focusLostBefore = session !== null && open && !disabled ? takeFocusLostBefore(session) : null;
     // Cleanups first, in declaration order, then setups: a teardown and re-arm in one sync is one commit.
     runEffect('initialFocus', open && !disabled && isHTMLElement(floatingFocusElement), [floatingFocusElement], () =>
       initialFocusEffect(floatingFocusElement!),

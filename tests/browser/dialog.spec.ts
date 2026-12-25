@@ -1408,6 +1408,30 @@ test.describe('attach order', () => {
     await expect(trigger).toBeFocused();
   });
 
+  // ADR 04 Amendments 2026-12-25, "the focus a popup lost before its focus manager came": the title "returns focus into the dialog when a close
+  // confirmation opened by an outside press closes" on a page whose first dialog still loads its script. Nobody had noted the textarea.
+  test('port: with js/focus-manager.js stalled a close confirmation takes the focus, and returns it to the field the backdrop press took it from', async ({ page, mode }) => {
+    const focusManager = await stall(page, 'focus-manager');
+    await gotoPopupFixture(page, mode, 'dialog-confirmation', { case: 'outside-press' });
+    await page.getByTestId('trigger').click();
+    const textarea = page.getByTestId('textarea');
+    await textarea.click();
+    await page.keyboard.type('x');
+    await expect(textarea).toHaveValue('x');
+    await page.getByTestId('backdrop').click();
+    const goBack = page.getByTestId('go-back');
+    await expect(goBack).toBeVisible();
+    expect(focusManager.hits()).toBeGreaterThan(0);
+
+    await focusManager.release();
+    await expect(goBack).toBeFocused();
+    await page.keyboard.press('Enter');
+
+    await expect(goBack).toHaveCount(0);
+    await expect(textarea).toBeFocused();
+    await expect(textarea).toHaveValue('x');
+  });
+
   // Issue 139 (design point 10-139b (a'), "Portal order", chosen by the user 2026-11-28): Base UI marks a modal's outside
   // at its open's commit, before a later modal exists. Two modals opened before the module's first load are both rendered
   // and open when their handles attach, in any order on Server; the one whose portal comes later stays outside the

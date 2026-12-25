@@ -898,6 +898,8 @@ interface SessionRecord extends InteractionSession {
   pressOpen: PendingRequest | null;
   /** Whether the open popup's initial focus is still to come (`noteInitialFocus`), or `null` while no focus manager has said so. */
   initialFocusToCome: (() => boolean) | null;
+  /** The element of the open popup the page took the focus from while no focus manager listened (`takeFocusLostBefore`), or `null`. */
+  focusLost: Element | null;
   /** The trigger whose key made the list ask for an open that awaits C# (`requestListOpen`), or `null`: the popup counts as open for Escape too. */
   listOpen: Element | null;
   /** The input whose typed text made C# open the popup, while that open is on its way (`expectTypedOpen`), or `null`. */
@@ -1040,6 +1042,7 @@ function createSessionRecord(token: string): SessionRecord {
     optimisticOpenEvent: null,
     pressOpen: null,
     initialFocusToCome: null,
+    focusLost: null,
     listOpen: null,
     typedOpen: null,
     inFlight: null,
@@ -1353,6 +1356,7 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
       record.requestedCloseSequence = dismissSequence;
     }
     record.openOrder = 0;
+    record.focusLost = null;
     // Issue 269: the placement belongs to an open's positioning; a reopened popup's leave waits for its own pass (until then
     // it takes the plain close, G6 of PR 168) instead of a safe polygon drawn on the previous open's side.
     record.placement = undefined;
@@ -3945,6 +3949,19 @@ export function noteInitialFocus(session: InteractionSession, toCome: () => bool
   } else if (record.initialFocusToCome === toCome) {
     record.initialFocusToCome = null;
   }
+}
+
+/**
+ * Takes the note of the element of the session's popup that lost the focus to the page, as a press on a backdrop makes it, before the
+ * popup's focus manager was there to see it (ADR 04 Amendments 2026-12-25).
+ * @param session The session.
+ * @returns The element, or `null`.
+ */
+export function takeFocusLostBefore(session: InteractionSession): Element | null {
+  const record = session as SessionRecord;
+  const element = record.focusLost;
+  record.focusLost = null;
+  return element;
 }
 
 /** The session event of a focus manager that takes over the initial focus of the open popup. */
@@ -9334,6 +9351,12 @@ function attachFloating(element: HTMLElement, token: string, initialOptions: Int
   record.hasNode = initialOptions.floating?.node !== false;
   // FLT-STR-05, FLT-STR-08: the latest floating context, never cleared once published (FLT §10 Q13, replicated).
   record.dataRef.current.floatingContext = record.context;
+  const stopNotingFocus = listen(element, 'focusout', (event: FocusEvent) => {
+    const target = getTarget(event);
+    if (record.open && record.initialFocusToCome === null && event.relatedTarget === null && isElement(target)) {
+      record.focusLost = target;
+    }
+  });
   const handle = composeHandle(
     record,
     element,
@@ -9344,6 +9367,7 @@ function attachFloating(element: HTMLElement, token: string, initialOptions: Int
       record.hasNode = options.floating?.node !== false;
     },
     () => {
+      stopNotingFocus();
       if (record.floatingElement === element) {
         record.floatingElement = null;
         record.hasNode = false;
