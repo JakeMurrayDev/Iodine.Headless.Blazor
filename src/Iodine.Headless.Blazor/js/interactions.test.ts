@@ -4113,6 +4113,42 @@ describe('useDismiss', () => {
       expect([whileMounted, seen]).toEqual([[], ['ArrowDown@trigger']]);
     });
 
+    // ADR 04 Amendments 2026-12-25, "an Escape behind a text that matches nothing": the wait for the first popup to go knew nothing of the
+    // second one, so the key ran in the dialog that was still closing.
+    it('port: on Server a key behind two Escapes waits for both popups, also where the first one is closed already', async () => {
+      const outer = harness({ open: true, deferred: true });
+      outer.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      const dialog = element('div');
+      dialog.tabIndex = -1;
+      outer.attachFloating(dialog);
+      const inner = harness({ open: true, deferred: true });
+      inner.attachSession({ session: { dismiss: {}, parentToken: outer.token } });
+      const list = element('div');
+      inner.attachFloating(list);
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(`${event.key}@trigger`));
+      dialog.addEventListener('keydown', (event) => seen.push(`${event.key}@dialog`));
+      dialog.focus();
+
+      keyDown(dialog);
+      inner.runRequests();
+      await vi.advanceTimersByTimeAsync(50);
+      keyDown(dialog);
+      keyDown(dialog, { key: 'Enter' });
+      list.remove();
+      await vi.advanceTimersByTimeAsync(50);
+      const whileOpen = [...seen];
+      outer.runRequests();
+      await vi.advanceTimersByTimeAsync(50);
+      const whileShown = [...seen];
+      dialog.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect([whileOpen, whileShown, seen]).toEqual([['Escape@dialog', 'Escape@dialog'], ['Escape@dialog', 'Escape@dialog'], ['Escape@dialog', 'Escape@dialog', 'Enter@trigger']]);
+    });
+
     // Finding 2: a popup whose end never shows (the render that removes it lost with the connection, or one the application
     // keeps shown) ends the wait at the channel's bound, seconds after the keys. Run then, they chose an item or ran a command.
     it('port: on Server the keys behind an Escape whose popup never ends are dropped at the bound, not run', async () => {

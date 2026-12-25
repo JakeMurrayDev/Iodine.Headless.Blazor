@@ -27,6 +27,7 @@ const ROOTS = {
   'Combobox of several values with Bern selected': combobox({ case: 'chips', defaultValues: 'Bern' }),
   'Combobox of several values with Bern selected and autoHighlight': combobox({ case: 'chips', defaultValues: 'Bern', autoHighlight: 'true' }),
   'Combobox of several values with Bern, Oslo and Lima selected': combobox({ case: 'chips', defaultValues: 'Bern,Oslo,Lima' }),
+  'Combobox in a Dialog, with the value Bern': { fixture: 'combobox-comparison', query: { case: 'dialog', value: 'Bern' } },
   'mode="list" with autoHighlight': autocomplete('list', { autoHighlight: 'true' }),
   'mode="both"': autocomplete('both'),
   'mode="both" with autoHighlight': autocomplete('both', { autoHighlight: 'true' }),
@@ -69,6 +70,13 @@ const rows: [keyof typeof ROOTS, string, Ending][] = [
   ['mode="both" with autoHighlight and the text Bern', 'ArrowDown Escape Escape Enter', { text: '', value: ':escape-key', submits: [''] }],
   ['Combobox with autoHighlight', 'l Backspace Escape ArrowDown Enter', { text: 'Bern', value: 'Bern:item-press' }],
   ['Combobox with Bern selected', 'ArrowDown Escape Escape Enter', { text: '', value: 'null:escape-key', submits: [''] }],
+  // Nothing matches `Bernl` and no empty state shows, so the first Escape closes the Dialog with the list. The second one cleared the value.
+  ['Combobox in a Dialog, with the value Bern', 'l Escape', { text: '', value: '' }],
+  ['Combobox in a Dialog, with the value Bern', 'l Escape Escape', { text: '', value: '' }],
+  ['Combobox in a Dialog, with the value Bern', 'l Escape ArrowDown Escape Escape', { text: '', value: '' }],
+  // An item matches, or the list was opened by an arrow: the Escape is the list's.
+  ['Combobox in a Dialog, with the value Bern', 'Backspace Escape', { text: 'Bern', value: '' }],
+  ['Combobox in a Dialog, with the value Bern', 'ArrowDown Escape', { text: 'Bern', value: '' }],
   ['Combobox of several values with Bern selected', 'l Backspace Escape', { text: '', value: '', chips: 'Bern', opens: ['true:input-change', 'false:escape-key'] }],
   // A chip that an Enter has just added, and chips behind one that is on its way out: the page learns of both round trips later.
   ['Combobox of several values with Bern selected and autoHighlight', 'l Enter Backspace', { text: '', value: 'Bern:none', chips: 'Bern' }],

@@ -2173,6 +2173,16 @@ export function isSessionCloseLost(session: InteractionSession): boolean {
 }
 
 /**
+ * Tells whether the popup around a session's popup has a close request on its way, as behind an Escape that closes both.
+ * @param session The inner popup's session.
+ * @returns Whether it has.
+ */
+export function isCloseAroundInFlight(session: InteractionSession): boolean {
+  const { parentToken } = session as SessionRecord;
+  return parentToken !== null && (sessions.get(parentToken)?.closeInFlight ?? null) !== null;
+}
+
+/**
  * Subscribes to the end of the session's claimed close in flight: C#'s update that answered it, once its state is applied
  * (a committed close's relay, or the answered counter of a canceled one), or the release of the module that claimed it
  * (its own answer, such as the focus manager's or the trigger guards').
@@ -4184,6 +4194,8 @@ function awaitCloseBehindEscape(hold: EscapeHold): void {
   }
   let frame = 0;
   const next = (): void => {
+    // Another popup closes behind this one, by a second Escape for example. Its answer starts a wait for all of them.
+    ended ||= !hold.answered;
     if (!ended && escapeHolds.get(hold.doc) === hold && !check()) {
       frame = hold.win.requestAnimationFrame(next);
     }

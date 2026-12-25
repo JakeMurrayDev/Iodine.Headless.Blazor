@@ -34,6 +34,7 @@ import {
   holdKeysBehindChoice,
   insertText,
   type InteractionSession,
+  isCloseAroundInFlight,
   isClosingAt,
   isExitingAt,
   isInteractiveElement,
@@ -120,6 +121,8 @@ export interface ComboboxOptions extends TwinOptions {
   selection?: string | null;
   autoHighlight?: 'input-change' | 'always' | null;
   emptied?: 'close' | null;
+  /** For the input: what an Escape does on the open list while nothing matches the text (`passes` on to the popup around the input). */
+  unmatched?: 'passes' | null;
   completion?: 'label' | null;
   highlighted?: number | null;
   open?: boolean;
@@ -999,6 +1002,17 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     textActOf(event) !== null;
   const typesText = (key: Pick<WaitingKey, 'key' | 'ctrlKey' | 'metaKey' | 'pasted'>): boolean => key.pasted !== undefined || (Array.from(key.key).length === 1 && !key.ctrlKey && !key.metaKey);
 
+  const ownSession = (): InteractionSession | null => sessionAt(element) ?? sessionAround(element);
+  // ADR 04 Amendments 2026-12-25, "an Escape behind a text that matches nothing". Base UI lets that Escape through, which closes the popup around
+  // as well (CMB-DIS-02). Whether anything matches is C#'s to say, with its answer to the text.
+  const mayPass = (key: { key: string }): boolean =>
+    key.key === 'Escape' && !channel.synchronous && options.unmatched === 'passes' && !escapedSinceText && answeredSeq() < seq && ownSession()?.nested === true;
+  // The keys behind it are for what that popup's close leaves, and wait in its hold.
+  const closesAround = (): boolean => {
+    const own = channel.synchronous ? null : ownSession();
+    return own !== null && isCloseAroundInFlight(own);
+  };
+
   // Whether a key, or a pasted text or a press (`null`), would meet what is still to come, with no key waiting before it.
   const meetsUnsettled = (event: KeyboardEvent | null): boolean => {
     if (awaitsEnter()) {
@@ -1024,7 +1038,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
     if (event.key === 'Escape') {
       // The open a text asked for is on its way, and the text is empty again: whether there is a popup to close is C#'s to say.
-      return openPending && answeredSeq() < seq && element.value === '';
+      return (openPending && answeredSeq() < seq && element.value === '') || mayPass(event);
     }
     // An edit or a caret's move behind arrows whose place in the list is still to come.
     return (isCaretKey(event) || event.key === 'Backspace' || event.key === 'Delete') && (listHoldsKeys(element) || navigationKeys.length > 0 || (arrowOpens && isListBusy()));
@@ -1032,10 +1046,12 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
 
   // Keeps a key that has to wait, before any listener of the page hears it: a text edit, or a key the input or its list acts on.
   const keepWaiting = (event: KeyboardEvent): boolean => {
-    if (running || replayedKeys.has(event) || getTarget(event) !== element || !(waitingKeys.length > 0 || meetsUnsettled(event))) {
+    if (running || replayedKeys.has(event) || getTarget(event) !== element || !(waitingKeys.length > 0 || (meetsUnsettled(event) && !closesAround()))) {
       return false;
     }
-    const kind = isCaretKey(event) ? 'keep' : keptKindOf(event);
+    // A Tab behind an Escape that may close the popup around the input goes on from where that leaves the focus.
+    const tabs = event.key === 'Tab' && waitingKeys.some(mayPass) && behindEscapeKindOf(event) === 'keep';
+    const kind = isCaretKey(event) || tabs ? 'keep' : keptKindOf(event);
     if (kind !== 'keep' && !(event.key.startsWith('Arrow') && element.getAttribute('aria-haspopup') === 'grid')) {
       // Another shortcut or an input method's key acts on the text at once, so the letters before it have to be there. A modifier
       // alone does nothing yet, a Tab's focus-out writes them, and a paste waits itself (`onBeforeInput`).
@@ -1368,7 +1384,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       (key.key === 'Escape' && escapeCloses && isExitingAt(element)) ||
       (!awaitsEnter() &&
         !textAwaitsAnswer() &&
-        ((last !== null && typesText(last) && typesText(key)) || (key.key === 'Escape' && !escapeCloses && !escapedSinceText && answeredSeq() < seq && openedForText()))));
+        ((last !== null && typesText(last) && typesText(key)) || (key.key === 'Escape' && !escapeCloses && !escapedSinceText && !mayPass(key) && answeredSeq() < seq && openedForText()))));
 
   // Runs the keys that wait as new keydowns, each once the one before it has settled.
   const runWaitingKeys = (): void => {
@@ -1414,8 +1430,13 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         if (left !== null && key.key === 'Escape' && !escapeCloses) {
           writeWaitingText();
           dropKeys();
-        } else if (key.key === 'Escape' && !escapeCloses && holdBehindEscape(doc, waitingKeys.map((kept) => new KeyboardEvent('keydown', { ...kept })))) {
-          dropKeys();
+        } else if (key.key === 'Escape' && (!escapeCloses || closesAround() || waitingKeys.some(({ key: name }) => name === 'Tab'))) {
+          if (holdBehindEscape(doc, waitingKeys.map((kept) => new KeyboardEvent('keydown', { ...kept })))) {
+            dropKeys();
+          } else if (waitingKeys.some(({ key: name }) => name === 'Tab')) {
+            runKeptKeysAtFocus(doc, waitingKeys);
+            dropKeys();
+          }
         } else if (!typesText(key) && actedSince) {
           askWhetherDone();
         }

@@ -551,6 +551,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
                 _ => null,
             },
             Emptied = root.OpenOnInputClick ? null : "close",
+            Unmatched = state.HasItems && !state.EmptyMounted ? "passes" : null,
             Completion = root.HighlightFillsInput && root.AutoHighlight != ComboboxAutoHighlightMode.Off ? "label" : null,
             Highlighted = root.HighlightFillsInput ? sentHighlighted : null,
             Open = state.Lifecycle.EffectiveOpen,

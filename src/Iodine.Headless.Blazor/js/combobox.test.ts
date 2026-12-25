@@ -1965,6 +1965,102 @@ describe('an Escape on the popup C# opened again (port)', () => {
     });
   });
 
+  // ADR 04 Amendments 2026-12-25, "an Escape behind a text that matches nothing": Base UI lets it through to the popup around, which only C#
+  // knows. The Escape closed the list alone, and the next one cleared the value.
+  it.each([
+    ['in a popup, where nothing may match', true, 'passes', true, true, 'l'],
+    ['in a popup, where nothing may match, on the list that shows', true, 'passes', false, true, 'l'],
+    ['in a popup, where nothing matched the text before, now empty', true, 'passes', false, true, ''],
+    ['in a popup, where an empty state would show', true, null, true, false, 'l'],
+    ['on the page', false, 'passes', true, false, 'l'],
+  ] as const)('port: on Server an Escape behind a text waits for what the text matches: %s', async (_, inPopup, unmatched, opens, waits, text) => {
+    const { harness, input, handle, fake } = setup();
+    if (inPopup) {
+      const around = createPopupHarness({ open: true });
+      cleanups.push(() => around.dispose());
+      harness.popup.attachSession({ session: { parentToken: around.token } });
+    }
+    const list = document.createElement('div');
+    list.id = `${harness.popup.token}-floating`;
+    document.body.append(list);
+    cleanups.push(() => list.remove());
+    const show = (): void => {
+      harness.setOpen(true);
+      input.setAttribute('aria-expanded', 'true');
+    };
+    if (!opens) {
+      show();
+    }
+    handle.update(options({ open: !opens, mounted: !opens, hasValue: true, listId: list.id, unmatched }));
+    typeInto(input, text);
+    const heard: string[] = [];
+    input.addEventListener('keydown', (event) => heard.push(event.key));
+    keyDown(input, 'Escape');
+    show();
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(heard).toEqual(waits ? [] : ['Escape']);
+
+    answerAll(handle, fake, { open: true, mounted: true, hasValue: true, listId: list.id, unmatched, value: text, valueRevision: 1, inputAck: 1 });
+    await vi.waitFor(() => {
+      expect(heard).toEqual(['Escape']);
+    });
+    expect(fake.reported('OnClear').length).toBe(waits || !opens ? 0 : 1);
+  });
+
+  // In Base UI a key behind that Escape meets what the two closes leave: the Dialog's trigger, from which a Tab goes on.
+  it.each([
+    ['an Enter', 'Enter'],
+    ['a Tab', 'Tab'],
+  ])('port: on Server %s behind an Escape that waits for what the text matches waits with it, and runs once both popups are gone', async (_, key) => {
+    vi.useFakeTimers();
+    try {
+      const around = createPopupHarness({ open: true, deferred: true });
+      const popup = createPopupHarness({ open: true, deferred: true });
+      cleanups.push(() => popup.dispose(), () => around.dispose());
+      around.attachSession({ session: { dismiss: {}, mounted: true } });
+      popup.attachSession({ session: { dismiss: { bubblesEscapeKey: true }, mounted: true, parentToken: around.token } });
+      const trigger = document.createElement('button');
+      const dialog = document.createElement('div');
+      const input = document.createElement('input');
+      const floating = document.createElement('div');
+      dialog.append(input);
+      document.body.append(trigger, dialog, floating);
+      around.attachFloating(dialog);
+      popup.attachTrigger(input);
+      popup.attachFloating(floating);
+      const state: Partial<ComboboxOptions> = { open: true, mounted: true, hasValue: true, unmatched: 'passes' };
+      const fake = createFakeTwin();
+      const handle = createAttach(desktop)(input, options(state), fake.twin);
+      handles.push(handle);
+      input.focus();
+      const heard: string[] = [];
+      input.addEventListener('keydown', (event) => heard.push(`${event.key}@input`));
+      trigger.addEventListener('keydown', (event) => heard.push(`${event.key}@trigger`));
+      typeInto(input, 'l');
+      keyDown(input, 'Escape');
+      const behind = keyDown(input, key);
+      expect([behind.defaultPrevented, heard]).toEqual([true, []]);
+
+      // C# has said what the text matches: nothing, so the Escape closes both.
+      answerAll(handle, fake, { ...state, value: 'l', valueRevision: 1, inputAck: 1 });
+      await vi.advanceTimersByTimeAsync(50);
+      const beforeCloses = [...heard];
+      popup.runRequests();
+      around.runRequests();
+      await vi.advanceTimersByTimeAsync(50);
+      popup.updateSession({ session: { mounted: false } });
+      floating.remove();
+      around.updateSession({ session: { mounted: false } });
+      dialog.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect([beforeCloses, popup.open, around.open, heard]).toEqual([['Escape@input'], false, false, ['Escape@input', `${key}@trigger`]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   // The comparison with WebAssembly, `l D N E T`: the close of the choice was on the page and its popup's unmount not, so the Escape was
   // that popup's, and closed and cleared nothing.
   it('port: on Server an Escape behind a close that has come waits until the popup has gone, then clears', { tags: ['coverage'] }, async () => {
