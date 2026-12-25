@@ -27,6 +27,7 @@ Two runs at a time need two values of `--name`, and `--keep-wasm` on one of them
 ## Outputs
 
 - A table of the runs by kind, then the sequences of each fault with the speeds they fail at. The exit code is 1 when a run ended on another choice, submission or text, lost one, or left a popup open.
+- A run ends on what the page shows, what C# was told, what each form sent and what it would send at the end (`holds`): a Select's value stands in a hidden input.
 - *A popup closed* and *only the focus or a callback* don't count as faults. `--all` lists them too.
 - *Of these, a press that met something else* counts the runs above it whose press didn't meet what the step names: the tool aims at an item or a button and presses a moment later, and the page can have moved it or changed it since, as it can for a person. Their end decides what they are, as for every run, and the row of the sequence says what the press met.
 

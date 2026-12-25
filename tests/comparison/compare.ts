@@ -50,7 +50,10 @@ const values = (run: Run): string =>
     entries(run).map(([name, list]) => [name, name.endsWith('-changes') ? steps(list, run.start) : list]),
     run.chips,
     Object.values(run.fields).filter((value) => value === 'on' || value === 'off'),
+    run.holds,
   ]);
+// What its forms would send, without what was there from the start.
+const held = (run: Run): string[] => run.holds.flatMap((data) => [...new URLSearchParams(data)]).filter(([, value]) => value !== '' && value !== run.start).map(([name, value]) => `${name}=${value}`);
 const texts = (run: Run): string => JSON.stringify(run.fields);
 const popups = (run: Run): string => JSON.stringify([...run.open].sort());
 
@@ -73,9 +76,9 @@ export function kindOf(run: Run, wanted: readonly Run[]): Kind {
     return like(values, submits, texts, popups, (other) => JSON.stringify([other.focus, other.records])) ? alike : 'rest';
   }
   if (!like(values)) {
-    // Something the application was told that WebAssembly never says is a wrong choice; without that, one is missing.
-    const told = new Set(right.flatMap(changes));
-    if (changes(run).some((change) => !told.has(change))) {
+    // Something the application was told, or a form holds, that WebAssembly never says is a wrong choice; without that, one is missing.
+    const told = new Set(right.flatMap((other) => [...changes(other), ...held(other)]));
+    if ([...changes(run), ...held(run)].some((change) => !told.has(change))) {
       return 'other';
     }
   }

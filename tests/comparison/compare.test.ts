@@ -8,7 +8,7 @@ import { cellsOf, listNames, withPauses } from './lists';
 // What WebAssembly ends on: Oslo chosen and submitted, the list closed.
 const run = (changes: Partial<Run> = {}): Run => ({
   list: 'typed', name: 'one value', steps: 'l D N N', mode: 'server', speed: [15, 50], start: 'null',
-  fields: { input: 'Oslo' }, records: { 'value-changes': 'Oslo:item-press', value: 'Oslo' }, chips: '', submits: ['city=Oslo'], open: [], focus: 'input', errors: [], ...changes,
+  fields: { input: 'Oslo' }, records: { 'value-changes': 'Oslo:item-press', value: 'Oslo' }, chips: '', submits: ['city=Oslo'], holds: ['city=Oslo'], open: [], focus: 'input', errors: [], ...changes,
 });
 const bern = { 'value-changes': 'Bern:item-press', value: 'Bern' };
 
@@ -23,6 +23,8 @@ describe('the comparison with WebAssembly', () => {
     ['submit', 'the form submitted with the value from before', { submits: ['city='] }],
     ['lost', 'no item', { fields: { input: 'l' }, records: { 'value-changes': '', value: 'null' }, submits: [] }],
     ['unsent', 'no submission', { submits: [] }],
+    ['other', 'another value left in the form', { holds: ['city=Bern'] }],
+    ['lost', 'no value left in the form', { holds: ['city='] }],
     ['text', 'another text', { fields: { input: 'Osl' } }],
     ['open', 'the list left open', { open: ['input'] }],
     ['failed', 'a run that failed', { failed: 'Error: closed' }],

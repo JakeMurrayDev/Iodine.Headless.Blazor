@@ -26,6 +26,8 @@ export interface End {
   chips: string;
   /** The data of each form as it was submitted, without the fields that have no name. */
   submits: string[];
+  /** The data each form would send at the end: a value the page holds shows nowhere else. */
+  holds: string[];
   /** The controls that say they are expanded, and the popups on the page. */
   open: string[];
   focus: string;
@@ -190,6 +192,7 @@ async function read(page: Page, errors: readonly string[], log: boolean): Promis
       records: Object.fromEntries([...document.querySelector('[data-fixture]')!.attributes].filter(({ name }) => name.startsWith('data-') && !own.has(name)).map(({ name, value }) => [name.slice(5), value])),
       chips: [...document.querySelectorAll('[aria-label^="Remove "]')].map((chip) => chip.getAttribute('aria-label')!.slice(7)).join(','),
       submits: seen.submits,
+      holds: [...document.forms].map((form) => new URLSearchParams([...new FormData(form)].map(([name, value]) => [name, String(value)])).toString()),
       open: [...document.querySelectorAll('[aria-expanded=true], [role=menu][data-open], [role=dialog][data-open]')].map(nameOf),
       focus: active === null || active === document.body ? '' : nameOf(active),
       ...(seen.missed.length > 0 ? { missed: seen.missed } : {}),
