@@ -276,8 +276,13 @@ function watch(root: EventTarget, win: Window): FieldTree {
       delete form[submitConfirmed];
       return;
     }
+    if (event.defaultPrevented) {
+      return;
+    }
     // An answer that came during the press leaves nothing to wait for, but the browser has checked nothing.
-    if (event.defaultPrevented || (!skippedCheck && !waits(form, null))) {
+    if (!skippedCheck && !waits(form, null)) {
+      // It goes, and the one held with it.
+      held.delete(form);
       return;
     }
     event.preventDefault();

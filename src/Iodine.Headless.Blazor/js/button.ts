@@ -507,15 +507,22 @@ function attachHandle(
   let holds = false;
   const awaitsToggle = () => toggled?.received === false;
 
-  // A submission made before the hold's script has come, 2026-12-25: kept, and issued again once the hold is there, which then judges it.
+  // A submission made before the hold's script has come, 2026-12-25: kept until C# has answered the toggle, or until the hold is there, which
+  // then judges it.
   let releaseSubmission = noop;
+  let stopKeeping = noop;
   const keepSubmissions = () => {
     const rootNode = element.getRootNode();
     const root: EventTarget = rootNode.nodeType === 11 ? rootNode : ownerWindow(element);
     let kept: { form: HTMLFormElement; submitter: HTMLElement | null } | null = null;
     const onSubmit = (event: Event) => {
       const form = event.target as HTMLFormElement & { [submitConfirmed]?: boolean };
-      if (event.defaultPrevented || form !== boundInput?.form || !awaitsToggle() || form[submitConfirmed] === true) {
+      if (event.defaultPrevented || form[submitConfirmed] === true) {
+        return;
+      }
+      if (form !== boundInput?.form || !awaitsToggle()) {
+        // It goes, and the one kept with it.
+        kept = kept?.form === form ? null : kept;
         return;
       }
       event.preventDefault();
@@ -523,11 +530,12 @@ function attachHandle(
       kept = { form, submitter: (event as SubmitEvent).submitter ?? null };
     };
     root.addEventListener('submit', onSubmit, true);
+    stopKeeping = () => root.removeEventListener('submit', onSubmit, true);
     releaseSubmission = () => {
-      releaseSubmission = noop;
-      root.removeEventListener('submit', onSubmit, true);
-      if (kept?.form.isConnected === true) {
-        const { form, submitter } = kept;
+      const submission = kept;
+      kept = null;
+      if (submission?.form.isConnected === true) {
+        const { form, submitter } = submission;
         const own = submitter?.isConnected === true && (submitter as HTMLButtonElement).form === form;
         form.requestSubmit(own ? submitter : null);
       }
@@ -540,22 +548,30 @@ function attachHandle(
     }
     holds = true;
     keepSubmissions();
-    void import('./held-submit')
-      .then(({ holdSubmits }) => {
-        if (!disposed) {
-          submits = holdSubmits(element, { form: () => boundInput?.form ?? null, behind: awaitsToggle });
-        }
-      })
-      .finally(() => releaseSubmission());
+    // Without the script the module goes on keeping them.
+    void import('./held-submit').then(({ holdSubmits }) => {
+      if (!disposed) {
+        submits = holdSubmits(element, { form: () => boundInput?.form ?? null, behind: awaitsToggle });
+        stopKeeping();
+        releaseSubmission();
+      }
+    });
   };
   const reportToggle = (checked: boolean, event: MouseEvent) => {
     const awaited = holds && boundInput?.form != null;
     const delivery = twin.report('OnToggle', { checked, event: eventInfo(event), ...(awaited && { awaited }) });
     if (awaited) {
       toggled = delivery;
+      const settle = () => {
+        if (!awaitsToggle()) {
+          releaseSubmission();
+        }
+      };
+      delivery.onReceived = settle;
       stopWatch();
       stopWatch = twin.whenLost(delivery, () => {
         toggled = null;
+        settle();
       });
     }
   };
@@ -850,6 +866,7 @@ function attachHandle(
       stopWatch();
       toggled = null;
       submits?.dispose();
+      stopKeeping();
       releaseSubmission();
       bindInput();
     },

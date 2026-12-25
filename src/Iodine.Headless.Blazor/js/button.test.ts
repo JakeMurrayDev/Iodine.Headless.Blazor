@@ -26,6 +26,7 @@ afterEach(() => {
   }
   document.body.replaceChildren();
   vi.useRealTimers();
+  vi.doUnmock('./held-submit');
 });
 
 function optionsJson(overrides: Partial<ButtonOptions> = {}): string {
@@ -1352,12 +1353,13 @@ interface Bridged {
 
 function mountBridge(
   options: Partial<ButtonOptions> = {},
-  { twin = {}, parent = document.body, tag = 'span', withHidden = false, before }: {
+  { twin = {}, parent = document.body, tag = 'span', withHidden = false, before, attachWith = attach }: {
     twin?: FakeTwinOptions;
     parent?: HTMLElement;
     tag?: 'span' | 'button';
     withHidden?: boolean;
     before?: (root: HTMLElement, input: HTMLInputElement) => void;
+    attachWith?: typeof attach;
   } = {},
 ): Bridged {
   const root = document.createElement(tag);
@@ -1372,7 +1374,7 @@ function mountBridge(
   parent.appendChild(input);
   before?.(root, input);
   const fake = createFakeTwin(twin);
-  const handle = attach(root, optionsJson({ native: tag === 'button', hiddenInput: true, ...options }), fake.twin);
+  const handle = attachWith(root, optionsJson({ native: tag === 'button', hiddenInput: true, ...options }), fake.twin);
   handles.push(handle);
   const inputClicks: MouseEvent[] = [];
   input.addEventListener('click', (event) => inputClicks.push(event));
@@ -1622,13 +1624,13 @@ describe('button module: a form submitted behind a toggle of the hidden input', 
   const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 
   /** A box in a form, with the submissions the application hears. The hold's script is still to come. */
-  function mountBeforeHold(synchronous: boolean) {
+  function mountBeforeHold(synchronous: boolean, attachWith = attach) {
     const form = document.createElement('form');
     document.body.appendChild(form);
     const submit = document.createElement('button');
     submit.type = 'submit';
     form.appendChild(submit);
-    const bridged = mountBridge({}, { twin: { synchronous }, parent: form });
+    const bridged = mountBridge({}, { twin: { synchronous }, parent: form, attachWith });
     bridged.input.name = 'agree';
     const sent: string[] = [];
     form.addEventListener('submit', (event) => {
@@ -1671,6 +1673,74 @@ describe('button module: a form submitted behind a toggle of the hidden input', 
 
     expect(sent).toHaveLength(1);
     expect(submitters).toEqual([submit]);
+  });
+
+  /** The same, with a script of the hold that comes when the test says so. */
+  async function mountWithLateHold() {
+    let come = (): void => {};
+    const coming = new Promise<void>((resolve) => (come = resolve));
+    vi.resetModules();
+    vi.doMock('./held-submit', async (original) => {
+      await coming;
+      return original();
+    });
+    const { attach: attachFresh } = await import('./button');
+    const scriptCame = async () => {
+      come();
+      await import('./held-submit');
+      await nextFrame();
+    };
+    return { ...mountBeforeHold(false, attachFresh), scriptCame };
+  }
+
+  // ADR 04 Amendments 2026-12-25, "a kept submission waits for the answer, not for the script": it stayed behind a later one, and went as well.
+  it('port: a submission kept before the hold\'s script has come goes once C# has answered, and a later one adds one alone', async () => {
+    const { root, submit, sent, fake, scriptCame } = await mountWithLateHold();
+    fake.line.set('slow');
+
+    click(root);
+    submit.click();
+    expect(sent).toEqual([]);
+
+    fake.line.set('up');
+    await vi.waitFor(() => expect(sent).toEqual(['agree=on']));
+    submit.click();
+    expect(sent).toHaveLength(2);
+
+    await scriptCame();
+    expect(sent).toHaveLength(2);
+  });
+
+  it('port: a submission kept before the hold\'s script has come goes though the connection lost the answer', async () => {
+    const { root, submit, sent, fake } = await mountWithLateHold();
+    vi.useFakeTimers();
+    fake.line.set('down');
+
+    click(root);
+    submit.click();
+    await vi.advanceTimersByTimeAsync(4_000);
+    fake.line.set('up');
+    expect(sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(4_000);
+
+    expect(sent).toEqual(['agree=on']);
+  });
+
+  it('port: a submission that goes takes the one kept before the hold\'s script has come with it', async () => {
+    const { root, input, submit, sent, fake, scriptCame } = await mountWithLateHold();
+    fake.line.set('slow');
+
+    click(root);
+    submit.click();
+    expect(sent).toEqual([]);
+    // The form has nothing to wait for any more.
+    input.remove();
+    submit.click();
+    expect(sent).toEqual(['']);
+
+    fake.line.set('up');
+    await scriptCame();
+    expect(sent).toEqual(['']);
   });
 
   it('port: a submission before the hold\'s script has come goes when the box is gone', () => {
