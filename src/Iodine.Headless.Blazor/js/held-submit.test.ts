@@ -685,6 +685,46 @@ describe('held-submit: what comes behind a held submit', () => {
     expect(heard).toEqual(['form a=7 action=save', 'click', 'form a=7 action=save']);
   });
 
+  // ADR 04 Amendments 2026-12-26, "the keys behind a press that waited for a submission": a list's trigger opens on the mousedown, and asks for it a
+  // frame later, as Base UI's does. No person presses a key within that frame, but the line ran both in one task, and an arrow opened the list itself.
+  it('port: a key behind such a press comes a frame after it, and so does one pressed in that frame', async () => {
+    const number = add('number', 'a');
+    const heard = recordPosts();
+    const own = control(button(), heard);
+    own.addEventListener('mousedown', () => requestAnimationFrame(() => heard.push('opens')));
+    number.type('7');
+    press();
+    pressOn(own);
+    keyOn(own, 'ArrowDown');
+
+    number.answer();
+    await vi.waitFor(() => expect(heard).toContain('click'), { interval: 1 });
+    expect(keyOn(own, 'Home')).toEqual([false, true]);
+    expect(heard).toEqual(['form a=7 action=save', ...pointer]);
+
+    await vi.waitFor(() => expect(heard).toHaveLength(11));
+    expect(heard).toEqual(['form a=7 action=save', ...pointer, 'opens', 'keydown', 'keyup', 'keydown', 'keyup']);
+    // Nothing waits any more.
+    expect(keyOn(own, 'End')).toEqual([true, true]);
+    expect(heard).toHaveLength(13);
+  });
+
+  it('port: a press behind such a press comes a frame after it', async () => {
+    const number = add('number', 'a');
+    const heard = recordPosts();
+    const own = control(button(), heard);
+    own.addEventListener('mousedown', () => requestAnimationFrame(() => heard.push('opens')));
+    number.type('7');
+    press();
+    pressOn(own);
+    pressOn(own);
+
+    number.answer();
+
+    await vi.waitFor(() => expect(heard).toHaveLength(13));
+    expect(heard).toEqual(['form a=7 action=save', ...pointer, 'opens', ...pointer, 'opens']);
+  });
+
   it.each([
     ['Enter', ['keydown', 'click', 'keyup']],
     [' ', ['keydown', 'keyup', 'click']],

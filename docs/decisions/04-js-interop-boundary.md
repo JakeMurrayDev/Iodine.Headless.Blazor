@@ -1233,3 +1233,10 @@ Tests: [L2] `EventBehindReportsTests`, `NumberFieldLateAnswerTests` "port: a val
 - *Not chosen:* building the form's data at the moment of the submission and sending that. A form the browser submits itself takes its entries as it goes, and an application's `onsubmit` handler reads its own values, which only the order of the messages puts right.
 
 Tests: [L3] `held-submit.test.ts` "held-submit: what comes behind a held submit"; [L4] `form.submit.spec.ts`, its rows with something behind the submission; `otp-field.latency.spec.ts` "port: a code changed right behind an Enter goes as it was".
+
+**2026-12-26, the keys behind a press that waited for a submission (FLT-PTR-02, FRM-EVT-01; every trigger that opens on `mousedown`, in a form with a NumberField or an OtpField; Server; a fault of 2026-12-25, "what comes behind a submission that waits", never published; settled by the fix, not by the owner, who may overturn it).** A list's trigger asks for its list a frame after the `mousedown`, as Base UI's `useClick` does. No person presses a key within that frame. The line behind a held submission made the press and the keys behind it again in one task, so an arrow met a trigger that had asked for nothing, and opened the list itself. The press's own request came behind it.
+
+- *A key or a new press waits a frame* behind a `mousedown` the line has made again, and one that comes in that frame waits behind it. Everything else in the line goes on at once.
+- *What it did here.* A number, a press on the submit button, one on a Select, an arrow and <kbd>Enter</kbd>, quickly: the form sent the right values, and the Select's list stayed open in 100 of 120 runs. On `main` it does so in 13 of 72, and with the fix in none of 96. The quick choice itself is lost in all three: the keys behind a click on a Select that is still opening are no part of this change.
+
+Tests: [L3] `held-submit.test.ts` "port: a key behind such a press comes a frame after it, and so does one pressed in that frame" and "port: a press behind such a press comes a frame after it".

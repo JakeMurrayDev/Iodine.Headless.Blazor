@@ -231,6 +231,12 @@ interface HeldSubmit {
   left?: boolean;
 }
 
+/** What waits behind a held submit: a report, a submission, or an event of the person's with its type. */
+interface HeldStep {
+  readonly type?: string;
+  run(): void;
+}
+
 /** The fields of one document or shadow root. */
 interface FieldTree {
   fields: Set<PostingField>;
@@ -390,18 +396,25 @@ function watch(root: EventTarget, win: Window): FieldTree {
   // press on a control, that C# heard of first went with the submission, and the application learned of it before the submission. The
   // reports of the fields, the presses outside texts and the keys on controls wait in one line, and run once the held submits have gone: an event
   // is made again on what it was aimed at. The next submit is one of them.
-  const line: (() => void)[] = [];
+  const line: HeldStep[] = [];
   let running = false;
+  // ADR 04 Amendments 2026-12-26, "the keys behind a press that waited for a submission": a popup's trigger asks for its popup a frame after the
+  // mousedown, as Base UI's does. A person's next key or press comes later than that.
+  let frameOfPress = 0;
+  let stopped = false;
+  const waitsForFrame = (type: string | undefined) => frameOfPress !== 0 && (type === 'keydown' || type === 'pointerdown');
   let bound: ReturnType<typeof setTimeout> | undefined;
   let overdue = false;
   let pressing = false;
   const keys = new Set<string>();
   const holds = () => held.size > 0 && !overdue;
+  // Also what comes in that frame waits, behind what waits already.
+  const isLineWaiting = () => holds() || (frameOfPress !== 0 && line.length > 0 && !running);
   // Whether held submits are being issued. The browser moves the focus to a control it refuses, and the report of that comes behind the line.
   let settling = false;
   const after = (run: () => void) => {
-    if (holds() || (settling && line.length > 0)) {
-      line.push(run);
+    if (isLineWaiting() || (settling && line.length > 0)) {
+      line.push({ run });
     } else {
       run();
     }
@@ -412,11 +425,21 @@ function watch(root: EventTarget, win: Window): FieldTree {
     }
     running = true;
     try {
-      while (line.length > 0 && !holds()) {
-        line.shift()!();
+      while (line.length > 0 && !holds() && !waitsForFrame(line[0]!.type)) {
+        const step = line.shift()!;
+        step.run();
+        if (step.type === 'mousedown' && frameOfPress === 0 && !stopped) {
+          frameOfPress = win.requestAnimationFrame(() => {
+            frameOfPress = 0;
+            runLine();
+          });
+        }
       }
     } finally {
       running = false;
+    }
+    if (line.length === 0 && held.size === 0 && frameOfPress === 0) {
+      listen(false);
     }
   };
   // Each event is copied as it comes: the browser empties one that has ended of its target.
@@ -456,14 +479,14 @@ function watch(root: EventTarget, win: Window): FieldTree {
   };
   const onAct = (event: Event) => {
     const target = getTarget(event);
-    if (running || !holds() || !isElement(target) || target.closest(TEXTS) !== null || (line.length === 0 && target.closest(SUBMITS) !== null) || !waitsForSubmit(event, target)) {
+    if (running || !(isLineWaiting() || waitsForFrame(event.type)) || !isElement(target) || target.closest(TEXTS) !== null || (line.length === 0 && target.closest(SUBMITS) !== null) || !waitsForSubmit(event, target)) {
       return;
     }
     event.stopImmediatePropagation();
     if (event.type === 'click' || event.type === 'keydown') {
       event.preventDefault();
     }
-    line.push(() => (event.type.startsWith('key') ? pressAgain(event as KeyboardEvent, target) : makeAgain(event, target)));
+    line.push({ type: event.type, run: () => void (event.type.startsWith('key') ? pressAgain(event as KeyboardEvent, target) : makeAgain(event, target)) });
   };
   const listen = (on: boolean) => {
     const change = on ? 'addEventListener' : 'removeEventListener';
@@ -511,7 +534,6 @@ function watch(root: EventTarget, win: Window): FieldTree {
       settling = false;
     }
     if (held.size === 0) {
-      listen(false);
       clearTimeout(bound);
       runLine();
     }
@@ -531,12 +553,14 @@ function watch(root: EventTarget, win: Window): FieldTree {
       return;
     }
     const submit: HeldSubmit = { submitter: (event as SubmitEvent).submitter ?? null, by: null };
-    if (holds() && line.length > 0) {
+    if (isLineWaiting() && line.length > 0) {
       event.preventDefault();
       event.stopImmediatePropagation();
-      line.push(() => {
-        hold(form, submit);
-        settle();
+      line.push({
+        run: () => {
+          hold(form, submit);
+          settle();
+        },
       });
       return;
     }
@@ -575,12 +599,15 @@ function watch(root: EventTarget, win: Window): FieldTree {
       const target = getTarget(event) as Element;
       event.preventDefault();
       event.stopImmediatePropagation();
-      line.push(() => makeAgain(event, target));
+      line.push({ type: event.type, run: () => void makeAgain(event, target) });
     },
     stop() {
       root.removeEventListener('click', onClick, true);
       root.removeEventListener('submit', onSubmit, true);
       win.cancelAnimationFrame(looking);
+      win.cancelAnimationFrame(frameOfPress);
+      frameOfPress = 0;
+      stopped = true;
       check();
     },
   };
