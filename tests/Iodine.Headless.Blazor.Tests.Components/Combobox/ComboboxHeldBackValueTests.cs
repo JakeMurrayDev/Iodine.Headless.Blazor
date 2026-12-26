@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
 using Bunit;
 using Iodine.Headless.Blazor.Interop;
 using Microsoft.AspNetCore.Components;
@@ -86,6 +88,81 @@ public sealed class ComboboxHeldBackValueTests : IDisposable
         Assert.Equal(expected.Split(' ')[^1], string.Join('+', screen.Instance.Value));
     }
 
+    // ADR 04 Amendments 2026-12-26, "a typed text is answered with the application's text": the page took the text before the last letter as
+    // the application's answer to it and wrote it over the newer one, so the caret jumped and a next letter joined the wrong text.
+    [Theory(DisplayName = "port: a typed text whose render is held back is acknowledged with the text the application gives it, never with the one before")]
+    [Trait("Requirement", "CMB-API-09")]
+    [InlineData("accepts", false, "50:abc 51:abcd")]
+    [InlineData("accepts", true, "51:abcd")]
+    [InlineData("refuses", true, "51:ab")]
+    [InlineData("cancels", false, "50:abc 51:abc")]
+    [InlineData("cancels", true, "51:abc")]
+    public async Task A_typed_text_is_acknowledged_with_the_text_the_application_gives_it(string answer, bool together, string expected)
+    {
+        IRenderedComponent<BusyScreen<string>> screen = test.Context.Render<BusyScreen<string>>(p => p
+            .Add(x => x.Value, "ab")
+            .Add(x => x.Refuses, answer == "refuses")
+            .Add(x => x.ChildContent, busy => Text(busy, answer == "cancels" ? "abcd" : null)));
+        await test.InputAsync(screen, "ab");
+        int before = test.AllInvocations().Length;
+
+        if (together)
+        {
+            await screen.Instance.WhileRendersAreHeldBackAsync(() =>
+            {
+                Type("abc", 50);
+                Type("abcd", 51);
+            });
+        }
+        else
+        {
+            await screen.Instance.WhileRendersAreHeldBackAsync(() => Type("abc", 50));
+            await screen.Instance.WhileRendersAreHeldBackAsync(() => Type("abcd", 51));
+        }
+
+        await test.EchoAsync(screen);
+
+        Assert.Equal(expected, string.Join(' ', Acknowledged(before)));
+    }
+
+    // The keys behind the text wait for the acknowledgement, so it comes also from an application whose handler renders nothing.
+    [Theory(DisplayName = "port: a typed text an application answers with no render is acknowledged all the same")]
+    [Trait("Requirement", "CMB-API-09")]
+    [Trait("Coverage", "release-readiness")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_typed_text_without_a_render_is_acknowledged(bool heldBack)
+    {
+        IRenderedComponent<BusyScreen<string>> screen = test.Context.Render<BusyScreen<string>>(p => p
+            .Add(x => x.Value, "ab")
+            .Add(x => x.ChildContent, _ => builder =>
+            {
+                builder.OpenComponent<ComboboxHarness>(0);
+                builder.AddComponentParameter(1, nameof(ComboboxHarness.RootParameters), new Dictionary<string, object?>
+                {
+                    ["Items"] = s_cities,
+                    ["InputValue"] = "ab",
+                    ["InputValueChanged"] = EventCallback.Factory.Create<string>(new object(), static _ => { }),
+                });
+                builder.CloseComponent();
+            }));
+        await test.InputAsync(screen, "ab");
+        int before = test.AllInvocations().Length;
+
+        if (heldBack)
+        {
+            await screen.Instance.WhileRendersAreHeldBackAsync(() => Type("abc", 50));
+        }
+        else
+        {
+            await screen.InvokeAsync(() => Type("abc", 50));
+        }
+
+        await test.EchoAsync(screen);
+
+        Assert.Equal(["50:ab"], Acknowledged(before));
+    }
+
     /// <summary>Types while the renders are held back, with a key that waits behind it, and names what the page is sent for them, in order.</summary>
     private async Task<IEnumerable<string>> SentWhileEmptiedAsync(IRenderedComponent<BusyScreen<string?>> screen, params string[] texts)
     {
@@ -123,6 +200,45 @@ public sealed class ComboboxHeldBackValueTests : IDisposable
 
     private void Type(string text, int number) => test.TwinOf(ComboboxTwin.InputPart).OnInputChange(
         $$"""{"text":"{{text}}","typed":true,"composing":false,"seq":{{number}},"event":{{ComboboxTestContext.InputEvent}}}""");
+
+    /// <summary>Lists the text the page was sent with each new acknowledgement of a typed text.</summary>
+    private List<string> Acknowledged(int before)
+    {
+        List<string> sent = [];
+        foreach (JSRuntimeInvocation call in test.AllInvocations()[before..])
+        {
+            string options = call.Arguments.OfType<string>().FirstOrDefault() ?? string.Empty;
+            Match value = Regex.Match(options, "\"value\":\"([^\"]*)\"");
+            Match number = Regex.Match(options, "\"inputAck\":([0-9]+)");
+            string both = $"{number.Groups[1].Value}:{value.Groups[1].Value}";
+            if (value.Success && number.Success && int.Parse(number.Groups[1].Value, CultureInfo.InvariantCulture) >= 50 && !sent.Contains(both))
+            {
+                sent.Add(both);
+            }
+        }
+
+        return sent;
+    }
+
+    /// <summary>A Combobox whose text a screen holds, which cancels one text.</summary>
+    private static RenderFragment Text(BusyScreen<string> screen, string? canceled) => builder =>
+    {
+        builder.OpenComponent<ComboboxHarness>(0);
+        builder.AddComponentParameter(1, nameof(ComboboxHarness.RootParameters), new Dictionary<string, object?>
+        {
+            ["Items"] = s_cities,
+            ["InputValue"] = screen.Value,
+            ["OnInputValueChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<string>>(new object(), args =>
+            {
+                if (args.Value == canceled)
+                {
+                    args.Details.Cancel();
+                }
+            }),
+            ["InputValueChanged"] = screen.ValueChanged,
+        });
+        builder.CloseComponent();
+    };
 
     /// <summary>A Combobox whose values a screen holds, with what it asked the screen for.</summary>
     private static RenderFragment Cities(BusyScreen<IReadOnlyList<string>> screen, List<string> asked) => builder =>

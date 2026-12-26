@@ -2098,3 +2098,12 @@ Tests: [L3] `combobox.test.ts` "port: on Server a Tab behind keys that wait for 
 - *Behind a Backspace alone,* which removes the last chip from the input, a Tab leaves at once as before, and the chip still goes.
 
 Tests: [L3] `combobox.test.ts` "port: on Server a Tab behind %s that waits comes after it where it moves to a chip"; [L4] `combobox.submit.spec.ts`, its rows "l ArrowDown Enter ArrowLeft Backspace Tab Enter" and "Backspace ArrowLeft Delete Tab Enter" at three speeds (`@coverage-wasm`).
+
+**2026-12-26, a typed text is answered with the application's text (CMB-API-09; Combobox, Autocomplete; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** Extends ADR 05 Amendments 2026-12-25, "a request whose answer waits for a render", to the text of an input the application controls. Blazor Server holds renders back while ten batches wait for the page's acknowledgement. The application has then taken a typed text, and the render that brings it back as `InputValue` comes later. C# acknowledged the text at once, together with the `InputValue` of the render before it. The page took that older text for the application's answer, wrote it over the newer one, and wrote the newer one again a moment later. The caret went to the end each time.
+
+- *The acknowledgement of a typed text waits for the application's render* where the circuit holds that render back. The keys that wait for the text's answer then meet the items of the text too.
+- *An application that renders nothing for the text* is acknowledged behind the root's own render, which is behind every render asked for before it.
+- *A change the application cancels meanwhile* is taken back with the text of that render, not with the one before it.
+- *The filter of a menu* acknowledged behind the application's render already.
+
+Tests: [L2] `ComboboxHeldBackValueTests` "port: a typed text whose render is held back is acknowledged with the text the application gives it, never with the one before" and "port: a typed text an application answers with no render is acknowledged all the same"; [L4] `combobox.input.spec.ts` "preserves caret position when controlled and inserting in the middle", which types without a pause.

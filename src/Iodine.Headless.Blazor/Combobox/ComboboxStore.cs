@@ -2494,6 +2494,11 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
             {
                 await CommitInputValueAsync(text, typed, report);
             }
+            else if (typed && keptTypedText is not null && AwaitsConsumerRender() is not null)
+            {
+                // The text the consumer kept is the one of the edit before, which its render has still to bring.
+                keptTypedText = text;
+            }
             else if (typed)
             {
                 // A controlled text the consumer kept: the input's handle writes it over the typed edit.
@@ -2827,15 +2832,39 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
     }
 
     // The F6 follow-up (ADR 04 Amendments 2026-12-02): every report C# ran is acknowledged, one that committed no new text included (the
-    // input's handle holds the keys typed after a report until it is), as the newest report only.
+    // input's handle holds the keys typed after a report until it is), as the newest report only. ADR 04 Amendments 2026-12-26, "a typed text
+    // is answered with the application's text": acknowledged ahead of the consumer's render, the text before it was written over the edit.
     private void AcknowledgeReport(int report)
     {
-        if (report != 0 && report == inputSeq && inputAck < report)
+        if (report == 0 || report != inputSeq || inputAck >= report)
+        {
+            return;
+        }
+
+        if (keptTypedText is not null && AwaitsConsumerRender() is { } render)
+        {
+            _ = AcknowledgeBehindAsync(render, report);
+            return;
+        }
+
+        inputAck = report;
+        NotifyInputValueCommitted();
+    }
+
+    // The render acknowledges a text it changes (ApplyInputs); this is for a consumer that renders nothing for it.
+    private async Task AcknowledgeBehindAsync(Task render, int report)
+    {
+        await render;
+        if (report == inputSeq && inputAck < report)
         {
             inputAck = report;
             NotifyInputValueCommitted();
         }
     }
+
+    /// <summary>Returns the render that brings the consumer's answer to a typed text, where the circuit holds it back.</summary>
+    /// <returns>A task that completes after that render, or <see langword="null"/> when nothing holds it back.</returns>
+    private Task? AwaitsConsumerRender() => ReachRenders?.Invoke() is { IsCompleted: false } render ? render : null;
 
     // ComboboxInput.tsx:289-317 (onChange outside a composition).
     private async Task HandleTypedChangeAsync(string text, bool typed, bool autoHighlight, EventSnapshot @event, int report, bool opens)
