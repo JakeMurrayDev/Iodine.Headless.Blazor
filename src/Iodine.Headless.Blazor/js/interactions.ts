@@ -3729,9 +3729,6 @@ function editInFadingPopup(hold: EscapeHold, focused: Element | null): void {
 // guard, and from its trigger to the guard that leads into it. The focus came back to the trigger with the close. So it does from the page
 // itself, which has the focus after a press outside the popup (2026-12-26, "the keys behind a press outside a popup").
 function leadsIntoPopup(hold: EscapeHold, event: Event): boolean {
-  if (hold.choices.some((choice) => choice.tabLeaves === true)) {
-    return false;
-  }
   const target = getTarget(event) as Element;
   if (target === hold.doc.body || hold.outside !== null) {
     return hasFocusGuard(hold.doc);
@@ -3916,8 +3913,6 @@ interface HeldChoice {
   readonly holds: (event: KeyboardEvent) => boolean;
   /** The session a press opens, whose popup the keys are for; not set for a close. */
   readonly opens?: SessionRecord | undefined;
-  /** Whether a Tab in the closing popup leaves it by itself: a choice's popup lets the focus go. */
-  readonly tabLeaves?: boolean;
   /** Whether ArrowLeft and ArrowRight in a field wait too, as they can act in its list. */
   readonly sideArrows?: boolean;
   /** The element outside the popups that has the focus, whose keys wait as well: the filter of the menu around a submenu. */
@@ -3936,7 +3931,7 @@ interface HeldChoice {
  * @returns The hold.
  */
 export function holdKeysBehindChoice(session: InteractionSession, pending: () => boolean): ChoiceHold {
-  return holdBehindAnswer(sessionsAround(session as SessionRecord), { pending, holds: () => true, tabLeaves: true });
+  return holdBehindAnswer(sessionsAround(session as SessionRecord), { pending, holds: () => true });
 }
 
 /**

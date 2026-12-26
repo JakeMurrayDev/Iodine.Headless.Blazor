@@ -1993,10 +1993,14 @@ describe('select module: a press behind a choice made by a key (port titles)', (
       popup.dispose();
     });
 
-    it('port: on Server a Tab right behind a choice goes at once', { tags: ['coverage'] }, async () => {
-      const { item, popup, answer } = await chosen();
-      expect(type(item, 'Tab').defaultPrevented).toBe(false);
+    // ADR 04 Amendments 2026-12-26, "a Tab behind a choice waits too": it went at once, to the guard of the closing list, and what came behind it
+    // met that guard or the trigger.
+    it('port: on Server a Tab right behind a choice waits for the close, and leaves the trigger', async () => {
+      const { item, notes, popup, answer } = await chosen();
+      expect(['Tab', 'x'].map((key) => type(item, key).defaultPrevented)).toEqual([true, true]);
       answer();
+      await frames();
+      expect([document.activeElement, notes.value]).toEqual([notes, 'x']);
       popup.dispose();
     });
 

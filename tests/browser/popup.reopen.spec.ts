@@ -271,6 +271,14 @@ const KEYS_BEHIND_OUTSIDE: typeof REOPENED = [
   ['Popover without FinalFocus', { case: 'popover', final: 'false' }, 'Enter ~ @text Shift+Tab', { open: false, focus: 'plain' }],
 ];
 
+// ADR 04 Amendments 2026-12-26, "a Tab behind a choice waits too": the Tab met the guard of the closing menu, whose close brought the focus back to
+// the trigger, and the Space opened the menu again.
+const TABBED_BEHIND_CHOICE: typeof REOPENED = [
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter Tab Space', { open: false, ran: 'Open', focus: 'check', checked: true }],
+  ['Menubar', { case: 'menubar' }, 'Enter ArrowDown Enter Tab Space', { open: false, ran: 'Open', focus: 'check', checked: true }],
+  ['Select', { case: 'select' }, 'Enter ArrowDown Enter Tab Space', { open: false, ran: 'Oslo:item-press', focus: 'check', checked: true }],
+];
+
 // These 1.0.0-rc.2 has right on Server too (ADR 11 Amendments 2026-12-01); every other row on WebAssembly alone.
 const RIGHT_BEFORE = new Set([
   'Menu: Enter ~ @text Enter',
@@ -289,6 +297,7 @@ const RIGHT_BEFORE = new Set([
 const ROWS = [
   ...TABBED_BEHIND_CLOSE.map((row) => [row, [[40, 50], [75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),
   ...KEYS_BEHIND_OUTSIDE.map((row) => [row, [[75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),
+  ...TABBED_BEHIND_CHOICE.map((row) => [row, [[165, 50], [175, 50], [185, 50], [195, 50], [205, 50]]] as const),
   ...PRESSED_BEHIND.map((row) => [row, [[66, 50], [70, 50], [104, 100], [108, 100], [112, 100], [116, 100]]] as const),
   ...PRESSED_BESIDE.map((row) => [row, [[104, 50], [155, 50], [208, 100], [240, 100], [285, 100], [297, 100]]] as const),
   ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),

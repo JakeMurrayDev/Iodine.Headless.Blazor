@@ -17,6 +17,7 @@ import {
   getSession,
   LIST_KEPT_KEYS_KEY,
   madeAgain,
+  holdKeysBehindChoice,
   holdKeysFrom,
   setOwnKeyHold,
   setOutsidePressGate,
@@ -3920,6 +3921,33 @@ describe('useDismiss', () => {
       keyDown(pressed);
 
       expect(keyDown(pressed, { key: 'Tab' }).defaultPrevented).toBe(waits);
+    });
+
+    // ADR 04 Amendments 2026-12-26, "a Tab behind a choice waits too": the browser's Tab went to the closing popup's guard, and the close brought
+    // the focus back to the trigger. What came behind the Tab met the guard and was lost, or the trigger, and opened the popup again.
+    it('port: on Server a Tab right behind a choice, pressed in the popup it closes, waits for the close', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      const floating = element('div');
+      const item = document.createElement('div');
+      item.tabIndex = -1;
+      floating.append(item);
+      popup.attachFloating(floating);
+      item.focus();
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(event.key));
+      let answered = false;
+      holdKeysBehindChoice(getSession(popup.token)!, () => !answered);
+
+      expect(['Tab', ' '].map((key) => keyDown(item, { key }).defaultPrevented)).toEqual([true, true]);
+
+      answered = true;
+      popup.setOpen(false);
+      floating.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(seen).toEqual(['Tab', ' ']);
     });
 
     // ADR 04 Amendments 2026-12-26, "the keys behind a press outside a popup": a click leaves the focus on the page, and the close gives it back to
