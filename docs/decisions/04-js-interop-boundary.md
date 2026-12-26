@@ -2082,3 +2082,12 @@ Tests: [L3] `combobox.test.ts` "port: with autoHighlight an arrow typed before s
 - The exception (`navigatedSinceText`) is gone: every typed text that is completed holds the keys behind it until C# has answered with the completion.
 
 Tests: [L3] `combobox.test.ts` "port: on Server the keys typed behind a letter that follows an arrow of a root that completes wait for its completion", in place of the title that had them not held; [L4] `combobox.keys.spec.ts`, its rows "l ArrowDown Backspace l Enter" and "l ArrowDown Backspace l ArrowDown Enter" at four speeds (`@coverage-wasm`).
+
+**2026-12-26, a Tab behind a second choice, with the input in the popup (CMB-KEY-16, CMB-FRM-01; Combobox; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** Extends 2026-12-24, "a Tab or a press behind the keys a Combobox's trigger keeps". With the input in the popup, `Enter` on the trigger, `l`, ArrowDown, `Enter`, `Enter`, `l`, ArrowDown, ArrowDown, `Enter`, `Tab` chooses Oslo and then Lima in Base UI. The first choice closes the popup, and the `Enter` behind it opens it again from the trigger. On Server the keys waited in the input while its popup opened or C# hadn't answered, and the `Tab` left the input at once. The focus was then no longer in the popup that the first choice closed, so it didn't come back to the trigger, and the keys of the second choice ran nowhere. The form sent Oslo.
+
+- *Where an `Enter` that closes the popup waits with other keys behind it,* a Tab waits behind them. As the popup closes, the focus goes back to the trigger, and they all run there in their order.
+- *Behind the `Enter` alone* a Tab leaves the popup at once, as before, and the choice is still made.
+- *Where that `Enter` leaves the popup open,* having no item to choose for example, the Tab leaves from the input when it is its turn.
+- *With several values* nothing changes: an `Enter` doesn't close the popup, so the keys behind it are the input's.
+
+Tests: [L3] `combobox.test.ts` "port: on Server a Tab behind keys that wait for an Enter that %s"; [L4] `combobox.submit.spec.ts`, its row "!trigger Enter l ArrowDown Enter Enter l ArrowDown ArrowDown Enter Tab Enter" at three speeds (`@coverage-wasm`).

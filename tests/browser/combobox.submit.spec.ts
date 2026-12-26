@@ -26,6 +26,9 @@ const rows: [Record<string, string>, string, string, string, number?][] = [
   // The keys right behind the press that opens the popup, before the input has the focus.
   [{ popupInput: 'true', trigger: 'true' }, '@trigger l ArrowDown Enter @submit', 'city=Oslo', 'Oslo:item-press'],
   [{ popupInput: 'true', trigger: 'true' }, '@trigger l ArrowDown Enter Tab Enter', 'city=Oslo', 'Oslo:item-press'],
+  // The first choice closes the popup, and the next `Enter` opens it again from the trigger. The Tab comes behind the second choice (ADR 04 Amendments
+  // 2026-12-26, "a Tab behind a second choice, with the input in the popup").
+  [{ popupInput: 'true', trigger: 'true' }, '!trigger Enter l ArrowDown Enter Enter l ArrowDown ArrowDown Enter Tab Enter', 'city=Lima', 'Lima:item-press'],
   // A letter on the closed trigger chooses (ADR 04 Amendments 2026-12-24, "a submission waits for a letter that chooses on a closed
   // ComboboxTrigger").
   [{ popupInput: 'true', trigger: 'true' }, '!trigger o @submit', 'city=Oslo', 'Oslo:none', 220],

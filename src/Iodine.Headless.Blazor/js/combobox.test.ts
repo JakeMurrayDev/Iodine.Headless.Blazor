@@ -3780,6 +3780,39 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       await vi.waitFor(() => expect(heard).toEqual(['Enter', 'ArrowDown']));
     });
 
+    // ADR 04 Amendments 2026-12-26, "a Tab behind a second choice, with the input in the popup": it left the input ahead of the keys that open the
+    // popup again on the trigger, which then ran nowhere, and a form had the first choice.
+    it.each([
+      ['closed the popup', false, 1, true],
+      ['closed the popup, with nothing between', false, 0, false],
+      ['left the popup open', true, 1, true],
+    ])('port: on Server a Tab behind keys that wait for an Enter that %s', async (_, open, between, waits) => {
+      const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo'], { insidePopup: true });
+      const input = harness.reference as HTMLInputElement;
+      const [trigger, next] = [document.createElement('button'), document.createElement('button')];
+      document.body.append(trigger, next);
+      cleanups.push(() => [trigger, next].forEach((button) => button.remove()));
+      const heard: string[] = [];
+      [trigger, next].forEach((element, index) => element.addEventListener('keydown', ({ key }) => heard.push(`${key} ${index + 1}`)));
+      input.focus();
+      typeInto(input, 'l');
+      ['ArrowDown', 'Enter', ...['Enter', 'ArrowDown'].slice(0, 2 * between)].forEach((key) => keyDown(input, key));
+      expect(keyDown(input, 'Tab').defaultPrevented).toBe(waits);
+      if (!waits) {
+        return;
+      }
+      keyDown(input, 'Enter');
+      answer(handle, fake, { ...state, listId, insidePopup: true, inputAck: 1, value: 'l', valueRevision: 1 });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      if (!open) {
+        harness.setOpen(false);
+        trigger.focus();
+      }
+      answerAll(handle, fake, { ...state, listId, insidePopup: true, open, inputAck: 1, value: 'l', valueRevision: 1 });
+
+      await vi.waitFor(() => expect(heard).toEqual(open ? ['Enter 1'] : ['Enter 1', 'ArrowDown 1', 'Tab 1', 'Enter 2']));
+    });
+
     // An application can give the dialog an id of its own. Blazor marks an element of the application's with classes, and builds one otherwise.
     it.each([
       ['the usual id', (dialog: HTMLElement) => { dialog.id = 'components-reconnect-modal'; }],

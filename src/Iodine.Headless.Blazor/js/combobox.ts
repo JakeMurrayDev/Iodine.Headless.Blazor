@@ -1041,13 +1041,20 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     return (isCaretKey(event) || event.key === 'Backspace' || event.key === 'Delete') && (listHoldsKeys(element) || navigationKeys.length > 0 || (arrowOpens && isListBusy()));
   };
 
+  // ADR 04 Amendments 2026-12-26, "a Tab behind a second choice, with the input in the popup": whether keys wait behind an Enter that chooses and
+  // closes the popup around the input. They are the trigger's then, and so is what comes behind them.
+  const waitsForTrigger = (): boolean => {
+    const enter = awaitsEnter() ? -1 : waitingKeys.findIndex(({ key }) => key === 'Enter');
+    return options.insidePopup === true && options.multiple !== true && (awaitsEnter() || enter >= 0) && enter < waitingKeys.length - 1;
+  };
+
   // Keeps a key that has to wait, before any listener of the page hears it: a text edit, or a key the input or its list acts on.
   const keepWaiting = (event: KeyboardEvent): boolean => {
     if (running || replayedKeys.has(event) || getTarget(event) !== element || !(waitingKeys.length > 0 || (meetsUnsettled(event) && !closesAround()))) {
       return false;
     }
     // A Tab behind an Escape that may close the popup around the input goes on from where that leaves the focus.
-    const tabs = event.key === 'Tab' && waitingKeys.some(mayPass) && behindEscapeKindOf(event) === 'keep';
+    const tabs = event.key === 'Tab' && (waitingKeys.some(mayPass) || waitsForTrigger() || waitingKeys.some(({ key }) => key === 'Tab')) && behindEscapeKindOf(event) === 'keep';
     const kind = isCaretKey(event) || tabs ? 'keep' : keptKindOf(event);
     if (kind !== 'keep' && !(event.key.startsWith('Arrow') && element.getAttribute('aria-haspopup') === 'grid')) {
       // Another shortcut or an input method's key acts on the text at once, so the letters before it have to be there. A modifier
@@ -1367,6 +1374,12 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
   };
 
+  // The keys that can run on another element: those before a press or a pasted text that waited here.
+  const runElsewhere = (keys: WaitingKey[]): WaitingKey[] => {
+    const own = keys.findIndex((key) => key.press !== undefined || key.pasted !== undefined);
+    return own < 0 ? keys : keys.slice(0, own);
+  };
+
   // Whether a key acts on the text or the caret, which are the input method's while it composes. The rest run meanwhile; not where the text is
   // the value, which an Enter posts, nor in a `textarea`, where it adds a line.
   const meetsText = (key: WaitingKey): boolean =>
@@ -1409,6 +1422,13 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     let last: WaitingKey | null = null;
     try {
       while (waitingKeys.length > 0 && (left !== null || activeElement(doc) === element || waitingKeys[0]!.press !== undefined) && canRun(waitingKeys[0]!, last)) {
+        if (waitingKeys[0]!.key === 'Tab') {
+          // The popup is still open, so the Tab leaves from here.
+          const keys = runElsewhere(waitingKeys);
+          dropKeys();
+          runKeptKeysAtFocus(doc, keys);
+          break;
+        }
         const key = waitingKeys.shift()!;
         last = key;
         escapeCloses = false;
@@ -1985,9 +2005,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       dropKeys();
       // An Enter that waited here closed the popup around the input, whose focus goes back: in Base UI it had by the next key.
       if (!moves && !running && popupAround !== null && !popupAround.open && lastEnter !== null && heldEnters.length === 0 && !isListKeyHeld(element, lastEnter)) {
-        const own = keys.findIndex((key) => key.press !== undefined || key.pasted !== undefined);
         holdKeysBehindChoice(popupAround, () => false);
-        keepBehindEscape(doc, (own < 0 ? keys : keys.slice(0, own)).map((key) => ({ key, up: true })));
+        keepBehindEscape(doc, runElsewhere(keys).map((key) => ({ key, up: true })));
       }
       if (!moves) {
         dropEnter();
