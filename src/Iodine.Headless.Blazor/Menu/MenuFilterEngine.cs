@@ -280,6 +280,7 @@ internal sealed class MenuFilterRootContext
     private int inputs;
     private bool inputCheckPending;
     private bool openedWithoutHighlight;
+    private bool highlightCleared;
     private int pendingRequests;
     private Dictionary<string, MenuFilterItem>? itemsById;
     private long lookupSlots;
@@ -615,7 +616,7 @@ internal sealed class MenuFilterRootContext
     // MNU-EVT-16 (FilterDropdownInput.tsx:96-121, FilterDropdownRoot.tsx:155-178): the provider runs onValueChange and commits
     // unless canceled. An input edit is the input's text already, so a commit of it sends nothing to write; a canceled or
     // rewritten one moves the revision and the module writes the committed query back, React's re-render of the controlled
-    // input. The highlight that follows a change lands with the list's virtual focus.
+    // input. MNU-STA-18 (:98-107): the change resets the highlight, also where the query leaves the same items, which the recompute keeps it for.
     /// <summary>Requests a query change through the provider's <c>OnValueChange</c>.</summary>
     /// <param name="value">The new query.</param>
     /// <param name="reason">The reason: input change, input clear, clear press or popup close.</param>
@@ -635,9 +636,15 @@ internal sealed class MenuFilterRootContext
         if (!isEdit || open.Value)
         {
             pendingRequests++;
+            highlightCleared = false;
             try
             {
-                await provider.RequestValueAsync(value, reason, snapshot);
+                bool committed = await provider.RequestValueAsync(value, reason, snapshot);
+                // The page can show a highlight whose report C# dropped as older than its last request, so C#'s copy of it decides nothing.
+                if (!highlightCleared)
+                {
+                    ApplyHighlight(MenuFilterEngine.AfterValueChange(!committed, provider.AutoHighlight));
+                }
             }
             finally
             {
@@ -794,6 +801,7 @@ internal sealed class MenuFilterRootContext
         }
         else if (highlight == MenuFilterHighlight.Clear)
         {
+            highlightCleared = true;
             _ = root.RequestHighlightAsync(null);
         }
     }

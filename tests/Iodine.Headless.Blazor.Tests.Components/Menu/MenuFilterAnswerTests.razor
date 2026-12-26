@@ -1,5 +1,6 @@
 @namespace Iodine.Headless.Blazor.Tests.Components
 @inherits BunitContext
+@using System.Text.Json
 @using Bunit
 @using Iodine.Headless.Blazor.Interop
 @using Microsoft.Extensions.DependencyInjection
@@ -15,6 +16,7 @@
     private readonly BunitJSModuleInterop filterHandle;
     private readonly BunitJSModuleInterop composite;
     private readonly List<string> sent = [];
+    private readonly List<string> highlights = [];
 
     public MenuFilterAnswerTests()
     {
@@ -25,7 +27,7 @@
         filterHandle.SetupVoid("update", call => Note(call, "\"part\":\"input\"", "\"inputAck\":1", "number")).SetVoidResult();
         composite = JSInterop.SetupModule("./_content/Iodine.Headless.Blazor/js/composite.js");
         composite.SetupModule("attach", _ => true)
-            .SetupVoid("update", call => Note(call, "\"floating\":{", "\"items\":[{", "items")).SetVoidResult();
+            .SetupVoid("update", call => Note(call, "\"floating\":{", "\"items\":[{", "items") || NoteHighlight(call)).SetVoidResult();
     }
 
     [Fact(DisplayName = "port: the number of an edit goes out behind the items it brings back")]
@@ -106,6 +108,65 @@
         Assert.Equal([true, false, false], references.Select(options => options.Contains("\"reference\":{\"field\":true}", StringComparison.Ordinal)));
     }
 
+    // FilterDropdownRoot.tsx:98-107. The letter kept the highlight, and the Enter behind it ran the item (the comparison of 2026-12-26).
+    [Fact(DisplayName = "port: an edit that leaves the same items clears the highlight")]
+    [Trait("Requirement", "MNU-STA-18")]
+    public async Task An_edit_that_leaves_the_same_items_clears_the_highlight() =>
+        Assert.Equal("none", await HighlightAfterEditAsync("ren", cancels: false, autoHighlight: false));
+
+    [Theory(DisplayName = "port: an edit that changes the items clears the highlight, one that is canceled keeps it, and autoHighlight sets it")]
+    [Trait("Requirement", "MNU-STA-18")]
+    [Trait("Coverage", "release-readiness")]
+    [InlineData("x", false, false, "none")]
+    [InlineData("ren", true, false, "")]
+    [InlineData("ren", false, true, "0")]
+    public async Task What_other_edits_do_to_the_highlight(string text, bool cancels, bool autoHighlight, string expected) =>
+        Assert.Equal(expected, await HighlightAfterEditAsync(text, cancels, autoHighlight));
+
+    // The same of a Combobox's text is in ComboboxHeldBackValueTests.
+    [Fact(DisplayName = "port: the number of an edit goes out with no text older than the one the application gives the filter for it")]
+    [Trait("Requirement", "MNU-STA-18")]
+    [Trait("Coverage", "release-readiness")]
+    public async Task The_number_goes_out_with_the_applications_text()
+    {
+        IRenderedComponent<BusyScreen<string>> cut = Render<BusyScreen<string>>(p => p.Add(x => x.Value, "r").Add(x => x.ChildContent, screen =>
+            @<MenuFilterProvider Value="@screen.Value" ValueChanged="@screen.ValueChanged">
+                <MenuRoot TPayload="NoPayload" DefaultOpen="true">
+                    <MenuTrigger TPayload="NoPayload">Actions</MenuTrigger>
+                    <MenuPortal><MenuPositioner><MenuPopup><MenuInput /><MenuList><MenuItem>Rename</MenuItem></MenuList></MenuPopup></MenuPositioner></MenuPortal>
+                </MenuRoot>
+            </MenuFilterProvider>));
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() => TwinOf("input").OnValueChange("""{"value":"re","reason":"input-change","seq":1,"event":null}"""));
+        await cut.Instance.WhileRendersAreHeldBackAsync(() => TwinOf("input").OnValueChange("""{"value":"ren","reason":"input-change","seq":2,"event":null}"""));
+
+        List<string> answers = [];
+        cut.WaitForAssertion(() => Assert.Contains("2:ren", answers = [.. filterHandle.Invocations["update"]
+            .SelectMany(call => call.Arguments.OfType<string>())
+            .Select(options => JsonDocument.Parse(options).RootElement)
+            .Where(options => options.TryGetProperty("inputAck", out _))
+            .Select(options => $"{options.GetProperty("inputAck")}:{options.GetProperty("value")}")
+            .Distinct()]));
+        Assert.DoesNotContain("1:r", answers);
+        Assert.DoesNotContain("2:re", answers);
+    }
+
+    /// <summary>What C# asks of the list's highlight ("none", an index, or nothing) for an edit behind "re", with "Rename" highlighted.</summary>
+    private async Task<string> HighlightAfterEditAsync(string text, bool cancels, bool autoHighlight)
+    {
+        IRenderedComponent<BusyScreen<string>> cut = Render<BusyScreen<string>>(Filterable("re", autoHighlight, details => { if (cancels) { details.Cancel(); } }));
+        string id = cut.Find("[role=menuitem]").Id!;
+        await cut.InvokeAsync(() => TwinOf("list").OnTexts($$"""{"ids":["{{id}}"],"texts":["Rename"]}"""));
+        CompositeTwin list = ((DotNetObjectReference<CompositeTwin>)composite.Invocations["attach"]
+            .Last(attach => ((string)attach.Arguments[1]!).Contains("\"reference\":{\"field\":true}", StringComparison.Ordinal)).Arguments[2]!).Value;
+        await cut.InvokeAsync(() => list.OnListHighlight($$"""{"index":0,"itemId":"{{id}}","act":1,"revision":9,"event":null}"""));
+        highlights.Clear();
+
+        await cut.InvokeAsync(() => TwinOf("input").OnValueChange($$"""{"value":"{{text}}","reason":"input-change","seq":1,"event":null}"""));
+        await cut.InvokeAsync(() => { });
+        return string.Join(' ', highlights.Distinct());
+    }
+
     /// <summary>An open menu whose query, "x", has left out its only item.</summary>
     private async Task<(IRenderedComponent<BusyScreen<string>> Cut, MenuFilterTwin Input)> FilteredAsync()
     {
@@ -118,9 +179,9 @@
         return (cut, TwinOf("input"));
     }
 
-    private static RenderFragment Filterable(string? query) =>
+    private RenderFragment Filterable(string? query, bool autoHighlight = false, Action<ChangeEventDetails>? changing = null) =>
             @<BusyScreen TValue="string">
-                <MenuFilterProvider DefaultValue="@query">
+                <MenuFilterProvider DefaultValue="@query" AutoHighlight="@autoHighlight" OnValueChange="@(change => changing?.Invoke(change.Details))">
                     <MenuRoot TPayload="NoPayload" DefaultOpen="true">
                         <MenuTrigger TPayload="NoPayload">Actions</MenuTrigger>
                         <MenuPortal>
@@ -149,5 +210,19 @@
         }
 
         return matches;
+    }
+
+    private bool NoteHighlight(JSRuntimeInvocation call)
+    {
+        foreach (string options in call.Arguments.OfType<string>())
+        {
+            using JsonDocument document = JsonDocument.Parse(options);
+            if (document.RootElement.TryGetProperty("list", out JsonElement list) && list.TryGetProperty("highlight", out JsonElement highlight))
+            {
+                highlights.Add(highlight.TryGetProperty("index", out JsonElement index) && index.ValueKind == JsonValueKind.Number ? $"{index}" : "none");
+            }
+        }
+
+        return true;
     }
 }

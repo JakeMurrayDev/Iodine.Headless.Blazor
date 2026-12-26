@@ -291,6 +291,29 @@ test.describe('filterable menu initial highlight', () => {
     await expect(item(page, 'Rename')).toHaveAttribute('data-highlighted', '');
   });
 
+  // MNU-STA-18: every edit resets the highlight, also one that leaves the same items ("d" and "de" match Delete alone). It stayed, and the
+  // Enter ran its item (the comparison of 2026-12-26).
+  test('port: a further letter that leaves the same items clears the highlight, and an Enter behind it runs none', async ({ page, mode }) => {
+    await open(page, mode, false, true);
+    await trigger(page).focus();
+    await page.keyboard.press('Enter');
+    await expect(input(page)).toBeFocused();
+    await page.keyboard.type('d');
+    await expect(page.getByRole('menuitem')).toHaveCount(1);
+    await page.keyboard.press('ArrowDown');
+    await expect(item(page, 'Delete')).toHaveAttribute('data-highlighted', '');
+
+    await page.keyboard.type('e');
+    await expect(input(page)).not.toHaveAttribute('aria-activedescendant', /.+/);
+    await page.keyboard.press('Enter');
+    await expect(item(page, 'Delete')).toBeVisible();
+
+    await page.keyboard.press('ArrowDown');
+    await expect(item(page, 'Delete')).toHaveAttribute('data-highlighted', '');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('menuitem')).toHaveCount(0);
+  });
+
   // The test-forensics audit's F4 (2026-12-01): 80ea177c had added waits for the input's handle and the opening's
   // completion before the typing, after "Del" read "Dl" on Server; 86f3eaff fixed the stale value write-back the same day
   // (menu-filter.ts, the input's echo), so the title types as soon as the input has focus again, as Base UI's does.
