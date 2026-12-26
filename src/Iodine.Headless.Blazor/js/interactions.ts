@@ -1292,6 +1292,7 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   const before = record.closeBefore;
   const claim = before === null ? record.closeInFlight : null;
   const closeWasInFlight = claim !== null || before !== null;
+  const tookOver = isBarMenu(record) && isBarMenuTakingOver(record);
   record.parentToken = role.parentToken ?? null;
   record.floatingId = role.floatingId ?? undefined;
   record.inline = role.inline === true;
@@ -1444,6 +1445,9 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   if (!awaitsAnswer(record)) {
     stopAwaitingAnswer(record);
   }
+  if (tookOver && !isBarMenuTakingOver(record)) {
+    tellBarOfEnd(record);
+  }
   // Last, as a key the list held can ask for an open of its own.
   if (declined) {
     record.events.emit(OPEN_DECLINED_EVENT);
@@ -1506,12 +1510,16 @@ function forgetRequest(record: SessionRecord, number: number): void {
   if (number === 0) {
     return;
   }
+  const barOpening = isBarMenuFocusOpening(record);
   if (record.inFlight !== null && record.inFlight.number === number) {
     record.inFlight = null;
   }
   if (record.collapsedReopenRequest === number) {
     record.collapsedReopenRequest = 0;
     delete record.dataRef.current[COLLAPSED_REOPEN_KEY];
+  }
+  if (barOpening && !isBarMenuTakingOver(record)) {
+    tellBarOfEnd(record);
   }
 }
 
@@ -2834,6 +2842,36 @@ function isOpenForDismissal(record: SessionRecord): boolean {
 function isBarMenuFocusOpening(record: SessionRecord): boolean {
   const asked = record.inFlight;
   return asked !== null && asked.open && asked.reason === 'trigger-focus' && barMenuOpenRequests.has(record);
+}
+
+/**
+ * Determines whether the focus has gone on to the trigger of another menu of the session's bar, which is open or whose open awaits
+ * C#. In Base UI that open closed the session's menu in the same commit; here its close, and the batch that hides it, come later
+ * (ADR 04 Amendments 2026-12-26, "the next menu of a bar has the focus").
+ * @param session A menu's session.
+ * @param focused The element that has the focus.
+ * @returns `true` until the other menu closes or C# declines its open, which `subscribeCloseSettled` tells.
+ */
+export function isNextBarMenuFocused(session: InteractionSession, focused: Element | null): boolean {
+  const record = session as SessionRecord;
+  if (!isBarMenu(record)) {
+    return false;
+  }
+  return [...sessions.values()].some((other) =>
+    other !== record && other.parentToken === record.parentToken && isBarMenuTakingOver(other) && other.triggerElements.hasMatchingElement((trigger) => trigger === focused));
+}
+
+function isBarMenuTakingOver(record: SessionRecord): boolean {
+  return record.open || isBarMenuFocusOpening(record);
+}
+
+// The other menus of the bar hear that this one closed, or never opened.
+function tellBarOfEnd(record: SessionRecord): void {
+  for (const other of [...sessions.values()]) {
+    if (other !== record && other.parentToken === record.parentToken) {
+      notifyCloseSettledListeners(other);
+    }
+  }
 }
 
 /** The session event of an open a press or a list's key asked for that C# answered without opening, or, with `true`, never answered. */

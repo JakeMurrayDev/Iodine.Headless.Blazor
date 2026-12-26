@@ -4335,6 +4335,80 @@ describe('FloatingFocusManager', () => {
       expect(document.activeElement).toBe(app.one);
     });
 
+    // ADR 04 Amendments 2026-12-26, "the next menu of a bar has the focus": an arrow in a bar's open menu gives the focus to that menu's
+    // trigger and at once to the next one. Both ask for their menu, and C# answers the first before the second.
+    describe('a bar menu whose trigger the focus only passed', () => {
+      function barMenus(onOpenChange?: NonNullable<Parameters<typeof createPopupHarness>[0]>['onOpenChange']) {
+        const app = sessionApp();
+        const bar = sessionPopup();
+        bar.attachSession();
+        app.popup.updateSession({ session: { open: true, activeTriggerId: app.reference.id, parentToken: bar.token } });
+        const next = sessionPopup({ deferred: true, onOpenChange });
+        next.attachSession({ session: { parentToken: bar.token } });
+        const nextTrigger = element('button', 'next', { id: 'next' });
+        document.body.append(nextTrigger);
+        next.attachTrigger(nextTrigger, { trigger: { menu: { rootId: 'root', release: true, keepArmedWhenClosed: true }, focus: {} } });
+        nextTrigger.focus();
+        const manager = attachManager(app.floating, { modal: false, domReferenceId: 'reference', sessionToken: app.popup.token });
+        return { ...app, bar, next, nextTrigger, manager };
+      }
+
+      it('port: leaves the focus on the next trigger while that one\'s menu has yet to open', async () => {
+        const { nextTrigger, next } = barMenus();
+        await settle();
+        expect(document.activeElement).toBe(nextTrigger);
+
+        next.runRequests();
+        await settle();
+        expect(next.open).toBe(true);
+        expect(document.activeElement).toBe(nextTrigger);
+      });
+
+      // C#'s answer reaches the next menu's session before the batch that hides this one.
+      it('port: leaves the focus on the next trigger when that one\'s menu opened before the frame of the focus', async () => {
+        const { nextTrigger, next } = barMenus();
+        next.runRequests();
+        expect(next.open).toBe(true);
+        await settle();
+        expect(document.activeElement).toBe(nextTrigger);
+      });
+
+      // Seen in the browser too: the page hears of both menus' ends before the batch that shows this one again.
+      it('port: leaves the focus on the next trigger when C# had closed this menu before its popup showed again', async () => {
+        const { nextTrigger, next, popup, floating, manager } = barMenus();
+        next.runRequests();
+        popup.setOpen(false, 'focus-out');
+        floating.removeAttribute('data-open');
+        await settle();
+        floating.setAttribute('data-open', '');
+        await settle();
+        expect(document.activeElement).toBe(nextTrigger);
+        manager.handle.dispose();
+      });
+
+      it('port: takes its initial focus once the next menu has closed and left this one open', async () => {
+        const { nextTrigger, next, one } = barMenus();
+        next.runRequests();
+        await settle();
+        expect(document.activeElement).toBe(nextTrigger);
+
+        next.setOpen(false, 'none');
+        await settle();
+        expect(document.activeElement).toBe(one);
+      });
+
+      it('port: takes its initial focus once the application has refused the next menu', async () => {
+        const { nextTrigger, next, one } = barMenus((_, details) => details.cancel());
+        await settle();
+        expect(document.activeElement).toBe(nextTrigger);
+
+        next.runRequests();
+        await settle();
+        expect(next.open).toBe(false);
+        expect(document.activeElement).toBe(one);
+      });
+    });
+
     // The review of 2026-12-03, item 3 (issue 247 generalized): on Server a popup's focus manager attaches after the open's
     // render, and a focus-out of its trigger anchor in between met no listener, so the attach's initial focus pulled the
     // focus back into a popup that stayed open. Base UI's listeners are attached in the open's commit. The session notes

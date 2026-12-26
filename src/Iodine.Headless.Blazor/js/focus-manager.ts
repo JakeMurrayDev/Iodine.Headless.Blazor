@@ -23,6 +23,7 @@ import {
   hasDroppedCloseBefore,
   hasListFloating,
   hasMovedOn,
+  isNextBarMenuFocused,
   isSessionCloseInFlight,
   isSessionCloseLost,
   isVirtualClick,
@@ -1978,8 +1979,9 @@ function attachHandle(
     };
   };
 
-  // Whether a close this handle sent, or one the session claimed for another of its modules, awaits C#'s answer.
-  const closeInFlight = (): boolean => closeRequested || (session !== null && isSessionCloseInFlight(session));
+  // Whether a close this handle sent, or one the session claimed for another of its modules, awaits C#'s answer. The next menu of
+  // a bar closes this one as it opens.
+  const closeInFlight = (): boolean => closeRequested || (session !== null && (isSessionCloseInFlight(session) || isNextBarMenuFocused(session, activeElement(doc))));
 
   // Whether the popup's list floating handle, which handles the popup's keys, has yet to attach (ADR 04 Amendments
   // 2026-12-05), within the wait's bound.
