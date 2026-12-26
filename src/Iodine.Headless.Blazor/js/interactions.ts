@@ -3840,9 +3840,9 @@ function escapeHoldAt(doc: Document, win: Window): EscapeHold {
       return;
     }
     const opens = current.choices.some((choice) => choice.opens !== undefined && choice.pending());
-    // A Tab with no key before it goes on at once where it leads to the control it reaches in Base UI: from a Combobox's input, or from a
-    // trigger whose popup has not come. Shift+Tab waits with every other key, and so does a Tab behind a press that opens a popup.
-    const goesOn = keyEvent.key === 'Tab' && !keyEvent.shiftKey && current.keys.length === 0 && !opens && !leadsIntoPopup(current, keyEvent);
+    // A Tab with no key before it goes on at once where it leads to the control it reaches in Base UI: from a Combobox's input, or from the
+    // trigger of a popup that has no focus to take. Shift+Tab waits with every other key, and so does a Tab behind a press that opens a popup.
+    const goesOn = keyEvent.key === 'Tab' && !keyEvent.shiftKey && current.keys.length === 0 && !opens && !leadsIntoPopup(current, keyEvent) && !isBeforeFocusOf(current, keyEvent);
     if (kind === 'leave' || goesOn || current.keys.length >= MAX_KEYS_BEHIND_ESCAPE) {
       endEscapeHold(current);
       return;
@@ -4318,6 +4318,25 @@ function settleEscapeHold(hold: EscapeHold, record: SessionRecord): void {
   }
 }
 
+// ADR 04 Amendments 2026-12-26, "the keys behind an Escape the application refuses": Base UI's popup is there for that Escape and stays, and the
+// next key meets it. On Server the Escape can come before the popup, or before it has taken the focus: the keys behind it wait for that.
+function isBeforeFocusOf(hold: EscapeHold, tab: KeyboardEvent): boolean {
+  // From the page's last control only the browser's own Tab leaves the page.
+  return [...hold.sessions.keys()].some(awaitsFocusOf) && nextTabStop(getTarget(tab) as HTMLElement, false) !== null;
+}
+
+function awaitsFocusOf(record: SessionRecord): boolean {
+  const trigger = record.listOpen ?? record.pressOpen?.trigger ?? record.domReferenceElement;
+  if (trigger === null || isTypeableElement(trigger) || contains(record.floatingElement, activeElement(ownerDocument(trigger)))) {
+    return false;
+  }
+  if (!record.open) {
+    return record.openTakenBack;
+  }
+  const isSubmenu = record.parentToken !== null && !isBarMenu(record);
+  return record.initialFocusToCome?.() ?? (!isSubmenu && isClickLikeOpenEvent(record.dataRef.current.openEvent?.type, false));
+}
+
 // Whether a session's close has ended on the page: C# canceled it, or the popup is gone or hidden, after its exit animation,
 // and the focus has left it. Base UI returns the focus and gives a Combobox's input back its value's text in that commit. A
 // released session has ended.
@@ -4327,7 +4346,7 @@ function isCloseEnded(record: SessionRecord, doc: Document, focused: Element | n
   }
   if (record.open) {
     // An Escape that took an open back closes it after it commits: the open that came is not the close canceled.
-    return !record.openTakenBack;
+    return !record.openTakenBack && !awaitsFocusOf(record);
   }
   const floating = record.floatingElement ?? (record.floatingId ? doc.getElementById(record.floatingId) : null);
   if (floating === null || !floating.isConnected) {
@@ -4528,15 +4547,15 @@ export function runKeptKeysAtFocus(doc: Document, keys: readonly KeptKey[]): voi
   runInOrder(doc, [...keys]);
 }
 
-// Moves the focus from an element as the browser's Tab does; `focus-manager`, which imports this module, knows the page's order.
-let tabMove: (from: HTMLElement, backwards: boolean) => void = () => {};
+// Where the browser's Tab goes from an element; `focus-manager`, which imports this module, knows the page's order.
+let nextTabStop: (from: HTMLElement, backwards: boolean) => HTMLElement | SVGElement | null = () => null;
 
 /**
- * Sets what moves the focus for a Tab that is run again.
- * @param move Moves it from an element, to the one before it when `backwards`.
+ * Sets what finds the control a Tab that is run again goes to.
+ * @param next Finds it from an element, the one before it when `backwards`; `null` where the browser's Tab leaves the page.
  */
-export function setTabMove(move: (from: HTMLElement, backwards: boolean) => void): void {
-  tabMove = move;
+export function setNextTabStop(next: (from: HTMLElement, backwards: boolean) => HTMLElement | SVGElement | null): void {
+  nextTabStop = next;
 }
 
 /** The most frames the keys behind a Tab wait on a focus guard. */
@@ -4549,8 +4568,12 @@ const MAX_GUARD_FRAMES = 30;
  * @param backwards Whether it is Shift+Tab.
  */
 export function moveByTab(from: HTMLElement, backwards: boolean): void {
-  tabMove(from, backwards);
+  const next = nextTabStop(from, backwards);
+  next?.focus();
   const doc = ownerDocument(from);
+  if (next instanceof HTMLInputElement && activeElement(doc) === next && isTypeableElement(next)) {
+    next.select();
+  }
   const guard = activeElement(doc);
   if (guard?.hasAttribute(FOCUS_GUARD_ATTRIBUTE) !== true || escapeHolds.has(doc)) {
     return;

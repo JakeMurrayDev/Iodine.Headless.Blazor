@@ -4069,6 +4069,50 @@ describe('FloatingFocusManager', () => {
         expect([app.heard, app.two.value]).toEqual([['one Tab', 'two x', 'two y'], 'xy']);
       });
 
+      // ADR 04 Amendments 2026-12-26, "the keys behind an Escape the application refuses": in Base UI the popup stays, and the Tab meets it. On
+      // Server the Tab left the trigger ahead of the popup, which then took the focus, and the key behind the Tab ran there.
+      describe('a Tab behind an Escape, both ahead of the popup', () => {
+        async function escapeAndTab(refused: readonly string[]) {
+          const app = opening({ onOpenChange: (_, details) => refused.includes(details.reason) && details.cancel() });
+          app.popup.line.set('slow');
+          app.trigger.click();
+          app.type('Escape');
+          const tab = app.type('Tab');
+          app.type('x');
+          expect([tab.defaultPrevented, app.heard, document.activeElement]).toEqual([true, [], app.trigger]);
+          app.popup.line.set('up');
+          await settle();
+          return app;
+        }
+
+        it('port: on Server they act in the popup that stays, once it has the focus', async () => {
+          const app = await escapeAndTab(['escape-key']);
+          expect([app.popup.open, app.heard, document.activeElement]).toEqual([true, [], app.trigger]);
+          app.show();
+          await settle();
+          await settle();
+          expect([app.heard, app.two.value, document.activeElement]).toEqual([['one Tab', 'two x'], 'x', app.two]);
+        });
+
+        it.each([
+          ['the Escape closes the popup', []],
+          ['the application has not opened the popup', ['trigger-press']],
+        ])('port: on Server the Tab goes on from the trigger when %s', async (_, refused) => {
+          const app = await escapeAndTab(refused);
+          await settle();
+          expect([app.popup.open, app.heard, document.activeElement]).toEqual([false, ['trigger Tab', 'next x'], app.next]);
+        });
+
+        it('port: on Server a Tab from the page\'s last control goes on at once, as the browser\'s own alone leaves the page', async () => {
+          const app = opening();
+          app.next.remove();
+          app.popup.line.set('slow');
+          app.trigger.click();
+          app.type('Escape');
+          expect(app.type('Tab').defaultPrevented).toBe(false);
+        });
+      });
+
       // ADR 04 Amendments 2026-12-25, "a focus that is in the popup already": the arrow waited, and the arrow that moves the caret dropped it.
       it('port: on Server a key in the popup acts at once where the focus came there ahead of the popup\'s own', { tags: ['coverage'] }, async () => {
         const app = opening();

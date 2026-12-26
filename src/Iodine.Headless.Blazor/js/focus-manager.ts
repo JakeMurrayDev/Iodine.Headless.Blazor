@@ -38,7 +38,7 @@ import {
   noteInitialFocusArmed,
   POPUP_INITIAL_FOCUS_KEY,
   releaseSession,
-  setTabMove,
+  setNextTabStop,
   subscribeCloseSettled,
   subscribeListFloating,
   takeFocusBeforePress,
@@ -296,7 +296,7 @@ function getTabbableIn(container: HTMLElement, dir: 1 | -1): FocusableElement | 
 // ADR 04 Amendments 2026-12-24, "a Tab behind keys that wait": the move the browser makes on a Tab, for one the page held and runs again. A
 // focus guard is in the order, and sends the focus on. From the page's last control the browser's own Tab leaves the page, which no
 // script can do: the focus stays.
-setTabMove((from, backwards) => {
+setNextTabStop((from, backwards) => {
   // On Server a closed popup is there until C# has removed it, with its guards.
   const inClosedPortal = (element: Element): boolean => {
     const portal = element.closest(`[${PORTAL_ATTRIBUTE}]`);
@@ -312,11 +312,7 @@ setTabMove((from, backwards) => {
   const wanted = backwards ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
   const at = order.indexOf(from as FocusableElement);
   const nowhere = at === -1 && (from === body || !from.isConnected || inClosedPortal(from));
-  const next = at === -1 && !nowhere ? order.find((element) => (from.compareDocumentPosition(element) & wanted) !== 0) : order[at + 1];
-  next?.focus();
-  if (next instanceof HTMLInputElement && activeElement(ownerDocument(next)) === next && isTypeableElement(next)) {
-    next.select();
-  }
+  return (at === -1 && !nowhere ? order.find((element) => (from.compareDocumentPosition(element) & wanted) !== 0) : order[at + 1]) ?? null;
 });
 
 /**
