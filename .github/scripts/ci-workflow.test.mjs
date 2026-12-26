@@ -57,3 +57,31 @@ describe('the docs-lint job', () => {
     expect(after.length).toBeGreaterThan(1);
   });
 });
+
+// ADR 11 Amendments 2026-12-16: a matrix with fewer shards than its jobs divide the suite by leaves titles unrun, in silence.
+describe('the sharded browser jobs', () => {
+  it.each([
+    ['ci.yml', 'browser-server', 8],
+    ['ci.yml', 'browser-wasm', 6],
+  ])('%s %s runs every shard it divides the suite into', (file, job, count) => {
+    const workflow = readFileSync(`.github/workflows/${file}`, 'utf8');
+    const start = workflow.indexOf(`\n  ${job}:\n`);
+    const body = workflow.slice(start + 1, start + 1 + workflow.slice(start + 1).search(/\n {2}(?:# .*\n {2})*[a-z-]+:\n(?<!^)/));
+    const matrix = /^ {8}shard: (\[[\d, ]+\])$/m.exec(body);
+    expect(JSON.parse(matrix?.[1] ?? '[]')).toEqual(Array.from({ length: count }, (_, index) => index + 1));
+    expect([...jobSteps(workflow, job).join('\n').matchAll(/^ {10}shards: (.+)$/gm)].map((match) => match[1])).toEqual([String(count)]);
+  });
+});
+
+// ADR 11 Amendments 2026-12-25: a share or a layer no job runs is a title nobody checked against the base.
+it('the red-check jobs cover every layer, and every share of the browser titles', () => {
+  const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+  const body = workflow.slice(workflow.indexOf('\n  red-check:\n'), workflow.indexOf('\n  pack:\n'));
+  const parts = [...body.matchAll(/^ {10}- "(--layers [^"]+)"$/gm)].map((match) => match[1]);
+  const shares = parts.flatMap((part) => /^--layers l4 --share (\S+)$/.exec(part)?.[1] ?? []);
+  expect(parts.length).toBe(shares.length + 1);
+  expect(parts).toContain('--layers l1,l2,generators,l3');
+  expect(shares.length).toBeGreaterThan(1);
+  expect(shares).toEqual(shares.map((_, index) => `${index + 1}/${shares.length}`));
+  expect(jobSteps(workflow, 'red-check').join('\n')).toMatch(/red-check\.mjs --base-sha "\$BASE_SHA" --base-dir \.\.\/base \$\{\{ matrix\.part \}\}$/m);
+});

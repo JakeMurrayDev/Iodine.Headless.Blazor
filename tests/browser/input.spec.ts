@@ -115,6 +115,38 @@ test.describe('Input', () => {
     await expect(control).toHaveValue('abcdefghijklmnopqrstuvwxyz');
   });
 
+  // FLD-API-15 (the review of the scenario suite, 2026-12-16): a consumer that normalizes the text answers every key with
+  // another value than the typed one. The answer to an earlier key took the ones typed since out of the input.
+  test('port: keeps every letter typed into an Input whose consumer changes the text', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    await delayCircuit(page, 100);
+    const fixture = await gotoInput(page, mode, 'input-showcase');
+    const scope = fixture.locator('[data-case="normalized"]');
+    const control = scope.locator('[data-testid="control"]');
+
+    await control.pressSequentially('the 4 quick brown foxes', { delay: 120 });
+
+    await expect(scope).toHaveAttribute('data-value', 'THEQUICKBROWNFOXES');
+    await expect(control).toHaveValue('THEQUICKBROWNFOXES');
+  });
+
+  // The same answers come under the caret, which a browser moves to the end with every value a script writes.
+  test('port: letters typed in the middle of a text the consumer changes stay there', async ({ page, mode }) => {
+    await delayCircuit(page, 100);
+    const fixture = await gotoInput(page, mode, 'input-showcase');
+    const scope = fixture.locator('[data-case="normalized"]');
+    const control = scope.locator('[data-testid="control"]');
+    await control.pressSequentially('abef');
+    await expect(control).toHaveValue('ABEF');
+
+    await control.press('ArrowLeft');
+    await control.press('ArrowLeft');
+    // Slower than the round trip, so every letter meets the answer to the one before.
+    await control.pressSequentially('c4d', { delay: 600 });
+
+    await expect(scope).toHaveAttribute('data-value', 'ABCDEF');
+    await expect(control).toHaveValue('ABCDEF');
+  });
+
   // INP-STR-03, INP-FRM-07 (the port's title): outside a field the Input reports its changes and renders no field state.
   test('reports value changes outside a field', async ({ page, mode }) => {
     const fixture = await gotoInput(page, mode, 'input-showcase');

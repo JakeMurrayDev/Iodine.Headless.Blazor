@@ -4,6 +4,48 @@
 import type { DecisionPolicy, DotNetTwin } from '../twin';
 import type { EventInfo } from '../event-info';
 
+/**
+ * A fake twin's connection: `up` delivers each message at once; `slow` keeps them, in order, until it is up again; `down`
+ * loses them, as Blazor Server does when the connection drops.
+ */
+export type FakeConnection = 'up' | 'slow' | 'down';
+
+/** Delivers messages as a connection does. */
+export interface FakeLine {
+  /** Sets the connection's state; `up` delivers what a slow one kept. */
+  set(state: FakeConnection): void;
+  /** Delivers the oldest message a slow connection keeps. */
+  deliver(): void;
+  /** Sends a message: `arrive` runs when it arrives, and its result settles the call. */
+  send<T>(arrive: () => T): Promise<T>;
+}
+
+export function createFakeLine(): FakeLine {
+  let state: FakeConnection = 'up';
+  let kept: (() => void)[] = [];
+  return {
+    set(next) {
+      state = next;
+      if (next === 'up') {
+        const arrived = kept;
+        kept = [];
+        arrived.forEach((deliver) => deliver());
+      }
+    },
+    deliver: () => kept.shift()?.(),
+    send(arrive) {
+      if (state === 'up') {
+        return Promise.resolve(arrive());
+      }
+      return new Promise((resolve) => {
+        if (state === 'slow') {
+          kept.push(() => resolve(arrive()));
+        }
+      });
+    },
+  };
+}
+
 /** One callback the module sent through `report`, with its payload parsed back from JSON. */
 export interface FakeReport {
   method: string;
@@ -27,6 +69,12 @@ export interface FakeTwinOptions {
 
 export interface FakeTwin {
   twin: DotNetTwin;
+  /** The connection; every report is recorded as it is sent, whatever becomes of it. */
+  line: FakeLine;
+  /** The questions the module asked (`TwinChannel.whenUnanswered`), by method name. */
+  questions: string[];
+  /** Whether C# answers a question about a running message with `true`. */
+  running: boolean;
   reports: FakeReport[];
   decisions: FakeDecision[];
   /** Every synchronous call to one of the options' `handovers`, with its payload parsed back from JSON. */
@@ -39,6 +87,8 @@ export function createFakeTwin(options: FakeTwinOptions = {}): FakeTwin {
   const reports: FakeReport[] = [];
   const decisions: FakeDecision[] = [];
   const handovers: FakeReport[] = [];
+  const questions: string[] = [];
+  const line = createFakeLine();
   const twin: DotNetTwin = {
     invokeMethod<T>(methodName: string, ...args: unknown[]): T {
       if (!options.synchronous) {
@@ -58,12 +108,19 @@ export function createFakeTwin(options: FakeTwinOptions = {}): FakeTwin {
       throw new Error(`Unexpected synchronous call to ${methodName}`);
     },
     invokeMethodAsync<T>(methodName: string, ...args: unknown[]): Promise<T> {
+      if (args.length === 0) {
+        questions.push(methodName);
+        return line.send(() => (methodName === 'Ping' || fake.running) as T);
+      }
       reports.push({ method: methodName, payload: JSON.parse(args[0] as string) });
-      return Promise.resolve(undefined as T);
+      return line.send(() => undefined as T);
     },
   };
-  return {
+  const fake: FakeTwin = {
     twin,
+    line,
+    questions,
+    running: false,
     reports,
     decisions,
     handovers,
@@ -71,4 +128,5 @@ export function createFakeTwin(options: FakeTwinOptions = {}): FakeTwin {
       return reports.filter((r) => r.method === method).map((r) => r.payload as T);
     },
   };
+  return fake;
 }

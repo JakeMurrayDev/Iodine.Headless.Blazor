@@ -47,6 +47,13 @@ public sealed class NumberFieldAllocationBudgetTests : IDisposable
     // of five, the same in three processes: 2,824 bytes. CI's Linux figure re-pins it (issue 304).
     private const long KeystrokeBudgetBytes = 2824;
 
+    // The release-readiness work, 2026-12-16: the step of a held arrow key, and a typed character as the module reports it
+    // since that day, with the edit it made, the text it saw and each caret. First measurement 2026-12-16 (arm64, .NET 11,
+    // Release, dynamic PGO off), the least of five, the same in three processes: 2,768 and 2,728 bytes. CI's Linux figure
+    // re-pins them (issue 304).
+    private const long HeldKeyStepBudgetBytes = 2768;
+    private const long TypedCharacterBudgetBytes = 2728;
+
     private static readonly CultureInfo s_enUs = CultureInfo.GetCultureInfo("en-US");
 
     private readonly NumberFieldTestContext test = new();
@@ -157,6 +164,62 @@ public sealed class NumberFieldAllocationBudgetTests : IDisposable
 
         Assert.Equal(1242, cut.Instance.CurrentValue);
         AllocationSampler.AssertWithinBudget(allocated, KeystrokeBudgetBytes, "a keystroke");
+    }
+
+    [Fact(DisplayName = "a typed character, reported with the edit it made, stays within its budget")]
+    [Trait("Requirement", "ADR16-7")]
+    [Trait("Requirement", "NUM-EVT-15")]
+    public async Task A_typed_character_reported_with_the_edit_it_made_stays_within_its_budget()
+    {
+        IRenderedComponent<NumberFieldRoot> cut = Render();
+        NumberFieldTwin twin = test.NumberFieldTwin();
+
+        // The digit is typed over the one before it, so every text has the same length.
+        string[] reports = [.. Enumerable.Range(0, 25).Select(i => $$$"""{"text":"12{{{i % 10}}}","revision":{{{i + 1}}},"edit":{"insert":"{{{i % 10}}}","start":2,"end":3},"event":{"kind":"InputEvent","type":"input"}}""")];
+        for (int i = 0; i < 20; i++)
+        {
+            await cut.InvokeAsync(() => twin.OnInputChange(reports[i]));
+        }
+
+        long allocated = long.MaxValue;
+        for (int i = 20; i < 25; i++)
+        {
+            string report = reports[i];
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            Task changed = cut.InvokeAsync(() => twin.OnInputChange(report));
+            allocated = Math.Min(allocated, GC.GetAllocatedBytesForCurrentThread() - before);
+            await changed;
+        }
+
+        Assert.Equal(124, cut.Instance.CurrentValue);
+        AllocationSampler.AssertWithinBudget(allocated, TypedCharacterBudgetBytes, "a typed character");
+    }
+
+    [Fact(DisplayName = "a held arrow key's step stays within its budget")]
+    [Trait("Requirement", "ADR16-7")]
+    [Trait("Requirement", "NUM-KEY-01")]
+    public async Task A_held_arrow_keys_step_stays_within_its_budget()
+    {
+        IRenderedComponent<NumberFieldRoot> cut = Render();
+        NumberFieldTwin twin = test.NumberFieldTwin();
+        string[] steps = [.. Enumerable.Range(1, 25).Select(i => $$$"""{"key":"ArrowUp","revision":{{{i}}},"event":{"kind":"KeyboardEvent","type":"keydown","key":"ArrowUp"}}""")];
+        for (int i = 0; i < 20; i++)
+        {
+            await cut.InvokeAsync(() => twin.OnKeyStep(steps[i]));
+        }
+
+        long allocated = long.MaxValue;
+        for (int i = 20; i < 25; i++)
+        {
+            string report = steps[i];
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            Task stepped = cut.InvokeAsync(() => twin.OnKeyStep(report));
+            allocated = Math.Min(allocated, GC.GetAllocatedBytesForCurrentThread() - before);
+            await stepped;
+        }
+
+        Assert.Equal("25", test.Text);
+        AllocationSampler.AssertWithinBudget(allocated, HeldKeyStepBudgetBytes, "a held arrow key's step");
     }
 
     private IRenderedComponent<NumberFieldRoot> Render()

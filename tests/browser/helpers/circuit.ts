@@ -1,21 +1,29 @@
-import type { Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
+import type { RenderMode } from './test';
 
 const textOf = (message: string | Buffer): string => (typeof message === 'string' ? message : message.toString('latin1'));
 
+/** The one-way delay of a circuit, which a test may raise while the page runs (`delayCircuit`). */
+export interface CircuitDelay {
+  oneWayMs: number;
+}
+
 /**
  * Adds a one-way delay to the Blazor Server circuit's WebSocket in each direction (ADR 06 §2: CDP network emulation
- * does not delay it). Messages keep their order in each direction.
+ * does not delay it). Messages keep their order in each direction, also when the delay is raised later.
  */
-export async function delayCircuit(page: Page, oneWayMs: number): Promise<void> {
+export async function delayCircuit(page: Page, oneWayMs: number): Promise<CircuitDelay> {
+  const delay: CircuitDelay = { oneWayMs };
   await page.routeWebSocket(/_blazor/, (socket) => {
     const server = socket.connectToServer();
     socket.onMessage((message) => {
-      setTimeout(() => server.send(message), oneWayMs);
+      setTimeout(() => server.send(message), delay.oneWayMs);
     });
     server.onMessage((message) => {
-      setTimeout(() => socket.send(message), oneWayMs);
+      setTimeout(() => socket.send(message), delay.oneWayMs);
     });
   });
+  return delay;
 }
 
 /**
@@ -53,6 +61,80 @@ export async function delayCircuitMessages(page: Page, oneWayMs: number, marker:
       }, oneWayMs + frameMs);
     });
   });
+}
+
+/** A server that can be made busy (`busyCircuit`). */
+export interface BusyCircuit {
+  /** From now on the server works `ms` on every report that matches. */
+  work(ms: number): void;
+}
+
+/**
+ * A server that works for a while on each of the page's messages that contain `marker`, one after the other, as a busy server
+ * does: what comes behind one waits its turn, so it falls further behind with every key. Call it before the page's first
+ * navigation.
+ */
+export async function busyCircuit(page: Page, marker: string): Promise<BusyCircuit> {
+  let each = 0;
+  await page.routeWebSocket(/_blazor/, (socket) => {
+    const server = socket.connectToServer();
+    let free = 0;
+    socket.onMessage((message) => {
+      free = Math.max(free, Date.now()) + (textOf(message).includes(marker) ? each : 0);
+      setTimeout(() => server.send(message), free - Date.now());
+    });
+    server.onMessage((message) => socket.send(message));
+  });
+  return {
+    work(ms) {
+      each = ms;
+    },
+  };
+}
+
+/** A server that can be made to stall (`stallingCircuit`). */
+export interface StallingCircuit {
+  /** From now on the server takes nothing for `ms`, then everything that came in meanwhile, in its order. */
+  stall(ms: number): void;
+  /** Waits until `ms` after the last stall began. */
+  at(ms: number): Promise<void>;
+}
+
+/**
+ * A server that stops for a while, as one does that collects garbage or waits for a thread: the connection stays, nothing is
+ * lost, and every message is only late. Call it before the page's first navigation.
+ */
+export async function stallingCircuit(page: Page): Promise<StallingCircuit> {
+  let began = 0;
+  let until = 0;
+  await page.routeWebSocket(/_blazor/, (socket) => {
+    const server = socket.connectToServer();
+    let waiting: (string | Buffer)[] = [];
+    socket.onMessage((message) => {
+      if (waiting.length === 0 && Date.now() >= until) {
+        server.send(message);
+        return;
+      }
+      waiting.push(message);
+      if (waiting.length === 1) {
+        setTimeout(() => {
+          const all = waiting;
+          waiting = [];
+          all.forEach((late) => server.send(late));
+        }, until - Date.now());
+      }
+    });
+    server.onMessage((message) => socket.send(message));
+  });
+  return {
+    stall(ms) {
+      began = Date.now();
+      until = began + ms;
+    },
+    async at(ms) {
+      await page.waitForTimeout(Math.max(0, began + ms - Date.now()));
+    },
+  };
 }
 
 /** A hold on some of the page's reports to the Server circuit (`holdReports`). */
@@ -100,7 +182,7 @@ export async function holdReports(page: Page, matches: (text: string) => boolean
 export const exitCompletion = (text: string): boolean => text.includes('OnTransitionComplete') && /open\\?":false/.test(text);
 
 /** The SignalR messages of one binary WebSocket frame, each with its VarInt length prefix. */
-function splitMessages(frame: Buffer): Buffer[] {
+export function splitMessages(frame: Buffer): Buffer[] {
   const messages: Buffer[] = [];
   let offset = 0;
   while (offset < frame.length) {
@@ -464,6 +546,71 @@ export async function gateCircuit(page: Page, maxMs = 5_000): Promise<CircuitGat
         holding = false;
       }
       await page.evaluate(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    },
+  };
+}
+
+/**
+ * For a hold on the highlight a menu filter's query asks for: lets the render batches through until `hidden`, an item the
+ * query filters out, has left the page. The server may send that highlight before the batch that removes the item, and the
+ * hold would then keep the removal too. Does nothing on WebAssembly, which has no circuit.
+ */
+export async function letFilteredListLand(mode: RenderMode, hold: CircuitHold, hidden: Locator): Promise<void> {
+  if (mode !== 'server') {
+    return;
+  }
+  await hold.opened();
+  await hold.releaseUntil(async () => (await hidden.count()) === 0, (text) => text.includes('JS.RenderBatch'));
+}
+
+/** A connection of the page to the Server circuit that a test can drop (`droppingCircuit`). */
+export interface DroppingCircuit {
+  /** From now on loses what the page sends (`report`) or what the server does (`answer`), until the connection is back. */
+  lose(what: 'report' | 'answer'): void;
+  /** Closes the connection and waits for the circuit's next one, as a person does who sees the dialog. */
+  drop(): Promise<void>;
+}
+
+/**
+ * `delayCircuit` with a connection that can be dropped. A drop takes the messages under way with it; Blazor sends the render
+ * batches again, and neither the page's reports nor the server's JavaScript calls. Call it before the page's first navigation.
+ */
+export async function droppingCircuit(page: Page, delay: number): Promise<DroppingCircuit> {
+  let sockets = 0;
+  let lost: 'report' | 'answer' | null = null;
+  let close = (): void => {};
+  await page.routeWebSocket(/_blazor/, (socket) => {
+    const server = socket.connectToServer();
+    const own = ++sockets;
+    const passes = (what: 'report' | 'answer') => own === sockets && lost !== what;
+    if (own > 1) {
+      lost = null;
+    }
+    close = () => {
+      void socket.close({ code: 1006 }).catch(() => socket.close());
+      void server.close();
+    };
+    // What is lost is lost when it is sent, whenever it would have arrived.
+    socket.onMessage((message) => {
+      if (passes('report')) {
+        setTimeout(() => server.send(message), delay);
+      }
+    });
+    server.onMessage((message) => {
+      if (passes('answer')) {
+        setTimeout(() => socket.send(message), delay);
+      }
+    });
+  });
+  return {
+    lose(what) {
+      lost = what;
+    },
+    async drop() {
+      const before = sockets;
+      close();
+      await expect.poll(() => sockets, { timeout: 15_000 }).toBeGreaterThan(before);
+      await expect(page.locator('#components-reconnect-modal')).toBeHidden({ timeout: 15_000 });
     },
   };
 }

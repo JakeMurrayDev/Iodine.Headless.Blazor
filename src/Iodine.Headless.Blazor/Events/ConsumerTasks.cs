@@ -212,6 +212,13 @@ internal static partial class ConsumerTasks
         _ = ObserveOwnedAsync(task, owner);
     }
 
+    /// <summary>Observes a task as <see cref="Observe(Task, IConsumerTaskOwner)"/> does, for work that comes behind it.</summary>
+    /// <param name="task">The task to observe.</param>
+    /// <param name="owner">The component the work belongs to.</param>
+    /// <returns>A task that completes once the task ended and its failure was dispatched; it never carries that failure.</returns>
+    public static Task Observed(Task task, IConsumerTaskOwner owner) =>
+        task.IsCompletedSuccessfully || task.IsCanceled ? Task.CompletedTask : ObserveOwnedAsync(task, owner);
+
     /// <summary>Runs <paramref name="work"/> through <paramref name="invokeAsync"/> without awaiting it, and observes it.</summary>
     /// <param name="invokeAsync">The owner's <c>InvokeAsync</c>.</param>
     /// <param name="work">The work, such as applying a module's report.</param>

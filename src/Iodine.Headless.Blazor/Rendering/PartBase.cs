@@ -206,6 +206,10 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     /// <value><see langword="false"/>, the default, for a part that never renders it.</value>
     private protected virtual bool Validating => false;
 
+    // An after-render continues past the part's disposal when the browser answers late.
+    /// <summary>Gets a value indicating whether the part is disposed.</summary>
+    private protected bool IsDisposed { get; private set; }
+
     /// <summary>Gets a value indicating whether this part can skip a parameter-triggered render when no parameter or state changed.</summary>
     /// <value><see langword="true"/> by default; override to return <see langword="false"/> when rendering depends on external mutable state not tracked in <see cref="State"/>.</value>
     private protected virtual bool CanSkipParameterRender => true;
@@ -386,6 +390,7 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IPartHost, I
     /// <inheritdoc />
     public void Dispose()
     {
+        IsDisposed = true;
         Dispose(disposing: true);
         GC.SuppressFinalize(this);
     }

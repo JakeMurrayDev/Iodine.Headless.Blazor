@@ -64,7 +64,7 @@ public abstract class NumberFieldStepperTypingTests : IDisposable
             await test.ChangeAsync(cut, typed[..length]);
         }
 
-        await test.BlurAsync(cut, typed, revision: typed.Length);
+        await test.BlurAsync(cut, typed);
         Assert.Equal(Format(1.23456), test.Text);
 
         await ClickWithMouseAsync(cut);
