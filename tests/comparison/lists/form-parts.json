@@ -1,5 +1,5 @@
 {
-  "about": "Select, Menu, Menubar, Popover, Dialog, NumberField and the check boxes in a form: keys and presses right behind an open, a choice, a step or a refused change.",
+  "about": "Select, Menu, Menubar, Popover, Dialog, NumberField, Slider, Input and the check boxes in a form: keys and presses right behind an open, a choice, a step, a submission or a refused change.",
   "speeds": [
     [30, 50],
     [75, 50],
@@ -24,7 +24,14 @@
     "boxes": { "page": "form-comparison", "query": { "case": "boxes" }, "focus": "other" },
     "boxes cancel": { "page": "form-comparison", "query": { "case": "boxes", "cancel": "true" }, "focus": "other" },
     "boxes keep": { "page": "form-comparison", "query": { "case": "boxes", "keep": "true" }, "focus": "other" },
-    "boxes off": { "page": "form-comparison", "query": { "case": "boxes", "off": "true" }, "focus": "other" }
+    "boxes off": { "page": "form-comparison", "query": { "case": "boxes", "off": "true" }, "focus": "other" },
+    "number own": { "page": "form-comparison", "query": { "case": "number", "own": "true" }, "focus": "input", "start": "5" },
+    "boxes own": { "page": "form-comparison", "query": { "case": "boxes", "own": "true" }, "focus": "other" },
+    "slider": { "page": "form-comparison", "query": { "case": "slider" }, "focus": "other", "start": "2" },
+    "slider own": { "page": "form-comparison", "query": { "case": "slider", "own": "true" }, "focus": "other", "start": "2" },
+    "input own": { "page": "form-comparison", "query": { "case": "input", "own": "true" }, "focus": "note", "start": "a" },
+    "number-select": { "page": "form-comparison", "query": { "case": "number-select" }, "focus": "input", "start": "5" },
+    "number-select from the Select": { "page": "form-comparison", "query": { "case": "number-select" }, "focus": "select", "start": "5" }
   },
   "cells": {
     "select own": [
@@ -40,7 +47,8 @@
       "D D N @click:set l",
       "l T Space",
       "D D N T Space",
-      "l @click:set @click:trigger D N"
+      "l @click:set @click:trigger D N",
+      "l @click:submit @click:set"
     ],
     "select": [
       "D D N",
@@ -98,7 +106,10 @@
       "N E D D N T",
       "D D N l T @click:other",
       "D D N @click:submit T",
-      "@click:trigger @click:trigger D D N"
+      "@click:trigger @click:trigger D D N",
+      "l @click:submit @click:trigger",
+      "l @click:submit @click:check",
+      "D D N @click:submit @click:trigger D N"
     ],
     "select value=Bern": [
       "D D N @click:submit",
@@ -303,7 +314,13 @@
       "@click:decrement @click:increment @click:submit",
       "@click:increment U N",
       "@click:increment 7 N",
-      "@click:increment T N"
+      "@click:increment T N",
+      "U N U",
+      "F 7 N 8",
+      "F 7 @click:submit @click:increment",
+      "F 7 N 8 N",
+      "U N U @click:submit",
+      "F 7 @click:submit @click:plain 8"
     ],
     "number max=6": [
       "@click:increment @click:increment @click:submit",
@@ -316,7 +333,18 @@
       "@click:checkbox @click:checkbox @click:submit",
       "@click:all @click:submit",
       "@click:lima @click:all @click:submit",
-      "@click:large N"
+      "@click:large N",
+      "@click:checkbox @click:checkbox @click:checkbox @click:submit",
+      "@click:switch @click:switch @click:switch @click:switch @click:submit",
+      "@click:large @click:small @click:large @click:submit",
+      "@click:lima @click:oslo @click:submit",
+      "@click:lima @click:oslo @click:lima @click:submit",
+      "@click:all @click:lima @click:submit",
+      "@click:checkbox @click:submit @click:switch",
+      "@click:checkbox @click:submit @click:checkbox",
+      "@click:checkbox @click:submit @click:large",
+      "@click:checkbox @click:submit @click:switch @click:submit",
+      "@click:checkbox Space Space @click:submit"
     ],
     "boxes cancel": [
       "@click:checkbox @click:submit",
@@ -324,7 +352,9 @@
       "@click:large @click:submit",
       "@click:checkbox @click:checkbox @click:submit",
       "@click:all @click:submit",
-      "@click:lima @click:submit"
+      "@click:lima @click:submit",
+      "@click:checkbox @click:checkbox @click:checkbox @click:submit",
+      "@click:large @click:large @click:submit"
     ],
     "boxes keep": [
       "@click:checkbox @click:submit",
@@ -337,6 +367,59 @@
       "@click:checkbox @click:submit",
       "@click:switch @click:submit",
       "@click:checkbox @click:checkbox @click:submit"
+    ],
+    "number own": [
+      "U U U U U U U U U U U U @click:set",
+      "U U U U U U U U U U U U @click:set @click:submit",
+      "A 1 2 3 @click:set",
+      "A 1 2 3 T Space",
+      "F 7 B 8 @tap:set",
+      "U U U U U U U U U U U U N @click:set",
+      "U N @click:set",
+      "F 7 N 8",
+      "F 7 @click:set 8 @click:submit",
+      "U @click:set U N"
+    ],
+    "boxes own": [
+      "@click:checkbox @click:checkbox @click:checkbox @click:set @click:submit",
+      "@click:checkbox @click:submit @click:set",
+      "@click:lima @click:oslo @click:set @click:submit",
+      "@click:large @click:set @click:large @click:submit"
+    ],
+    "slider": [
+      "@click:track @click:submit",
+      "@click:track R N",
+      "@click:track R N R",
+      "@click:track R R L N L N",
+      "@click:track R @click:submit R"
+    ],
+    "slider own": [
+      "@click:track R L R L R L R L R L @click:set @click:submit",
+      "@click:track R N @click:set",
+      "@click:track R @click:set R N",
+      "@click:track R @tap:set @click:submit"
+    ],
+    "input own": [
+      "F b @click:set @click:submit",
+      "F b N @click:set",
+      "F b b b b b b b b b b b b @click:set @click:submit",
+      "F b N c",
+      "F b @click:submit @click:set"
+    ],
+    "number-select": [
+      "F 7 T D D N T N",
+      "F 7 T D D N D D N T N",
+      "F 7 T l T N",
+      "F 7 T l T T N",
+      "U T D D N T N",
+      "F 7 T D D N @click:submit",
+      "F 7 T l @click:submit"
+    ],
+    "number-select from the Select": [
+      "D D N Shift+Tab 7 N",
+      "l Shift+Tab 7 N",
+      "D D N Shift+Tab U N",
+      "D D N Shift+Tab 7 @click:submit"
     ]
   }
 }

@@ -10,7 +10,7 @@
     - `menu`: a Menu with items, a checkbox item and a submenu; `menu-filter`: a Menu with a filter (`clicks`: the items run, in order);
     - `menubar`: a Menubar whose first menu has two items and whose second has one (`clicks`);
     - `popover` (`final`: false leaves the focus where it is on a close), `dialog`: with a field (`inside`) and a Close in the popup; `dialog-select`: a Select at the end of a Dialog;
-    - `number` (`max`): a NumberField named `amount` that starts at 5, with its step buttons (`value-changes`);
+    - `number` (`max`): a NumberField named `amount` that starts at 5, with its step buttons (`value-changes`); `number-select`: with the Select behind it;
     - `boxes` (`cancel`: the page refuses each change; `keep`: it doesn't apply it; `off`: the boxes send "no" while unchecked): a Checkbox, a Switch and
       a RadioGroup, with a CheckboxGroup whose parent box (`all`) checks every other one (`value-changes`);
     - `slider` (`cancel`, `keep`): a Slider named `volume` from 0 to 10 that starts at 2, whose `track` has 5 in its middle (`value-changes`);
@@ -142,6 +142,10 @@
                     <NumberFieldRoot @ref="number" Name="amount" DefaultValue="5" Max="@(Query("max") is { } max ? double.Parse(max, System.Globalization.CultureInfo.InvariantCulture) : null)"
                                      OnValueChange="OnAmount">@Amount</NumberFieldRoot>
                 }
+                break;
+            case "number-select":
+                <NumberFieldRoot @ref="number" Name="amount" DefaultValue="5" OnValueChange="OnAmount">@Amount</NumberFieldRoot>
+                @City
                 break;
             case "input":
                 <Input @ref="noteInput" name="note" data-testid="note" Value="@note" OnValueChange="@(args => { Told(args.Value, args.Details.Reason); note = args.Value; })" />

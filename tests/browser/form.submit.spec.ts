@@ -42,6 +42,11 @@ const rows: Row[] = [
   [{ case: 'select', own: 'true' }, 'trigger', '@trigger ArrowDown Enter @set ~ @submit', 'city=Bern', 'Oslo'],
   [{ case: 'select', own: 'true' }, 'trigger', 'l Tab Space ~ @submit', 'city=Bern', 'Lima'],
   [{ case: 'select', own: 'true' }, 'trigger', 'ArrowDown ArrowDown Enter Tab Enter ~ @submit', 'city=Bern', 'Oslo'],
+  // A number and a Select in one form, from the one to the other: the form sends both.
+  [{ case: 'number-select' }, 'input', 'End 7 Tab ArrowDown ArrowDown Enter Tab Enter', 'amount=57&city=Oslo', 'Oslo'],
+  [{ case: 'number-select' }, 'input', 'End 7 Tab ArrowDown ArrowDown Enter ArrowDown ArrowDown Enter Tab Enter', 'amount=57&city=Lima', 'Lima'],
+  [{ case: 'number-select' }, 'input', 'End 7 Tab l Tab Enter', 'amount=57&city=Lima', 'Lima'],
+  [{ case: 'number-select' }, 'select', 'ArrowDown ArrowDown Enter Shift+Tab 7 Enter', 'amount=7&city=Oslo', '7'],
   // So do the other fields: a number, a box, a slider and a text, each changed more often than Blazor renders ahead of the page.
   [{ case: 'number', own: 'true' }, 'input', 'ArrowUp '.repeat(12) + '@set ~ @submit', 'amount=40', '17'],
   [{ case: 'boxes', own: 'true' }, 'checkbox', 'Space '.repeat(11) + '@set ~ @submit', 'size=small', 'agree=True', '15/50 15/150', '15/50 15/150 120/50'],
@@ -167,7 +172,7 @@ function define(row: Row, tag: string, speeds: number[][]): void {
 for (const row of rows) {
   const [query] = row;
   // WebAssembly's own first list takes about 100 ms to come, as in `popup.reopen.spec.ts`.
-  define(row, '@coverage-wasm', query.case === 'select' ? [[110, 50], [110, 100], [220, 100]] : query.own === 'true' ? [[15, 50], [15, 150], [30, 100]] : [[30, 50], [75, 100], [300, 100]]);
+  define(row, '@coverage-wasm', query.case === 'select' || query.case === 'number-select' ? [[110, 50], [110, 100], [220, 100]] : query.own === 'true' ? [[15, 50], [15, 150], [30, 100]] : [[30, 50], [75, 100], [300, 100]]);
 }
 
 for (const row of presses) {
