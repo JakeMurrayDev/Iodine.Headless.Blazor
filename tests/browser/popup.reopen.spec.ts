@@ -279,6 +279,12 @@ const TABBED_BEHIND_CHOICE: typeof REOPENED = [
   ['Select', { case: 'select' }, 'Enter ArrowDown Enter Tab Space', { open: false, ran: 'Oslo:item-press', focus: 'check', checked: true }],
 ];
 
+// ADR 04 Amendments 2026-12-26, "the keys behind a press that waited for a submission": the press and the arrow ran in one task, and the arrow opened
+// the list ahead of the press, so the Enter chose the item before.
+const BEHIND_SUBMISSION: typeof REOPENED = [
+  ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter @submit @trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press Lima:item-press' }],
+];
+
 // These 1.0.0-rc.2 has right on Server too (ADR 11 Amendments 2026-12-01); every other row on WebAssembly alone.
 const RIGHT_BEFORE = new Set([
   'Menu: Enter ~ @text Enter',
@@ -297,6 +303,7 @@ const RIGHT_BEFORE = new Set([
 const ROWS = [
   ...TABBED_BEHIND_CLOSE.map((row) => [row, [[40, 50], [75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),
   ...KEYS_BEHIND_OUTSIDE.map((row) => [row, [[75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),
+  ...BEHIND_SUBMISSION.map((row) => [row, [[58, 100], [98, 50], [110, 100]]] as const),
   ...TABBED_BEHIND_CHOICE.map((row) => [row, [[165, 50], [175, 50], [185, 50], [195, 50], [205, 50]]] as const),
   ...PRESSED_BEHIND.map((row) => [row, [[66, 50], [70, 50], [104, 100], [108, 100], [112, 100], [116, 100]]] as const),
   ...PRESSED_BESIDE.map((row) => [row, [[104, 50], [155, 50], [208, 100], [240, 100], [285, 100], [297, 100]]] as const),
