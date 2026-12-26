@@ -121,6 +121,10 @@ async function open(page: Page, mode: RenderMode, root: Root, first: 'combobox' 
     const other = first === 'combobox' ? 'composite' : 'combobox';
     expect(await input(page).evaluate((element, handle) => Object.getOwnPropertySymbols(element).some((symbol) => symbol.description === handle), `iodine.${other}.handle`)).toBe(false);
   }
+  // A chip added or removed moved the input and its list between a title's look at an item and its press there.
+  if (root.query?.case === 'chips') {
+    await page.addStyleTag({ content: 'div:has(> [data-testid=input]) { position: relative; height: 140px; } [data-testid=input] { position: absolute; bottom: 0; left: 0; }' });
+  }
   // The text the form would post, as the browser submits it.
   await page.evaluate(() => {
     const submits: string[] = [];

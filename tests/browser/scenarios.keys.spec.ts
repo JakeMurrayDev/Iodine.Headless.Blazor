@@ -91,7 +91,7 @@ const rows: [List, string, Ending, string[]][] = [
   ['file', 'Enter ArrowDown Enter', { ran: 'open' }, LATE],
   ['file', 'Enter ArrowRight ArrowDown Enter', { ran: 'undo', focus: 'edit' }, LATE],
   ['edit', 'Enter ArrowLeft ArrowDown Enter', { ran: 'new', focus: 'file' }, LATE],
-  ['file', 'Enter Escape ArrowRight Enter Enter', { ran: 'undo', focus: null }, LATE],
+  ['file', 'Enter Escape ArrowRight Enter Enter', { ran: 'undo', focus: null, twice: true }, LATE],
   ['select-several', 'Enter p Enter', { ran: 'Bern+Paris', open: 'still' }, LATE],
   // The arrow asks the closed list for an open the application allows.
   ['combobox-refuses', 'b ArrowDown ArrowDown Enter', { ran: 'Berlin', text: 'Berlin' }, LATE],
