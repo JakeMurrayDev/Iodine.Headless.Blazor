@@ -3922,6 +3922,70 @@ describe('useDismiss', () => {
       expect(keyDown(pressed, { key: 'Tab' }).defaultPrevented).toBe(waits);
     });
 
+    // ADR 04 Amendments 2026-12-26, "the keys behind a press outside a popup": a click leaves the focus on the page, and the close gives it back to
+    // the trigger. A press that closes the popup itself (Menu, Select) comes before the browser moves the focus: Base UI's trigger has lost it again
+    // by the next key, and an Enter does nothing. A Tab went to the popup's guard, and was gone with it.
+    it.each([
+      ['Tab', 'on the page', 'intentional', true],
+      ['Enter', 'on the page', 'intentional', true],
+      ['Tab', 'on the page', 'sloppy', true],
+      ['Enter', 'on the page', 'sloppy', false],
+      ['Enter', 'still in the popup', 'sloppy', true],
+    ] as const)('port: on Server %s, with the focus %s behind a press outside (%s), waits for the close: %s', async (key, focus, pressType, waits) => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: { outsidePressEvent: { mouse: pressType, touch: pressType } } } });
+      const trigger = element('button');
+      const floating = element('div');
+      floating.tabIndex = -1;
+      popup.attachFloating(floating);
+      await vi.advanceTimersByTimeAsync(0);
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(`${event.key}@trigger`));
+      element('span').setAttribute('data-base-ui-focus-guard', '');
+      const outside = element('div');
+      for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+        outside.dispatchEvent(type.startsWith('pointer') ? new PointerEvent(type, { bubbles: true, isPrimary: true, pointerType: 'mouse' }) : new MouseEvent(type, { bubbles: true, detail: 1 }));
+      }
+
+      expect(keyDown(focus === 'on the page' ? document.body : floating, { key }).defaultPrevented).toBe(waits);
+
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      floating.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(seen).toEqual(waits ? [`${key}@trigger`] : []);
+    });
+
+    // The press has given its own target the focus. From there a Tab met the guards the closing popup leaves beside its trigger, and what was
+    // typed behind the Tab went the same way.
+    it.each([
+      ['with focus guards in the page', true],
+      ['without any', false],
+    ])('port: on Server a Tab and what is typed behind it wait on the field a press outside the popup gave the focus, %s', async (_, guards) => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const floating = element('div');
+      popup.attachFloating(floating);
+      if (guards) {
+        element('span').setAttribute('data-base-ui-focus-guard', '');
+      }
+      const field = element('input');
+      field.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, pointerType: 'mouse' }));
+      field.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, detail: 1 }));
+      field.focus();
+      const seen: string[] = [];
+      field.addEventListener('keydown', ({ key }) => seen.push(key));
+
+      expect(['Enter', 'a', 'Tab', 'b'].map((key) => keyDown(field, { key }).defaultPrevented)).toEqual([false, false, guards, guards]);
+
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      floating.remove();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(seen).toEqual(['Enter', 'a', 'Tab', 'b']);
+    });
+
     // ADR 04 Amendments 2026-12-24, "a tap waits as a press does": a finger's `pointerdown` can begin a scroll, and dropped the keys.
     it.each([
       ['a press drops', 'mouse', ['pointerdown'], []],

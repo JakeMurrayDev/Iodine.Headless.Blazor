@@ -3264,7 +3264,8 @@ function closeOnEscapeKeyDown(record: SessionRecord, event: KeyboardEvent): void
     state.disarmed = true;
   }
   if (!channel.synchronous && record.closeInFlight !== null) {
-    holdKeysBehindEscape(record, event);
+    const pressedIn = getTarget(event);
+    holdKeysBehindClose(record, isElement(pressedIn) ? pressedIn : null);
   }
 }
 
@@ -3305,6 +3306,10 @@ interface EscapeHold {
   readonly fate: { dropped: boolean };
   /** The focus guard a Tab that was run again reached, while it has still to send the focus on. */
   guard: Element | null;
+  /** What a press outside a popup that asked for a close was made on: a Tab waits behind it wherever the focus is, and so does what is pressed behind that Tab. */
+  outside: Element | null;
+  /** Whether that was the press itself, ahead of the browser's move of the focus: the trigger doesn't get back what is pressed on the page. */
+  beforeFocus: boolean;
 }
 
 /** The lists that hold the keys after the one that opened them, asked whether they hold an Escape too (composite). */
@@ -3721,12 +3726,16 @@ function editInFadingPopup(hold: EscapeHold, focused: Element | null): void {
 }
 
 // ADR 04 Amendments 2026-12-25, "a Tab in a popup that is about to close": from inside it the browser's Tab goes to its next control or its
-// guard, and from its trigger to the guard that leads into it. The focus came back to the trigger with the close.
+// guard, and from its trigger to the guard that leads into it. The focus came back to the trigger with the close. So it does from the page
+// itself, which has the focus after a press outside the popup (2026-12-26, "the keys behind a press outside a popup").
 function leadsIntoPopup(hold: EscapeHold, event: Event): boolean {
   if (hold.choices.some((choice) => choice.tabLeaves === true)) {
     return false;
   }
   const target = getTarget(event) as Element;
+  if (target === hold.doc.body || hold.outside !== null) {
+    return hasFocusGuard(hold.doc);
+  }
   const guarded = target.nextElementSibling?.hasAttribute(FOCUS_GUARD_ATTRIBUTE) === true;
   return [...hold.sessions.keys()].some((record) => contains(record.floatingElement, target) || (guarded && record.triggerElements.hasElement(target)));
 }
@@ -3738,9 +3747,13 @@ function holdsBehindClose(hold: EscapeHold): boolean {
   );
 }
 
-function isBehindEscape(hold: EscapeHold, event: Event): boolean {
+function isBehindEscape(hold: EscapeHold, event: KeyboardEvent): boolean {
   const target = getTarget(event);
-  return isElement(target) && isElementOf(hold, target);
+  return isElement(target) && (isElementOf(hold, target) || (hold.outside !== null && (hold.keys.length > 0 || (event.key === 'Tab' && hasFocusGuard(hold.doc)))));
+}
+
+function hasFocusGuard(doc: Document): boolean {
+  return doc.querySelector(`[${FOCUS_GUARD_ATTRIBUTE}]`) !== null;
 }
 
 function isElementOf(hold: EscapeHold, target: Element): boolean {
@@ -3766,7 +3779,7 @@ function escapeHoldAt(doc: Document, win: Window): EscapeHold {
   if (waiting !== undefined) {
     return waiting;
   }
-  const current: EscapeHold = { doc, win, sessions: new Map(), keys: [], stops: [], choices: [], answered: false, fate: { dropped: false }, guard: null };
+  const current: EscapeHold = { doc, win, sessions: new Map(), keys: [], stops: [], choices: [], answered: false, fate: { dropped: false }, guard: null, outside: null, beforeFocus: false };
   escapeHolds.set(doc, current);
   const onKeyDown = (keyEvent: KeyboardEvent): void => {
     if (runBehindEscape.has(keyEvent) || !isBehindEscape(current, keyEvent)) {
@@ -3783,7 +3796,11 @@ function escapeHoldAt(doc: Document, win: Window): EscapeHold {
     const starts =
       current.choices.length > 0
         ? current.choices.some((choice) => choice.holds(keyEvent))
-        : !(keyEvent.key === 'Escape' || (kind === 'keep' && isTypedLetter(keyEvent) && !opensPopupAround(current, keyEvent)));
+        : !(
+            keyEvent.key === 'Escape' ||
+            (current.beforeFocus && keyEvent.key !== 'Tab' && getTarget(keyEvent) === doc.body) ||
+            (kind === 'keep' && isTypedLetter(keyEvent) && !opensPopupAround(current, keyEvent))
+          );
     if (kind === 'pass' || (current.keys.length === 0 && !starts)) {
       return;
     }
@@ -3845,18 +3862,23 @@ function escapeHoldAt(doc: Document, win: Window): EscapeHold {
 }
 
 /**
- * Holds the keys pressed behind an Escape whose close the session has in flight, until C# has answered it.
+ * Holds the keys pressed behind an Escape, or a press outside the popup, whose close the session has in flight, until C# has answered it.
  * @param record The session.
- * @param event The Escape's keydown.
+ * @param pressedIn The element the Escape was pressed in; `null` for a press outside.
+ * @param outside The event of a press outside.
  */
-function holdKeysBehindEscape(record: SessionRecord, event: KeyboardEvent): void {
-  const target = getTarget(event);
-  const doc = ownerDocument(record.floatingElement ?? (isElement(target) ? target : null));
+function holdKeysBehindClose(record: SessionRecord, pressedIn: Element | null, outside?: Event): void {
+  const doc = ownerDocument(record.floatingElement ?? pressedIn);
   const win = doc.defaultView;
   if (win === null) {
     return;
   }
   const hold = escapeHoldAt(doc, win);
+  hold.beforeFocus = outside !== undefined && outside.type !== 'click' && (hold.sessions.size === 0 || hold.beforeFocus);
+  if (outside !== undefined) {
+    const pressed = getTarget(outside);
+    hold.outside = isElement(pressed) ? pressed : doc.body;
+  }
   // The Escape takes the open back: the keys behind it wait for the close instead.
   const opening = hold.choices.findIndex((choice) => choice.opens === record);
   if (opening >= 0) {
@@ -3864,7 +3886,7 @@ function holdKeysBehindEscape(record: SessionRecord, event: KeyboardEvent): void
   } else if (hold.sessions.has(record)) {
     return;
   }
-  hold.sessions.set(record, isElement(target) ? target : null);
+  hold.sessions.set(record, pressedIn);
   escapeHoldOfSession.set(record, hold);
   hold.answered = false;
 
@@ -4431,10 +4453,10 @@ function runKeysBehindEscape(hold: EscapeHold): void {
   }
   const keys = hold.keys.map(({ key }) => key);
   endEscapeHold(hold, true);
-  runInOrder(hold.doc, keys);
+  runInOrder(hold.doc, keys, hold.outside);
 }
 
-function runInOrder(doc: Document, keys: KeptKey[]): void {
+function runInOrder(doc: Document, keys: KeptKey[], pressed: Element | null = null): void {
   const next = (): void => {
     const later = escapeHolds.get(doc);
     if (later !== undefined) {
@@ -4444,7 +4466,7 @@ function runInOrder(doc: Document, keys: KeptKey[]): void {
     const key = keys.shift();
     if (key !== undefined) {
       const open = keys.length > 0 ? [...sessions.values()].filter((record) => record.open && record.floatingElement?.ownerDocument === doc) : [];
-      runKeyBehindEscape(doc, key);
+      runKeyBehindEscape(doc, key, pressed);
       const closing = open.filter((record) => !record.open && sessions.get(record.token) === record);
       if (closing.length > 0 && !escapeHolds.has(doc)) {
         holdBehindAnswer(closing, { pending: () => false, holds: () => true });
@@ -4528,8 +4550,9 @@ export function moveByTab(from: HTMLElement, backwards: boolean): void {
  * choice (`select`).
  * @param doc The document.
  * @param key The key.
+ * @param pressed What the person pressed before it: with the focus on the page, the browser's Tab goes on from there.
  */
-export function runKeyBehindEscape(doc: Document, key: KeptKey): void {
+export function runKeyBehindEscape(doc: Document, key: KeptKey, pressed: Element | null = null): void {
   const focused = activeElement(doc);
   const target = isHTMLElement(focused) ? focused : doc.body;
   const init: KeyboardEventInit = { ...key, bubbles: true, cancelable: true, composed: true };
@@ -4537,7 +4560,7 @@ export function runKeyBehindEscape(doc: Document, key: KeptKey): void {
   runBehindEscape.add(down);
   const runs = target.dispatchEvent(down);
   if (runs && key.key === 'Tab') {
-    moveByTab(target, key.shiftKey);
+    moveByTab(target === doc.body && isHTMLElement(pressed) ? pressed : target, key.shiftKey);
   } else if (runs && key.key === 'Enter' && (isNativeButton(target) || isButtonElement(target) || isValidLinkElement(target))) {
     target.click();
   } else if (runs && isTypeableElement(target)) {
@@ -4936,6 +4959,9 @@ function createSessionDismissController(context: HandleContext): Controller {
         const answeredBefore = record.answered;
         if ((!state.disarmed || record.closeInFlight !== null) && requestOpenChange(record, context.channel, false, 'outside-press', event) && record.answered === answeredBefore) {
           state.disarmed = true;
+        }
+        if (!context.channel.synchronous && record.closeInFlight !== null) {
+          holdKeysBehindClose(record, null, event);
         }
       };
       closeBehindKeptKeys(record, () => (record.open ? close() : undefined));

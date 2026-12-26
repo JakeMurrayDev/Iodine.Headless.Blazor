@@ -254,11 +254,31 @@ const TABBED_BEHIND_CLOSE: typeof REOPENED = [
   ['Popover', { case: 'popover' }, 'Enter ~ @trigger Tab Space', { open: false, focus: 'check', checked: true }],
 ];
 
+// ADR 04 Amendments 2026-12-26, "the keys behind a press outside a popup": the press leaves the focus on the page, or gives it to what it pressed,
+// and the close brings it back to the trigger in the first case. A Tab before that met the closing popup's guards and was lost; an Enter ran nowhere.
+const KEYS_BEHIND_OUTSIDE: typeof REOPENED = [
+  ['Dialog', { case: 'dialog' }, 'Enter ~ @text Tab Space', { open: false, focus: 'check', checked: true }],
+  ['Dialog', { case: 'dialog' }, 'Enter ~ @text Enter x', { open: true, text: 'x', focus: 'inside' }],
+  ['Popover', { case: 'popover' }, 'Enter ~ @text Tab Space', { open: false, focus: 'check', checked: true }],
+  ['Popover', { case: 'popover' }, 'Enter ~ @text Enter x', { open: true, text: 'x', focus: 'inside' }],
+  ['Popover', { case: 'popover' }, 'Enter ~ @plain Tab Space', { open: true, focus: 'inside' }],
+  // A press beside a menu closes it before the browser moves the focus: no key behind it opens the menu again. Where the focus ends differs
+  // between Server and WebAssembly, whatever the pace (the known limitations).
+  ['Menu', { case: 'menu' }, 'Enter ~ @text Tab Space', { open: false, changes: 2 }],
+  ['Menu', { case: 'menu' }, 'Enter ~ @text Enter', { open: false, changes: 2 }],
+  // The browser's Tab goes on from what was pressed where the application wants no focus back.
+  ['Popover without FinalFocus', { case: 'popover', final: 'false' }, 'Enter ~ @text Tab Tab', { open: false, focus: 'check' }],
+  ['Popover without FinalFocus', { case: 'popover', final: 'false' }, 'Enter ~ @text Shift+Tab', { open: false, focus: 'plain' }],
+];
+
 // These 1.0.0-rc.2 has right on Server too (ADR 11 Amendments 2026-12-01); every other row on WebAssembly alone.
 const RIGHT_BEFORE = new Set([
+  'Menu: Enter ~ @text Enter',
+  'Menu: Enter ~ @text Tab Space',
   'Menubar: Enter Escape Tab Space',
   'Menubar: Enter Escape Shift+Tab',
   'Menubar: Enter ~ Escape Tab Space',
+  'Popover without FinalFocus: Enter ~ @text Shift+Tab',
   'Popover: Enter Escape @trigger @plain',
   'Popover: Enter Escape @trigger @text',
   'Popover: Enter Escape @trigger Escape',
@@ -268,6 +288,7 @@ const RIGHT_BEFORE = new Set([
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
   ...TABBED_BEHIND_CLOSE.map((row) => [row, [[40, 50], [75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),
+  ...KEYS_BEHIND_OUTSIDE.map((row) => [row, [[75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),
   ...PRESSED_BEHIND.map((row) => [row, [[66, 50], [70, 50], [104, 100], [108, 100], [112, 100], [116, 100]]] as const),
   ...PRESSED_BESIDE.map((row) => [row, [[104, 50], [155, 50], [208, 100], [240, 100], [285, 100], [297, 100]]] as const),
   ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),

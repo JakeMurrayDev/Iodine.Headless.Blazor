@@ -3738,6 +3738,41 @@ describe('FloatingFocusManager', () => {
       return { reference, outside, popup, floating, one };
     }
 
+    // ADR 04 Amendments 2026-12-26, "the keys behind a press outside a popup": where the close gives the focus to nothing, as beside a menu, the
+    // browser's Tab goes on from what was pressed. A backdrop is gone with the popup: there the Tab begins at the page's first or last control.
+    it.each([
+      ['the text pressed, forward', 'text', false, 'second'],
+      ['the text pressed, backward', 'text', true, 'first'],
+      ['the page, where a backdrop was pressed, forward', 'backdrop', false, 'first'],
+      ['the page, where a backdrop was pressed, backward', 'backdrop', true, 'second'],
+    ] as const)('port: on Server a Tab behind a press outside a popup goes on from %s', async (_, pressed, shiftKey, expected) => {
+      const guard = element('span', undefined, { 'data-base-ui-focus-guard': '' });
+      const targets = {
+        first: element('button', 'first'),
+        text: element('span', 'text'),
+        second: element('button', 'second'),
+        backdrop: element('div', 'backdrop'),
+      };
+      const portal = element('div', undefined, { 'data-base-ui-portal': '' });
+      const floating = element('div', undefined, { 'data-open': '' });
+      portal.append(targets.backdrop, floating);
+      document.body.append(targets.first, targets.text, targets.second, guard, portal);
+      const popup = sessionPopup({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: { outsidePressEvent: { mouse: 'sloppy', touch: 'sloppy' } } } });
+      popup.attachFloating(floating);
+      await settle();
+      targets[pressed].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, isPrimary: true, pointerType: 'mouse' }));
+      const tab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true });
+      document.body.dispatchEvent(tab);
+      expect(tab.defaultPrevented).toBe(true);
+
+      popup.runRequests();
+      await settle();
+      floating.remove();
+      await vi.waitFor(() => expect(document.activeElement).not.toBe(document.body));
+      expect(document.activeElement?.getAttribute('data-testid')).toBe(expected);
+    });
+
     // ADR 04 Amendments 2026-12-25, "the focus a popup lost before its focus manager came": a page's first popup loads the manager's script
     // after it shows. The person has clicked a field in it and the backdrop by then, and a dialog has opened over it.
     describe('a manager that comes after the popup has lost the focus', () => {

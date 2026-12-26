@@ -298,17 +298,20 @@ function getTabbableIn(container: HTMLElement, dir: 1 | -1): FocusableElement | 
 setTabMove((from, backwards) => {
   // On Server a closed popup is there until C# has removed it, with its guards.
   const inClosedPortal = (element: Element): boolean => {
-    const portal = isFocusGuard(element) ? element.closest(`[${PORTAL_ATTRIBUTE}]`) : null;
+    const portal = element.closest(`[${PORTAL_ATTRIBUTE}]`);
     return portal !== null && portal.querySelector(PART_OPEN_SELECTOR) === null;
   };
-  const order = tabbable(ownerDocument(from).body).filter((element) => !inClosedPortal(element));
+  const { body } = ownerDocument(from);
+  const order = tabbable(body).filter((element) => !(isFocusGuard(element) && inClosedPortal(element)));
   if (backwards) {
     order.reverse();
   }
-  // An item of a list is in no such order: the Tab goes on from its place in the page.
+  // An item of a list is in no such order: the Tab goes on from its place in the page. So does one behind a press on the page, or from the
+  // page's end where a closed popup's backdrop took the press (ADR 04 Amendments 2026-12-26, "the keys behind a press outside a popup").
   const wanted = backwards ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
   const at = order.indexOf(from as FocusableElement);
-  const next = at === -1 ? order.find((element) => (from.compareDocumentPosition(element) & wanted) !== 0) : order[at + 1];
+  const nowhere = at === -1 && (from === body || !from.isConnected || inClosedPortal(from));
+  const next = at === -1 && !nowhere ? order.find((element) => (from.compareDocumentPosition(element) & wanted) !== 0) : order[at + 1];
   next?.focus();
   if (next instanceof HTMLInputElement && activeElement(ownerDocument(next)) === next && isTypeableElement(next)) {
     next.select();
