@@ -102,15 +102,23 @@ export interface StallingCircuit {
 
 /**
  * A server that stops for a while, as one does that collects garbage or waits for a thread: the connection stays, nothing is
- * lost, and every message is only late. Call it before the page's first navigation.
+ * lost, and every message is only late. `oneWayMs` is the way to it and back, as `delayCircuit` adds it. Call it before the page's
+ * first navigation.
  */
-export async function stallingCircuit(page: Page): Promise<StallingCircuit> {
+export async function stallingCircuit(page: Page, oneWayMs = 0): Promise<StallingCircuit> {
+  const travel = (arrive: () => void): void => {
+    if (oneWayMs === 0) {
+      arrive();
+    } else {
+      setTimeout(arrive, oneWayMs);
+    }
+  };
   let began = 0;
   let until = 0;
   await page.routeWebSocket(/_blazor/, (socket) => {
     const server = socket.connectToServer();
     let waiting: (string | Buffer)[] = [];
-    socket.onMessage((message) => {
+    const arrive = (message: string | Buffer): void => {
       if (waiting.length === 0 && Date.now() >= until) {
         server.send(message);
         return;
@@ -123,8 +131,9 @@ export async function stallingCircuit(page: Page): Promise<StallingCircuit> {
           all.forEach((late) => server.send(late));
         }, until - Date.now());
       }
-    });
-    server.onMessage((message) => socket.send(message));
+    };
+    socket.onMessage((message) => travel(() => arrive(message)));
+    server.onMessage((message) => travel(() => socket.send(message)));
   });
   return {
     stall(ms) {

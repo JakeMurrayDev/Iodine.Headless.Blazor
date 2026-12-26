@@ -263,6 +263,10 @@ internal sealed class ListNavigationBehavior : IDisposable
     internal int? ExpectedHighlightedIndex =>
         highlightRequest is { } request && request.Revision > answeredRevision && request.Act == seenAct ? request.Index : HighlightedIndex;
 
+    /// <summary>Gets the number of the last act of the user on the highlight that a report brought, which tells a newer highlight.</summary>
+    /// <value>The number, which grows with each act.</value>
+    internal int LastAct => seenAct;
+
     /// <summary>Gets the options every handle of the list sends.</summary>
     /// <value>The record, built again only after an option changed.</value>
     internal CompositeListOptions Options => options ??= Build();

@@ -576,6 +576,42 @@ public sealed class ComboboxInputTests : IDisposable
         Assert.Contains("\"keyAck\":1", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
     }
 
+    // ADR 04 Amendments 2026-12-26, "an arrow behind the clear of a typed text": Base UI clears the highlight within the change, so an arrow
+    // behind the text always meets the cleared list. Here the clear waits for the page, and an arrow of that time cleared it again.
+    [Theory(DisplayName = "port: an item highlighted while a typed text's clear still waits for the page stays highlighted")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "CMB-KEY-02")]
+    public async Task An_item_highlighted_while_the_clear_of_a_typed_text_waits_stays_highlighted(bool composing)
+    {
+        IRenderedComponent<ComboboxHarness> cut = test.Context.Render<ComboboxHarness>(p => p.Add(x => x.RootParameters, new Dictionary<string, object?>
+        {
+            ["Items"] = (IReadOnlyList<string>)["apple", "banana"],
+        }));
+        await test.EchoAsync(cut);
+        await test.TypeAsync(cut, "a");
+        ComboboxStore store = cut.Instance.Root!.Store;
+        JSRuntimeInvocation list = test.Snap(test.Composite, "attach").Last(invocation => invocation.Arguments[1] is string options && options.Contains("\"virtual\":true", StringComparison.Ordinal));
+        CompositeTwin listTwin = ((DotNetObjectReference<CompositeTwin>)list.Arguments[2]!).Value;
+        await cut.InvokeAsync(() => listTwin.OnListHighlight(Arrow(1000, 1)));
+        JSRuntimeInvocationHandler clear = test.CompositeHandle.SetupVoid("update", invocation => invocation.Arguments[0] is string json && json.Contains("\"highlight\":{\"revision\":", StringComparison.Ordinal));
+        ComboboxTwin twin = test.TwinOf(ComboboxTwin.InputPart);
+        await cut.InvokeAsync(() => twin.OnInputChange($$"""{"text":"a ","typed":true,"composing":{{(composing ? "true" : "false")}},"seq":90,"event":{{ComboboxTestContext.InputEvent}}}"""));
+        int? cleared = store.State.ActiveIndex;
+
+        await cut.InvokeAsync(() => listTwin.OnListHighlight(Arrow(1001, 2)));
+        await cut.InvokeAsync(() => twin.OnKeysWait("""{"event":null,"number":1}"""));
+        await cut.InvokeAsync(clear.SetVoidResult);
+
+        // The handler goes on behind the page's answer, and the question about the keys that wait is answered at its end.
+        Assert.True(await test.InputSentAsync(options => options.Contains("\"keyAck\":1", StringComparison.Ordinal)));
+        Assert.Null(cleared);
+        Assert.Equal(0, store.State.ActiveIndex);
+
+        string Arrow(int revision, int act) =>
+            $$"""{"index":0,"itemId":"{{cut.FindAll("[role=option]")[0].Id}}","event":{{ComboboxTestContext.Key("ArrowDown")}},"revision":{{revision}},"act":{{act}}}""";
+    }
+
     // The keys behind an Escape (ADR 04 Amendments 2026-12-21): Base UI unmounts the popup and gives a single input its value's
     // label in one commit. Here the unmount's cleanup awaits the list's handles for the highlight it clears, and the input's
     // update said unmounted with the typed text in that time: the keys the page held behind the Escape ran onto it, and a

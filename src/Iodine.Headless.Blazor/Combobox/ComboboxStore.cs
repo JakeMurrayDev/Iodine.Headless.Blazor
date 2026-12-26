@@ -842,6 +842,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
 
     private bool Single => State.SelectionMode == ComboboxSelectionMode.Single;
 
+    // The user's last act on the highlight that C# has heard of, for a clear that awaits the page before it looks again.
+    private int LastHighlightAct => listBehavior?.LastAct ?? 0;
+
     private bool Multiple => State.SelectionMode == ComboboxSelectionMode.Multiple;
 
     // AriaCombobox.tsx:285 (hasFilteredItemsProp): filtered items in either shape.
@@ -2796,8 +2799,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
             }
 
             string trimmedComposing = text.Trim();
+            int composedAt = LastHighlightAct;
             await MaybeOpenOnInputAsync(trimmedComposing, opens: true, autoHighlight, @event);
-            if (IsOpen && State.ActiveIndex is not null && !(autoHighlight && trimmedComposing.Length != 0))
+            if (IsOpen && State.ActiveIndex is not null && LastHighlightAct == composedAt && !(autoHighlight && trimmedComposing.Length != 0))
             {
                 await ClearHighlightAsync(@event);
             }
@@ -2893,6 +2897,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
             }
         }
 
+        int typedAt = LastHighlightAct;
         await MaybeOpenOnInputAsync(text.Trim(), opens, autoHighlight, @event);
 
         // The root-a race (2026-12-21): a change overtaken while its open or highlight clear waited for the page leaves the
@@ -2902,7 +2907,8 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
             return;
         }
 
-        if (IsOpen && State.ActiveIndex is not null && !autoHighlight)
+        // ADR 04 Amendments 2026-12-26, "an arrow behind the clear of a typed text": an item the user has highlighted since is newer than the text.
+        if (IsOpen && State.ActiveIndex is not null && LastHighlightAct == typedAt && !autoHighlight)
         {
             await ClearHighlightAsync(@event);
         }

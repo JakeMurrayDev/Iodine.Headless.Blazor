@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { delayCircuit, waitForPositioned, writeClipboard } from './helpers';
+import { delayCircuit, stallingCircuit, waitForPositioned, writeClipboard } from './helpers';
 import { recorded } from './combobox.helpers';
 import { expect, test, type RenderMode } from './helpers/test';
 import { pointOf, tapAt } from './helpers/touch';
@@ -1158,3 +1158,22 @@ test.describe('port: a tap on a chip whose neighbor goes meanwhile', () => {
     }
   }
 });
+
+// ADR 04 Amendments 2026-12-26, "an arrow behind the clear of a typed text": the server stops while the list's scripts attach, and takes the
+// first arrow's highlight, the letter and the scripts' answers together. rc.2 chose Bern here too; the build before the fix failed in a fifth
+// of the runs, so the L2 title of that amendment is the proof.
+for (const stall of [350, 370, 390]) {
+  test(`port: b e ArrowDown r ArrowDown Enter chooses the first item where the server stops for ${stall} ms before the letter: 330 ms a key, 100 ms each way`, { tag: '@coverage' }, async ({ page, mode }) => {
+    const server = await stallingCircuit(page, 100);
+    const fixture = await open(page, mode, ROOTS.Combobox);
+    await page.waitForTimeout(500);
+
+    await type(page, 'b e ArrowDown', 330);
+    await page.waitForTimeout(230);
+    server.stall(stall);
+    await page.waitForTimeout(100);
+    await type(page, 'r ArrowDown Enter', 330);
+
+    await endsAs(page, fixture, { text: 'Bern', value: 'Bern:item-press' }, 1_000);
+  });
+}
