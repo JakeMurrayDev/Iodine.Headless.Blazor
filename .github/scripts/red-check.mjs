@@ -25,6 +25,10 @@
 // so a rename alone adds no title. One that moves a source project to a directory the base lacks and also adds tests
 // fails: the base's src/ cannot stand in under the new project, so the move lands on its own.
 //
+// An L4 run with the wrong result (an added run that passes, a coverage run that fails) is repeated ten times against the
+// base (ADR 11 Amendments 2026-12-26): it fails the check only when no repeat comes out as its mark says. One that varies is
+// named in the summary and counts neither way. The pull request's own runs, in the browser jobs, are never repeated.
+//
 // The first half of the file is pure and unit-tested (red-check.test.mjs); the second half drives the tools.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -110,6 +114,19 @@ export function playwrightTestList(text, names) {
     }
   }
   return [...lines];
+}
+
+/**
+ * The lines of a `--test-list` file that run each named title in the one project given with it (ADR 11 Amendments 2026-12-26).
+ * @param {string} text the output of `playwright test --list --reporter=json`
+ * @param {{ name: string, project: string }[]} runs titles as `parsePlaywrightList` names them
+ * @returns {string[]}
+ */
+export function playwrightRepeatList(text, runs) {
+  const projects = [...new Set(runs.map(({ project }) => project))];
+  return projects.flatMap((project) =>
+    playwrightTestList(text, runs.filter((run) => run.project === project).map(({ name }) => name)).map((line) => `[${project}] \u203a ${line}`),
+  );
 }
 
 /** The Playwright tag of a coverage port. */
@@ -245,15 +262,78 @@ export function playwrightProjectOutcomes(text) {
     for (const { spec, titles } of playwrightSpecs(fileSuite, [])) {
       const key = `tests/browser/${fileSuite.file}::${titles.join(' > ')}`;
       if (!outcomes.has(key)) outcomes.set(key, new Map());
+      for (const test of spec.tests ?? []) outcomes.get(key).set(test.projectName ?? '', playwrightStatus(test));
+    }
+  }
+  return outcomes;
+}
+
+function playwrightStatus(test) {
+  const status = test.results?.at(-1)?.status;
+  return status === undefined ? 'notrun' : status === 'passed' ? 'passed' : status === 'skipped' ? 'skipped' : 'failed';
+}
+
+/** How often an L4 run with the wrong result is repeated against the base (ADR 11 Amendments 2026-12-26). */
+export const REPEATS = 10;
+
+/**
+ * The most runs one job repeats. More wrong results than this are not chance, and repeating them would take the job past its
+ * limit before it says what is wrong, so then none is repeated and each counts as it came out.
+ */
+export const MAX_REPEATED_RUNS = 20;
+
+/**
+ * The L4 runs with the wrong result against the base (ADR 11 Amendments 2026-12-26): an added run that passes, and a coverage
+ * run that fails. One that was skipped or never started has no result to repeat.
+ * @param {{ added: string[], coverage: string[], projectCoverage: Map<string, Set<string>>,
+ *   results: Map<string, Map<string, string>> }} input the input of `splitByProject`
+ * @returns {{ name: string, project: string, expected: 'passed'|'failed' }[]}
+ */
+export function wrongRuns({ added, coverage, projectCoverage, results }) {
+  const marked = new Set(coverage);
+  return [...added, ...coverage].flatMap((name) =>
+    [...(results.get(name) ?? [])].flatMap(([project, status]) => {
+      const expected = marked.has(name) || (projectCoverage.get(name)?.has(project) ?? false) ? 'passed' : 'failed';
+      return (status === 'passed' || status === 'failed') && status !== expected ? [{ name, project, expected }] : [];
+    }),
+  );
+}
+
+/**
+ * Every result of the repeated runs, by `file::title [project]`.
+ * @param {string} text the Playwright JSON report of a `--repeat-each` run
+ * @returns {Map<string, ('passed'|'failed'|'skipped'|'notrun')[]>}
+ */
+export function playwrightRepeatOutcomes(text) {
+  const outcomes = new Map();
+  for (const fileSuite of JSON.parse(text).suites ?? []) {
+    for (const { spec, titles } of playwrightSpecs(fileSuite, [])) {
       for (const test of spec.tests ?? []) {
-        const status = test.results?.at(-1)?.status;
-        outcomes
-          .get(key)
-          .set(test.projectName ?? '', status === undefined ? 'notrun' : status === 'passed' ? 'passed' : status === 'skipped' ? 'skipped' : 'failed');
+        const key = `tests/browser/${fileSuite.file}::${titles.join(' > ')} [${test.projectName ?? ''}]`;
+        outcomes.set(key, [...(outcomes.get(key) ?? []), playwrightStatus(test)]);
       }
     }
   }
   return outcomes;
+}
+
+/**
+ * The L4 results with the repeats taken into account: a run that came out as its mark says in one repeat or more `varies`;
+ * any other keeps its result, and so does one with no repeat that ran.
+ * @param {Map<string, Map<string, string>>} results as `playwrightProjectOutcomes` reads them
+ * @param {{ name: string, project: string, expected: string }[]} wrong @param {Map<string, string[]>} repeats
+ * @returns {{ results: Map<string, Map<string, string>>, repeated: { name: string, expected: string, asExpected: number, of: number }[] }}
+ */
+export function settleRepeats(results, wrong, repeats) {
+  const settled = new Map([...results].map(([name, byProject]) => [name, new Map(byProject)]));
+  const repeated = wrong.map(({ name, project, expected }) => {
+    const key = `${name} [${project}]`;
+    const ran = (repeats.get(key) ?? []).filter((status) => status === 'passed' || status === 'failed');
+    const asExpected = ran.filter((status) => status === expected).length;
+    if (asExpected > 0) settled.get(name)?.set(project, 'varies');
+    return { name: key, expected, asExpected, of: ran.length };
+  });
+  return { results: settled, repeated };
 }
 
 /**
@@ -526,9 +606,10 @@ export function summarizeMovedSource(moved, layers) {
  * @param {Map<string, string>} outcomes what running them against the base branch's src/ produced
  * @param {{ buildFailed?: boolean, failedFiles?: string[] }} [options] a layer that does not build against the base has
  *   every added test red; so does every added test of a vitest file that does not load (`failedFiles`)
+ * A run whose repeats came out both ways (`varies`, ADR 11 Amendments 2026-12-26) is listed apart and does not fail the check.
  */
 export function judge(added, outcomes, { buildFailed = false, failedFiles = [] } = {}) {
-  const verdict = { red: [], unloadable: [], passed: [], skipped: [], notRun: [], ok: true };
+  const verdict = { red: [], unloadable: [], passed: [], varies: [], skipped: [], notRun: [], ok: true };
   for (const name of added) {
     const outcome = buildFailed ? 'failed' : outcomes.get(name);
     if (outcome === undefined && failedFiles.includes(name.split('::')[0] ?? '')) {
@@ -536,6 +617,7 @@ export function judge(added, outcomes, { buildFailed = false, failedFiles = [] }
       verdict.unloadable.push(name);
     } else if (outcome === 'failed') verdict.red.push(name);
     else if (outcome === 'passed') verdict.passed.push(name);
+    else if (outcome === 'varies') verdict.varies.push(name);
     else if (outcome === 'skipped') verdict.skipped.push(name);
     else verdict.notRun.push(name);
   }
@@ -554,12 +636,13 @@ export function judge(added, outcomes, { buildFailed = false, failedFiles = [] }
  * @param {{ buildFailed?: boolean, failedFiles?: string[] }} [options]
  */
 export function judgeCoverage(coverage, outcomes, { buildFailed = false, failedFiles = [] } = {}) {
-  const verdict = { passed: [], red: [], skipped: [], notRun: [], unjudged: [], ok: true };
+  const verdict = { passed: [], red: [], varies: [], skipped: [], notRun: [], unjudged: [], ok: true };
   for (const name of coverage) {
     const outcome = buildFailed ? undefined : outcomes.get(name);
     if (buildFailed || (outcome === undefined && failedFiles.includes(name.split('::')[0] ?? ''))) verdict.unjudged.push(name);
     else if (outcome === 'passed') verdict.passed.push(name);
     else if (outcome === 'failed') verdict.red.push(name);
+    else if (outcome === 'varies') verdict.varies.push(name);
     else if (outcome === 'skipped') verdict.skipped.push(name);
     else verdict.notRun.push(name);
   }
@@ -576,8 +659,10 @@ const tags = (projects) => projects.map((project) => `\`${COVERAGE_TAG}-${projec
 /**
  * @param {{ layer: string, added: string[], exempt: string[], coverage?: string[], verdict?: ReturnType<typeof judge>,
  *   coverageVerdict?: ReturnType<typeof judgeCoverage>, disagreeing?: ReturnType<typeof disagreeingModes>,
- *   renamed?: number, basePath?: string }[]} layers `renamed` counts the base's titles named as the head names them,
- *   and `basePath` is where the base has a layer the head renamed (ADR 11 Amendments 2026-12-08)
+ *   renamed?: number, basePath?: string, repeated?: ReturnType<typeof settleRepeats>['repeated'], unrepeated?: number }[]} layers
+ *   `renamed` counts the base's titles named as the head names them, and `basePath` is where the base has a layer the head
+ *   renamed (ADR 11 Amendments 2026-12-08); `repeated` are the runs repeated for their wrong result, and `unrepeated` counts
+ *   those of a job with too many to repeat (Amendments 2026-12-26)
  * @param {{ names?: Map<string, string> }} [options] the declared names the head renamed
  */
 export function summarize(layers, { names: renamedNames = new Map() } = {}) {
@@ -598,11 +683,28 @@ export function summarize(layers, { names: renamedNames = new Map() } = {}) {
     return { markdown: lines.join('\n') + '\n', ok: true };
   }
   let ok = true;
-  if (layers.some((layer) => layer.added.length > 0)) lines.push('| layer | added | red | passes |', '|---|---|---|---|');
+  if (layers.some((layer) => layer.added.length > 0)) lines.push('| layer | added | red | passes | varies |', '|---|---|---|---|---|');
   for (const { layer, added, verdict } of layers) {
     if (added.length === 0 || !verdict) continue;
-    lines.push(`| ${layer} | ${added.length} | ${verdict.red.length} | ${verdict.passed.length} |`);
+    lines.push(`| ${layer} | ${added.length} | ${verdict.red.length} | ${verdict.passed.length} | ${verdict.varies?.length ?? 0} |`);
     ok &&= verdict.ok;
+  }
+  for (const { layer, repeated = [], unrepeated = 0 } of layers) {
+    const line = ({ name, expected, asExpected, of }) =>
+      `- \`${name}\`: ${expected === 'failed' ? 'passed' : 'failed'} at first, then ${expected} in ${asExpected} of ${of} repeats`;
+    const varying = repeated.filter(({ asExpected }) => asExpected > 0);
+    const same = repeated.filter(({ asExpected }) => asExpected === 0);
+    if (varying.length > 0) {
+      lines.push(
+        '',
+        `${layer}: these vary against the base branch's src/. Each gave the wrong result at first and the one its mark asks for when repeated, so it neither proves the change nor fails the check (ADR 11 Amendments 2026-12-26). One that rarely comes out as marked needs other timing, or another mark:`,
+        varying.map(line).join('\n'),
+      );
+    }
+    if (same.length > 0) lines.push('', `**${layer}: these gave the wrong result every time they ran against the base branch's src/:**`, same.map(line).join('\n'));
+    if (unrepeated > 0) {
+      lines.push('', `**${layer}: ${unrepeated} browser runs gave the wrong result, more than the ${MAX_REPEATED_RUNS} the check repeats, so none was repeated (ADR 11 Amendments 2026-12-26).**`);
+    }
   }
   for (const { layer, exempt, verdict, disagreeing = [] } of layers) {
     if (verdict && verdict.passed.length > 0) {
@@ -647,11 +749,11 @@ export function summarize(layers, { names: renamedNames = new Map() } = {}) {
       '',
       `Ports of behaviour the base branch already has: each runs against the base and must pass there, on every render mode that runs it (\`${COVERAGE_TAG}-<project>\` marks one mode's run). The pull request quotes each one failing under a planted fault (ADR 11 Amendments 2026-11-19).`,
       '',
-      '| layer | coverage | passes | red | skipped |',
-      '|---|---|---|---|---|',
+      '| layer | coverage | passes | red | skipped | varies |',
+      '|---|---|---|---|---|---|',
     );
     for (const { layer, coverage, coverageVerdict } of covered) {
-      lines.push(`| ${layer} | ${coverage.length} | ${coverageVerdict.passed.length} | ${coverageVerdict.red.length} | ${coverageVerdict.skipped.length} |`);
+      lines.push(`| ${layer} | ${coverage.length} | ${coverageVerdict.passed.length} | ${coverageVerdict.red.length} | ${coverageVerdict.skipped.length} | ${coverageVerdict.varies?.length ?? 0} |`);
     }
     for (const { layer, coverageVerdict, disagreeing = [] } of covered) {
       ok &&= coverageVerdict.ok;
@@ -678,7 +780,9 @@ export function summarize(layers, { names: renamedNames = new Map() } = {}) {
       }
     }
   }
-  lines.push('', ok ? 'Every added test fails against the base branch, and every coverage title passes there.' : 'Show each test failing with its fix reverted before it counts (ADR 06 section 1, ADR 11 section 3).');
+  const varies = layers.some(({ repeated = [] }) => repeated.some(({ asExpected }) => asExpected > 0));
+  const allRight = `${varies ? 'Apart from the runs that vary, every' : 'Every'} added test fails against the base branch, and every coverage title passes there.`;
+  lines.push('', ok ? allRight : 'Show each test failing with its fix reverted before it counts (ADR 06 section 1, ADR 11 section 3).');
   return { markdown: lines.join('\n') + '\n', ok };
 }
 
@@ -780,17 +884,32 @@ function runLayer(layer, added, resultsDir) {
   }
   // The fixture host is part of what the base branch's src/ must build for.
   if (!dotnetBuild('tests/Iodine.Headless.Blazor.Fixtures', cwd)) return { buildFailed: true, outcomes: new Map() };
-  const list = join(resultsDir, `${layer}.list.txt`);
-  writeFileSync(list, `${playwrightTestList(playwrightListing(cwd), added).join('\n')}\n`);
-  const report = join(resultsDir, `${layer}.json`);
-  spawnSync('npx', ['playwright', 'test', '--test-list', list, '--reporter=json'], {
-    cwd,
+  const report = runPlaywright(layer, playwrightTestList(playwrightListing(cwd), added), resultsDir);
+  return { buildFailed: false, outcomes: new Map(), projectResults: report === undefined ? new Map() : playwrightProjectOutcomes(report) };
+}
+
+/** Runs the listed browser titles and returns Playwright's JSON report, or nothing when it wrote none. */
+function runPlaywright(name, lines, resultsDir, args = []) {
+  const list = join(resultsDir, `${name}.list.txt`);
+  const report = join(resultsDir, `${name}.json`);
+  writeFileSync(list, `${lines.join('\n')}\n`);
+  rmSync(report, { force: true });
+  spawnSync('npx', ['playwright', 'test', '--test-list', list, '--reporter=json', ...args], {
     encoding: 'utf8',
     maxBuffer: 256 * 1024 * 1024,
     stdio: 'inherit',
     env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: report },
   });
-  return { buildFailed: false, outcomes: new Map(), projectResults: existsSync(report) ? playwrightProjectOutcomes(readFileSync(report, 'utf8')) : new Map() };
+  return existsSync(report) ? readFileSync(report, 'utf8') : undefined;
+}
+
+/** Repeats the L4 runs with the wrong result against the base's src/, which `runLayer` has built (ADR 11 Amendments 2026-12-26). */
+function repeatWrongRuns(layer, input, resultsDir) {
+  const wrong = wrongRuns(input);
+  if (wrong.length === 0) return { results: input.results };
+  if (wrong.length > MAX_REPEATED_RUNS) return { results: input.results, unrepeated: wrong.length };
+  const report = runPlaywright(`${layer}-repeats`, playwrightRepeatList(playwrightListing(process.cwd()), wrong), resultsDir, [`--repeat-each=${REPEATS}`]);
+  return settleRepeats(input.results, wrong, report === undefined ? new Map() : playwrightRepeatOutcomes(report));
 }
 
 /** Each renamed file's text on the base and on the head, read in one `git cat-file --batch`. */
@@ -868,13 +987,17 @@ function main() {
       const coverage = result.coverage ?? [];
       if (result.added.length === 0 && coverage.length === 0) continue;
       // Every added title runs against the base, marked or not; only the verdict differs.
-      const run = runLayer(result.layer, [...result.added, ...coverage], join(process.cwd(), 'red-check-results'));
+      const resultsDir = join(process.cwd(), 'red-check-results');
+      const run = runLayer(result.layer, [...result.added, ...coverage], resultsDir);
       const { buildFailed, failedFiles } = run;
       let outcomes = run.outcomes;
       if (run.projectResults && !buildFailed) {
         // L4: one entry per project the title ran in (ADR 11 Amendments 2026-12-01), and the titles whose render modes
-        // disagree, for the summary (Amendments 2026-12-05).
-        const input = { added: result.added, coverage, projectCoverage: result.projectCoverage, results: run.projectResults };
+        // disagree, for the summary (Amendments 2026-12-05). A run with the wrong result is repeated first (Amendments 2026-12-26).
+        const first = { added: result.added, coverage, projectCoverage: result.projectCoverage, results: run.projectResults };
+        const { results: settled, ...repeats } = repeatWrongRuns(result.layer, first, resultsDir);
+        Object.assign(result, repeats);
+        const input = { ...first, results: settled };
         result.disagreeing = disagreeingModes(input);
         const split = splitByProject(input);
         result.added = split.added;

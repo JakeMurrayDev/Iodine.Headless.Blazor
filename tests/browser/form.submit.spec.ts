@@ -7,14 +7,14 @@ import { expect, test, type RenderMode } from './helpers/test';
 // 2026-12-24). In Base UI the value has changed by then. On Server C# changes it a round trip later, so the form sent the value from
 // before the press, and the application heard of the submission first.
 
-/** The page, the control that has the focus first, the keys and presses (`@<test id>`; `~` for a pause), what the form sends, what C# has heard by then, and the speeds at which rc.2 has it right too. */
-type Row = [query: Record<string, string>, focus: string, steps: string, sent: string, heard: string, rc2?: string[]];
+/** The page, the control that has the focus first, the keys and presses (`@<test id>`; `~` for a pause), what the form sends, what C# has heard by then, the speeds (step/one way) at which rc.2 has it right too, and the row's own speeds, where rc.2's result varies at the common ones. */
+type Row = [query: Record<string, string>, focus: string, steps: string, sent: string, heard: string, rc2?: string[], speeds?: string[]];
 const rows: Row[] = [
   [{ case: 'number' }, 'input', '@increment @submit', 'amount=6', '6', ['30/50', '75/100', '300/100']],
   [{ case: 'number' }, 'input', '@increment Enter', 'amount=6', '6'],
   [{ case: 'number' }, 'input', '@increment @increment Enter', 'amount=7', '7'],
   [{ case: 'number' }, 'input', '@decrement @submit', 'amount=4', '4', ['30/50', '75/100', '300/100']],
-  [{ case: 'number' }, 'input', '7 @increment Enter', 'amount=58', '58', ['30/50', '75/100']],
+  [{ case: 'number' }, 'input', '7 @increment Enter', 'amount=58', '58', ['30/50', '75/100', '150/100'], ['30/50', '75/100', '150/100']],
   [{ case: 'number', max: '6' }, 'input', '@increment Enter', 'amount=6', '6'],
 ];
 
@@ -85,10 +85,10 @@ async function run(page: Page, mode: RenderMode, [query, focus, steps, sent, hea
 /** A row's page, as the titles name it. */
 const partOf = (query: Record<string, string>) => Object.entries(query).map(([name, value]) => (name === 'case' ? value : `${name}=${value}`)).join(' ');
 
-/** Declares a row's titles, one per speed: the milliseconds a step and each way. */
+/** Declares a row's titles, one per speed, the row's own or else the given ones: the milliseconds a step and each way. */
 function define(row: Row, speeds: number[][]): void {
-  const [query, , steps, sent, , rc2 = []] = row;
-  for (const [pace, delay] of speeds as [number, number][]) {
+  const [query, , steps, sent, , rc2 = [], own] = row;
+  for (const [pace, delay] of (own?.map((speed) => speed.split('/').map(Number)) ?? speeds) as [number, number][]) {
     test(`port: ${partOf(query)}: ${steps}: the form sends "${sent}": ${pace} ms a step, ${delay} ms each way`, { tag: rc2.includes(`${pace}/${delay}`) ? '@coverage' : '@coverage-wasm' }, async ({ page, mode }) => {
       await run(page, mode, row, pace, delay);
     });

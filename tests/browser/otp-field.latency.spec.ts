@@ -132,19 +132,20 @@ const press = async (target: Locator) => {
 // are on their way. WebAssembly at a slow pace is the reference.
 const typed = '1:input-change 12:input-change 123:input-change 1234:input-change';
 const full = `${typed} 12345:input-change 123456:input-change`;
-// `held` names the timings, delay/pace, at which the sequence held before the fix: without a delay when absent.
-const reviewed: (Omit<Sequence, 'heldTo' | 'middle'> & { completes: string; held?: string[] })[] = [
+// `held` names the timings, delay/pace, at which the sequence held before the fix: without a delay when absent. `timings` are the sequence's
+// own, where rc.2's result varies at the common ones.
+const reviewed: (Omit<Sequence, 'heldTo' | 'middle'> & { completes: string; held?: string[]; timings?: string[] })[] = [
   { name: 'a digit more than the code has', field: controlled, acts: ['=1234569'], slots: '123459', hidden: '123459', focus: 'slot-5', changes: `${full} 123459:input-change`, completes: '123456:input-change' },
   { name: 'the last digit corrected', field: controlled, acts: ['=123456', 'Backspace', '=9'], slots: '12349_', hidden: '12349', focus: 'slot-5', changes: `${full} 12345:keyboard 12349:input-change`, completes: '123456:input-change' },
   { name: 'the last digit of a pasted code corrected', field: own, acts: [(field) => paste(field.slot(0), '123456'), 'Backspace', '=7'], slots: '12347_', hidden: '12347', focus: 'slot-5', changes: '123456:input-paste 12345:keyboard 12347:input-change', completes: '123456:input-paste' },
   { name: 'digits after a code the app takes and clears', field: { ...controlled, query: '?mode=consume' }, acts: ['=12345698'], slots: '98____', hidden: '98', focus: 'slot-2', changes: `${full} 9:input-change 98:input-change`, completes: '123456:input-change', held: [] },
   { name: "the slot's own character on a pressed slot, then another digit", field: controlled, acts: [(field) => paste(field.slot(0), '1234'), (field) => press(field.slot(1)), '=29'], slots: '1294__', hidden: '1294', focus: 'slot-3', changes: '1234:input-paste 1294:input-change', completes: '' },
-  { name: "digits after the app's own button cleared the field", field: { ...controlled, query: '?mode=mirror&apply=' }, acts: ['=1234', (field) => press(field.fixture.getByTestId('apply')), (field) => press(field.slot(0)), '=98'], slots: '98____', hidden: '98', focus: 'slot-2', changes: `${typed} 9:input-change 98:input-change`, completes: '', held: ['0/250', '100/120'] },
+  { name: "digits after the app's own button cleared the field", field: { ...controlled, query: '?mode=mirror&apply=' }, acts: ['=1234', (field) => press(field.fixture.getByTestId('apply')), (field) => press(field.slot(0)), '=98'], slots: '98____', hidden: '98', focus: 'slot-2', changes: `${typed} 9:input-change 98:input-change`, completes: '', held: ['0/250', '100/250'], timings: ['0/250', '100/15', '100/250', '400/15', '400/40'] },
   { name: 'a digit before the end while the app still handles the edits', field: { ...controlled, query: '?mode=slow' }, acts: ['=1234', 'Backspace', '=9', 'ArrowLeft', '=8'], slots: '1238__', hidden: '1238', focus: 'slot-4', changes: `${typed} 123:keyboard 1239:input-change 1238:input-change`, completes: '' },
 ];
 
-for (const [delay, pace] of [[0, 250], [100, 15], [100, 120], [400, 15], [400, 120]] as const) {
-  for (const { name, field: where, acts, held = ['0/250'], ...expected } of reviewed) {
+for (const { name, field: where, acts, held = ['0/250'], timings = ['0/250', '100/15', '100/120', '400/15', '400/120'], ...expected } of reviewed) {
+  for (const [delay, pace] of timings.map((timing) => timing.split('/').map(Number) as [number, number])) {
     test(`port: ${name}: ${delay} ms each way, ${pace} ms a key`, { tag: held.includes(`${delay}/${pace}`) ? ['@coverage'] : [] }, async ({ page, mode }) => {
       const field = await open(page, mode, delay, where.fixture, where.query, true);
       await field.slot(0).focus();
