@@ -3017,6 +3017,33 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect([waited, typed, chipsFake.reported<{ chipId: string }>('OnRemove').map((report) => report.chipId), document.activeElement === input, input.value]).toEqual([[true, 0, ''], 'x', ['chip-b'], true, 'xy']);
     });
 
+    // ADR 04 Amendments 2026-12-26, "a Tab behind an arrow to a chip": it left the input ahead of the arrow, and the chip stayed and went with the form.
+    it.each([
+      ['an ArrowLeft', ['ArrowLeft', 'Backspace'], ['chip-b'], true],
+      ['a Backspace alone', ['Backspace'], [], false],
+    ])('port: on Server a Tab behind %s that waits comes after it where it moves to a chip', async (_, keys, removed, waits) => {
+      const chips = document.createElement('div');
+      chips.id = 'left-chips';
+      chips.innerHTML = '<span id="chip-a" tabindex="-1"></span><span id="chip-b" tabindex="-1"></span>';
+      document.body.append(chips);
+      cleanups.push(() => chips.remove());
+      const { input, fake, handle } = setupInput('', { multiple: true, hasValue: true, chipsId: chips.id });
+      input.id = 'left-input';
+      chips.append(input);
+      const chipsFake = createFakeTwin();
+      handles.push(attach(chips, options({ part: 'chips', inputId: input.id, chipIds: ['chip-a', 'chip-b'] }), chipsFake.twin));
+      const heard: string[] = [];
+      chips.addEventListener('keydown', (event) => event.key === 'Tab' && heard.push((event.target as Element).id));
+      input.focus();
+      keyDown(input, 'Backspace');
+      keys.forEach((key) => keyDown(input, key));
+      const tab = keyDown(input, 'Tab');
+      answer(handle, fake, { multiple: true, hasValue: true, chipsId: chips.id });
+      await Promise.resolve();
+
+      expect([tab.defaultPrevented, chipsFake.reported<{ chipId: string }>('OnRemove').map((report) => report.chipId), heard]).toEqual([waits, removed, waits ? ['chip-a'] : ['left-input']]);
+    });
+
     it('port: on Server the keys that wait for an item the input never names go on once C# was asked for it', () => {
       const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo'], { highlighted: -1, selection: 'none' });
       const input = harness.reference as HTMLInputElement;

@@ -38,6 +38,9 @@ const rows: [Record<string, string>, string, string, string, number?][] = [
   [{ case: 'chips', defaultValues: 'Bern,Oslo' }, 'Backspace @submit', 'city=Bern', 'Bern:none'],
   [{ case: 'chips', defaultValues: 'Bern,Oslo' }, 'ArrowLeft Delete @submit', 'city=Bern', 'Bern:none'],
   [{ case: 'chips', defaultValues: 'Bern,Oslo' }, '#Bern @submit', 'city=Oslo', 'Oslo:chip-remove-press'],
+  // The arrow moves to the chip, and the Tab from there back to the input (ADR 04 Amendments 2026-12-26, "a Tab behind an arrow to a chip").
+  [{ case: 'chips', defaultValues: 'Bern' }, 'l ArrowDown Enter ArrowLeft Backspace Tab Enter', 'city=Bern', 'Bern:none'],
+  [{ case: 'chips', defaultValues: 'Bern,Oslo,Lima' }, 'Backspace ArrowLeft Delete Tab Enter', 'city=Bern', 'Bern:none'],
   // What comes behind the submission goes with the next one (ADR 04 Amendments 2026-12-25, "what comes behind a submission that waits").
   [{}, 'l ArrowDown Enter Enter x', 'city=Oslo', 'Oslo:item-press'],
   [{}, 'l ArrowDown Enter Enter ControlOrMeta+a Backspace', 'city=Oslo', 'Oslo:item-press'],

@@ -2091,3 +2091,10 @@ Tests: [L3] `combobox.test.ts` "port: on Server the keys typed behind a letter t
 - *With several values* nothing changes: an `Enter` doesn't close the popup, so the keys behind it are the input's.
 
 Tests: [L3] `combobox.test.ts` "port: on Server a Tab behind keys that wait for an Enter that %s"; [L4] `combobox.submit.spec.ts`, its row "!trigger Enter l ArrowDown Enter Enter l ArrowDown ArrowDown Enter Tab Enter" at three speeds (`@coverage-wasm`).
+
+**2026-12-26, a Tab behind an arrow to a chip (CMB-KEY-16, CMB-KEY-07; Combobox with several values; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** Extends the amendment above to the chips. ArrowLeft in an empty input moves the focus to the last chip, and Backspace there removes it. Behind a choice or a removal C# had still to answer, those keys waited, and a `Tab` left the input ahead of them. They were dropped with it: `l`, ArrowDown, `Enter`, ArrowLeft, Backspace, `Tab`, `Enter` kept the item just chosen, and the form sent it.
+
+- *A Tab behind an arrow that can reach a chip* waits behind it, and moves the focus from the chip or the input, wherever the keys before it leave it.
+- *Behind a Backspace alone,* which removes the last chip from the input, a Tab leaves at once as before, and the chip still goes.
+
+Tests: [L3] `combobox.test.ts` "port: on Server a Tab behind %s that waits comes after it where it moves to a chip"; [L4] `combobox.submit.spec.ts`, its rows "l ArrowDown Enter ArrowLeft Backspace Tab Enter" and "Backspace ArrowLeft Delete Tab Enter" at three speeds (`@coverage-wasm`).

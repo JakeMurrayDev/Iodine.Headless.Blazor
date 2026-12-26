@@ -1041,11 +1041,15 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     return (isCaretKey(event) || event.key === 'Backspace' || event.key === 'Delete') && (listHoldsKeys(element) || navigationKeys.length > 0 || (arrowOpens && isListBusy()));
   };
 
-  // ADR 04 Amendments 2026-12-26, "a Tab behind a second choice, with the input in the popup": whether keys wait behind an Enter that chooses and
-  // closes the popup around the input. They are the trigger's then, and so is what comes behind them.
-  const waitsForTrigger = (): boolean => {
+  // Whether a key that waits moves the focus itself, so a Tab goes on from there. ADR 04 Amendments 2026-12-26, "a Tab behind an arrow to a chip";
+  // and "a Tab behind a second choice, with the input in the popup": the keys behind an Enter that closes it are the trigger's.
+  const movesBeforeTab = (): boolean => {
+    if (options.multiple) {
+      const toChips = chipNavigationKeys(options.rtl ?? false)[0];
+      return options.chipsId != null && waitingKeys.some(({ key }) => key === toChips);
+    }
     const enter = awaitsEnter() ? -1 : waitingKeys.findIndex(({ key }) => key === 'Enter');
-    return options.insidePopup === true && options.multiple !== true && (awaitsEnter() || enter >= 0) && enter < waitingKeys.length - 1;
+    return options.insidePopup === true && (awaitsEnter() || enter >= 0) && enter < waitingKeys.length - 1;
   };
 
   // Keeps a key that has to wait, before any listener of the page hears it: a text edit, or a key the input or its list acts on.
@@ -1054,7 +1058,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       return false;
     }
     // A Tab behind an Escape that may close the popup around the input goes on from where that leaves the focus.
-    const tabs = event.key === 'Tab' && (waitingKeys.some(mayPass) || waitsForTrigger() || waitingKeys.some(({ key }) => key === 'Tab')) && behindEscapeKindOf(event) === 'keep';
+    const tabs = event.key === 'Tab' && (waitingKeys.some(mayPass) || movesBeforeTab() || waitingKeys.some(({ key }) => key === 'Tab')) && behindEscapeKindOf(event) === 'keep';
     const kind = isCaretKey(event) || tabs ? 'keep' : keptKindOf(event);
     if (kind !== 'keep' && !(event.key.startsWith('Arrow') && element.getAttribute('aria-haspopup') === 'grid')) {
       // Another shortcut or an input method's key acts on the text at once, so the letters before it have to be there. A modifier
@@ -1296,6 +1300,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         element.focus();
         runDefault(key);
         waitingKeys = keys.slice(index + 1);
+        return;
+      }
+      if (key.key === 'Tab') {
+        runKeptKeysAtFocus(doc, runElsewhere(keys.slice(index)));
         return;
       }
       target.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true, composed: true }));
