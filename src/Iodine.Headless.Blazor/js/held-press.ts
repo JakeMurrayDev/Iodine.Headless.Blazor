@@ -98,6 +98,13 @@ interface AimedControl {
   readonly count: number;
 }
 
+/** A control whose press went ahead of the ones that wait, and what the person picked in it meanwhile. */
+interface AheadPick {
+  readonly control: HTMLSelectElement | HTMLInputElement;
+  /** Puts the value back and tells the page of it, now that the presses before it have been made. */
+  putBack(): void;
+}
+
 /** One held press: its point and buttons, and how far it has gone. */
 interface HeldPress {
   readonly init: PointerEventInit;
@@ -125,6 +132,8 @@ interface HeldPress {
   doubled: boolean;
   /** Whether a later press went ahead of it, which has the focus. */
   overtaken: boolean;
+  /** The controls whose presses went ahead of it, and of the ones before it. */
+  readonly ahead: AheadPick[];
 }
 
 // The parts whose presses wait behind a choice: the attached Positioners, and the triggers, which hold a press before their
@@ -287,6 +296,7 @@ function heldPressOf(event: MouseEvent, down: PointerEvent): HeldPress {
     clicks: tap !== null ? 1 : 0,
     doubled: false,
     overtaken: false,
+    ahead: [],
   };
 }
 
@@ -548,7 +558,9 @@ function hearPresses(win: Window): () => void {
         return;
       }
       const kind = behindEscapeKindOf(event);
-      if (kind === 'pass' || isInConnectionDialog(getTarget(event) as Node | null)) {
+      // An open select, and one with the focus, takes its keys from the browser alone.
+      const isAhead = hold !== undefined && aheadPicks(hold).some(({ control }) => control === getTarget(event));
+      if (kind === 'pass' || isAhead || isInConnectionDialog(getTarget(event) as Node | null)) {
         return;
       }
       if (kind === 'leave' || (hold !== undefined ? keysOf(hold) : run!.keys).length >= MAX_KEYS_BEHIND_PRESS) {
@@ -626,9 +638,8 @@ function stopHearingUnused(win: Window): void {
 }
 
 // ADR 04 Amendments 2026-12-29, "what a held press cannot make again": the browser opens these for the person's own press alone. A press on one goes
-// ahead of the presses that wait, since what it changes comes later, with the person's choice in it. Not a range or a canvas, which take a
-// value from the press itself: a button pressed before it could change that again. Nor where the focus is needed first: by keys that
-// wait, which go to what has it, or by a popup that a press before it opens or closes.
+// ahead of the presses that wait, and what the person picks waits behind them. Not a range or a canvas, which take a value from the press
+// itself. Nor where the focus is needed first: by keys that wait, which go to what has it, or by a popup that a press before it opens or closes.
 const OPENED_BY_PRESS = 'select, input[type="color"]';
 
 function goesAhead(win: Window, target: EventTarget | null, hold: PressHold): boolean {
@@ -638,7 +649,54 @@ function goesAhead(win: Window, target: EventTarget | null, hold: PressHold): bo
     return false;
   }
   presses.forEach((press) => (press.overtaken = true));
+  if (aheadPicks(hold).every(({ control }) => control !== target)) {
+    presses.at(-1)?.ahead.push(keepPick(win, target as AheadPick['control']));
+  }
   return true;
+}
+
+const aheadPicks = (hold: PressHold): AheadPick[] => pressesOf(hold).flatMap(({ ahead }) => ahead);
+
+/** What a control has: its value, or the values of a select that takes many. */
+const valuesOf = (control: AheadPick['control']): string[] => ('selectedOptions' in control ? Array.from(control.selectedOptions, ({ value }) => value) : [control.value]);
+
+const areSame = (first: string[], second: string[]): boolean => first.length === second.length && first.every((value, i) => value === second[i]);
+
+function setValues(control: AheadPick['control'], values: string[]): boolean {
+  if ('selectedOptions' in control && control.multiple) {
+    Array.from(control.options).forEach((option) => (option.selected = values.includes(option.value)));
+  } else {
+    control.value = values[0] ?? '';
+  }
+  return areSame(valuesOf(control), values);
+}
+
+// A button pressed before can set the value again, as a "Reset" does: the page hears of the pick behind it, with the value back in place.
+function keepPick(win: Window, control: AheadPick['control']): AheadPick {
+  const types = ['input', 'change'];
+  const told = new Set<string>();
+  let picked: string[] = [];
+  const onPick = (event: Event): void => {
+    if (isPersons(event) && getTarget(event) === control) {
+      event.stopImmediatePropagation();
+      told.add(event.type);
+      picked = valuesOf(control);
+    }
+  };
+  types.forEach((type) => win.addEventListener(type, onPick, true));
+  return {
+    control,
+    putBack() {
+      types.forEach((type) => win.removeEventListener(type, onPick, true));
+      const now = valuesOf(control);
+      if (told.size > 0 && !areSame(now, picked) && !setValues(control, picked)) {
+        // An option of it has gone.
+        setValues(control, now);
+        return;
+      }
+      told.forEach((type) => control.dispatchEvent(new (ownerWindow(control).Event)(type, { bubbles: true, composed: type === 'input' })));
+    },
+  };
 }
 
 function startPressHold(win: Window, owner: PressOwner | null, press: HeldPress | HeldActivation, after: KeyRun | null, rest: PressHold['rest'] = [], behindKeys = false): void {
@@ -745,6 +803,7 @@ function checkHold(hold: PressHold): void {
   hold.win.cancelAnimationFrame(hold.frame);
   hold.stopBound();
   if (hold.dropped) {
+    aheadPicks(hold).forEach((pick) => pick.putBack());
     stopHearingUnused(hold.win);
     return;
   }
@@ -755,6 +814,9 @@ function checkHold(hold: PressHold): void {
     // A context menu of the page's own has the focus, and a press outside would close it.
     runPress(hold.win.document, press);
     hold.owner?.pressed?.();
+  }
+  if (!isActivation(press)) {
+    press.ahead.forEach((pick) => pick.putBack());
   }
   // The keys come in the frame after the press, as a trigger's press opens its popup in the next frame (FLT-PTR-02), and then
   // one at a time, each a microtask after the one before, as behind an Escape (a menu bar moves the focus a microtask after

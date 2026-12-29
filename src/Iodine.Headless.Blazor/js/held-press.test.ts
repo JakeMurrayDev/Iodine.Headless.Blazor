@@ -538,6 +538,120 @@ describe('held-press: what goes on at once, and what comes twice', () => {
     expect(document.activeElement).toBe(control);
   });
 
+  // The person can pick before C# has answered. The application's "Reset", pressed before, then undid the pick.
+  describe('a value picked in a control that went ahead', () => {
+    /** A held press on "Reset", and one that went ahead on a select, or a color, that Reset sets to its first value. */
+    function pickBehindReset(kind: 'select' | 'color') {
+      const page = setUp();
+      const control = show(kind === 'select' ? document.createElement('select') : Object.assign(document.createElement('input'), { type: 'color' }), 300);
+      if (kind === 'select') {
+        control.innerHTML = '<option>a</option><option>b</option><option>c</option>';
+      }
+      const [first, picked] = kind === 'select' ? (['a', 'b'] as const) : (['#000000', '#ff0000'] as const);
+      control.value = first;
+      const told: string[] = [];
+      page.button.addEventListener('click', () => {
+        told.push('reset');
+        control.value = first;
+      });
+      for (const type of ['input', 'change']) {
+        control.addEventListener(type, () => told.push(`${type} ${control.value}`));
+      }
+      heldChoice.value = true;
+      down(page.button);
+      up(page.button, page.button);
+      down(control, { clientX: 320 });
+      control.focus();
+      up(control, control, { clientX: 330 });
+      const pick = (value: string = picked): void => {
+        control.value = value;
+        control.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+        control.dispatchEvent(new Event('change', { bubbles: true }));
+      };
+      return { ...page, control, first, picked, told, pick };
+    }
+
+    it.each(['select', 'color'] as const)('port: on Server the value picked in a native %s comes behind the button pressed before it', async (kind) => {
+      const { control, picked, told, pick } = pickBehindReset(kind);
+      pick();
+      expect(told).toEqual([]);
+      expect(control.value).toBe(picked);
+
+      heldChoice.value = false;
+      await frames();
+
+      expect(told).toEqual(['reset', `input ${picked}`, `change ${picked}`]);
+      expect(control.value).toBe(picked);
+    });
+
+    it('port: on Server the last of several values picked is the one that stays, told once', async () => {
+      const { control, told, pick } = pickBehindReset('select');
+      pick();
+      pick('c');
+      heldChoice.value = false;
+      await frames();
+
+      expect(told).toEqual(['reset', 'input c', 'change c']);
+      expect(control.value).toBe('c');
+    });
+
+    // A phone opens a picker for one that takes many too.
+    it('port: on Server several values picked in a native select that takes many all stay', async () => {
+      const { control, told, pick } = pickBehindReset('select');
+      const select = control as HTMLSelectElement;
+      select.multiple = true;
+      const chosen = (): string[] => [...select.selectedOptions].map(({ value }) => value);
+      select.options[2]!.selected = true;
+      pick();
+      [...select.options].forEach((option, i) => (option.selected = i > 0));
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      heldChoice.value = false;
+      await frames();
+
+      expect(told).toEqual(['reset', 'input b', 'change b']);
+      expect(chosen()).toEqual(['b', 'c']);
+    });
+
+    it('port: on Server a value picked once the presses have been made is told at once', async () => {
+      const { told, pick } = pickBehindReset('select');
+      heldChoice.value = false;
+      await frames();
+      expect(told).toEqual(['reset']);
+
+      pick();
+      expect(told).toEqual(['reset', 'input b', 'change b']);
+    });
+
+    it('port: on Server a value picked before a hold ends with its bound is told, though the button is not pressed', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
+      const { control, told, pick } = pickBehindReset('select');
+      pick();
+      await vi.advanceTimersByTimeAsync(HELD_PRESS_BOUND_MS + 1);
+
+      expect(told).toEqual(['input b', 'change b']);
+      expect(control.value).toBe('b');
+    });
+
+    it('port: on Server a picked value whose option has gone by then leaves the select as it is', async () => {
+      const { control, told, pick } = pickBehindReset('select');
+      pick();
+      control.innerHTML = '<option>a</option>';
+      heldChoice.value = false;
+      await frames();
+
+      expect(told).toEqual(['reset']);
+      expect(control.value).toBe('a');
+    });
+
+    // Firefox moves an open select by the keys of the page, and a closed one takes them in every browser.
+    it('port: on Server a key in a native select that went ahead is its own, and one elsewhere waits', () => {
+      const { control, button } = pickBehindReset('select');
+      const press = (target: Element, key: string): boolean => target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+
+      expect([press(control, 'ArrowDown'), press(control, 'b'), press(button, 'b')]).toEqual([true, true, false]);
+    });
+  });
+
   // It takes its value from the press, which a button pressed before it can set.
   it('port: on Server a press on a native range behind a held press waits, and moves nothing', async () => {
     const { button } = setUp();
