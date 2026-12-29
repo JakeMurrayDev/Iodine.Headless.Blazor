@@ -199,6 +199,32 @@
     }
 
     /// <summary>An open menu whose query, "x", has left out its only item.</summary>
+    // MNU-STA-03: MenuFilterDropdown.tsx:84-90 forgets a keyboard open as the menu closes. While a busy circuit holds the application's render
+    // of the open back, the menu was closed still, and each write to its store forgot the open under way: it highlighted no item.
+    [Fact(DisplayName = "port: a filterable menu keeps its keyboard open while the application's render of it is held back")]
+    [Trait("Requirement", "MNU-STA-03")]
+    [Trait("Requirement", "MNU-STA-22")]
+    public async Task A_keyboard_open_is_kept_while_the_applications_render_of_it_is_held_back()
+    {
+        RenderFragment<BusyScreen<bool>> menu = screen =>
+            @<MenuFilterProvider>
+                <MenuRoot TPayload="NoPayload" Open="screen.Value" OpenChanged="screen.ValueChanged">
+                    <MenuTrigger TPayload="NoPayload">Actions</MenuTrigger>
+                    <MenuPortal><MenuPositioner><MenuPopup><MenuInput /><MenuList><MenuItem>Rename</MenuItem></MenuList></MenuPopup></MenuPositioner></MenuPortal>
+                </MenuRoot>
+            </MenuFilterProvider>;
+        IRenderedComponent<BusyScreen<bool>> cut = Render<BusyScreen<bool>>(@<BusyScreen TValue="bool" ChildContent="menu" />);
+        MenuStore<NoPayload> store = cut.FindComponent<MenuRoot<NoPayload>>().Instance.Store;
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() => _ = store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.ListNavigation)));
+        Assert.Equal((true, true), (store.State.Popup.EffectiveOpen, store.State.KeyboardOpen));
+
+        // The application closes and opens it by itself.
+        cut.Render(p => p.Add(x => x.Value, false));
+        cut.Render(p => p.Add(x => x.Value, true));
+        Assert.Equal((true, false), (store.State.Popup.EffectiveOpen, store.State.KeyboardOpen));
+    }
+
     private async Task<(IRenderedComponent<BusyScreen<string>> Cut, MenuFilterTwin Input)> FilteredAsync()
     {
         IRenderedComponent<BusyScreen<string>> cut = Render<BusyScreen<string>>(Filterable("x"));

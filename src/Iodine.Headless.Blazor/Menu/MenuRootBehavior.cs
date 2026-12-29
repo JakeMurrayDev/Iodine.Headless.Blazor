@@ -80,6 +80,7 @@ internal sealed class MenuRootBehavior<TPayload> : IAsyncDisposable
     private string? rootId;
     private bool closeParentOnEsc;
     private bool rendered;
+    private bool committedOpen;
     private MenuSettings settings;
     private PartIdGenerator? ids;
     private bool applied;
@@ -562,8 +563,15 @@ internal sealed class MenuRootBehavior<TPayload> : IAsyncDisposable
         // does, and a pointer open highlights none.
         if (context?.Filter is not null)
         {
-            // MNU-STA-03 (MenuFilterDropdown.tsx:84-90): a filterable menu forgets a keyboard open on every close.
-            root.Store.ClearKeyboardOpen();
+            // MNU-STA-03 (MenuFilterDropdown.tsx:84-90): a filterable menu forgets a keyboard open on every close; not while it is
+            // closed still, as an open whose render the application holds back is under way then.
+            bool wasOpen = committedOpen;
+            committedOpen = root.Store.State.Popup.EffectiveOpen;
+            if (wasOpen && !committedOpen)
+            {
+                root.Store.ClearKeyboardOpen();
+            }
+
             list!.FocusItemOnOpen = root.Store.State.KeyboardOpen;
         }
 
