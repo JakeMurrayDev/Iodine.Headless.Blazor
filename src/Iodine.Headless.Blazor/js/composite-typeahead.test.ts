@@ -640,3 +640,118 @@ describe('typeahead before the list attaches (port)', () => {
     ]);
   });
 });
+
+// In Base UI the item a letter chose on a closed list is the selected one by the next key, and a new search starts behind it. On Server
+// the selected index comes back a round trip later, so the page remembers the choice until C# has answered the letter.
+describe('a new search on a closed list behind a choice C# has still to answer (port)', () => {
+  const ITEMS = ['Berlin', 'Bern', 'Lima', 'Lisbon'];
+
+  function select(extra: ListHarnessOptions = {}): ListHarness {
+    const harness = createListHarness({ reference: 'button', items: ITEMS, list: { typeahead: { resetMs: 750, skip: 'attribute' }, mountsWhileClosed: true }, ...extra });
+    harnesses.push(harness);
+    harness.reference.focus();
+    return harness;
+  }
+
+  /** The trigger of a Combobox, whose handle has the typeahead alone, over C#'s labels. */
+  function comboboxTrigger(extra: ListHarnessOptions = {}): ListHarness {
+    return select({ items: [], list: { typeahead: { resetMs: 750, labels: ITEMS } }, referenceExtra: { typeaheadOnly: true }, ...extra });
+  }
+
+  const matches = (harness: ListHarness): number[] => harness.matches.map((match) => match.index);
+
+  /** C#'s answers: each letter in its turn, with what the application makes of the choice, then the end of the call. */
+  async function answer(harness: ListHarness, selectedIndex?: (chosen: number) => number | undefined): Promise<void> {
+    const before = harness.matches.length;
+    harness.popup.line.deliver();
+    if (selectedIndex !== undefined && harness.matches.length > before) {
+      harness.update({ selectedIndex: selectedIndex(harness.matches.at(-1)!.index) });
+    }
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  it.each([
+    ['a letter that matched nothing', ['b', 'l', 'b']],
+    ['the end of the search', ['b', 800, 'b']],
+  ] as const)('port: on a Select it starts behind that choice, after %s', (_, steps) => {
+    const harness = select();
+    harness.forceMount();
+    harness.popup.line.set('slow');
+    steps.forEach((step) => (typeof step === 'number' ? vi.advanceTimersByTime(step) : type(step)));
+    harness.popup.line.set('up');
+
+    expect(matches(harness)).toEqual([0, 1]);
+  });
+
+  it('port: on the trigger of a Combobox it starts behind that choice', () => {
+    const harness = comboboxTrigger();
+    harness.popup.line.set('slow');
+    type('blb');
+    harness.popup.line.set('up');
+
+    expect(matches(harness)).toEqual([0, 1]);
+  });
+
+  it('port: so do letters a closed list held until it attached', () => {
+    const harness = select();
+    type('blb');
+    harness.forceMount();
+
+    expect(matches(harness)).toEqual([0, 1]);
+  });
+
+  it.each([
+    ['refused the choice', () => undefined, 0],
+    ['chose another item instead', () => 3, 0],
+    ['took the choice', (chosen: number) => chosen, 1],
+  ] as const)('port: it starts from the item that is selected once C# has answered, where the application %s', { tags: ['coverage'] }, async (_, application, expected) => {
+    for (const harness of [select(), comboboxTrigger()]) {
+      harness.reference.focus();
+      harness.forceMount();
+      harness.popup.line.set('slow');
+      type('b');
+      await answer(harness, application);
+      type('lb');
+      harness.popup.line.set('up');
+
+      expect(matches(harness)).toEqual([0, expected]);
+    }
+  });
+
+  it('port: an item the application selected before C# heard of the letter does not come before the choice, and one it selected after does', async () => {
+    const harness = select();
+    harness.forceMount();
+    harness.popup.line.set('slow');
+    type('b');
+    // C# sent this one while the letter was on its way: the letter chooses behind it.
+    harness.update({ selectedIndex: 3 });
+    type('lb');
+    await answer(harness, () => 0);
+    await answer(harness, () => 1);
+    harness.update({ selectedIndex: 3 });
+    type('lb');
+    harness.popup.line.set('up');
+
+    expect(matches(harness)).toEqual([0, 1, 0]);
+  });
+
+  it('port: a choice the connection lost is no longer remembered once C# answers again', { tags: ['coverage'] }, async () => {
+    const harness = select();
+    harness.forceMount();
+    harness.popup.line.set('down');
+    type('b');
+    harness.popup.line.set('up');
+    await vi.advanceTimersByTimeAsync(5_100);
+    type('b');
+
+    expect(matches(harness)).toEqual([0]);
+  });
+
+  it('port: on WebAssembly a choice the application refuses is never remembered', { tags: ['coverage'] }, () => {
+    const harness = select({ synchronous: true });
+    harness.forceMount();
+    type('blb');
+
+    expect(matches(harness)).toEqual([0, 0]);
+  });
+});

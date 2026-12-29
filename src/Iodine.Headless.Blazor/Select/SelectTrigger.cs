@@ -494,7 +494,8 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
         store?.ForceMount();
     });
 
-    // ADR 04 Amendments 2026-12-29, "the answer to a list's close comes behind its renders".
+    // ADR 04 Amendments 2026-12-29, "the answer to a list's close comes behind its renders", and "a new search behind a choice on a closed list":
+    // a letter that chooses is answered behind the selected index its choice sends.
     private Task ReachRendersAsync() => IsDisposed ? Task.CompletedTask : (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
 
     private Task<bool> RouteAsync(OpenChangeRequest request)

@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using AngleSharp.Dom;
 using Iodine.Headless.Blazor.Interop;
 using Bunit;
@@ -496,6 +497,51 @@ public sealed class ComboboxTriggerTests : IDisposable
             // A single value reaches the hidden input through the form module.
             string sent = test.Snap(test.FormHandle, "update").Select(update => (string)update.Arguments[0]!).LastOrDefault(options => options.Contains("\"value\":", StringComparison.Ordinal)) ?? string.Empty;
             answered.Add(sent.Contains("\"value\":\"banana\"", StringComparison.Ordinal) ? "banana" : sent);
+        }
+    }
+
+    // ADR 04 Amendments 2026-12-29, "a new search behind a choice on a closed list": the page takes the answer for the news that the
+    // selected index it has is the current one.
+    [Theory(DisplayName = "port: the letter that chooses on the closed trigger is answered once the page has the selected index")]
+    [InlineData(false, 1)]
+    [InlineData(true, 0)]
+    [Trait("Requirement", "CMB-KEY-12")]
+    [Trait("Coverage", "release-readiness")]
+    public async Task The_letter_that_chooses_is_answered_once_the_page_has_the_selected_index(bool refuses, int expected)
+    {
+        IRenderedComponent<BusyScreen<string?>> screen = test.Context.Render<BusyScreen<string?>>(p => p
+            .Add(x => x.Value, "apple")
+            .Add(x => x.Refuses, refuses)
+            .Add(x => x.ChildContent, screen => builder =>
+            {
+                builder.OpenComponent<ComboboxHarness>(0);
+                builder.AddComponentParameter(1, nameof(ComboboxHarness.RootParameters), new Dictionary<string, object?>
+                {
+                    ["Items"] = (IReadOnlyList<string>)["apple", "banana"],
+                    ["DefaultInputValue"] = string.Empty,
+                    ["Value"] = screen.Value,
+                    ["ValueChanged"] = screen.ValueChanged,
+                });
+                builder.AddComponentParameter(2, nameof(ComboboxHarness.InputInsidePopup), true);
+                builder.AddComponentParameter(3, nameof(ComboboxHarness.Extra), (RenderFragment)(extra =>
+                {
+                    extra.OpenComponent<ComboboxTrigger>(0);
+                    extra.CloseComponent();
+                }));
+                builder.CloseComponent();
+            }));
+        List<string> answered = [];
+        Task answer = Task.CompletedTask;
+
+        await screen.Instance.WhileRendersAreHeldBackAsync(() => answer = AnswerAsync());
+        await answer;
+
+        Assert.Equal([$"\"selectedIndex\":{expected}"], answered);
+
+        async Task AnswerAsync()
+        {
+            await TypeaheadTwin().OnListMatch($$"""{"index":1,"event":{{ComboboxTestContext.Key("b")}}}""");
+            answered.Add(Regex.Match(TypeaheadOptions(), "\"selectedIndex\":[0-9]+").Value);
         }
     }
 

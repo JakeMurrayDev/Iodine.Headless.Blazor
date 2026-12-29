@@ -2906,6 +2906,8 @@ interface TypeaheadState {
   text: string;
   prevIndex: number | null;
   matchIndex: number | null;
+  /** The item the last letter chose on the closed list, while C# has still to answer it; `null` for none. */
+  chosen: { readonly index: number; readonly answer: Delivery } | null;
   timer: ReturnType<typeof setTimeout> | null;
   typing: boolean;
 }
@@ -3828,7 +3830,7 @@ function createListState(session: InteractionSession, list: CompositeListOptions
     reportedIndex: null,
     reportedElement: null,
     descendantTargets: new Set(),
-    typeahead: { text: '', prevIndex: selectedIndexOf(list) ?? -1, matchIndex: null, timer: null, typing: false },
+    typeahead: { text: '', prevIndex: selectedIndexOf(list) ?? -1, matchIndex: null, chosen: null, timer: null, typing: false },
     // FLT-STA-02: the session emits before it applies the state, so the effects read the emitted value.
     onOpenChange: (details) => {
       // The held keys belong to the open state they were pressed under. A close that comes while C# has a typed text still to
@@ -4043,7 +4045,7 @@ function typeaheadKeyDown(state: ListState, handle: ListHandle, event: KeyboardE
     setTyping(state, true);
   }
 
-  const selectedIndex = selectedIndexOf(list);
+  const selectedIndex = t.chosen?.answer.received === false ? t.chosen.index : selectedIndexOf(list);
   const isNewSession = t.text === '';
   if (isNewSession) {
     t.prevIndex = selectedIndex ?? state.activeIndex ?? -1;
@@ -4092,6 +4094,23 @@ function onTypeaheadMatch(state: ListState, handle: ListHandle, index: number, e
   const payload: CompositeListMatchReport = { index, event: eventInfo(event) };
   const report = handle.channel.report(LIST_MATCH_REPORT, payload);
   (handle.element as AttachedElement)[listMatchHeard]?.(report);
+  rememberChoice(state, handle, index, report);
+}
+
+// ADR 04 Amendments 2026-12-29, "a new search behind a choice on a closed list": in Base UI the letter's item is the selected one by the
+// next key. On Server its index is a round trip away, and comes ahead of C#'s answer to the letter: until then the next search starts behind
+// the letter's item, and from then on from C#'s, as an application can refuse the choice or make another.
+function rememberChoice(state: ListState, handle: ListHandle, index: number, answer: Delivery): void {
+  if (handle.channel.synchronous) {
+    return;
+  }
+  const chosen = { index, answer };
+  state.typeahead.chosen = chosen;
+  handle.channel.whenLost(answer, () => {
+    if (state.typeahead.chosen === chosen) {
+      state.typeahead.chosen = null;
+    }
+  });
 }
 
 // useTypeahead.ts:205-221: focus leaving the reference and the floating element ends the session.
