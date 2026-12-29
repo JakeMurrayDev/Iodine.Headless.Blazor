@@ -1634,6 +1634,28 @@ it('port: the exit of a menu that opened and closed again in one task is reporte
   expect(rendered.twin.reported(VIEWPORT_EXIT_REPORT)).toEqual([{ revision: 6 }, { revision: 8 }]);
 });
 
+// ADR 04 Amendments 2026-12-29, "an open and a close the page never showed".
+it('port: the exit of a closed menu that opened and closed in one task is reported completed, once', async () => {
+  const rendered = renderMenu({ positioner: false, open: null, viewportRevision: 4 });
+  await settle();
+  rendered.commit('item-1');
+  rendered.commit(null);
+  await settle();
+  await settle();
+
+  expect(rendered.twin.reported(VIEWPORT_EXIT_REPORT)).toEqual([{ revision: 6 }]);
+});
+
+it('port: the popup of a menu reports such an exit, not its Viewport', { tags: ['coverage'] }, async () => {
+  const rendered = renderMenu({ positioner: true, open: null, viewportRevision: 4 });
+  await settle();
+  rendered.commit('item-1');
+  rendered.commit(null);
+  await settle();
+
+  expect(rendered.twin.reported(VIEWPORT_EXIT_REPORT)).toEqual([]);
+});
+
 // The final review of 2026-12-03 (ADR 04 Amendments 2026-12-03): a Viewport whose attach count names an open state the menu
 // does not show (a re-attach that sent the count of its first options, or a close committed before the attach whose batch
 // follows) took the menu's state as C#'s state at that count, so the target's exit was dropped for the handle's life.

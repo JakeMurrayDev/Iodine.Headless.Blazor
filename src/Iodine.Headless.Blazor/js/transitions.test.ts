@@ -1560,6 +1560,149 @@ describe('a reopen and a close in one task behind a dropped exit completion', ()
   });
 });
 
+// ADR 04 Amendments 2026-12-29, "an open and a close the page never showed" (the second review's L1): a kept popup whose last exit C# had accepted
+// opened and closed in one handler, or in two batches of one task. C# waited for the exit of a popup the page had never opened.
+describe('an open and a close the page never showed', () => {
+  // C#: closed and not mounted at count 2, an earlier exit it accepted.
+  const dialog: Partial<TransitionsOptions> = { openSelector: '[data-open]', keepMounted: true, hiddenWhenUnmounted: true, openRevision: 2 };
+  const popover: Partial<TransitionsOptions> = { openSelector: '[data-open]', openRevision: 2 };
+  const render = (element: HTMLElement, open: boolean): void => {
+    element.toggleAttribute('data-open', open);
+    element.toggleAttribute('data-closed', !open);
+  };
+  const setup = (options: Partial<TransitionsOptions>) => {
+    const fake = createFakeTwin();
+    const element = createElement();
+    element.toggleAttribute('hidden', options.hiddenWhenUnmounted === true);
+    render(element, options.open === true);
+    return { fake, element, handle: attachTo(element, fake, options) as TransitionsTwinHandle };
+  };
+  const settle = async (): Promise<void> => {
+    await flushTasks();
+    await flushTasks();
+  };
+
+  it.each([
+    ['one batch', 1, false],
+    ['two batches in one task', 2, false],
+    ['one batch, and an update', 1, true],
+    ['two batches in one task, and an update', 2, true],
+  ] as const)('port: a kept popup that carries hidden is hidden at once, and its close is reported completed, once: %s', async (_, batches, follows) => {
+    const { fake, element, handle } = setup(dialog);
+    await settle();
+    element.removeAttribute('hidden');
+    if (batches === 2) {
+      render(element, true);
+      render(element, false);
+    }
+    await Promise.resolve();
+    expect(element.hasAttribute('hidden')).toBe(true);
+    if (follows) {
+      update(handle, { ...dialog, mounted: true, openRevision: 4 });
+    }
+    await settle();
+
+    expect(element.hasAttribute('hidden')).toBe(true);
+    expect(fake.reported('OnTransitionComplete')).toEqual([{ open: false, revision: 4 }]);
+
+    // C#'s render of the end, and the next opening.
+    element.setAttribute('hidden', '');
+    await settle();
+    element.removeAttribute('hidden');
+    render(element, true);
+    await settle();
+    expect(element.hasAttribute('hidden')).toBe(false);
+    expect(fake.reported('OnTransitionComplete')).toHaveLength(1);
+  });
+
+  it.each([
+    ['one batch', 1],
+    ['two batches in one task', 2],
+  ] as const)('port: the close of a popup whose positioner is hidden is reported completed, once: %s', async (_, batches) => {
+    const { fake, element, handle } = setup(popover);
+    await settle();
+    if (batches === 2) {
+      render(element, true);
+      render(element, false);
+    }
+    await settle();
+    update(handle, { ...popover, mounted: true, openRevision: 4 });
+    await settle();
+    // What the application changes next sends the same count.
+    update(handle, { ...popover, mounted: true, openRevision: 4 });
+    await settle();
+
+    expect(fake.reported('OnTransitionComplete')).toEqual([{ open: false, revision: 4 }]);
+  });
+
+  it('port: two openings and closings in one task end with the count C# answers', async () => {
+    const { fake, element, handle } = setup(dialog);
+    await settle();
+    element.removeAttribute('hidden');
+    [true, false, true, false].forEach((open) => render(element, open));
+    await settle();
+    handle.resync(6);
+    await settle();
+
+    expect(element.hasAttribute('hidden')).toBe(true);
+    expect(fake.reported('OnTransitionComplete')).toEqual([
+      { open: false, revision: 4 },
+      { open: false, revision: 6 },
+    ]);
+  });
+
+  it('port: a popup that was unmounted on request ends an unseen close later', async () => {
+    const { fake, element, handle } = setup({ ...popover, open: true, mounted: true, openRevision: 1 });
+    await settle();
+    // `unmount()` ended the exit: no completion was reported.
+    update(handle, { ...popover, retainExit: true, mounted: true, openRevision: 1 });
+    render(element, false);
+    await settle();
+    update(handle, { ...popover, unmountRequests: 1, openRevision: 2 });
+    await settle();
+    expect(fake.reported('OnTransitionComplete')).toEqual([]);
+
+    update(handle, { ...popover, unmountRequests: 1, mounted: true, openRevision: 4 });
+    await settle();
+    expect(fake.reported('OnTransitionComplete')).toEqual([{ open: false, revision: 4 }]);
+  });
+
+  it('port: a backdrop is hidden at once and reports nothing', async () => {
+    const { fake, element } = setup({ ...dialog, externalExit: true });
+    await settle();
+    element.removeAttribute('hidden');
+    await settle();
+
+    expect(element.hasAttribute('hidden')).toBe(true);
+    expect(fake.reports).toEqual([]);
+  });
+
+  it('port: a close the application keeps mounted is not ended', { tags: ['coverage'] }, async () => {
+    const { fake, element, handle } = setup(dialog);
+    await settle();
+    retainExit(element, true);
+    element.removeAttribute('hidden');
+    render(element, true);
+    render(element, false);
+    update(handle, { ...dialog, mounted: true, retainExit: true, openRevision: 4 });
+    await settle();
+
+    expect(element.hasAttribute('hidden')).toBe(false);
+    expect(fake.reported('OnTransitionComplete')).toEqual([]);
+  });
+
+  it('port: an update that crosses the exit report ends the close once', { tags: ['coverage'] }, async () => {
+    const { fake, element, handle } = setup({ ...popover, open: true, mounted: true, openRevision: 1 });
+    await settle();
+    render(element, false);
+    await settle();
+    update(handle, { ...popover, mounted: true, openRevision: 2 });
+    await settle();
+
+    expect(fake.reported('OnTransitionComplete')).toEqual([{ open: false, revision: 2 }]);
+  });
+});
+
 // Found by the L4 run of the review's fix (popup.spec.ts PSH-STA-23 on WebAssembly): a close another part commits in its
 // after-render reaches the store's count before the popup renders it, so the popup's own after-render can send that count in
 // an update ahead of the batch that closes its element. A count the page does not show yet is not taken.

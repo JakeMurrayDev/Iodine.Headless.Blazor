@@ -2460,3 +2460,14 @@ The browser rows and the page's cases for them are in commit `835f43c14`.
 - *Also for a press in a field inside a trigger,* on both render modes. The page names the field there, whose id no trigger has.
 
 Tests: [L2] `RemovedTriggerRequestTests` "port: a popup opens on the trigger that was pressed or hovered, whose id the application has changed meanwhile", 11 cases in five families, red before. No browser row. (Commits `318966ca9`, `a01dbb8ea`.)
+
+**2026-12-29, an open and a close the page never showed (TRN-ANI-18, COL-ANI-16, NAV-STA-05; every part whose exit the page watches; both render modes; also in rc.2, by reading; settled by the fix, not by the owner, who may overturn it).** Extends 2026-12-29, "a reopen and a close the page never saw apart", to a page that owes no report. An application opens and closes a kept popup in one handler (`await handle.OpenAsync(); await handle.CloseAsync();`), or in two renders the page applies in one task. React renders the one as no change, and shows the other for a moment. C# counts both and waits for the exit. The page had never opened the popup, so it had no exit to report. The popup, which had lost its `hidden` in that render, stayed visible for good, and `OnOpenChangeComplete(false)` never came.
+
+- *The page ends such a close itself.* It learns of it in three ways: an `update` whose count says closed while its `mounted` says that C# still shows the part; an open attribute that changed there and back in one task; or a closed element that carries `hidden` itself and has lost it, as only the render of an open takes it off.
+- *There is nothing to animate.* The element is hidden again at once, before the next frame, and the completion is reported under C#'s count. Where the page has to guess the count (the last two ways), it takes the next one, and a wrong guess is dropped and answered with `resync`.
+- *Not for a close the application keeps mounted* (`PreventUnmountOnClose`), which ends on its request, nor for the parts whose exit ends with the popup's, such as a backdrop.
+- *A count is reported once,* also where an `update` and the observer tell of the same close.
+
+Rejected: ending the close in C#. It cannot tell whether the page has shown the popup in between, and on Server the render may already be on its way.
+
+Tests: [L3] the groups "an open and a close the page never showed" of `transitions.test.ts` and `collapsible.test.ts`, and `navigation-menu.test.ts` "port: the exit of a closed menu that opened and closed in one task is reported completed, once", red before; [L2] `DialogPopupTests` "port: a kept popup opened and closed in one render loses only its hidden, and the page's report ends the close" (coverage); [L4] `popup.unseen-open.spec.ts`, 13 families, with and without a transition: on Server all 40 titles red before, on WebAssembly 22 of 40.

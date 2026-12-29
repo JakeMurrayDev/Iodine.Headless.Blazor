@@ -264,6 +264,37 @@ public sealed class DialogPopupTests : IDisposable
         Assert.True(await HeldAttachRuntime.SentUpdateAsync(test.Context.Renderer.Dispatcher, test.TransitionsHandle, options => options.Contains("\"unmountRequests\":1", StringComparison.Ordinal)));
     }
 
+    // ADR 04 Amendments 2026-12-29 ("an open and a close the page never showed"): one render carries the open and the close, so
+    // the kept popup only loses its `hidden`. C# waits for the exit, and the page's report ends it.
+    [Fact(DisplayName = "port: a kept popup opened and closed in one render loses only its hidden, and the page's report ends the close")]
+    [Trait("Requirement", "TRN-ANI-18")]
+    [Trait("Coverage", "release-readiness")]
+    public async Task A_kept_popup_opened_and_closed_in_one_render_waits_for_the_pages_report()
+    {
+        DialogHandle<NoPayload> handle = new();
+        IRenderedComponent<DialogHarness> cut = test.Context.Render<DialogHarness>(p => p
+            .Add(x => x.TriggerMode, "detached")
+            .Add(x => x.Handle, handle)
+            .Add(x => x.Modal, false)
+            .Add(x => x.KeepMounted, true));
+
+        await cut.InvokeAsync(async () =>
+        {
+            await handle.OpenAsync(null);
+            await handle.CloseAsync();
+        });
+
+        IElement popup = cut.Find("[data-testid=popup]");
+        Assert.True(popup.HasAttribute("data-closed"));
+        Assert.False(popup.HasAttribute("hidden"));
+        Assert.Empty(cut.Instance.Completes);
+
+        await test.CompletePopupTransitionAsync(cut, open: false);
+
+        Assert.True(cut.Find("[data-testid=popup]").HasAttribute("hidden"));
+        Assert.Equal([false], cut.Instance.Completes);
+    }
+
 
     private async Task AssertUnmountDropsTheStalledAttachAsync(string module, string? optionsFragment, bool modal)
     {

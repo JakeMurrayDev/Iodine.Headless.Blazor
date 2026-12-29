@@ -1763,18 +1763,20 @@ function attachViewport(element: HTMLElement, initial: NavigationMenuOptions, me
     }
   };
   // A report C# dropped stands when no open change was applied since and the menu is still closed: C# counted a change the page never showed.
-  const reportAgain = () => {
-    const count = revision.settled();
+  const reportAgain = (unseen = false) => {
+    const count = revision.settled() ?? (unseen ? revision.unseen() : null);
     if (count !== null && !isOpen(menu) && exitAbort === null && revision.restamp(false, count)) {
       channel.report(VIEWPORT_EXIT_REPORT, { revision: count });
     }
   };
   const rootObserver = new MutationObserver((records) => {
-    if (isOpen(menu) === wasOpen && changedTwice(records, PART_OPEN_SELECTOR)) {
+    const back = isOpen(menu) === wasOpen && changedTwice(records, PART_OPEN_SELECTOR);
+    if (back) {
       revision.changedBack();
     }
     onRootChange();
-    reportAgain();
+    // ADR 04 Amendments 2026-12-29, "an open and a close the page never showed": C# waits for the exit of a menu that never opened here.
+    reportAgain(back && !wasOpen && options.hasPositioner !== true && menu.target !== null && exitAbort === null);
   });
   rootObserver.observe(menu.root, { attributes: true, attributeFilter: ['data-open', ...OPEN_MARKER_ATTRIBUTES] });
 
@@ -1793,6 +1795,7 @@ function attachViewport(element: HTMLElement, initial: NavigationMenuOptions, me
         options = parseOptions<NavigationMenuOptions>(optionsJson);
         // The Root's open state when the options were built: their count's.
         if (options.openRevision != null) {
+          rootObserver.takeRecords();
           revision.takeAt(options.openRevision, onRootChange);
           reportAgain();
         }
