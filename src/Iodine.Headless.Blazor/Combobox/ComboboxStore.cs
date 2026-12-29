@@ -5,6 +5,7 @@ using Iodine.Headless.Blazor.Rendering;
 using Iodine.Headless.Blazor.Store;
 using Iodine.Headless.Blazor.Utilities;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.Logging;
 
 namespace Iodine.Headless.Blazor;
@@ -257,6 +258,17 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     /// <param name="event">The keydown, or <see langword="null"/> once the synthetic click was dispatched.</param>
     /// <param name="kept">The number of an Enter the page kept (<see cref="KeepEnter"/>), or <c>0</c>.</param>
     public abstract void SetSelectionEvent(EventSnapshot? @event, int kept);
+
+    /// <summary>Records a press on an item as the button goes down, with the value the page shows there.</summary>
+    /// <param name="id">The id of the item's element.</param>
+    /// <param name="number">The page's number for the press.</param>
+    public abstract void StartItemPress(string id, int number);
+
+    /// <summary>Records what the page tells of the click a press on an item ends with, ahead of it.</summary>
+    /// <param name="clickedId">The id of the element the page clicks for the press, or <see langword="null"/> where the browser's click follows.</param>
+    /// <param name="number">The page's number for the press.</param>
+    /// <param name="changed">Whether the element shows another text than at the press.</param>
+    public abstract void EndItemPress(string? clickedId, int number, bool changed);
 
     /// <summary>Records that the page keeps an Enter for the keys before it, whose choice comes later.</summary>
     /// <param name="number">The page's number for the Enter.</param>
@@ -700,6 +712,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
 
     private string? linkPress;
 
+    // The last press on an item whose click has still to come; its number is 0 where there is none.
+    private ItemPress itemPress;
+
     private object? duplicatesReportedFor;
 
     private bool hadInputClear;
@@ -1056,6 +1071,57 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
     /// <summary>Records the <c>href</c> of a press inside a link of an item, before its click, and clears it after.</summary>
     /// <param name="href">The link's <c>href</c>, or <see langword="null"/> once the click was dispatched.</param>
     public void SetLinkPress(string? href) => linkPress = href;
+
+    /// <inheritdoc />
+    public override void StartItemPress(string id, int number)
+    {
+        ItemSlot<TValue> shown = default;
+        bool known = renderedList?.FindItem(id) is ComboboxCompositeItem<TValue> item && item.TryGetShownValue(RenderedValueOf(item), out shown);
+        itemPress = new ItemPress(number, id, known, shown);
+    }
+
+    /// <inheritdoc />
+    public override void EndItemPress(string? clickedId, int number, bool changed) =>
+        itemPress = (itemPress.Number == number ? itemPress : new ItemPress(number, null, false, default)) with { ClickedId = clickedId, Changed = changed };
+
+    // ADR 04 Amendments 2026-12-29, "C# has the last word on a press on an item": Base UI's item is the one the person pressed, since its element
+    // never stands for another one between the press and the click.
+    /// <summary>Takes the press a click on an item ends, and says whether the click chooses the item.</summary>
+    /// <param name="item">The item.</param>
+    /// <param name="click">The click.</param>
+    /// <param name="context">What was reported ahead of the click.</param>
+    /// <returns><see langword="false"/> when the page showed another item as the button went down, or when the press was lost.</returns>
+    public bool TakeItemPress(ComboboxCompositeItem<TValue> item, MouseEventArgs click, ComboboxClickContext context)
+    {
+        ItemPress press = itemPress;
+        bool pages = press.ClickedId is not null && string.Equals(press.ClickedId, item.Registration.Id, StringComparison.Ordinal);
+
+        // Enter's click, and one the application makes, end no press of the person's.
+        if (press.Number == 0 || context.SelectionEvent is not null || (click.Detail == 0 && !pages))
+        {
+            return true;
+        }
+
+        itemPress = default;
+        if (press.Id is null)
+        {
+            return false;
+        }
+
+        // A finger that moved on to another item, or an item that had left the list by then: its text led the page to this element.
+        if (pages ? !press.Known : !string.Equals(press.Id, item.Registration.Id, StringComparison.Ordinal))
+        {
+            return item.ShowsOwnValue;
+        }
+
+        if (!press.Known)
+        {
+            return false;
+        }
+
+        ItemSlot<TValue> own = RenderedValueOf(item);
+        return IsSameItem(own, press.Shown) || (!press.Changed && item.ShowsOwnValue && IsMadeAnew(press.Shown));
+    }
 
     /// <summary>Selects or toggles an item, as an item press does.</summary>
     /// <param name="value">The item's value.</param>
@@ -2113,6 +2179,15 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
             await cleared;
         }
     }
+
+    // By the root's comparison, or by what the values hold where an application's render makes them anew.
+    private bool IsSameItem(ItemSlot<TValue> item, ItemSlot<TValue> pressed) =>
+        item.Present == pressed.Present
+        && (!item.Present || ItemEquality.Compare(item.Value, pressed.Value, inputs.IsItemEqualToValue) || EqualityComparer<TValue>.Default.Equals(item.Value, pressed.Value));
+
+    // Whether the value is an object that nothing but its reference tells from another one, and no item has it any more: only the text can tell.
+    private bool IsMadeAnew(ItemSlot<TValue> pressed) =>
+        inputs.IsItemEqualToValue is null && !typeof(TValue).IsValueType && pressed.Value is not null and not IEquatable<TValue> && !itemValues.ContainsValue(pressed.Value);
 
     private async Task MaybeOpenOnInputAsync(string trimmed, bool opens, bool autoHighlight, EventSnapshot @event)
     {
@@ -3737,6 +3812,14 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
         string InputValue,
         ItemSlot<TValue>[] Rendered,
         bool Pending);
+
+    // A press on an item: the value the page showed there, where C# knows it. One the connection lost has no id.
+    private readonly record struct ItemPress(int Number, string? Id, bool Known, ItemSlot<TValue> Shown)
+    {
+        public string? ClickedId { get; init; }
+
+        public bool Changed { get; init; }
+    }
 
     private readonly record struct PendingHighlight(bool HasQuery, bool Selection)
     {

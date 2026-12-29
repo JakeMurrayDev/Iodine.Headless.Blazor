@@ -78,6 +78,15 @@ internal sealed class ComboboxTwin(IJSRuntime jsRuntime)
     /// <summary>Occurs before the click of a press inside a link of an item, with its <c>href</c>, and after it, with <see langword="null"/>.</summary>
     public event Action<string?>? ItemLinkPressed;
 
+    /// <summary>Occurs when the button goes down on an item, with the id of its element and the press's number, on Server.</summary>
+    public event Action<string, int>? ItemPressed;
+
+    /// <summary>
+    /// Occurs before the click such a press ends with, where the page clicks another element than the browser would (its id), the press may have
+    /// been lost, or the element's text has changed since (<see langword="true"/>), with the press's number.
+    /// </summary>
+    public event Action<string?, int, bool>? ItemPressEnded;
+
     /// <summary>Occurs when the input's handle handled and stopped a key without a synchronous decision (Server), so the consumer's <c>onKeyDown</c> runs.</summary>
     public event Action<EventSnapshot>? KeyHandled;
 
@@ -163,6 +172,24 @@ internal sealed class ComboboxTwin(IJSRuntime jsRuntime)
     /// <param name="payloadJson">The JSON of a <see cref="ComboboxLinkPress"/>.</param>
     [JSInvokable]
     public void OnItemLinkPress(string payloadJson) => ItemLinkPressed?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.ComboboxLinkPress).Href);
+
+    /// <summary>Receives a press on an item as the button goes down.</summary>
+    /// <param name="payloadJson">The JSON of a <see cref="ComboboxItemPress"/>.</param>
+    [JSInvokable]
+    public void OnItemPress(string payloadJson)
+    {
+        ComboboxItemPress press = Deserialize(payloadJson, IodineJsonContext.Default.ComboboxItemPress);
+        ItemPressed?.Invoke(press.Id, press.Number);
+    }
+
+    /// <summary>Receives the end of a press on an item before its click is dispatched.</summary>
+    /// <param name="payloadJson">The JSON of a <see cref="ComboboxItemPressEnd"/>.</param>
+    [JSInvokable]
+    public void OnItemPressEnd(string payloadJson)
+    {
+        ComboboxItemPressEnd end = Deserialize(payloadJson, IodineJsonContext.Default.ComboboxItemPressEnd);
+        ItemPressEnded?.Invoke(end.Id, end.Number, end.Changed);
+    }
 
     /// <summary>Receives Enter on an open list without a highlight.</summary>
     /// <param name="payloadJson">The JSON of a <see cref="ComboboxKeyReport"/>.</param>

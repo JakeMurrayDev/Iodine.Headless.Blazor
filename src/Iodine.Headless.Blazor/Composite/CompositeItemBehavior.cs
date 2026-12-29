@@ -30,7 +30,7 @@ namespace Iodine.Headless.Blazor;
 //   root runs it: inside the navigate decision on WebAssembly, from the module's handled-key report on Server. Any other
 //   key reaches the part's own handler, which skips a key a decision already ran (the one-shot marker).
 /// <summary>The composite item mechanism of one part: its registration with the nearest composite root and its initial <c>tabindex</c>.</summary>
-internal sealed class CompositeItemBehavior : IDisposable, IRegistrationSlot
+internal class CompositeItemBehavior : IDisposable, IRegistrationSlot
 {
     private static readonly CompositeItemRegistration s_emptyRegistration = new(string.Empty, null);
 

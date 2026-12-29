@@ -65,6 +65,8 @@ namespace Iodine.Headless.Blazor.Interop;
 [JsonSerializable(typeof(ComboboxRequest))]
 [JsonSerializable(typeof(ComboboxKeyReport))]
 [JsonSerializable(typeof(ComboboxLinkPress))]
+[JsonSerializable(typeof(ComboboxItemPress))]
+[JsonSerializable(typeof(ComboboxItemPressEnd))]
 [JsonSerializable(typeof(TabsOptions))]
 [JsonSerializable(typeof(DrawerOptions))]
 [JsonSerializable(typeof(DrawerSwipingChange))]

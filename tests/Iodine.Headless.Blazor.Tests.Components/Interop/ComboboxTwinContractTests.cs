@@ -108,6 +108,8 @@ public sealed class ComboboxTwinContractTests
         twin.InputPressed += snapshot => received.Add($"press:{snapshot.Type}");
         twin.OpenRequested += snapshot => received.Add($"open:{snapshot.Key}");
         twin.ItemLinkPressed += href => received.Add($"link:{href ?? "end"}");
+        twin.ItemPressed += (id, number) => received.Add($"item:{id}:{number}");
+        twin.ItemPressEnded += (id, number, changed) => received.Add($"item end:{id ?? "browser"}:{number}:{changed}");
         twin.KeyHandled += snapshot => received.Add($"key:{snapshot.Key}");
         twin.Blurred += snapshot => received.Add($"blur:{snapshot.Type}");
 
@@ -129,10 +131,13 @@ public sealed class ComboboxTwinContractTests
         twin.OnOpenRequest(KeyJson);
         twin.OnItemLinkPress("""{"href":"#a"}""");
         twin.OnItemLinkPress("""{"href":null}""");
+        twin.OnItemPress("{\"id\":\"item-2\",\"number\":3}");
+        twin.OnItemPressEnd("{\"id\":null,\"number\":3,\"changed\":true}");
+        twin.OnItemPressEnd("{\"id\":\"item-1\",\"number\":3,\"changed\":false}");
         twin.OnKeyHandled(KeyJson);
         twin.OnBlur(KeyJson);
 
-        Assert.Equal(["input:ab:True:False:0:False:False:False", "input:abc:True:False:7:True:False:False", "input:abc:True:False:7:False:True:True", "clear:Escape:False:0:0", "clear:Escape:True:5:7", "remove:chip-b:8", "cancel:keydown", "dismiss:keydown", "kept:2", "selection:Escape:2", "selection::0", "ran:3", "enter:Escape:0", "enter:Escape:4", "wait:6:5", "press:keydown", "open:Escape", "link:#a", "link:end", "key:Escape", "blur:keydown"], received);
+        Assert.Equal(["input:ab:True:False:0:False:False:False", "input:abc:True:False:7:True:False:False", "input:abc:True:False:7:False:True:True", "clear:Escape:False:0:0", "clear:Escape:True:5:7", "remove:chip-b:8", "cancel:keydown", "dismiss:keydown", "kept:2", "selection:Escape:2", "selection::0", "ran:3", "enter:Escape:0", "enter:Escape:4", "wait:6:5", "press:keydown", "open:Escape", "link:#a", "link:end", "item:item-2:3", "item end:browser:3:True", "item end:item-1:3:False", "key:Escape", "blur:keydown"], received);
     }
 
     // ADR 04 Amendments 2026-11-11 (the Chip's consumer handlers, option (a) settled by the orchestrator 2026-11-11): a Chip with

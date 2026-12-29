@@ -689,6 +689,12 @@ internal sealed class CompositeRootBehavior : IDisposable
         }
     }
 
+    /// <summary>Finds a registered item.</summary>
+    /// <param name="id">The id its part renders.</param>
+    /// <returns>The first item registered with that id, or <see langword="null"/>.</returns>
+    internal CompositeItemBehavior? FindItem(string? id) =>
+        !string.IsNullOrEmpty(id) && firstById.TryGetValue(id, out CompositeItemBehavior? item) ? item : null;
+
     /// <summary>Records that a registered item rendered a new element under the same id, which the module must resolve again.</summary>
     internal void ElementReplaced() => elementReplaced = true;
 
@@ -799,9 +805,6 @@ internal sealed class CompositeRootBehavior : IDisposable
             }
         }
     }
-
-    private CompositeItemBehavior? FindItem(string? id) =>
-        !string.IsNullOrEmpty(id) && firstById.TryGetValue(id, out CompositeItemBehavior? item) ? item : null;
 
     // Whether the item's first occurrence in the reported order lies before `end`.
     private bool IsOrderedBefore(CompositeItemBehavior item, int end)

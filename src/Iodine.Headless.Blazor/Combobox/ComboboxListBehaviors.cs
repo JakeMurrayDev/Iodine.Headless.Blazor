@@ -621,7 +621,7 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
 
     private readonly ComboboxItemContext context;
 
-    private CompositeItemBehavior? item;
+    private ComboboxCompositeItem<TValue>? item;
 
     // Null while the list's composite handle does the item's button work (issue 554).
     private ButtonBehavior? button;
@@ -674,6 +674,8 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
     // Base UI's `null` item: no value, or a null one.
     private bool NullItem => !valueSupplied || ValueNull.IsNull(value);
 
+    private bool Present => valueSupplied || ComboboxStore<TValue>.ValueAcceptsNull;
+
     /// <summary>Gets the item context the indicator reads.</summary>
     public ComboboxItemContext Context => context;
 
@@ -717,7 +719,7 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
     {
         store = ComboboxParts.RequireRoot<TValue>(cascaded, services.Family, "Item");
         isRow = row;
-        item = new CompositeItemBehavior(composite, services.Family + "Item", onKeyDown, services.RequestRender);
+        item = new ComboboxCompositeItem<TValue>(composite, services.Family + "Item", onKeyDown, services.RequestRender);
         SelectorSubscription<ComboboxStoreState> subscription = subscribe(store);
         subscription.Select(static state => state.Disabled);
 
@@ -753,6 +755,11 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         }
 
         bool valueChanged = !Equality.Is(value, itemValue) || this.valueSupplied != valueSupplied;
+        if (valueChanged && TwinModuleCache.IsShared(services.JSRuntime))
+        {
+            item!.ChangeValue(new ItemSlot<TValue>(value, Present));
+        }
+
         value = itemValue;
         this.valueSupplied = valueSupplied;
         disabledParameter = disabled;
@@ -854,6 +861,11 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         }
 
         ComboboxClickContext context = root.TakeClickContext();
+        if (!root.TakeItemPress(item!, args, context))
+        {
+            return;
+        }
+
         if (clickHandlers.RunSynchronousPart(ClickEvent, args, services.DispatchException) || root.State.ReadOnly)
         {
             return;
@@ -895,6 +907,9 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         return cascade;
     }
 
+    /// <summary>Records a render, which goes to the page.</summary>
+    public void BeforeRender() => item!.StartRender();
+
     /// <summary>Attaches the button handle and sends the registration.</summary>
     /// <param name="element">The item's element.</param>
     /// <returns>A task that completes when the handle has its options.</returns>
@@ -905,6 +920,7 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
             return;
         }
 
+        item!.EndRender();
         store?.ReassertStaleSelectedIndex();
         context.Set(Selected, context.Index);
         if (button is not null)
@@ -934,7 +950,7 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         // itself (ComboboxStore.TriggerTypeahead). Audit F2, 2026-12-01.
         id = index == -1 ? RenderedId.ConsumerId(consumerAttributes) : partId;
         item!.SetRegistration(id, consumerAttributes, Disabled, focusableWhenDisabled: true, omitTabIndex: true, index: index, delegateButton: button is null, buttonNative: nativeButton);
-        root.RegisterRenderedValue(item, value, valueSupplied || ComboboxStore<TValue>.ValueAcceptsNull);
+        root.RegisterRenderedValue(item, value, Present);
         context.Set(Selected, index ?? -1);
     }
 

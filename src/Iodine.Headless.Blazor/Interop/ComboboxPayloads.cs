@@ -67,3 +67,15 @@ internal sealed record ComboboxKeyReport(EventSnapshot? Event, int Number = 0, i
 /// <summary>The payload of a press inside a link of an item: before its click is dispatched, and after it.</summary>
 /// <param name="Href">The link's <c>href</c>, or <see langword="null"/> once the click was dispatched.</param>
 internal sealed record ComboboxLinkPress(string? Href);
+
+// ADR 04 Amendments 2026-12-29, "C# has the last word on a press on an item".
+/// <summary>The payload of a press on an item, on Server, as the button goes down.</summary>
+/// <param name="Id">The id of the item's element.</param>
+/// <param name="Number">The page's number for the press.</param>
+internal sealed record ComboboxItemPress(string Id, int Number);
+
+/// <summary>The payload of the end of such a press, ahead of its click, where C# may not know all of it.</summary>
+/// <param name="Id">The id of the element the page clicks, or <see langword="null"/> where the browser's click follows.</param>
+/// <param name="Number">The page's number for the press.</param>
+/// <param name="Changed">Whether the element shows another text than at the press.</param>
+internal sealed record ComboboxItemPressEnd(string? Id, int Number, bool Changed);

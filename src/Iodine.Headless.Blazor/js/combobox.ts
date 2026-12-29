@@ -233,7 +233,16 @@ interface PressedControl {
   at(target: Element | null): HTMLElement | null;
   /** Gets the controls of its kind that are there now. */
   likes(): HTMLElement[];
+  /**
+   * Tells C# of the click the press ends with, ahead of it; absent where only the texts can tell whether the control still shows the same.
+   * @param again The control the page clicks, or `null` where the browser's click goes on.
+   * @param changed Whether its text is another one than at the press.
+   */
+  ends?(again: HTMLElement | null, changed: boolean): void;
 }
+
+// The presses on items C# has been told of, over all the inputs of the page: C# keeps the last one, also from the input before this one.
+let itemPresses = 0;
 
 /**
  * Gets the target of an event every input of the page hears.
@@ -266,6 +275,9 @@ function resetAt(click: Event, target: Element | null): HTMLButtonElement | HTML
  * @param on The control.
  */
 function endOnControl(win: Window, press: PointerEvent, on: PressedControl): void {
+  const { id, textContent } = on.control;
+  // Another one that says the same could not be told from the pressed one's new place.
+  const isAlone = on.ends === undefined || !on.likes().some((other) => other !== on.control && other.textContent === textContent);
   const from = press.pointerType === 'mouse' ? on.control.getBoundingClientRect() : null;
   // Whether a mouse has slid off the control, which is where it was: no render put another one under it. A finger is never quite still.
   const hasSlidOff = ({ clientX: x, clientY: y }: MouseEvent): boolean => {
@@ -281,21 +293,27 @@ function endOnControl(win: Window, press: PointerEvent, on: PressedControl): voi
     if (event.type === 'click') {
       stop();
     }
-    const stands = on.control.isConnected && on.saysOf(on.control) === on.says;
+    const stays = on.control.isConnected && (on.ends === undefined || on.control.id === id);
+    const says = stays && on.saysOf(on.control) === on.says;
+    let same = says ? [on.control] : on.likes().filter((other) => on.saysOf(other) === on.says);
+    // The element shows a hint now, or another item, and no other one shows what it did: C# knows which.
+    const stands = says || (stays && on.ends !== undefined && !(isAlone && same.length === 1));
+    if (stands) {
+      same = [on.control];
+    }
+    const under = on.at(getTarget(event) as Element | null);
     // A mouse that leaves a control before its release takes the press back.
-    if (
-      (stands && (on.at(getTarget(event) as Element | null) === on.control || hasSlidOff(event))) ||
-      Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) >= SAME_POINT
-    ) {
+    if ((stands && (under === on.control || hasSlidOff(event))) || Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) >= SAME_POINT) {
+      if (event.type === 'click' && under !== null) {
+        on.ends?.(null, !says);
+      }
       return;
     }
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (event.type === 'click') {
-      const same = stands ? [on.control] : on.likes().filter((other) => on.saysOf(other) === on.says);
-      if (same.length === 1) {
-        same[0]!.click();
-      }
+    if (event.type === 'click' && same.length === 1) {
+      on.ends?.(same[0]!, stands && !says);
+      same[0]!.click();
     }
   };
   const types = ['mousedown', 'mouseup', 'click'] as const;
@@ -2015,12 +2033,25 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     return chips === null ? null : (chipIdsOf(chips).map((id) => doc.getElementById(id)).find((chip) => contains(chip, button)) ?? null);
   };
   const saysOf = (control: Element): string => spokenText(chipOf(control) ?? control);
+  // C# notes which item the page shows there as the button goes down, and refuses a click that would choose another one. Nothing waits for it.
+  const reportPress = (id: string): NonNullable<PressedControl['ends']> => {
+    itemPresses += 1;
+    const number = itemPresses;
+    const delivery = channel.report('OnItemPress', { id, number });
+    return (again, changed) => {
+      // A press the connection lost chooses nothing. The click's own message goes with it, so C# hears first which press it ends.
+      if (again !== null || changed || !delivery.received) {
+        channel.report('OnItemPressEnd', { id: again?.id ?? null, number, changed });
+      }
+    };
+  };
   const notePressed = (event: PointerEvent, target: Element | null): void => {
     const control = channel.synchronous || event.button !== 0 || event.isPrimary === false ? null : movedByRenders(target);
     if (control !== null) {
       const around = (chipOf(control) === null ? options.listId : options.chipsId)!;
       const likes = (): HTMLElement[] => [...(doc.getElementById(around)?.querySelectorAll<HTMLElement>(control.localName) ?? [])].filter((other) => movedByRenders(other) === other);
-      endOnControl(doc.defaultView!, event, { control, says: saysOf(control), saysOf, at: movedByRenders, likes });
+      const on: PressedControl = { control, says: saysOf(control), saysOf, at: movedByRenders, likes };
+      endOnControl(doc.defaultView!, event, chipOf(control) === null && control.id !== '' ? { ...on, ends: reportPress(control.id) } : on);
     }
   };
 

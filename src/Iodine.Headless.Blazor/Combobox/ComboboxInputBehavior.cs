@@ -226,6 +226,8 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         twin.RemoveRequested += request => ConsumerTasks.Observe(services.InvokeAsync, () => RemoveAsync(request), services.DispatchException);
         twin.SelectionEventReported += (snapshot, kept) => Store.SetSelectionEvent(snapshot, kept);
         twin.EnterKept += number => Store.KeepEnter(number);
+        twin.ItemPressed += (id, number) => Store.StartItemPress(id, number);
+        twin.ItemPressEnded += (id, number, changed) => Store.EndItemPress(id, number, changed);
         twin.Decider = Decide;
         twin.KeyHandled += snapshot => ConsumerTasks.Observe(services.InvokeAsync, () => RunHandledKeyAsync(snapshot), services.DispatchException);
 

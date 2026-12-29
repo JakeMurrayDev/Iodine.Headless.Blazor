@@ -1163,8 +1163,8 @@ test.describe('port: a tap on a chip whose neighbor goes meanwhile', () => {
   }
 });
 
-// The review of 2026-12-29. A press on an item or a chip's remove button ended on the control it began on, also with a mouse that had slid off it by a
-// few pixels. A press beside the items dropped the letters that waited.
+// The review of 2026-12-29. A press on an item or a chip's remove button ended on what the page held to be the same control: an item that showed a
+// hint by then was none, and a mouse that had slid off by a few pixels still pressed. A press beside the items dropped the letters that waited.
 const comparison = (query: Record<string, string> = {}): Root => ({ fixture: 'combobox-comparison', query });
 /** The place of an element that has come to rest under the point. */
 async function placeOf(target: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
@@ -1185,6 +1185,32 @@ for (const delay of [100, 200]) {
     await page.waitForTimeout(6 * delay);
     return fixture;
   };
+
+  test(`port: a mouse press on an item that shows a hint while it is highlighted chooses that item: ${speed}`, { tag: '@coverage' }, async ({ page, mode }) => {
+    const fixture = await start(page, mode, comparison({ hint: 'true' }));
+    await page.keyboard.press('ArrowDown');
+    const item = page.getByRole('option', { name: /^Lisbon/ });
+    const { x, y, width, height } = await placeOf(item);
+    await page.waitForTimeout(6 * delay);
+    await page.mouse.move(x + width / 2, y + height / 2, { steps: 4 });
+    await page.mouse.down();
+    await expect(item).toHaveText(/Enter chooses it/);
+    await page.mouse.up();
+
+    await endsAs(page, fixture, { text: 'Lisbon', value: 'Lisbon:item-press' }, LATER);
+  });
+
+  // The page still shows Oslo where C# has Lima already. On WebAssembly the list has changed by the press, which is on Lima.
+  test(`port: a press on an item without a key right behind a letter chooses that item or none: ${speed}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const fixture = await start(page, mode, comparison({ keyless: 'true' }));
+    await page.keyboard.press('ArrowDown');
+    const { x, y, width, height } = await placeOf(page.getByRole('option').nth(1));
+    await page.waitForTimeout(6 * delay);
+    await page.keyboard.press('l');
+    await page.mouse.click(x + width / 2, y + height / 2);
+
+    await endsAs(page, fixture, mode === 'server' ? { text: 'l', value: '', open: true } : { text: 'Lima', value: 'Lima:item-press' }, LATER);
+  });
 
   // On rc.2's Server the letter joins the text the arrow has still to replace.
   test(`port: a letter behind an arrow is there after a press on the padding of the list: ${speed}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {

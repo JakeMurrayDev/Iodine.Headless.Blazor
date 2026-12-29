@@ -4018,6 +4018,116 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         expect([removed, downs.length]).toEqual([expected, name.startsWith('it stays') ? 1 : 0]);
       });
 
+      // The review of 2026-12-29: an item that shows a hint while it is highlighted has another text by the click, and so has an element Blazor
+      // uses again for another item. The page can't tell the two apart, so C# hears of the press ahead of its click and has the last word.
+      describe('on an item whose text changes meanwhile', () => {
+        const pressed = (texts = ['Bern', 'Oslo', 'Lima'], synchronous = false) => {
+          const { harness, clicks, fake } = setupList(texts, {}, synchronous);
+          const items = texts.map((_, index) => harness.item(index));
+          // What C# hears, in order: the reports, without their number, and the clicks.
+          const heard: unknown[] = [];
+          const numbers = new Set<number>();
+          let taken = 0;
+          const take = (): void => {
+            const reports = fake.reports.filter(({ method }) => method.startsWith('OnItemPress'));
+            reports.slice(taken).forEach(({ method, payload }) => {
+              const { number, ...rest } = payload as { number: number };
+              numbers.add(number);
+              heard.push([method, rest]);
+            });
+            taken = reports.length;
+          };
+          items.forEach((item, index) => item.addEventListener('click', () => {
+            take();
+            heard.push(`click ${index}`);
+          }));
+          const mouse = (type: string, target: Element, clientX = 0): boolean => target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, detail: 1, clientX }));
+          start(items[1]!);
+          mouse('mousedown', items[1]!);
+          take();
+          const end = (target: Element, clientX?: number): void => ['mouseup', 'click'].forEach((type) => mouse(type, target, clientX));
+          return { items, clicks, fake, heard, numbers, end, began: ['OnItemPress', { id: items[1]!.id }] };
+        };
+
+        it.each([
+          ['shows a hint', 'Oslo, Enter chooses it', 0],
+          ['has a shorter text', 'Os', 0],
+          ['shows another item', 'Oslo Nord', 0],
+          ['shows another item, with a finger that moves on it', 'Oslo Nord', 30],
+        ])('port: on Server the click on an item that %s by then goes to C#, which hears first that the text has changed', async (_, text, clientX) => {
+          const { items, fake, heard, numbers, end, began } = pressed();
+          await fake.line.send(() => undefined);
+          items[1]!.textContent = text;
+          end(items[1]!, clientX);
+
+          expect([heard, numbers.size]).toEqual([[began, ['OnItemPressEnd', { id: null, changed: true }], 'click 1'], 1]);
+        });
+
+        it.each([
+          ['ahead of C#\'s answer to the press names the press again, which can have been lost', false, [['OnItemPressEnd', { id: null, changed: false }]]],
+          ['behind it needs no second message', true, []],
+        ])('port: on Server a click %s', async (_, answered, expected) => {
+          const { items, fake, heard, end, began } = pressed();
+          if (answered) {
+            await fake.line.send(() => undefined);
+          }
+          end(items[1]!);
+
+          expect(heard).toEqual([began, ...expected, 'click 1']);
+        });
+
+        it('port: on Server C# hears of the click the page makes on the element that shows the item by then', () => {
+          const { items, heard, end, began } = pressed();
+          ['Oslo', 'Lima', 'Rome'].forEach((text, index) => (items[index]!.textContent = text));
+          end(items[1]!);
+
+          expect(heard).toEqual([began, ['OnItemPressEnd', { id: items[0]!.id, changed: false }], 'click 0']);
+        });
+
+        it('port: on Server an item that moved away and shows a hint gets its click', () => {
+          const { items, heard, end, began } = pressed();
+          items[1]!.textContent = 'Oslo, Enter chooses it';
+          end(items[2]!);
+
+          expect(heard).toEqual([began, ['OnItemPressEnd', { id: items[1]!.id, changed: true }], 'click 1']);
+        });
+
+        it('port: on Server an item that shows a hint gets its click, also where another one had the same text at the press', () => {
+          const { items, heard, end, began } = pressed(['Oslo', 'Oslo', 'Lima']);
+          items[1]!.textContent = 'Oslo, Enter chooses it';
+          end(items[1]!);
+
+          expect(heard).toEqual([began, ['OnItemPressEnd', { id: null, changed: true }], 'click 1']);
+        });
+
+        it('port: on Server an element that has another id by then gets no click of the browser\'s', () => {
+          const { items, heard, end, began } = pressed();
+          items[1]!.id = 'another';
+          items[1]!.textContent = 'Lima';
+          end(items[1]!);
+
+          expect(heard).toEqual([began]);
+        });
+
+        it('port: on Server an item without an id, of which C# can be told nothing, gets no click once its text has changed', { tags: ['coverage'] }, () => {
+          const { harness, clicks, fake } = setupList(['Bern', 'Oslo']);
+          harness.item(1).removeAttribute('id');
+          start(harness.item(1));
+          harness.item(1).textContent = 'Lima';
+          end(harness.item(1));
+
+          expect([clicks, fake.reports.filter(({ method }) => method.startsWith('OnItemPress'))]).toEqual([[], []]);
+        });
+
+        it('port: on WebAssembly a press on an item reports nothing more', { tags: ['coverage'] }, () => {
+          const { items, heard, end } = pressed(undefined, true);
+          items[1]!.textContent = 'Oslo, Enter chooses it';
+          end(items[1]!);
+
+          expect(heard).toEqual(['click 1']);
+        });
+      });
+
       // The review of 2026-12-29: a mouse is still where a finger is not, so one that has slid off by less than 10 pixels has left the control.
       describe('of a mouse', () => {
         const place = (element: Element, left: number, top: number, width: number, height: number): void => {
