@@ -890,7 +890,7 @@ describe('typeahead before the list attaches (port)', () => {
   });
 
   // A Select's popup stays in the page. A menu's goes, and Blazor gives the focus back in a later task: a key between the two would be the page's.
-  it("port: on WebAssembly the keys behind an Escape that a menu's list held act on nothing", { tags: ['coverage'] }, async () => {
+  it("port: on WebAssembly the keys behind an Escape that a menu's list held act on nothing", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: false });
     let attaches = false;
     const harness = menu({
