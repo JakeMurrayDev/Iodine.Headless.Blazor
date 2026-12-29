@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { delayCircuit } from './helpers';
+import { delayCircuit, delayCircuitMessages } from './helpers';
 import { recorded } from './combobox.helpers';
 import { expect, test } from './helpers/test';
 
@@ -9,8 +9,8 @@ import { expect, test } from './helpers/test';
 
 const CITIES = 'Bern|Oslo|Lima|Lisbon|Bergen|Lille|Elis';
 
-/** The root, the keys and presses (`@<test id>`, `#<name>` for a chip's remove button, `%<name>` for an option; `!<test id>` puts the focus there, `~<test id>` waits for it), what the form sends and what C# has heard by then; and the milliseconds a step at which rc.2 has the row right on Server too. */
-const rows: [Record<string, string>, string, string, string, number?][] = [
+/** The root, the keys and presses (`@<test id>`, `#<name>` for a chip's remove button, `%<name>` for an option; `!<test id>` puts the focus there, `~<test id>` waits for it), what the form sends and what C# has heard by then; the milliseconds a step at which rc.2 has the row right on Server too; and the milliseconds in which C#'s messages reach the page as one, as a busy server's do. */
+const rows: [Record<string, string>, string, string, string, (number | undefined)?, number?][] = [
   [{}, 'l ArrowDown Enter @submit', 'city=Oslo', 'Oslo:item-press'],
   [{}, 'l ArrowDown Enter Tab Enter', 'city=Oslo', 'Oslo:item-press'],
   [{}, 'l ArrowDown Enter Enter', 'city=Oslo', 'Oslo:item-press'],
@@ -29,6 +29,9 @@ const rows: [Record<string, string>, string, string, string, number?][] = [
   // The first choice closes the popup, and the next `Enter` opens it again from the trigger. The Tab comes behind the second choice (ADR 04 Amendments
   // 2026-12-26, "a Tab behind a second choice, with the input in the popup").
   [{ popupInput: 'true', trigger: 'true' }, '!trigger Enter l ArrowDown Enter Enter l ArrowDown ArrowDown Enter Tab Enter', 'city=Lima', 'Lima:item-press'],
+  // The answer to the first choice comes with the close, ahead of the focus's way back (ADR 04 Amendments 2026-12-29, "an answer that comes with
+  // the close, with the input in the popup").
+  [{ popupInput: 'true', trigger: 'true' }, '!trigger Enter l ArrowDown Enter Enter l ArrowDown ArrowDown Enter Tab Enter', 'city=Lima', 'Lima:item-press', undefined, 20],
   // A letter on the closed trigger chooses (ADR 04 Amendments 2026-12-24, "a submission waits for a letter that chooses on a closed
   // ComboboxTrigger").
   [{ popupInput: 'true', trigger: 'true' }, '!trigger o @submit', 'city=Oslo', 'Oslo:none', 220],
@@ -60,12 +63,12 @@ async function watchSubmits(page: Page): Promise<() => Promise<string[]>> {
   return () => page.evaluate(() => (window as unknown as { sent: string[] }).sent);
 }
 
-for (const [query, steps, sent, heard, inRc2] of rows) {
+for (const [query, steps, sent, heard, inRc2, frameMs] of rows) {
   for (const [pace, delay] of [[30, 50], [75, 100], [220, 100]] as const) {
     const root = Object.entries(query).map(([name, value]) => `${name}=${value}`).join(' ') || 'one value';
-    test(`port: ${root}: ${steps}: the form sends "${sent}": ${pace} ms a step, ${delay} ms each way`, { tag: pace === inRc2 ? '@coverage' : '@coverage-wasm' }, async ({ page, mode }) => {
+    test(`port: ${root}: ${steps}: the form sends "${sent}": ${pace} ms a step, ${delay} ms each way${frameMs === undefined ? '' : ', messages joined'}`, { tag: pace === inRc2 ? '@coverage' : '@coverage-wasm' }, async ({ page, mode }) => {
       if (mode === 'server') {
-        await delayCircuit(page, delay);
+        await (frameMs === undefined ? delayCircuit(page, delay) : delayCircuitMessages(page, delay, 'no message has this text', 0, frameMs));
       }
       await page.goto(`/${mode}/combobox-root-b?${new URLSearchParams({ items: CITIES, form: 'true', name: 'city', ...query })}`);
       const fixture = page.locator('[data-fixture="combobox-root-b"][data-interactive="true"][data-attached="true"]');

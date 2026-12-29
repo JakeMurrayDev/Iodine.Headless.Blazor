@@ -3840,6 +3840,64 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       await vi.waitFor(() => expect(heard).toEqual(open ? ['Enter 1'] : ['Enter 1', 'ArrowDown 1', 'Tab 1', 'Enter 2']));
     });
 
+    // ADR 04 Amendments 2026-12-29, "an answer that comes with the close, with the input in the popup": a busy server's render and its answer to the
+    // Enter come in one frame, ahead of the focus's way back, and the next key ran in the input of the closed popup.
+    it('port: on Server the keys behind an Enter that closed the popup around the input wait for the focus to go back, also with C#\'s answer there', async () => {
+      const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo'], { insidePopup: true });
+      const input = harness.reference as HTMLInputElement;
+      const trigger = document.createElement('button');
+      document.body.append(trigger);
+      cleanups.push(() => trigger.remove());
+      const heard: string[] = [];
+      trigger.addEventListener('keydown', ({ key }) => heard.push(`${key} trigger`));
+      input.addEventListener('keydown', ({ key }) => heard.push(`${key} input`));
+      input.focus();
+      typeInto(input, 'l');
+      ['ArrowDown', 'Enter', 'Enter', 'l', 'ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+      answer(handle, fake, { ...state, listId, insidePopup: true, inputAck: 1, value: 'l', valueRevision: 1 });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      heard.length = 0;
+      harness.setOpen(false);
+      answerAll(handle, fake, { ...state, listId, insidePopup: true, open: false, inputAck: 1, value: 'l', valueRevision: 1 });
+      const before = [...heard];
+      trigger.focus();
+
+      await vi.waitFor(() => expect([before, heard]).toEqual([[], ['Enter trigger', 'l trigger', 'ArrowDown trigger', 'Enter trigger']]));
+    });
+
+    it.each(['while it fades', 'after a short fade'])('port: on Server the keys behind an Enter that closed the popup around the input run in it where the popup fades out: %s', async (when) => {
+      const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo'], { insidePopup: true });
+      const input = harness.reference as HTMLInputElement;
+      const popup = document.createElement('div');
+      let ends = (): void => {};
+      const fade = { effect: { getTiming: () => ({ duration: 1, iterations: 1 }) }, playState: 'running', finished: new Promise<void>((resolve) => { ends = resolve; }) };
+      popup.getAnimations = () => (popup.hasAttribute('data-closed') && fade.playState === 'running' ? [fade as unknown as Animation] : []);
+      input.replaceWith(popup);
+      popup.append(input);
+      const exit = { mounted: true, status: null, enableIdleState: false, deferEndingState: false, keepMounted: true, hiddenUntilFound: false, hiddenWhenUnmounted: true, suppressEndingStyle: false, reportOpenComplete: false, revealOnBeforeMatch: false, unmountRequests: 0, externalExit: false, openSelector: null };
+      const transitions = attachTransitions(popup, JSON.stringify({ ...exit, open: true }), createFakeTwin().twin);
+      cleanups.push(() => { transitions.dispose(); popup.remove(); });
+      const heard: string[] = [];
+      input.focus();
+      typeInto(input, 'l');
+      ['ArrowDown', 'Enter', 'ArrowDown'].forEach((key) => keyDown(input, key));
+      answer(handle, fake, { ...state, listId, insidePopup: true, inputAck: 1, value: 'l', valueRevision: 1 });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      input.addEventListener('keydown', ({ key }) => heard.push(key));
+      harness.setOpen(false);
+      popup.setAttribute('data-closed', '');
+      transitions.update(JSON.stringify({ ...exit, open: false }));
+      if (when === 'after a short fade') {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        fade.playState = 'finished';
+        ends();
+        await new Promise((resolve) => setTimeout(resolve, 80));
+      }
+      answerAll(handle, fake, { ...state, listId, insidePopup: true, open: false, inputAck: 1, value: 'l', valueRevision: 1 });
+
+      expect(heard).toEqual(['ArrowDown']);
+    });
+
     // An application can give the dialog an id of its own. Blazor marks an element of the application's with classes, and builds one otherwise.
     it.each([
       ['the usual id', (dialog: HTMLElement) => { dialog.id = 'components-reconnect-modal'; }],

@@ -57,7 +57,7 @@ import {
   watchPressRequest,
 } from './interactions';
 import type { Platform } from './platform';
-import { holdExit } from './transitions';
+import { getFiniteAnimations, holdExit } from './transitions';
 import {
   createTwinChannel,
   disposeOnLost,
@@ -433,6 +433,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   let openPending = false;
   // The last text, when it was typed in the popup around the input after that popup had closed (`holdExit`).
   let exitTextSeq = 0;
+  // The last Enter, when the popup around the input has faded out behind it.
+  let fadedBehind: KeyboardEvent | null = null;
   // The report whose open is in flight (the independent review, 2026-12-01): an update that acknowledges it while the popup is
   // closed is C#'s answer without the open (C# sends the typed change's text once it has decided the open).
   let openingSeq = 0;
@@ -1409,13 +1411,26 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
         !textAwaitsAnswer() &&
         ((last !== null && typesText(last) && typesText(key)) || (key.key === 'Escape' && !escapeCloses && !escapedSinceText && !mayPass(key) && answeredSeq() < seq && openedForText()))));
 
+  // The popup around the input, once an Enter that waited here has closed it. ADR 04 Amendments 2026-12-29, "an answer that comes with the close,
+  // with the input in the popup": the keys behind that Enter meet the input while the popup fades out. Without an animation the focus goes back
+  // to the trigger, where in Base UI it was by the next key, and C#'s answer can be here before the page knows which of the two it is.
+  const closedAround = (): InteractionSession | null =>
+    popupAround !== null && !popupAround.open && lastEnter !== null && heldEnters.length === 0 && !isListKeyHeld(element, lastEnter) ? popupAround : null;
+  const awaitsReturn = (): boolean => {
+    if (left !== null || closedAround() === null || fadedBehind === lastEnter) {
+      return false;
+    }
+    const popup = closest(element, '[data-closed]');
+    return typeof popup?.getAnimations !== 'function' || getFiniteAnimations(popup).length === 0;
+  };
+
   // Runs the keys that wait as new keydowns, each once the one before it has settled.
   const runWaitingKeys = (): void => {
     if (options.disabled) {
       // The keys behind the one the application answered by disabling the input reach nothing in Base UI.
       waitingKeys = [];
     }
-    if (running || waitingKeys.length === 0 || !canRun(waitingKeys[0]!, null)) {
+    if (running || waitingKeys.length === 0 || awaitsReturn() || !canRun(waitingKeys[0]!, null)) {
       return;
     }
     // The list has moved its highlight, and an Enter chooses the item the input names, which C# renders.
@@ -1992,11 +2007,10 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     // answers none of them. A window that loses the focus keeps the input its active element, and Blazor's own dialog of a lost connection
     // answers nothing.
     const answers = answeredSeq() < seq || answeredNumber() < actNumber || escapeCloses;
-    const moves =
-      !queues ||
-      personMoves ||
-      (!element.disabled && (!answers || activeElement(doc) === element)) ||
-      isInConnectionDialog(event.relatedTarget as Element | null);
+    const person = !queues || personMoves || isInConnectionDialog(event.relatedTarget as Element | null);
+    // The way back from a popup that an Enter closed comes behind C#'s answer where both are in one frame.
+    const around = person || running || activeElement(doc) === element ? null : closedAround();
+    const moves = person || (around === null && !element.disabled && (!answers || activeElement(doc) === element));
     // An Enter typed before the focus left chose its item first, as in Base UI, so the list still runs the keys it holds.
     const chooses = moves && (heldEnters.length > 0 || (lastEnter !== null && isListKeyHeld(element, lastEnter)));
     const waits = moves && !running && queues && (chooses || waitingKeys.some(changesValue));
@@ -2011,9 +2025,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       writeWaitingText();
       const keys = waitingKeys;
       dropKeys();
-      // An Enter that waited here closed the popup around the input, whose focus goes back: in Base UI it had by the next key.
-      if (!moves && !running && popupAround !== null && !popupAround.open && lastEnter !== null && heldEnters.length === 0 && !isListKeyHeld(element, lastEnter)) {
-        holdKeysBehindChoice(popupAround, () => false);
+      if (around !== null) {
+        holdKeysBehindChoice(around, () => false);
         keepBehindEscape(doc, runElsewhere(keys).map((key) => ({ key, up: true })));
       }
       if (!moves) {
@@ -2118,7 +2131,12 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // The keys that wait meet the input of a popup that fades out, also those from before its close. A text typed there since opens it again.
   const stopExitHold = channel.synchronous
     ? null
-    : holdExit(element, (animated) => options.insidePopup === true && ((animated && waitingKeys.length > 0) || (exitTextSeq !== 0 && exitTextSeq === seq && openPending)));
+    : holdExit(element, (animated) => {
+        if (animated) {
+          fadedBehind = lastEnter;
+        }
+        return options.insidePopup === true && ((animated && waitingKeys.length > 0) || (exitTextSeq !== 0 && exitTextSeq === seq && openPending));
+      });
   let stopPressGate: (() => void) | null = null;
   (element as ComboboxElement)[pressGateKey] = holdPress;
   (element as ComboboxElement)[removalGateKey] = holdRemoval;
