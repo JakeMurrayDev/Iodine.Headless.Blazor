@@ -69,10 +69,11 @@ export function isBehindBackdropOf(trigger: Element, target: Element): boolean {
 
 /**
  * The controls a press on which only acts once it is over, so it can be made again behind the keys before it. Not a text field, where the
- * browser puts the caret, nor a thumb, a `select` or a color, whose press begins something.
+ * browser puts the caret, nor a thumb, a `select` or a color, whose press begins something. An element with the role `combobox` can be a text
+ * field, or hold one; a Select's trigger that is no native button takes the focus itself.
  */
 export const PRESSED_CONTROLS =
-  'a[href], button, summary, input:is([type="button"], [type="checkbox"], [type="image"], [type="radio"], [type="reset"], [type="submit"]), [role="button"], [role="checkbox"], [role="option"], [role="radio"], [role="switch"], [role="tab"]';
+  'a[href], button, summary, input:is([type="button"], [type="checkbox"], [type="image"], [type="radio"], [type="reset"], [type="submit"]), [role="button"], [role="checkbox"], [role="combobox"][tabindex]:not(input, textarea, [contenteditable]), [role="option"], [role="radio"], [role="switch"], [role="tab"]';
 
 /** The most keys a held press keeps before the repeats of a key that types nothing no longer join them, as behind an Escape. */
 const MAX_KEYS_BEHIND_PRESS = 64;

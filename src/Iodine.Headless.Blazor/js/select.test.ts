@@ -1721,6 +1721,39 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     heldChoice.value = false;
   });
 
+  // ADR 04 Amendments 2026-12-30, "a Select's trigger that is no native button, behind a choice": its role is `combobox`, as an input's can be.
+  /** Presses an element of the page behind a choice the list holds, and tells whether it heard the press before the choice has run; it does behind it. */
+  async function pressBehindChoice(markup: string, pressed: string): Promise<boolean> {
+    const trigger = document.createElement('button');
+    const page = document.createElement('div');
+    page.innerHTML = markup;
+    document.body.append(trigger, page);
+    const target = page.querySelector<HTMLElement>(pressed)!;
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => target });
+    handles.push(attach(trigger, JSON.stringify({ part: TRIGGER_PART, open: false }), createFakeTwin().twin, []));
+    const heard = vi.fn();
+    target.addEventListener('mousedown', heard);
+    heldChoice.value = true;
+    press(target);
+    await frame();
+    const before = heard.mock.calls.length === 1;
+    heldChoice.value = false;
+    await vi.waitFor(() => expect(heard).toHaveBeenCalledTimes(1));
+    return before;
+  }
+
+  it("port: on Server a press on a Select's trigger that is no native button waits for the choice a list still holds", async () => {
+    expect(await pressBehindChoice('<div role="combobox" tabindex="0"></div>', 'div')).toBe(false);
+  });
+
+  it.each([
+    ["a Combobox's input", '<input role="combobox">', 'input'],
+    ['an input in an element with the role', '<div role="combobox"><input></div>', 'input'],
+    ["an application's own editor", '<div role="combobox" tabindex="0" contenteditable="true"></div>', 'div'],
+  ])('port: on Server a press on %s waits for no choice a list still holds', { tags: ['coverage'] }, async (_, markup, pressed) => {
+    expect(await pressBehindChoice(markup, pressed)).toBe(true);
+  });
+
   it.each([
     ['Enter', false, ['button keydown Enter', 'button click', 'button keydown p']],
     [' ', false, ['button keydown  ', 'button click', 'button keydown p']],

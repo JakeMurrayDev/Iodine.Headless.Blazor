@@ -359,13 +359,10 @@ describe('held-press: a key that waits, and its release', () => {
   });
 
   // An item of a list clicks on the keydown of a Space. A trigger's click has opened the menu by then and focused its first item.
-  it.each([
-    ['as it runs', 0],
-    ['after two repeats', 2],
-  ])('port: on Server a Space still down %s, behind a held press, opens a menu and chooses nothing of it', async (_, repeats) => {
+  async function holdsSpaceOn(opener: HTMLElement, role: string, repeats: number): Promise<void> {
     const { button } = setUp();
-    const opener = show(document.createElement('button'), 300);
-    const item = show(Object.assign(document.createElement('div'), { role: 'menuitem', tabIndex: -1 }), 400);
+    show(opener, 300);
+    const item = show(Object.assign(document.createElement('div'), { role, tabIndex: -1 }), 400);
     handles.push(attachButton(item, JSON.stringify({ disabled: false, native: false, composite: true }), createFakeTwin().twin));
     let chosen = 0;
     item.addEventListener('click', () => (chosen += 1));
@@ -391,6 +388,22 @@ describe('held-press: a key that waits, and its release', () => {
     key(item, 'keydown');
     key(item, 'keyup');
     expect(chosen).toBe(1);
+  }
+
+  it.each([
+    ['as it runs', 0],
+    ['after two repeats', 2],
+  ])('port: on Server a Space still down %s, behind a held press, opens a menu and chooses nothing of it', (_, repeats) =>
+    holdsSpaceOn(document.createElement('button'), 'menuitem', repeats));
+
+  // ADR 04 Amendments 2026-12-30, "a Select's trigger that is no native button, behind a choice": its role is `combobox`, not `button`.
+  it.each([
+    ['as it runs', 0],
+    ['after two repeats', 2],
+  ])('port: on Server a Space still down %s, behind a held press, opens a list from a trigger that is no native button and chooses nothing of it', (_, repeats) => {
+    const trigger = Object.assign(document.createElement('div'), { role: 'combobox', tabIndex: 0 });
+    handles.push(attachButton(trigger, JSON.stringify({ disabled: false, native: false, composite: false }), createFakeTwin().twin));
+    return holdsSpaceOn(trigger, 'option', repeats);
   });
 
   it('port: on Server a Space still down after it ran in a text goes on typing', async () => {

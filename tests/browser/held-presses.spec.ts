@@ -189,6 +189,49 @@ for (const [pace, delay] of [[15, 100], [40, 150]] as const) {
   }
 }
 
+// ADR 04 Amendments 2026-12-30, "a Select's trigger that is no native button, behind a choice": the Space opened the list as it ran again, still down,
+// and its repeats chose the item with the focus.
+for (const trigger of ['select', 'select-div']) {
+  test(`port: a Space held down on ${trigger}, behind a choice and a press, opens the list and chooses nothing`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+    await openScenario(page, mode, 'scenario-keys');
+    await page.waitForTimeout(700);
+    // A button of the application's, right before the trigger.
+    await page.evaluate((id) => {
+      document.getElementById(id)!.insertAdjacentHTML('beforebegin', '<button type="button" id="own" style="position: fixed; top: 500px; left: 800px; width: 80px; height: 40px">Own</button>');
+    }, trigger);
+    await page.locator('#combobox').focus();
+    if (circuit !== null) {
+      circuit.oneWayMs = 100;
+    }
+    for (const key of ['l', 'ArrowDown', 'Enter']) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(15);
+    }
+
+    await page.mouse.click(840, 520);
+    await page.keyboard.press('Tab');
+    // Each `down` of a key that is down already is a repeat of it, as the keyboard makes them.
+    const repeat = async (): Promise<void> => {
+      await page.keyboard.down('Space');
+      await page.waitForTimeout(30);
+    };
+    if (circuit !== null) {
+      // The page runs the Space that waited while the person holds it. Without a wait the list opens as the Space comes up.
+      await expect.poll(async () => (await repeat(), page.evaluate(() => document.activeElement?.getAttribute('role')))).toBe('option');
+    }
+    for (let more = 0; more < 20; more += 1) {
+      await repeat();
+    }
+    await page.keyboard.up('Space');
+
+    await expect(page.getByLabel('Opens')).toHaveText('+combobox -combobox +select');
+    await page.waitForTimeout(600);
+    await expect(page.getByLabel('Ran')).toHaveText('Berlin');
+    await expect(page.getByLabel('Opens')).toHaveText('+combobox -combobox +select');
+  });
+}
+
 // ADR 04 Amendments 2026-12-29, "what a held press cannot make again" and "a held press inside a shadow root". The controls are the page's own.
 test.describe('what comes behind a choice made with Enter', () => {
   const AT = 'position: fixed; top: 500px; width: 100px; height: 40px; left:';
