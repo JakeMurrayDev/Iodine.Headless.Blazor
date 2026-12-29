@@ -303,7 +303,7 @@ function endOnControl(win: Window, press: PointerEvent, on: PressedControl): voi
     // A mouse that leaves a control before its release takes the press back.
     if ((stands && (under === on.control || hasSlidOff(event))) || Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) >= SAME_POINT) {
       if (event.type === 'click' && under !== null) {
-        on.ends?.(null, !says);
+        on.ends?.(null, on.saysOf(on.control) !== on.says);
       }
       return;
     }

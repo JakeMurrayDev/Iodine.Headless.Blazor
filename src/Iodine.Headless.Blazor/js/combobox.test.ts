@@ -4113,6 +4113,14 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
           expect(heard).toEqual([began]);
         });
 
+        it('port: on Server an element that has another id and the same text by then has not changed for C#, where the browser clicks it under a finger that moves on it', () => {
+          const { items, heard, end, began } = pressed();
+          items[1]!.id = 'another';
+          end(items[1]!, 30);
+
+          expect(heard).toEqual([began, ['OnItemPressEnd', { id: null, changed: false }], 'click 1']);
+        });
+
         it.each([['has changed where its picture has', 'fr', true], ['has not changed with the same picture', 'de', false]])('port: on Server an item without a text %s', (_, flag, changed) => {
           const show = (item: Element, name: string): string => (item.innerHTML = `<img src="data:,${name}">`);
           const { items, heard, end, began } = pressed(undefined, false, (all) => all.forEach((item, index) => show(item, ['ch', 'de', 'pe'][index]!)));

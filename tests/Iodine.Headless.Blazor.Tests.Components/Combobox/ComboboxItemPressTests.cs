@@ -321,6 +321,23 @@ public sealed class ComboboxItemPressTests : IDisposable
         Assert.Equal(expected, Chosen<string>(screen));
     }
 
+    // C# knows such items by their elements only, which Blazor uses again. The text is what tells them apart.
+    [Theory(DisplayName = "port: on Server an item without a value runs its command while the page shows the same text, and no other one's")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task An_item_without_a_value_runs_its_own_command(bool autocomplete, bool changed)
+    {
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> names = Screen<string>(["Send", "Save"], autocomplete, template: new(HasValue: false));
+        await PressAndClickAsync(names, ["Send", changed ? "Delete all" : "Save"], onTheWay: false, changed);
+        IRenderedComponent<BusyScreen<IReadOnlyList<int>>> numbers = Screen<int>([1, 2], autocomplete, template: new(HasValue: false));
+        await PressAndClickAsync(numbers, [1, changed ? 3 : 2], onTheWay: false, changed);
+
+        Assert.Equal(changed ? [] : ["Save", "2"], clicked);
+    }
+
     // Blazor sends nothing again after a connection that dropped and came back. The page names the press again ahead of its click.
     [Fact(DisplayName = "port: on Server a press that was lost with the connection chooses nothing, and the next one chooses its item")]
     [Trait("Requirement", "CMB-PTR-04")]

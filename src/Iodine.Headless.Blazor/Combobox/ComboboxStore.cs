@@ -1114,7 +1114,13 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
             return item.ShowsOwnValue && (pages || !string.Equals(press.Id, item.Registration.Id, StringComparison.Ordinal));
         }
 
-        return IsSameItem(RenderedValueOf(item), press.Shown) || (!press.Changed && item.ShowsOwnValue && IsMadeAnew(press.Shown, pressed));
+        // Items without a value, as commands are, are told apart by their text alone.
+        ItemSlot<TValue> own = RenderedValueOf(item);
+        bool has = own.Present && !ValueNull.IsNull(own.Value);
+        bool had = press.Shown.Present && !ValueNull.IsNull(press.Shown.Value);
+        return has && had
+            ? IsSameItem(own.Value, press.Shown.Value) || (!press.Changed && item.ShowsOwnValue && IsMadeAnew(press.Shown.Value, pressed))
+            : has == had && !press.Changed;
     }
 
     /// <summary>Selects or toggles an item, as an item press does.</summary>
@@ -2175,19 +2181,18 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
     }
 
     // By the root's comparison, or by what the values hold where an application's render makes them anew.
-    private bool IsSameItem(ItemSlot<TValue> item, ItemSlot<TValue> pressed) =>
-        item.Present == pressed.Present
-        && (!item.Present || ItemEquality.Compare(item.Value, pressed.Value, inputs.IsItemEqualToValue) || EqualityComparer<TValue>.Default.Equals(item.Value, pressed.Value));
+    private bool IsSameItem(TValue item, TValue pressed) =>
+        ItemEquality.Compare(item, pressed, inputs.IsItemEqualToValue) || EqualityComparer<TValue>.Default.Equals(item, pressed);
 
     // Whether the value is an object no item has any more, so that only the text can tell the one made in its place. A record or a value type that holds
     // something else is another item where it is in another element than the pressed one, and another string, number or Guid always is.
-    private bool IsMadeAnew(ItemSlot<TValue> pressed, bool isInItsElement) =>
+    private bool IsMadeAnew(TValue pressed, bool isInItsElement) =>
         inputs.IsItemEqualToValue is null
-        && pressed.Value is { } value
+        && pressed is { } value
         && Type.GetTypeCode(value.GetType()) == TypeCode.Object
         && value is not Guid
         && (isInItsElement || (!typeof(TValue).IsValueType && value is not IEquatable<TValue>))
-        && !itemValues.ContainsValue(pressed.Value);
+        && !itemValues.ContainsValue(pressed);
 
     // The item the page shows under an id, which a render on its way can have given to another one.
     private ComboboxCompositeItem<TValue>? ShownItem(string? id, out ItemSlot<TValue> shown)
