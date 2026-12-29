@@ -1212,6 +1212,24 @@ for (const delay of [100, 200]) {
     await endsAs(page, fixture, mode === 'server' ? { text: 'l', value: '', open: true } : { text: 'Lima', value: 'Lima:item-press' }, LATER);
   });
 
+  // Commands have no `Value`, so C# asks the page whether the item it has the click for still shows the text that was pressed. The letter behind the
+  // press comes behind the command, which empties the input; on rc.2's Server the `l` stayed.
+  for (const keyed of [true, false]) {
+    test(`port: a press on a command with${keyed ? '' : 'out'} a key right behind a letter runs that command${keyed ? '' : ' or none'}: ${speed}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      const fixture = await start(page, mode, comparison({ commands: 'true', ...(keyed ? {} : { keyless: 'true' }) }));
+      await page.keyboard.press('ArrowDown');
+      const { x, y, width, height } = await placeOf(page.getByRole('option').nth(1));
+      await page.waitForTimeout(6 * delay);
+      await page.keyboard.press('l');
+      await page.mouse.click(x + width / 2, y + height / 2);
+      await page.keyboard.press('x');
+
+      const runs = mode === 'wasm' ? ['run=Lima'] : keyed ? ['run=Oslo'] : [];
+      await endsAs(page, fixture, runs.length > 0 ? { text: 'x', value: 'null:item-press', open: true } : { text: 'lx', value: '', open: true }, LATER);
+      expect(await recorded(fixture, 'data-app')).toEqual(runs);
+    });
+  }
+
   // On rc.2's Server the letter joins the text the arrow has still to replace.
   test(`port: a letter behind an arrow is there after a press on the padding of the list: ${speed}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
     const fixture = await start(page, mode, ROOTS['mode="both"']);

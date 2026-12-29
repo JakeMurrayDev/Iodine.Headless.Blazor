@@ -13,7 +13,8 @@
       Menu and a Popover), `hop` (`app` or `js`: the next field passes the focus on to the first one, from C# or from JavaScript);
     - what the application does: `moveFocus` (`text` or `value`: it answers that change by moving the focus to the first field), `busy` (`disabled` or
       `readonly`, for `busyMs` after a choice), `own` (it keeps this value instead of the chosen one), `cancelValue`, `upper` (it writes the text in capitals);
-    - the items: `hint` (the highlighted one shows a text more, from C#), `keyless` (they have no `@key`, so Blazor uses an element again for another item);
+    - the items: `hint` (the highlighted one shows a text more, from C#), `keyless` (they have no `@key`, so Blazor uses an element again for another item),
+      `commands` (they have no `Value`; their `onclick` records `run=` and their text in `app`);
     - `chips`: `keyed` (`false`, `index`, `text` or the value), `wrap` (a chip component of the page's own that takes only the text), `byPrefix` (values
       `Bern/1` and `Bern/2` are equal), `saveMs` (it saves before it takes the values), `change` (what it makes of them); the buttons before the root change
       the values too.
@@ -287,13 +288,20 @@
             <ComboboxPopup data-testid="popup">
                 <ComboboxList TValue="string" data-testid="list">
                     <ItemContent Context="item">
-                        <ComboboxItem @key="@(QueryFlag("keyless") == true ? null : item.Value)" Value="item.Value">
-                            @item.Value
-                            @if (hinted == item.Value)
-                            {
-                                <span>, Enter chooses it</span>
-                            }
-                        </ComboboxItem>
+                        @if (QueryFlag("commands") == true)
+                        {
+                            <ComboboxItem TValue="string" @key="@(QueryFlag("keyless") == true ? null : item.Value)" @onclick="@(() => Record("app", "run=" + item.Value))">@item.Value</ComboboxItem>
+                        }
+                        else
+                        {
+                            <ComboboxItem @key="@(QueryFlag("keyless") == true ? null : item.Value)" Value="item.Value">
+                                @item.Value
+                                @if (hinted == item.Value)
+                                {
+                                    <span>, Enter chooses it</span>
+                                }
+                            </ComboboxItem>
+                        }
                     </ItemContent>
                 </ComboboxList>
             </ComboboxPopup>

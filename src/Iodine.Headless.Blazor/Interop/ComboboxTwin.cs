@@ -26,6 +26,9 @@ internal sealed class ComboboxTwin(IJSRuntime jsRuntime)
     /// <summary>Represents the decision point the chips' and the input group's handles ask before a press, the consumer's <c>onMouseDown</c> veto.</summary>
     public const string PressPoint = "press";
 
+    /// <summary>Represents the method of the input's handle that says whether the item a press's click went to still shows what it did.</summary>
+    public const string ShowsClicked = "showsClicked";
+
     /// <summary>Represents the part literal of an input's handle.</summary>
     public const string InputPart = "input";
 

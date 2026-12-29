@@ -786,6 +786,7 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         }
 
         clickHandlers.Set(consumerAttributes);
+        item!.TakeParameters();
         partId = itemId;
         explicitIndex = index;
         this.consumerAttributes = consumerAttributes;
@@ -861,17 +862,18 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         }
 
         ComboboxClickContext context = root.TakeClickContext();
-        if (!root.TakeItemPress(item!, args, context))
+        if (!root.TakeItemPress(item!, args, context, out int question))
         {
             return;
         }
 
-        if (clickHandlers.RunSynchronousPart(ClickEvent, args, services.DispatchException) || root.State.ReadOnly)
+        if (question != 0 || !root.ItemPressSettled.IsCompleted)
         {
+            await RunBehindAsync(root, question, args, context);
             return;
         }
 
-        await SelectAsync(root, EventSnapshot.FromEventArgs(args), context);
+        await RunClickAsync(root, clickHandlers, value, !NullItem, args, context);
     }
 
     /// <summary>Forwards a key to the button behavior.</summary>
@@ -954,11 +956,25 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         context.Set(Selected, index ?? -1);
     }
 
+    // By the page's answer a render can have given this item another command, so what the click runs is taken now.
+    private Task RunBehindAsync(ComboboxStore<TValue> root, int question, MouseEventArgs args, ComboboxClickContext context)
+    {
+        FieldConsumerHandlers handlers = new(ClickEvent);
+        handlers.Set(consumerAttributes);
+        (TValue own, bool present) = (value, !NullItem);
+        return root.RunItemClickAsync(question, () => RunClickAsync(root, handlers, own, present, args, context));
+    }
+
     // ComboboxItem.tsx:150-161 (commitSelection): with submitOnItemClick the selection is flushed, then the form submitted,
     // whatever the selection did.
-    private async Task SelectAsync(ComboboxStore<TValue> root, EventSnapshot @event, ComboboxClickContext context)
+    private async Task RunClickAsync(ComboboxStore<TValue> root, FieldConsumerHandlers handlers, TValue own, bool present, MouseEventArgs args, ComboboxClickContext context)
     {
-        await root.SelectAsync(value, @event, present: !NullItem, context);
+        if (handlers.RunSynchronousPart(ClickEvent, args, services.DispatchException) || root.State.ReadOnly)
+        {
+            return;
+        }
+
+        await root.SelectAsync(own, EventSnapshot.FromEventArgs(args), present, context);
         if (root.Inputs.SubmitOnItemClick)
         {
             root.RequestSubmit();

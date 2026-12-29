@@ -50,6 +50,24 @@ public sealed class InteropWatchTests
         Assert.Equal(["""{"threshold":2}""", """{"threshold":2}""", """{"threshold":3}""", """{"threshold":4}"""], page.Arguments.Skip(1).Select(arguments => arguments[0]));
     }
 
+    // By a second question the page could show what C# did not ask about.
+    [Fact(DisplayName = "port: a question the connection took is answered with no and not sent again, and the next one is asked")]
+    [Trait("Requirement", "ADR04-handle-reads")]
+    public async Task A_question_the_connection_took_is_answered_with_no_and_not_sent_again()
+    {
+        PageRuntime page = new();
+        TestTwin twin = new(page);
+        InteropWatch.StartForTest(page, s_tick);
+        TwinHandle<TestTwinOptions> handle = await twin.AttachAsync("base-ui-1", new TestTwinOptions { Threshold = 1 });
+
+        page.Losing = "asks";
+        bool lost = await handle.AskAsync("asks", 7).WaitAsync(s_bound, TestContext.Current.CancellationToken);
+        bool next = await handle.AskAsync("asks", 8).WaitAsync(s_bound, TestContext.Current.CancellationToken);
+
+        Assert.Equal((false, true), (lost, next));
+        Assert.Equal(["asks 1", "asks 1"], page.Calls.Where(call => call.StartsWith("asks", StringComparison.Ordinal)));
+    }
+
     [Fact(DisplayName = "port: an import the connection took is made again, and the attach follows it")]
     [Trait("Requirement", "ADR21-resend")]
     public async Task An_import_the_connection_took_is_made_again_and_the_attach_follows_it()
@@ -446,7 +464,7 @@ public sealed class InteropWatchTests
                     page.Applied = (string?)args![0];
                 }
 
-                return page.Answer(identifier, args, cancellationToken, default(TValue)!);
+                return page.Answer(identifier, args, cancellationToken, identifier == "asks" ? (TValue)(object)"yes" : default!);
             }
 
             public ValueTask DisposeAsync()

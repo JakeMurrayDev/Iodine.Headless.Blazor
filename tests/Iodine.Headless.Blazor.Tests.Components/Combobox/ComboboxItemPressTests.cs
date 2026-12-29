@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Bunit;
 using Iodine.Headless.Blazor.Interop;
 using Iodine.Headless.Blazor.Utilities;
@@ -357,6 +358,257 @@ public sealed class ComboboxItemPressTests : IDisposable
         Assert.Equal(changed ? [] : ["Save", "2"], clicked);
     }
 
+    // The page can't tell yet: the render reaches it behind the click. C#'s question reaches it behind that render.
+    [Theory(DisplayName = "port: on Server a click on an item without a value ahead of a render on its way runs its command once the page shows the same text behind that render, and no other one's")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task A_click_ahead_of_a_render_runs_the_command_the_page_still_shows(bool autocomplete, bool keyed)
+    {
+        await RunAsync<string>(["Send", "Save"], keyed ? ["Save", "Rename"] : ["Send", "Delete all"]);
+        await RunAsync<int>([1, 2], keyed ? [2, 3] : [1, 3]);
+
+        Assert.Equal(keyed ? ["Save", "2"] : [], clicked);
+
+        async Task RunAsync<T>(IReadOnlyList<T> items, IReadOnlyList<T> next)
+            where T : notnull
+        {
+            int ran = clicked.Count;
+            JSRuntimeInvocationHandler<string?> answer = Question();
+            IRenderedComponent<BusyScreen<IReadOnlyList<T>>> screen = Screen(items, autocomplete, template: new(keyed ? static item => item : null, HasValue: false));
+            await screen.InvokeAsync(() => Press(IdOf(screen, 1), 1));
+            Task click = await ClickAheadAsync(screen, 1, next);
+            Assert.Equal((1, ran), (Assert.Single(Assert.Single(answer.Invocations).Arguments), clicked.Count));
+
+            answer.SetResult(keyed ? "yes" : null);
+            await click;
+        }
+    }
+
+    // A command that was in another element as the button went down: the page clicks where it finds the text.
+    [Theory(DisplayName = "port: on Server the page's click on an item without a value asks as the browser's does")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [InlineData(true, "yes", "Save")]
+    [InlineData(true, null, "")]
+    [InlineData(false, "yes", "Save")]
+    [InlineData(false, null, "")]
+    public async Task The_pages_click_on_a_command_asks_too(bool known, string? page, string expected)
+    {
+        JSRuntimeInvocationHandler<string?> answer = Question();
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = Screen<string>(["Send", "Save"], template: new(HasValue: false));
+        string pressed = IdOf(screen, 1);
+        if (known)
+        {
+            await screen.InvokeAsync(() => Press(pressed, 1));
+        }
+
+        await screen.Instance.BeforeTheAcknowledgementAsync(["Save"], () =>
+        {
+            if (!known)
+            {
+                Press(pressed, 1);
+            }
+        });
+        await screen.InvokeAsync(() => End(IdOf(screen, 0), 1));
+        Task click = await ClickAheadAsync(screen, 0, page is null ? ["Delete all"] : ["Save"], detail: 0);
+        Assert.Empty(clicked);
+        answer.SetResult(page);
+        await click;
+
+        Assert.Equal(expected, string.Concat(clicked));
+    }
+
+    [Theory(DisplayName = "port: on Server C# asks the page nothing about an item with a value, one no render is on its way to, a disabled one, Enter and an application's click")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [Trait("Coverage", "release-readiness")]
+    [InlineData("value")]
+    [InlineData("shown")]
+    [InlineData("disabled")]
+    [InlineData("Enter")]
+    [InlineData("application")]
+    public async Task C_asks_nothing_it_knows(string act)
+    {
+        JSRuntimeInvocationHandler<string?> answer = Question();
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = Screen<string>(["Send", "Save"], template: new(static item => item, HasValue: act == "value", Disabled: act == "disabled"));
+        if (act is not "Enter" and not "application")
+        {
+            await screen.InvokeAsync(() => Press(IdOf(screen, 1), 1));
+        }
+
+        if (act == "Enter")
+        {
+            await screen.InvokeAsync(() => test.TwinOf(ComboboxTwin.InputPart).OnSelectionEvent($$"""{"event":{{ComboboxTestContext.Key("Enter")}}}"""));
+        }
+
+        if (act == "shown")
+        {
+            await ClickAsync(screen, 1);
+        }
+        else
+        {
+            await await ClickAheadAsync(screen, 1, ["Save", "Rename"], detail: act is "Enter" or "application" ? 0 : 1);
+        }
+
+        Assert.Equal((0, act == "disabled" ? string.Empty : "Save"), (answer.Invocations.Count, string.Concat(clicked)));
+    }
+
+    // The interop fails a call whose circuit has gone, and the watch cancels one the connection lost. An input that has gone can't ask.
+    [Theory(DisplayName = "port: on Server a press whose question gets no answer runs nothing, then or later, and the next press runs its command")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [InlineData("lost")]
+    [InlineData("no circuit")]
+    [InlineData("no input")]
+    public async Task A_press_without_an_answer_runs_nothing(string why)
+    {
+        JSRuntimeInvocationHandler<string?> answer = Question();
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = Screen<string>(["Send", "Save"], template: new(HasValue: false));
+        ComboboxStore store = screen.FindComponent<ComboboxRoot<string>>().Instance.Store;
+        Func<int, Task<bool>>? ask = store.AskItemPress;
+        store.AskItemPress = why == "no input" ? null : ask;
+        await screen.InvokeAsync(() => Press(IdOf(screen, 1), 1));
+        Task click = await ClickAheadAsync(screen, 1, ["Send", "Delete all"]);
+        if (why == "no circuit")
+        {
+            answer.SetException(new JSDisconnectedException("The circuit has gone."));
+        }
+        else
+        {
+            answer.SetCanceled();
+        }
+
+        await click;
+        Assert.Empty(clicked);
+        store.AskItemPress = ask;
+        JSRuntimeInvocationHandler<string?> next = Question();
+        await screen.InvokeAsync(() => Press(IdOf(screen, 0), 2));
+        click = await ClickAheadAsync(screen, 0, ["Send", "Delete all"]);
+        next.SetResult("yes");
+        await click;
+
+        Assert.Equal("Send", Assert.Single(clicked));
+    }
+
+    [Theory(DisplayName = "port: on Server what comes behind a press that waits for the page's answer comes behind its command")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [InlineData("yes")]
+    [InlineData(null)]
+    public async Task What_comes_behind_a_waiting_press_comes_behind_its_command(string? page)
+    {
+        JSRuntimeInvocationHandler<string?> answer = Question();
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = Screen<string>(["Send", "Save"], template: new(HasValue: false));
+        await screen.InvokeAsync(() => Press(IdOf(screen, 1), 1));
+        Task click = await ClickAheadAsync(screen, 1, ["Send", "Save"]);
+
+        // The page asks behind each such click whether C# is done with it: the keys and the submissions behind the press wait for that.
+        await screen.InvokeAsync(() => test.TwinOf(ComboboxTwin.InputPart).OnKeysWait("""{"event":null,"number":9,"text":8}"""));
+        Task next = Task.CompletedTask;
+        await screen.InvokeAsync(() => { next = screen.FindAll(ItemSelector)[0].ClickAsync(new MouseEventArgs()); });
+        Assert.Equal((0, 0), (clicked.Count, KeyAck()));
+
+        answer.SetResult(page);
+        await Task.WhenAll(click, next);
+
+        Assert.Equal(page is null ? ["Send"] : ["Save", "Send"], clicked);
+        screen.WaitForAssertion(() => Assert.Equal(9, KeyAck()));
+
+        int KeyAck() => test.Snap(test.ComboboxHandle, "update").Select(static call => JsonDocument.Parse((string)call.Arguments[0]!).RootElement).Select(static options => options.TryGetProperty("keyAck", out JsonElement ack) ? ack.GetInt32() : 0).DefaultIfEmpty().Max();
+    }
+
+    [Fact(DisplayName = "port: on Server a click behind a command that waited for the page's answer doesn't wait until the application has saved the change")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [Trait("Coverage", "release-readiness")]
+    public async Task A_click_does_not_wait_for_the_save_of_the_one_before()
+    {
+        TaskCompletionSource saved = new();
+        JSRuntimeInvocationHandler<string?> answer = Question();
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = Screen<string>(["Send", "Save"], template: new(HasValue: false, Chosen: "Rome", Save: () => saved.Task));
+        await screen.InvokeAsync(() => Press(IdOf(screen, 1), 1));
+        Task click = await ClickAheadAsync(screen, 1, ["Send", "Save"]);
+        Task next = Task.CompletedTask;
+        await screen.InvokeAsync(() => { next = screen.FindAll(ItemSelector)[0].ClickAsync(new MouseEventArgs()); });
+        answer.SetResult("yes");
+
+        screen.WaitForAssertion(() => Assert.Equal((2, ""), (clicked.Count, Chosen<string>(screen))));
+        Assert.Equal(["Save", "Send"], clicked);
+        saved.SetResult();
+        await Task.WhenAll(click, next);
+    }
+
+    // A phone's keyboard composes its words, so the page keeps none of them until C# has answered the press.
+    [Fact(DisplayName = "port: on Server a text typed behind a press that waits for the page's answer is there after its command, which empties the input")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [Trait("Coverage", "release-readiness")]
+    public async Task A_text_behind_a_waiting_press_stays()
+    {
+        JSRuntimeInvocationHandler<string?> answer = Question();
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = Screen<string>(["Send", "Save"], template: new(HasValue: false));
+        await screen.InvokeAsync(() => Press(IdOf(screen, 1), 1));
+        Task click = await ClickAheadAsync(screen, 1, ["Send", "Save"]);
+        await screen.InvokeAsync(() => test.TwinOf(ComboboxTwin.InputPart).OnInputChange($$"""{"text":"x","typed":true,"composing":false,"seq":1,"event":{{ComboboxTestContext.InputEvent}}}"""));
+        answer.SetResult("yes");
+        await click;
+
+        Assert.Equal(("Save", "x"), (Assert.Single(clicked), screen.FindComponent<ComboboxRoot<string>>().Instance.Store.State.InputValue));
+    }
+
+    [Theory(DisplayName = "port: on Server the command the page confirms is the one of the click, also where its item has left the list or got another command by the answer")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [Trait("Coverage", "release-readiness")]
+    [InlineData("left")]
+    [InlineData("another")]
+    public async Task The_command_is_the_one_of_the_click(string by)
+    {
+        JSRuntimeInvocationHandler<string?> answer = Question();
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = Screen<string>(["Send", "Save"], template: new(HasValue: false));
+        await screen.InvokeAsync(() => Press(IdOf(screen, 1), 1));
+        Task click = await ClickAheadAsync(screen, 1, ["Send", "Save"]);
+        await screen.Instance.BeforeTheAcknowledgementAsync(by == "left" ? ["Send"] : ["Send", "Delete all"], static () => { });
+        answer.SetResult("yes");
+        await click;
+
+        Assert.Equal("Save", Assert.Single(clicked));
+    }
+
+    [Theory(DisplayName = "port: on Server a command that waited for the page's answer clears the value, but not of a read-only root")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [InlineData(false, "")]
+    [InlineData(true, "Rome")]
+    public async Task A_command_behind_the_answer_selects_as_at_once(bool readOnly, string expected)
+    {
+        JSRuntimeInvocationHandler<string?> answer = Question();
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = Screen<string>(["Send", "Save"], template: new(HasValue: false, ReadOnly: readOnly, Chosen: "Rome"));
+        await screen.InvokeAsync(() => Press(IdOf(screen, 1), 1));
+        Task click = await ClickAheadAsync(screen, 1, ["Send", "Save"]);
+        Assert.Equal("Rome", Chosen<string>(screen));
+        answer.SetResult("yes");
+        await click;
+
+        Assert.Equal(("Save", expected), (Assert.Single(clicked), Chosen<string>(screen)));
+    }
+
+    [Fact(DisplayName = "port: on Server the failure of a command that waited for the page's answer reaches the application once")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    public async Task A_failure_behind_the_answer_reaches_the_application_once()
+    {
+        JSRuntimeInvocationHandler<string?> answer = Question();
+        Template<string> template = new(HasValue: false, Run: static _ => throw new InvalidOperationException("The command failed."));
+        IRenderedComponent<RecordingErrorBoundary> boundary = test.Context.Render<RecordingErrorBoundary>(p => p
+            .AddChildContent<BusyScreen<IReadOnlyList<string>>>(b => b
+                .Add(x => x.Value, ["Send", "Save"])
+                .Add(x => x.ChildContent, busy => Combobox(busy.Value, null, template))));
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = boundary.FindComponent<BusyScreen<IReadOnlyList<string>>>();
+        await screen.InvokeAsync(() => Press(IdOf(screen, 1), 1));
+        Task click = await ClickAheadAsync(screen, 1, ["Send", "Save"]);
+        Assert.Empty(boundary.Instance.Errors);
+        answer.SetResult("yes");
+        await click;
+        await boundary.InvokeAsync(static () => { });
+
+        Assert.Equal("The command failed.", Assert.Single(boundary.Instance.Errors).Message);
+    }
+
     // Blazor sends nothing again after a connection that dropped and came back. The page names the press again ahead of its click.
     [Fact(DisplayName = "port: on Server a press that was lost with the connection chooses nothing, and the next one chooses its item")]
     [Trait("Requirement", "CMB-PTR-04")]
@@ -464,6 +716,41 @@ public sealed class ComboboxItemPressTests : IDisposable
         void See() => seen.Add(!shown.TryGet(new ItemSlot<string>(own, true), $"{id}", out ItemSlot<string> slot, out string? shownId) ? "?" : slot.Value + shownId + (shown.IsOwn ? "=" : string.Empty));
     }
 
+    // The highlight that follows the mouse renders an item too, as a press on it is on its way. C# would ask about each such press.
+    [Fact(DisplayName = "port: an item awaits the page while a render with new parameters is on its way, and not while its highlight's is")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    public void An_item_awaits_the_page_for_its_parameters()
+    {
+        ComboboxShownValue<string> shown = default;
+        List<bool> awaits = [];
+        Parameters();
+        shown.StartRender();
+        End();
+        shown.StartRender();
+        See();
+        Parameters();
+        See();
+        shown.StartRender();
+        shown.StartRender();
+        See();
+        for (int i = 0; i < 3; i++)
+        {
+            End();
+        }
+
+        Assert.Equal([false, false, false, true, true, false, false], awaits);
+
+        void Parameters() => shown.TakeParameters();
+
+        void End()
+        {
+            shown.EndRender();
+            See();
+        }
+
+        void See() => awaits.Add(shown.AwaitsParameters);
+    }
+
     private static string IdOf<T>(IRenderedComponent<BusyScreen<IReadOnlyList<T>>> screen, int index) => screen.FindAll(ItemSelector)[index].Id!;
 
     private static string Chosen<T>(IRenderedComponent<BusyScreen<IReadOnlyList<T>>> screen) =>
@@ -498,6 +785,19 @@ public sealed class ComboboxItemPressTests : IDisposable
         await ClickAsync(screen, 1);
     }
 
+    // A click the page sent before it had the render that gives the items `next`. An event inside a render is one bUnit never acknowledges the
+    // render to, so for the items it stays on its way.
+    private static async Task<Task> ClickAheadAsync<T>(IRenderedComponent<BusyScreen<IReadOnlyList<T>>> screen, int index, IReadOnlyList<T> next, long detail = 1)
+    {
+        AngleSharp.Dom.IElement element = screen.FindAll(ItemSelector)[index];
+        Task click = Task.CompletedTask;
+        await screen.Instance.BeforeTheAcknowledgementAsync(next, () => click = element.ClickAsync(new MouseEventArgs { Detail = detail }));
+        return click;
+    }
+
+    // Whether the item a press's click went to still shows what it did, which the test answers for the page.
+    private JSRuntimeInvocationHandler<string?> Question() => test.ComboboxHandle.Setup<string?>("showsClicked", static _ => true);
+
     private static Person Load(string name, bool list, int time) => new(name, list ? [$"of {name}"] : s_noTags, list ? 0 : time);
 
     // An open list, whose template sets no `@key` unless a test gives one.
@@ -525,7 +825,18 @@ public sealed class ComboboxItemPressTests : IDisposable
         builder.AddComponentParameter(3, nameof(ComboboxRoot<T>.IsItemEqualToValue), equal);
         builder.AddComponentParameter(4, nameof(ComboboxRoot<T>.Multiple), template?.Multiple ?? false);
         builder.AddComponentParameter(5, nameof(ComboboxRoot<T>.Grid), template?.Around == typeof(ComboboxRow));
-        builder.AddComponentParameter(6, nameof(ComboboxRoot<T>.ChildContent), (RenderFragment)(root =>
+        builder.AddComponentParameter(6, nameof(ComboboxRoot<T>.ReadOnly), template?.ReadOnly ?? false);
+        if (template?.Chosen is { } chosen)
+        {
+            builder.AddComponentParameter(7, nameof(ComboboxRoot<T>.DefaultValue), chosen);
+        }
+
+        if (template?.Save is { } save)
+        {
+            builder.AddComponentParameter(8, nameof(ComboboxRoot<T>.OnValueChange), EventCallback.Factory.Create<ValueChangeEventArgs<T>>(this, save));
+        }
+
+        builder.AddComponentParameter(9, nameof(ComboboxRoot<T>.ChildContent), (RenderFragment)(root =>
         {
             root.OpenComponent<ComboboxInput>(0);
             root.CloseComponent();
@@ -569,14 +880,33 @@ public sealed class ComboboxItemPressTests : IDisposable
                 builder.AddAttribute(2, "id", id(item, i));
             }
 
-            builder.AddAttribute(3, "onclick", EventCallback.Factory.Create<MouseEventArgs>(this, () => clicked.Add(item!.ToString()!)));
-            builder.AddAttribute(4, "ChildContent", (RenderFragment)(content => content.AddContent(0, item!.ToString())));
+            builder.AddAttribute(3, "onclick", EventCallback.Factory.Create<MouseEventArgs>(this, () =>
+            {
+                clicked.Add(item!.ToString()!);
+                return template?.Run?.Invoke(item) ?? Task.CompletedTask;
+            }));
+            if (template is { Disabled: true })
+            {
+                builder.AddComponentParameter(5, "Disabled", true);
+            }
+
+            builder.AddAttribute(6, "ChildContent", (RenderFragment)(content => content.AddContent(0, item!.ToString())));
             builder.CloseComponent();
         }
     };
 
-    // What the application's template gives an item beside its content, and what is around the items.
-    private sealed record Template<T>(Func<T, object>? Key = null, Func<T, int, string>? Id = null, bool HasValue = true, Type? Around = null, bool Multiple = false);
+    // What the application's template gives an item beside its content, what is around the items, and the root.
+    private sealed record Template<T>(
+        Func<T, object>? Key = null,
+        Func<T, int, string>? Id = null,
+        bool HasValue = true,
+        Type? Around = null,
+        bool Multiple = false,
+        bool Disabled = false,
+        Func<T, Task>? Run = null,
+        bool ReadOnly = false,
+        object? Chosen = null,
+        Func<Task>? Save = null);
 
     private sealed record Person(string Name, IReadOnlyList<string> Tags, int Seen)
     {

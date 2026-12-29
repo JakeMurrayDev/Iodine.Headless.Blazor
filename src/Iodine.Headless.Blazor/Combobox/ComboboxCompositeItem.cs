@@ -20,19 +20,43 @@ internal struct ComboboxShownValue<TValue>
 
     private ushort rendersToOwnValue;
 
+    // The acknowledgements until the page shows what the application last gave the item. Its highlight renders it too.
+    private ushort rendersToParameters;
+
+    private bool hasNewParameters;
+
     private bool rendered;
 
     /// <summary>Gets a value indicating whether the page shows the item's own value.</summary>
     public readonly bool IsOwn => rendered && rendersToOwnValue == 0;
 
+    /// <summary>Gets a value indicating whether a render with parameters the page has not shown yet is on its way.</summary>
+    public readonly bool AwaitsParameters => rendersToParameters > 0;
+
+    /// <summary>Records that the application gave the item its parameters, which its next render brings to the page.</summary>
+    public void TakeParameters() => hasNewParameters = true;
+
     /// <summary>Records a render that goes to the page.</summary>
-    public void StartRender() => rendersOnTheWay++;
+    public void StartRender()
+    {
+        rendersOnTheWay++;
+        if (hasNewParameters)
+        {
+            hasNewParameters = false;
+            rendersToParameters = rendersOnTheWay;
+        }
+    }
 
     /// <summary>Records that the page has acknowledged the oldest render on its way.</summary>
     public void EndRender()
     {
         rendered = true;
         rendersOnTheWay--;
+        if (rendersToParameters > 0)
+        {
+            rendersToParameters--;
+        }
+
         if (rendersToOwnValue > 0)
         {
             rendersToOwnValue--;
@@ -125,6 +149,12 @@ internal sealed class ComboboxCompositeItem<TValue>(CompositeRootContext? contex
 
     /// <summary>Gets a value indicating whether the page shows the item's own value.</summary>
     public bool ShowsOwnValue => shown.IsOwn;
+
+    /// <inheritdoc cref="ComboboxShownValue{TValue}.AwaitsParameters" />
+    public bool AwaitsParameters => shown.AwaitsParameters;
+
+    /// <inheritdoc cref="ComboboxShownValue{TValue}.TakeParameters" />
+    public void TakeParameters() => shown.TakeParameters();
 
     /// <inheritdoc cref="ComboboxShownValue{TValue}.StartRender" />
     public void StartRender() => shown.StartRender();

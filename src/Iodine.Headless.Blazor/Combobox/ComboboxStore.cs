@@ -186,6 +186,12 @@ internal abstract class ComboboxStore : PopupLifecycleStore<ComboboxStoreState>,
     /// <summary>Gets a task that completes once the latest input change's handler has run.</summary>
     public abstract Task InputChangeSettled { get; }
 
+    /// <summary>Gets a task that completes once the clicks on items that wait for the page's answer have run or been dropped.</summary>
+    public Task ItemPressSettled { get; protected set; } = Task.CompletedTask;
+
+    /// <summary>Gets or sets the input's question to the page, by a press's number, whether the item its click went to still shows what it did.</summary>
+    public Func<int, Task<bool>>? AskItemPress { get; set; }
+
     /// <summary>Gets a value indicating whether the root has the candidates itself, from its items or filtered items.</summary>
     protected abstract bool KnowsCandidates { get; }
 
@@ -1093,9 +1099,11 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
     /// <param name="item">The item.</param>
     /// <param name="click">The click.</param>
     /// <param name="context">What was reported ahead of the click.</param>
+    /// <param name="question">The number to ask the page about first (<see cref="RunItemClickAsync"/>), or <c>0</c>.</param>
     /// <returns><see langword="false"/> when the page showed another item as the button went down, or when the press was lost.</returns>
-    public bool TakeItemPress(ComboboxCompositeItem<TValue> item, MouseEventArgs click, ComboboxClickContext context)
+    public bool TakeItemPress(ComboboxCompositeItem<TValue> item, MouseEventArgs click, ComboboxClickContext context, out int question)
     {
+        question = 0;
         ItemPress press = itemPress;
         bool pages = ReferenceEquals(press.Clicked, item);
         bool pressed = ReferenceEquals(press.Item, item);
@@ -1112,19 +1120,57 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
             return false;
         }
 
-        // A finger that moved on to another item, or an item that had left the list by then: its text led the page to this element.
-        if (press.Item is null || (!pages && !pressed))
-        {
-            return item.ShowsOwnValue && (pages || !string.Equals(press.Id, item.Registration.Id, StringComparison.Ordinal));
-        }
-
-        // Items without a value, as commands are, are told apart by their text alone.
         ItemSlot<TValue> own = RenderedValueOf(item);
         bool has = own.Present && !ValueNull.IsNull(own.Value);
-        bool had = press.Shown.Present && !ValueNull.IsNull(press.Shown.Value);
-        return has && had
-            ? IsSameItem(own.Value, press.Shown.Value) || (!press.Changed && item.ShowsOwnValue && IsMadeAnew(press.Shown.Value, pressed))
-            : has == had && !press.Changed;
+        bool takes;
+        if (press.Item is null || (!pages && !pressed))
+        {
+            // A finger that moved on to another item, or an item that had left the list by then: its text led the page to this element.
+            takes = item.ShowsOwnValue && (pages || !string.Equals(press.Id, item.Registration.Id, StringComparison.Ordinal));
+        }
+        else
+        {
+            bool had = press.Shown.Present && !ValueNull.IsNull(press.Shown.Value);
+            takes = has && had
+                ? IsSameItem(own.Value, press.Shown.Value) || (!press.Changed && item.ShowsOwnValue && IsMadeAnew(press.Shown.Value, pressed))
+                : has == had && !press.Changed;
+        }
+
+        // Items without a value, as commands are, are told apart by their text alone, which only the page knows, once it has the item's last render.
+        if (takes && !has && item.AwaitsParameters)
+        {
+            question = press.Number;
+        }
+
+        return takes;
+    }
+
+    // ADR 04 Amendments 2026-12-30, "C# asks the page about a command". The question goes out at once, right behind the render it is about.
+    /// <summary>Runs a click on an item behind those that wait for the page, and behind its own answer.</summary>
+    /// <param name="question">The number of the press to ask the page about, or <c>0</c>.</param>
+    /// <param name="run">The click's work, which runs unless the page says no or can't answer.</param>
+    /// <returns>A task that completes when the work has.</returns>
+    public async Task RunItemClickAsync(int question, Func<Task> run)
+    {
+        Task<bool>? answer = question == 0 ? null : AskItemPress?.Invoke(question) ?? Task.FromResult(false);
+        Task before = ItemPressSettled;
+        TaskCompletionSource settled = new();
+        ItemPressSettled = settled.Task;
+        Task running = Task.CompletedTask;
+        try
+        {
+            await before;
+            if (answer is null || await answer)
+            {
+                running = run();
+            }
+        }
+        finally
+        {
+            settled.SetResult();
+        }
+
+        await running;
     }
 
     /// <summary>Selects or toggles an item, as an item press does.</summary>

@@ -14,6 +14,7 @@ import {
   isTypedInput,
   resolveCommittedValue,
   type ComboboxInputChange,
+  type ComboboxInputTwinHandle,
   type ComboboxOptions,
   resetInputSeqsForTest,
 } from './combobox';
@@ -4053,7 +4054,8 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       // uses again for another item. The page can't tell the two apart, so C# hears of the press ahead of its click and has the last word.
       describe('on an item whose text changes meanwhile', () => {
         const pressed = (texts = ['Bern', 'Oslo', 'Lima'], synchronous = false, prepare?: (items: HTMLElement[]) => void) => {
-          const { harness, clicks, fake } = setupList(texts, {}, synchronous);
+          const { harness, handle: input, listId, clicks, fake } = setupList(texts, {}, synchronous);
+          const handle = input as ComboboxInputTwinHandle;
           const items = texts.map((_, index) => harness.item(index));
           prepare?.(items);
           // What C# hears, in order: the reports, without their number, and the clicks.
@@ -4078,7 +4080,8 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
           mouse('mousedown', items[1]!);
           take();
           const end = (target: Element, clientX?: number): void => ['mouseup', 'click'].forEach((type) => mouse(type, target, clientX));
-          return { items, clicks, fake, heard, numbers, end, began: ['OnItemPress', { id: items[1]!.id }] };
+          const answers = (keyAck: number): void => handle.update(options({ ...state, listId, keyAck }));
+          return { items, clicks, fake, heard, numbers, end, handle, answers, began: ['OnItemPress', { id: items[1]!.id }] };
         };
 
         it.each([
@@ -4166,6 +4169,53 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
           end(harness.item(1));
 
           expect([clicks, fake.reports.filter(({ method }) => method.startsWith('OnItemPress'))]).toEqual([[], []]);
+        });
+
+        // C# asks behind the render that was on its way as the click went out (ADR 04 Amendments 2026-12-30, "C# asks the page about a command").
+        it.each([
+          ['the same text', (item: HTMLElement) => item.setAttribute('data-highlighted', ''), 'yes'],
+          ['another text', (item: HTMLElement) => (item.textContent = 'Lima'), null],
+          ['the same text, but has left the page', (item: HTMLElement) => item.remove(), null],
+        ])('port: on Server the page tells C# whether the item a click went to still shows what it did: %s', (_, render, answer) => {
+          const { items, numbers, end, handle } = pressed();
+          end(items[1]!);
+          render(items[1]!);
+
+          expect(handle.showsClicked([...numbers][0]!)).toBe(answer);
+        });
+
+        it('port: on Server the page answers for the element it has clicked itself, and for the item a finger moved on to', () => {
+          const moved = pressed();
+          ['Oslo', 'Lima', 'Rome'].forEach((text, index) => (moved.items[index]!.textContent = text));
+          moved.end(moved.items[1]!);
+          moved.items[1]!.textContent = 'Paris';
+          const answers = [moved.handle.showsClicked([...moved.numbers][0]!)];
+          const finger = pressed();
+          finger.end(finger.items[2]!, 30);
+          finger.items[1]!.textContent = 'Paris';
+          answers.push(finger.handle.showsClicked([...finger.numbers][0]!));
+          finger.items[2]!.textContent = 'Rome';
+          answers.push(finger.handle.showsClicked([...finger.numbers][0]!));
+
+          expect(answers).toEqual(['yes', 'yes', null]);
+        });
+
+        it('port: on Server the page answers for a click while C# has not answered it, also behind the next one, and for no other', () => {
+          const { items, fake, end, handle, answers } = pressed();
+          end(items[1]!);
+          start(items[2]!);
+          end(items[2]!);
+          const [first, second] = fake.reports.filter(({ method }) => method === 'OnItemPress').map(({ payload }) => (payload as { number: number }).number);
+          const ask = (): (string | null)[] => [first!, second!, second! + 1].map((number) => handle.showsClicked(number));
+          const shown = ask();
+          items[1]!.textContent = 'Rome';
+          const waiting = ask();
+          const keys = fake.reports.filter(({ method }) => method === 'OnKeysWait').map(({ payload }) => (payload as { number: number }).number);
+          answers(keys[0]!);
+          const between = ask();
+          answers(keys.at(-1)!);
+
+          expect([shown, waiting, between, ask()]).toEqual([['yes', 'yes', null], [null, 'yes', null], [null, 'yes', null], [null, null, null]]);
         });
 
         it('port: on WebAssembly a press on an item reports nothing more', { tags: ['coverage'] }, () => {

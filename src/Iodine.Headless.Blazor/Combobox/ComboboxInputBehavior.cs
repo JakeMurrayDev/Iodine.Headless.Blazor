@@ -176,6 +176,11 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             store.ItemsRendered -= OnItemsRendered;
             store.HighlightAnswered -= OnHighlightAnswered;
             store.UnmountCleanupEnded -= OnUnmountCleanupEnded;
+            if (store.AskItemPress == AskItemPressAsync)
+            {
+                store.AskItemPress = null;
+            }
+
             itemsRenderBound?.Dispose();
             itemsRenderBound = null;
         }
@@ -236,6 +241,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         store.ItemsRendered += OnItemsRendered;
         store.HighlightAnswered += OnHighlightAnswered;
         store.UnmountCleanupEnded += OnUnmountCleanupEnded;
+        store.AskItemPress = AskItemPressAsync;
         twin.EnterCloseRequested += (snapshot, number) => ConsumerTasks.Observe(services.InvokeAsync, () => CloseByEnterAsync(snapshot, number), services.DispatchException);
         twin.EnterRan += AcknowledgeKey;
         twin.KeysWaiting += (number, text) => ConsumerTasks.Observe(services.InvokeAsync, () => AnswerWaitingKeysAsync(number, text), services.DispatchException);
@@ -782,6 +788,8 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
     // leaves, so that goes ahead of the renders.
     private async Task AnswerWaitingKeysAsync(int number, int text)
     {
+        // The press before them has not run while the page is asked about it.
+        await Store.ItemPressSettled;
         if (text > keyAck && !disposed && !ackAfterRender && !Store.ItemsRenderPending && !Store.CompletionPending)
         {
             keyAck = text;
@@ -798,6 +806,8 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
 
         AcknowledgeKey(number);
     }
+
+    private Task<bool> AskItemPressAsync(int number) => sync.Handle?.AskAsync(ComboboxTwin.ShowsClicked, number) ?? Task.FromResult(false);
 
     // The acknowledgement follows a render of its own, so the module has the updates of the renders the Enter caused before it:
     // the keys pressed after the Enter run then, on the state it left.

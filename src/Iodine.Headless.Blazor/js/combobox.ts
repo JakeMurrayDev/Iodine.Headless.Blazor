@@ -195,6 +195,16 @@ interface ChipHeir {
   focused: HTMLElement;
 }
 
+/** The handle of an input, which C# asks about the press of a click it has. */
+export interface ComboboxInputTwinHandle extends TwinHandle {
+  /**
+   * Whether the item the click of a press went to is there and says what it said then; with C#'s renders until the question.
+   * @param number The number of the press.
+   * @returns `'yes'`, or `null`.
+   */
+  showsClicked(number: number): string | null;
+}
+
 interface ComboboxElement extends HTMLElement {
   [handleKey]?: TwinHandle;
   [chipIdsKey]?: readonly string[];
@@ -233,10 +243,11 @@ interface PressedControl {
   likes(): HTMLElement[];
   /**
    * Tells C# of the click the press ends with, ahead of it; absent where only the texts can tell whether the control still shows the same.
-   * @param again The control the page clicks, or `null` where the browser's click goes on.
-   * @param changed Whether its text is another one than at the press.
+   * @param clicked The control the click is on.
+   * @param again Whether the page clicks it, and not the browser.
+   * @param changed Whether the pressed control's text is another one than at the press.
    */
-  ends?(again: HTMLElement | null, changed: boolean): void;
+  ends?(clicked: HTMLElement, again: boolean, changed: boolean): void;
 }
 
 // The presses on items C# has been told of, over all the inputs of the page: C# keeps the last one, also from the input before this one.
@@ -303,14 +314,14 @@ function endOnControl(win: Window, press: PointerEvent, on: PressedControl): voi
     // A mouse that leaves a control before its release takes the press back.
     if ((stands && (under === on.control || hasSlidOff(event))) || Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) >= SAME_POINT) {
       if (event.type === 'click' && under !== null) {
-        on.ends?.(null, on.saysOf(on.control) !== on.says);
+        on.ends?.(under, false, on.saysOf(on.control) !== on.says);
       }
       return;
     }
     event.preventDefault();
     event.stopImmediatePropagation();
     if (event.type === 'click' && same.length === 1) {
-      on.ends?.(same[0]!, stands && !says);
+      on.ends?.(same[0]!, true, stands && !says);
       same[0]!.dispatchEvent(forPerson(new (win as Window & typeof globalThis).MouseEvent('click', { bubbles: true, cancelable: true, composed: true })));
     }
   };
@@ -471,7 +482,7 @@ function isStopVerdict(verdict: DecisionPolicy): boolean {
 // The input's handle
 // ---------------------------------------------------------------------------------------------------------------
 
-function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channel: TwinChannel, platform: Platform, initialReferences?: TwinReferences | null): TwinHandle {
+function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channel: TwinChannel, platform: Platform, initialReferences?: TwinReferences | null): ComboboxInputTwinHandle {
   let options = initial;
   let composing = false;
   let compositionText: string | null = null;
@@ -2045,15 +2056,18 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     // An item can be a picture.
     return chip === null ? spokenText(control) || control.innerHTML : spokenText(chip);
   };
+  // ADR 04 Amendments 2026-12-30, "C# asks the page about a command": what the items said as clicks went to them that C# has still to answer.
+  let itemClicks: { readonly number: number; readonly item: HTMLElement; readonly says: string }[] = [];
   // C# notes which item the page shows there as the button goes down, and refuses a click that would choose another one. Nothing waits for it.
   const reportPress = (id: string): NonNullable<PressedControl['ends']> => {
     itemPresses += 1;
     const number = itemPresses;
     const delivery = channel.report('OnItemPress', { id, number });
-    return (again, changed) => {
+    return (item, again, changed) => {
+      itemClicks.push({ number, item, says: saysOf(item) });
       // A press the connection lost chooses nothing. The click's own message goes with it, so C# hears first which press it ends.
-      if (again !== null || changed || !delivery.received) {
-        channel.report('OnItemPressEnd', { id: again?.id ?? null, number, changed });
+      if (again || changed || !delivery.received) {
+        channel.report('OnItemPressEnd', { id: again ? item.id : null, number, changed });
       }
     };
   };
@@ -2415,6 +2429,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
           stopWaitBound = null;
         }
       }
+      if (answered()) {
+        itemClicks = [];
+      }
       if (navigationKeys.length > 0 || heldEnters.length > 0) {
         reconcileKeys(moved);
       }
@@ -2422,8 +2439,13 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       leaveBehindKeys();
       submits?.settle();
     },
+    showsClicked(number: number) {
+      const click = itemClicks.find((each) => each.number === number);
+      return click?.item.isConnected && saysOf(click.item) === click.says ? 'yes' : null;
+    },
     dispose() {
       submits?.dispose();
+      itemClicks = [];
       navigationKeys = [];
       navigatedItems = null;
       heldEnters = [];
@@ -3335,7 +3357,7 @@ export function createAttach(platform: Platform): typeof attach {
         break;
     }
     const owned: TwinHandle = {
-      update: handle.update,
+      ...handle,
       dispose() {
         handle.dispose();
         delete element[handleKey];
