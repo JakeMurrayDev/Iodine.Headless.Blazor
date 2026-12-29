@@ -305,6 +305,12 @@ const LAST_KEPT: typeof REOPENED = [
   ['Select', { case: 'select' }, 'Enter ~ Shift+Tab ArrowUp ~ Enter', { open: false, ran: 'Elis:item-press', focus: 'trigger' }],
 ];
 
+// ADR 04 Amendments 2026-12-26, "a Tab in the frame before a list's first focus": the list took the focus back from the page's next control.
+const IN_FOCUS_FRAME: typeof REOPENED = [
+  ['Menu', { case: 'menu' }, 'Enter Tab Space', { open: false, changes: 2, focus: 'check', checked: true }],
+  ['Menubar', { case: 'menubar' }, 'Enter Tab Space', { open: false, changes: 2, focus: 'check', checked: true }],
+];
+
 // These 1.0.0-rc.2 has right on Server too (ADR 11 Amendments 2026-12-01); every other row on WebAssembly alone.
 const RIGHT_BEFORE = new Set([
   'Menu: Enter ~ @text Enter',
@@ -323,6 +329,7 @@ const RIGHT_BEFORE = new Set([
 const ROWS = [
   ...[...FILTERED_AGAIN, ...NEW_GUARDS].map((row) => [row, [[40, 50], [75, 50], [110, 100]]] as const),
   ...LAST_KEPT.map((row) => [row, [[60, 40], [75, 50], [110, 100]]] as const),
+  ...IN_FOCUS_FRAME.map((row) => [row, [[330, 40], [350, 40]]] as const),
   ...TABBED_BEHIND_CLOSE.map((row) => [row, [[40, 50], [75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),
   ...KEYS_BEHIND_OUTSIDE.map((row) => [row, [[75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),
   ...BEHIND_SUBMISSION.map((row) => [row, [[58, 100], [98, 50], [110, 100]]] as const),

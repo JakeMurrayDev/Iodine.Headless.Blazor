@@ -2167,6 +2167,12 @@ Tests: [L3] `composite-list.test.ts` "port: a close that takes the focus-on-open
 
 Tests: [L3] `composite-list.test.ts` "port: on Server a list a mouse opens again highlights nothing, whatever the open before it said", `menu-filter.test.ts` "port: on Server an arrow on the trigger of a menu that is about to close is the trigger's own", red before; [L4] `popup.reopen.spec.ts` (`@coverage-wasm`).
 
+**2026-12-26, a Tab in the frame before a list's first focus (PSH-KEY-01, CMP-FOC-09; Menu, Menubar, Select; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** An open list gives its item the focus a frame after it has come. A <kbd>Tab</kbd> in that frame was the browser's, from the trigger to the page's next control, and the item took the focus back: `Enter`, 350 ms, <kbd>Tab</kbd>, `Enter` ran the menu's first item in 45 of 350 runs, and in 233 of 350 on rc.2. In Base UI on WebAssembly the frame is as short, but the open comes with the key and not at any time later.
+
+- *On Server the Tab leaves the list from its item,* as one a frame later does, and a <kbd>Shift</kbd>+<kbd>Tab</kbd> goes back to the trigger from there. WebAssembly keeps Base UI's behaviour.
+
+Tests: [L3] `composite-list.test.ts` "port: on Server a %s in the frame before the first focus of a list leaves the list", two titles, red before; [L4] `popup.reopen.spec.ts` "Enter Tab Space" in a Menu and a Menubar. 1,400 of 1,400 runs right since.
+
 **2026-12-29, the guards of a popup that is open again (PSH-FOC-07, PSH-KEY-01, PSH-KEY-02; Menu, Menu with a filter, Popover; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** C# renders the focus guards beside the trigger with the open popup and names them to the `popup` module, which listens on them. A popup closed and opened again within a round trip, by two presses on its trigger for example, renders new guards. The trigger's options read as before, so C# sent nothing, and nobody listened to the new guards: no <kbd>Tab</kbd> left the popup any more, however late it came. It went round in the popup until an <kbd>Escape</kbd> or a press closed it.
 
 - *The options count the renders of the guards* (`PopupTriggerOptions.GuardRenders`). A new pair of guards is an update of its own, and the module looks them up again. The field is left out while it is 0.

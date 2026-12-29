@@ -5060,7 +5060,9 @@ function followsFocusIntoList(state: ListState, handle: ListHandle, event: Keybo
   if (event.target !== element && (item === null || event.target !== item || item === elementsOf(state)[state.activeIndex ?? -1])) {
     return false;
   }
-  if (!activates && heldKindOf(state, handle, event, true) === null) {
+  // On Server the open comes at any time, also right ahead of a Tab: the browser took the focus on from the trigger, and the item took it back.
+  const leaves = event.key === TAB && !handle.channel.synchronous && isPlain(event);
+  if (!leaves && !activates && heldKindOf(state, handle, event, true) === null) {
     return false;
   }
   event.preventDefault();
@@ -5069,6 +5071,9 @@ function followsFocusIntoList(state: ListState, handle: ListHandle, event: Keybo
     preventSpaceClick(element);
   }
   settleHighlight(state, handle);
+  if (leaves && !event.shiftKey) {
+    return leaveOpeningList(state, handle, event);
+  }
   replayOnHighlight(state, event);
   return true;
 }

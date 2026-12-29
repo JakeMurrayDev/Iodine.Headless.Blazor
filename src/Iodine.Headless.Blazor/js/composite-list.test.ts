@@ -4195,6 +4195,24 @@ describe('list navigation rows without a Base UI title (port)', () => {
       expect([queued, document.activeElement]).toEqual([true, harness.reference]);
     });
 
+    // The browser moved the focus on from the trigger, and the list took it back a frame later.
+    it.each([
+      ['Shift+Tab', true],
+      ['Tab', false],
+    ])('port: on Server a %s in the frame before the first focus of a list leaves the list', async (_, shiftKey) => {
+      const harness = app({ items: ['one', 'two', 'three'], keepMounted: true, list: { focusItemOnOpen: true, selectedIndex: 1 } });
+      const next = document.createElement('button');
+      document.body.append(next);
+      harness.reference.focus();
+      harness.setOpen(true);
+      expect(isFocusQueued()).toBe(true);
+      expect(keyDown(harness.reference, 'Tab', { shiftKey }).defaultPrevented).toBe(true);
+      expect(harness.openRequests.at(-1)).toMatchObject({ open: false, reason: 'focus-out' });
+      await settle();
+      expect(document.activeElement).toBe(shiftKey ? harness.reference : next);
+      next.remove();
+    });
+
     // ADR 04 Amendments 2026-12-25, "a list opened again as its closing ends": the `transitions` handle shows the popup in an observer of the open's batch.
     it('port: on WebAssembly a list opened again as its closing ends takes the focus once its popup is shown', async () => {
       const harness = app({ synchronous: true, items: ['one', 'two', 'three'], keepMounted: true, list: { focusItemOnOpen: true, selectedIndex: 1 } });
