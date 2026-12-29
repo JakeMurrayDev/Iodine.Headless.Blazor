@@ -544,7 +544,14 @@ for (const late of ['popup', 'portal', 'positioning']) {
   define(['Select', { case: 'select' }, '@trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press' }], [[30, 50], [75, 50], [150, 50]], click, late, []);
 }
 // On WebAssembly a letter waits for the items only while the scripts of the closed list load.
-for (const row of TO_THE_EDGE) {
+const LATE_LIST: typeof REOPENED = [
+  ...TO_THE_EDGE,
+  // ADR 04 Amendments 2026-12-30, "the keys behind an Escape that a Select's list held, on WebAssembly": they met the list that was closing.
+  ['Select', { case: 'select' }, 'l Enter Escape Enter', { open: true, ran: 'Lima:none' }],
+  ['Select', { case: 'select' }, 'l Enter Escape ArrowDown ArrowDown Enter', { open: false, ran: 'Lima:none Lisbon:item-press' }],
+  ['Select', { case: 'select' }, 'l Enter Escape b', { open: false, ran: 'Lima:none Bergen:none' }],
+];
+for (const row of LATE_LIST) {
   define(row, [[30, 50], [75, 50]], click, 'portal', [], 1_200);
 }
 define(['Menu with a filter', { case: 'menu-filter' }, 'ArrowDown Enter', { open: false, ran: 'Bern', focus: 'trigger' }], [[30, 50], [75, 50], [150, 50]], click, 'focus-manager', []);

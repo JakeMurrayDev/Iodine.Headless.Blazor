@@ -855,6 +855,14 @@ describe('typeahead before the list attaches (port)', () => {
     ])('port: %j ends as where the list is there: on the closed trigger the key does nothing', async (keys, end) => {
       expect(await both(keys)).toEqual([end, end]);
     });
+
+    it.each([
+      [['b', 'Enter', 'Escape', 'Enter'], { matched: ['Berlin'], chosen: [], open: 'Berlin' }],
+      [['b', 'Enter', 'Escape', 'l'], { matched: ['Berlin', 'Lima'], chosen: [], open: false }],
+      [['b', 'Enter', 'Escape', 'ArrowDown', 'ArrowDown', 'Enter'], { matched: ['Berlin'], chosen: ['Lima'], open: false }],
+    ])('port: %j ends as where the list is there: what follows the Escape waits for the end of the close', async (keys, end) => {
+      expect(await both(keys)).toEqual([end, end]);
+    });
   });
 
   // Blazor applies the list's order from a render, and what C# changes in that call renders behind it: the list opened without the letter's index.

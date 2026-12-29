@@ -5350,6 +5350,12 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
     if (state.typeahead.timer !== null && resetMs != null && pressedAtOf(key.event) - state.typeahead.pressedAt >= resetMs) {
       endTypeaheadSearch(state);
     }
+    const doc = ownerDocument(key.handle.element);
+    if (key.event.key === 'Escape' && state.heldOpen && key.handle.channel.synchronous && position < held.length - 1) {
+      // On WebAssembly it closes the list inside its event, and starts no hold (holdBehindEscape): the keys behind it wait for the end of that close.
+      runKeysAtFocus(doc, held.slice(position).map(({ event }) => event));
+      return;
+    }
     const before = state.floating ? activeElement(ownerDocument(state.floating.element)) : null;
     // Asked before the key runs: the arrow towards the previous menu of a bar closes its own menu first.
     const relayed = state.floating?.relays(key.event) === true;
@@ -5365,7 +5371,6 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
       endTypeaheadSearch(state);
     }
     const rest = held.slice(position + 1);
-    const doc = ownerDocument(key.handle.element);
     if ((isAnsweredLater(key.event) || key.event.key === TAB) && holdBehindEscape(doc, rest.map(({ event }) => event))) {
       return;
     }
