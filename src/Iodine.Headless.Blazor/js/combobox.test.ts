@@ -3974,6 +3974,80 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         expect([removed, downs.length]).toEqual([expected, name.startsWith('it stays') ? 1 : 0]);
       });
 
+      // The review of 2026-12-29: a mouse is still where a finger is not, so one that has slid off by less than 10 pixels has left the control.
+      describe('of a mouse', () => {
+        const place = (element: Element, left: number, top: number, width: number, height: number): void => {
+          element.getBoundingClientRect = () => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) });
+        };
+        const at = (type: string, target: Element, x: number, y: number): void => {
+          const init = { bubbles: true, cancelable: true, clientX: x, clientY: y, detail: 1 };
+          target.dispatchEvent(type.startsWith('pointer') ? new PointerEvent(type, { ...init, isPrimary: true, pointerType: 'mouse' }) : new MouseEvent(type, init));
+        };
+        // Three items, 20 pixels high each, and a press in the last lines of the second one.
+        const list = (synchronous: boolean): { items: HTMLElement[]; parent: HTMLElement; clicks: () => string[] } => {
+          const { harness, listId, clicks } = setupList(['Bern', 'Oslo', 'Lima'], {}, synchronous);
+          const parent = document.getElementById(listId)!;
+          handles.push(attach(parent, options({ part: 'list', open: true, listId }), createFakeTwin({ synchronous }).twin));
+          const items = [0, 1, 2].map((index) => harness.item(index));
+          items.forEach((item, index) => place(item, 0, 20 + 20 * index, 100, 20));
+          ['pointerdown', 'mousedown'].forEach((type) => at(type, items[1]!, 50, 58));
+          return { items, parent, clicks: () => clicks.filter((text) => items.some((item) => item.textContent === text)) };
+        };
+        const highlight = (from: Element, to: Element): void => {
+          from.removeAttribute('data-highlighted');
+          to.setAttribute('data-highlighted', '');
+        };
+
+        it.each([['WebAssembly', true], ['Server', false]] as const)('port: on %s one that slides on to the next item chooses that one, where nothing moved on the page', (_, synchronous) => {
+          const { items, parent, clicks } = list(synchronous);
+          highlight(items[1]!, items[2]!);
+          ['pointerup', 'mouseup'].forEach((type) => at(type, items[2]!, 50, 63));
+          at('click', parent, 50, 63);
+
+          expect(clicks()).toEqual(['Lima']);
+        });
+
+        it.each([['WebAssembly', true], ['Server', false]] as const)('port: on %s one that slides off a chip\'s remove button takes its press back', (_, synchronous) => {
+          const chips = document.createElement('div');
+          chips.id = 'the-chips';
+          chips.innerHTML = '<div id="chip-a"><span>Bern</span><button type="button">x</button></div>';
+          document.body.append(chips);
+          const { input } = setupInput('', { multiple: true, hasValue: true, chipsId: 'the-chips' }, synchronous);
+          input.id = 'the-input';
+          const [chip, button] = [chips.firstElementChild!, chips.querySelector('button')!];
+          place(chip, 0, 0, 60, 20);
+          place(button, 45, 2, 16, 16);
+          const fake = createFakeTwin({ synchronous });
+          handles.push(attach(button, options({ part: 'chip-remove', inputId: 'the-input' }), fake.twin));
+          handles.push(attach(chips, options({ part: 'chips', inputId: 'the-input', chipIds: ['chip-a'] }), createFakeTwin({ synchronous }).twin));
+          let clicks = 0;
+          button.addEventListener('click', () => (clicks += 1), true);
+          ['pointerdown', 'mousedown'].forEach((type) => at(type, button, 50, 10));
+          ['pointerup', 'mouseup', 'click'].forEach((type) => at(type, chip, 42, 10));
+
+          expect(clicks).toBe(0);
+        });
+
+        it('port: on Server one that slid a little while a render moved the items chooses the one it pressed', { tags: ['coverage'] }, () => {
+          const { items, clicks } = list(false);
+          items[0]!.remove();
+          items.slice(1).forEach((item, index) => place(item, 0, 20 + 20 * index, 100, 20));
+          highlight(items[1]!, items[2]!);
+          ['pointerup', 'mouseup', 'click'].forEach((type) => at(type, items[2]!, 50, 55));
+
+          expect(clicks()).toEqual(['Oslo']);
+        });
+
+        it('port: on Server one that stayed on its item chooses it, where something of the page came over it', { tags: ['coverage'] }, () => {
+          const { clicks } = list(false);
+          const over = document.createElement('div');
+          document.body.append(over);
+          ['pointerup', 'mouseup', 'click'].forEach((type) => at(type, over, 50, 58));
+
+          expect(clicks()).toEqual(['Oslo']);
+        });
+      });
+
       it.each(MOVES_AWAY)('port: on Server a press on an item chooses that item or none: %s', (_, act) => {
         const { harness, clicks } = setupList(['Bern', 'Oslo', 'Lima']);
         const [first, pressed, next] = [0, 1, 2].map((index) => harness.item(index)) as [HTMLElement, HTMLElement, HTMLElement];

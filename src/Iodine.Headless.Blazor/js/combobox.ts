@@ -220,7 +220,7 @@ interface WaitingKey extends KeptKey {
 // The browser's autofill fires a `keydown` that is a plain `Event`, without a `key`: no key was pressed.
 const isKeyless = (event: KeyboardEvent): boolean => typeof event.key !== 'string';
 
-/** How far, in pixels, a click can be from the start of its press and still be on the same point: a finger is never quite still. */
+/** How far, in pixels, a click can be from the start of its press and still be on the same point, where the control has moved or a finger pressed it. */
 const SAME_POINT = 10;
 
 /** The control a press began on. */
@@ -243,6 +243,13 @@ interface PressedControl {
  * @param on The control.
  */
 function endOnControl(win: Window, press: PointerEvent, on: PressedControl): void {
+  const from = press.pointerType === 'mouse' ? on.control.getBoundingClientRect() : null;
+  // Whether a mouse has slid off the control, which is where it was: no render put another one under it. A finger is never quite still.
+  const hasSlidOff = ({ clientX: x, clientY: y }: MouseEvent): boolean => {
+    const now = on.control.getBoundingClientRect();
+    const stays = from !== null && (['left', 'top', 'right', 'bottom'] as const).every((side) => now[side] === from[side]);
+    return stays && (x < now.left || x >= now.right || y < now.top || y >= now.bottom);
+  };
   const onMouse = (event: MouseEvent): void => {
     // A click no pointer made is another one.
     if (event.detail === 0) {
@@ -253,7 +260,10 @@ function endOnControl(win: Window, press: PointerEvent, on: PressedControl): voi
     }
     const stands = on.control.isConnected && on.saysOf(on.control) === on.says;
     // A mouse that leaves a control before its release takes the press back.
-    if ((stands && on.at(getTarget(event) as Element | null) === on.control) || Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) >= SAME_POINT) {
+    if (
+      (stands && (on.at(getTarget(event) as Element | null) === on.control || hasSlidOff(event))) ||
+      Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) >= SAME_POINT
+    ) {
       return;
     }
     event.preventDefault();
