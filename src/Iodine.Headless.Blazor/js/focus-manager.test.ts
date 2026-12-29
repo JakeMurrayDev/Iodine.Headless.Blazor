@@ -4010,7 +4010,7 @@ describe('FloatingFocusManager', () => {
           expect(document.activeElement).toBe(app.own);
         });
 
-        it('port: does not take the press in a popup that went before for one in this popup', { tags: ['coverage'] }, async () => {
+        it('port: does not take the press in a popup that went before for one in this popup', async () => {
           const app = leaving();
           const before = element('div', undefined, { 'data-base-ui-portal': '' });
           document.body.append(before);
@@ -4023,7 +4023,7 @@ describe('FloatingFocusManager', () => {
           expect(document.activeElement).toBe(document.body);
         });
 
-        it('port: leaves a focus that is elsewhere, and one that is to stay', { tags: ['coverage'] }, async () => {
+        it('port: leaves a focus that is elsewhere, and one that is to stay', async () => {
           const app = leaving();
           app.press(app.reference);
           await app.ask({ domReferenceId: 'reference', openInteractionType: 'mouse', returnFocus: false });

@@ -212,6 +212,11 @@ export const OMITTED: readonly { reason: string; files: readonly string[] }[] = 
   },
   {
     reason:
+      'Popups and panels that the application opens and closes in one step, before the page has shown the first of the two. It guards the order of C#\'s renders and of the page\'s reports, which no engine changes, and passed on Firefox and WebKit on 2026-12-30.',
+    files: ['popup.unseen-open.spec.ts'],
+  },
+  {
+    reason:
       'Whole pages of the families above. scenarios.data.spec.ts is the one of them that types, filters and moves the focus between popups; the others read the DevTools protocol or Chromium\'s console.',
     files: ['scenarios.keys.spec.ts', 'scenarios.lifecycle.spec.ts', 'scenarios.overlays.spec.ts', 'scenarios.pace.spec.ts', 'scenarios.settings.spec.ts'],
   },

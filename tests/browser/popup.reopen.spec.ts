@@ -416,6 +416,8 @@ const RIGHT_BEFORE = new Set([
   'NavigationMenu the page keeps open: @trigger ~ Escape Tab',
   'Popover without FinalFocus: Enter ~ @text Shift+Tab',
   'Popover without its popup yet: Enter ~ Escape Tab Space',
+  'Popover whose Positioner has no popup yet: Enter Tab Space',
+  'Popover whose Positioner has no popup yet: Enter ~ Escape Tab Space',
   'Popover: Enter Escape @trigger @plain',
   'Popover: Enter Escape @trigger @text',
   'Popover: Enter Escape @trigger Escape',
@@ -611,7 +613,7 @@ for (const [pace, delay] of [[30, 75], [75, 100], [110, 100]] as const) {
 }
 // ADR 04 Amendments 2026-12-30, "an arrow on a trigger that has gone": the menu counted as open for some 15 s, and took the dialog's Escape.
 for (const [pace, delay] of [[30, 75], [75, 100], [110, 150]] as const) {
-  test(`port: an arrow on a menu's trigger that C# has removed leaves the next Escape to the dialog around: ${pace} ms a step, ${delay} ms each way`, async ({ page, mode }) => {
+  test(`port: an arrow on a menu's trigger that C# has removed leaves the next Escape to the dialog around: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-server' }, async ({ page, mode }) => {
     test.skip(mode !== 'server', 'a key on WebAssembly finds the trigger gone');
     const circuit = await delayCircuit(page, 0);
     await page.goto(`/${mode}/form-comparison?case=dialog-row`);
