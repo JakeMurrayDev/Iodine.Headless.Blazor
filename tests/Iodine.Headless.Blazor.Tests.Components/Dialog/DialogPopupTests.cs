@@ -295,6 +295,53 @@ public sealed class DialogPopupTests : IDisposable
         Assert.Equal([false], cut.Instance.Completes);
     }
 
+    // ADR 04 Amendments 2026-12-30, "a Dialog tells the page of what no render shows it". Behind a close the application kept, the popup is mounted
+    // and closed before and after: the render carries no change, and the page has nothing to end the close with.
+    [Fact(DisplayName = "port: a dialog opened and closed in one render behind a close it kept tells the page, which ends the close")]
+    [Trait("Requirement", "TRN-ANI-18")]
+    public async Task A_dialog_opened_and_closed_in_one_render_behind_a_close_it_kept_tells_the_page()
+    {
+        DialogHandle<NoPayload> handle = new();
+        int closes = 0;
+        IRenderedComponent<DialogHarness> cut = test.Context.Render<DialogHarness>(p => p
+            .Add(x => x.TriggerMode, "detached")
+            .Add(x => x.Handle, handle)
+            .Add(x => x.Modal, false)
+            .Add(x => x.KeepMounted, true)
+            .Add(x => x.OnOpenChange, args =>
+            {
+                if (!args.Value && closes++ == 0)
+                {
+                    ((OpenChangeEventDetails)args.Details).PreventUnmountOnClose();
+                }
+            }));
+        cut.WaitForAssertion(() => Assert.Contains(DialogTestContext.AttachOptions(test.TransitionsModule), options => options!.Contains("\"reportOpenComplete\":true", StringComparison.Ordinal)));
+
+        // An event's handler, so its renders are one.
+        IElement both = test.Context.Render(builder =>
+        {
+            builder.OpenElement(0, "button");
+            builder.AddAttribute(1, "onclick", Microsoft.AspNetCore.Components.EventCallback.Factory.Create(this, OnceAsync));
+            builder.CloseElement();
+        }).Find("button");
+        await both.ClickAsync();
+
+        // The close the application keeps shows the popup until its request.
+        Assert.False(cut.Find("[data-testid=popup]").HasAttribute("hidden"));
+        await both.ClickAsync();
+
+        Assert.True(await HeldAttachRuntime.SentUpdateAsync(
+            test.Context.Renderer.Dispatcher,
+            test.TransitionsHandle,
+            options => options.Contains("\"openRevision\":4", StringComparison.Ordinal) && options.Contains("\"open\":false", StringComparison.Ordinal) && !options.Contains("\"retainExit\":true", StringComparison.Ordinal)));
+
+        async Task OnceAsync()
+        {
+            await handle.OpenAsync(null);
+            await handle.CloseAsync();
+        }
+    }
+
     // ADR 04 Amendments 2026-12-30, "a part no render showed open stays hidden".
     [Fact(DisplayName = "port: an open no render showed before the dialog's script came is not reported as completed")]
     [Trait("Requirement", "TRN-ANI-18")]
@@ -324,6 +371,60 @@ public sealed class DialogPopupTests : IDisposable
 
         bool[] completes = await cut.InvokeAsync(() => cut.Instance.Completes.ToArray());
         Assert.Equal([false], completes);
+    }
+
+    [Fact(DisplayName = "port: a dialog whose attach carried a close it kept tells the page once the dialog opens again")]
+    [Trait("Requirement", "TRN-ANI-24")]
+    public async Task A_dialog_whose_attach_carried_a_close_it_kept_tells_the_page_once_it_opens_again()
+    {
+        HeldAttachRuntime runtime = new(test.Context.JSInterop.JSRuntime, "transitions.js", holdImport: true, dispatcher: () => test.Context.Renderer.Dispatcher);
+        test.Context.Services.AddSingleton<IJSRuntime>(runtime);
+        DialogHandle<NoPayload> handle = new();
+        int closes = 0;
+        IRenderedComponent<DialogHarness> cut = test.Context.Render<DialogHarness>(p => p
+            .Add(x => x.TriggerMode, "detached")
+            .Add(x => x.Handle, handle)
+            .Add(x => x.DefaultOpen, true)
+            .Add(x => x.Modal, false)
+            .Add(x => x.KeepMounted, true)
+            .Add(x => x.OnOpenChange, args =>
+            {
+                if (!args.Value && closes++ == 0)
+                {
+                    ((OpenChangeEventDetails)args.Details).PreventUnmountOnClose();
+                }
+            }));
+        await cut.InvokeAsync(handle.CloseAsync);
+        runtime.Release();
+        cut.WaitForAssertion(() => Assert.Contains(DialogTestContext.AttachOptions(test.TransitionsModule), options => options!.Contains("\"retainExit\":true", StringComparison.Ordinal)));
+
+        await cut.InvokeAsync(() => handle.OpenAsync(null));
+
+        Assert.True(await HeldAttachRuntime.SentUpdateAsync(
+            test.Context.Renderer.Dispatcher,
+            test.TransitionsHandle,
+            options => options.Contains("\"open\":true", StringComparison.Ordinal) && !options.Contains("\"retainExit\":true", StringComparison.Ordinal)));
+    }
+
+    // The neighbour that stays: the page reads an ordinary open and close from the render itself, with no message for each.
+    [Fact(DisplayName = "port: a dialog sends the page no update for an open and a close it can see")]
+    [Trait("Requirement", "TRN-ANI-18")]
+    [Trait("Coverage", "release-readiness")]
+    public async Task A_dialog_sends_the_page_no_update_for_an_open_and_a_close_it_can_see()
+    {
+        DialogHandle<NoPayload> handle = new();
+        IRenderedComponent<DialogHarness> cut = test.Context.Render<DialogHarness>(p => p
+            .Add(x => x.TriggerMode, "detached")
+            .Add(x => x.Handle, handle)
+            .Add(x => x.Modal, false)
+            .Add(x => x.KeepMounted, true));
+        cut.WaitForAssertion(() => Assert.Contains(DialogTestContext.AttachOptions(test.TransitionsModule), options => options!.Contains("\"reportOpenComplete\":true", StringComparison.Ordinal)));
+
+        await cut.InvokeAsync(() => handle.OpenAsync(null));
+        await cut.InvokeAsync(handle.CloseAsync);
+        await cut.InvokeAsync(() => handle.OpenAsync(null));
+
+        Assert.Empty(DialogTestContext.UpdateOptions(test.TransitionsHandle));
     }
 
     private async Task AssertUnmountDropsTheStalledAttachAsync(string module, string? optionsFragment, bool modal)

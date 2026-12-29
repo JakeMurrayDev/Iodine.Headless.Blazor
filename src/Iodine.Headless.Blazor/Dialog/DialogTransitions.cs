@@ -12,7 +12,7 @@ namespace Iodine.Headless.Blazor;
 // ending. Only the Popup's exit is awaited (DLG-ANI-03): the Backdrop and the Viewport end theirs when the store's unmount
 // moves UnmountRequests (ExternalExit, the Collapsible Root and Trigger shape). The Popup reports its finished enter and
 // exit, and mirrors its status into the store. A portaled part attaches once the portal has moved its node. The options
-// are built only for the attach and when UnmountRequests moved (ADR 16 rule 7).
+// are built only for the attach and for what the page cannot see in a render (`HasUnseen`; ADR 16 rule 7).
 // The handover at attach (ADR 04 Amendments 2026-10-18 and 2026-10-21): until the handle attaches, C# renders the status
 // attributes itself, so the opening render already carries data-starting-style; the attach sends the status the element was
 // rendered with, and from then on the part renders the values it rendered last (frozen), so a diff never fights the module
@@ -36,6 +36,11 @@ internal sealed class DialogTransitions : IAsyncDisposable
     private Task? attaching;
     private int generation;
     private int sentUnmountRequests;
+    private bool sentRetainExit;
+
+    // The open count of the last render with a handle, and whether the element was closing in it.
+    private int syncedRevision;
+    private bool syncedClosing;
     private bool frozen;
     private bool renderedStarting;
     private bool renderedEnding;
@@ -139,7 +144,7 @@ internal sealed class DialogTransitions : IAsyncDisposable
         }
     }
 
-    /// <summary>Attaches after the first render that showed the element, sends a moved unmount count, or detaches.</summary>
+    /// <summary>Attaches after the first render that showed the element, sends what the page cannot see in a render, or detaches.</summary>
     /// <param name="element">The element, or <see langword="null"/> when none was rendered.</param>
     /// <param name="context">The root's context.</param>
     /// <param name="keepMounted">Whether the element stays in the document while not mounted.</param>
@@ -166,13 +171,7 @@ internal sealed class DialogTransitions : IAsyncDisposable
 
         if (handle is not null)
         {
-            if (context.UnmountRequests == sentUnmountRequests)
-            {
-                return Task.CompletedTask;
-            }
-
-            sentUnmountRequests = context.UnmountRequests;
-            return handle.UpdateAsync(Options(context, keepMounted)).AsTask();
+            return HasUnseen(context) ? handle.UpdateAsync(OptionsToSend(context, keepMounted)).AsTask() : Task.CompletedTask;
         }
 
         return SyncAttachAsync(target, context, keepMounted, ready);
@@ -192,6 +191,24 @@ internal sealed class DialogTransitions : IAsyncDisposable
 
         announcedRetain = retain;
         _ = twin.RetainExitAsync(target, retain).AsTask();
+    }
+
+    // ADR 04 Amendments 2026-12-30, "a Dialog tells the page of what no render shows it": an unmount requested, a close kept or no longer kept, and
+    // an open and a close in one render behind a close the application kept, which leaves the element mounted and closed as it was.
+    private bool HasUnseen(IDialogRootContext context)
+    {
+        bool closing = !context.Open && context.Mounted;
+        bool unseen = closing && syncedClosing && context.OpenRevision != syncedRevision;
+        syncedClosing = closing;
+        syncedRevision = context.OpenRevision;
+        return unseen || context.UnmountRequests != sentUnmountRequests || context.PreventUnmountingOnClose != sentRetainExit;
+    }
+
+    private TransitionsOptions OptionsToSend(IDialogRootContext context, bool keepMounted)
+    {
+        sentUnmountRequests = context.UnmountRequests;
+        sentRetainExit = context.PreventUnmountingOnClose;
+        return Options(context, keepMounted);
     }
 
     private TransitionsOptions Options(IDialogRootContext context, bool keepMounted) => new()
@@ -251,8 +268,8 @@ internal sealed class DialogTransitions : IAsyncDisposable
 
         // The handover: the element was rendered with these values; the module owns them from this attach on.
         frozen = true;
-        sentUnmountRequests = context.UnmountRequests;
-        TransitionsOptions options = Options(context, keepMounted);
+        _ = HasUnseen(context);
+        TransitionsOptions options = OptionsToSend(context, keepMounted);
 
         // ADR 04 Amendments 2026-12-04: an open whose close committed during the move or the import is completed ahead of
         // anything the module reports.
@@ -320,10 +337,9 @@ internal sealed class DialogTransitions : IAsyncDisposable
             return;
         }
 
-        if (context.UnmountRequests != sentUnmountRequests)
+        if (HasUnseen(context))
         {
-            sentUnmountRequests = context.UnmountRequests;
-            await handle.UpdateAsync(Options(context, keepMounted));
+            await handle.UpdateAsync(OptionsToSend(context, keepMounted));
         }
     }
 
