@@ -26,7 +26,7 @@ import { activeElement, closest, compositeKeyBoundaryOf, contains, getTarget, is
 import { eventInfo, type EventInfo } from './event-info';
 import { readEarlyPress } from './early-press';
 import { addPressOwner, dropHeldPress, isBehindBackdropOf, PRESSED_CONTROLS } from './held-press';
-import { addPreviouslyFocusedElement, enqueueFocus, isFocusQueued, tabbable } from './focus-manager';
+import { addPreviouslyFocusedElement, awaitsTriggerHandle, enqueueFocus, isFocusQueued, tabbable } from './focus-manager';
 import {
   CLICK_TRIGGER_ATTRIBUTE,
   acquireSession,
@@ -40,9 +40,10 @@ import {
   hoverBehindBarChoice,
   holdBehindEscape,
   awaitsFieldHandle,
+  barMenuFocus,
   endCloseTask,
   holdKeysBehindChoice,
-  holdKeysBehindSubmenuClose,
+  holdKeysBehindReturn,
   holdKeysFrom,
   isInPopupTree,
   isOpenTakenBack,
@@ -3684,14 +3685,15 @@ function syncOpenAndMount(state: ListState, handle: ListHandle): void {
   handle.session.dataRef.current.orientation = orientationOf(list);
   // :378-387, CMP-STA-38: Base UI's effect runs when `open` or `focusItemOnOpen` changes, so a sync while the list stays
   // closed (a close's unmount that lands after the next opening key) keeps the key and the trigger's focus-on-open value.
-  // The value a menu's earlier open had can go with that unmount: the key belongs to the open that awaits C#.
+  // The value a menu's earlier open had can go with that unmount: the key belongs to the open that awaits C#. So does what a virtual click
+  // that asked for it says of the first item, when the close commits behind it.
   const focusItemOnOpen = focusItemOnOpenOf(list);
   if (open !== state.previousOpen || focusItemOnOpen !== state.previousFocusItemOnOpen) {
     if (!open && (open !== state.previousOpen || openingTriggerOf(handle.session) === null)) {
       state.key = null;
     }
     if (!open || focusItemOnOpen !== 'auto') {
-      state.focusItemOnOpen = open ? focusItemOnOpen && !isFocusOnOpenOver(handle, focusItemOnOpen) : focusItemOnOpen;
+      state.focusItemOnOpen = open ? focusItemOnOpen && !isFocusOnOpenOver(handle, focusItemOnOpen) : focusItemOnOpenBehindClick(handle.session, list);
     }
   }
   state.previousFocusItemOnOpen = focusItemOnOpen;
@@ -3766,7 +3768,7 @@ function syncOpenAndMount(state: ListState, handle: ListHandle): void {
 
 // ADR 04 Amendments 2026-12-25, "a list's keys before its script": the click that opened the popup came before `checkVirtualMouse` could hear it.
 function focusItemOnOpenBehindClick(session: InteractionSession, list: CompositeListOptions): boolean | 'auto' {
-  const opener = session.open || openingTriggerOf(session) !== null ? session.dataRef.current.openEvent : undefined;
+  const opener = openingEventOf(session);
   const given = focusItemOnOpenOf(list);
   return given === 'auto' && opener?.type === 'click' && isVirtualClick(opener as MouseEvent) ? list.virtual !== true : given;
 }
@@ -4144,9 +4146,20 @@ function stopDispatch(dispatch: KeyDispatch): void {
   stopEvent(dispatch.event);
 }
 
-function requestFocusOutClose(handle: ListHandle, event: KeyboardEvent | FocusEvent): void {
+function requestFocusOutClose(handle: ListHandle, event: KeyboardEvent | FocusEvent): Delivery {
   noteCloseRequest(handle.session);
-  requestListClose(handle.session, handle.channel, 'focus-out', () => requestOpen(handle, false, 'focus-out', event, null)!);
+  return requestListClose(handle.session, handle.channel, 'focus-out', () => requestOpen(handle, false, 'focus-out', event, null)!);
+}
+
+// ADR 04 Amendments 2026-12-26, "the keys behind a Shift+Tab out of a list": the list is open until C# answers, and the next key met it so on
+// the trigger. One more Tab goes on from there at once, as the browser's own, unless it meets a focus guard that nothing listens to yet.
+function holdKeysBehindShiftTab(state: ListState, handle: ListHandle, close: Delivery): void {
+  if (!handle.channel.synchronous) {
+    const trigger = referenceElementOf(state, handle.session) ?? openingTriggerOf(handle.session);
+    const awaitsGuard = (backwards: boolean): boolean => awaitsTriggerHandle((backwards ? trigger?.previousElementSibling : trigger?.nextElementSibling) ?? null, trigger);
+    const hold = holdKeysBehindReturn(handle.session, () => !close.received, ({ key, shiftKey }) => key !== TAB || awaitsGuard(shiftKey));
+    handle.channel.whenLost(close, hold.drop);
+  }
 }
 
 function requestOpen(handle: ListHandle, open: boolean, reason: 'list-navigation' | 'focus-out', event: KeyboardEvent | FocusEvent, trigger: Element | null): Delivery | null {
@@ -4218,7 +4231,7 @@ function commonKeyDown(state: ListState, handle: ListHandle, dispatch: KeyDispat
       // On Server the submenu is open until C# answers: the key that opens it again met it so, and was lost.
       const parentOrientation = parentOrientationOf(handle);
       const reopens = ({ key }: KeyboardEvent): boolean => key === 'Enter' || key === ' ' || isCrossOrientationOpenKey(key, parentOrientation, rtl);
-      const hold = holdKeysBehindSubmenuClose(handle.session, () => !close.received, reopens);
+      const hold = holdKeysBehindReturn(handle.session, () => !close.received, reopens);
       handle.channel.whenLost(close, hold.drop);
     }
     return;
@@ -4464,6 +4477,10 @@ function holdingOpenOf(state: ListState, handle: ListHandle): boolean | null {
 const awaitsPopupFocus = (state: ListState, handle: ListHandle): boolean =>
   state.activeIndex === null && handle.element !== state.floating?.element && handle.list().virtual !== true && awaitsFocusManager(handle.session, handle.list().nested === true);
 
+// The trigger of a bar's menu that opened again in place keeps the focus, and of its keys only an ArrowDown and a character reach the list.
+const isTriggersKey = (state: ListState, handle: ListHandle, event: KeyboardEvent): boolean =>
+  state.heldKeys.length === 0 && event.key !== 'ArrowDown' && event.target === handle.element && handle.element !== state.floating?.element && barMenuFocus(handle.session) === 'trigger';
+
 // What the list makes of a key while it holds them: a navigation key of the open list (stopped, as its navigation stops
 // it), a typeahead character (stopped while open, as useTypeahead.ts:156-160 stops it, and left to the element while
 // closed), a Space that continues a held search (stopped, :143-146), and, once a closed list holds a key, the arrow that
@@ -4480,6 +4497,9 @@ function heldKindOf(state: ListState, handle: ListHandle, event: KeyboardEvent, 
     return state.heldKeys.at(-1)?.typeahead === true ? { typeahead: true, prevent: true } : null;
   }
   if (!navigates || event.ctrlKey || event.metaKey || event.altKey) {
+    return null;
+  }
+  if (open && isTriggersKey(state, handle, event)) {
     return null;
   }
   if (open) {
@@ -4553,13 +4573,17 @@ function holdEscapeBehindKeys(state: ListState, event: KeyboardEvent): boolean {
 // Holds an Escape or a Tab behind the keys an open list holds.
 function holdBehindKeys(state: ListState, event: KeyboardEvent): boolean {
   const last = state.heldKeys.at(-1);
+  return last !== undefined && holdForList(state, last.handle, event);
+}
+
+// Holds an Escape or a Tab for the open list.
+function holdForList(state: ListState, handle: ListHandle, event: KeyboardEvent): boolean {
   if (
-    last === undefined ||
     !state.heldOpen ||
     isComposingKey(event) ||
     replayedKeys.get(event)?.list === state ||
     state.heldKeys.length >= MAX_HELD_KEYS ||
-    last.handle.list().virtual === true ||
+    handle.list().virtual === true ||
     state.heldKeys.some((held) => held.event === event)
   ) {
     return false;
@@ -4568,11 +4592,14 @@ function holdBehindKeys(state: ListState, event: KeyboardEvent): boolean {
     event.preventDefault();
   }
   event.stopImmediatePropagation();
-  const { handle } = last;
   const run = (held: KeyboardEvent): void => {
     if (state.floating === null) {
       replayOn(handle.element, state, held);
     } else {
+      // The focus that comes back from a bar's menu opens it again: a menu that a press opened gives its popup the focus a moment later.
+      if (held.key === TAB && state.activeIndex === null && barMenuFocus(handle.session) === 'popup') {
+        enqueueFocus(state.floating.element, { sync: true, preventScroll: true });
+      }
       replayOnHighlight(state, held);
     }
   };
@@ -5014,6 +5041,20 @@ function leaveOpeningList(state: ListState, handle: ListHandle, event: KeyboardE
   if (!isHTMLElement(trigger)) {
     return false;
   }
+  const focusedIn = event.shiftKey ? barMenuFocus(handle.session) : null;
+  if (focusedIn === 'popup') {
+    // The focus that comes back from a bar's menu opens it again, so the key waits for the menu to have it.
+    return holdForList(state, handle, event);
+  }
+  if (focusedIn === 'trigger') {
+    // The browser moves the focus on from the trigger.
+    requestFocusOutClose(handle, event);
+    return false;
+  }
+  // Behind a Shift+Tab that waits for the list, a Tab comes in its turn.
+  if (state.heldKeys.some((held) => held.event.key === TAB) && holdBehindKeys(state, event)) {
+    return true;
+  }
   const popup = state.floating?.element ?? handle.session.floatingElement;
   const order = tabbable(ownerDocument(trigger).body);
   const next = event.shiftKey ? trigger : order.slice(order.indexOf(trigger) + 1).find((element) => !element.hasAttribute(FOCUS_GUARD) && !contains(popup, element));
@@ -5026,7 +5067,12 @@ function leaveOpeningList(state: ListState, handle: ListHandle, event: KeyboardE
   if (state.heldForEnter > 0 && (stays || choosesInSubmenu(state, handle) || choosesBehindEnter(state) || holdsLeave(state)) && holdBehindKeys(state, event)) {
     return true;
   }
-  const close = (): void => requestFocusOutClose(handle, event);
+  const close = (): void => {
+    const delivery = requestFocusOutClose(handle, event);
+    if (event.shiftKey) {
+      holdKeysBehindShiftTab(state, handle, delivery);
+    }
+  };
   const waits = closeBehindKeptKeys(state, null, close);
   if (!waits) {
     dropHeldKeys(state);
@@ -5147,7 +5193,7 @@ function holdPressedKey(state: ListState, handle: ListHandle, event: KeyboardEve
     const { element, list } = handle;
     const continuesSearch = event.key === ' ' && state.heldKeys.at(-1)?.typeahead === true;
     const isReference = element === referenceElementOf(state, handle.session) || element === openingTriggerOf(handle.session);
-    if (!activates || continuesSearch || list().virtual === true || event.target !== element || !isReference || isTypeableElement(element)) {
+    if (!activates || continuesSearch || list().virtual === true || event.target !== element || !isReference || isTypeableElement(element) || isTriggersKey(state, handle, event)) {
       return false;
     }
   }
@@ -5336,11 +5382,14 @@ function floatingKeyDown(state: ListState, handle: ListHandle, dispatch: KeyDisp
     // this task, a reopen React's batching collapses, so the session hears of the close request first.
     noteCloseRequest(handle.session);
     const verdict = decide(handle.channel, LEAVE_POINT, event, 'run');
-    if (!handle.channel.lastDecisionWasSynchronous) {
-      requestOpen(handle, false, 'focus-out', event, null);
-    }
+    const close = handle.channel.lastDecisionWasSynchronous
+      ? null
+      : requestListClose(handle.session, handle.channel, 'focus-out', () => requestOpen(handle, false, 'focus-out', event, null)!);
     if (verdict === 'run' && isHTMLElement(returnElement)) {
       returnElement.focus();
+      if (close !== null) {
+        holdKeysBehindShiftTab(state, handle, close);
+      }
     }
     return;
   }

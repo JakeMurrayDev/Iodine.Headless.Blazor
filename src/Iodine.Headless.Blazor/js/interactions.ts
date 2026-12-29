@@ -923,6 +923,8 @@ interface SessionRecord extends InteractionSession {
   ran: number;
   /** The number of the request the collapsed-reopen mark names while that request is unanswered, else 0. */
   collapsedReopenRequest: number;
+  /** Whether the open asked for or committed last is a collapsed reopen, whose popup takes no focus. */
+  opensInPlace: boolean;
   /** Whether an outside press may dismiss; `false` while the Drawer SwipeArea's gesture holds it closed. */
   outsidePressEnabled: boolean;
   /** The element the next relayed `focus-out` close without a trigger names (`nameRelayTrigger`). */
@@ -1063,6 +1065,7 @@ function createSessionRecord(token: string): SessionRecord {
     stopWatch: null,
     ran: 0,
     collapsedReopenRequest: 0,
+    opensInPlace: false,
     outsidePressEnabled: true,
     namedTrigger: null,
     closeRequestedInTask: false,
@@ -1484,12 +1487,14 @@ function reconcileCollapsedReopen(record: SessionRecord, reason: string, event: 
   const mark = record.dataRef.current[COLLAPSED_REOPEN_KEY] as CollapsedReopen | undefined;
   // An open committed: the mark's request is no longer one C# can decline.
   record.collapsedReopenRequest = 0;
+  record.opensInPlace = false;
   if (mark === undefined) {
     return;
   }
   if (event !== undefined && (event === mark.event || (event.type === mark.event.type && reason === mark.reason))) {
     const settled: CollapsedReopen = { event, reason };
     record.dataRef.current[COLLAPSED_REOPEN_KEY] = settled;
+    record.opensInPlace = true;
     return;
   }
   delete record.dataRef.current[COLLAPSED_REOPEN_KEY];
@@ -1863,6 +1868,7 @@ export function endCloseTask(): void {
 // only the latest open, and only one that follows a close request of the same task.
 // ADR 04 Amendments 2026-12-01: the mark remembers its request's number, which C# names if its store declines it.
 function markCollapsedReopen(record: SessionRecord, event: Event | undefined, reason: string, number: number): void {
+  record.opensInPlace = record.closeRequestedInTask && event !== undefined;
   if (record.closeRequestedInTask && event !== undefined) {
     const mark: CollapsedReopen = { event, reason, awaited: true };
     record.dataRef.current[COLLAPSED_REOPEN_KEY] = mark;
@@ -2074,16 +2080,19 @@ export function claimSessionClose(session: InteractionSession, reason = 'focus-o
  * @param channel The list's channel.
  * @param reason The reason the close is asked for.
  * @param send Sends the request.
+ * @returns The request.
  */
-export function requestListClose(session: InteractionSession, channel: TwinChannel, reason: string, send: () => Delivery): void {
+export function requestListClose(session: InteractionSession, channel: TwinChannel, reason: string, send: () => Delivery): Delivery {
   const record = session as SessionRecord;
   const claim = channel.synchronous ? null : claimClose(record, true, reason);
+  record.openTakenBack ||= claim !== null;
   const delivery = send();
   if (claim !== null) {
     // A close that has committed has ended the claim by then.
     delivery.onReceived = () => answerClose(record, claim, false);
     awaitAnswer(record, channel, delivery);
   }
+  return delivery;
 }
 
 /** A close a module dropped while another close of its session was in flight. */
@@ -2999,6 +3008,8 @@ export function expectTypedOpen(session: InteractionSession, input: Element | nu
 function setListOpen(record: SessionRecord, trigger: Element | null): void {
   if (record.listOpen !== trigger) {
     record.listOpen = trigger;
+    // The list's key takes the focus into the popup.
+    record.opensInPlace &&= trigger === null;
     (record.slots.get('dismiss') as DismissState | undefined)?.resync?.();
   }
 }
@@ -4011,15 +4022,26 @@ export function holdKeysBehindChoice(session: InteractionSession, pending: () =>
 }
 
 /**
- * Holds the keys pressed behind one that closed a submenu and gave the focus back to its trigger, from the first that could open it again
- * on: the submenu is open until C# has answered.
- * @param session The submenu's session.
+ * Where the focus is while the menu of a bar opens: in its popup, or still on its trigger, for a menu that a `Shift+Tab` closed and the
+ * focus on its trigger opened again in the same task.
+ * @param session The menu's session.
+ * @returns Which of the two, or `null` for a popup outside a bar.
+ */
+export function barMenuFocus(session: InteractionSession): 'popup' | 'trigger' | null {
+  const record = session as SessionRecord;
+  return !isBarMenu(record) ? null : record.opensInPlace ? 'trigger' : 'popup';
+}
+
+/**
+ * Holds the keys pressed behind one that closed a popup and gave the focus back to its trigger, from the first that `holds` names on: the
+ * popup is open until C# has answered.
+ * @param session The popup's session.
  * @param pending Whether C# has still to answer the close.
- * @param reopens Whether a key on the trigger can open the submenu.
+ * @param holds Whether a key on the trigger would meet the open popup.
  * @returns The hold.
  */
-export function holdKeysBehindSubmenuClose(session: InteractionSession, pending: () => boolean, reopens: (event: KeyboardEvent) => boolean): ChoiceHold {
-  return holdBehindAnswer([session as SessionRecord], { pending, holds: reopens });
+export function holdKeysBehindReturn(session: InteractionSession, pending: () => boolean, holds: (event: KeyboardEvent) => boolean): ChoiceHold {
+  return holdBehindAnswer([session as SessionRecord], { pending, holds });
 }
 
 // ADR 04 Amendments 2026-12-24, "the keys behind the press that opens a dialog": Base UI's popup is open from the press's commit and takes

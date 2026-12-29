@@ -2173,6 +2173,15 @@ Tests: [L3] `composite-list.test.ts` "port: on Server a list a mouse opens again
 
 Tests: [L3] `composite-list.test.ts` "port: on Server a %s in the frame before the first focus of a list leaves the list", two titles, red before; [L4] `popup.reopen.spec.ts` "Enter Tab Space" in a Menu and a Menubar. 1,400 of 1,400 runs right since.
 
+**2026-12-26, the keys behind a Shift+Tab out of a list (CMP-KEY-24, MNU-KEY-26, PSH-KEY-01; Select, Menu, Menu with a filter, Menubar; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** Base UI's list closes inside the <kbd>Shift</kbd>+<kbd>Tab</kbd>, and the focus is back on the trigger. On Server the list is open there until C# answers, and nothing said that its close was on the way. An `Enter`, a <kbd>Space</kbd> or a press asked for one more close; an arrow or a letter was lost, and the `Enter` behind it opened the list, or chose another item. 828 of 1,000 runs were wrong on rc.2; since the fix none.
+
+- *The close is claimed,* as an Escape's is, and counts as an open taken back.
+- *Every key but a Tab waits for C#'s answer* and then runs on the trigger. One more Tab goes on from the trigger at once, as the browser's own. It waits too where the focus guard beside the trigger has no listener yet.
+- *An `Enter` or a screen reader's click made so highlights the first item,* though the close of the list it left commits behind it.
+- *In a Menubar the focus that comes back opens the menu again,* in Base UI as well, and stays on the trigger. A <kbd>Shift</kbd>+<kbd>Tab</kbd> while the menu still opens therefore waits until the menu has the focus, also in one a press opened. In the menu opened again only ArrowDown and a character reach the list; the other keys are the trigger's. A second <kbd>Shift</kbd>+<kbd>Tab</kbd> closes it with `focus-out`, and the browser moves the focus on.
+
+Tests: [L3] `composite-list.test.ts`, 20 titles, and `menu-filter.test.ts` "port: on Server the keys behind a Shift+Tab wait for the trigger", red before but for the coverage titles; [L4] `popup.reopen.spec.ts`, 13 sequences at three speeds (`@coverage-wasm`; two are right on rc.2 too).
+
 **2026-12-26, the focus of a bar's trigger behind a close (MBR-FOC-03, MBR-FOC-04; Menubar; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** The focus on a bar's trigger opens its menu while a menu of the bar is open. On Server a menu that closes is open until C# answers, so the focus that came back to the trigger behind two <kbd>Shift</kbd>+<kbd>Tab</kbd> opened a menu that Base UI leaves closed.
 
 - *A menu whose close is on its way does not count as open,* except in the task that asked for the close, where Base UI's bar still shows it. A key that is made again ends that task.

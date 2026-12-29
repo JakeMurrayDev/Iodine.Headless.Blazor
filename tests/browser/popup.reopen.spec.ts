@@ -285,9 +285,34 @@ const BEHIND_SUBMISSION: typeof REOPENED = [
   ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter @submit @trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press Lima:item-press' }],
 ];
 
+// ADR 04 Amendments 2026-12-26, "the keys behind a Shift+Tab out of a list": Base UI's list is closed inside that key. On Server the next one met it
+// open on its trigger: an Enter or a Space closed it once more, and an arrow or a letter was lost, so that an Enter behind it opened the list.
+const BEHIND_SHIFT_TAB: typeof REOPENED = [
+  ['Select', { case: 'select' }, 'Enter ~ Shift+Tab ArrowUp Enter', { open: false, ran: 'Elis:item-press', focus: 'trigger' }],
+  ['Select', { case: 'select' }, 'Enter ~ Shift+Tab Enter ArrowDown Enter', { open: false, ran: 'Oslo:item-press', focus: 'trigger' }],
+  ['Select', { case: 'select' }, 'Enter ~ Shift+Tab @trigger', { open: true }],
+  ['Select', { case: 'select' }, 'Enter Shift+Tab ArrowUp Enter', { open: false, ran: 'Elis:item-press', focus: 'trigger' }],
+  ['Menu', { case: 'menu' }, 'Enter ~ Shift+Tab ArrowDown Enter', { open: false, ran: 'New', focus: 'trigger' }],
+  ['Menu', { case: 'menu' }, 'Enter ~ Shift+Tab Enter ArrowDown Enter', { open: false, ran: 'Open', focus: 'trigger' }],
+  ['Menu', { case: 'menu' }, 'Enter Shift+Tab Enter ArrowDown Enter', { open: false, ran: 'Open', focus: 'trigger' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'Enter ~ Shift+Tab ArrowUp Enter', { open: false, ran: 'Elis', focus: 'trigger' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'Enter Shift+Tab ArrowDown Enter', { open: false, ran: 'Bern', focus: 'trigger' }],
+  // The focus that comes back to a bar's trigger opens its menu again, and stays there.
+  ['Menubar', { case: 'menubar' }, 'Enter ~ Shift+Tab ArrowDown Enter', { open: false, ran: 'New', focus: 'trigger' }],
+  ['Menubar', { case: 'menubar' }, 'Enter ~ Shift+Tab ArrowUp Enter', { open: false, changes: 4, focus: 'trigger' }],
+  ['Menubar', { case: 'menubar' }, 'Enter Shift+Tab ArrowDown Enter', { open: false, ran: 'New', focus: 'trigger' }],
+  ['Menubar', { case: 'menubar' }, 'Enter Shift+Tab Shift+Tab', { open: false, changes: 4, focus: 'plain' }],
+];
+
+// ADR 04 Amendments 2026-12-26, "the focus of a bar's trigger behind a close": the menu the Tab left was still open when the focus came back.
+const BACK_TO_BAR: typeof REOPENED = [
+  ['Menubar', { case: 'menubar' }, 'Enter ~ Shift+Tab Shift+Tab Tab Enter', { open: true, changes: 5, focus: 'New' }],
+];
+
 // ADR 04 Amendments 2026-12-26, "a mouse press that opens a filtered menu again": a menu that a mouse opens highlights nothing. On Server it
 // highlighted its first item, as the Enter before had, and an Enter ran that item.
 const FILTERED_AGAIN: typeof REOPENED = [
+  ['Menu with a filter', { case: 'menu-filter' }, 'Enter ~ Shift+Tab @trigger ArrowDown Enter', { open: false, ran: 'Bern', focus: 'trigger' }],
 ];
 
 // ADR 04 Amendments 2026-12-29, "the keys behind a second press on the trigger": the first press closes the popup and the second one opens it. On
@@ -325,6 +350,7 @@ const IN_FOCUS_FRAME: typeof REOPENED = [
 
 // These 1.0.0-rc.2 has right on Server too (ADR 11 Amendments 2026-12-01); every other row on WebAssembly alone.
 const RIGHT_BEFORE = new Set([
+  'Menubar: Enter ~ Shift+Tab ArrowUp Enter',
   'Menu: Enter ~ @text Enter',
   'Menu: Enter ~ @text Tab Space',
   'Menubar: Enter Escape Tab Space',
@@ -339,6 +365,7 @@ const RIGHT_BEFORE = new Set([
 
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
+  ...[...BEHIND_SHIFT_TAB, ...BACK_TO_BAR].map((row) => [row, [[75, 50], [110, 100], [100, 60]]] as const),
   ...[...FILTERED_AGAIN, ...PRESSED_TWICE, ...NEW_GUARDS].map((row) => [row, [[40, 50], [75, 50], [110, 100]]] as const),
   ...LAST_KEPT.map((row) => [row, [[60, 40], [75, 50], [110, 100]]] as const),
   ...IN_FOCUS_FRAME.map((row) => [row, [[330, 40], [350, 40]]] as const),

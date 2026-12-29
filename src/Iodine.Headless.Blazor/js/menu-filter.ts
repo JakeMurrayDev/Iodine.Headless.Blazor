@@ -27,7 +27,7 @@ import {
 } from './composite';
 import { hasEarlyInput, takeEarlyInput } from './early-press';
 import { eventInfo } from './event-info';
-import { getCommittedOpen, getSession, holdKeysBehindSubmenuOpen, holdKeysFrom, isClosingAt, isInNestedPopup, isVirtualPointerEvent, noteFieldSubmenuTrigger, runAheadOfHeldKeys, setOwnKeyHold, type ChoiceHold } from './interactions';
+import { getCommittedOpen, getSession, holdKeysBehindReturn, holdKeysBehindSubmenuOpen, holdKeysFrom, isClosingAt, isInNestedPopup, isSessionCloseInFlight, isVirtualPointerEvent, noteFieldSubmenuTrigger, requestListClose, runAheadOfHeldKeys, setOwnKeyHold, type ChoiceHold } from './interactions';
 import { platform } from './platform';
 import {
   createTwinChannel,
@@ -606,11 +606,22 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
         break;
       }
       // KEY-26 (:179-192): Shift+Tab closes with focus-out; C# requests the close and the focus manager returns focus.
-      case 'close':
+      case 'close': {
         skipListNavigation(event);
         event.preventDefault();
-        channel.report('OnFocusOut', { event: eventInfo(event) });
+        const session = options.menuKey ? getSession(options.menuKey) : undefined;
+        const report = () => channel.report('OnFocusOut', { event: eventInfo(event) });
+        if (session === undefined) {
+          report();
+          break;
+        }
+        // ADR 04 Amendments 2026-12-26, "the keys behind a Shift+Tab out of a list": the input has the focus until C# has answered.
+        requestListClose(session, channel, 'focus-out', report);
+        if (isSessionCloseInFlight(session)) {
+          holdKeysBehindReturn(session, () => isSessionCloseInFlight(session), () => true);
+        }
         break;
+      }
       default:
         break;
     }

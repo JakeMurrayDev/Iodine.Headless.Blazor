@@ -35,7 +35,7 @@ import { attach as attachInteractions, claimSessionClose, COLLAPSED_REOPEN_KEY, 
 import { resetFrameScheduler } from './transitions';
 import type { DotNetTwin, TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
-import { createPopupHarness } from './test-support/interactions-harness';
+import { createPopupHarness, type PopupHarness } from './test-support/interactions-harness';
 import { platform } from './platform';
 import { createListHarness, type ListHarness, type ListHarnessOptions } from './test-support/list-harness';
 import { createMenuTree, type MenuSpec, type MenuTree, type MenuTreeOptions } from './test-support/menu-tree-harness';
@@ -581,6 +581,32 @@ describe('useListNavigation', () => {
     });
 
     hold = false;
+    harness.popup.setOpen(true, 'trigger-press', harness.reference.id);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(harness.item(0));
+    });
+  });
+
+  // On Server the virtual click behind a Shift+Tab comes before the close it follows has committed.
+  it('port: a close that commits behind a virtual click keeps the click\'s focus-on-open value for that open', async () => {
+    let hold = false;
+    const harness = app({ session: { onOpenChange: (_, details) => (hold ? details.cancel() : undefined) } });
+    harness.popup.answering = false;
+    harness.setOpen(true);
+    await waitFor(() => {
+      expect(harness.floating).not.toBeNull();
+    });
+
+    hold = true;
+    harness.item(0).focus();
+    keyDown(harness.item(0), 'Tab', { shiftKey: true });
+    harness.reference.focus();
+    fireClick(harness.reference);
+    hold = false;
+    harness.popup.setOpen(false, 'focus-out');
+    await waitFor(() => {
+      expect(harness.floating).toBeNull();
+    });
     harness.popup.setOpen(true, 'trigger-press', harness.reference.id);
     await waitFor(() => {
       expect(document.activeElement).toBe(harness.item(0));
@@ -3615,8 +3641,8 @@ describe('list navigation rows without a Base UI title (port)', () => {
         commitOpen();
       }
       keyDown(harness.reference, 'Escape');
-      harness.reference.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse' }));
-      fireClick(harness.reference);
+      harness.reference.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', width: 1, height: 1, pressure: 0.5 }));
+      harness.reference.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
       // A list a mouse opened highlights nothing: the first arrow goes to its first item.
       const keys = ['ArrowDown', 'ArrowDown', 'Enter'].map((key) => keyDown(harness.reference, key));
       if (!committed) {
@@ -4873,6 +4899,197 @@ describe('list navigation rows without a Base UI title (port)', () => {
       fireClick(harness.reference);
       expect(harness.popup.requests.map(({ payload }) => payload['open'])).toEqual([true, true]);
       harness.popup.line.set('up');
+    });
+
+    // ADR 04 Amendments 2026-12-26, "the keys behind a Shift+Tab out of a list": Base UI's list closes inside the Shift+Tab, so the next key or
+    // press meets its trigger with the list closed. On Server it found the list open: a press closed it once more, and an arrow was lost.
+    /** A list the trigger opened, which a Shift+Tab leaves while C# is slow to hear of it. */
+    const leftBehind = async (): Promise<ListHarness> => {
+      const harness = app({ session: { channelAnswers: true } });
+      harness.reference.focus();
+      fireClick(harness.reference);
+      await waitFor(() => {
+        expect(document.activeElement).toBe(harness.item(0));
+      });
+      // The focus manager has moved the focus.
+      noteInitialFocus(getSession(harness.popup.token)!, () => false, true);
+      harness.popup.line.set('slow');
+      keyDown(harness.item(0), 'Tab', { shiftKey: true });
+      expect(document.activeElement).toBe(harness.reference);
+      return harness;
+    };
+    it.each([
+      ['Enter', 0],
+      ['Space', 0],
+      ['ArrowDown', 0],
+      ['ArrowUp', 2],
+    ])('port: on Server %s on the trigger behind a Shift+Tab out of the open list opens it again', async (key, highlighted) => {
+      const harness = await leftBehind();
+      expect(keyDown(harness.reference, key === 'Space' ? ' ' : key).defaultPrevented).toBe(true);
+      harness.popup.line.set('up');
+      await waitFor(() => {
+        expect(harness.popup.changes.map(({ open }) => open)).toEqual([true, false, true]);
+        expect(document.activeElement).toBe(harness.item(highlighted));
+      });
+      expect(harness.openRequests[0]).toMatchObject({ open: false, reason: 'focus-out' });
+    });
+
+    it.each([
+      ['Enter', 0],
+      ['Space', 0],
+      ['ArrowDown', 0],
+      ['ArrowUp', 2],
+    ])('port: on Server %s behind a Shift+Tab that comes before the list opens it again', async (key, highlighted) => {
+      const harness = app({ session: { channelAnswers: true } });
+      harness.popup.line.set('slow');
+      harness.reference.focus();
+      fireClick(harness.reference);
+      for (const [pressed, shiftKey] of [['Tab', true], [key === 'Space' ? ' ' : key, false]] as const) {
+        expect(keyDown(harness.reference, pressed, { shiftKey }).defaultPrevented).toBe(true);
+      }
+      expect(document.activeElement).toBe(harness.reference);
+      harness.popup.line.set('up');
+      await waitFor(() => {
+        expect(harness.popup.changes.map(({ open }) => open)).toEqual([true, false, true]);
+        expect(document.activeElement).toBe(harness.item(highlighted));
+      });
+    });
+
+    it('port: on Server a second Shift+Tab before the list has come goes on from the trigger', () => {
+      const harness = app({ session: { channelAnswers: true } });
+      harness.popup.line.set('slow');
+      harness.reference.focus();
+      fireClick(harness.reference);
+      keyDown(harness.reference, 'Tab', { shiftKey: true });
+      expect(keyDown(harness.reference, 'Tab', { shiftKey: true }).defaultPrevented).toBe(false);
+      harness.popup.line.set('up');
+    });
+
+    it('port: on Server a mouse press on the trigger behind a Shift+Tab out of the open list opens it again', async () => {
+      const harness = await leftBehind();
+      harness.reference.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+      harness.popup.line.set('up');
+      await waitFor(() => {
+        expect(harness.popup.changes.map(({ open }) => open)).toEqual([true, false, true]);
+      });
+    });
+
+    it('port: on Server one more Shift+Tab behind the one out of the open list goes on at once', { tags: ['coverage'] }, async () => {
+      const harness = await leftBehind();
+      expect(keyDown(harness.reference, 'Tab', { shiftKey: true }).defaultPrevented).toBe(false);
+      harness.popup.line.set('up');
+    });
+
+    // The browser's own Tab would put the focus on a guard that nothing listens to, and that goes with the list.
+    it('port: on Server a second Shift+Tab waits where the guard beside the trigger has no listener yet', async () => {
+      const harness = app({ session: { channelAnswers: true } });
+      harness.popup.line.set('slow');
+      const before = document.createElement('button');
+      harness.reference.before(before);
+      harness.reference.focus();
+      fireClick(harness.reference);
+      keyDown(harness.reference, 'Tab', { shiftKey: true });
+      const guard = document.createElement('span');
+      guard.setAttribute('data-base-ui-focus-guard', '');
+      guard.tabIndex = 0;
+      harness.reference.before(guard);
+      expect(keyDown(harness.reference, 'Tab', { shiftKey: true }).defaultPrevented).toBe(true);
+      guard.remove();
+      harness.popup.line.set('up');
+      await waitFor(() => {
+        expect([document.activeElement, harness.popup.changes.map(({ open }) => open)]).toEqual([before, [true, false]]);
+      });
+      before.remove();
+    });
+
+    // "The keys behind a Shift+Tab out of a list", in a menu bar: the focus that comes back to the trigger opens the menu again, and stays there.
+    describe('in a menu bar', () => {
+      const bars: PopupHarness[] = [];
+      afterEach(() => {
+        bars.splice(0).forEach((bar) => bar.dispose());
+      });
+      const inBar = (onOpened?: (harness: ListHarness) => void): ListHarness => {
+        const bar = createPopupHarness();
+        bars.push(bar);
+        bar.attachSession();
+        const harness = app({ session: { channelAnswers: true, onOpenChange: (open) => void (open && onOpened?.(harness)) } });
+        harness.popup.updateSession({ session: { parentToken: bar.token } });
+        harness.popup.attachTrigger(harness.reference, { trigger: { click: {}, list: true, menu: { rootId: 'bar', release: true, keepArmedWhenClosed: true }, focus: {} } });
+        harness.reference.focus();
+        return harness;
+      };
+      const opens = (harness: ListHarness): boolean[] => harness.popup.changes.map(({ open }) => open);
+      const noFocusToCome = (): boolean => false;
+      /** Waits, with a focus manager that has nothing left to focus, for the open changes and the focus. */
+      const endsWith = (harness: ListHarness, changes: boolean[], focused: () => Element): Promise<void> =>
+        waitFor(() => {
+          noteInitialFocus(getSession(harness.popup.token)!, noFocusToCome, harness.popup.open);
+          harness.floating?.toggleAttribute('data-open', harness.popup.open);
+          expect([opens(harness), document.activeElement]).toEqual([changes, focused()]);
+        });
+      const leftInBar = async (): Promise<ListHarness> => {
+        const harness = inBar();
+        keyDown(harness.reference, 'ArrowDown');
+        await waitFor(() => {
+          expect(document.activeElement).toBe(harness.item(0));
+        });
+        noteInitialFocus(getSession(harness.popup.token)!, noFocusToCome, true);
+        harness.popup.line.set('slow');
+        keyDown(harness.item(0), 'Tab', { shiftKey: true });
+        expect(document.activeElement).toBe(harness.reference);
+        return harness;
+      };
+
+      it('port: on Server a Shift+Tab waits for a menu that is still opening', async () => {
+        // C# answers the close later than the page makes the key again.
+        const harness = inBar((opened) => opened.popup.line.set('slow'));
+        harness.popup.line.set('slow');
+        keyDown(harness.reference, 'ArrowDown');
+        expect(keyDown(harness.reference, 'Tab', { shiftKey: true }).defaultPrevented).toBe(true);
+        expect(opens(harness)).toEqual([]);
+        harness.popup.line.set('up');
+        await endsWith(harness, [true], () => harness.reference);
+        harness.popup.line.set('up');
+        await endsWith(harness, [true, false, true], () => harness.reference);
+      });
+
+      // A press highlights no item, so the menu's popup takes the focus, and only a moment after the list has come.
+      it('port: on Server a Shift+Tab waits for a menu that a press opens, and leaves it from its popup', async () => {
+        const harness = inBar((opened) => opened.popup.line.set('slow'));
+        harness.popup.setOpen(true, 'trigger-press', harness.reference.id);
+        expect(keyDown(harness.reference, 'Tab', { shiftKey: true }).defaultPrevented).toBe(true);
+        await endsWith(harness, [true], () => harness.reference);
+        harness.popup.line.set('up');
+        await endsWith(harness, [true, false, true], () => harness.reference);
+      });
+
+      const leavesToTrigger = async (key: string): Promise<void> => {
+        const harness = await leftInBar();
+        keyDown(harness.reference, key);
+        harness.popup.line.set('up');
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        expect([opens(harness), document.activeElement]).toEqual([[true, false, true], harness.reference]);
+      };
+      it('port: on Server the menu a Shift+Tab has opened again leaves ArrowUp to its trigger', () => leavesToTrigger('ArrowUp'));
+
+      it.each(['Home', 'End'])('port: on Server the menu a Shift+Tab has opened again leaves %s to its trigger', { tags: ['coverage'] }, leavesToTrigger);
+
+      it('port: on Server the menu a Shift+Tab has opened again takes an ArrowDown', async () => {
+        const harness = await leftInBar();
+        keyDown(harness.reference, 'ArrowDown');
+        harness.popup.line.set('up');
+        await endsWith(harness, [true, false, true], () => harness.item(0));
+      });
+
+      it('port: on Server a second Shift+Tab closes the menu the first one has opened again, and goes on from the trigger', async () => {
+        const harness = await leftInBar();
+        expect(keyDown(harness.reference, 'Tab', { shiftKey: true }).defaultPrevented).toBe(false);
+        harness.popup.line.set('up');
+        await waitFor(() => {
+          expect(opens(harness)).toEqual([true, false, true, false]);
+        });
+        expect(harness.popup.changes.at(-1)!.details.reason).toBe('focus-out');
+      });
     });
 
     // Enter, a press on the page, a press on the trigger, ArrowDown: in Base UI the first press has closed the list before it takes the

@@ -1035,8 +1035,11 @@ export function hearTriggerGuard(guard: Element): void {
 /**
  * Whether an element is the trigger's own guard whose handle has not loaded yet. The portal's guard, which stands beside the
  * trigger where that has none (a Select's), and a guard that has run are left to the initial focus.
+ * @param element The element.
+ * @param trigger The trigger.
+ * @returns `true` for a guard nobody listens to.
  */
-function awaitsTriggerHandle(element: Element | null, trigger: Element | null): boolean {
+export function awaitsTriggerHandle(element: Element | null, trigger: Element | null): boolean {
   return isFocusGuard(element) && isBeside(element, trigger) && element.getAttribute('data-type') !== 'outside' && !heardTriggerGuards.has(element);
 }
 

@@ -870,6 +870,27 @@ describe('the key router', () => {
       expect(app.press('ArrowDown', 'ArrowRight', 'ArrowLeft')).toEqual([true, false, false]);
     });
 
+    // ADR 04 Amendments 2026-12-26, "the keys behind a Shift+Tab out of a list": Base UI's menu is closed for them, and its trigger has the
+    // focus. On Server the input had it until C# had closed the menu: an Enter clicked an item, and an arrow moved the highlight.
+    it('port: on Server the keys behind a Shift+Tab wait for the trigger', async () => {
+      const app = await typing();
+      const trigger = document.createElement('button');
+      const heard: string[] = [];
+      trigger.addEventListener('keydown', ({ key }) => heard.push(key));
+      document.body.append(trigger);
+      app.press('ArrowDown');
+      expect(app.highlighted()).toBe('one');
+      app.input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true, composed: true }));
+      expect(app.press('ArrowDown', 'Enter')).toEqual([true, true]);
+      expect([app.highlighted(), app.clicked, app.fake.reported('OnFocusOut').length]).toEqual(['one', [], 1]);
+
+      trigger.focus();
+      app.harness.popup.setOpen(false, 'focus-out');
+      await frames();
+      expect([heard, app.clicked]).toEqual([['ArrowDown', 'Enter'], []]);
+      trigger.remove();
+    });
+
     it('port: on Server they are dropped when the menu closes meanwhile', async () => {
       const app = await typing();
       app.type('t');
