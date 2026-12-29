@@ -578,7 +578,14 @@ export interface DroppingCircuit {
   lose(what: 'report' | 'answer'): void;
   /** Closes the connection and waits for the circuit's next one, as a person does who sees the dialog. */
   drop(): Promise<void>;
+  /** Closes the connection and keeps it closed: none of Blazor's attempts gets through until `mend()`. */
+  cut(): Promise<void>;
+  /** Lets Blazor's next attempt through. */
+  mend(): Promise<void>;
 }
+
+/** The request every attempt to connect begins with, whatever carries the messages then. */
+const NEGOTIATION = /_blazor\/negotiate/;
 
 /**
  * `delayCircuit` with a connection that can be dropped. A drop takes the messages under way with it; Blazor sends the render
@@ -620,6 +627,13 @@ export async function droppingCircuit(page: Page, delay: number): Promise<Droppi
       close();
       await expect.poll(() => sockets, { timeout: 15_000 }).toBeGreaterThan(before);
       await expect(page.locator('#components-reconnect-modal')).toBeHidden({ timeout: 15_000 });
+    },
+    async cut() {
+      await page.route(NEGOTIATION, (route) => route.abort());
+      close();
+    },
+    async mend() {
+      await page.unroute(NEGOTIATION);
     },
   };
 }

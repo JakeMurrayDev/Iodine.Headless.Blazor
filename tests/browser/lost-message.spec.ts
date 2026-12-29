@@ -765,3 +765,118 @@ for (const keys of ['ArrowLeft Delete', 'Backspace'] as const) {
     await expect(page.getByLabel('Remove Lima')).toHaveCount(0);
   });
 }
+
+// ADR 04 Amendments 2026-12-29, "a held press while the connection is away". A press right behind an Enter that chooses, or behind a submission,
+// waits for C#. With the connection gone it waited for good, and the presses on Blazor's own dialog with it.
+for (const behind of ['a choice', 'a submission'] as const) {
+  test(`port: the dialog of a lost connection takes a click and a key at once behind a press that waits for ${behind}, and the page's button works again`, async ({ page }) => {
+    const circuit = await droppingCircuit(page, DELAY);
+    const [url, name, button] = behind === 'a choice'
+      ? ['combobox-root-b?items=Bern|Oslo|Lima&form=true&behind=true', 'combobox-root-b', 'empty']
+      : ['form-comparison?case=number&own=true', 'form-comparison', 'set'];
+    await page.goto(`/server/${url}`);
+    const fixture = page.locator(`[data-fixture="${name}"][data-interactive="true"][data-attached="true"]`);
+    await expect(fixture).toBeAttached();
+    await page.waitForTimeout(500);
+    // The template shows the button once Blazor gives up, minutes later.
+    await page.addStyleTag({ content: '#components-reconnect-button { display: block !important; }' });
+    await page.evaluate((id) => {
+      for (const element of [document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!, document.getElementById('components-reconnect-button')!]) {
+        element.dataset['clicks'] = '0';
+        element.addEventListener('click', () => (element.dataset['clicks'] = `${Number(element.dataset['clicks']) + 1}`));
+      }
+    }, button);
+    const own = page.getByTestId(button);
+    const retry = page.locator('#components-reconnect-button');
+    const box = (await own.boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2] as const;
+    const input = page.getByTestId('input');
+    await input.focus();
+    if (behind === 'a choice') {
+      await page.keyboard.press('l');
+      await expect(page.getByRole('option', { name: 'Oslo' })).toBeVisible();
+      await page.waitForTimeout(500);
+      await page.keyboard.press('ArrowDown');
+      await page.waitForTimeout(500);
+    } else {
+      await page.keyboard.press('End');
+    }
+
+    circuit.lose('report');
+    for (const key of behind === 'a choice' ? ['Enter'] : ['7', 'Enter']) {
+      await page.keyboard.press(key);
+    }
+    await page.mouse.click(x, y);
+    const pressed = Date.now();
+    await circuit.cut();
+    await expect(page.locator('#components-reconnect-modal')).toBeVisible();
+    await page.waitForTimeout(1_000);
+    await expect(own).toHaveAttribute('data-clicks', '0');
+
+    await retry.click();
+    await expect(retry).toHaveAttribute('data-clicks', '1', { timeout: 500 });
+    await page.keyboard.press('Enter');
+    await expect(retry).toHaveAttribute('data-clicks', '2', { timeout: 500 });
+    // The press waits still.
+    expect(Date.now() - pressed).toBeLessThan(4_500);
+    await expect(own).toHaveAttribute('data-clicks', '0');
+
+    // Five seconds after it was made the press has ended: what comes behind a submission runs then, and behind a choice nothing does.
+    await page.waitForTimeout(6_000 - (Date.now() - pressed));
+    const made = behind === 'a choice' ? 0 : 1;
+    await expect(own).toHaveAttribute('data-clicks', `${made}`);
+
+    await circuit.mend();
+    // Blazor's own next attempt. A press on its button in between makes a second one, which finds no circuit, and the dialog stays.
+    await expect(page.locator('#components-reconnect-modal')).toBeHidden({ timeout: 15_000 });
+    await page.mouse.click(x, y);
+
+    await expect(own).toHaveAttribute('data-clicks', `${made + 1}`, { timeout: 1_000 });
+    if (behind === 'a choice') {
+      await expect(fixture).toHaveAttribute('data-value-changes', 'null:empty');
+    } else {
+      await expect(input).toHaveValue('40');
+      await expect(fixture).toHaveAttribute('data-saved', '57');
+    }
+  });
+}
+
+// ADR 21 Amendments 2026-12-30, "a lost edit comes ahead of what the person does next". The page sends a report without an answer again every two
+// seconds, and each time in vain while the connection is away; the press comes right behind one of those. The person has left the field before: a
+// later report of the field, as of a focus that leaves, settles the lost one.
+for (const away of ['shortly', 'for longer'] as const) {
+  test(`port: number: a digit and a Tab the connection took, gone ${away}, and a press on a button that sets the number: the button has the last word`, async ({ page }) => {
+    const circuit = await droppingCircuit(page, DELAY);
+    await page.goto('/server/form-comparison?case=number&own=true');
+    await expect(page.locator('[data-fixture="form-comparison"][data-interactive="true"][data-attached="true"]')).toBeAttached();
+    await page.waitForTimeout(500);
+    const input = page.getByTestId('input');
+    await input.focus();
+    await page.keyboard.press('End');
+
+    circuit.lose('report');
+    await page.keyboard.press('7');
+    await page.keyboard.press('Tab');
+    if (away === 'shortly') {
+      await circuit.drop();
+    } else {
+      await circuit.cut();
+      await expect(page.locator('#components-reconnect-modal')).toBeVisible();
+      // Blazor's next attempt waits here until the page has just sent the digit in vain once more.
+      let letThrough: (() => void) | undefined;
+      await page.route(/_blazor\/negotiate/, async (route) => {
+        await new Promise<void>((resolve) => (letThrough = resolve));
+        await route.continue();
+      });
+      await expect.poll(() => letThrough !== undefined, { timeout: 10_000 }).toBe(true);
+      await page.waitForEvent('pageerror', (error) => error.message.includes('Cannot send data'));
+      letThrough!();
+      await page.waitForFunction(() => document.querySelector('#components-reconnect-modal')?.checkVisibility() !== true);
+    }
+    await page.getByTestId('set').click();
+
+    await expect(input).toHaveValue('40');
+    await page.waitForTimeout(3_000);
+    await expect(input).toHaveValue('40');
+  });
+}

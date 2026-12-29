@@ -229,6 +229,84 @@ for (const [pace, delay] of [[30, 50], [75, 100]] as const) {
   });
 }
 
+/** `End 7` in the number of the `form-comparison` page, whose submissions are recorded by their buttons. On Server C# has yet to answer. */
+async function editNumber(page: Page, mode: RenderMode, query: string, delay = 100): Promise<() => Promise<string[]>> {
+  const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+  await page.goto(`/${mode}/form-comparison?${query}`);
+  await expect(page.locator('[data-fixture="form-comparison"][data-interactive="true"][data-attached="true"]')).toBeAttached();
+  await page.waitForTimeout(300);
+  await page.evaluate(() => {
+    const sent: string[] = [];
+    (window as unknown as { sent: string[] }).sent = sent;
+    document.querySelector('form')!.insertAdjacentHTML('beforeend', '<button data-testid="draft">Draft</button>');
+    document.addEventListener('submit', ({ target, submitter }) => sent.push(`${submitter?.textContent ?? 'no button'} ${String(new FormData(target as HTMLFormElement).get('amount'))}`));
+  });
+  if (circuit !== null) {
+    circuit.oneWayMs = delay;
+  }
+  await page.getByTestId('input').focus();
+  for (const key of ['End', '7']) {
+    await page.keyboard.press(key);
+  }
+  return () => page.evaluate(() => (window as unknown as { sent: string[] }).sent);
+}
+
+test('port: number: End 7, the submit button and a submission the application asks for: the form sends both', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+  const sent = await editNumber(page, mode, 'case=number');
+
+  await page.getByTestId('submit').click();
+  await page.evaluate(() => document.querySelector('form')!.requestSubmit());
+
+  await expect.poll(sent).toEqual(['Submit 57', 'no button 57']);
+});
+
+test('port: number: End 7 and two submit buttons, answered after five seconds: the form sends both', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+  test.setTimeout(60_000);
+  // Two round trips.
+  const sent = await editNumber(page, mode, 'case=number', 1_600);
+
+  await page.getByTestId('submit').click();
+  await page.getByTestId('draft').click();
+
+  await expect.poll(sent, { timeout: 20_000 }).toEqual(['Submit 57', 'Draft 57']);
+});
+
+// The browser focuses the control it refuses.
+test('port: number: End 7, two submit buttons the browser refuses, and a text elsewhere: the text gets every letter', { tag: '@coverage' }, async ({ page, mode }) => {
+  const sent = await editNumber(page, mode, 'case=number', 200);
+  await page.evaluate(() => {
+    document.querySelector('form')!.insertAdjacentHTML('beforeend', '<input required data-testid="empty">');
+    document.body.insertAdjacentHTML('beforeend', '<input data-testid="elsewhere" style="position: fixed; top: 500px; left: 50px">');
+  });
+
+  await page.getByTestId('submit').click();
+  await page.getByTestId('draft').click();
+  await page.getByTestId('elsewhere').click();
+  await page.keyboard.type('hello there', { delay: 80 });
+
+  await expect(page.getByTestId('elsewhere')).toHaveValue('hello there');
+  await expect(page.getByTestId('empty')).toHaveValue('');
+  expect(await sent()).toEqual([]);
+});
+
+// Cypress and user-event make every event of a press, of which the trigger of a Select opens on the second.
+test("port: number: End 7 Enter and a press a script makes as a whole on a Select's trigger: the list opens and stays", { tag: '@coverage' }, async ({ page, mode }) => {
+  await editNumber(page, mode, 'case=number-select');
+  await page.keyboard.press('Enter');
+
+  await page.getByTestId('select').evaluate((trigger) => {
+    const { left, top } = trigger.getBoundingClientRect();
+    const init = { bubbles: true, cancelable: true, composed: true, detail: 1, clientX: left + 5, clientY: top + 5, pointerType: 'mouse', pointerId: 1, isPrimary: true, width: 1, height: 1, pressure: 0.5 };
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+      trigger.dispatchEvent(new (type.startsWith('mouse') ? MouseEvent : PointerEvent)(type, { ...init, buttons: type.endsWith('down') ? 1 : 0 }));
+    }
+  });
+
+  await expect(page.getByRole('option').first()).toBeVisible();
+  await page.waitForTimeout(800);
+  await expect(page.getByRole('option').first()).toBeVisible();
+});
+
 // ADR 04 Amendments 2026-12-29, "a submission asked for inside itself": a press the page holds and makes again comes before the timer of the first
 // one on a busy computer. The page's clock stands still here instead.
 test('port: number: a press on the submit button behind one that something stopped sends the number', { tag: '@coverage' }, async ({ page, mode }) => {

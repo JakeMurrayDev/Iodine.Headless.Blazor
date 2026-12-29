@@ -3,6 +3,7 @@ import { gotoAccessibility } from './accessibility.helpers';
 import { delayCircuit } from './helpers';
 import { recorded } from './combobox.helpers';
 import { expect, test, type RenderMode } from './helpers/test';
+import { openScenario } from './scenarios.helpers';
 
 // Several presses on a part whose value the page holds, on a page that renders all the time (ADR 05 Amendments 2026-12-25, "a request whose
 // answer waits for a render"). In Base UI the page has rendered its value before the next press. Blazor Server holds the renders back while ten
@@ -145,3 +146,186 @@ for (const [pace, delay] of [[15, 100], [40, 150]] as const) {
     });
   }
 }
+
+// ADR 04 Amendments 2026-12-29, "what a held press cannot make again" and "a held press inside a shadow root". The controls are the page's own.
+test.describe('what comes behind a choice made with Enter', () => {
+  const AT = 'position: fixed; top: 500px; width: 100px; height: 40px; left:';
+  /** Where the page puts each control: its middle. */
+  const middles = { first: 100, second: 250, third: 400 };
+  type Place = keyof typeof middles;
+  const left = (place: Place): string => `style="${AT} ${middles[place] - 50}px"`;
+  const press = (page: Page, place: Place): Promise<void> => page.mouse.click(middles[place], 520);
+  /** What the page's controls heard, in order: the id, the event and its count. */
+  const heard = (page: Page): Promise<string[]> => page.evaluate(() => (window as unknown as { heard: string[] }).heard);
+
+  /** A page with controls of its own, on which an Enter has just chosen in a Combobox: on Server the page waits for C#. */
+  async function choose(page: Page, mode: RenderMode, html: string, { delay = 100, shadow = '' } = {}): Promise<() => Promise<string[]>> {
+    const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+    await page.goto(`/${mode}/combobox-root-b?items=Bern|Oslo|Lima&form=true&behind=true`);
+    const fixture = page.locator('[data-fixture="combobox-root-b"][data-interactive="true"][data-attached="true"]');
+    await expect(fixture).toBeAttached();
+    await page.evaluate(([light, inner]) => {
+      document.body.insertAdjacentHTML('beforeend', `${light}<div id="host"></div>`);
+      document.getElementById('host')!.attachShadow({ mode: 'open' }).innerHTML = inner!;
+      const events: string[] = [];
+      (window as unknown as { heard: string[] }).heard = events;
+      for (const type of ['click', 'dblclick', 'change']) {
+        document.addEventListener(type, (event) => {
+          const { id } = event.composedPath()[0] as HTMLElement;
+          if (id !== '' && !id.startsWith('base-ui')) {
+            events.push(`${id} ${type}${type === 'change' ? '' : ` ${(event as MouseEvent).detail}`}`);
+          }
+        }, true);
+      }
+    }, [html, shadow]);
+    await page.waitForTimeout(300);
+    await page.getByTestId('input').focus();
+    if (circuit !== null) {
+      circuit.oneWayMs = delay;
+    }
+    for (const key of ['l', 'ArrowDown', 'Enter']) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(15);
+    }
+    return () => recorded(fixture, 'data-value-changes');
+  }
+
+  test('port: a button and a text field inside an open shadow root take a press and the text behind it', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const chosen = await choose(page, mode, '', { shadow: `<button type="button" id="inner" ${left('first')}>Inner</button><input id="field" ${left('second')}>` });
+
+    await press(page, 'first');
+    await press(page, 'second');
+    await page.keyboard.press('x');
+
+    await expect.poll(() => heard(page)).toEqual(['inner click 1', 'field click 1']);
+    await expect(page.locator('#field')).toHaveValue('x');
+    await expect(page.locator('#field')).toBeFocused();
+    await expect.poll(chosen).toEqual(['Oslo:item-press']);
+  });
+
+  test('port: a double click is one still', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const chosen = await choose(page, mode, `<button type="button" id="own" ${left('first')}>Own</button>`);
+
+    await page.mouse.dblclick(middles.first, 520);
+
+    await expect.poll(() => heard(page)).toEqual(['own click 1', 'own click 2', 'own dblclick 2']);
+    await expect.poll(chosen).toEqual(['Oslo:item-press']);
+  });
+
+  // The browser opens these for the person's own press alone. What is picked comes behind the button pressed before it.
+  test('port: a native select opens at once behind a button, and what is picked in it stays', { tag: '@coverage-wasm' }, async ({ page, mode, browserName }) => {
+    const chosen = await choose(page, mode, `<button type="button" id="reset" ${left('first')}>Reset</button><select id="size" ${left('second')}><option>a</option><option>b</option></select>`, { delay: 150 });
+    const size = page.locator('#size');
+    await page.evaluate(() => document.getElementById('reset')!.addEventListener('click', () => ((document.getElementById('size') as HTMLSelectElement).value = 'a')));
+
+    await press(page, 'first');
+    await press(page, 'second');
+    await expect(size).toBeFocused();
+    if (browserName !== 'firefox') {
+      // Firefox says nothing of its list.
+      expect(await size.evaluate((select) => select.matches(':open'))).toBe(true);
+    }
+    // The list finds the option by its letter in every engine.
+    await page.keyboard.press('b');
+
+    await expect.poll(async () => (await heard(page)).filter((event) => event !== 'size click 1')).toEqual(['reset click 1', 'size change']);
+    expect((await heard(page))[0]).toBe(mode === 'server' ? 'size click 1' : 'reset click 1');
+    await expect(size).toHaveValue('b');
+    await expect(size).toBeFocused();
+    await expect.poll(chosen).toEqual(['Oslo:item-press']);
+  });
+
+  test('port: a colour input opens at once behind a button', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const chosen = await choose(page, mode, `<button type="button" id="own" ${left('first')}>Own</button><input type="color" id="colour" ${left('second')}>`);
+
+    await press(page, 'first');
+    await press(page, 'second');
+
+    await expect.poll(() => page.locator('#colour').evaluate((input) => input.matches(':open'))).toBe(true);
+    await expect.poll(() => heard(page)).toEqual(mode === 'server' ? ['colour click 1', 'own click 1'] : ['own click 1', 'colour click 1']);
+    await expect(page.locator('#colour')).toBeFocused();
+    await expect.poll(chosen).toEqual(['Oslo:item-press']);
+  });
+
+  test('port: a press slid from one row of a panel to another presses neither', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const chosen = await choose(page, mode, `<button type="button" id="own" ${left('first')}>Own</button>
+      <div id="panel" tabindex="0" style="position: fixed; top: 500px; left: 200px; width: 250px; height: 40px"><div id="one" ${left('second')}>One</div><div id="two" ${left('third')}>Two</div></div>`);
+
+    await press(page, 'first');
+    await page.mouse.move(middles.second, 520);
+    await page.mouse.down();
+    await page.mouse.move(middles.third, 520, { steps: 3 });
+    await page.mouse.up();
+
+    // The browser clicks what is around both.
+    await expect.poll(() => heard(page)).toEqual(['own click 1', 'panel click 1']);
+    await expect.poll(chosen).toEqual(['Oslo:item-press']);
+  });
+
+  // Playwright sends these through Chromium's DevTools protocol alone.
+  test.describe('Chromium', () => {
+    test.skip(({ browserName }) => browserName !== 'chromium', 'The DevTools protocol makes these events.');
+
+    // A trusted click without a press. (Chromium makes a whole press for assistive technology.)
+    test('port: an access key clicks its control at once behind a press', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      await choose(page, mode, `<button type="button" id="own" ${left('first')}>Own</button><button type="button" id="keyed" accesskey="x" ${left('second')}>Keyed</button>`);
+      const protocol = await page.context().newCDPSession(page);
+      const key = { key: 'x', code: 'KeyX', windowsVirtualKeyCode: 88, text: 'x', unmodifiedText: 'x', modifiers: process.platform === 'darwin' ? 3 : 1 };
+
+      await press(page, 'first');
+      await protocol.send('Input.dispatchKeyEvent', { type: 'keyDown', ...key });
+      await protocol.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key });
+
+      await expect.poll(async () => (await heard(page))[mode === 'server' ? 0 : 1]).toBe('keyed click 0');
+      await expect(page.locator('#keyed')).toBeFocused();
+    });
+
+    test('port: a tap of a pen presses a button once', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      const chosen = await choose(page, mode, `<button type="button" id="own" ${left('first')}>Own</button>`);
+      const protocol = await page.context().newCDPSession(page);
+      const pen = { x: middles.first, y: 520, button: 'left', clickCount: 1, pointerType: 'pen' } as const;
+
+      await protocol.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...pen, buttons: 1 });
+      await page.waitForTimeout(50);
+      await protocol.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...pen });
+
+      await expect.poll(() => heard(page)).toEqual(['own click 1']);
+      await page.waitForTimeout(600);
+      expect(await heard(page)).toEqual(['own click 1']);
+      await expect.poll(chosen).toEqual(['Oslo:item-press']);
+    });
+  });
+
+  // An item of a menu clicks on the keydown of a Space, and the keyboard repeats one that is held down.
+  test('port: a Space held down on the trigger of a menu opens it and runs nothing of it', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+    await openScenario(page, mode, 'scenario-keys');
+    await page.waitForTimeout(500);
+    await page.evaluate((style) => {
+      document.body.insertAdjacentHTML('beforeend', `<button type="button" id="own" ${style}>To the menu</button>`);
+      document.getElementById('own')!.addEventListener('click', () => document.getElementById('menu')!.focus());
+    }, `style="position: fixed; top: 10px; left: 600px; width: 100px; height: 40px"`);
+    const ran = page.getByLabel('Ran', { exact: true });
+    const items = page.getByRole('menuitem', { name: 'One' });
+    await page.locator('#combobox').focus();
+    if (circuit !== null) {
+      circuit.oneWayMs = 100;
+    }
+    for (const key of ['l', 'ArrowDown', 'Enter']) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(15);
+    }
+
+    await page.mouse.click(650, 30);
+    for (let i = 0; i < 50; i += 1) {
+      await page.keyboard.down('Space');
+      await page.waitForTimeout(40);
+    }
+    await page.keyboard.up('Space');
+
+    await expect(items).toBeVisible();
+    await page.waitForTimeout(600);
+    await expect(items).toBeVisible();
+    await expect(ran).toHaveText('Berlin');
+  });
+});

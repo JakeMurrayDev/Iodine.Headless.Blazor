@@ -352,6 +352,26 @@ test.describe("the browser's own keys behind a submission that waits", () => {
     await expect(page.locator('#two')).toBeChecked();
     await expect(page.locator('#two')).toBeFocused();
   });
+
+  // ADR 04 Amendments 2026-12-29, "a script's own click behind a submission". The link is gone before the submission is.
+  for (const address of ['data', 'blob']) {
+    test(`port: a script saves a file with a link it adds, clicks and removes: a ${address} address`, { tag: '@coverage' }, async ({ page, mode }) => {
+      await submitted(page, mode);
+
+      const saved = page.waitForEvent('download', { timeout: 3_000 });
+      await page.evaluate((kind) => {
+        const link = document.createElement('a');
+        link.href = kind === 'data' ? 'data:text/plain,amount' : URL.createObjectURL(new Blob(['amount']));
+        link.download = 'amounts.txt';
+        document.body.append(link);
+        link.click();
+        link.remove();
+      }, address);
+
+      expect((await saved).suggestedFilename()).toBe('amounts.txt');
+      await expect(page.locator('[data-fixture="form-comparison"]')).toHaveAttribute('data-saved', /57/);
+    });
+  }
 });
 
 test.describe('Safari', () => {
