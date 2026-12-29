@@ -411,8 +411,10 @@ public sealed partial class TabsRoot<TValue> : PartBase<TabsRootState>, IControl
     }
 
     // TAB-EVT-04: a fresh placeholder event, no trigger, direction none.
-    private Task NotifyAutomaticAsync(TValue value, EventReason reason) =>
-        OnValueChange.InvokeAsync(new ValueChangeEventArgs<TValue>(value, new TabsChangeEventDetails(reason, TabsActivationDirection.None, EventSnapshot.CreatePlaceholder())));
+    // Waited for up to its synchronous part (ADR 05 Amendments 2026-12-01): the parts show the fallback only behind it.
+    private Task NotifyAutomaticAsync(TValue value, EventReason reason) => ConsumerTasks.SynchronousPart(
+        OnValueChange.InvokeAsync(new ValueChangeEventArgs<TValue>(value, new TabsChangeEventDetails(reason, TabsActivationDirection.None, EventSnapshot.CreatePlaceholder()))),
+        this);
 
     // A change of the mirrored direction or of the orientation renders the root; a change of the value does not.
     private void OnContextChanged()
