@@ -7,7 +7,7 @@
 | Tests | `packages/react/test/popupConformanceTests.tsx`, `test/detachedTriggersConformanceTests.tsx`, `test/viewportConformanceTests.tsx`, `test/popupFocusPropsTests.tsx`; `utils/popups/{store,popupTriggerMap,popupHandle,inlineRect}.test.ts`, `utils/popups/{popupStoreUtils,useTriggerFocusGuards}.test.tsx`, `utils/popups/popupStoreUtils.spec.ts` (type-level only), `utils/{useSwipeDismiss,usePopupViewport}.test.tsx`, `utils/popupStateMapping.test.ts` |
 | Prefix | `PSH` |
 | Status | approved |
-| Revised | 2026-12-25 |
+| Revised | 2026-12-29 |
 | Used by | `dialog.md` (DLG), `alert-dialog.md` (ADL), `drawer.md` (DRW), `popover.md` (POP), `menu.md` (MNU), `context-menu.md` (CTX), `menubar.md` (MBR), `tooltip.md` (TIP), `preview-card.md` (PRV), `select.md` (SEL), `combobox.md` (CMB), `autocomplete.md` (AUT), `navigation-menu.md` (NAV), `toast.md` (TST). See §6 for which pieces each uses. |
 
 ## 1. Purpose
@@ -601,6 +601,7 @@ The focus trap, initial focus and focus return are implemented by the FLT focus 
 - **PSH-FOC-07** — MUST. Trigger focus guards (PSH-STR-10, PSH-KEY-01..05) are rendered around a Popover.Trigger iff `isOpenedByTrigger(ownId)` and the popup is not in focus-manager-modal mode (PSH-FOC-08); around a Menu.Trigger iff `isOpenedByTrigger(ownId)` and the trigger is not inside a Menubar.
   Source: `popover/store/PopoverStore.ts:67-68`, `popover/trigger/PopoverTrigger.tsx:80,157-168`, `menu/trigger/MenuTrigger.tsx:272,288-306`. Test: [L4] `useTriggerFocusGuards.test.tsx` (all cases render `modal={false}`).
   Port note (2026-11-10, M5 track 6, [issue 172](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues/172); ADR 12 Amendments 2026-11-03 (4); final review B4): Menu's half is green through the same `menu.others.spec.ts` block (non-modal menus opened by their own trigger), which passed on both modes in CI run 42829719126 at ba664657. The Menubar clause is track 8's.
+  Port note (2026-12-29; ADR 04 Amendments 2026-12-29, "the guards of a popup that is open again"; settled by the fix, not by the owner, who may overturn it): on Server C# tells the page of each new pair of guards, also where the popup closed and opened again within a round trip. No Tab left such a popup before.
 - **PSH-FOC-08** — MUST. Popover's focus-manager-modal flag is `true` iff `modal !== false` **and** at least one Popover.Close part is currently mounted inside the Popup; Close parts register post-commit, pre-paint on mount and unregister on unmount, and the count never goes below 0.
   Source: `utils/closePart.tsx:12-37`, `popover/popup/PopoverPopup.tsx:37,71-72,123`, `popover/close/PopoverClose.tsx:37`. Test: none here (see POP). Docs: `popover/root/PopoverRoot.tsx:171-173` JSDoc.
   Port note (2026-10-29, M4 track 5, [issue 125](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues/125)): Popover proves the row through `PopoverFocusTests` "port: the focus manager traps focus only for a modal popover with a close part" (L2); `popover.spec.ts` "enables modal focus management when `modal=true` and close is rendered", "… `modal=trap-focus` …" and "does not enable modal focus management when close is not rendered" (L4, both modes).

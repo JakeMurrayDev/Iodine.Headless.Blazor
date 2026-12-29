@@ -285,6 +285,14 @@ const BEHIND_SUBMISSION: typeof REOPENED = [
   ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter @submit @trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press Lima:item-press' }],
 ];
 
+// ADR 04 Amendments 2026-12-29, "the guards of a popup that is open again": on Server nobody listened to the new guards beside the trigger, and no
+// Tab left the popup any more, however late.
+const NEW_GUARDS: typeof REOPENED = [
+  ['Menu', { case: 'menu' }, 'Enter ~ @trigger @trigger ~ Tab Space', { open: false, changes: 4, focus: 'check', checked: true }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'Enter ~ @trigger @trigger ~ Tab Space', { open: false, changes: 4, focus: 'check', checked: true }],
+  ['Popover', { case: 'popover' }, 'Enter ~ @trigger @trigger ~ Tab Tab Space', { open: false, changes: 4, focus: 'check', checked: true }],
+];
+
 // These 1.0.0-rc.2 has right on Server too (ADR 11 Amendments 2026-12-01); every other row on WebAssembly alone.
 const RIGHT_BEFORE = new Set([
   'Menu: Enter ~ @text Enter',
@@ -301,6 +309,7 @@ const RIGHT_BEFORE = new Set([
 
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
+  ...NEW_GUARDS.map((row) => [row, [[40, 50], [75, 50], [110, 100]]] as const),
   ...TABBED_BEHIND_CLOSE.map((row) => [row, [[40, 50], [75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),
   ...KEYS_BEHIND_OUTSIDE.map((row) => [row, [[75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),
   ...BEHIND_SUBMISSION.map((row) => [row, [[58, 100], [98, 50], [110, 100]]] as const),

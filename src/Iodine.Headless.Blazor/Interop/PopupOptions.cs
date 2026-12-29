@@ -90,6 +90,12 @@ internal sealed record PopupTriggerOptions
     /// <value><see langword="true"/> while the trigger owns the open popup outside focus-manager-modal mode.</value>
     public bool Guards { get; init; }
 
+    // ADR 04 Amendments 2026-12-29, "the guards of a popup that is open again".
+    /// <summary>Gets how often the guards were rendered, so that the module hears of new ones it was told of no closed popup before.</summary>
+    /// <value>The count; the default is 0, not sent.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int GuardRenders { get; init; }
+
     /// <summary>Gets the popup's id, whose parent is the positioner the guards' destinations skip.</summary>
     /// <value>The id, or <see langword="null"/>.</value>
     public string? PopupId { get; init; }

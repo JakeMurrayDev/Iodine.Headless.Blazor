@@ -50,6 +50,7 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
     private readonly InteractionsTriggerBehavior interactions;
     private readonly CompositeRootBehavior reference;
     private readonly PopupModuleAttachment guards;
+    private int guardRenders;
     private int guardAnswered;
     private bool guardAnsweredClose;
     private readonly IJSRuntime jsRuntime;
@@ -124,7 +125,11 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
         reference = new CompositeRootBehavior(jsRuntime, idGenerator, requestRender, dispatchException, onKeyDown);
         guards = new PopupModuleAttachment(jsRuntime);
         guards.Twin.GuardFocused += OnGuardFocused;
-        capturePreGuard = element => preGuard = element;
+        capturePreGuard = element =>
+        {
+            preGuard = element;
+            guardRenders++;
+        };
         captureFocusTarget = element => focusTarget = element;
     }
 
@@ -537,6 +542,7 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
             Trigger = new PopupTriggerOptions
             {
                 Guards = HasFocusGuards,
+                GuardRenders = guardRenders,
                 PopupId = ((IMenuState)store.State).PopupId,
                 Answered = guardAnswered,
                 AnsweredClose = guardAnsweredClose,

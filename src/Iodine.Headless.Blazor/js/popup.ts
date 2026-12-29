@@ -86,6 +86,8 @@ export interface PopupElementOptions {
 export interface PopupTriggerOptions {
   /** Whether the trigger's focus guards render beside it (it owns the open popup outside focus-manager-modal mode). */
   guards?: boolean;
+  /** How often C# rendered the guards: the options of a popup that closed and opened again within a round trip differ in it alone. */
+  guardRenders?: number;
   /** The popup's id; its parent is the positioner the guards' destinations skip. */
   popupId?: string | null;
   /** How many guard closes C# has answered, canceled or not; the role releases the session close it claimed when it moves. */

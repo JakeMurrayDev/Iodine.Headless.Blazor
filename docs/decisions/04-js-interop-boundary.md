@@ -2149,7 +2149,13 @@ Tests: [L3] `focus-manager.test.ts` "a bar menu whose trigger the focus only pas
 
 - *A Tab waits as every other key does behind an Escape that comes before a popup opened by a press or a key has the focus.* Where C# closes the popup, the Tab goes on from the trigger then.
 - *Where the popup stays, the keys wait until it has the focus, and run there.* Until now they ran on the trigger as soon as C# had answered.
-- *From the page's last control the Tab goes on at once, as before.* No script can leave the page. With the Tab held there, the Enter behind it opened the Dialog again in 12 of 12 runs of an application that refuses nothing, which in Base UI meets nothing; without, in 0 of 12. An application that does refuse the Escape gets the popup's focus back behind that Tab: 48 of 672 runs, all of a page that ends with the trigger.
+- *From the page's last control the Tab goes on at once, as before.* No script can leave the page. With the Tab held there, the Enter behind it opened the Dialog again in 11 of 12 runs of an application that refuses nothing, which in Base UI meets nothing; without, in 0 of 12. An application that does refuse the Escape gets the popup's focus back behind that Tab: 48 of 672 runs, all of a page that ends with the trigger.
 - *A Combobox's input is not concerned.* Its popup takes no focus from it.
 
 Tests: [L3] `focus-manager.test.ts` "a Tab behind an Escape, both ahead of the popup", four titles, three red before; [L4] `refused-escape.spec.ts`, twelve titles on both render modes: 72 of 72 runs on Server, before 42 of 72 wrong, and 69 of 72 on rc.2.
+
+**2026-12-29, the guards of a popup that is open again (PSH-FOC-07, PSH-KEY-01, PSH-KEY-02; Menu, Menu with a filter, Popover; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** C# renders the focus guards beside the trigger with the open popup and names them to the `popup` module, which listens on them. A popup closed and opened again within a round trip, by two presses on its trigger for example, renders new guards. The trigger's options read as before, so C# sent nothing, and nobody listened to the new guards: no <kbd>Tab</kbd> left the popup any more, however late it came. It went round in the popup until an <kbd>Escape</kbd> or a press closed it.
+
+- *The options count the renders of the guards* (`PopupTriggerOptions.GuardRenders`). A new pair of guards is an update of its own, and the module looks them up again. The field is left out while it is 0.
+
+Tests: [L2] `MenuTriggerGuardTests` and `PopoverFocusTests`, "port: the options of a … trigger tell the guards of a … that opened again from the ones before", red before; [L4] `popup.reopen.spec.ts`, two presses, a pause and a Tab in the three families at three speeds (`@coverage-wasm`).
