@@ -309,6 +309,19 @@ const BACK_TO_BAR: typeof REOPENED = [
   ['Menubar', { case: 'menubar' }, 'Enter ~ Shift+Tab Shift+Tab Tab Enter', { open: true, changes: 5, focus: 'New' }],
 ];
 
+// ADR 04 Amendments 2026-12-26, "a Tab back into a popup that is about to close": in Base UI the popup is gone, and the key goes to its trigger. On
+// Server it went to the popup, which took the focus with it.
+const BACK_AT_ONCE: typeof REOPENED = [
+  ['Menu', { case: 'menu' }, 'Enter ~ Tab Shift+Tab', { open: false, changes: 2, focus: 'trigger' }],
+  ['Menu', { case: 'menu' }, 'Enter ~ Tab Shift+Tab ArrowDown Enter', { open: false, ran: 'New', focus: 'trigger' }],
+  ['Menu', { case: 'menu' }, 'Enter ~ Shift+Tab Shift+Tab Tab Enter', { open: true, changes: 3, focus: 'New' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'Enter ~ Tab Shift+Tab Enter', { open: true, changes: 3, focus: 'filter' }],
+  ['Menubar', { case: 'menubar' }, 'Enter ~ Tab Shift+Tab', { open: false, changes: 2, focus: 'trigger' }],
+  ['Select', { case: 'select' }, 'Enter ~ Tab Shift+Tab', { open: false, changes: 2, focus: 'trigger' }],
+  ['Select', { case: 'select' }, 'Enter ~ Tab Shift+Tab ArrowDown ArrowDown Enter', { open: false, ran: 'Oslo:item-press', focus: 'trigger' }],
+  ['Popover', { case: 'popover' }, 'Enter ~ Tab Tab Shift+Tab Enter', { open: true, changes: 3, focus: 'inside' }],
+];
+
 // ADR 04 Amendments 2026-12-26, "a mouse press that opens a filtered menu again": a menu that a mouse opens highlights nothing. On Server it
 // highlighted its first item, as the Enter before had, and an Enter ran that item.
 const FILTERED_AGAIN: typeof REOPENED = [
@@ -350,6 +363,7 @@ const IN_FOCUS_FRAME: typeof REOPENED = [
 
 // These 1.0.0-rc.2 has right on Server too (ADR 11 Amendments 2026-12-01); every other row on WebAssembly alone.
 const RIGHT_BEFORE = new Set([
+  'Menu: Enter ~ Shift+Tab Shift+Tab Tab Enter',
   'Menubar: Enter ~ Shift+Tab ArrowUp Enter',
   'Menu: Enter ~ @text Enter',
   'Menu: Enter ~ @text Tab Space',
@@ -365,7 +379,7 @@ const RIGHT_BEFORE = new Set([
 
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
-  ...[...BEHIND_SHIFT_TAB, ...BACK_TO_BAR].map((row) => [row, [[75, 50], [110, 100], [100, 60]]] as const),
+  ...[...BEHIND_SHIFT_TAB, ...BACK_TO_BAR, ...BACK_AT_ONCE].map((row) => [row, [[75, 50], [110, 100], [100, 60]]] as const),
   ...[...FILTERED_AGAIN, ...PRESSED_TWICE, ...NEW_GUARDS].map((row) => [row, [[40, 50], [75, 50], [110, 100]]] as const),
   ...LAST_KEPT.map((row) => [row, [[60, 40], [75, 50], [110, 100]]] as const),
   ...IN_FOCUS_FRAME.map((row) => [row, [[330, 40], [350, 40]]] as const),

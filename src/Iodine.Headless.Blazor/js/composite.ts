@@ -44,6 +44,7 @@ import {
   endCloseTask,
   holdKeysBehindChoice,
   holdKeysBehindReturn,
+  holdTabBackBehindLeave,
   holdKeysFrom,
   isInPopupTree,
   isOpenTakenBack,
@@ -5091,6 +5092,9 @@ function leaveOpeningList(state: ListState, handle: ListHandle, event: KeyboardE
   next.focus();
   if (!event.shiftKey) {
     noteMovedOn(state, handle, next, waits);
+    if (!waits && !handle.channel.synchronous) {
+      holdTabBackBehindLeave(handle.session, next, true);
+    }
   }
   return true;
 }

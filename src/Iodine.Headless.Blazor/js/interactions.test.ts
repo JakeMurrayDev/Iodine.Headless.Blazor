@@ -32,6 +32,7 @@ import {
   noteInitialFocusArmed,
   runKeyBehindEscape,
   setNextTabStop,
+  holdTabBackBehindLeave,
   isSessionCloseInFlight,
   OPEN_DECLINED_EVENT,
   awaitsCloseAt,
@@ -9207,6 +9208,27 @@ describe('a bar trigger\'s blur before its menu\'s initial focus (issue 367)', (
     await vi.advanceTimersByTimeAsync(20);
     setNextTabStop(() => null);
     expect([document.activeElement?.id, edit.popup.requests.length]).toEqual([edit.button.id, 0]);
+  });
+
+  // ADR 04 Amendments 2026-12-26, "a Tab back into a popup that is about to close".
+  it.each([
+    ['Shift+Tab', 'Tab', true],
+    ['Tab', 'Shift+Tab', false],
+  ])('port: on Server a %s right behind the %s that left a popup goes on once the popup has closed', async (_, __, backwards) => {
+    const { file, edit, outside } = bar();
+    setNextTabStop((from, back) => (from === outside && back === backwards ? file.button : null));
+    outside.focus();
+    expect(claimSessionClose(file.session())).not.toBeNull();
+    holdTabBackBehindLeave(file.session(), outside, backwards);
+    const key = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: backwards, bubbles: true, cancelable: true });
+    outside.dispatchEvent(key);
+    await vi.advanceTimersByTimeAsync(50);
+    expect([key.defaultPrevented, document.activeElement]).toEqual([true, outside]);
+    file.popup.setOpen(false, 'focus-out');
+    file.positioner.remove();
+    await vi.advanceTimersByTimeAsync(50);
+    setNextTabStop(() => null);
+    expect([document.activeElement?.id, edit.popup.requests.length]).toEqual([file.button.id, 0]);
   });
 
   it('port: the focus on a bar\'s trigger in the task of its menu\'s close opens the menu again', { tags: ['coverage'] }, async () => {

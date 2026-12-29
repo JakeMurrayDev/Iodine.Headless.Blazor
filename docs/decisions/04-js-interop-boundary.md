@@ -2189,6 +2189,12 @@ Tests: [L3] `composite-list.test.ts`, 20 titles, and `menu-filter.test.ts` "port
 
 Tests: [L3] `interactions.test.ts`, three titles, red before, and one coverage title for the same task; [L4] `popup.reopen.spec.ts` "Menubar: Enter ~ Shift+Tab Shift+Tab Tab Enter".
 
+**2026-12-26, a Tab back into a popup that is about to close (PSH-KEY-01, FLT-KEY-01; Menu, Menubar, Select, Popover; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** <kbd>Tab</kbd> leaves a menu for the page's next control, and a <kbd>Shift</kbd>+<kbd>Tab</kbd> right behind it goes back to the trigger, as the menu is gone. On Server it met the focus guard of the menu that was still closing, which took the focus with it. An `Enter` then ran nothing, and at 110 ms a key and 100 ms each way it ran the item "New" in 3 of 9 runs.
+
+- *The Tab that goes back right behind the one that left waits until the popup has closed,* with the keys behind it. A Tab that goes on, and any other key, goes at once. The rule holds both ways: from a control behind the popup and from one before it.
+
+Tests: [L3] `interactions.test.ts`, two titles, `composite-list.test.ts`, one, red before; [L4] `popup.reopen.spec.ts`, eight sequences at three speeds (`@coverage-wasm`; one is right on rc.2 too).
+
 **2026-12-29, the guards of a popup that is open again (PSH-FOC-07, PSH-KEY-01, PSH-KEY-02; Menu, Menu with a filter, Popover; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** C# renders the focus guards beside the trigger with the open popup and names them to the `popup` module, which listens on them. A popup closed and opened again within a round trip, by two presses on its trigger for example, renders new guards. The trigger's options read as before, so C# sent nothing, and nobody listened to the new guards: no <kbd>Tab</kbd> left the popup any more, however late it came. It went round in the popup until an <kbd>Escape</kbd> or a press closed it.
 
 - *The options count the renders of the guards* (`PopupTriggerOptions.GuardRenders`). A new pair of guards is an update of its own, and the module looks them up again. The field is left out while it is 0.

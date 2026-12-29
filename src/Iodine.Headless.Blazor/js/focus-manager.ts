@@ -23,6 +23,7 @@ import {
   hasDroppedCloseBefore,
   hasListFloating,
   hasMovedOn,
+  holdTabBackBehindLeave,
   isNextBarMenuFocused,
   isSessionCloseInFlight,
   isSessionCloseLost,
@@ -1458,8 +1459,12 @@ function attachHandle(
 
   // A Tab out of the popup through the portal's guard: the guard has moved the focus on already.
   const closeFromGuard = (snapshot: EventInfo): void => {
-    if (!waitsForKeptKeys(activeElement(ownerDocument(popup)), () => closeFromGuard(snapshot))) {
-      requestClose(snapshot, true);
+    if (waitsForKeptKeys(activeElement(ownerDocument(popup)), () => closeFromGuard(snapshot))) {
+      return;
+    }
+    requestClose(snapshot, true);
+    if (session !== null && !twin.synchronous) {
+      holdTabBackBehindLeave(session, activeElement(ownerDocument(popup)), true);
     }
   };
 

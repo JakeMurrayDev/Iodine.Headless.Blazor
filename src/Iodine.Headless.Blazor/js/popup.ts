@@ -27,7 +27,7 @@
 import { activeElement, cutoutPolygon, getCssDimensions, isShadowRoot, observeBackdropInsertions, ownerDocument, ownerWindow, stopCompositeKeyAt, styleWriter, type Dimensions, type StyleLayer, isPartOpen, OVERRIDDEN_MARKER } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
 import { getTabbableNearElement, guardFocusOrigin, hearTriggerGuard, isOutsideEvent, noteGuardFocus } from './focus-manager';
-import { acquireSession, awaitSessionAnswer, claimSessionClose, getSession, nameRelayTrigger, onSessionOpened, releaseSession, type InteractionSession } from './interactions';
+import { acquireSession, awaitSessionAnswer, claimSessionClose, getSession, holdTabBackBehindLeave, nameRelayTrigger, onSessionOpened, releaseSession, type InteractionSession } from './interactions';
 import { platform } from './platform';
 import { readPlacement } from './positioning';
 import { acquireScrollLock } from './scroll-lock';
@@ -1095,6 +1095,7 @@ function attachTrigger(trigger: HTMLElement, initial: PopupOptions, channel: Twi
     const delivery = channel.report(GUARD_REPORT, { guard: name, event: eventInfo(event) } satisfies PopupGuardFocus);
     if (session) {
       awaitSessionAnswer(session, channel, delivery);
+      holdTabBackBehindLeave(session, activeElement(ownerDocument(trigger)), direction === 1);
     }
   };
 

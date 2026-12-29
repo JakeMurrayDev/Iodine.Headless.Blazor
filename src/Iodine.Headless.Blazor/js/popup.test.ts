@@ -49,6 +49,7 @@ const session = vi.hoisted(() => ({
 const opens = vi.hoisted(() => new Set<(opened: typeof session) => void>());
 vi.mock('./interactions', () => ({
   setNextTabStop: () => {},
+  holdTabBackBehindLeave: () => {},
   onSessionOpened: (listener: (opened: typeof session) => void) => {
     opens.add(listener);
     return () => {

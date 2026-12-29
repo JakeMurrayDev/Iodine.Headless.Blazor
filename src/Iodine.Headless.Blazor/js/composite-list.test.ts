@@ -5002,6 +5002,25 @@ describe('list navigation rows without a Base UI title (port)', () => {
       before.remove();
     });
 
+    // ADR 04 Amendments 2026-12-26, "a Tab back into a popup that is about to close".
+    it('port: on Server a Shift+Tab right behind the Tab that leaves a list before it has come goes to the trigger once the list has closed', async () => {
+      const harness = app({ session: { channelAnswers: true } });
+      const next = document.createElement('button');
+      harness.reference.after(next);
+      harness.popup.line.set('slow');
+      harness.reference.focus();
+      fireClick(harness.reference);
+      keyDown(harness.reference, 'Tab');
+      expect(document.activeElement).toBe(next);
+      expect([keyDown(next, 'Tab', { shiftKey: true }).defaultPrevented, keyDown(next, 'ArrowUp').defaultPrevented]).toEqual([true, true]);
+      harness.popup.line.set('up');
+      await waitFor(() => {
+        expect(harness.popup.changes.map(({ open }) => open)).toEqual([true, false, true]);
+        expect(document.activeElement).toBe(harness.item(2));
+      });
+      next.remove();
+    });
+
     // "The keys behind a Shift+Tab out of a list", in a menu bar: the focus that comes back to the trigger opens the menu again, and stays there.
     describe('in a menu bar', () => {
       const bars: PopupHarness[] = [];

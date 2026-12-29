@@ -3820,6 +3820,9 @@ function leadsIntoPopup(hold: EscapeHold, event: Event): boolean {
   if (target === hold.doc.body || hold.outside !== null) {
     return hasFocusGuard(hold.doc);
   }
+  if (hold.choices.some((choice) => choice.from === target)) {
+    return true;
+  }
   const guarded = target.nextElementSibling?.hasAttribute(FOCUS_GUARD_ATTRIBUTE) === true;
   return [...hold.sessions.keys()].some((record) => contains(record.floatingElement, target) || (guarded && record.triggerElements.hasElement(target)));
 }
@@ -4042,6 +4045,20 @@ export function barMenuFocus(session: InteractionSession): 'popup' | 'trigger' |
  */
 export function holdKeysBehindReturn(session: InteractionSession, pending: () => boolean, holds: (event: KeyboardEvent) => boolean): ChoiceHold {
   return holdBehindAnswer([session as SessionRecord], { pending, holds });
+}
+
+/**
+ * Holds the Tab that goes back right behind the one that left a popup, and the keys behind it, until the popup has closed.
+ * @param session The popup's session, with its close in flight.
+ * @param from The control the first Tab went to.
+ * @param backwards Whether the way back is a Shift+Tab.
+ */
+export function holdTabBackBehindLeave(session: InteractionSession, from: Element | null, backwards: boolean): void {
+  // ADR 04 Amendments 2026-12-26, "a Tab back into a popup that is about to close": Base UI's popup is gone, and the key goes to its trigger. On
+  // Server it met the guard of the closing popup, which took the focus with it.
+  if (from !== null) {
+    holdBehindAnswer([session as SessionRecord], { pending: () => isSessionCloseInFlight(session), holds: ({ key, shiftKey }) => key === 'Tab' && shiftKey === backwards, from });
+  }
 }
 
 // ADR 04 Amendments 2026-12-24, "the keys behind the press that opens a dialog": Base UI's popup is open from the press's commit and takes
