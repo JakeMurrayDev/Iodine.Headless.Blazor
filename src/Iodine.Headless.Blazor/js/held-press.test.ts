@@ -616,6 +616,116 @@ describe('held-press: what goes on at once, and what comes twice', () => {
       expect(control.value).toBe('c');
     });
 
+    describe('with a second button pressed behind the first', () => {
+      /** "Apply", held, and a control that went ahead of it; "Reset", which sets the control to its first value, is still to be pressed. */
+      function behindApply(kind: 'select' | 'color' = 'select') {
+        const page = setUp();
+        const control = show(kind === 'select' ? document.createElement('select') : Object.assign(document.createElement('input'), { type: 'color' }), 300);
+        if (kind === 'select') {
+          control.innerHTML = '<option>a</option><option>b</option><option>c</option>';
+        }
+        const first = kind === 'select' ? 'a' : '#000000';
+        control.value = first;
+        const reset = show(document.createElement('button'), 400);
+        const told: string[] = [];
+        page.button.addEventListener('click', () => told.push('apply'));
+        reset.addEventListener('click', () => {
+          told.push('reset');
+          control.value = first;
+        });
+        for (const type of ['input', 'change']) {
+          control.addEventListener(type, () => told.push(`${type} ${control.value}`));
+        }
+        const tell = (value: string, types = ['input', 'change']): void => {
+          control.value = value;
+          types.forEach((type) => control.dispatchEvent(new Event(type, { bubbles: true, composed: true })));
+        };
+        const open = (): void => {
+          down(control, { clientX: 320 });
+          control.focus();
+          up(control, control, { clientX: 320 });
+        };
+        heldChoice.value = true;
+        down(page.button);
+        up(page.button, page.button);
+        return {
+          control,
+          told,
+          open,
+          tell,
+          pressReset() {
+            down(reset, { clientX: 420 });
+            up(reset, reset, { clientX: 420 });
+          },
+          async answer(): Promise<string[]> {
+            heldChoice.value = false;
+            await vi.waitFor(() => expect(told).toContain('reset'));
+            await frames();
+            return told;
+          },
+        };
+      }
+      const b = ['input b', 'change b'];
+      const c = ['input c', 'change c'];
+
+      it.each([
+        ['pressed', true],
+        ['moved by a key', false],
+      ])('port: on Server a value picked before it is told before it, and one picked behind it, in the select %s, stays', async (_, pressed) => {
+        const { control, open, tell, pressReset, answer } = behindApply();
+        open();
+        tell('b');
+        pressReset();
+        if (pressed) {
+          open();
+        } else {
+          expect(control.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }))).toBe(true);
+        }
+        tell('c');
+
+        expect(await answer()).toEqual(['apply', ...b, 'reset', ...c]);
+        expect(control.value).toBe('c');
+      });
+
+      it('port: on Server a value picked behind both is told behind both', async () => {
+        const { control, open, tell, pressReset, answer } = behindApply();
+        pressReset();
+        open();
+        tell('c');
+
+        expect(await answer()).toEqual(['apply', 'reset', ...c]);
+        expect(control.value).toBe('c');
+      });
+
+      it.each([
+        ['and nothing behind it', false],
+        ['with the select opened again and left as it was', true],
+      ])('port: on Server a value picked between them gives way to the second, %s', async (_, again) => {
+        const { control, open, tell, pressReset, answer } = behindApply();
+        open();
+        tell('b');
+        pressReset();
+        if (again) {
+          open();
+        }
+
+        expect(await answer()).toEqual(['apply', ...b, 'reset']);
+        expect(control.value).toBe('a');
+      });
+
+      // The browser tells of the change as its picker closes, for the press elsewhere.
+      it('port: on Server a color whose picker the second press closes gives way to that press', async () => {
+        const { control, open, tell, pressReset, answer } = behindApply('color');
+        open();
+        tell('#ff0000', ['input']);
+        pressReset();
+        tell('#ff0000', ['change']);
+
+        expect(await answer()).toEqual(['apply', 'input #ff0000', 'change #ff0000', 'reset']);
+        expect(control.value).toBe('#000000');
+      });
+    });
+
     // A phone opens a picker for one that takes many too.
     it('port: on Server several values picked in a native select that takes many all stay', async () => {
       const { control, told, pick } = pickBehindReset('select');

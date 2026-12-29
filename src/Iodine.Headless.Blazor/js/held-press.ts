@@ -101,6 +101,8 @@ interface AimedControl {
 /** A control whose press went ahead of the ones that wait, and what the person picked in it meanwhile. */
 interface AheadPick {
   readonly control: HTMLSelectElement | HTMLInputElement;
+  /** Hears no more: what the person picks from now on comes behind a later press. */
+  close(): void;
   /** Puts the value back and tells the page of it, now that the presses before it have been made. */
   putBack(): void;
 }
@@ -208,7 +210,7 @@ const keyRuns = new WeakMap<Window, KeyRun>();
 const pressHearers = new WeakMap<Window, { count: number; stop: () => void }>();
 // The last Space that ran on a control, and whether it is still down: its repeats are no presses of what has the focus by then.
 const spacesRun = new WeakMap<Window, { down: boolean }>();
-// Set while the module makes a held press again or runs a key behind it: those events are not held again.
+// Set while the module makes a held press again, runs a key behind it or tells the page of a pick: those events are not held again.
 let replaying = false;
 
 // Only the person's own input waits: the keys a list runs again and the clicks its Enter makes on an item are the choice
@@ -559,8 +561,11 @@ function hearPresses(win: Window): () => void {
       }
       const kind = behindEscapeKindOf(event);
       // An open select, and one with the focus, takes its keys from the browser alone.
-      const isAhead = hold !== undefined && aheadPicks(hold).some(({ control }) => control === getTarget(event));
-      if (kind === 'pass' || isAhead || isInConnectionDialog(getTarget(event) as Node | null)) {
+      const ahead = hold && aheadPicks(hold).find(({ control }) => control === getTarget(event));
+      if (ahead !== undefined) {
+        keepBehindLast(hold!, ahead.control);
+      }
+      if (kind === 'pass' || ahead !== undefined || isInConnectionDialog(getTarget(event) as Node | null)) {
         return;
       }
       if (kind === 'leave') {
@@ -651,13 +656,22 @@ function goesAhead(win: Window, target: EventTarget | null, hold: PressHold): bo
     return false;
   }
   presses.forEach((press) => (press.overtaken = true));
-  if (aheadPicks(hold).every(({ control }) => control !== target)) {
-    presses.at(-1)?.ahead.push(keepPick(win, target as AheadPick['control']));
-  }
+  keepBehindLast(hold, target as AheadPick['control']);
   return true;
 }
 
 const aheadPicks = (hold: PressHold): AheadPick[] => pressesOf(hold).flatMap(({ ahead }) => ahead);
+
+// What the person picks from now on comes behind the last press that waits, and what they picked before that one ahead of it: a "Reset" pressed
+// between two picks took the second for one made before it.
+function keepBehindLast(hold: PressHold, control: AheadPick['control']): void {
+  const last = pressesOf(hold).at(-1);
+  if (last === undefined || last.ahead.some((pick) => pick.control === control)) {
+    return;
+  }
+  aheadPicks(hold).filter((pick) => pick.control === control).forEach((pick) => pick.close());
+  last.ahead.push(keepPick(hold.win, control));
+}
 
 /** What a control has: its value, or the values of a select that takes many. */
 const valuesOf = (control: AheadPick['control']): string[] => ('selectedOptions' in control ? Array.from(control.selectedOptions, ({ value }) => value) : [control.value]);
@@ -679,24 +693,31 @@ function keepPick(win: Window, control: AheadPick['control']): AheadPick {
   const told = new Set<string>();
   let picked: string[] = [];
   const onPick = (event: Event): void => {
-    if (isPersons(event) && getTarget(event) === control) {
+    if (!replaying && isPersons(event) && getTarget(event) === control) {
       event.stopImmediatePropagation();
       told.add(event.type);
       picked = valuesOf(control);
     }
   };
   types.forEach((type) => win.addEventListener(type, onPick, true));
+  const close = (): void => types.forEach((type) => win.removeEventListener(type, onPick, true));
   return {
     control,
+    close,
     putBack() {
-      types.forEach((type) => win.removeEventListener(type, onPick, true));
+      close();
       const now = valuesOf(control);
       if (told.size > 0 && !areSame(now, picked) && !setValues(control, picked)) {
         // An option of it has gone.
         setValues(control, now);
         return;
       }
-      told.forEach((type) => control.dispatchEvent(new (ownerWindow(control).Event)(type, { bubbles: true, composed: type === 'input' })));
+      replaying = true;
+      try {
+        told.forEach((type) => control.dispatchEvent(new (ownerWindow(control).Event)(type, { bubbles: true, composed: type === 'input' })));
+      } finally {
+        replaying = false;
+      }
     },
   };
 }
