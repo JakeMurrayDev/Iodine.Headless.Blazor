@@ -392,10 +392,15 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
         }
     }
 
-    // A press or a hover of this trigger reaches the submenu's store; a press's interaction type is its open method.
+    // A press, a hover or a key of this trigger reaches the submenu's store; a press's interaction type is its open method.
     private Task<bool> RouteAsync(OpenChangeRequest request)
     {
         MenuStore<NoPayload> store = submenu!.Store;
+        if (store.DeclineForRemovedTrigger(request) is { } declined)
+        {
+            return declined;
+        }
+
         if (request.InteractionType is { } type)
         {
             store.SetOpenInteractionType(type);
@@ -490,7 +495,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
             // submenu's active trigger and renders open.
             submenuModule.Twin.SubmenuKey += report => ConsumerTasks.Observe(
                 invokeAsync,
-                () => submenu!.RequestOpenAsync(report.Open, new OpenChangeEventDetails(EventReason.ListNavigation, report.Event) { Trigger = new EventTrigger(id, submenuElement) }),
+                () => RouteAsync(new OpenChangeRequest(report.Open, new OpenChangeEventDetails(EventReason.ListNavigation, report.Event) { Trigger = new EventTrigger(id, submenuElement) }, false, null)),
                 dispatchException);
         }
 
