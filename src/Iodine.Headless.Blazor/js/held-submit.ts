@@ -234,8 +234,8 @@ interface HeldSubmit {
 /** What waits behind a held submit: a report, a submission, or an event of the person's with its type. */
 interface HeldStep {
   readonly type?: string;
-  /** The button of a submission. */
-  readonly submitter?: Element | null;
+  /** A submission, and its form. */
+  readonly submission?: { readonly form: HTMLFormElement; readonly submit: HeldSubmit };
   run(): void;
 }
 
@@ -388,7 +388,7 @@ function watch(root: EventTarget, win: Window): FieldTree {
     const target = getTarget(event);
     // A focus alone counts where the keys would go: dictation and other tools put it into a text without a press.
     if (event.type !== 'focusin' || (isElement(target) && target.closest(TEXTS) !== null)) {
-      for (const submit of held.values()) {
+      for (const submit of [...held.values(), ...line.flatMap(({ submission }) => submission?.submit ?? [])]) {
         submit.left = true;
       }
     }
@@ -501,7 +501,7 @@ function watch(root: EventTarget, win: Window): FieldTree {
     return pressing;
   };
   // A press on a submit button makes its submission at once, which finds its place itself. A second one with nothing in between is the first's.
-  const submitsAgain = (submitter: Element | null) => submitter !== null && line.at(-1)?.submitter === submitter;
+  const submitsAgain = (submitter: Element | null) => submitter !== null && line.at(-1)?.submission?.submit.submitter === submitter;
   const submitsNow = (target: Element) => submitOf(target) !== null && (line.length === 0 || submitsAgain(submitOf(target)));
   const onAct = (event: Event) => {
     const target = getTarget(event);
@@ -621,7 +621,7 @@ function watch(root: EventTarget, win: Window): FieldTree {
         return;
       }
       line.push({
-        submitter: submit.submitter,
+        submission: { form, submit },
         run: () => {
           hold(form, submit);
           settle();

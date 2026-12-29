@@ -1112,6 +1112,37 @@ describe('held-submit: what comes behind a held submit', () => {
     expect(heard).toEqual(['form a=7 action=save', 'form a=7 action=draft']);
   });
 
+  describe('two submissions of one form', () => {
+    /** A form with a number that C# has yet to answer, and a second submit button, "Draft". */
+    function twoButtons(): { number: Field; heard: string[]; draft: HTMLButtonElement } {
+      const number = add('number', 'a');
+      const heard = recordPosts();
+      const draft = Object.assign(button('submit'), { name: 'action', value: 'draft' });
+      formOf('form').append(draft);
+      number.type('7');
+      press();
+      return { number, heard, draft };
+    }
+
+    it('port: a second submission the browser refuses leaves the focus alone where the person has gone on', async () => {
+      const { number, draft } = twoButtons();
+      formOf('form').append(Object.assign(document.createElement('input'), { required: true, name: 'empty' }));
+      // Each call is a check of the browser's, which focuses the control it refuses.
+      const asked = vi.spyOn(formOf('form'), 'requestSubmit');
+      const other = document.createElement('input');
+      document.body.append(other);
+      draft.click();
+      other.focus();
+      pressOn(other);
+
+      number.answer();
+      await settled();
+
+      expect(asked).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(other);
+    });
+  });
+
   // Without a type a button submits, but only the form it is in.
   it.each([
     ['button without a type', () => document.createElement('button')],
