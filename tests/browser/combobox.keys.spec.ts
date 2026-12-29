@@ -147,13 +147,13 @@ async function type(page: Page, keys: string, pace: number): Promise<void> {
 }
 
 async function endsAs(page: Page, fixture: Locator, ending: Ending, quietMs: number): Promise<void> {
-  // An input inside the popup goes with it.
-  const shown = async (): Promise<boolean> => (await input(page).count()) > 0;
+  // An input inside the popup goes with it, so it is read in one step: a second one waited for an input that had just gone.
+  const field = async (): Promise<Pick<Ending, 'text' | 'open'>> =>
+    (await input(page).evaluateAll((inputs) => inputs.map((element) => ({ text: (element as HTMLInputElement).value, open: element.getAttribute('aria-expanded') === 'true' }))))[0] ?? { text: '', open: false };
   const state = async (): Promise<Ending> => ({
-    text: (await shown()) ? await input(page).inputValue() : '',
+    ...(await field()),
     value: (await recorded(fixture, 'data-value-changes')).at(-1) ?? '',
     submits: await page.evaluate(() => (window as unknown as { submits: string[] }).submits),
-    open: (await shown()) && (await input(page).getAttribute('aria-expanded')) === 'true',
     chips: (await page.locator('[aria-label^="Remove "]').evaluateAll((chips) => chips.map((chip) => chip.getAttribute('aria-label')!.slice(7)))).join(','),
     ...(ending.opens ? { opens: await recorded(fixture, 'data-open-changes') } : {}),
     ...(ending.values ? { values: await recorded(fixture, 'data-value-changes') } : {}),

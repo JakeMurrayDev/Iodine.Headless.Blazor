@@ -473,7 +473,8 @@ async function endOf(page: Page, expected: Ending): Promise<Ending> {
   const ran = (await fixture.getAttribute('data-clicks')) || (await fixture.getAttribute('data-value-changes'));
   const focus = expected.focus !== undefined && (await page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? document.activeElement?.textContent));
   const field = page.getByTestId(/^(inside|filter)$/);
-  const text = expected.text !== undefined && (await field.count()) > 0 && (await field.inputValue());
+  // In one step: the field goes with its popup.
+  const text = expected.text !== undefined && ((await field.evaluateAll((fields) => fields.map((element) => (element as HTMLInputElement).value)))[0] ?? false);
   const other = expected.other !== undefined && { other: await page.getByTestId('other').inputValue() };
   const checked = expected.checked !== undefined && { checked: await page.getByTestId('check').isChecked() };
   const changes = expected.changes !== undefined && { changes: ((await fixture.getAttribute('data-open-changes')) ?? '').split(' ').length };
