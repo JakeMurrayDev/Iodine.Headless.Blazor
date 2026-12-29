@@ -62,6 +62,7 @@ public sealed partial class PopoverBackdrop : PartBase<PopoverBackdropState>
     private TransitionsOptions? sentTransitions;
     private Task? attaching;
     private bool announcedRetain;
+    private UnseenOpen unseenOpen;
     private bool disposed;
 
     [Inject]
@@ -190,7 +191,7 @@ public sealed partial class PopoverBackdrop : PartBase<PopoverBackdropState>
         transitionAttributes.Add(attributes, status!.Value);
 
         attributes.Set("role", "presentation");
-        if (!mounted!.Value)
+        if (unseenOpen.Hides(open!.Value, mounted!.Value, retainExit!.Value))
         {
             attributes.Set("hidden", true);
         }
@@ -201,7 +202,7 @@ public sealed partial class PopoverBackdrop : PartBase<PopoverBackdropState>
     private TransitionsOptions TransitionsOptions() => new()
     {
         Open = open!.Value,
-        Mounted = mounted!.Value,
+        Mounted = mounted!.Value && !unseenOpen.IsCurrent,
         Status = status!.Value,
         UnmountRequests = unmountRequests!.Value,
         OpenSelector = OpenSelector,

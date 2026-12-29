@@ -1,4 +1,4 @@
-import { delayCircuitMessages, expect, test } from './helpers';
+import { delayCircuitMessages, expect, stallModule, test } from './helpers';
 import { gotoPopupFixture, pressControl, settle } from './suites/popupFixture';
 
 // ADR 04 Amendments 2026-12-29, "an open and a close the page never showed". A part with KeepMounted that the application opened and closed before
@@ -26,8 +26,8 @@ for (const family of [...HANDLES, ...BOUND]) {
         const backdrop = page.getByTestId('backdrop');
         const ends = async (count: number): Promise<void> => {
           await expect(content).toBeHidden();
-          if (family === 'dialog') {
-            await expect(backdrop).toBeHidden();
+          if (HANDLES.includes(family) && family !== 'tooltip') {
+            await expect(backdrop).toHaveAttribute('hidden');
           }
           if (!SILENT.includes(family)) {
             await expect.poll(async () => ((await fixture.getAttribute('data-open-change-completes')) ?? '').split(' ').filter((value) => value === 'false').length).toBe(count);
@@ -83,4 +83,80 @@ for (const family of [...HANDLES, ...BOUND]) {
       await expect(content).toBeHidden();
     });
   }
+}
+
+// ADR 04 Amendments 2026-12-30, "a part no render showed open stays hidden". These parts hide with `hidden`, which only their script could put back:
+// before it had come they were seen, for two round trips after the page on Server. A popup in a positioner is transparent until it has its place.
+for (const family of ['dialog', 'alert-dialog', 'drawer', 'popover', 'menu', 'preview-card']) {
+  const inPositioner = ['popover', 'menu', 'preview-card'].includes(family);
+  const what = inPositioner ? `the backdrop of a kept ${family}` : `a kept ${family}, with its backdrop,`;
+  test(`port: ${what} opened and closed in one render before its script has come is not seen, and the close ends`, async ({ page, mode }) => {
+    const script = await stallModule(page, 'transitions');
+    const fixture = await gotoPopupFixture(page, mode, 'popup-unseen-open', { case: family });
+    const [content, backdrop] = [page.getByTestId('content'), page.getByTestId('backdrop')];
+    const parts = inPositioner ? [backdrop] : [content, backdrop];
+    // The close of a popup in a positioner waits for its script, whose attach completes the open first.
+    const completes = inPositioner ? 'true false' : 'false';
+    // The portal hides what is in it until it has moved to the body.
+    await expect(page.locator('body > [data-base-ui-portal]').filter({ has: backdrop })).toHaveCount(1);
+    await expect.poll(script.hits).toBeGreaterThan(0);
+    const seen = await Promise.all(parts.map((part) => part.evaluateHandle(recordShown)));
+
+    await pressControl(page.locator('[data-once]'));
+    await settle(fixture);
+    expect(await Promise.all(seen.map((times) => times.jsonValue()))).toEqual(parts.map(() => []));
+    await script.release();
+    await expect(fixture).toHaveAttribute('data-open-change-completes', completes);
+    await settle(fixture);
+    expect(await Promise.all(seen.map((times) => times.jsonValue()))).toEqual(parts.map(() => []));
+
+    await pressControl(page.locator('[data-set="true"]'));
+    await expect(content).toBeVisible();
+    await expect(backdrop).not.toHaveAttribute('hidden');
+    await settle(fixture);
+    await pressControl(page.locator('[data-set="false"]'));
+    await expect(content).toBeHidden();
+    await expect(backdrop).toHaveAttribute('hidden');
+    await expect(fixture).toHaveAttribute('data-open-change-completes', `${completes} true false`);
+  });
+}
+
+// The neighbour: a popup that is in the page only while it is mounted comes and goes in the same step.
+for (const family of ['dialog', 'alert-dialog', 'drawer']) {
+  test(`port: a ${family} that is not kept, opened and closed in one render, is gone, and opens the next time`, { tag: '@coverage' }, async ({ page, mode }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
+    const fixture = await gotoPopupFixture(page, mode, 'popup-unseen-open', { case: family, kept: false });
+    const [content, backdrop] = [page.getByTestId('content'), page.getByTestId('backdrop')];
+
+    // The first time while the portal's and the popup's scripts have not come, then with them.
+    for (const completes of ['false', 'false true false false']) {
+      await pressControl(page.locator('[data-once]'));
+      await expect(fixture).toHaveAttribute('data-open-change-completes', completes);
+      await expect(content).toHaveCount(0);
+      await expect(backdrop).toHaveCount(0);
+      await settle(fixture);
+
+      await pressControl(page.locator('[data-set="true"]'));
+      await expect(content).toBeVisible();
+      await settle(fixture);
+      await pressControl(page.locator('[data-set="false"]'));
+      await expect(content).toHaveCount(0);
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+/** Records each task that leaves the element, or one it is in, without `hidden` where it had one. */
+function recordShown(element: Element): string[] {
+  const shown: string[] = [];
+  new MutationObserver((records) => {
+    for (const { target } of records) {
+      if (target.contains(element) && !(target as Element).hasAttribute('hidden') && element.closest('[hidden]') === null) {
+        shown.push((target as Element).outerHTML);
+      }
+    }
+  }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+  return shown;
 }

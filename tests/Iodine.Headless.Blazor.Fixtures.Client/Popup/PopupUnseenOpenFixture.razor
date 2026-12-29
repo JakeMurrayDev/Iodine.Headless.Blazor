@@ -9,7 +9,8 @@
     - `[data-once]` calls the handle's OpenAsync and CloseAsync in one handler, which is one render (the families with a handle, the root unbound);
       `[data-again]` calls them the other way round, on an open part;
     - `[data-twice]` opens and closes the bound open state in two renders of one step (`bound=true`), or closes and opens it on an open part;
-    - `[data-set="true|false"]` opens and closes it in a step of its own, by the bound state or by the handle.
+    - `[data-set="true|false"]` opens and closes it in a step of its own, by the bound state or by the handle;
+    - with `kept=false` a Dialog, AlertDialog or Drawer is in the page only while it is mounted.
 *@
 <FixtureContainer Name="popup-unseen-open" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync" data-open-change-completes="@OpenChangeCompletes">
     <style>
@@ -27,7 +28,7 @@
     {
         case "dialog":
             <DialogRoot TPayload="NoPayload" Handle="dialog" Modal="false" @attributes="BoundOpen" OnOpenChangeComplete="RecordOpenChangeComplete">
-                <DialogPortal KeepMounted="true">
+                <DialogPortal KeepMounted="Kept">
                     <DialogBackdrop ClassValue="state => Look(state.TransitionStatus)" data-testid="backdrop" />
                     <DialogPopup ClassValue="state => Look(state.TransitionStatus)" aria-label="Dialog"><span data-testid="content">Content</span></DialogPopup>
                 </DialogPortal>
@@ -35,14 +36,16 @@
             break;
         case "alert-dialog":
             <AlertDialogRoot TPayload="NoPayload" Handle="alertDialog" @attributes="BoundOpen" OnOpenChangeComplete="RecordOpenChangeComplete">
-                <AlertDialogPortal KeepMounted="true">
+                <AlertDialogPortal KeepMounted="Kept">
+                    <AlertDialogBackdrop data-testid="backdrop" />
                     <AlertDialogPopup ClassValue="state => Look(state.TransitionStatus)" aria-label="Alert"><span data-testid="content">Content</span></AlertDialogPopup>
                 </AlertDialogPortal>
             </AlertDialogRoot>
             break;
         case "drawer":
             <DrawerRoot TPayload="NoPayload" Handle="drawer" Modal="false" @attributes="BoundOpen" OnOpenChangeComplete="RecordOpenChangeComplete">
-                <DrawerPortal KeepMounted="true">
+                <DrawerPortal KeepMounted="Kept">
+                    <DrawerBackdrop data-testid="backdrop" />
                     <DrawerViewport><DrawerPopup ClassValue="state => Look(state.TransitionStatus)" aria-label="Drawer"><span data-testid="content">Content</span></DrawerPopup></DrawerViewport>
                 </DrawerPortal>
             </DrawerRoot>
@@ -50,6 +53,7 @@
         case "popover":
             <PopoverRoot TPayload="NoPayload" Handle="popover" @attributes="BoundOpen" OnOpenChangeComplete="RecordOpenChangeComplete">
                 <PopoverPortal KeepMounted="true">
+                    <PopoverBackdrop data-testid="backdrop" />
                     <PopoverPositioner><PopoverPopup ClassValue="state => Look(state.TransitionStatus)" aria-label="Popover"><span data-testid="content">Content</span></PopoverPopup></PopoverPositioner>
                 </PopoverPortal>
             </PopoverRoot>
@@ -57,6 +61,7 @@
         case "menu":
             <MenuRoot TPayload="NoPayload" Handle="menu" @attributes="BoundOpen" OnOpenChangeComplete="RecordOpenChangeComplete">
                 <MenuPortal KeepMounted="true">
+                    <MenuBackdrop data-testid="backdrop" />
                     <MenuPositioner><MenuPopup ClassValue="state => Look(state.TransitionStatus)" aria-label="Menu"><MenuItem data-testid="content">Content</MenuItem></MenuPopup></MenuPositioner>
                 </MenuPortal>
             </MenuRoot>
@@ -71,6 +76,7 @@
         case "preview-card":
             <PreviewCardRoot TPayload="NoPayload" Handle="previewCard" @attributes="BoundOpen" OnOpenChangeComplete="RecordOpenChangeComplete">
                 <PreviewCardPortal KeepMounted="true">
+                    <PreviewCardBackdrop data-testid="backdrop" />
                     <PreviewCardPositioner><PreviewCardPopup ClassValue="state => Look(state.TransitionStatus)"><span data-testid="content">Content</span></PreviewCardPopup></PreviewCardPositioner>
                 </PreviewCardPortal>
             </PreviewCardRoot>
@@ -138,6 +144,8 @@
     private readonly MenuHandle<NoPayload> menu = new();
     private readonly TooltipHandle<NoPayload> tooltip = new();
     private readonly PreviewCardHandle<NoPayload> previewCard = new();
+
+    private bool Kept => QueryFlag("kept") != false;
 
     private string Look(TransitionStatus? status) => $"{(QueryFlag("animated") == true ? "fades" : null)} status-{status?.ToString() ?? "None"}";
 

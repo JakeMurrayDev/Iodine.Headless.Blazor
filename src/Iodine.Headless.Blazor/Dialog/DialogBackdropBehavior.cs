@@ -88,14 +88,11 @@ internal sealed class DialogBackdropBehavior : IAsyncDisposable
     /// <param name="attributes">The part's attributes.</param>
     public void AddAttributes(AttributeList attributes)
     {
+        IDialogRootContext root = context!;
         attributes.Set("role", "presentation");
-        if (!context!.Mounted)
-        {
-            attributes.Set("hidden", true);
-        }
-
+        transitions.AddHidden(attributes, root);
         attributes.Set("style", Style);
-        transitions.AddStatusAttributes(attributes, context.TransitionStatus);
+        transitions.AddStatusAttributes(attributes, root.TransitionStatus);
     }
 
     private void Register(string? id)

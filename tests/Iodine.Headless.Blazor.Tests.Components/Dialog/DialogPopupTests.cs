@@ -264,12 +264,12 @@ public sealed class DialogPopupTests : IDisposable
         Assert.True(await HeldAttachRuntime.SentUpdateAsync(test.Context.Renderer.Dispatcher, test.TransitionsHandle, options => options.Contains("\"unmountRequests\":1", StringComparison.Ordinal)));
     }
 
-    // ADR 04 Amendments 2026-12-29 ("an open and a close the page never showed"): one render carries the open and the close, so
-    // the kept popup only loses its `hidden`. C# waits for the exit, and the page's report ends it.
-    [Fact(DisplayName = "port: a kept popup opened and closed in one render loses only its hidden, and the page's report ends the close")]
+    // ADR 04 Amendments 2026-12-29 ("an open and a close the page never showed"): two renders of one step carry the open and the close, and the page may
+    // apply both in one task. C# waits for the exit, and the page's report ends it. One render that carries both is `UnseenOpenTests`'s.
+    [Fact(DisplayName = "port: a kept popup opened and closed in two renders of one step has lost its hidden, and the page's report ends the close")]
     [Trait("Requirement", "TRN-ANI-18")]
     [Trait("Coverage", "release-readiness")]
-    public async Task A_kept_popup_opened_and_closed_in_one_render_waits_for_the_pages_report()
+    public async Task A_kept_popup_opened_and_closed_in_two_renders_waits_for_the_pages_report()
     {
         DialogHandle<NoPayload> handle = new();
         IRenderedComponent<DialogHarness> cut = test.Context.Render<DialogHarness>(p => p
@@ -295,6 +295,36 @@ public sealed class DialogPopupTests : IDisposable
         Assert.Equal([false], cut.Instance.Completes);
     }
 
+    // ADR 04 Amendments 2026-12-30, "a part no render showed open stays hidden".
+    [Fact(DisplayName = "port: an open no render showed before the dialog's script came is not reported as completed")]
+    [Trait("Requirement", "TRN-ANI-18")]
+    public async Task An_open_no_render_showed_before_the_script_came_is_not_reported_as_completed()
+    {
+        HeldAttachRuntime runtime = new(test.Context.JSInterop.JSRuntime, "transitions.js", holdImport: true, dispatcher: () => test.Context.Renderer.Dispatcher);
+        test.Context.Services.AddSingleton<IJSRuntime>(runtime);
+        DialogHandle<NoPayload> handle = new();
+        IRenderedComponent<DialogHarness> cut = test.Context.Render<DialogHarness>(p => p
+            .Add(x => x.TriggerMode, "detached")
+            .Add(x => x.Handle, handle)
+            .Add(x => x.Modal, false)
+            .Add(x => x.KeepMounted, true));
+
+        await test.Context.Render(builder =>
+        {
+            builder.OpenElement(0, "button");
+            builder.AddAttribute(1, "onclick", Microsoft.AspNetCore.Components.EventCallback.Factory.Create(this, async () =>
+            {
+                await handle.OpenAsync(null);
+                await handle.CloseAsync();
+            }));
+            builder.CloseElement();
+        }).Find("button").ClickAsync();
+        runtime.Release();
+        cut.WaitForAssertion(() => Assert.Contains(DialogTestContext.AttachOptions(test.TransitionsModule), options => options!.Contains("\"reportOpenComplete\":true", StringComparison.Ordinal)));
+
+        bool[] completes = await cut.InvokeAsync(() => cut.Instance.Completes.ToArray());
+        Assert.Equal([false], completes);
+    }
 
     private async Task AssertUnmountDropsTheStalledAttachAsync(string module, string? optionsFragment, bool modal)
     {

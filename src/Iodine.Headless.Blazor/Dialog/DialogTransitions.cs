@@ -42,6 +42,7 @@ internal sealed class DialogTransitions : IAsyncDisposable
     private TransitionStatus? renderedStatus;
     private ElementReference? element;
     private bool announcedRetain;
+    private UnseenOpen unseenOpen;
 
     // ADR 04 Amendments 2026-12-04: the root's open count at the first render that showed the element since the handle last
     // detached; -1 before it.
@@ -94,6 +95,17 @@ internal sealed class DialogTransitions : IAsyncDisposable
         return DisposeSlowAsync();
     }
 
+    /// <summary>Hides the element while the dialog is unmounted, and through a close whose open no render has shown.</summary>
+    /// <param name="attributes">The part's attributes.</param>
+    /// <param name="context">The root's context.</param>
+    public void AddHidden(AttributeList attributes, IDialogRootContext context)
+    {
+        if (unseenOpen.Hides(context.Open, context.Mounted, context.PreventUnmountingOnClose))
+        {
+            attributes.Set("hidden", true);
+        }
+    }
+
     /// <summary>Adds the status attributes the part renders: its own until the handle attaches, then the frozen ones.</summary>
     /// <param name="attributes">The part's attributes.</param>
     /// <param name="status">The derived transition status of this render.</param>
@@ -105,7 +117,8 @@ internal sealed class DialogTransitions : IAsyncDisposable
     {
         if (!frozen)
         {
-            if (shownRevision < 0)
+            // The open of a close no render has shown is not completed at the attach.
+            if (shownRevision < 0 || unseenOpen.IsCurrent)
             {
                 shownRevision = openRevision;
             }
@@ -145,6 +158,11 @@ internal sealed class DialogTransitions : IAsyncDisposable
         }
 
         this.element = target;
+        if (unseenOpen.IsCurrent && completed is not null)
+        {
+            // There is no exit to wait for.
+            ConsumerTasks.Observe(invokeAsync, () => completed(false), dispatchException!);
+        }
 
         if (handle is not null)
         {
@@ -179,7 +197,8 @@ internal sealed class DialogTransitions : IAsyncDisposable
     private TransitionsOptions Options(IDialogRootContext context, bool keepMounted) => new()
     {
         Open = context.Open,
-        Mounted = context.Mounted,
+        // The page would take `hidden` off a mounted element.
+        Mounted = context.Mounted && !unseenOpen.IsCurrent,
         Status = renderedStatus,
         KeepMounted = keepMounted,
         HiddenWhenUnmounted = keepMounted,

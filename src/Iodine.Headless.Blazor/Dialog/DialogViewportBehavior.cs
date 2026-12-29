@@ -83,10 +83,7 @@ internal sealed class DialogViewportBehavior : IAsyncDisposable
     {
         IDialogRootContext root = context!;
         attributes.Set("role", "presentation");
-        if (!root.Mounted)
-        {
-            attributes.Set("hidden", true);
-        }
+        transitions.AddHidden(attributes, root);
 
         if (!root.Open)
         {

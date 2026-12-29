@@ -264,10 +264,7 @@ internal sealed class DialogPopupBehavior : IAsyncDisposable
         attributes.Set("role", root.Role);
         attributes.Set("tabindex", "-1");
         attributes.Set(PopupMarkerAttributes.Focusable, string.Empty);
-        if (!root.Mounted)
-        {
-            attributes.Set("hidden", true);
-        }
+        transitions.AddHidden(attributes, root);
 
         attributes.Set("style", NestedDialogsStyle(root.NestedOpenDialogCount));
         transitions.AddStatusAttributes(attributes, root.TransitionStatus, root.OpenRevision);
