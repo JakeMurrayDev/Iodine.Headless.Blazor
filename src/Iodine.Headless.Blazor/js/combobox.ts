@@ -22,7 +22,7 @@
 // Transcribed from Base UI v1.9.0: combobox/input/ComboboxInput.tsx:212-430, combobox/root/AriaCombobox.tsx:681-707,
 // combobox/popup/ComboboxPopup.tsx:85-99, combobox/item/ComboboxItem.tsx:146-185, combobox/utils/parts.ts:46-58.
 import { dropListKeys, expectListOpen, hearListMatch, highlightListEdge, holdListKey, isListKeyHeld, keepHeldKeys, listHighlightActs, listHoldsKeys, listShownHighlight, setCloseBehindOwnKeys, setPointerBehindOwnKeys } from './composite';
-import { activeElement, closest, contains, getTarget, isHTMLElement, isInConnectionDialog, isMouseWithinBounds, isScrollableY, ownerWindow, platform as runtimePlatform } from './dom';
+import { activeElement, closest, contains, forPerson, getTarget, isHTMLElement, isInConnectionDialog, isMouseWithinBounds, isScrollableY, ownerWindow, platform as runtimePlatform } from './dom';
 import { hasEarlyInput, takeEarlyInput, takeEarlyTexts } from './early-press';
 import { eventInfo } from './event-info';
 import { dropAwaitedFocusOut, dropReferenceFocusOut, noteReferenceFocusOut, returnReferenceFocus } from './focus-manager';
@@ -313,7 +313,7 @@ function endOnControl(win: Window, press: PointerEvent, on: PressedControl): voi
     event.stopImmediatePropagation();
     if (event.type === 'click' && same.length === 1) {
       on.ends?.(same[0]!, stands && !says);
-      same[0]!.click();
+      same[0]!.dispatchEvent(forPerson(new (win as Window & typeof globalThis).MouseEvent('click', { bubbles: true, cancelable: true, composed: true })));
     }
   };
   const types = ['mousedown', 'mouseup', 'click'] as const;

@@ -21,12 +21,19 @@ import { listHighlightActs, listShownHighlight } from './composite';
 import { FOCUS_OUT_CLOSE_REPORT, attach as attachFocusManager, resetFocusManagerState } from './focus-manager';
 import { awaitsCloseAt, claimSessionClose, type CloseBehindKeptKeys, getSession, LIST_KEPT_KEYS_KEY, resetInteractionsForTest, submitImplicitly, takeReferenceFocusOut } from './interactions';
 import { recordEarlyInputs } from './early-press';
+import { isScriptsClick, platform } from './dom';
 import { detectPlatform, type Platform } from './platform';
 import type { TwinHandle } from './twin';
 import { attach as attachTransitions, resetFrameScheduler } from './transitions';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
 import { createPopupHarness } from './test-support/interactions-harness';
 import { createListHarness, type ListHarness, type ListHarnessOptions } from './test-support/list-harness';
+
+// The page's own platform can be changed: jsdom, which has no event of the person's, tells no click of a script's.
+vi.mock('./platform', async (importOriginal) => {
+  const { platform: original, ...rest } = await importOriginal<typeof import('./platform')>();
+  return { ...rest, platform: { ...original, env: { ...original.env } } };
+});
 
 const handles: TwinHandle[] = [];
 
@@ -3990,6 +3997,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         const { input, handle } = setupInput('', { multiple: true, hasValue: true, chipsId: 'the-chips', inputId: 'the-input' });
         input.id = 'the-input';
         const removed: string[] = [];
+        const scripts: boolean[] = [];
         const [first, pressed, next] = ['Bern', 'Oslo', 'Lima'].map((name) => {
           const chip = document.createElement('div');
           chip.id = `chip-${name}`;
@@ -3998,7 +4006,14 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
           const button = chip.querySelector('button')!;
           const removeFake = createFakeTwin();
           handles.push(createAttach(desktop)(button, options({ part: 'chip-remove', inputId: 'the-input' }), removeFake.twin));
-          button.addEventListener('click', () => removed.push(chip.firstChild!.textContent!));
+          button.addEventListener('click', (event) => {
+            removed.push(chip.firstChild!.textContent!);
+            // Where the page makes the click, it stands for the person's: one of a script's own goes ahead of a submission that waits.
+            const env = platform.env as { jsdom: boolean };
+            env.jsdom = false;
+            scripts.push(event.detail === 0 && isScriptsClick(event));
+            env.jsdom = true;
+          });
           return chip;
         }) as HTMLElement[] as [HTMLElement, HTMLElement, HTMLElement];
         document.body.append(chips);
@@ -4016,6 +4031,7 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         end(under.querySelector('button')!);
 
         expect([removed, downs.length]).toEqual([expected, name.startsWith('it stays') ? 1 : 0]);
+        expect(scripts).toEqual(expected.map(() => false));
       });
 
       // The review of 2026-12-29: an item that shows a hint while it is highlighted has another text by the click, and so has an element Blazor
