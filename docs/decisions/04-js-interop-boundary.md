@@ -2664,7 +2664,7 @@ Tests: [L3] `menu-filter.test.ts`, "right to left in a plain menu, on %s" (Serve
 
 **2026-12-30, a text that waits among the keys is no key (MNU-EVT-17, FLT-KEY-01; Menu with a filter; Server; not in rc.2, where nothing waits; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-29, "what follows a press on the Clear of a menu's filter". A text pasted behind the press waited as a key of its own, a made-up one that carried the text in its `code`. The run of the kept keys dispatched it, so an application's `onkeyup` on the input was told the pasted text, and behind a <kbd>Shift</kbd>+<kbd>Tab</kbd> or an <kbd>Escape</kbd> the menu's trigger was.
 
-- *A kept text is inserted where the focus is by then, if a text can go there, and dispatches no `keydown` and no `keyup`.* A control that takes no text gets nothing.
+- *A kept text is inserted where the focus is by then, if a text can go there, and dispatches no `keydown` and no `keyup`.* A control that takes no text gets nothing. Its `beforeinput` comes with it ("a text that waited is typed again with its `beforeinput`", below).
 - `interactions` exports `holdTextFrom` and `keptTextOf` for it; the kept key's `pasted` is the Combobox's `WaitingKey.pasted`.
 
 Tests: [L3] `menu-filter.test.ts`, "the keyboard events of a text no key typed": "port: on Server the application hears of none where it waits (%s)" (two) and "port: on Server nor does the control that has the focus where %s before it closes the menu" (two), red before; `interactions.test.ts`, "a text that waited among kept keys": "port: on %s that has the focus it is no key" (three; the export is new); [L4] `menu.filter.spec.ts` "port: a text no key typed comes in its place, and the page hears of no key for it, 75 ms each way" (`@coverage-wasm`), red before. (Commit `9780dd5b2`.)
@@ -2883,3 +2883,35 @@ Tests: [L3] `combobox.test.ts` "port: on Server the keys that wait run on where 
 - *Such an event is on no item.*
 
 Tests: [L3] `combobox.test.ts` "port: on a page with many inputs, on %s" "a %s sent to the document itself throws nothing" (four, three red before). (Commit `39680aa20`.)
+
+**2026-12-30, a text that waited is typed again with its `beforeinput` (MNU-EVT-17, FLT-KEY-01, NUM-EVT-15; every popup, Menu with a filter, NumberField; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-30, "a text that waits among the keys is no key". A key the page cannot run again (a shortcut, <kbd>F2</kbd>, <kbd>Shift</kbd> with an arrow, the key that begins the next Korean syllable) ends the wait, and the text that waited is written then, to be held once more by its `beforeinput`. The page writes with `execCommand`, which fires that event in WebKit alone (measured in three engines, for a text, <kbd>Backspace</kbd> and <kbd>Delete</kbd>). In Chromium and Firefox the text joined the old one and came back with it: filter "t", Clear, a pasted "xy" and a <kbd>Ctrl</kbd>+<kbd>V</kbd> gave "txy". Letters were right, as a letter is held at its `keydown`.
+
+- *The page makes the `beforeinput` where the browser does not,* for each edit of a key or a text that waited: a letter, <kbd>Backspace</kbd>, <kbd>Delete</kbd>, a paste. A listener that prevents it stops the edit, as it stops typing. So an application's own listener on the field hears of these edits in every browser.
+- *A NumberField reads from it where the edit began.* Without it a digit that waited behind an <kbd>ArrowUp</kbd> was reported as the whole new text, and the step C# had not answered was lost.
+- *What waits stays out of a text that is being composed.* C#'s answer can come in the middle of the next syllable. What waited is written once that composition has ended, ahead of its text.
+- A read-only or disabled field hears of nothing.
+
+Left as it is: a shortcut acts at once, on the old text. A <kbd>Ctrl</kbd>+<kbd>A</kbd> between two texts that wait selects the text the Clear is about to empty, so the second text joins the first instead of replacing it. The letters before a shortcut behaved that way already.
+
+Tests: [L3] `menu-filter.test.ts`, "behind a press on the filter's Clear": "port: on Server a text no key typed goes on waiting for it behind %s %o" (five) and "port: on Server a syllable joins the one before it where C#'s answer comes %s it" (two); `interactions.test.ts`, "the edit of a key that waited": "port: a field hears of it as of typing, with one beforeinput ahead of it, in %s" and "port: a listener that prevents the beforeinput stops it, in %s" (blink, gecko); `number-field.typing.test.ts` "port: a key that waited elsewhere is reported as what it does, on the text behind a step C# has not answered"; red before; the two webkit cases and "port: a read-only field hears of none" (coverage); [L4] `menu.filter.spec.ts` "port: a text no key typed goes on waiting behind a key that is the browser's, 75 ms each way" (`@coverage-wasm`). (Commits `c7a4ad91e` and `7287c92ac`.)
+
+**2026-12-30, a letter behind an Enter whose items never come, in Safari (CMB-KEY-17; Combobox, Autocomplete; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Completes 2026-12-23, "the keys that wait at a Combobox's input run one by one". What waits behind such an <kbd>Enter</kbd> is written after five seconds. WebKit's edit command fires a `beforeinput`, which the input took for a new text and held behind the same <kbd>Enter</kbd> again, without an end. The amendment above would have brought that to every browser.
+
+- *A text whose wait has ended is written, and is not held again.*
+
+Tests: [L3] `combobox.test.ts` "port: a text behind an Enter whose items never come is written after five seconds, by a command %s a beforeinput" (a letter and a paste each): "with", red before; "without" guards the amendment above. Not tested in Safari itself. (Commit `47fb1d871`.)
+
+**2026-12-30, a text pasted right behind C#'s answer, and a script's click on the Clear (MNU-EVT-17, MNU-PTR-21; Menu with a filter; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Completes 2026-12-29, "what follows a press on the Clear of a menu's filter". The keys behind the press run a frame after C#'s answer.
+
+- *A text no key typed goes behind whatever still waits,* also in that frame, and behind an <kbd>Enter</kbd> that waits for its items. It went in ahead of them.
+- *A click on the Clear without a press takes along what waited to be typed.* A person's press waits behind the keys. A click that a script makes acts at once, so a letter that waited behind an earlier Clear was typed into the text this one had emptied, and an <kbd>Enter</kbd> ran an item of the full list. The keys that wait are dropped with the text.
+
+Left as it is: where the application cancels the change of such a second click, the letters before it are gone, though Base UI would keep them. That needs a script's click on the Clear within one round trip of another, and a change that is refused.
+
+Tests: [L3] `menu-filter.test.ts` "port: on Server a text no key typed comes behind what still waits right after the answer", "port: on Server a text no key typed comes behind an Enter that waits for the items of a letter", "port: on Server a second click on it, without a press, takes %s along that waited" (three), red before; [L4] `menu.filter.spec.ts` "port: a script's click on it empties a letter that still waits, 500 ms each way" (`@coverage`: red on the code before, green on rc.2). (Commits `2d7afd797`, `0de35913a` and `7287c92ac`.)
+
+**2026-12-30, a letter lost behind an emptied text, and a press on the Clear (MNU-EVT-16, MNU-EVT-17; Menu with a filter; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Completes 2026-12-29, "what follows a press on the Clear of a menu's filter". The Clear goes once C# holds an empty text. Where the connection drops before the page hears of that, the button stays, and the letters typed next are lost. A press on it once the line is back changed nothing in C#. The page took that for a press the application had cancelled, sent the lost letters again, and they were back.
+
+- *Where C# holds an empty text when it answers the press, the page's text goes too,* and the lost letters are not sent again. A press that was lost itself still leaves them, and they are sent again.
+
+Tests: [L3] `menu-filter.test.ts`, "where the connection drops": "port: on Server a letter lost behind the edit that emptied the text goes with a press on it", red before. Found by the review's random comparison with composed texts added. (Commit `5cdc5ecd2`.)
