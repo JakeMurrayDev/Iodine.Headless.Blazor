@@ -451,6 +451,66 @@ describe('held-submit: the fields of one form', () => {
     expect(sent()).toEqual([1, 1, 1, 2]);
   });
 
+  // C# does an edit again in the text it has by then. A button that sets the value, pressed once the connection was back, reached it ahead of the
+  // lost digit: 40 became 407.
+  describe('a report without an answer', () => {
+    /** What C# would hear, from an edit on: the field's reports by number, and the events on the page's button as Blazor's listener takes them. */
+    function loseOne(kind: Kind) {
+      vi.useFakeTimers();
+      const field = add(kind, 'a');
+      const button = document.body.appendChild(document.createElement('button'));
+      const before = field.sent().length;
+      const heard: string[] = [];
+      const note = (): void => void heard.push(...field.sent().slice(before + heard.filter((entry) => !entry.includes(' ')).length).map((revision) => `${revision - before}`));
+      const onEvent = (event: Event): void => {
+        note();
+        heard.push(`the ${event.type}`);
+      };
+      const types = ['pointerdown', 'click'];
+      types.forEach((type) => document.addEventListener(type, onEvent, true));
+      handles.push({ update() {}, dispose: () => types.forEach((type) => document.removeEventListener(type, onEvent, true)) });
+      field.type(last(kind));
+      return {
+        field,
+        press: () => types.forEach((type) => button.dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true, detail: 1 }))),
+        heard: () => {
+          note();
+          return heard;
+        },
+      };
+    }
+
+    it.each(kinds.flatMap((kind) => [
+      [kind, 'back soon', 600, ['1', '1']],
+      // Sent again at two seconds, in vain.
+      [kind, 'away for longer', 3000, ['1', '1', '1']],
+    ] as const))("port: goes again ahead of the application's next event, once for a press: %s, the connection %s", (kind, _, later, sent) => {
+      const { field, press: pressButton, heard } = loseOne(kind);
+      vi.advanceTimersByTime(later);
+      pressButton();
+      expect(heard()).toEqual([...sent, 'the pointerdown', 'the click']);
+
+      field.answer();
+      vi.advanceTimersByTime(1000);
+      pressButton();
+      expect(heard()).toEqual([...sent, 'the pointerdown', 'the click', 'the pointerdown', 'the click']);
+    });
+
+    it('port: goes again ahead of the next edit', () => {
+      const { field, heard } = loseOne('number');
+      vi.advanceTimersByTime(600);
+      field.type('78');
+      expect(heard()).toEqual(['1', '1', '2']);
+    });
+
+    it.each(kinds)('port: does not where the answer can still be on its way, %s', (kind) => {
+      const { press: pressButton, heard } = loseOne(kind);
+      vi.advanceTimersByTime(400);
+      pressButton();
+      expect(heard()).toEqual(['1', 'the pointerdown', 'the click']);
+    });
+  });
+
   // The third round, R3-1: the answer to the last digit went with the connection, and the `form` module's write with it. The
   // answer to the blur covers both reports, so nothing was sent again, and the form posted the number from before the digit.
   it('port: a value the hidden input never got is written when the wait for it ends', () => {

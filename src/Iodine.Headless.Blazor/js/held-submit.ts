@@ -16,6 +16,9 @@ const submitConfirmed = Symbol.for('iodine.form.confirmed');
 /** How long a report waits for an answer, to itself or to another, before it counts as lost with the connection. */
 export const RESEND_AFTER_MS = 2000;
 
+/** How long a report waits for an answer before it goes again ahead of the person's next act, which can come as soon as the connection is back. */
+const RESEND_BEFORE_ACT_MS = 500;
+
 /**
  * The reports of a field that C# has yet to answer. Blazor sends nothing again after a connection that dropped and came back,
  * and says nothing of it: the report, or the answer, is gone (R2-3 of that review). A report without an answer goes again
@@ -60,6 +63,11 @@ export function isFieldKey(event: Event, handles: (key: string) => boolean): boo
 export interface EventWatch {
   /** Says that the field sent a report, or has one to send. */
   reported(): void;
+  /**
+   * Has something run ahead of each of the application's events until C# has answered every report.
+   * @param run What runs.
+   */
+  before(run: () => void): void;
   /** Says that C# answered every report. */
   answered(): void;
   /** Ends the watch with the field. */
@@ -108,12 +116,16 @@ export function watchEventsBehind(element: Element, own: (event: Event) => boole
   const focusTypes = ['blur', 'focusout', 'focus', 'focusin'];
   const types = ['pointerdown', 'click', 'keydown', 'input', 'change', ...focusTypes];
   let untold = false;
+  let runBefore: (() => void) | null = null;
   let listens = false;
   const onEvent = (event: Event) => {
-    if (untold && !own(event) && (!focusTypes.includes(event.type) || isFocusHandled(event))) {
-      // It can send reports of its own first.
-      tell();
-      untold = false;
+    if ((untold || runBefore !== null) && !own(event) && (!focusTypes.includes(event.type) || isFocusHandled(event))) {
+      runBefore?.();
+      if (untold) {
+        // It can send reports of its own first.
+        tell();
+        untold = false;
+      }
     }
   };
   const listen = (on: boolean) => {
@@ -126,12 +138,16 @@ export function watchEventsBehind(element: Element, own: (event: Event) => boole
   };
   const answered = () => {
     untold = false;
+    runBefore = null;
     listen(false);
   };
   return {
     reported() {
       untold = true;
       listen(true);
+    },
+    before(run) {
+      runBefore = run;
     },
     answered,
     stop: answered,
@@ -148,8 +164,10 @@ export function openReports(watch: EventWatch | null): OpenReports {
   let heardAt = 0;
   let resent = false;
   let timer: ReturnType<typeof setInterval> | undefined;
-  const resend = () => {
-    if (open.length > 0 && Date.now() - heardAt >= RESEND_AFTER_MS) {
+  // C# does an edit again in the text it has by then. What the person does next comes behind the ones the connection may have taken: a button that
+  // sets 40 gave 407 with a lost 7.
+  const resend = (after = RESEND_AFTER_MS) => {
+    if (open.length > 0 && Date.now() - heardAt >= after) {
       heardAt = Date.now();
       resent = true;
       for (const report of open) {
@@ -163,13 +181,14 @@ export function openReports(watch: EventWatch | null): OpenReports {
   };
   return {
     send(revision, deliver) {
-      resend();
+      resend(RESEND_BEFORE_ACT_MS);
       if (open.length === 0) {
         heardAt = Date.now();
       }
       open.push({ revision, deliver });
       watch?.reported();
-      timer ??= setInterval(resend, RESEND_AFTER_MS / 4);
+      watch?.before(() => resend(RESEND_BEFORE_ACT_MS));
+      timer ??= setInterval(() => resend(), RESEND_AFTER_MS / 4);
       deliver(false);
     },
     answer(revision) {
