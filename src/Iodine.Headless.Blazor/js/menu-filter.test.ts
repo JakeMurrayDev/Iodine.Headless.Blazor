@@ -1553,7 +1553,12 @@ describe('the key back into a filterable submenu behind the one that closes it',
     handles.push(parent.attachSession(), parent.attachFloating(parentPopup), own.attachSession({ session: { parentToken: parent.token } }), own.attachFloating(popup));
     const fake = createFakeTwin({ synchronous });
     const common = { menuKey: own.token, parentKey: parent.token, orientation: 'vertical', parentOrientation: 'vertical', open, rtl };
-    handles.push(attach(trigger, JSON.stringify({ part: 'submenu-trigger', ...common }), fake.twin));
+    const attachTrigger = (element: HTMLElement): TwinHandle => {
+      const handle = attach(element, JSON.stringify({ part: 'submenu-trigger', ...common }), fake.twin);
+      handles.push(handle);
+      return handle;
+    };
+    const triggerHandle = attachTrigger(trigger);
     handles.push(attach(input, JSON.stringify({ part: 'input', ...common }), createFakeTwin({ synchronous }).twin));
     handles.push(attach(popup, JSON.stringify({ part: 'popup', submenu: true, ...common }), fake.twin));
     (open ? input : trigger).focus();
@@ -1561,6 +1566,9 @@ describe('the key back into a filterable submenu behind the one that closes it',
       own,
       input,
       trigger,
+      triggerHandle,
+      attachTrigger,
+      closed: () => triggerHandle.update(JSON.stringify({ part: 'submenu-trigger', ...common, open: false })),
       fake,
       press: (...keys: string[]): void => keys.forEach((key) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true, composed: true }))),
       reports: (): boolean[] => fake.reported<{ open: boolean }>('OnSubmenuKey').map(({ open }) => open),
@@ -1633,6 +1641,36 @@ describe('the key back into a filterable submenu behind the one that closes it',
     app.press('ArrowRight');
     await frames();
     expect([app.focused(), app.reports()]).toEqual(['submenu', [false, true]]);
+  });
+
+  // There C# closes the submenu inside the key.
+  it('port: on WebAssembly it opens the submenu again in the same task', () => {
+    const app = inside(true);
+    const { invokeMethodAsync } = app.fake.twin;
+    app.fake.twin.invokeMethodAsync = <T>(method: string, ...args: unknown[]): Promise<T> => {
+      if (method === 'OnSubmenuKey' && !(JSON.parse(args[0] as string) as { open: boolean }).open) {
+        app.own.setOpen(false, 'list-navigation');
+        app.closed();
+      }
+      return invokeMethodAsync.call(app.fake.twin, method, ...args) as Promise<T>;
+    };
+    app.press('ArrowLeft', 'ArrowRight');
+    expect(app.reports()).toEqual([false, true]);
+  });
+
+  it('port: on Server a trigger given another element waits for no close that went with the one before', async () => {
+    const app = inside();
+    app.fake.line.set('down');
+    app.press('ArrowLeft');
+    app.triggerHandle.dispose();
+    const next = document.createElement('div');
+    next.tabIndex = -1;
+    app.trigger.replaceWith(next);
+    app.attachTrigger(next);
+    next.focus();
+    app.press('ArrowRight');
+    await frames();
+    expect([app.focused(), app.reports()]).toEqual(['submenu', [false]]);
   });
 
   it('port: on Server it enters the submenu where the connection lost the close', async () => {

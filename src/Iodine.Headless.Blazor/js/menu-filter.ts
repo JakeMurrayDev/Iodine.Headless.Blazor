@@ -257,15 +257,16 @@ function recordPress(menuKey: string | null | undefined, event: PointerEvent): v
 // to the trigger when focus is still inside the popup at its unmount. A close the consumer cancels leaves the submenu open
 // with focus already back in the parent (Base UI leaves only after an uncanceled close).
 function closeSubmenu(channel: TwinChannel, menuKey: string | null | undefined, event: KeyboardEvent, exit: () => void): void {
-  const note = (close: Delivery): Delivery => {
-    if (menuKey) {
-      closingMenus.set(menuKey, close);
-    }
-    return close;
-  };
-  note({ received: false });
+  const leaving: Delivery = { received: false };
+  if (menuKey) {
+    closingMenus.set(menuKey, leaving);
+  }
   exit();
-  const close = note(channel.report('OnSubmenuKey', { open: false, event: eventInfo(event) }));
+  const close = channel.report('OnSubmenuKey', { open: false, event: eventInfo(event) });
+  // On WebAssembly the submenu can have closed by now.
+  if (menuKey && closingMenus.get(menuKey) === leaving) {
+    closingMenus.set(menuKey, close);
+  }
   channel.whenLost(close, () => {
     if (menuKey && closingMenus.get(menuKey) === close) {
       closingMenus.delete(menuKey);
@@ -1361,6 +1362,9 @@ function attachSubmenuTrigger(trigger: HTMLElement, initial: MenuFilterOptions, 
         disposed = true;
         stopListening();
         stopHolding();
+        if (options.menuKey && submenuTriggers.get(options.menuKey) === trigger) {
+          closingMenus.delete(options.menuKey);
+        }
         unregister();
         trigger.removeEventListener('keydown', onKeyDown, true);
         trigger.removeEventListener('focus', onFocus, true);
