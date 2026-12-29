@@ -225,7 +225,7 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
     // the consumer's: once it has run, theirs have too, also on a circuit that held them back (RenderTurn).
     private void OnFilterChanged() => _ = InvokeAsync(() => filtered = ReachRendersAsync());
 
-    private Task ReachRendersAsync() => (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
+    private Task ReachRendersAsync() => IsDisposed ? Task.CompletedTask : (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
 
     // MNU-ANI-09's and FOC-14's notes of 2026-12-17: the menu's session sends its open state with the commit, ahead of the
     // render's batch. The Input sends its own then too; sent after the render, it reached a Server page one round trip after

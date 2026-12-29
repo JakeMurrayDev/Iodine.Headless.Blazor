@@ -251,7 +251,7 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
         }
 
         disposed = true;
-        turn?.Rendered();
+        turn?.End();
         trigger.Dispose();
         button.Dispose();
         reference.Dispose();
@@ -521,7 +521,7 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
     }
 
     // ADR 04 Amendments 2026-12-29, "the answer to a list's close comes behind its renders".
-    private Task ReachRendersAsync() => (turn ??= new RenderTurn(requestRender)).ReachAsync();
+    private Task ReachRendersAsync() => disposed ? Task.CompletedTask : (turn ??= new RenderTurn(requestRender)).ReachAsync();
 
     // A press or a hover of this trigger reaches its store; a press's interaction type is the open method (PSH-PTR-01/02).
     private Task<bool> RouteAsync(OpenChangeRequest request)

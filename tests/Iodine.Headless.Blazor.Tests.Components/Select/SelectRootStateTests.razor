@@ -135,6 +135,27 @@
         Assert.Equal("false", cut.Find("[role=\"combobox\"]").GetAttribute("aria-expanded"));
     }
 
+    [Theory(DisplayName = "port: a Shift+Tab out of the list is answered where the application took the Select away for it")]
+    [InlineData("\"floating\":")]
+    [InlineData("\"reference\":")]
+    [Trait("Requirement", "SEL-KEY-11")]
+    public async Task A_Shift_Tab_out_of_the_list_is_answered_where_the_application_took_the_Select_away(string asks)
+    {
+        IRenderedComponent<BusyScreen<string>> cut = null!;
+        RenderFragment select = @<SelectRoot TValue="string" DefaultOpen="true" OnOpenChange="@(_ => cut.Instance.Empty())">
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectPortal><SelectPositioner><SelectPopup><SelectItem Value="@("a")">a</SelectItem></SelectPopup></SelectPositioner></SelectPortal>
+        </SelectRoot>;
+        cut = Render<BusyScreen<string>>(@<BusyScreen TValue="string">@select</BusyScreen>);
+        CompositeTwin list = CompositeTwinOf(asks)!;
+        Task? answer = null;
+
+        await cut.InvokeAsync(() => { answer = list.OnListOpenRequest($$"""{"open":false,"reason":"focus-out","event":{{Key("Tab")}},"triggerId":null}"""); });
+
+        Assert.Empty(cut.FindAll("[role=\"combobox\"]"));
+        await answer!.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+    }
+
     // The scenario suite, 2026-12-15: the index C# works out from the order the list reports carries the last of the user's moves
     // C# had heard of, so the module drops one that a newer move overtook on its way (decision 6's revision rule).
     [Fact(DisplayName = "port: the selected index says which of the user's moves C# had heard of")]

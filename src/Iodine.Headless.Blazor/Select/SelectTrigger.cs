@@ -344,7 +344,7 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
                 store.Field?.HandleBlurAsync(intoPopup: true, value: null);
             }
 
-            turn?.Rendered();
+            turn?.End();
             button?.Dispose();
             reference?.Dispose();
             if (module is not null)
@@ -495,7 +495,7 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
     });
 
     // ADR 04 Amendments 2026-12-29, "the answer to a list's close comes behind its renders".
-    private Task ReachRendersAsync() => (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
+    private Task ReachRendersAsync() => IsDisposed ? Task.CompletedTask : (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
 
     private Task<bool> RouteAsync(OpenChangeRequest request)
     {

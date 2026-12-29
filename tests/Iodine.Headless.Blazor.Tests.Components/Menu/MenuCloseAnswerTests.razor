@@ -281,6 +281,84 @@
         await answer!.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
     }
 
+    // ADR 04 Amendments 2026-12-29, "a Close that takes the popup away", for the closes a list and a filter ask for: an application that renders
+    // the component only while it is open takes it away inside its OnOpenChange, and no render of the part is left to wait for.
+    [Theory(DisplayName = "port: a close that a menu's list asks for is answered where the application took the menu away for it")]
+    [InlineData("\"floating\":{")]
+    [InlineData("\"reference\":{")]
+    [Trait("Requirement", "MNU-KEY-11")]
+    public async Task A_close_of_a_menus_list_is_answered_where_the_application_took_the_menu_away(string part)
+    {
+        IRenderedComponent<BusyScreen<string>> cut = null!;
+        RenderFragment menu =
+            @<MenuRoot TPayload="NoPayload" DefaultOpen="true" OnOpenChange="@(_ => cut.Instance.Empty())">
+                <MenuTrigger TPayload="NoPayload" id="actions">Actions</MenuTrigger>
+                <MenuPortal><MenuPositioner><MenuPopup><MenuItem id="copy">Copy</MenuItem></MenuPopup></MenuPositioner></MenuPortal>
+            </MenuRoot>;
+        cut = Render<BusyScreen<string>>(@<BusyScreen TValue="string">@menu</BusyScreen>);
+        CompositeTwin twin = TwinOf<CompositeTwin>(composite, part);
+
+        await AssertAnsweredWithTheMenuGoneAsync(cut, () => twin.OnListOpenRequest($$"""{"open":false,"reason":"focus-out","event":{{ShiftTabJson}},"triggerId":null}"""));
+    }
+
+    [Fact(DisplayName = "port: a Shift+Tab out of a menu's filter is answered where the application took the menu away for it")]
+    [Trait("Requirement", "MNU-KEY-26")]
+    public async Task A_shift_tab_out_of_a_menus_filter_is_answered_where_the_application_took_the_menu_away()
+    {
+        BunitJSModuleInterop filter = JSInterop.SetupModule("./_content/Iodine.Headless.Blazor/js/menu-filter.js");
+        filter.SetupModule("attach", _ => true);
+        IRenderedComponent<BusyScreen<string>> cut = null!;
+        RenderFragment menu =
+            @<MenuFilterProvider>
+                <MenuRoot TPayload="NoPayload" DefaultOpen="true" OnOpenChange="@(_ => cut.Instance.Empty())">
+                    <MenuPortal><MenuPositioner><MenuPopup><MenuInput /><MenuList><MenuItem>Copy</MenuItem></MenuList></MenuPopup></MenuPositioner></MenuPortal>
+                </MenuRoot>
+            </MenuFilterProvider>;
+        cut = Render<BusyScreen<string>>(@<BusyScreen TValue="string">@menu</BusyScreen>);
+        MenuFilterTwin twin = TwinOf<MenuFilterTwin>(filter, "\"part\":\"input\"");
+
+        await AssertAnsweredWithTheMenuGoneAsync(cut, () => twin.OnFocusOut($$"""{"event":{{ShiftTabJson}}}"""));
+    }
+
+    [Theory(DisplayName = "port: the key that closes a filterable submenu is answered where the application took the menu away for it")]
+    [InlineData("popup")]
+    [InlineData("submenu-trigger")]
+    [Trait("Requirement", "MNU-KEY-29")]
+    public async Task The_key_that_closes_a_filterable_submenu_is_answered_where_the_application_took_the_menu_away(string part)
+    {
+        BunitJSModuleInterop filter = JSInterop.SetupModule("./_content/Iodine.Headless.Blazor/js/menu-filter.js");
+        filter.SetupModule("attach", _ => true);
+        IRenderedComponent<BusyScreen<string>> cut = null!;
+        RenderFragment menu =
+            @<MenuRoot TPayload="NoPayload" DefaultOpen="true">
+                <MenuPortal><MenuPositioner><MenuPopup>
+                    <MenuFilterProvider>
+                        <MenuSubmenuRoot DefaultOpen="true" OnOpenChange="@(_ => cut.Instance.Empty())">
+                            <MenuSubmenuTrigger id="more">More</MenuSubmenuTrigger>
+                            <MenuPortal><MenuPositioner><MenuPopup><MenuInput /></MenuPopup></MenuPositioner></MenuPortal>
+                        </MenuSubmenuRoot>
+                    </MenuFilterProvider>
+                </MenuPopup></MenuPositioner></MenuPortal>
+            </MenuRoot>;
+        cut = Render<BusyScreen<string>>(@<BusyScreen TValue="string">@menu</BusyScreen>);
+        MenuFilterTwin twin = TwinOf<MenuFilterTwin>(filter, $"\"part\":\"{part}\"");
+
+        await AssertAnsweredWithTheMenuGoneAsync(cut, () => twin.OnSubmenuKey($$"""{"open":false,"event":{{KeyJson}}}"""));
+    }
+
+    private static T TwinOf<T>(BunitJSModuleInterop module, string part)
+        where T : class =>
+        module.Invocations["attach"].Where(attach => attach.Arguments[1] is string json && json.Contains(part, StringComparison.Ordinal)).SelectMany(attach => attach.Arguments).OfType<DotNetObjectReference<T>>().Last().Value;
+
+    private static async Task AssertAnsweredWithTheMenuGoneAsync(IRenderedComponent<BusyScreen<string>> cut, Func<Task> report)
+    {
+        Task? answer = null;
+        await cut.InvokeAsync(() => { answer = report(); });
+
+        Assert.Empty(cut.FindAll("[role=menu]"));
+        await answer!.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+    }
+
     // ADR 04 Amendments 2026-12-29, "the key back into a filterable submenu whose close is refused": by the answer the page knows whether the
     // submenu closed. A controlled one closes with the application's render.
     [Theory(DisplayName = "port: the key that closes a filterable submenu is answered behind the render that closes it, or once the application declined it")]
