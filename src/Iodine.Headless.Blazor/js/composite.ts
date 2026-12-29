@@ -4464,6 +4464,9 @@ const PORTAL = 'data-base-ui-portal';
 // Keys pressed alone to modify the next one: they neither join the held keys nor drop them (Shift before a capital).
 const MODIFIER_ONLY_KEYS: ReadonlySet<string> = new Set([...MODIFIER_KEYS, 'AltGraph', 'CapsLock', 'Dead']);
 
+// The browser's autofill fires a `keydown` without a key; React names it "Unidentified", which nothing acts on.
+const isKeyless = (event: KeyboardEvent): boolean => typeof event.key !== 'string';
+
 // useTypeahead.ts:148-150: a printable character without Control, Meta or Alt.
 function isTypeaheadCharacter(event: KeyboardEvent): boolean {
   return event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
@@ -5221,7 +5224,7 @@ function goesAheadOfFocus(state: ListState, handle: ListHandle, event: KeyboardE
  * @returns `true` when the key was held.
  */
 function holdPressedKey(state: ListState, handle: ListHandle, event: KeyboardEvent, isFloating: boolean): boolean {
-  if (replayedKeys.get(event)?.list === state || isComposingKey(event) || !enabledOf(handle.list())) {
+  if (isKeyless(event) || replayedKeys.get(event)?.list === state || isComposingKey(event) || !enabledOf(handle.list())) {
     return false;
   }
   // A Space held down is one press on a trigger, which makes its click as the key comes up.
@@ -5995,10 +5998,10 @@ function attachList(
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
-    // A key another module owns (skipListNavigation): no handle acts on it, but it still ends the pointer modality, as
+    // A key another module owns (skipListNavigation), or none at all: no handle acts on it, but it still ends the pointer modality, as
     // useListNavigation.ts:551-553's commonOnKeyDown does first for every key on the reference (MNU-KEY-22): a typed key
     // keeps a later pointer leave from resetting the highlight.
-    if (skippedListKeys.has(event)) {
+    if (skippedListKeys.has(event) || isKeyless(event)) {
       state.pointerModality = false;
       return;
     }

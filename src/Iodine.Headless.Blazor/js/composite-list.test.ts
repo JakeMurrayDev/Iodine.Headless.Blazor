@@ -5567,6 +5567,43 @@ describe('list navigation rows without a Base UI title (port)', () => {
     }
   });
 
+  // The browser's autofill fires such a keydown; React names its key "Unidentified", which no handler of Base UI acts on.
+  describe.each([
+    ['on Server', false],
+    ['on WebAssembly', true],
+  ])('a keydown without a key, %s', (_, synchronous) => {
+    it.each<[string, ListHarnessOptions, boolean]>([
+      ['the trigger of a closed list', {}, false],
+      ['the trigger of a list that is still opening', { session: { commit: false } }, true],
+      ['the trigger of an open list', {}, true],
+      ['the input of an open list', { reference: 'input', list: { virtual: true } }, true],
+    ])('port: does nothing and throws nothing on %s', async (_, options, opens) => {
+      const harness = app({ synchronous, items: ['one', 'two'], ...options, list: { loopFocus: true, typeahead: { resetMs: 750 }, ...options.list } });
+      const errors: string[] = [];
+      const fail = (event: ErrorEvent): void => {
+        errors.push(event.message);
+        event.preventDefault();
+      };
+      window.addEventListener('error', fail);
+      try {
+        harness.reference.focus();
+        if (opens) {
+          fireClick(harness.reference);
+          await settle();
+        }
+        const asked = harness.reports.length;
+        for (const target of [harness.reference, ...(harness.floating === null ? [] : [harness.item(0), harness.floating])]) {
+          const event = new Event('keydown', { bubbles: true, cancelable: true, composed: true });
+          target.dispatchEvent(event);
+          expect(event.defaultPrevented).toBe(false);
+        }
+        expect([errors, harness.reports.length]).toEqual([[], asked]);
+      } finally {
+        window.removeEventListener('error', fail);
+      }
+    });
+  });
+
   // A list opened by a pointer gets its highlight from C#, in the update that applies its order: the focus follows a frame
   // later, and an arrow key on a list without a focused item starts at the top.
   it('port: a key held for a list starts at the highlight C# sent with its order, before the focus reached it', async () => {
