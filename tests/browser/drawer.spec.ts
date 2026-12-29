@@ -1,4 +1,4 @@
-import { delayCircuit, expect, Fixture, fixtureUrl, pointOf, swipeOnTimeline, test, testWithTouch, touchDrag, waitForPositioned, type Page, type RenderMode } from './helpers';
+import { delayCircuit, expect, Fixture, fixtureUrl, pointOf, swipeOnTimeline, test, testWithTouch, touchDrag, waitForPositioned, waitForSwipeArea, type Page, type RenderMode } from './helpers';
 import type { Locator, Route } from '@playwright/test';
 import { gotoPopupFixture, pressControl, settle } from './suites/popupFixture';
 import { expectEscapeTwiceClosesBoth } from './suites/nestedEscape';
@@ -2507,8 +2507,11 @@ test.describe('<Drawer.Viewport /> snap point gestures held over from slice 2', 
 // Slice 4 (M6 track 8b, issue 279, added 2026-11-21): DrawerSwipeArea.test.tsx on the `drawer-swipe-area` fixture. Base
 // UI's `swipe()` helper fires a press, a one-pixel step, the end and the release on the area, 16 ms apart; `areaSwipe`
 // dispatches the same events in the page on the same timeline (ADR 06 Amendments 2026-11-18).
-const areaCase = (page: Page, mode: RenderMode, options: Record<string, string | boolean> = {}) =>
-  gotoPopupFixture(page, mode, 'drawer-swipe-area', options);
+const areaCase = async (page: Page, mode: RenderMode, options: Record<string, string | boolean> = {}) => {
+  const fixture = await gotoPopupFixture(page, mode, 'drawer-swipe-area', options);
+  await waitForSwipeArea(page);
+  return fixture;
+};
 
 interface AreaPoint {
   x: number;

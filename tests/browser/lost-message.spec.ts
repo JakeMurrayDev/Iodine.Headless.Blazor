@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { busyCircuit, droppingCircuit, expect, stallingCircuit, test, type DroppingCircuit, type StallingCircuit } from './helpers';
+import { busyCircuit, droppingCircuit, expect, stallingCircuit, test, waitForSwipeArea, type DroppingCircuit, type StallingCircuit } from './helpers';
 import { openScenario, popupScripts } from './scenarios.helpers';
 import { gotoPopupFixture } from './suites/popupFixture';
 
@@ -130,6 +130,7 @@ test('port: a click chooses a tab after the connection took the first one', asyn
 test('port: a swipe opens a drawer after the connection took the first one', async ({ page }) => {
   const circuit = await droppingCircuit(page, DELAY);
   await gotoPopupFixture(page, 'server', 'drawer-swipe-area', { parts: true });
+  await waitForSwipeArea(page);
   await page.waitForTimeout(1_000);
   const popup = page.getByTestId('popup');
   const swipe = async (): Promise<void> => {

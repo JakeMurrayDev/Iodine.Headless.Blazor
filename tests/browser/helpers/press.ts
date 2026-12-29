@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 
 /**
  * Presses an element with a primary mouse button the moment a popup becomes visible: a `MutationObserver` waits for the
@@ -106,4 +106,15 @@ export function pressWhenOpened(page: Page, popup: string, target: string): Prom
     });
     observer.observe(element, { attributes: true, attributeFilter: ['data-open'] });
   }), { popup, target });
+}
+
+/**
+ * Waits until the page's swipe area (`swipe-area`) hears gestures. The marker of the `drawer-swipe-area` fixture waits for the root
+ * alone, and a gesture made before the area's own script has come meets nothing. The area prevents every `pointerdown` of a
+ * mouse, and the right button's starts no gesture.
+ */
+export async function waitForSwipeArea(page: Page): Promise<void> {
+  await expect
+    .poll(() => page.getByTestId('swipe-area').evaluate((area) => area.dispatchEvent(new PointerEvent('pointerdown', { cancelable: true, pointerType: 'mouse', button: 2, buttons: 2 }))))
+    .toBe(false);
 }

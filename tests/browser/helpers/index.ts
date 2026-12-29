@@ -6,7 +6,7 @@ export { CEILING_DELAY, expectWithinLegs, legsCeiling, legsFloor } from './legs'
 export { throttleCpu } from './cpu';
 export { writeClipboard } from './clipboard';
 export { waitForPositioned } from './positioner';
-export { focusWhenExpanded, pressWhenOpened, pressWhenShown } from './press';
+export { focusWhenExpanded, pressWhenOpened, pressWhenShown, waitForSwipeArea } from './press';
 export { advanceTime, readDiagnostics, sessionToken, type Diagnostic } from './session';
 export {
   externalLockers,
