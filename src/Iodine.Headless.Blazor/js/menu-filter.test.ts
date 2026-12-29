@@ -1307,6 +1307,36 @@ describe('the key router', () => {
         }
       });
 
+      describe('where the connection drops', () => {
+        beforeEach(() => {
+          vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'], shouldAdvanceTime: true });
+        });
+        afterEach(() => {
+          vi.useRealTimers();
+        });
+        const settle = async (): Promise<void> => {
+          await vi.advanceTimersByTimeAsync(30_000);
+        };
+
+        // C# has run the click and its text has come; the question, or the number that answers it, has not.
+        it.each([
+          ['the question', 'nothing', 'down', [], ''],
+          ['the question', 'a letter', 'down', ['w'], 'w'],
+          ['the answer', 'nothing', 'up', [], ''],
+          ['the answer', 'a letter', 'up', ['w'], 'w'],
+        ] as const)('port: on Server the text C# emptied is empty on the page where %s was lost, with %s typed behind the press', async (_, __, line, keys, text) => {
+          const app = await clearing();
+          app.fake.line.set(line);
+          app.clear.click();
+          app.press(...keys);
+          app.update(emptied);
+          app.fake.line.set('up');
+          await settle();
+
+          expect([app.input.value, app.texts()]).toEqual([text, ['t', ...keys]]);
+        });
+      });
+
       it.each([['Escape', {}], ['Tab', {}], ['ArrowDown', { shiftKey: true }]])('port: on Server %s %o waits for nothing behind it', { tags: ['coverage'] }, async (key, init) => {
         const app = await clearing();
         app.clear.click();

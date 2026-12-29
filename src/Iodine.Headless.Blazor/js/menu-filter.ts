@@ -420,8 +420,9 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   const replays = new WeakSet<Event>();
   const listOf = (): FilterList | undefined => (options.menuKey ? lists.get(options.menuKey) : undefined);
   const awaitsItems = (): boolean => !channel.synchronous && !disposed && options.open === true && Math.max(options.inputAck ?? 0, answered) < seq;
-  // The number of the last press on the Clear, whose text and items C# has still to send.
+  // The number of the last press on the Clear, whose text and items C# has still to send, and the revision of C#'s text it was made on.
   let clearSeq = 0;
+  let clearedRevision: number | null = null;
   const awaitsClear = (): boolean => awaitsItems() && Math.max(options.inputAck ?? 0, answered) < clearSeq;
   // Whether C# has still to say what the last edit left as the value; not for an edit the connection lost.
   let lostSeq = 0;
@@ -443,6 +444,10 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     stopBound();
     const edit = seq;
     stopWaitBound = channel.whenAnswering(() => {
+      if (awaitsClear() && seq === clearSeq) {
+        loseClear();
+        return;
+      }
       answered = Math.max(answered, edit);
       dropKeys();
     });
@@ -460,12 +465,12 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     return true;
   };
   // `again` sends an edit the connection took once more (ADR 21, decision 4): C# makes each number once.
-  const watchAnswer = (delivery: Delivery, again?: () => Delivery): void => {
+  const watchAnswer = (delivery: Delivery, again: () => Delivery): void => {
     const edit = seq;
     stopEditWatch();
     stopEditWatch = channel.whenUnanswered(delivery, () => {
       // The end of a composition sends its own text.
-      if (again !== undefined && !delivery.received && !composing) {
+      if (!delivery.received && !composing) {
         // The keys behind the lost text are long past; the next ones wait for this one's items.
         dropKeys();
         answered = Math.min(answered, edit - 1);
@@ -477,11 +482,24 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
       lastRevision = options.valueRevision ?? null;
     });
   };
+  // The answer to the Clear never comes. It typed nothing, so a text C# has sent since is the one it left; without one it has changed nothing.
+  const loseClear = (): void => {
+    stopEditWatch();
+    answered = lostSeq = seq;
+    if ((options.valueRevision ?? null) === clearedRevision) {
+      lastRevision = clearedRevision;
+    }
+    writeValue();
+    dropKeys();
+  };
   // MNU-EVT-17: in Base UI the Clear empties the text and brings the items back in its click. On Server C# is asked to say when it has, also
   // where the application cancels it. Blazor hears of the click on the document, so the question goes behind it.
   const clears = (): void => {
     if (channel.synchronous || options.open !== true) {
       return;
+    }
+    if (!awaitsClear()) {
+      clearedRevision = options.valueRevision ?? null;
     }
     const press = (clearSeq = seq = ++inputSeqs);
     actsAtEdit = listHighlightActs(input);
@@ -489,7 +507,8 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     boundWait();
     // An application that stops the click keeps it from both.
     const asked: Delivery = { received: false };
-    watchAnswer(asked);
+    stopEditWatch();
+    stopEditWatch = channel.whenUnanswered(asked, loseClear);
     const ask = (): void => {
       if (!disposed) {
         channel.report('OnKeysWait', { seq: press }).onReceived = () => {
