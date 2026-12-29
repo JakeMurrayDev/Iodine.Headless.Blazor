@@ -1086,8 +1086,8 @@ test.describe('Menu.Clear', () => {
 // MNU-EVT-17's note of 2026-12-29: Base UI's Clear has emptied the text and brought the items back before the next key. On Server that key met
 // the text and the items from before the press: a letter joined the old text, and an Enter ran an item of the old list.
 test.describe('keys right behind a press on Clear', () => {
-  async function pressClear(page: Page, mode: RenderMode, query: string, search = ''): Promise<Locator> {
-    await delayCircuit(page, 75);
+  async function pressClear(page: Page, mode: RenderMode, query: string, search = '', answerMs = 75): Promise<Locator> {
+    const circuit = await delayCircuit(page, 75);
     await page.goto(`/${mode}/menu-filter-root${search}`, { waitUntil: 'commit' });
     await page.locator(Fixture.started).waitFor({ state: 'attached' });
     const fixture = page.locator(Fixture.interactive('menu-filter-root'));
@@ -1098,6 +1098,7 @@ test.describe('keys right behind a press on Clear', () => {
     await expect(clear(page)).toBeVisible();
     // The list's items have reached the page's key handling too.
     await page.waitForTimeout(400);
+    circuit.oneWayMs = answerMs;
     // Where the button is: a click of Playwright's would wait for the page behind it.
     const box = (await clear(page).boundingBox())!;
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
@@ -1121,6 +1122,37 @@ test.describe('keys right behind a press on Clear', () => {
 
     await expect(page.getByTestId('popup')).toHaveCount(0);
     await expect(fixture).toHaveAttribute('data-presses', 'Rename');
+  });
+
+  test('port: a text no key typed comes in its place, and the page hears of no key for it, 75 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    await page.addInitScript(() => {
+      const heard: string[] = ((window as unknown as { heard: string[] }).heard = []);
+      for (const type of ['keydown', 'keyup']) {
+        window.addEventListener(type, (event) => heard.push(`${type} ${(event as KeyboardEvent).key} ${(event as KeyboardEvent).code}`), true);
+      }
+    });
+    const fixture = await pressClear(page, mode, 'ren');
+    await page.evaluate(() => (window as unknown as { heard: string[] }).heard.splice(0));
+    // What an emoji picker and dictation do; a paste takes the same way.
+    await page.keyboard.insertText('dup');
+
+    await expect(fixture).toHaveAttribute('data-value-changes', 'r:input-change|re:input-change|ren:input-change|:clear-press|dup:input-change');
+    await expect(page.getByRole('menuitem')).toHaveText(['Duplicate']);
+    await expect(input(page)).toHaveValue('dup');
+    expect(await page.evaluate(() => (window as unknown as { heard: string[] }).heard)).toEqual([]);
+  });
+
+  // More than 64 keys wait: all of them come before the answer to the press.
+  test('port: a long text comes whole and in order, 500 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    await pressClear(page, mode, 'ren', '', 500);
+    const text = 'abcdefghijklmnopqrstuvwxyz0123456789'.repeat(2);
+    await page.keyboard.type(text);
+
+    await expect(input(page)).toHaveValue(text);
+    // Nothing that is still on its way changes it.
+    await page.waitForTimeout(1500);
+    await expect(input(page)).toHaveValue(text);
+    await expect(page.getByRole('menuitem')).toHaveCount(0);
   });
 
   test('port: they meet the text and the items that stay where the application cancels it, 75 ms each way', { tag: '@coverage' }, async ({ page, mode }) => {

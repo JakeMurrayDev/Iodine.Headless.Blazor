@@ -95,6 +95,36 @@ test.describe('<Menu.FilterProvider><Menu.SubmenuRoot/></Menu.FilterProvider>', 
       await expect(trigger(page)).toBeFocused();
     });
 
+    // MNU-I18N-01. Base UI's submenu reads its own direction (MenuFilterSubmenuRoot.tsx:157).
+    test('port: right to left, ArrowRight does not open it, ArrowLeft opens it and ArrowRight closes it', async ({ page, mode }) => {
+      await render(page, mode, { ...plain, dir: 'rtl' });
+      await trigger(page).focus();
+      await page.keyboard.press('ArrowRight');
+      // An opening would have come by now.
+      await page.waitForTimeout(500);
+      await expect(page.getByTestId('submenu-list')).toHaveCount(0);
+      await expect(trigger(page)).toBeFocused();
+
+      await page.keyboard.press('ArrowLeft');
+      await expect(submenuInput(page)).toBeFocused();
+
+      await page.keyboard.press('ArrowRight');
+      await expect(page.getByTestId('submenu-list')).toHaveCount(0);
+      await expect(trigger(page)).toBeFocused();
+    });
+
+    // MNU-KEY-29, KEY-33, I18N-01. A hover opens it and leaves the focus on the trigger.
+    test('port: right to left, ArrowLeft on the trigger of an open one goes into it', async ({ page, mode }) => {
+      await render(page, mode, { ...plain, dir: 'rtl', delay: 0 });
+      await trigger(page).hover();
+      await expect(submenuInput(page)).toBeVisible();
+      await expect(trigger(page)).toBeFocused();
+
+      await page.keyboard.press('ArrowLeft');
+
+      await expect(submenuInput(page)).toBeFocused();
+    });
+
     // MNU-KEY-15, KEY-29.
     test('hands the cursor back to the submenu input when the open key repeats', async ({ page, mode }) => {
       await render(page, mode, plain);

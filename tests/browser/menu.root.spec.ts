@@ -1579,3 +1579,27 @@ test.describe('<Menu.Popup /> before its focus manager attaches', () => {
     }
   }
 });
+
+// ADR 04 Amendments 2026-12-30, "more than 64 keys behind an Escape": on Server the keys wait for the close. The 65th dropped the others, and the rest
+// met the closing menu: the Enter was lost.
+test('port: an Enter behind an Escape and more than 64 letters opens the menu again and runs no item, 400 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+  const circuit = await delayCircuit(page, 0);
+  await page.goto(`/${mode}/form-comparison?case=menu`);
+  const fixture = page.locator('[data-fixture="form-comparison"][data-interactive="true"][data-attached="true"][data-trigger-attached="true"]');
+  await expect(fixture).toBeAttached();
+  const trigger = page.getByTestId('trigger');
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menuitem', { name: 'New' })).toBeFocused();
+  // The menu's scripts and its first highlight have come both ways.
+  await page.waitForTimeout(500);
+  circuit.oneWayMs = 400;
+
+  await page.keyboard.press('Escape');
+  await page.keyboard.type('x'.repeat(70));
+  await page.keyboard.press('Enter');
+
+  // Each key has had its way to C# and back.
+  await page.waitForTimeout(3000);
+  expect({ ran: (await fixture.getAttribute('data-clicks')) ?? '', open: await trigger.getAttribute('aria-expanded') }).toEqual({ ran: '', open: 'true' });
+});
