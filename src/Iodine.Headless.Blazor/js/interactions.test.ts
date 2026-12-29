@@ -1428,6 +1428,19 @@ describe.each([false, true])('useClick (synchronous: %s)', (synchronous) => {
     expect(getSession(popup.token)?.dataRef.current.openEvent).toBeUndefined();
   });
 
+  // FloatingRootStore.ts:91-101 (`syncOpenEvent`): a close forgets the open event, whatever the application does with it.
+  it('port: a close that a controlled Open does not follow forgets the open event, as a press outside must not count as the open\'s', () => {
+    const popup = harness({ synchronous, keepOpen: true });
+    popup.attachSession({ session: { dismiss: {} } });
+    const reference = element('button', 'kept-reference');
+    popup.attachTrigger(reference, { trigger: { click: {} } });
+    popup.setOpen(true, 'trigger-hover', reference.id, 'mouseenter');
+
+    popup.setOpen(false, 'outside-press', null, 'mousedown');
+
+    expect([popup.open, getSession(popup.token)?.dataRef.current.openEvent]).toEqual([true, undefined]);
+  });
+
   it('port: a press on another registered trigger of an open popup keeps it open and moves the anchor', () => {
     const { popup, reference } = App();
     const other = element('button');

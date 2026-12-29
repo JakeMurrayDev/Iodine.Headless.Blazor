@@ -900,6 +900,8 @@ interface SessionRecord extends InteractionSession {
   requestedCloseSequence: number;
   /** A press's open event recorded on its request, with the one it replaced, until C# commits or cancels the request. */
   optimisticOpenEvent: { request: PendingRequest; previous: Event | undefined } | null;
+  /** The event that opened the popup, where its controlled `Open` has stayed through a close since; else `undefined`. */
+  keptOpenEvent: Event | undefined;
   /**
    * The request of a press that opens the closed popup, until C# answers it (ADR 04 Amendments 2026-11-11): while it is
    * the pending request, the popup counts as open for Escape dismissal (`isOpenForDismissal`).
@@ -1055,6 +1057,7 @@ function createSessionRecord(token: string): SessionRecord {
     closeAwaitingAnswer: null,
     requestedCloseSequence: 0,
     optimisticOpenEvent: null,
+    keptOpenEvent: undefined,
     pressOpen: null,
     initialFocusToCome: null,
     focusLost: null,
@@ -1271,6 +1274,11 @@ function syncOpenEvent(record: SessionRecord, newOpen: boolean, event: Event | u
   }
 }
 
+// The event that opened the popup, also behind a close the application did not follow.
+function openEventOf(record: SessionRecord): Event | undefined {
+  return record.dataRef.current.openEvent ?? record.keptOpenEvent;
+}
+
 // A committed change C# did not start from this session's last request carries no browser event: a stand-in with the
 // relayed type and pointer type takes its place (design point 3's interface).
 function relayedEvent(record: SessionRecord, open: boolean, relay: OpenChangeRelay): Event | undefined {
@@ -1352,7 +1360,10 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
       record.optimisticOpenEvent = null;
       // The close of an open that is still to come is not this one.
       record.openTakenBack &&= open || later;
-      syncOpenEvent(record, open, event);
+      // A controlled popup the application kept open: Base UI forgets the open event all the same. What still waits for the press's focus does not.
+      const kept = open && relay.closes === true;
+      record.keptOpenEvent = kept ? openEventOf(record) : undefined;
+      syncOpenEvent(record, open && !kept, event);
       if (open && !record.open) {
         reconcileCollapsedReopen(record, relay.reason, event);
       }
@@ -4208,7 +4219,7 @@ export const FOCUS_MANAGED_EVENT = 'focusmanaged';
  */
 export function awaitsFocusManager(session: InteractionSession, isSubmenu: boolean): boolean {
   const record = session as SessionRecord;
-  return record.open && (!isSubmenu || isBarMenu(record)) && record.initialFocusToCome === null && isClickLikeOpenEvent(record.dataRef.current.openEvent?.type, false);
+  return record.open && (!isSubmenu || isBarMenu(record)) && record.initialFocusToCome === null && isClickLikeOpenEvent(openEventOf(record)?.type, false);
 }
 
 /**
@@ -4219,7 +4230,7 @@ export function awaitsFocusManager(session: InteractionSession, isSubmenu: boole
  */
 export function awaitsInitialFocus(session: InteractionSession, isSubmenu: boolean): boolean {
   const record = session as SessionRecord;
-  return record.open && (!isSubmenu || isBarMenu(record)) && record.initialFocusToCome?.() === true && isClickLikeOpenEvent(record.dataRef.current.openEvent?.type, false);
+  return record.open && (!isSubmenu || isBarMenu(record)) && record.initialFocusToCome?.() === true && isClickLikeOpenEvent(openEventOf(record)?.type, false);
 }
 
 function holdBehindAnswer(closing: readonly SessionRecord[], choice: HeldChoice): ChoiceHold {
@@ -4438,7 +4449,7 @@ function awaitsFocusOf(record: SessionRecord): boolean {
     return record.openTakenBack;
   }
   const isSubmenu = record.parentToken !== null && !isBarMenu(record);
-  return record.initialFocusToCome?.() ?? (!isSubmenu && isClickLikeOpenEvent(record.dataRef.current.openEvent?.type, false));
+  return record.initialFocusToCome?.() ?? (!isSubmenu && isClickLikeOpenEvent(openEventOf(record)?.type, false));
 }
 
 // Whether a session's close has ended on the page: C# canceled it, or the popup is gone or hidden, after its exit animation,
@@ -8991,6 +9002,7 @@ export function clearSessionOpenEvent(token: string): void {
   const record = sessions.get(token);
   if (record !== undefined) {
     record.dataRef.current.openEvent = undefined;
+    record.keptOpenEvent = undefined;
   }
 }
 

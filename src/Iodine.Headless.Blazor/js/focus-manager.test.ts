@@ -4072,8 +4072,8 @@ describe('FloatingFocusManager', () => {
       // ADR 04 Amendments 2026-12-26, "the keys behind an Escape the application refuses": in Base UI the popup stays, and the Tab meets it. On
       // Server the Tab left the trigger ahead of the popup, which then took the focus, and the key behind the Tab ran there.
       describe('a Tab behind an Escape, both ahead of the popup', () => {
-        async function escapeAndTab(refused: readonly string[]) {
-          const app = opening({ onOpenChange: (_, details) => refused.includes(details.reason) && details.cancel() });
+        async function escapeAndTab(refused: readonly string[], keepOpen = false) {
+          const app = opening({ keepOpen, channelAnswers: true, onOpenChange: (_, details) => refused.includes(details.reason) && details.cancel() });
           app.popup.line.set('slow');
           app.trigger.click();
           app.type('Escape');
@@ -4085,8 +4085,11 @@ describe('FloatingFocusManager', () => {
           return app;
         }
 
-        it('port: on Server they act in the popup that stays, once it has the focus', async () => {
-          const app = await escapeAndTab(['escape-key']);
+        it.each([
+          ['cancels the close', ['escape-key'], false],
+          ['keeps its controlled Open', [], true],
+        ])('port: on Server they act in the popup that stays, once it has the focus, where the application %s', async (_, refused, keepOpen) => {
+          const app = await escapeAndTab(refused, keepOpen);
           expect([app.popup.open, app.heard, document.activeElement]).toEqual([true, [], app.trigger]);
           app.show();
           await settle();
