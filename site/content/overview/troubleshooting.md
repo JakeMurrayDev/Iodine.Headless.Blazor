@@ -45,7 +45,7 @@ warning RZ10012: Found markup element with unexpected name 'PopoverRoot'. If thi
   - **200 with an empty body, or 500:** the app was started from its build output outside the Development environment, so it can't find the files of its packages. The server's log says "The application is not running against the published output and Static Web Assets are not enabled", or has a `FileNotFoundException` for each file. Run the output of `dotnet publish`.
   - **Blocked:** the Content Security Policy doesn't allow scripts from your own origin.
 
-On Blazor Server, a JavaScript file that can't be loaded ends the connection: the page shows Blazor's error bar, and the server's log has a `JSException` with "Failed to fetch dynamically imported module" and the file's address. The causes are the ones above. Reloading the page tries again.
+On Blazor Server, a JavaScript file that can't be loaded ends the connection (a popup's script is fetched a second time first): the page shows Blazor's error bar, and the server's log has a `JSException` with "Failed to fetch dynamically imported module" and the file's address. The causes are the ones above. Reloading the page tries again.
 
 ### The page reconnects when a user pastes a long text
 

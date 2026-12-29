@@ -78,6 +78,8 @@ Roles, names, states, keyboard behavior and focus follow Base UI v1.9.0's implem
 | The names, descriptions and states that the browser gives to assistive technology | Automated browser tests in Chromium |
 | Screen readers | Not tested yet, with any of them |
 
+axe-core still reports a few things that the components do as Base UI does; [Known limitations](/overview/known-limitations#browsers) lists them.
+
 All automated browser tests run in Chromium. The ones whose result depends on the browser, keyboard and focus among them, also run in [Firefox and in a build of WebKit](/overview/support-policy#browsers), which is not Safari.
 
 Automated checks find only some accessibility problems, so this is not a claim of WCAG conformance. If something doesn't work with your assistive technology, [report it](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues).
