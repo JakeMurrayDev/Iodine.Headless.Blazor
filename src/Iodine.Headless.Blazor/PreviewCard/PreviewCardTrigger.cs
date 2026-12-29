@@ -229,7 +229,7 @@ public sealed partial class PreviewCardTrigger<TPayload> : PartBase<PreviewCardT
     }
 
     private Task<bool> RequestAsync(OpenChangeRequest request) =>
-        popup.Store.DeclineForRemovedTrigger(request) ?? popup.Store.RequestOpenAsync(request.Open, request.Details);
+        popup.DeclineIfRemoved(request) ?? popup.Store.RequestOpenAsync(request.Open, request.Details);
 
     private readonly record struct OptionInputs(string? Id, int OpenDelay, int CloseDelay);
 }

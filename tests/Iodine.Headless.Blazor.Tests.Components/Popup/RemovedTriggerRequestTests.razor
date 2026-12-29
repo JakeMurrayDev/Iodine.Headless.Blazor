@@ -52,12 +52,12 @@
         _ => Popover.IsOpen,
     };
 
-    private RenderFragment Trigger(string family, string id) => family switch
+    private RenderFragment Trigger(string family, string row, string? id = null) => family switch
     {
-        "Menu" => @<MenuTrigger Handle="Menu" id="@id" @key="id">Actions</MenuTrigger>,
-        "Tooltip" => @<TooltipTrigger Handle="Tooltip" id="@id" @key="id">Bold</TooltipTrigger>,
-        "PreviewCard" => @<PreviewCardTrigger Handle="Card" id="@id" @key="id">Typography</PreviewCardTrigger>,
-        _ => @<PopoverTrigger Handle="Popover" id="@id" @key="id">Details</PopoverTrigger>,
+        "Menu" => @<MenuTrigger Handle="Menu" id="@(id ?? row)" @key="row">Actions</MenuTrigger>,
+        "Tooltip" => @<TooltipTrigger Handle="Tooltip" id="@(id ?? row)" @key="row">Bold</TooltipTrigger>,
+        "PreviewCard" => @<PreviewCardTrigger Handle="Card" id="@(id ?? row)" @key="row">Typography</PreviewCardTrigger>,
+        _ => @<PopoverTrigger Handle="Popover" id="@(id ?? row)" @key="row">Details</PopoverTrigger>,
     };
 
     private RenderFragment Root(string family) => family switch
@@ -68,20 +68,21 @@
         _ => @<PopoverRoot Handle="Popover"><PopoverPortal><PopoverPositioner><PopoverPopup>Details</PopoverPopup></PopoverPositioner></PopoverPortal></PopoverRoot>,
     };
 
-    // Two rows with a trigger each; the application's value says what the first one is: there, gone, or replaced by another with its id.
+    // Two rows with a trigger each; the application's value says what the first one is: there, gone, or replaced by another with its id; or
+    // there with a new id, its old one unused (`renamed`) or the second one's now (`moved`).
     private IRenderedComponent<BusyScreen<string>> Rows(string family) => Render<BusyScreen<string>>(parameters => parameters
         .Add(screen => screen.Value, "there")
         .Add(screen => screen.ChildContent, screen =>
             @<text>
-                @if (screen.Value == "there")
+                @if (screen.Value is "there" or "renamed" or "moved")
                 {
-                    @Trigger(family, "first")
+                    @Trigger(family, "first", screen.Value == "there" ? null : "new")
                 }
                 else if (screen.Value == "replaced")
                 {
                     <p>@Trigger(family, "first")</p>
                 }
-                @Trigger(family, "second")
+                @Trigger(family, "second", screen.Value == "moved" ? "first" : null)
                 @Root(family)
             </text>));
 
@@ -221,6 +222,59 @@
         }
 
         Assert.Empty(cut.FindAll("#submenu"));
+    }
+
+    // The page names a trigger by the id it last heard of: an older one of the trigger, which another trigger can have by then. A press in a
+    // field inside the trigger comes with the field's id.
+    [Theory(DisplayName = "port: a popup opens on the trigger that was pressed or hovered, whose id the application has changed meanwhile")]
+    [Trait("Requirement", "PSH-STA-23")]
+    [Trait("Requirement", "MNU-DIS-13")]
+    [InlineData("Menu", Press, "renamed", "first")]
+    [InlineData("Menu", Press, "moved", "first")]
+    [InlineData("Menu", Press, "there", "field")]
+    [InlineData("Menu", Hover, "renamed", "first")]
+    [InlineData("Tooltip", Hover, "renamed", "first")]
+    [InlineData("Tooltip", Hover, "moved", "first")]
+    [InlineData("PreviewCard", Hover, "renamed", "first")]
+    public async Task A_popup_opens_on_the_trigger_whose_id_has_changed_meanwhile(string family, string reason, string first, string sent)
+    {
+        IRenderedComponent<BusyScreen<string>> cut = Rows(family);
+        InteractionsTwin twin = TriggerTwin("first");
+        int attached = interactions.Invocations["attach"].Count;
+        cut.Render(parameters => parameters.Add(screen => screen.Value, first));
+        // The part is the same one, not another in its place.
+        Assert.Equal(attached, interactions.Invocations["attach"].Count);
+
+        await OpenAsync(cut, twin, reason, sent);
+
+        Assert.True(IsOpen(family));
+        Assert.Equal([first == "there" ? "first" : "new"], cut.FindAll("[data-popup-open]").Select(element => element.Id));
+    }
+
+    // Base UI opens the menu here, without an anchor; the port's opens nothing, on purpose (ADR 04 Amendments 2026-12-29).
+    [Fact(DisplayName = "port: a menu doesn't open where the onclick of its trigger takes the trigger away")]
+    [Trait("Requirement", "MNU-DIS-13")]
+    public async Task A_menu_does_not_open_where_the_onclick_of_its_trigger_takes_the_trigger_away()
+    {
+        IRenderedComponent<BusyScreen<string>> cut = null!;
+        int clicks = 0;
+        void Remove()
+        {
+            clicks++;
+            cut.Render(parameters => parameters.Add(screen => screen.Value, "gone"));
+        }
+
+        cut = Render<BusyScreen<string>>(parameters => parameters
+            .Add(screen => screen.Value, "there")
+            .Add(screen => screen.ChildContent, screen =>
+                @<text>
+                    @if (screen.Value == "there") { <MenuTrigger Handle="Menu" id="first" @onclick="Remove">Actions</MenuTrigger> }
+                    @Root("Menu")
+                </text>));
+
+        await OpenAsync(cut, TriggerTwin("first"), Press, "first");
+
+        Assert.Equal((1, 0, false), (clicks, cut.FindAll("#first").Count, IsOpen("Menu")));
     }
 
     // Base UI keeps a Popover open without its trigger, and an open names an id: another trigger can have it by then.

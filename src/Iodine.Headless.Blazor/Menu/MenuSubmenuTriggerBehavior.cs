@@ -396,7 +396,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
     private Task<bool> RouteAsync(OpenChangeRequest request)
     {
         MenuStore<NoPayload> store = submenu!.Store;
-        if (store.DeclineForRemovedTrigger(request) is { } declined)
+        if (trigger!.DeclineIfRemoved(request) is { } declined)
         {
             return declined;
         }

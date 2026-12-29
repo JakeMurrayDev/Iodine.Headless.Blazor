@@ -527,7 +527,7 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
     private Task<bool> RouteAsync(OpenChangeRequest request)
     {
         MenuStore<TPayload> store = trigger.Store;
-        if (store.DeclineForRemovedTrigger(request) is { } declined)
+        if (trigger.DeclineIfRemoved(request) is { } declined)
         {
             return declined;
         }
