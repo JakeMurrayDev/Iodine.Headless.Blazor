@@ -1116,7 +1116,14 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
 
     private void OnSlotFocused(OtpFieldFocusReport report) => _ = InvokeAsync(() => HandleSlotFocus(FindSlot(report.Index) ?? (object)this, report.Index));
 
-    private void OnSlotBlurred(OtpFieldBlurReport report) => InvokeObserved(() => HandleLeaveAsync(focusOwner ?? FindSlot(report.Index) ?? (object)this));
+    // The blur validates the code the person left, so the edits that wait for a held back render are made first (MakeEditsNow). The
+    // page tells C# of a Tab or a press outside ahead of the blur; a phone keyboard's "Done" or a script is a blur alone. It does not
+    // go into the edits' line: the next digit would wait for the validator.
+    private void OnSlotBlurred(OtpFieldBlurReport report) => InvokeObserved(() =>
+    {
+        MakeEditsNow();
+        return HandleLeaveAsync(focusOwner ?? FindSlot(report.Index) ?? (object)this);
+    });
 
     // OTP-EDGE-05 (OTPFieldInput.tsx:312-321).
     private void OnPasteUnreadable(OtpFieldPasteUnreadableReport report) =>
