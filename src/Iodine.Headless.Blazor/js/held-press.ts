@@ -118,7 +118,7 @@ interface HeldPress {
   settled: boolean;
   /** Whether it was canceled, and so makes no click. */
   canceled: boolean;
-  /** The `contextmenu` it brought, which ended it: the browser makes no click of it, and its menu can take the release. */
+  /** The `contextmenu` it brought, which ended it without a click, since the browser's menu can take the release. WebKit can still send one, which is dropped. */
   menu: Event | null;
   /** What its first event was on. */
   readonly target: EventTarget | null;
