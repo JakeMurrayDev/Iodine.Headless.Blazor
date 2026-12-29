@@ -156,7 +156,7 @@ internal sealed class DialogPopupBehavior : IAsyncDisposable
         }
 
         disposed = true;
-        turn.Rendered();
+        turn.End();
         subscription?.Dispose();
         retainRegistration?.Dispose();
         boundaryPart?.Dispose();

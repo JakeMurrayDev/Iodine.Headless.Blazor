@@ -166,7 +166,7 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
     {
         if (disposing)
         {
-            turn?.Rendered();
+            turn?.End();
             subscription?.Dispose();
             filterSubscription?.Dispose();
             reference?.Dispose();

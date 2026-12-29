@@ -286,6 +286,11 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
     {
         PopoverRootContext root = RootContext!;
         root.SetPositionerElement(Enabled ? Element : null);
+        if (!Enabled)
+        {
+            turn!.Rendered();
+        }
+
         if (!open!.Value)
         {
             root.ClearTriggerChangeWhenClosed();
@@ -305,7 +310,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
     {
         if (disposing)
         {
-            turn?.Rendered();
+            turn?.End();
             subscription?.Dispose();
             subscription = null;
             positioner?.Dispose();

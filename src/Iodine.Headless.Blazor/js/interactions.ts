@@ -4223,9 +4223,10 @@ function holdBehindAnswer(closing: readonly SessionRecord[], choice: HeldChoice)
     }
   }
   hold.answered = false;
+  // A popup the application took away has let go of its session, and its answer may never come: nothing is left to wait for.
   // The session hears of the close a round trip after the page shows it. A list without a popup has none to show.
   const underWay = (): boolean =>
-    choice.pending() || closing.some((around) => sessions.get(around.token) === around && around.open && !around.inline && around.floatingElement?.matches(PART_OPEN_SELECTOR) !== true);
+    (sessions.get(record.token) === record && choice.pending()) || closing.some((around) => sessions.get(around.token) === around && around.open && !around.inline && around.floatingElement?.matches(PART_OPEN_SELECTOR) !== true);
   hold.choices.push({ ...choice, pending: underWay });
   let frame = 0;
   const look = (): void => {

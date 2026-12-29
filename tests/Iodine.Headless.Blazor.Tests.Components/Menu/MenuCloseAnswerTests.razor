@@ -253,6 +253,34 @@
         Assert.Equal(!declined, cut.Find("#more").HasAttribute("data-popup-open"));
     }
 
+    [Fact(DisplayName = "port: the key that opens a filterable submenu is answered where the application took the menu away for it")]
+    [Trait("Requirement", "MNU-KEY-29")]
+    public async Task The_key_that_opens_a_filterable_submenu_is_answered_where_the_application_took_the_menu_away()
+    {
+        BunitJSModuleInterop filter = JSInterop.SetupModule("./_content/Iodine.Headless.Blazor/js/menu-filter.js");
+        filter.SetupModule("attach", _ => true);
+        IRenderedComponent<BusyScreen<string>> cut = null!;
+        RenderFragment menu =
+            @<MenuRoot TPayload="NoPayload" DefaultOpen="true">
+                <MenuPortal><MenuPositioner><MenuPopup>
+                    <MenuFilterProvider>
+                        <MenuSubmenuRoot OnOpenChange="@(_ => cut.Instance.Empty())">
+                            <MenuSubmenuTrigger id="more">More</MenuSubmenuTrigger>
+                            <MenuPortal><MenuPositioner><MenuPopup><MenuInput /></MenuPopup></MenuPositioner></MenuPortal>
+                        </MenuSubmenuRoot>
+                    </MenuFilterProvider>
+                </MenuPopup></MenuPositioner></MenuPortal>
+            </MenuRoot>;
+        cut = Render<BusyScreen<string>>(@<BusyScreen TValue="string">@menu</BusyScreen>);
+        MenuFilterTwin twin = ((DotNetObjectReference<MenuFilterTwin>)filter.Invocations["attach"].Last(attach => ((string)attach.Arguments[1]!).Contains("\"part\":\"submenu-trigger\"", StringComparison.Ordinal)).Arguments[2]!).Value;
+
+        Task? answer = null;
+        await cut.InvokeAsync(() => { answer = twin.OnSubmenuKey($$"""{"open":true,"event":{{KeyJson}}}"""); });
+
+        Assert.Empty(cut.FindAll("[role=menu]"));
+        await answer!.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+    }
+
     // ADR 04 Amendments 2026-12-29, "the key back into a filterable submenu whose close is refused": by the answer the page knows whether the
     // submenu closed. A controlled one closes with the application's render.
     [Theory(DisplayName = "port: the key that closes a filterable submenu is answered behind the render that closes it, or once the application declined it")]

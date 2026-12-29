@@ -200,7 +200,7 @@ internal sealed class MenuPopupBehavior : IAsyncDisposable
         }
 
         disposed = true;
-        turn.Rendered();
+        turn.End();
         positioner?.RemoveListener(mirrorChanged);
         subscription?.Dispose();
         subscription = null;

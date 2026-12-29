@@ -155,6 +155,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
     {
         if (!enabled)
         {
+            // A trigger the filter hides renders no attributes, which tell of its other renders.
             turn.Rendered();
         }
 
@@ -193,7 +194,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
         }
 
         disposed = true;
-        turn.Rendered();
+        turn.End();
         filterSlot?.Dispose();
         submenu?.Parent.Menu?.Items.Remove(this);
         parentSubscription?.Dispose();

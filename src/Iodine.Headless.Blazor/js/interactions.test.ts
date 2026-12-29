@@ -8475,6 +8475,37 @@ describe("the keys behind a click in a popup, on Server", () => {
     const { heard, held } = await clicked('Other');
     expect([held, heard]).toEqual([false, ['Enter on Other']]);
   });
+
+  // The application's answer to the click took the popup away, and the answer to the question behind it never comes.
+  it.each([null, 'Enter'])('port: end once the popup a click on Close took away has let go of its handles, with %s pressed meanwhile', async (behind) => {
+    vi.useFakeTimers();
+    const popup = harness({ channelAnswers: true });
+    popup.attachSession();
+    popup.setOpen(true, 'none');
+    const floating = element('div');
+    floating.setAttribute('data-open', '');
+    floating.innerHTML = '<button _bl_7="">Close</button>';
+    popup.attachFloating(floating, { closeParts: '7' });
+    const close = floating.firstElementChild as HTMLElement;
+    const heard: string[] = [];
+    document.body.addEventListener('keydown', ({ key, target }) => heard.push(`${key} on ${(target as Element).localName}`));
+    const keyOn = (target: Element, key: string): boolean => !target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    close.focus();
+    popup.line.set('down');
+    close.click();
+    await vi.advanceTimersByTimeAsync(30);
+    popup.line.set('up');
+    if (behind !== null) {
+      expect(keyOn(close, behind)).toBe(true);
+    }
+    await vi.advanceTimersByTimeAsync(70);
+    floating.remove();
+    popup.dispose();
+    await vi.advanceTimersByTimeAsync(100);
+
+    expect(heard).toEqual(behind === null ? [] : ['Enter on body']);
+    expect(keyOn(document.body, 'PageDown')).toBe(false);
+  });
 });
 
 // ADR 04 Amendments 2026-12-24, "a Tab behind keys that wait": on a Mac, Option+Tab moves the focus too, except in Firefox, and in Safari it is

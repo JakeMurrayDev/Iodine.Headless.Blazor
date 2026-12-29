@@ -163,4 +163,42 @@
         await answer!.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
         Assert.Empty(cut.FindAll("#close"));
     }
+
+    // The click's answer from the application has taken the popup off the page before the question behind it comes. The page releases the
+    // popup's handle a round trip later, and C# its twin after that, so the question still finds the twin.
+    [Theory(DisplayName = "port: the question behind a click on a Close part is answered where the application took the popup away in that click")]
+    [MemberData(nameof(Families))]
+    [Trait("Requirement", "POP-PTR-22")]
+    [Trait("Requirement", "DLG-PTR-19")]
+    public async Task The_question_is_answered_where_the_application_took_the_popup_away_in_that_click(string family)
+    {
+        IRenderedComponent<BusyScreen<bool>> cut = Render<BusyScreen<bool>>(@<BusyScreen TValue="bool">@Popup(family)</BusyScreen>);
+        InteractionsTwin twin = Twin;
+        await cut.InvokeAsync(cut.Instance.Empty);
+        Assert.Empty(cut.FindAll("#close"));
+
+        Task? answer = null;
+        await cut.InvokeAsync(() => { answer = twin.OnClosePress("{}"); });
+
+        await answer!.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+    }
+
+    [Fact(DisplayName = "port: the question behind a click on a Close part is answered where the popup no longer renders its element")]
+    [Trait("Requirement", "POP-PTR-22")]
+    public async Task The_question_is_answered_where_the_popup_no_longer_renders_its_element()
+    {
+        RenderFragment<BusyScreen<bool>> popup = screen =>
+            @<PopoverRoot TPayload="NoPayload" DefaultOpen="true">
+                <PopoverPortal><PopoverPositioner Enabled="!screen.Value"><PopoverPopup><PopoverClose id="close">Close</PopoverClose></PopoverPopup></PopoverPositioner></PopoverPortal>
+            </PopoverRoot>;
+        IRenderedComponent<BusyScreen<bool>> cut = Render<BusyScreen<bool>>(parameters => parameters.Add(screen => screen.ChildContent, popup));
+        InteractionsTwin twin = Twin;
+        cut.Render(parameters => parameters.Add(screen => screen.Value, true));
+        Assert.Empty(cut.FindAll("#close"));
+
+        Task? answer = null;
+        await cut.InvokeAsync(() => { answer = twin.OnClosePress("{}"); });
+
+        await answer!.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+    }
 }
