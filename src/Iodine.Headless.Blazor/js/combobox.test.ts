@@ -3117,11 +3117,14 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       const first = removals();
       answer(handle, fake, many);
       const second = removals();
+      // Its answer finds no other repeat that waits, with the key still down.
+      answerAll(handle, fake, many);
+      const held = removals();
       hold(10);
       input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Backspace', code: 'Backspace', bubbles: true, cancelable: true, composed: true }));
       answerAll(handle, fake, many);
 
-      expect([first, second, removals()]).toEqual([1, 2, 2]);
+      expect([first, second, held, removals()]).toEqual([1, 2, 2, 3]);
     });
 
     it('port: on Server the letters of a key held down, and a key pressed again and again, all wait', { tags: ['coverage'] }, () => {
@@ -3335,16 +3338,37 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         const lima = harness.item(1);
         const waits = [press(lima, () => (expected.length > 0 ? harness.item(2) : lima)), chose(fake)];
         answerAll(handle, fake, { ...state, listId, multiple: true, inputAck: 1, value: 'l', valueRevision: 1 });
-        // The choice empties the text, and the list shows all its items again: without a `@key`, in the elements it had.
+        // The choice empties the text, and the list shows all its items again, in elements of their own.
         harness.setItems(shown);
-        shown.forEach((text, index) => {
-          harness.item(index).textContent = text;
-        });
         answerAll(handle, fake, { ...state, listId, multiple: true, inputAck: 1, value: '', valueRevision: 2 });
         await new Promise((resolve) => setTimeout(resolve, 60));
 
         // The first is the Enter's, on the item it chose.
         expect([waits, chose(fake), clicks]).toEqual([[true, false], true, ['Oslo', ...expected]]);
+      });
+
+      // Without a `@key` Blazor writes the items into the elements it has, so the one the person pressed shows another item by then.
+      it.each([
+        ['nothing where its element shows another one', 1, []],
+        ['it where its element shows another one and it has come under the pointer', 2, ['Lima']],
+      ])('port: on Server a press on an item behind keys that wait chooses %s', async (_, met, expected) => {
+        const { harness, handle, listId, fake } = setupList(['Oslo', 'Lima', 'Rome'], { multiple: true });
+        const input = harness.reference as HTMLInputElement;
+        typeInto(input, 'l');
+        ['ArrowDown', 'Enter'].forEach((key) => keyDown(input, key));
+        const lima = harness.item(1);
+        press(lima, () => harness.item(met));
+        const chosen: (string | null)[] = [];
+        answerAll(handle, fake, { ...state, listId, multiple: true, inputAck: 1, value: 'l', valueRevision: 1 });
+        ['Bern', 'Oslo', 'Lima'].forEach((text, index) => {
+          const item = harness.item(index);
+          item.textContent = text;
+          item.addEventListener('click', () => chosen.push(item.textContent));
+        });
+        answerAll(handle, fake, { ...state, listId, multiple: true, inputAck: 1, value: '', valueRevision: 2 });
+        await new Promise((resolve) => setTimeout(resolve, 60));
+
+        expect([lima.isConnected, chosen]).toEqual([true, expected]);
       });
 
       // Two items can say the same, two people with one name for example. The first of them took a press on the second.
@@ -3377,7 +3401,6 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
             harness.item(index).addEventListener('click', () => chosen.push(index));
           });
           mark();
-          // The element the person pressed shows another item now, as without a `@key`.
           answerAll(handle, fake, { ...state, listId, multiple: true, inputAck: 1, value: '', valueRevision: 2 });
           await new Promise((resolve) => setTimeout(resolve, 60));
 
