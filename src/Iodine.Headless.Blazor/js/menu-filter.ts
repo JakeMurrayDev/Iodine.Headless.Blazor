@@ -429,7 +429,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   const isComposingBehind = (): boolean => !disposed && options.open === true && composesBehind !== null;
   const holdsKeys = (): boolean => awaitsItems() || isComposingBehind();
   // Whether a text that comes now goes behind what waits.
-  const waitsBehind = (): boolean => awaitsClear() || isComposingBehind();
+  const waitsBehind = (): boolean => awaitsClear() || isComposingBehind() || keysBehindChoice(input.ownerDocument) !== null;
   // Whether C# has still to say what the last edit left as the value; not for an edit the connection lost.
   let lostSeq = 0;
   // `first` is the number it had before it was sent again behind a press on the Clear.
@@ -639,7 +639,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
       return;
     }
     composing = true;
-    if (awaitsClear() || keysBehindChoice(input.ownerDocument) !== null) {
+    if (waitsBehind()) {
       const from = input.selectionStart ?? input.value.length;
       composesBehind = { text: input.value, from, to: input.selectionEnd ?? from };
     }

@@ -1294,6 +1294,28 @@ describe('the key router', () => {
         await vi.waitFor(() => expect([app.input.value, app.texts()]).toEqual(['한글', ['t', '한', '한글']]));
       });
 
+      // What waited runs in the frame behind the answer.
+      it('port: on Server a text no key typed comes behind what still waits right after the answer', async () => {
+        const app = await clearing();
+        app.clear.click();
+        app.press('a');
+        const answered = app.answered(emptied);
+        write(app, 'xy');
+        await answered;
+        await vi.waitFor(() => expect([app.input.value, app.texts()]).toEqual(['axy', ['t', 'a', 'axy']]));
+      });
+
+      it('port: on Server a text no key typed comes behind an Enter that waits for the items of a letter', async () => {
+        const app = await clearing();
+        app.type('o');
+        app.press('ArrowDown', 'Enter');
+        write(app, 'xy');
+        expect(app.input.value).toBe('to');
+
+        app.update({ value: 'to', inputAck: app.seqs().at(-1)! });
+        await vi.waitFor(() => expect([app.clicked, app.texts()]).toEqual([['one'], ['t', 'to', 'toxy']]));
+      });
+
       // A pasted text is the person's clipboard: no keyboard event carries it, and no one hears of a key that nobody pressed.
       describe('the keyboard events of a text no key typed', () => {
         const listen = (): string[] => {
