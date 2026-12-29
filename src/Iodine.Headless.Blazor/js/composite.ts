@@ -5379,6 +5379,13 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
       holdAgain(state, rest);
       return;
     }
+    if (!state.heldOpen && isOpen(state, session)) {
+      // On WebAssembly the key has opened the list inside its event.
+      beginHolding(state, true);
+      holdAgain(state, rest);
+      replayHeldKeys(state, session);
+      return;
+    }
     if (relayed) {
       // The bar moves its focus a microtask later, to the trigger of the next menu, which opens as it takes it.
       queueMicrotask(() => {

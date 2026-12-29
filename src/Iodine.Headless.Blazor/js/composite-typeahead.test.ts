@@ -686,6 +686,43 @@ describe('typeahead before the list attaches (port)', () => {
     });
   });
 
+  // There the open is done inside the event of the key that asks for it, and the keys behind it are the open list's.
+  it.each([['Enter'], [' '], ['ArrowDown']])('port: on WebAssembly the keys behind the %j that opens a closed list for a letter run in the open list', async (opener) => {
+    const run = async (late: boolean): Promise<Array<string | null>> => {
+      let attaches = !late;
+      const harness = menu({ synchronous: true, items: ['Berlin', 'Lima', 'Lisbon', 'Oslo'], list: { typeahead: { resetMs: 750, skip: 'attribute' }, mountsWhileClosed: true }, attaches: () => attaches });
+      const chosen: Array<string | null> = [];
+      const choose = (event: KeyboardEvent): void => {
+        if (event.key === 'Enter' && event.target !== harness.reference) {
+          chosen.push((event.target as HTMLElement).textContent);
+        }
+      };
+      document.body.addEventListener('keydown', choose);
+      harness.reference.focus();
+      if (!late) {
+        harness.forceMount();
+      }
+      for (const key of ['z', opener, 'ArrowDown', 'Enter']) {
+        const down = keyDown(document.activeElement!, key);
+        // The browser's own click.
+        if ((key === 'Enter' || key === ' ') && document.activeElement === harness.reference && !down.defaultPrevented) {
+          harness.reference.click();
+        }
+        await vi.advanceTimersByTimeAsync(20);
+      }
+      if (late) {
+        expect(harness.popup.open).toBe(false);
+        attaches = true;
+        harness.forceMount();
+        await vi.advanceTimersByTimeAsync(50);
+      }
+      document.body.removeEventListener('keydown', choose);
+      return chosen;
+    };
+
+    expect([await run(false), await run(true)]).toEqual([['Lima'], ['Lima']]);
+  });
+
   // Whether the letter matches is known with the items: the Space is the item's where it doesn't, and its search's where it does.
   it.each([
     ['matches nothing', 'z', ['Berlin']],
