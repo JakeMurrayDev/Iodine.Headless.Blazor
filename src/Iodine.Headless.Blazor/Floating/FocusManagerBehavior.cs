@@ -58,6 +58,8 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
     // the PopupPortalBehavior precedent): a render that changed nothing builds and sends nothing.
     private bool changed = true;
     private bool answeredClose;
+    // Whether a render of the part has reached a page, which a prerender's never does.
+    private bool rendered;
     private bool shownUnattached;
     private bool closedUnattached;
     // The trigger of that close: a part names it only while its popup is mounted, and the request can go out after that.
@@ -146,8 +148,8 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
         // Issue 552 (ADR 04 Amendments 2026-12-20): the popup was shown, closed and leaves with no handle attached. The
         // request waits for the module, so it runs apart from this disposal, on a twin of its own: the part's would send its
         // attach first, for an element that has gone. A popup the application removes while it is open returns the focus too,
-        // as Base UI's effect does when it is cleaned up (2026-12-30).
-        bool returns = handle is null && (closedUnattached || (shownUnattached && inputs is { Open: true, Disabled: false }));
+        // as Base UI's effect does when it is cleaned up (2026-12-30). In a prerender no page has shown it, and a script call fails.
+        bool returns = handle is null && rendered && (closedUnattached || (shownUnattached && inputs is { Open: true, Disabled: false }));
         handle = null;
         FocusManagerTwin? current = twin;
         twin = null;
@@ -238,11 +240,13 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
     // page's first popup came a round trip after the page showed the popup.
     /// <summary>Imports the module ahead of the first attach, so that it follows the portal's move at once.</summary>
     /// <param name="element">The popup's element, or <see langword="null"/> under a substitute callback.</param>
-    /// <remarks>Call it from the part's <c>OnAfterRenderAsync</c>, before it waits for the portal.</remarks>
-    public void Prepare(ElementReference? element)
+    /// <param name="id">The id the part attaches by under a substitute callback, or <see langword="null"/> when it does not attach then.</param>
+    /// <remarks>Call it from every <c>OnAfterRenderAsync</c> of the part, before it waits for the portal.</remarks>
+    public void Prepare(ElementReference? element, string? id)
     {
+        rendered = true;
         shownElement = element;
-        if (!disposed && twin is null)
+        if (!disposed && twin is null && (element is not null || id is not null))
         {
             twin = CreateTwin();
             _ = ImportAsync(twin);

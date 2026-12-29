@@ -5,6 +5,8 @@ using Bunit;
 using Iodine.Headless.Blazor.Interop;
 using Iodine.Headless.Blazor.Tests.Components.Rendering.Consumers;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
@@ -107,6 +109,16 @@ public sealed class RemovedTreeTests
         await ReleasedAsync(context, cut, runtime);
         Assert.Empty(log.Failures);
     }
+
+    // ADR 04 Amendments 2026-12-30, "a page that is only prerendered asks for no script": the server throws a prerendered tree away once the page is
+    // written, and a script call fails there, in a task nobody awaits. No page has shown the popup, so there is no focus to give back.
+    [Theory(DisplayName = "port: a tree that is only prerendered asks the page for nothing, also where it goes meanwhile")]
+    [Trait("Requirement", "ADR16-11")]
+    [Trait("Coverage", "release-readiness")]
+    [InlineData("stays")]
+    [InlineData("goes")]
+    public Task A_prerendered_tree_asks_the_page_for_nothing(string change) =>
+        PrerenderAsync(s_mounts.Select(static mount => (mount.Key, mount.Value.Family, Parameters(mount.Value.Parameters))), change);
 
     // The review of the lost answers, 2026-12-17: Blazor sends no call again after a connection that dropped, and cancels it once
     // its time limit has passed. Most parts kept the lost attach, and the parts of a popup that wait for one another never came
@@ -874,6 +886,35 @@ public sealed class RemovedTreeTests
         Assert.Empty(references);
     }
 
+    private static Dictionary<string, object> Parameters((string Name, object Value)[] parameters) =>
+        parameters.ToDictionary(static pair => pair.Name, static pair => pair.Value, StringComparer.Ordinal);
+
+    private static async Task PrerenderAsync(IEnumerable<(string Mount, string Family, Dictionary<string, object> Root)> trees, string change)
+    {
+        ConcurrentBag<string> problems = [];
+        await Parallel.ForEachAsync(trees, Xunit.TestContext.Current.CancellationToken, async (tree, _) =>
+        {
+            PrerenderRuntime runtime = new();
+            await using ServiceProvider services = new ServiceCollection().AddLogging().AddSingleton<IJSRuntime>(runtime).AddIodineHeadlessBlazor().BuildServiceProvider();
+            await using (HtmlRenderer renderer = new(services, services.GetRequiredService<ILoggerFactory>()))
+            {
+                await renderer.Dispatcher.InvokeAsync(() => renderer.RenderComponentAsync<PrerenderedTree>(ParameterView.FromDictionary(new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    [nameof(PrerenderedTree.Family)] = tree.Family,
+                    [nameof(PrerenderedTree.Root)] = tree.Root,
+                    [nameof(PrerenderedTree.Change)] = change,
+                })));
+            }
+
+            if (!runtime.Calls.IsEmpty)
+            {
+                problems.Add($"{tree.Mount}: {string.Join(", ", runtime.Calls)}");
+            }
+        });
+
+        Assert.True(problems.IsEmpty, $"{problems.Count} trees:\n{string.Join('\n', problems.Order(StringComparer.Ordinal))}");
+    }
+
     private static BunitContext Context(RecordingRuntime runtime, Instances instances, FailureLog log)
     {
         BunitContext context = new();
@@ -948,6 +989,56 @@ public sealed class RemovedTreeTests
             return created.Where(entry => entry.Instance.IsAlive).Select(entry => entry.Name);
         }
     }
+
+    // A page that waits once while it is prerendered, and then takes the tree away.
+    private sealed class PrerenderedTree : ComponentBase
+    {
+        private bool waited;
+
+        [Parameter]
+        public string Family { get; set; } = string.Empty;
+
+        [Parameter]
+        public Dictionary<string, object> Root { get; set; } = [];
+
+        [Parameter]
+        public string Change { get; set; } = string.Empty;
+
+        protected override async Task OnInitializedAsync()
+        {
+            await Task.Yield();
+            waited = true;
+        }
+
+        protected override void BuildRenderTree(RenderTreeBuilder builder)
+        {
+            if (waited && Change is "goes")
+            {
+                return;
+            }
+
+            builder.OpenComponent<RemovableTree>(0);
+            builder.AddComponentParameter(1, nameof(RemovableTree.Family), Family);
+            builder.AddComponentParameter(2, nameof(RemovableTree.Root), Root);
+            builder.CloseComponent();
+        }
+    }
+
+    // What the server gives a component it prerenders: every call throws.
+#pragma warning disable BL0016
+    private sealed class PrerenderRuntime : IJSRuntime
+    {
+        public ConcurrentQueue<string> Calls { get; } = new();
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => InvokeAsync<TValue>(identifier, CancellationToken.None, args);
+
+        public ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args)
+        {
+            Calls.Enqueue($"{identifier} {args?.FirstOrDefault()}");
+            throw new InvalidOperationException("JavaScript interop calls cannot be issued at this time.");
+        }
+    }
+#pragma warning restore BL0016
 
     private sealed class FailureLog : ILoggerProvider, ILogger
     {

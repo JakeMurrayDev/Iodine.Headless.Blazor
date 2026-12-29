@@ -146,13 +146,13 @@ internal sealed class MenuPopupBehavior : IAsyncDisposable
         MenuRootContext menu = root!;
         this.element = element;
         Task listSync = Task.CompletedTask;
+        focus!.Prepare(element, null);
         if (element is { } target)
         {
             menu.SetPopupElement(target, id);
 
             // Issue 381 (design point 10m-1 (a), chosen by the user 2026-11-27; the rule and its cost in ADR 04 Amendments
             // 2026-11-27): inside a toolbar the key stop's attach is sent before the focus manager's below.
-            focus!.Prepare(target);
             ValueTask prepared = toolbar is not null && !module.Attached.IsCompleted ? module.Twin.PrepareAsync() : ValueTask.CompletedTask;
             await PopupPortalContext.WhenMoved(portal);
             Task transitionsSync = SyncTransitionsAsync(target);

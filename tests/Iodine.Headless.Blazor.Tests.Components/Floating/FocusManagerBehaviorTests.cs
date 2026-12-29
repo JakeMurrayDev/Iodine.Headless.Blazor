@@ -519,6 +519,7 @@ public sealed class FocusManagerBehaviorTests : IDisposable
         LateModuleRuntime runtime = new();
         await using FocusManagerBehavior behavior = new(runtime, static work => work(), static _ => Task.FromResult(false), static _ => Task.CompletedTask);
         behavior.SetInputs(new FocusManagerInputs { Open = true, DomReferenceId = "trigger" });
+        behavior.Prepare(new ElementReference("popup"), null);
         Task attach = attachFails ? behavior.AfterRenderAsync(new ElementReference("popup"), null) : Task.CompletedTask;
         behavior.SetInputs(new FocusManagerInputs { DomReferenceId = "trigger" });
         behavior.SetInputs(new FocusManagerInputs { Disabled = true });
@@ -542,7 +543,7 @@ public sealed class FocusManagerBehaviorTests : IDisposable
         PopupPortalContext portal = new();
         FocusManagerBehavior behavior = new(runtime, static work => work(), static _ => Task.FromResult(false), static _ => Task.CompletedTask) { Portal = portal };
         behavior.SetInputs(new FocusManagerInputs { Open = true, DomReferenceId = "trigger" });
-        behavior.Prepare(new ElementReference("popup"));
+        behavior.Prepare(new ElementReference("popup"), null);
         Task attach = behavior.AfterRenderAsync(new ElementReference("popup"), null);
         if (loaded)
         {
@@ -558,6 +559,37 @@ public sealed class FocusManagerBehaviorTests : IDisposable
         Assert.Equal("returnFocus", identifier);
         Assert.Contains("\"domReferenceId\":\"trigger\"", options, StringComparison.Ordinal);
         Assert.Equal(["popup"], Assert.IsType<string?[]>(runtime.Captured));
+    }
+
+    // ADR 04 Amendments 2026-12-30, "a page that is only prerendered asks for no script". Menu, Popover and Select attach nothing to a popup whose
+    // element a render function gives, but the page shows it.
+    [Theory(DisplayName = "port: a popup without an element reference returns the focus as it closes and goes, once a render has reached the page")]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [Trait("Requirement", "FLT-FOC-07")]
+    public async Task A_popup_without_an_element_returns_the_focus_once_a_render_reached_the_page(bool reached, bool closes)
+    {
+        LateModuleRuntime runtime = new();
+        FocusManagerBehavior behavior = new(runtime, static work => work(), static _ => Task.FromResult(false), static _ => Task.CompletedTask);
+        behavior.SetInputs(new FocusManagerInputs { Open = true, DomReferenceId = "trigger" });
+        if (reached)
+        {
+            behavior.Prepare(null, null);
+        }
+
+        Assert.Empty(runtime.Imports);
+        if (closes)
+        {
+            behavior.SetInputs(new FocusManagerInputs { DomReferenceId = "trigger" });
+        }
+
+        await behavior.DisposeAsync();
+        runtime.Load();
+
+        Assert.Equal(reached ? ["returnFocus"] : [], runtime.Sent.Select(static call => call.Identifier));
+        Assert.Equal(reached ? 1 : 0, runtime.Imports.Count);
     }
 
     [Theory(DisplayName = "port: a popup that was never shown, or that the pointer left before its focus manager attached, returns no focus")]
@@ -587,12 +619,15 @@ public sealed class FocusManagerBehaviorTests : IDisposable
         // The capture ids the last call named, the popup's first.
         public string?[]? Captured { get; private set; }
 
+        public List<string> Imports { get; } = [];
+
         public void Load() => loaded.TrySetResult();
 
         public ValueTask<TValue> InvokeAsync<TValue>(string identifier, object?[]? args) => InvokeAsync<TValue>(identifier, CancellationToken.None, args);
 
         public async ValueTask<TValue> InvokeAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args)
         {
+            Imports.Add(identifier);
             await loaded.Task;
             return string.Equals(identifier, "import", StringComparison.Ordinal) ? (TValue)(object)this : default!;
         }
