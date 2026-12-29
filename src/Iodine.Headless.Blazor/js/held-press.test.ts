@@ -1,6 +1,7 @@
 // L3 for `held-press` through a Select's trigger, whose list holds the key that chooses: what waits is any press of the page. The presses on a
 // Select's, a Menu's and a Combobox's own parts are in the files of those modules.
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { attach as attachButton } from './button';
 import { attach, TRIGGER_PART } from './select';
 import { createFakeTwin } from './test-support/fake-twin';
 import type { TwinHandle } from './twin';
@@ -142,5 +143,66 @@ describe('held-press: a press that waits, and its release', () => {
     await frames();
 
     expect(heard).toEqual(events('button'));
+  });
+});
+
+describe('held-press: a key that waits, and its release', () => {
+  const key = (target: Element, type: 'keydown' | 'keyup', name = ' ', repeat = false): KeyboardEvent => {
+    const event = new KeyboardEvent(type, { key: name, code: name === ' ' ? 'Space' : name, repeat, bubbles: true, cancelable: true, composed: true });
+    target.dispatchEvent(event);
+    return event;
+  };
+
+  /** A Checkbox: a `span` its own module clicks on the keyup of a Space, and the hidden input. */
+  function checkbox(): { box: HTMLElement; input: HTMLInputElement } {
+    const field = document.createElement('div');
+    const box = Object.assign(document.createElement('span'), { role: 'checkbox', tabIndex: 0 });
+    const input = Object.assign(document.createElement('input'), { type: 'checkbox' });
+    field.append(box, input);
+    document.body.append(field);
+    handles.push(attachButton(box, JSON.stringify({ disabled: false, native: false, composite: false, hiddenInput: true, suppressEnter: true }), createFakeTwin().twin));
+    box.focus();
+    return { box, input };
+  }
+
+  // ADR 04 Amendments 2026-12-29, "a held key released behind its run".
+  it.each([['before'], ['after']])('port: on Server a held Space toggles a checkbox once, released %s it has run', async (released) => {
+    setUp();
+    const { box, input } = checkbox();
+    const toggles: boolean[] = [];
+    input.addEventListener('click', () => toggles.push(input.checked));
+    heldChoice.value = true;
+    key(box, 'keydown');
+    if (released === 'before') {
+      key(box, 'keyup');
+    }
+    heldChoice.value = false;
+    await frames();
+    if (released === 'after') {
+      key(box, 'keyup');
+    }
+
+    expect(toggles).toEqual([true]);
+    // The next Space is the page's own.
+    key(box, 'keydown');
+    key(box, 'keyup');
+    expect(toggles).toEqual([true, false]);
+  });
+
+  it('port: on Server a Space behind a held press toggles a checkbox once, released after it has run', async () => {
+    const { button } = setUp();
+    const { box, input } = checkbox();
+    button.addEventListener('click', () => box.focus());
+    const toggles: boolean[] = [];
+    input.addEventListener('click', () => toggles.push(input.checked));
+    heldChoice.value = true;
+    down(button);
+    up(button, button);
+    key(box, 'keydown');
+    heldChoice.value = false;
+    await frames();
+    key(box, 'keyup');
+
+    expect(toggles).toEqual([true]);
   });
 });

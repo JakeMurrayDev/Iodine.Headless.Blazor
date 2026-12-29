@@ -547,6 +547,7 @@ function dropHold(hold: PressHold): void {
   checkHold(hold);
 }
 
+// The keyups of keys the page has had, or never gets, that are still down.
 function dropKeys(win: Window, keys: readonly HeldKeptKey[]): void {
   const pressed = keys.filter(({ up }) => !up).map(({ key }) => key);
   if (pressed.length > 0) {
@@ -621,13 +622,15 @@ function checkHold(hold: PressHold): void {
   hold.win.requestAnimationFrame(next);
 }
 
-function runHeldKey(win: Window, { key }: HeldKeptKey): void {
+function runHeldKey(win: Window, held: HeldKeptKey): void {
   replaying = true;
   try {
-    runKeyBehindEscape(win.document, key);
+    runKeyBehindEscape(win.document, held.key);
   } finally {
     replaying = false;
   }
+  // ADR 04 Amendments 2026-12-29, "a held key released behind its run": it ran with a keyup, and some controls act on that alone.
+  dropKeys(win, [held]);
 }
 
 // The point of a held press, moved with the element it was aimed at; in a control, to the same place in it, as the trigger can have
