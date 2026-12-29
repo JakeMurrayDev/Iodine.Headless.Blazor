@@ -288,8 +288,8 @@ export function holdSubmits(element: Element, field: PostingField): SubmitHold {
 const TEXTS = 'input:not([type=button], [type=checkbox], [type=file], [type=image], [type=radio], [type=reset], [type=submit]), textarea, select, [contenteditable]:not([contenteditable=false])';
 const CONTROLS = 'button, a[href], summary, input, [role], [tabindex]';
 const SUBMITS = 'button:not([type=button], [type=reset]), input[type=submit], input[type=image]';
-// What a script chooses with a click: a list, for the Enter it got.
-const ITEMS = '[role=option], [role^=menuitem]';
+// What a script chooses with a click: a list, for the Enter it got. An item in a row is a grid's cell.
+const ITEMS = '[role=option], [role=gridcell], [role^=menuitem]';
 const ACTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'pointercancel', 'click', 'keydown', 'keyup'];
 
 function watch(root: EventTarget, win: Window): FieldTree {

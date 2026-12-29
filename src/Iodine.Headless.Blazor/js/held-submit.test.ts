@@ -833,6 +833,22 @@ describe('held-submit: what comes behind a held submit', () => {
     expect(heard).toEqual([...pointer, ...Array.from({ length: 4 }, () => ['keydown', 'keyup']).flat(), 'keydown', 'click']);
   });
 
+  // An item in a `ComboboxRow` is a grid's cell. The form went with the value from before the choice.
+  it.each(['option', 'gridcell', 'menuitemradio'])('port: the item a held Enter chooses goes ahead of the submission that waits for it: role "%s"', async (role) => {
+    const number = add('number', 'a');
+    const heard = recordPosts();
+    const item = control(Object.assign(document.createElement('div'), { role }), heard);
+    number.type('7');
+    press();
+
+    item.click();
+    expect(heard).toEqual(['click']);
+    number.answer();
+    await settled();
+
+    expect(heard).toEqual(['click', 'form a=7 action=save']);
+  });
+
   // A Select's list runs the keys it held once it shows, and a Tab and an Enter on the submit button have gone ahead of them.
   it('port: a key that a list held before the submission runs ahead of it, and one it held later does not', async () => {
     vi.useFakeTimers({ toFake: ['performance'] });
