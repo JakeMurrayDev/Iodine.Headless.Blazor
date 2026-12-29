@@ -4193,6 +4193,25 @@ describe('useDismiss', () => {
       expect([popup.open, arrow.defaultPrevented]).toEqual([false, false]);
     });
 
+    // The application had not rendered the popup yet, and C# ends the exit of a popup by what the page tells of its element.
+    it('port: on Server the keys behind an Escape go on once C# has closed a popup that was never on the page, though it counts as mounted', async () => {
+      const popup = harness({ open: true, deferred: true, channelAnswers: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true } });
+      const trigger = element('button');
+      popup.attachTrigger(trigger);
+      trigger.focus();
+      const seen: string[] = [];
+      keyDown(trigger);
+      trigger.addEventListener('keydown', ({ key }) => seen.push(key));
+      keyDown(trigger, { key: 'ArrowDown' });
+      expect(seen).toEqual([]);
+
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(100);
+
+      expect([popup.open, [...seen], keyDown(trigger, { key: 'ArrowUp' }).defaultPrevented]).toEqual([false, ['ArrowDown'], false]);
+    });
+
     // The review of 2026-12-20, finding 1: a Combobox's positioner lets go of its floating handle in the close's commit, and C#
     // keeps the popup mounted through its exit animation. The keys ran at the commit and met the closing list: Berlin was
     // chosen where WebAssembly chooses Bergen.

@@ -872,6 +872,8 @@ interface SessionRecord extends InteractionSession {
   keepsFocus: boolean;
   /** The look for a popup C# has still to render, while a key waits for its focus, or `null`. */
   popupLook: PopupLook | null;
+  /** Whether the popup's element has been on the page in this opening. */
+  shown: boolean;
   floatingElement: HTMLElement | null;
   hasNode: boolean;
   placement: string | undefined;
@@ -1048,6 +1050,7 @@ function createSessionRecord(token: string): SessionRecord {
     inline: false,
     keepsFocus: false,
     popupLook: null,
+    shown: false,
     floatingElement: null,
     hasNode: false,
     placement: undefined,
@@ -1394,6 +1397,7 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   if (opened) {
     openCounter += 1;
     record.openOrder = openCounter;
+    record.shown = record.floatingElement !== null;
     record.focusBeforePress = null;
   } else if (!open) {
     // ADR 04 Amendments 2026-12-02: a close this session requested, now committed; an enclosing dialog's nested gate counts
@@ -4549,8 +4553,9 @@ function isCloseEnded(record: SessionRecord, doc: Document, focused: Element | n
   const floating = record.floatingElement ?? (record.floatingId ? doc.getElementById(record.floatingId) : null);
   if (floating === null || !floating.isConnected) {
     // The review of 2026-12-20, finding 1: a Combobox's positioner lets go of its floating handle in the close's commit, and
-    // C# keeps the popup mounted through its exit animation, which the session's `mounted` and `ending` say.
-    return !record.mounted && !record.ending;
+    // C# keeps the popup mounted through its exit animation, which the session's `mounted` and `ending` say. One the application
+    // never rendered has no exit (ADR 04 Amendments 2026-12-29, "the keys behind a press that shows no popup yet"), and stays `mounted`.
+    return (!record.mounted && !record.ending) || (!record.shown && !showsPopupToCome(doc, record.floatingId));
   }
   return closest(floating, '[hidden]') !== null && !contains(floating, focused);
 }
@@ -9829,6 +9834,7 @@ function notePortalPresses(): void {
 function attachFloating(element: HTMLElement, token: string, initialOptions: InteractionsOptions, twinReference: DotNetTwin): TwinHandle {
   const record = acquireRecord(token);
   record.floatingElement = element;
+  record.shown = true;
   const pressed = portalPress?.portal.deref();
   const active = portalPress?.active.deref();
   if (pressed !== undefined && active !== undefined && element.closest(`[${PORTAL_ATTRIBUTE}]`) === pressed && !contains(element, active)) {
