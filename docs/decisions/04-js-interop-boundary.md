@@ -2820,3 +2820,10 @@ Measured with real keys on native radios in Chromium 156, Firefox 157 and WebKit
 - *A number input with `step="any"` stays as it is.* The browsers step it by 1, but count from `min` or from the value in the markup, and Firefox differs from the two others there. Copying that would take more than it is worth.
 
 Measured with real keys in the same three browsers. Tests: [L3] `interactions.test.ts` "port: on a slider without a step in %s (%o), %s in a page %s takes 0.2 of 0 to 1 to %s" (twelve rows, ten red before). No browser row. (Commit `00848157a`.)
+
+**2026-12-30, a FinalFocusResolver that renders the page (FLT-FOC-10; Select, Popover, Combobox, Autocomplete; Server; also in rc.2, by reading; settled by the fix, not by the owner, who may overturn it).** Extends FLT-FOC-10's note of 2026-12-17, one question for each close. Blazor holds renders back while ten batches wait for the page's acknowledgement. The acknowledgement that came next ran the popup's `OnAfterRenderAsync` of the open, and that asked the resolver for a close the popup had not rendered yet. A resolver that renders its own component let the held renders run inside the question: the popup sent its close without the answer, the page saw it closed and moved the focus to the trigger.
+
+- *The popup asks in its own closing render,* where Blazor queues what the resolver renders. After a render it leaves out a close it has not rendered; the render on its way sends it.
+- Menu and the dialogs ask as C# commits the close, before any render, and stay as they are.
+
+Tests: [L2] `HeldBackCloseTests` "port: a FinalFocusResolver that renders the page is asked by the popup's own closing render, and the page hears its answer with the close" (five families, with renders held back and without; Select, Popover and Combobox with held renders red before). No browser row: it needs ten batches on their way. A probe with Escape 0 to 60 ms behind the open met it in 4 of 240, 11 of 360 and 10 of 360 closes. (Commit `bac3596d0`.)
