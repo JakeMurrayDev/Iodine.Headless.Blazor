@@ -408,6 +408,27 @@ describe('held-press: a key that waits, and its release', () => {
     expect(key(notes, 'keydown', ' ', true).defaultPrevented).toBe(false);
   });
 
+  // ADR 04 Amendments 2026-12-30, "more than 64 keys a list or a press holds": the 65th dropped the ones before it.
+  it('port: on Server a long text typed behind a held press comes whole, and an arrow held down stops at a limit', async () => {
+    const { button } = setUp();
+    const field = show(document.createElement('input'), 240);
+    const typed = [...'abcdefghijklmnopqrstuvwxyz0123456789'.repeat(2)];
+    const type = (key: string, repeat = false): boolean => button.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, repeat, bubbles: true, cancelable: true, composed: true }));
+    button.addEventListener('click', () => field.focus());
+    let arrows = 0;
+    field.addEventListener('keydown', (event) => void (arrows += event.key === 'ArrowUp' ? 1 : 0));
+    heldChoice.value = true;
+    down(button);
+    up(button, button);
+    const goesOn = [...typed.map((key) => type(key)), ...typed.map(() => type('ArrowUp', true)), type('!')];
+    expect(goesOn.filter(Boolean)).toEqual([]);
+
+    heldChoice.value = false;
+    await frames(4);
+
+    expect([field.value, arrows]).toEqual([`${typed.join('')}!`, 0]);
+  });
+
   it('port: on Server a Space held down behind a held press types its spaces into a text, and other keys repeat', async () => {
     const { button } = setUp();
     const notes = show(document.createElement('input'), 300);

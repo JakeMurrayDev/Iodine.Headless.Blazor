@@ -19,7 +19,7 @@
 // Presses and keys run in the order they were made, one press at a time, and a press behind keys that close a popup, or on a list that is
 // closing, waits until the page shows it closed (ADR 04 Amendments 2026-12-24, "what waits runs in the order it was made").
 // WebAssembly commits the choice inside the key, and holds nothing.
-import { activeElement, backdropCutoutId, closest, contains, forPerson, getTarget, isElement, isHTMLElement, isInConnectionDialog, isShadowRoot, ownerDocument, ownerWindow } from './dom';
+import { activeElement, backdropCutoutId, closest, contains, forPerson, getTarget, isElement, isHTMLElement, isIdleRepeat, isInConnectionDialog, isShadowRoot, ownerDocument, ownerWindow } from './dom';
 import { behindEscapeKindOf, isClosingIn, isHeldKeyRun, isInClosingPopup, isTypeableElement, isVirtualClick, keepBehindEscape, keptKeyOf, keysBehindChoice, madeAgain, runKeyBehindEscape, setWaitsBehindChoice, swallowKeyUps, type HeldKeptKey } from './interactions';
 import { platform } from './platform';
 
@@ -74,7 +74,7 @@ export function isBehindBackdropOf(trigger: Element, target: Element): boolean {
 export const PRESSED_CONTROLS =
   'a[href], button, summary, input:is([type="button"], [type="checkbox"], [type="image"], [type="radio"], [type="reset"], [type="submit"]), [role="button"], [role="checkbox"], [role="option"], [role="radio"], [role="switch"], [role="tab"]';
 
-/** The most keys a held press keeps behind it; one more drops them all, as behind an Escape. */
+/** The most keys a held press keeps before the repeats of a key that types nothing no longer join them, as behind an Escape. */
 const MAX_KEYS_BEHIND_PRESS = 64;
 
 /**
@@ -563,7 +563,7 @@ function hearPresses(win: Window): () => void {
       if (kind === 'pass' || isAhead || isInConnectionDialog(getTarget(event) as Node | null)) {
         return;
       }
-      if (kind === 'leave' || (hold !== undefined ? keysOf(hold) : run!.keys).length >= MAX_KEYS_BEHIND_PRESS) {
+      if (kind === 'leave') {
         if (hold !== undefined) {
           dropHold(hold);
         } else {
@@ -572,8 +572,10 @@ function hearPresses(win: Window): () => void {
         return;
       }
       stopEvent(event);
-      // A key held down comes again and again, and is let go once: the keyup is the first one's.
-      (hold?.rest ?? run!.keys).push({ key: keptKeyOf(event), up: event.repeat });
+      if ((hold !== undefined ? keysOf(hold) : run!.keys).length < MAX_KEYS_BEHIND_PRESS || !isIdleRepeat(event)) {
+        // A key held down comes again and again, and is let go once: the keyup is the first one's.
+        (hold?.rest ?? run!.keys).push({ key: keptKeyOf(event), up: event.repeat });
+      }
     };
     // The keyup of a held key goes with it, as behind an Escape.
     const onKeyUp = (event: KeyboardEvent): void => {

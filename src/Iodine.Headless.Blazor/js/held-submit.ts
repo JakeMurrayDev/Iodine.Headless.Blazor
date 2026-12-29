@@ -337,8 +337,9 @@ function watch(root: EventTarget, win: Window): FieldTree {
   };
 
   // The browser checks the form's constraints before it fires `submit`, and would stop a press for the value a hidden input
-  // still has (empty and required, or a code without its last digit). Enter presses the form's submit button, so every such
-  // submission starts with a click: it runs unchecked, `submit` is held, and the one issued again is checked.
+  // still has (empty and required, or a code without its last digit). Enter presses the form's submit button, so a person's
+  // submission starts with a click: it runs unchecked, `submit` is held, and the one issued again is checked. A script's
+  // `requestSubmit()` has no click, and the browser stops it there.
   const unchecked = new Set<HTMLFormElement>();
   const check = () => {
     for (const form of unchecked) {
