@@ -1031,6 +1031,30 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
   });
 });
 
+// An application that searches in OnValueChange, beside `@bind-Value` (ADR 05 Amendments 2026-12-29): its page renders at the search's first
+// await, and the text the binding gave back was the one from before the key.
+for (const delay of [0, 100]) {
+  test(`port: a text bound with @bind-Value stays while the page's OnValueChange still runs, ${delay} ms each way`, async ({ page, mode }) => {
+    test.skip(mode === 'wasm' && delay > 0, 'WebAssembly has no circuit to delay.');
+    if (delay > 0) {
+      await delayCircuit(page, delay);
+    }
+    const fixture = await goto(page, mode, { items: 'cities', search: 'pending' });
+    await input(page).focus();
+    for (const key of ['l', 'i', 's']) {
+      await page.keyboard.press(key);
+      // The person's time, not the page's.
+      await page.waitForTimeout(130);
+    }
+
+    const state = async (): Promise<unknown> => [await input(page).inputValue(), await fixture.getAttribute('data-text'), await options(page).allTextContents()];
+    await expect.poll(state).toEqual(['lis', 'lis', ['Lisbon', 'Elis']]);
+    // Nothing late undoes it.
+    await page.waitForTimeout(300 + 4 * delay);
+    expect(await state()).toEqual(['lis', 'lis', ['Lisbon', 'Elis']]);
+  });
+}
+
 // AutocompleteItem.test.tsx at L4 (M6 track 11, issue 248; AUT-KEY-04), on the `autocomplete-root` fixture: the Items' consumer
 // onclick is recorded as `item-clicks`.
 test.describe('<Autocomplete.Item />', () => {

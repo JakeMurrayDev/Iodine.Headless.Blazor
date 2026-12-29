@@ -11,7 +11,7 @@
     data-changes and data-commits record `value/reason`; data-attached is rendered once the input's module is attached. The `read`
     button is the app's own: data-read is the value it finds when it is pressed; the button `set` makes the value 40. With `?saves=true` the
     app records the value it finds at each Enter in the field, and as the focus leaves it (data-saved). With `?leaves=true` the app makes the
-    value 40 as the focus leaves.
+    value 40 as the focus leaves. With `?commit=pending` the app's OnValueCommitted never ends, as while its save runs.
 *@
 <FixtureContainer Name="number-field-latency" data-attached="@(attached ? "true" : "false")" data-value="@Show(value)" data-read="@read" data-saved="@string.Join(' ', saved)" data-changes="@string.Join(' ', changes)" data-commits="@string.Join(' ', commits)">
     @if (Saves == true)
@@ -69,6 +69,9 @@
     [SupplyParameterFromQuery(Name = "saves")]
     public bool? Saves { get; set; }
 
+    [SupplyParameterFromQuery(Name = "commit")]
+    public string? CommitKind { get; set; }
+
     [SupplyParameterFromQuery(Name = "leaves")]
     public bool? Leaves { get; set; }
 
@@ -117,7 +120,11 @@
         }
     }
 
-    private void Commit(ValueCommittedEventArgs<double?> e) => commits.Add($"{Show(e.Value)}/{e.Details.Reason.ToLiteral()}");
+    private Task Commit(ValueCommittedEventArgs<double?> e)
+    {
+        commits.Add($"{Show(e.Value)}/{e.Details.Reason.ToLiteral()}");
+        return CommitKind == "pending" ? new TaskCompletionSource().Task : Task.CompletedTask;
+    }
 
     private void Save(bool now)
     {

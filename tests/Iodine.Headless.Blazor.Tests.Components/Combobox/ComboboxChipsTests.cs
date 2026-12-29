@@ -289,7 +289,7 @@ public sealed class ComboboxChipsTests : IDisposable
     // Here the clear waited for the page's answer, or for the application's OnItemHighlighted, before the values were stored: what the
     // person did meanwhile was written over with the values from before it.
     [Theory(DisplayName = "port: what the person does right behind the removal of the highlighted value stays")]
-    [Trait("Requirement", "CMB-KEY-08")]
+    [Trait("Requirement", "CMB-KEY-07")]
     [Trait("Requirement", "CMB-PTR-10")]
     [InlineData("press", "press", "page", "apple")]
     [InlineData("press", "choice", "page", "apple,cherry,lime")]
@@ -346,7 +346,7 @@ public sealed class ComboboxChipsTests : IDisposable
     // ADR 04 Amendments 2026-12-23: a submission behind a removal waits for C#'s answer. The answer came while the values were still to be
     // stored, so the page could let the submission go with the removed one.
     [Theory(DisplayName = "port: the page is told that the removal of the highlighted value is done once the form has the values it leaves")]
-    [Trait("Requirement", "CMB-KEY-08")]
+    [Trait("Requirement", "CMB-KEY-07")]
     [Trait("Requirement", "CMB-DOM-19")]
     [InlineData("Backspace", "apple,banana")]
     [InlineData("press", "apple,cherry")]
@@ -406,7 +406,7 @@ public sealed class ComboboxChipsTests : IDisposable
 
     // ComboboxChip.tsx:69 and ComboboxChipRemove.tsx:85 filter by the index. Only an application supplies equal values.
     [Theory(DisplayName = "port: a removal takes one of two equal values, the one at the chip's place")]
-    [Trait("Requirement", "CMB-KEY-08")]
+    [Trait("Requirement", "CMB-KEY-09")]
     [Trait("Requirement", "CMB-PTR-10")]
     [InlineData("press", 2, "apple/1,cherry/1")]
     [InlineData("press", 0, "cherry/1,apple/2")]
@@ -434,7 +434,7 @@ public sealed class ComboboxChipsTests : IDisposable
 
     // Server: the second press or key is made on the page from before the first removal, with the place and the value that page shows.
     [Theory(DisplayName = "port: a second removal before the page shows the first takes its own chip's value, of two equal ones too")]
-    [Trait("Requirement", "CMB-KEY-08")]
+    [Trait("Requirement", "CMB-KEY-09")]
     [Trait("Requirement", "CMB-PTR-10")]
     [InlineData(1, 2, "apple/1")]
     [InlineData(0, 2, "cherry/1")]
