@@ -23,7 +23,7 @@
 import { decide } from './decide';
 import { activeElement, claimKey, getTarget, isKeyless, ownerDocument, ownerWindow, setCaret, styleWriter, writeTextValue } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
-import { holdSubmits, isFieldKey, openReports, watchEventsBehind } from './held-submit';
+import { type Deliver, holdSubmits, isFieldKey, openReports, watchEventsBehind } from './held-submit';
 import { platform } from './platform';
 import {
   createTwinChannel,
@@ -80,10 +80,16 @@ export interface NumberFieldInputOptions {
   developmentChecks?: boolean | null;
 }
 
-/** The payload of `OnKeyStep`: a step key and this report's revision; a dirty field steps from C#'s own text. */
-export interface NumberFieldKeyStepReport {
-  key: 'ArrowUp' | 'ArrowDown' | 'Home' | 'End';
+/** What each report in the input's line has. C# takes them in their order. */
+export interface NumberFieldLineReport {
   revision: number;
+  /** The revision of the report before it, where that one had no answer yet: C# leaves this one until it has had that one. */
+  after?: number | undefined;
+}
+
+/** The payload of `OnKeyStep`: a step key and this report's revision; a dirty field steps from C#'s own text. */
+export interface NumberFieldKeyStepReport extends NumberFieldLineReport {
+  key: 'ArrowUp' | 'ArrowDown' | 'Home' | 'End';
   event: EventInfo;
   /** Present on a report sent before that got no answer. */
   again?: true;
@@ -126,9 +132,8 @@ export interface NumberFieldEdit {
  * it was made in, and this report's revision; or, with `rejected`, the text an edit with a character the input does not
  * accept was reverted to (audit finding F13).
  */
-export interface NumberFieldChangeReport {
+export interface NumberFieldChangeReport extends NumberFieldLineReport {
   text: string;
-  revision: number;
   event: EventInfo;
   edit?: NumberFieldEdit;
   seen?: number;
@@ -136,18 +141,16 @@ export interface NumberFieldChangeReport {
 }
 
 /** The payload of `OnInputPaste`: the display text with the paste spliced in, the paste, and this report's revision. */
-export interface NumberFieldPasteReport {
+export interface NumberFieldPasteReport extends NumberFieldLineReport {
   text: string;
-  revision: number;
   event: EventInfo;
   edit: NumberFieldEdit;
   seen: number;
 }
 
 /** The payload of `OnWheelStep`: `1` for up, `-1` for down, and this report's revision (audit finding F7). */
-export interface NumberFieldWheelReport {
+export interface NumberFieldWheelReport extends NumberFieldLineReport {
   direction: number;
-  revision: number;
   event: EventInfo;
 }
 
@@ -163,17 +166,14 @@ export interface NumberFieldFocusReport {
 }
 
 /** The payload of `OnInputBlur`: the revision of this report; C# commits its own text. */
-export interface NumberFieldBlurReport {
-  revision: number;
+export interface NumberFieldBlurReport extends NumberFieldLineReport {
   event: EventInfo;
   /** Present on a report sent before that got no answer. */
   again?: true;
 }
 
 /** The payload of `OnStepperPress`, the question behind a stepper's reports: C# answers its revision and does nothing else. */
-export interface NumberFieldStepperReport {
-  revision: number;
-}
+export type NumberFieldStepperReport = NumberFieldLineReport;
 
 /** The options of a ScrubArea's or a ScrubAreaCursor's handle. */
 export interface NumberFieldScrubOptions extends TwinOptions {
@@ -202,9 +202,8 @@ export interface NumberFieldScrubLockReport {
 }
 
 /** The payload of `OnScrubStep`: the move's delta on the scrub axis (upward positive when vertical), and a revision. */
-export interface NumberFieldScrubStepReport {
+export interface NumberFieldScrubStepReport extends NumberFieldLineReport {
   delta: number;
-  revision: number;
   event: EventInfo;
 }
 
@@ -383,7 +382,8 @@ export const HELD_SUBMIT_BOUND_MS = 2000;
 
 // The input handle's line of reports, on the input element, so a scrub step takes the next revision of it.
 const inputReports = Symbol('iodine.numberField.inputReports');
-type RevisionedInput = HTMLInputElement & { [inputReports]?: (deliver: (revision: number, again: boolean) => void) => void };
+type DeliverStep = (revision: number, ...how: Parameters<Deliver>) => void;
+type RevisionedInput = HTMLInputElement & { [inputReports]?: (deliver: DeliverStep) => void };
 
 /**
  * Attaches the input role to the visible input of a number field, or the scrub role to a ScrubArea or ScrubAreaCursor
@@ -468,7 +468,7 @@ function attachHandle(
   // so a submit waits for the step as it does for one made with a key.
   const askBehindStepper = (event: Event) => {
     const asked: NumberFieldStepperReport = { revision: nextRevision() };
-    defer(asked.revision, (again) => twin.report('OnStepperPress', asked, again), true);
+    defer(asked.revision, (...how) => tell('OnStepperPress', asked, ...how), true);
     if (event.type === 'pointerdown') {
       // A release anywhere ends the hold, which commits the value.
       win.addEventListener('pointerup', askBehindStepper, { capture: true, once: true });
@@ -504,16 +504,16 @@ function attachHandle(
   const reports = openReports(watch);
   // The last report handed over. One made behind a held submit waits for it, so the submit doesn't wait for that one's answer.
   let asked = 0;
-  const hand = (at: number, deliver: (again: boolean) => void) =>
+  const hand = (at: number, deliver: Deliver) =>
     submits.after(() => {
       if (!disposed) {
         asked = at;
         reports.send(at, deliver);
       }
     });
-  const reportStep = (deliver: (revision: number, again: boolean) => void) => {
+  const reportStep = (deliver: DeliverStep) => {
     const step = nextRevision();
-    hand(step, (again) => deliver(step, again));
+    hand(step, (...how) => deliver(step, ...how));
   };
   input[inputReports] = reportStep;
   const releaseMirror = hidden !== null ? mirrorValueAttribute(hidden) : null;
@@ -552,7 +552,7 @@ function attachHandle(
   // still sends the report.
   // The question behind a stepper's report waits there too. A press focuses the input before its first step, and that focus report must
   // not take the question along.
-  let deferred: { revision: number; deliver: (again: boolean) => void; asks: boolean }[] = [];
+  let deferred: { revision: number; deliver: Deliver; asks: boolean }[] = [];
   const flushStep = (questions = true) => {
     while (deferred.length > 0 && (questions || !deferred[0]!.asks)) {
       const { revision: at, deliver } = deferred.shift()!;
@@ -565,7 +565,7 @@ function attachHandle(
     // Node's ports (the L3 runner) keep the process alive unless unreferenced; a browser's have no such method.
     (stepChannel.port1 as MessagePort & { unref?: () => void }).unref?.();
   }
-  const defer = (at: number, deliver: (again: boolean) => void, asks: boolean) => {
+  const defer = (at: number, deliver: Deliver, asks: boolean) => {
     if (submits.holds()) {
       hand(at, deliver);
       return;
@@ -581,10 +581,10 @@ function attachHandle(
   };
   // ADR 21 Amendments 2026-12-30, "a key the connection took is the application's too": Blazor's event of a key or a blur went with the report, and
   // C# asks the application itself about one that is sent again.
-  const tell = (method: string, payload: object, again: boolean) => twin.report(method, again ? { ...payload, again } : payload, again);
-  const send = <T extends object>(method: string, payload: T & { revision?: number }) => {
+  const tell = (method: string, payload: object, again: boolean, after?: number) => twin.report(method, { ...payload, after, again: again || undefined }, again);
+  const send = <T extends object>(method: string, payload: T & { revision?: number }, isWhole = false) => {
     flushStep(payload.revision !== undefined);
-    const deliver = (again: boolean) => tell(method, payload, again);
+    const deliver: Deliver = (again, after) => tell(method, payload, again, isWhole ? undefined : after);
     if (payload.revision === undefined) {
       submits.after(() => !disposed && deliver(false));
     } else {
@@ -696,7 +696,8 @@ function attachHandle(
   // no character to pass or to remove, so C# is told of the key.
   const reportEdit = (edit: NumberFieldEdit, event: Event | undefined) => {
     revision = ++inputRevisions;
-    send('OnInputChange', { text, edit, seen, revision, event: eventInfo(event) } satisfies NumberFieldChangeReport);
+    // Where C# has the text the input showed, this one has every edit before it in it, also those that were lost.
+    send('OnInputChange', { text, edit, seen, revision, event: eventInfo(event) } satisfies NumberFieldChangeReport, !stale());
   };
   const followSelection = (event: Event) => {
     const move = unknownPlace();
@@ -778,7 +779,7 @@ function attachHandle(
       if (twin.synchronous) {
         send('OnKeyStep', step);
       } else {
-        defer(step.revision, (again) => tell('OnKeyStep', step, again), false);
+        defer(step.revision, (...how) => tell('OnKeyStep', step, ...how), false);
       }
     }
   };
@@ -834,7 +835,7 @@ function attachHandle(
       reportEdit(edit, event);
     } else {
       revision = ++inputRevisions;
-      send('OnInputChange', { text, seen, revision, event: eventInfo(event) } satisfies NumberFieldChangeReport);
+      send('OnInputChange', { text, seen, revision, event: eventInfo(event) } satisfies NumberFieldChangeReport, true);
     }
   };
 
@@ -1218,8 +1219,8 @@ function attachScrubArea(area: ScrubElement, initial: NumberFieldScrubOptions, t
       const delta = vertical ? -event.movementY : event.movementX;
       if (delta !== 0) {
         const info = eventInfo(event);
-        const deliver = (revision: number, again: boolean) => twin.report('OnScrubStep', { delta, revision, event: info } satisfies NumberFieldScrubStepReport, again);
-        const line = input?.[inputReports] ?? ((step: typeof deliver) => step(0, false));
+        const deliver: DeliverStep = (revision, again, after) => twin.report('OnScrubStep', { delta, revision, after, event: info } satisfies NumberFieldScrubStepReport, again);
+        const line = input?.[inputReports] ?? ((step: DeliverStep) => step(0, false));
         line(deliver);
       }
     }

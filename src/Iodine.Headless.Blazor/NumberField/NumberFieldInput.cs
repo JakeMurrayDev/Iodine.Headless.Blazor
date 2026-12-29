@@ -82,8 +82,8 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         onBlur = CreateHandler<FocusEventArgs>("onblur", e => RunConsumerAsync(e, consumerBlur, blurMarker));
         // Audit findings F5 and F6: every report runs through the root's queue, one at a time, its exception to the renderer;
         // a report with a revision has it echoed whatever path its handler takes (F4). Audit finding F9: the consumer's
-        // verdict on the focus, the blur and the key is taken when the report arrives, before the queue. A report C# has had takes
-        // none: a verdict there is belongs to the next event, whose report is still to come (ADR 21 Amendments 2026-12-30).
+        // verdict on the focus, the blur and the key is taken when the report arrives, before the queue. A report C# has had, or
+        // leaves for now, takes none: a verdict there is belongs to a report that is still to come (ADR 21 Amendments 2026-12-30).
         focused = snapshot =>
         {
             bool vetoed = TakeVerdict(focusMarker, consumerFocus, null);
@@ -99,18 +99,18 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         };
         blurred = report =>
         {
-            bool vetoed = !context!.Root.IsRepeated(report.Revision) && IsVetoed(blurMarker, consumerBlur, report.Event, null, report.Again);
-            context.Root.Report(report.Revision, () => vetoed ? Task.CompletedTask : context.Root.HandleInputBlurAsync(report.Revision, report.Event));
+            bool vetoed = context!.Root.IsNext(report) && IsVetoed(blurMarker, consumerBlur, report.Event, null, report.Again);
+            context.Root.Report(report, () => vetoed ? Task.CompletedTask : context.Root.HandleInputBlurAsync(report.Revision, report.Event));
         };
         keyStepped = report =>
         {
-            bool vetoed = !context!.Root.IsRepeated(report.Revision) && IsVetoed(keyMarker, consumerKeyDown, report.Event, report.Key, report.Again);
-            context.Root.Report(report.Revision, () => vetoed ? Task.CompletedTask : context.Root.HandleKeyStepAsync(report.Key, report.Revision, report.Event));
+            bool vetoed = context!.Root.IsNext(report) && IsVetoed(keyMarker, consumerKeyDown, report.Event, report.Key, report.Again);
+            context.Root.Report(report, () => vetoed ? Task.CompletedTask : context.Root.HandleKeyStepAsync(report.Key, report.Revision, report.Event));
         };
-        stepperPressed = report => context!.Root.Report(report.Revision, () => Task.CompletedTask);
-        changed = report => context!.Root.Report(report.Revision, () => context.Root.HandleInputChangeAsync(report));
-        pasted = report => context!.Root.Report(report.Revision, () => context.Root.HandleInputPasteAsync(report));
-        wheelStepped = report => context!.Root.Report(report.Revision, () => context.Root.HandleWheelStepAsync(report.Direction, report.Event, report.Revision));
+        stepperPressed = report => context!.Root.Report(report, () => Task.CompletedTask);
+        changed = report => context!.Root.Report(report, () => context.Root.HandleInputChangeAsync(report));
+        pasted = report => context!.Root.Report(report, () => context.Root.HandleInputPasteAsync(report));
+        wheelStepped = report => context!.Root.Report(report, () => context.Root.HandleWheelStepAsync(report.Direction, report.Event, report.Revision));
         autofilled = report => context!.Root.Report(() => context.Root.HandleAutofillAsync(report.Value, report.Event));
         eventBehind = () => context!.Root.MakeReportsNow();
     }

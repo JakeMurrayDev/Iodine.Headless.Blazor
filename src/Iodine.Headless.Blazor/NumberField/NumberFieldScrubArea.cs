@@ -72,7 +72,7 @@ public sealed partial class NumberFieldScrubArea : PartBase<NumberFieldScrubArea
             scrubContext.SetPointerLockDenied(report.Denied);
             return Task.CompletedTask;
         });
-        stepped = report => context!.Root.Report(report.Revision, () => context.Root.HandleScrubStepAsync(report.Delta, report.Revision, report.Event));
+        stepped = report => context!.Root.Report(report, () => context.Root.HandleScrubStepAsync(report.Delta, report.Revision, report.Event));
         ended = report => context!.Root.Report(() => OnEndedAsync(report));
     }
 

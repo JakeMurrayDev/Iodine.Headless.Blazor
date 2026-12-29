@@ -226,6 +226,22 @@ public sealed class NumberFieldConsumerVetoTests : IDisposable
         Assert.Empty(changes);
     }
 
+    [Fact(DisplayName = "port: on Server the consumer's veto of a key that comes ahead of one the connection took holds for both")]
+    [Trait("Requirement", "NUM-KEY-11")]
+    public async Task On_Server_the_veto_of_a_key_that_comes_ahead_of_a_lost_one_holds_for_both()
+    {
+        List<double?> changes = [];
+        IRenderedComponent<NumberFieldRoot> cut = Render("onkeydown", veto: true, changes);
+
+        await cut.InvokeAsync(() => cut.Find("input[type=text]").KeyDown(new KeyboardEventArgs { Key = "ArrowUp" }));
+        await test.KeyAsync(cut, "ArrowUp", revision: 2, after: 1);
+        await test.KeyAsync(cut, "ArrowUp", again: true, revision: 1);
+        await test.KeyAsync(cut, "ArrowUp", again: true, revision: 2, after: 1);
+
+        Assert.Equal(2, calls);
+        Assert.Empty(changes);
+    }
+
     // The decision answers the browser at the handler's first await; what fails behind it has no dispatch of Blazor's to go to.
     [Theory(DisplayName = "port: a handler the decision ran that fails behind its first await reaches the error boundary")]
     [InlineData("onkeydown", "input-key", KeyJson)]

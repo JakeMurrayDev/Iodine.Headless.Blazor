@@ -630,6 +630,33 @@ describe('number-field module: the input role', () => {
         vi.useRealTimers();
       }
     });
+
+    // C# takes each number once, so a step that came first passed for the lost ones ahead of it (2026-12-30).
+    it('port: names the report before it while that one has no answer, and a digit does not where its text has every edit before it', () => {
+      const { input, fake, handle } = mount(EN_US);
+      const type = (text: string): void => {
+        input.dispatchEvent(new Event('beforeinput', { bubbles: true }));
+        input.value = text;
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      const sent = (): unknown[] => {
+        const all = fake.reports.filter(({ method }) => method !== 'OnEventBehind').map(({ method, payload }) => [method, (payload as { revision: number }).revision, (payload as { after?: number }).after]);
+        fake.reports.length = 0;
+        return all;
+      };
+
+      key(input, { key: 'ArrowUp' });
+      key(input, { key: 'ArrowUp' });
+      input.dispatchEvent(new FocusEvent('blur'));
+      expect(sent()).toEqual([['OnKeyStep', 1, undefined], ['OnKeyStep', 2, 1], ['OnInputBlur', 3, 2]]);
+
+      handle.update(JSON.stringify({ value: '2', revision: 3 }));
+      type('21');
+      type('213');
+      key(input, { key: 'ArrowUp' });
+      type('2134');
+      expect(sent()).toEqual([['OnInputChange', 4, undefined], ['OnInputChange', 5, undefined], ['OnKeyStep', 6, 5], ['OnInputChange', 7, 6]]);
+    });
   });
 
   describe('paste', () => {

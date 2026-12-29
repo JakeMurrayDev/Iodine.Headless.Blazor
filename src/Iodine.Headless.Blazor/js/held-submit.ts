@@ -26,8 +26,8 @@ const RESEND_BEFORE_ACT_MS = 500;
  * page showed the code without it for good); C# takes each revision once and answers it each time.
  */
 export interface OpenReports {
-  /** Sends a report, behind the ones that were lost. `deliver` learns whether it runs again. */
-  send(revision: number, deliver: (again: boolean) => void): void;
+  /** Sends a report, behind the ones that were lost. */
+  send(revision: number, deliver: Deliver): void;
   /**
    * Takes the reports C# answered off the list.
    * @returns `'late'` where one was sent again after `RESEND_AFTER_MS`, so what C# wrote besides its answer can be lost too; `'early'` where one
@@ -37,6 +37,13 @@ export interface OpenReports {
   /** Ends the list with the field: nothing is sent again. */
   stop(): void;
 }
+
+/**
+ * Sends one report.
+ * @param again Whether it was sent before.
+ * @param after The number of the report before it, where that one had no answer yet.
+ */
+export type Deliver = (again: boolean, after?: number) => void;
 
 /** How long what comes behind a held submit waits for it at most. */
 export const BEHIND_SUBMIT_BOUND_MS = 5000;
@@ -166,7 +173,7 @@ export function watchEventsBehind(element: Element, own: (event: Event) => boole
  * @returns The list.
  */
 export function openReports(watch: EventWatch | null): OpenReports {
-  let open: { revision: number; deliver(again: boolean): void }[] = [];
+  let open: { revision: number; deliver: Deliver }[] = [];
   let heardAt = 0;
   let resent: 'late' | 'early' | null = null;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -191,11 +198,14 @@ export function openReports(watch: EventWatch | null): OpenReports {
       if (open.length === 0) {
         heardAt = Date.now();
       }
-      open.push({ revision, deliver });
+      // Sent again in vain a moment ago, that one does not go ahead of this: C# leaves this one until it has had both, in their order.
+      const after = open.at(-1)?.revision;
+      const report = { revision, deliver: (again: boolean) => deliver(again, after) };
+      open.push(report);
       watch?.reported();
       watch?.before(() => resend(RESEND_BEFORE_ACT_MS));
       timer ??= setInterval(() => resend(), RESEND_AFTER_MS / 4);
-      deliver(false);
+      report.deliver(false);
     },
     answer(revision) {
       const sentAgain = resent;
