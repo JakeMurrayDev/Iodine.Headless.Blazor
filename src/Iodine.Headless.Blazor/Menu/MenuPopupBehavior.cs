@@ -270,6 +270,7 @@ internal sealed class MenuPopupBehavior : IAsyncDisposable
         if (menu.Filter is not null || (menu.Parent.Kind == MenuParentKind.Menu && menu.Parent.Menu?.Filter is not null))
         {
             filterModule = new MenuFilterModuleAttachment(jsRuntime);
+            filterModule.Twin.SubmenuKeySettler = turn.ReachAsync;
 
             // MenuFilterSubmenuRoot.tsx:203-213 (MNU-KEY-32): a filterable submenu's close key closes it with the
             // list-navigation reason; the module returns focus to the parent.

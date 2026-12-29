@@ -58,8 +58,8 @@ internal sealed class MenuFilterTwin(IJSRuntime jsRuntime)
     /// <summary>Gets or sets the chain the <c>navigate</c> decision runs on WebAssembly: the consumer's key handler.</summary>
     public Func<EventSnapshot, DecisionPolicy>? NavigationDecider { get; set; }
 
-    /// <summary>Gets or sets what answers a key that opens a submenu: a task that completes once the renders asked for so far have run.</summary>
-    public Func<Task>? OpenSettler { get; set; }
+    /// <summary>Gets or sets what answers a key that opens or closes a submenu: a task that completes once the renders asked for so far have run.</summary>
+    public Func<Task>? SubmenuKeySettler { get; set; }
 
     /// <summary>Receives a change of the query.</summary>
     /// <param name="payloadJson">The <see cref="MenuFilterValueChange"/> JSON.</param>
@@ -83,13 +83,12 @@ internal sealed class MenuFilterTwin(IJSRuntime jsRuntime)
 
     /// <summary>Receives a filterable submenu's open or close key.</summary>
     /// <param name="payloadJson">The <see cref="MenuFilterSubmenuKey"/> JSON.</param>
-    /// <returns>A task that completes, for an open, once the renders it made are on their way to the page.</returns>
+    /// <returns>A task that completes once the renders the key made are on their way to the page.</returns>
     [JSInvokable]
     public Task OnSubmenuKey(string payloadJson)
     {
-        MenuFilterSubmenuKey key = Deserialize(payloadJson, IodineJsonContext.Default.MenuFilterSubmenuKey);
-        SubmenuKey?.Invoke(key);
-        return key.Open ? OpenSettler?.Invoke() ?? Task.CompletedTask : Task.CompletedTask;
+        SubmenuKey?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.MenuFilterSubmenuKey));
+        return SubmenuKeySettler?.Invoke() ?? Task.CompletedTask;
     }
 
     /// <summary>Receives the Input's report of a keydown it kept for its caret.</summary>

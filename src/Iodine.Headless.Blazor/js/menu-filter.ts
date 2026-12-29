@@ -222,9 +222,15 @@ const lists = new Map<string, FilterList>();
 // (MenuFilterSubmenuRoot.tsx:203, `activeTriggerElement`).
 const submenuTriggers = new Map<string, HTMLElement>();
 
-// The filterable submenus whose close the module reported and C# has not yet confirmed, by session token: Base UI's store
-// is closed at once, so a focus or key on the trigger in between treats the submenu as closed.
-const closingMenus = new Set<string>();
+// The filterable submenus a key has closed, by session token, each with its report: Base UI's store is closed at once, so a focus or key on
+// the trigger treats the submenu as closed. Once C# has answered, the submenu's session tells, which hears of a close ahead of the answer:
+// where it is open, the application refused the close, or C# opened it again.
+const closingMenus = new Map<string, Delivery>();
+
+function isSubmenuClosing(menuKey: string | null | undefined): boolean {
+  const close = menuKey ? closingMenus.get(menuKey) : undefined;
+  return close !== undefined && (!close.received || getCommittedOpen(menuKey) === false);
+}
 
 // MenuFilterPopup.tsx (MNU-PTR-19): the menus whose trigger a screen reader pressed (`virtualPress`, read at the trigger's
 // `pointerdown`), by session token. Such a press reads as a touch, which moves no focus, yet the popup focuses its input.
@@ -250,11 +256,20 @@ function recordPress(menuKey: string | null | undefined, event: PointerEvent): v
 // to the trigger when focus is still inside the popup at its unmount. A close the consumer cancels leaves the submenu open
 // with focus already back in the parent (Base UI leaves only after an uncanceled close).
 function closeSubmenu(channel: TwinChannel, menuKey: string | null | undefined, event: KeyboardEvent, exit: () => void): void {
-  if (menuKey) {
-    closingMenus.add(menuKey);
-  }
+  const note = (close: Delivery): Delivery => {
+    if (menuKey) {
+      closingMenus.set(menuKey, close);
+    }
+    return close;
+  };
+  note({ received: false });
   exit();
-  channel.report('OnSubmenuKey', { open: false, event: eventInfo(event) });
+  const close = note(channel.report('OnSubmenuKey', { open: false, event: eventInfo(event) }));
+  channel.whenLost(close, () => {
+    if (menuKey && closingMenus.get(menuKey) === close) {
+      closingMenus.delete(menuKey);
+    }
+  });
 }
 
 // The keys the Input keeps for its caret (the router's `edit`), which Base UI stops from reaching the popup
@@ -1175,8 +1190,20 @@ function attachTrigger(trigger: HTMLElement, initial: MenuFilterOptions, channel
 function attachSubmenuTrigger(trigger: HTMLElement, initial: MenuFilterOptions, channel: TwinChannel): TwinHandle {
   let options = initial;
   let disposed = false;
-  const isClosing = (): boolean => Boolean(options.menuKey) && closingMenus.has(options.menuKey!);
+  const isClosing = (): boolean => isSubmenuClosing(options.menuKey);
   const isOpen = (): boolean => options.open === true && !isClosing();
+  // Whether the key goes back into the submenu or opens it anew, only C#'s answer to the close before it says.
+  const waitsForClose = (event: KeyboardEvent): boolean => {
+    const menuKey = options.menuKey ?? '';
+    const close = closingMenus.get(menuKey);
+    // The focus is in the parent, on the trigger or in the filter.
+    const session = getSession(options.parentKey ?? '') ?? getSession(menuKey);
+    if (close === undefined || close.received || session === undefined) {
+      return false;
+    }
+    holdKeysFrom(session, event, () => !disposed && !close.received && closingMenus.get(menuKey) === close);
+    return true;
+  };
 
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.isComposing || event.keyCode === 229) {
@@ -1193,6 +1220,9 @@ function attachSubmenuTrigger(trigger: HTMLElement, initial: MenuFilterOptions, 
       return;
     }
     if (!isCrossOrientationOpenKey(event.key, parentOrientation, rtl)) {
+      return;
+    }
+    if (waitsForClose(event)) {
       return;
     }
     skipListNavigation(event);
@@ -1583,7 +1613,7 @@ function attachPopup(popup: HTMLElement, initial: MenuFilterOptions, channel: Tw
         const trigger = options.menuKey ? submenuTriggers.get(options.menuKey) : undefined;
         if (wasOpen && options.open !== true && escape !== null && trigger !== undefined) {
           if (options.menuKey) {
-            closingMenus.add(options.menuKey);
+            closingMenus.set(options.menuKey, { received: true });
           }
           exitSubmenu(trigger, options.parentKey, options.parentOrientation ?? 'vertical', escape);
         }

@@ -1248,6 +1248,109 @@ describe('the keys behind the one that opens a filterable submenu', () => {
   });
 });
 
+// MNU-KEY-29 (MenuFilterSubmenuRoot.tsx:209-237): the close key asks the application, and a canceled close leaves the submenu open. The port
+// has left it by then, so the key that opens it goes back in.
+describe('the key back into a filterable submenu behind the one that closes it', () => {
+  const frames = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 60));
+  const handles: TwinHandle[] = [];
+
+  afterEach(() => {
+    handles.splice(0).forEach((handle) => handle.dispose());
+    resetInteractionsForTest();
+    resetFocusManagerState();
+    resetFrameScheduler();
+    document.body.replaceChildren();
+  });
+
+  // An open submenu in its open parent, with the focus in the submenu's input.
+  function inside(synchronous = false) {
+    const parent = createPopupHarness({ open: true });
+    const own = createPopupHarness({ open: true });
+    const parentPopup = document.createElement('div');
+    const trigger = document.createElement('div');
+    trigger.tabIndex = -1;
+    parentPopup.append(trigger);
+    const popup = document.createElement('div');
+    const input = document.createElement('input');
+    popup.append(input);
+    document.body.append(parentPopup, popup);
+    for (const element of [parentPopup, popup]) {
+      element.setAttribute('data-open', '');
+    }
+    handles.push(parent.attachSession(), parent.attachFloating(parentPopup), own.attachSession({ session: { parentToken: parent.token } }), own.attachFloating(popup));
+    const fake = createFakeTwin({ synchronous });
+    const common = { menuKey: own.token, parentKey: parent.token, orientation: 'vertical', parentOrientation: 'vertical', open: true };
+    handles.push(attach(trigger, JSON.stringify({ part: 'submenu-trigger', ...common }), fake.twin));
+    handles.push(attach(input, JSON.stringify({ part: 'input', ...common }), createFakeTwin({ synchronous }).twin));
+    handles.push(attach(popup, JSON.stringify({ part: 'popup', submenu: true, ...common }), fake.twin));
+    input.focus();
+    return {
+      own,
+      input,
+      trigger,
+      fake,
+      press: (...keys: string[]): void => keys.forEach((key) => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, code: key, bubbles: true, cancelable: true, composed: true }))),
+      reports: (): boolean[] => fake.reported<{ open: boolean }>('OnSubmenuKey').map(({ open }) => open),
+      focused: (): string => (document.activeElement === input ? 'submenu' : document.activeElement === trigger ? 'trigger' : 'elsewhere'),
+    };
+  }
+
+  it.each([['Server', false], ['WebAssembly', true]] as const)('port: it enters the submenu again where the application canceled the close, on %s', async (_, synchronous) => {
+    const app = inside(synchronous);
+    app.press('ArrowLeft');
+    await frames();
+    expect(app.focused()).toBe('trigger');
+
+    app.press('ArrowRight');
+    await frames();
+    expect([app.focused(), app.reports()]).toEqual(['submenu', [false]]);
+  });
+
+  it('port: on Server it waits for the answer to the close, with the keys behind it', async () => {
+    const app = inside();
+    app.fake.line.set('slow');
+    app.press('ArrowLeft', 'ArrowRight', 'o');
+    await frames();
+    expect([app.focused(), app.reports(), app.input.value]).toEqual(['trigger', [false], '']);
+
+    app.fake.line.set('up');
+    await frames();
+    expect([app.focused(), app.reports(), app.input.value]).toEqual(['submenu', [false], 'o']);
+  });
+
+  it('port: on Server it opens a submenu that has closed, and enters one that opened again before the trigger heard of either', async () => {
+    const app = inside();
+    app.fake.line.set('slow');
+    app.press('ArrowLeft', 'ArrowRight');
+    app.own.setOpen(false, 'list-navigation');
+    app.fake.line.set('up');
+    await frames();
+    expect([app.focused(), app.reports()]).toEqual(['trigger', [false, true]]);
+
+    // C# sends the trigger no options that are the ones it has. The popup's initial focus is not this test's.
+    app.own.setOpen(true, 'list-navigation');
+    noteInitialFocus(getSession(app.own.token)!, () => false, true);
+    app.press('ArrowRight');
+    await frames();
+    expect([app.focused(), app.reports()]).toEqual(['submenu', [false, true]]);
+  });
+
+  it('port: on Server it enters the submenu where the connection lost the close', async () => {
+    const app = inside();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'] });
+    try {
+      app.fake.line.set('down');
+      app.press('ArrowLeft');
+      app.fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(20_000);
+      app.press('ArrowRight');
+      expect([app.focused(), app.reports()]).toEqual(['submenu', [false]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 // useMenuFilterPopup.ts:127-141: the popup hears the focus that bubbles to it, from the popups nested in it alone.
 describe('the Popup handle and the focus outside it', () => {
   const handles: TwinHandle[] = [];

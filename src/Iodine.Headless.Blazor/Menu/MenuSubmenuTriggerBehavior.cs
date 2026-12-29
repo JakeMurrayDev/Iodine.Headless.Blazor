@@ -479,7 +479,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
         if (submenuModule is null)
         {
             submenuModule = new MenuFilterModuleAttachment(jsRuntime);
-            submenuModule.Twin.OpenSettler = turn.ReachAsync;
+            submenuModule.Twin.SubmenuKeySettler = turn.ReachAsync;
             // The request names this trigger, as Base UI's passes `event.currentTarget`, so the trigger becomes the
             // submenu's active trigger and renders open.
             submenuModule.Twin.SubmenuKey += report => ConsumerTasks.Observe(
