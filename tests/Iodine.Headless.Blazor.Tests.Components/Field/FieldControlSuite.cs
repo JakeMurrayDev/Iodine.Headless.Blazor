@@ -2,6 +2,7 @@ using AngleSharp.Dom;
 using Bunit;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
 using Scenario = Iodine.Headless.Blazor.Tests.Components.FieldScenarios.FieldScenario;
 
@@ -288,6 +289,40 @@ public abstract class FieldControlSuite<TControl> : IDisposable
         Assert.True(cut.Find("input").HasAttribute("data-touched"));
     }
 
+    // FLD-FOC-01, ADR 04 Amendments 2026-12-16: a Blazor handler on the element sends its whole value with every focus.
+    [Fact(DisplayName = "port: focus comes from the module, and only a consumer's handler is rendered on the element")]
+    [Trait("Requirement", "FLD-FOC-01")]
+    [Trait("Requirement", "FLD-EVT-09")]
+    public void Focus_comes_from_the_module_and_only_a_consumers_handler_is_rendered()
+    {
+        IRenderedComponent<FieldScenarios> cut = RenderScenario(Scenario.Uncontrolled);
+
+        Assert.True(host.Module.Control.Options!.ReportFocus);
+        Assert.Throws<MissingEventHandlerException>(() => cut.Find("[data-testid=control]").Focus());
+
+        bool veto = true;
+        int calls = 0;
+        Action<FocusEventArgs> handler = e =>
+        {
+            calls++;
+            if (veto)
+            {
+                e.PreventPartHandler();
+            }
+        };
+        IRenderedComponent<FieldRoot> consumer = Context.Render<FieldRoot>(p => p.AddChildContent(Control(("onfocus", EventCallback.Factory.Create(this, handler)))));
+
+        Assert.False(host.Module.Control.Options!.ReportFocus);
+        consumer.Find("input").Focus();
+        Assert.Equal(1, calls);
+        Assert.False(consumer.Find("input").HasAttribute("data-focused"));
+
+        veto = false;
+        consumer.Find("input").Focus();
+        Assert.Equal(2, calls);
+        Assert.True(consumer.Find("input").HasAttribute("data-focused"));
+    }
+
     [Fact(DisplayName = "is removed when the focused control becomes disabled")]
     [Trait("Requirement", "FLD-API-19")]
     [Trait("Requirement", "FLD-DOM-10")]
@@ -295,7 +330,7 @@ public abstract class FieldControlSuite<TControl> : IDisposable
     public void Is_removed_when_the_focused_control_becomes_disabled()
     {
         IRenderedComponent<FieldScenarios> cut = RenderScenario(Scenario.TwoControls, p => p.Add(x => x.SecondMounted, false));
-        cut.Find("[data-testid=first]").Focus();
+        host.Module.Control.Focus(cut);
         Assert.True(cut.Find("[data-testid=root]").HasAttribute("data-focused"));
         Assert.True(cut.Find("[data-testid=first]").HasAttribute("data-focused"));
 
@@ -312,7 +347,7 @@ public abstract class FieldControlSuite<TControl> : IDisposable
     public void Is_removed_when_the_field_root_becomes_disabled()
     {
         IRenderedComponent<FieldScenarios> cut = RenderScenario(Scenario.Uncontrolled);
-        cut.Find("[data-testid=control]").Focus();
+        host.Module.Control.Focus(cut);
         Assert.True(cut.Find("[data-testid=root]").HasAttribute("data-focused"));
 
         cut.Render(p => p.Add(x => x.Scenario, Scenario.Uncontrolled).Add(x => x.ControlType, typeof(TControl)).Add(x => x.RootDisabled, true));
@@ -326,7 +361,7 @@ public abstract class FieldControlSuite<TControl> : IDisposable
     public void Can_be_re_acquired_after_the_control_is_re_enabled()
     {
         IRenderedComponent<FieldScenarios> cut = RenderScenario(Scenario.TwoControls, p => p.Add(x => x.SecondMounted, false));
-        cut.Find("[data-testid=first]").Focus();
+        host.Module.Control.Focus(cut);
         Assert.True(cut.Find("[data-testid=root]").HasAttribute("data-focused"));
 
         cut.Render(p => p.Add(x => x.Scenario, Scenario.TwoControls).Add(x => x.ControlType, typeof(TControl)).Add(x => x.FirstDisabled, true));
@@ -335,7 +370,7 @@ public abstract class FieldControlSuite<TControl> : IDisposable
         cut.Render(p => p.Add(x => x.Scenario, Scenario.TwoControls).Add(x => x.ControlType, typeof(TControl)).Add(x => x.FirstDisabled, false));
         Assert.False(cut.Find("[data-testid=root]").HasAttribute("data-focused"));
 
-        cut.Find("[data-testid=first]").Focus();
+        host.Module.Control.Focus(cut);
         Assert.True(cut.Find("[data-testid=root]").HasAttribute("data-focused"));
     }
 
@@ -345,7 +380,7 @@ public abstract class FieldControlSuite<TControl> : IDisposable
     public void Is_removed_when_the_focused_control_unmounts()
     {
         IRenderedComponent<FieldScenarios> cut = RenderScenario(Scenario.TwoControls, p => p.Add(x => x.SecondMounted, false));
-        cut.Find("[data-testid=first]").Focus();
+        host.Module.Control.Focus(cut);
         Assert.True(cut.Find("[data-testid=root]").HasAttribute("data-focused"));
 
         cut.Render(p => p.Add(x => x.Scenario, Scenario.TwoControls).Add(x => x.ControlType, typeof(TControl)).Add(x => x.FirstMounted, false));

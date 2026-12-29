@@ -111,7 +111,8 @@ test.describe('Form', () => {
     if (mode === 'server') {
       await hold.opened();
     }
-    await email.press('End');
+    await email.press('ControlOrMeta+a');
+    await email.press('ArrowRight');
     await email.pressSequentially('!');
     if (mode === 'server') {
       await hold.release();
@@ -141,7 +142,8 @@ test.describe('Form', () => {
     if (mode === 'server') {
       await hold.opened();
     }
-    await email.press('End');
+    await email.press('ControlOrMeta+a');
+    await email.press('ArrowRight');
     await email.pressSequentially('!');
     if (mode === 'server') {
       await hold.release();
@@ -171,7 +173,8 @@ test.describe('Form', () => {
     if (mode === 'server') {
       await hold.opened();
     }
-    await email.press('End');
+    await email.press('ControlOrMeta+a');
+    await email.press('ArrowRight');
     await email.pressSequentially('!');
     if (mode === 'server') {
       await hold.release();
@@ -257,7 +260,8 @@ test.describe('Form', () => {
       expect(await page.evaluate(() => sessionStorage.getItem('form-prerender-submit'))).toBe('prevented');
       expect(page.url()).toBe(url);
       await expect(page.locator(Fixture.interactive(fixtureName))).toHaveCount(0);
-      expect(held.length).toBeGreaterThan(0);
+      // The hold matched a request. The runtime may ask for its first one after all of the above, so the guard waits for it.
+      await expect.poll(() => held.length).toBeGreaterThan(0);
     });
   }
 
@@ -689,7 +693,8 @@ test.describe('Form external validators', () => {
 
     await fixture.locator('#submitter').click();
     await expect(fixture).toHaveAttribute('data-passes', '1');
-    await email.press('End');
+    await email.press('ControlOrMeta+a');
+    await email.press('ArrowRight');
     await email.pressSequentially('m');
     await settle(fixture);
     await fixture.locator('#release-pass').click();
@@ -707,7 +712,8 @@ test.describe('Form external validators', () => {
 
     await fixture.locator('#submitter').click();
     await expect(fixture).toHaveAttribute('data-passes', '1');
-    await email.press('End');
+    await email.press('ControlOrMeta+a');
+    await email.press('ArrowRight');
     await email.pressSequentially('m');
     await fixture.locator('#submitter').click();
     await expect(fixture).toHaveAttribute('data-passes', '2');

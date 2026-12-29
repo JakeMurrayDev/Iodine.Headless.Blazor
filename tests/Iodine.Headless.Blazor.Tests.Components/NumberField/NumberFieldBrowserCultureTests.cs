@@ -53,7 +53,7 @@ public sealed class NumberFieldBrowserCultureTests : IDisposable
         Assert.Equal("1.235,5", test.Text);
 
         await test.ChangeAsync(cut, "2,5");
-        await test.BlurAsync(cut, "2,5", revision: 2);
+        await test.BlurAsync(cut, "2,5");
         Assert.Equal(2.5, changes[^1]);
         Assert.Equal("2,5", test.Text);
     }
@@ -76,8 +76,29 @@ public sealed class NumberFieldBrowserCultureTests : IDisposable
         cut.WaitForAssertion(() => Assert.Equal(",", Decimal(test)));
         Assert.Equal("1234", test.Text);
 
-        await test.BlurAsync(cut, "1234", revision: 1);
+        await test.BlurAsync(cut, "1234");
         Assert.Equal("1.234", test.Text);
+    }
+
+    [Fact(DisplayName = "port: a number typed over the whole text while the browser's locale is on its way replaces the text")]
+    [Trait("Requirement", "NUM-API-12")]
+    [Trait("Requirement", "NUM-EVT-15")]
+    [Trait("Coverage", "release-readiness")]
+    public async Task A_number_typed_over_the_whole_text_while_the_locale_is_on_its_way_replaces_the_text()
+    {
+        CultureInfo.CurrentCulture = s_enUs;
+        var locale = test.Context.JSInterop.SetupModule(DomModulePath).Setup<string>("readDefaultLocale");
+        IRenderedComponent<NumberFieldRoot> cut = Render(defaultValue: 1234.5);
+
+        await cut.InvokeAsync(() => locale.SetResult("de-DE"));
+        cut.WaitForAssertion(() => Assert.Equal("1.234,5", test.Text));
+
+        // The page still showed "1,234.5", all of it selected.
+        await test.EditAsync(cut, new { insert = "9", start = 0, end = 7 }, text: "9");
+        await test.EditAsync(cut, new { insert = "8", start = 1, end = 1 }, text: "98");
+
+        Assert.Equal("98", test.Text);
+        Assert.Equal([9, 98], changes);
     }
 
     // NUM-API-12, NUM-I18N-03: an explicit locale is never overridden. A guard of the behaviour as it stood: Culture was

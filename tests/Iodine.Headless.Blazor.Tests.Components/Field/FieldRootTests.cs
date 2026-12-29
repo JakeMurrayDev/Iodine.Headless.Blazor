@@ -344,7 +344,7 @@ public sealed class FieldRootTests : IDisposable
     {
         IRenderedComponent<FieldScenarios> cut = Context.Render<FieldScenarios>(p => p.Add(x => x.Scenario, Scenario.Uncontrolled).Add(x => x.Touched, false));
 
-        cut.Find("[data-testid=control]").Focus();
+        host.Module.Control.Focus(cut);
         host.Module.Control.Blur(cut);
 
         Assert.False(cut.Find("[data-testid=root]").HasAttribute("data-touched"));
@@ -359,7 +359,7 @@ public sealed class FieldRootTests : IDisposable
     {
         IRenderedComponent<FieldScenarios> cut = Context.Render<FieldScenarios>(p => p.Add(x => x.Scenario, Scenario.Uncontrolled));
 
-        cut.Find("[data-testid=control]").Focus();
+        host.Module.Control.Focus(cut);
         foreach (string part in new[] { "root", "control", "label", "description" })
         {
             Assert.True(cut.Find($"[data-testid={part}]").HasAttribute("data-focused"));

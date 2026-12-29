@@ -19,6 +19,7 @@ namespace Iodine.Headless.Blazor.Interop;
 [JsonSerializable(typeof(NumberFieldFocusReport))]
 [JsonSerializable(typeof(NumberFieldBlurReport))]
 [JsonSerializable(typeof(NumberFieldKeyStepReport))]
+[JsonSerializable(typeof(NumberFieldStepperReport))]
 [JsonSerializable(typeof(NumberFieldChangeReport))]
 [JsonSerializable(typeof(NumberFieldPasteReport))]
 [JsonSerializable(typeof(NumberFieldWheelReport))]

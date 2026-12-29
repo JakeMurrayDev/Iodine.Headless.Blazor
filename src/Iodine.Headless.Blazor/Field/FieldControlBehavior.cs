@@ -21,8 +21,9 @@ namespace Iodine.Headless.Blazor;
 //   changed default keeps the user's edit (FFI-EDGE-06/07).
 // - The module owns the input, change, blur and keydown listeners and reports value and validity in one message per event
 //   (ADR 04 Amendments 2026-10-18; M2 plan, settled); the consumer's oninput, onblur and onkeydown run from the report,
-//   before the part's logic, so PreventPartHandler() vetoes on both render modes (FLD-EVT-09, FLD-KEY-04). onfocus is
-//   chained by the pipeline.
+//   before the part's logic, so PreventPartHandler() vetoes on both render modes (FLD-EVT-09, FLD-KEY-04). It reports focus
+//   too (FLD-FOC-01; ADR 04 Amendments 2026-12-16), without the value; a consumer's onfocus stays a Blazor handler, which
+//   the pipeline chains with the part's.
 // - FLD-EVT-01..07: onValueChange first; uncontrolled: dirty and filled, then (not canceled, not prevented) clearErrors and
 //   change; an uncontrolled native edit commits despite Cancel() (ADR 05 Amendments 2026-10-18 item 2); controlled: the
 //   reactions follow String(value) after the render (FLD-EVT-06).
@@ -77,6 +78,7 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
     private FormOptions? sentOptions;
     private int revision;
     private int valueRevision;
+    private int receivedInput;
     private bool rollback;
     private bool syncPending;
     private string? syncedSerialized;
@@ -90,6 +92,9 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
     private string? reactedSerialized;
     private WaitingCommit? waitingCommit;
     private string? commitProbe;
+    private RenderTurn? turn;
+    private Task? heldEdit;
+    private int lastEdit;
     private RenderKey renderedKey;
     private bool rendered;
     private bool initialized;
@@ -143,6 +148,12 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
         || consumerHandlers.Has(InputEvent)
         || consumerHandlers.Has(BlurEvent)
         || consumerHandlers.Has(KeyDownEvent);
+
+    // ADR 04 Amendments 2026-12-16: a Blazor handler on the element sends the element's whole value with every event, so the part
+    // renders its own only to chain it with the consumer's.
+    private bool HasConsumerFocus => parameters.AdditionalAttributes is { } attributes
+        && attributes.TryGetValue(FocusEvent, out object? value)
+        && MergeProps.IsHandler(FocusEvent, AttributeValue.FromObject(value));
 
     private string? IdParameter => parameters.AdditionalAttributes is not null && parameters.AdditionalAttributes.TryGetValue("id", out object? value) && value is string text ? text : null;
 
@@ -238,10 +249,11 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
 
     /// <summary>Adds the control's attributes to a render.</summary>
     /// <param name="attributes">The part-supplied attributes.</param>
-    /// <param name="onFocus">The part's focus handler.</param>
+    /// <param name="onFocus">The part's focus handler, rendered only beside a consumer's.</param>
     public void AddAttributes(AttributeList attributes, EventCallback onFocus)
     {
         rendered = true;
+        turn?.Rendered();
         renderedKey = CurrentKey();
         if (!valueFrozen)
         {
@@ -273,7 +285,10 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
             attributes.Set("value", renderedValue);
         }
 
-        attributes.Set(FocusEvent, onFocus);
+        if (HasConsumerFocus)
+        {
+            attributes.Set(FocusEvent, onFocus);
+        }
     }
 
     // FLD-DOM-08 (the resolved id, not the consumer's, until registration), FLD-ARIA-02 (the consumer's ids composed with the
@@ -827,6 +842,12 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
         }
 
         sentOptions = KeptAsSent(options);
+
+        // Frozen from the attach call on, as TabsIndicator's values are: the module reports text typed before it attached inside
+        // the attach, so on Server the consumer's render of that text can run before the answer, and its `value` would land on
+        // what the user typed since. A later value reaches the module as an update, behind the attach.
+        valueFrozen = true;
+        receivedInput = 0;
         if (element is { } reference)
         {
             handle = await twin.AttachAsync(reference, options).ConfigureAwait(true);
@@ -841,11 +862,11 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
             {
                 // A substitute that renders no element leaves nothing to attach to; the next render tries again.
                 sentOptions = null;
+                valueFrozen = false;
                 return;
             }
         }
 
-        valueFrozen = true;
         attachedSource.TrySetResult();
     }
 
@@ -900,6 +921,7 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
             Disabled = EffectiveDisabled,
             AutoFocus = parameters.AutoFocus,
             ReportEvents = ListensForEvents,
+            ReportFocus = fieldScope is not null && !HasConsumerFocus,
         },
     };
 
@@ -908,6 +930,21 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
         if (disposed)
         {
             return;
+        }
+
+        // Issue 550: the module sends its last edit again when the connection took it or the answer to its call, and the edit
+        // is made once; its answer, an update, is not sent again when the connection took it. The
+        // module numbers the edits of every control of the page from one line, so the handle of an element the part was given
+        // numbers after the old one's (the review of the issue 549 fixes, 2026-12-20, finding 3); a report without a number is
+        // not the module's.
+        if (report.Revision != 0 && string.Equals(report.Type, "input", StringComparison.Ordinal))
+        {
+            if (report.Revision <= receivedInput)
+            {
+                return;
+            }
+
+            receivedInput = report.Revision;
         }
 
         if (string.Equals(report.Type, "commit", StringComparison.Ordinal))
@@ -930,6 +967,16 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
         // The last review of ADR 05 Amendments 2026-12-03, item 3: an Enter's deferred commit compares the form's submission
         // count with the one at its keydown, so the count is the event's, whatever the keydown waits for below.
         int submitCount = form.SubmitCount;
+        if (heldEdit is { IsCompleted: false } held && StartsCommit(report))
+        {
+            // An edit whose answer a busy circuit holds back (RenderTurn): the commit validates the value it leaves.
+            await held.ConfigureAwait(true);
+            if (disposed)
+            {
+                return;
+            }
+        }
+
         bool waited = false;
         while (waitingCommit is { Ready: false } earlier && StartsCommit(report))
         {
@@ -999,10 +1046,23 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
                 await SynchronousPart(parameters.ValueChanged.InvokeAsync(value)).ConfigureAwait(true);
             }
 
+            // A busy circuit runs the consumer's render after this point (RenderTurn), so its value is read once that render ran;
+            // an edit a later one overtook meanwhile is left to the later edit's comparison.
+            lastEdit = report.Revision;
+            if (!string.Equals(controlled.Value, value, StringComparison.Ordinal))
+            {
+                heldEdit = (turn ??= new RenderTurn(stateHasChanged)).ReachAsync();
+                await heldEdit.ConfigureAwait(true);
+                if (disposed || lastEdit != report.Revision)
+                {
+                    return;
+                }
+            }
+
             valueRevision = Math.Max(valueRevision, report.Revision);
 
-            // FLD-API-15: an edit the consumer did not apply is reverted by the rollback, which the module writes whatever
-            // keys were typed since (their own reports are answered in turn).
+            // FLD-API-15: an edit the consumer did not apply is reverted by the rollback, which the module writes unless keys
+            // were typed since (their own reports are answered in turn).
             if (!string.Equals(controlled.Value, value, StringComparison.Ordinal))
             {
                 rollback = true;
@@ -1232,6 +1292,7 @@ internal sealed class FieldControlBehavior : IDisposable, IFieldControlSource
     // ADR 05 Amendments 2026-12-03, item 1: a commit still waiting for its states ends with the element it waits on.
     private void Unmount()
     {
+        turn?.Rendered();
         DropWaitingCommit();
         if (fieldScope is null)
         {

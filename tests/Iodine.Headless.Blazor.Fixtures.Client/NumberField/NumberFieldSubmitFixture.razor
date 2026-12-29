@@ -1,0 +1,130 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.NumberFieldFixtures
+@using System.Globalization
+@using Iodine.Headless.Blazor
+
+@*
+    The `number-field-submit` fixture (tests/browser/number-field.latency.spec.ts): the fields whose hidden input takes its value
+    with C#'s answer, two in a form, whose values the app keeps. `?fields=` names them in order, `n` a NumberField (input
+    `first` or `second`) and `o` an OtpField of six slots (`first-0`...): `nn` (default), `on`, `no`. `?required` makes both
+    required, `?auto` gives the OtpField AutoSubmit. `?form=`: `native` (default), `split` (each field in a native form of its
+    own, `form-first` and `form-second`) and `iodine` (a Form whose OnSubmit records the values it got in data-submits, and with
+    `?saves` then saves, data-saving, until the button `Saved` is pressed). The buttons are named `action`: `save`, and `draft`, which has formnovalidate. data-attached is rendered once the fields'
+    modules, and the Form's, are attached.
+*@
+<FixtureContainer Name="number-field-submit" data-attached="@(attached ? "true" : "false")" data-submits="@string.Join(' ', submits)"
+                  data-saving="@(saving is null ? "false" : "true")">
+    @switch (FormCase)
+    {
+        case "iodine":
+            <Form @ref="form" OnSubmit="Submitted">
+                <FieldRoot Name="first">@Field("first", Kinds[0])</FieldRoot>
+                <FieldRoot Name="second">@Field("second", Kinds[1])</FieldRoot>
+                @Buttons
+            </Form>
+            <button type="button" @onclick="() => saving?.TrySetResult()">Saved</button>
+            break;
+        case "split":
+            <form id="form-first">@Field("first", Kinds[0])<button type="submit" name="action" value="save">Save first</button></form>
+            <form id="form-second">@Field("second", Kinds[1])<button type="submit" name="action" value="save">Save second</button></form>
+            break;
+        default:
+            <form>
+                @Field("first", Kinds[0])
+                @Field("second", Kinds[1])
+                @Buttons
+            </form>
+            break;
+    }
+</FixtureContainer>
+
+@code {
+    private readonly Dictionary<string, double?> numbers = [];
+    private readonly Dictionary<string, string> codes = [];
+    private readonly Dictionary<string, Func<Task>> modules = [];
+    private readonly List<string> submits = [];
+    private Form? form;
+    private bool attached;
+    private TaskCompletionSource? saving;
+
+    [SupplyParameterFromQuery(Name = "fields")]
+    public string? Fields { get; set; }
+
+    [SupplyParameterFromQuery(Name = "form")]
+    public string? FormCase { get; set; }
+
+    [SupplyParameterFromQuery(Name = "required")]
+    public string? RequiredText { get; set; }
+
+    [SupplyParameterFromQuery(Name = "auto")]
+    public string? AutoText { get; set; }
+
+    [SupplyParameterFromQuery(Name = "saves")]
+    public string? SavesText { get; set; }
+
+    private string Kinds => Fields ?? "nn";
+
+    private bool Required => RequiredText is not null;
+
+    // In a Form the FieldRoot names the value.
+    private string? NameOf(string name) => FormCase == "iodine" ? null : name;
+
+    private RenderFragment Buttons => @<text>
+        <button type="submit" name="action" value="save">Save</button>
+        <button type="submit" name="action" value="draft" formnovalidate>Save as draft</button>
+    </text>;
+
+    private RenderFragment Field(string name, char kind) => kind == 'o'
+        ? @<OtpFieldRoot @ref="Code[name]" Length="6" Name="@NameOf(name)" Required="Required" AutoSubmit="AutoText is not null"
+                         Value="@codes.GetValueOrDefault(name, string.Empty)" ValueChanged="@((string code) => codes[name] = code)">
+            @for (int i = 0; i < 6; i++)
+            {
+                <OtpFieldInput @key="i" data-testid="@($"{name}-{i}")" aria-label="@($"Character {i + 1} of 6")" />
+            }
+        </OtpFieldRoot>
+        : @<NumberFieldRoot Name="@NameOf(name)" Required="Required" Culture="CultureInfo.InvariantCulture"
+                            Value="@numbers.GetValueOrDefault(name)" ValueChanged="@((double? number) => numbers[name] = number)">
+            <NumberFieldInput @ref="Number[name]" data-testid="@name" aria-label="@name" />
+        </NumberFieldRoot>;
+
+    private ModuleSetter<OtpFieldRoot> Code => new((name, root) => modules[name] = () => root.TwinAttached);
+
+    private ModuleSetter<NumberFieldInput> Number => new((name, input) => modules[name] = () => input.TwinAttached);
+
+    /// <inheritdoc />
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || !RendererInfo.IsInteractive)
+        {
+            return;
+        }
+
+        await Task.WhenAll(modules.Values.Select(module => module()));
+        if (form is not null)
+        {
+            await form.TwinAttached;
+        }
+
+        attached = true;
+        StateHasChanged();
+    }
+
+    private async Task Submitted(FormSubmitEventArgs args)
+    {
+        submits.Add($"first={args.Values["first"]}&second={args.Values["second"]}");
+        if (SavesText is not null)
+        {
+            saving = new TaskCompletionSource();
+            await saving.Task;
+            saving = null;
+        }
+    }
+
+    // Takes each field's component by the field's name.
+    private sealed class ModuleSetter<T>(Action<string, T> set)
+    {
+        public T this[string name]
+        {
+            set => set(name, value);
+        }
+    }
+}

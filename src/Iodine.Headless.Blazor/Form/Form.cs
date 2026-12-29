@@ -73,6 +73,7 @@ public sealed partial class Form : PartBase<EmptyState>
     private FormValues? proceededValues;
     private int submitSequence;
     private int awaitingSubmissions;
+    private RenderTurn? turn;
     private bool renderedValidating;
 
     /// <summary>Initializes a new instance of the <see cref="Form"/> class.</summary>
@@ -214,6 +215,7 @@ public sealed partial class Form : PartBase<EmptyState>
     /// <inheritdoc />
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
+        turn?.Rendered();
         builder.OpenComponent<CascadingValue<IFormScope>>(0);
         builder.AddComponentParameter(1, nameof(CascadingValue<IFormScope>.Value), scope);
         builder.AddComponentParameter(2, nameof(CascadingValue<IFormScope>.IsFixed), true);
@@ -226,6 +228,7 @@ public sealed partial class Form : PartBase<EmptyState>
     {
         if (disposing)
         {
+            turn?.Rendered();
             scope.RemoveListener(scopeChanged);
             scope.Validators.RemoveListener(validatorsChanged);
             scope.Validators.Dispose();
@@ -388,10 +391,15 @@ public sealed partial class Form : PartBase<EmptyState>
         proceededValues = null;
         if (!commit)
         {
-            int sequence = ++submitSequence;
-            scope.BeginSubmit();
             ApplyStates(request.Controls);
             bool inProcess = JSRuntime is IJSInProcessRuntime;
+            if (!inProcess && !await ReachTurnAsync().ConfigureAwait(true))
+            {
+                return new FormSubmitAnswer { Verdict = FormSubmitAnswer.HandledVerdict };
+            }
+
+            int sequence = ++submitSequence;
+            scope.BeginSubmit();
             if (!inProcess && AnyControlMayBeBehind())
             {
                 // FFI-FRM-04, FFI-EVT-01 (audit F4): Base UI validates against a DOM that already shows every committed value. On
@@ -485,6 +493,35 @@ public sealed partial class Form : PartBase<EmptyState>
         }
 
         return new FormSubmitAnswer { Verdict = submitArgs.NativeSubmitPrevented ? FormSubmitAnswer.HandledVerdict : FormSubmitAnswer.SubmitVerdict };
+    }
+
+    // FFI-FRM-04, the scenario suite's review (2026-12-16): an edit made before the submission is judged by the value it left,
+    // and a busy circuit runs the consumer's render that brings that value later (RenderTurn). A quiet circuit renders at
+    // once. When the render does not run within the bound, C# still holds the values from before the edits, so nothing is
+    // submitted, and the submission does not count: an edit before it is not one after a submission (FFI-FRM-01). A commit that
+    // arrives meanwhile belongs to a submission this one replaced.
+    private async Task<bool> ReachTurnAsync()
+    {
+        Task reached = (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
+        if (reached.IsCompleted)
+        {
+            return true;
+        }
+
+        awaitingSubmissions++;
+        try
+        {
+            await reached.WaitAsync(s_refreshBound, Services.GetService<TimeProvider>() ?? TimeProvider.System).ConfigureAwait(true);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+        finally
+        {
+            awaitingSubmissions--;
+        }
     }
 
     // FFI-FRM-04, FFI-EDGE-07 (design point F2 of M2 track 2): the state the module read from each control, applied to the

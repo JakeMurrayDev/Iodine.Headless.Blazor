@@ -1,0 +1,937 @@
+// L3 for `held-submit` through the modules that use it: the fields of one form share one hold, as on a page. A field here
+// is what C# renders and answers, for a NumberField and for an OtpField: the hidden input takes C#'s value with the answer.
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { attach as attachFormModule, resetInputRevisionsForTest as resetFormRevisionsForTest } from './form';
+import { BEHIND_SUBMIT_BOUND_MS } from './held-submit';
+import { HELD_SUBMIT_BOUND_MS, attach as attachNumberField, resetInputRevisionsForTest as resetNumberFieldRevisionsForTest } from './number-field';
+import { attach as attachOtpField } from './otp-field';
+import { createFakeTwin } from './test-support/fake-twin';
+import type { DotNetTwin, TwinHandle } from './twin';
+
+const handles: TwinHandle[] = [];
+const kinds = ['number', 'otp'] as const;
+type Kind = (typeof kinds)[number];
+
+/** A field in a form, and C#'s side of it. */
+interface Field {
+  element: HTMLElement;
+  hidden: HTMLInputElement;
+  handle: TwinHandle;
+  /** Types the value's last character. A number field has no value for `-`. */
+  type(value: string): void;
+  /** The revisions of the edits sent to C#. */
+  sent(): number[];
+  /** The revisions of everything sent to C#, in the order it went. */
+  told(): number[];
+  /** C#'s answer to everything typed so far, or to what gave `value`; `write` is false while the hidden input has yet to take the value. */
+  answer(options?: { write?: boolean; submitRevision?: number; submitValue?: string; value?: string }): void;
+}
+
+beforeEach(() => {
+  document.body.innerHTML = '<form id="form"><button id="go" type="submit" name="action" value="save">Save</button></form><form id="other"><button id="go-other">Go</button></form>';
+});
+
+afterEach(() => {
+  resetNumberFieldRevisionsForTest();
+  resetFormRevisionsForTest();
+  for (const handle of handles.splice(0)) {
+    handle.dispose();
+  }
+  document.body.replaceChildren();
+  vi.useRealTimers();
+});
+
+const formOf = (id: string) => document.getElementById(id) as HTMLFormElement;
+const press = (id = 'go') => (document.getElementById(id) as HTMLButtonElement).click();
+/** Lets the microtasks and the next task run. */
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+function hiddenInput(type: string, name: string, required: boolean): HTMLInputElement {
+  const hidden = document.createElement('input');
+  hidden.type = type;
+  hidden.name = name;
+  hidden.required = required;
+  return hidden;
+}
+
+function numberField(name: string, form: HTMLFormElement, required: boolean): Field {
+  const element = document.createElement('div');
+  const input = document.createElement('input');
+  const hidden = hiddenInput('number', name, required);
+  element.append(input, hidden);
+  form.prepend(...form.querySelectorAll(':scope > div'), element);
+  const fake = createFakeTwin();
+  const handle = attachNumberField(input, JSON.stringify({ value: '', revision: 0, hidden: '', input: { allowed: '.,-', decimal: '.', currency: '', percent: '' } }), fake.twin, [hidden]);
+  return {
+    element,
+    hidden,
+    handle,
+    sent: () => fake.reported<{ revision: number }>('OnInputChange').map((report) => report.revision),
+    told: () => fake.reports.map(({ payload }) => (payload as { revision?: number } | null)?.revision).filter((revision) => revision !== undefined),
+    type(value) {
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
+    },
+    answer({ write = true, value: text = input.value } = {}) {
+      const value = text === '-' ? '' : text;
+      // C# echoes the revision of the last report it received; the fields of the page number theirs from one line.
+      const revision = fake.reported<{ revision: number }>('OnInputChange').at(-1)?.revision ?? 0;
+      if (write) {
+        hidden.value = value;
+      }
+      handle.update(JSON.stringify({ value: text, revision, hidden: value }));
+    },
+  };
+}
+
+function otpField(name: string, form: HTMLFormElement, required: boolean): Field {
+  const element = document.createElement('div');
+  const root = document.createElement('div');
+  const ids = Array.from({ length: 4 }, (_, i) => `${name}-${i}`);
+  const slots = ids.map((id) => Object.assign(document.createElement('input'), { id, required }));
+  root.append(...slots);
+  const hidden = hiddenInput('text', name, required);
+  hidden.pattern = '\\d{4}';
+  element.append(root, hidden);
+  form.prepend(...form.querySelectorAll(':scope > div'), element);
+  let options = { slots: ids, length: 4, value: '', revision: 0, activeIndex: 0, submitRevision: 0, submitValue: null as string | null, optimistic: true, slotPattern: '\\d{1}' };
+  const fake = createFakeTwin();
+  const handle = attachOtpField(root, JSON.stringify(options), fake.twin);
+  let typed = '';
+  return {
+    element,
+    hidden,
+    handle,
+    sent: () => fake.reported<{ revision: number }>('OnEdit').map((report) => report.revision),
+    told: () => fake.reports.map(({ payload }) => (payload as { revision?: number } | null)?.revision).filter((revision) => revision !== undefined),
+    type(value) {
+      const slot = slots[value.length - 1]!;
+      typed = value;
+      slot.focus();
+      slot.value = value.at(-1)!;
+      slot.dispatchEvent(new Event('input', { bubbles: true }));
+    },
+    answer({ write = true, submitRevision = options.submitRevision, submitValue = options.submitValue ?? undefined, value = typed } = {}) {
+      if (write) {
+        hidden.value = value;
+      }
+      options = { ...options, value, revision: fake.reported<{ revision: number }>('OnEdit').at(-1)?.revision ?? 0, submitRevision, submitValue: submitValue ?? null };
+      handle.update(JSON.stringify(options));
+    },
+  };
+}
+
+/** Adds a field to a form. An OtpField already has its code but for the last digit. */
+function add(kind: Kind, name: string, { form = formOf('form'), required = false } = {}): Field {
+  const field = kind === 'number' ? numberField(name, form, required) : otpField(name, form, required);
+  if (kind === 'otp') {
+    for (const value of ['1', '12', '123']) {
+      field.type(value);
+      field.answer();
+    }
+  }
+  handles.push(field.handle);
+  return field;
+}
+
+const last = (kind: Kind) => (kind === 'number' ? '7' : '1234');
+
+/** Records what each form would post, with the submitter's name and value, and stops the navigation jsdom lacks. */
+function recordPosts(): string[] {
+  const posts: string[] = [];
+  const onSubmit = (event: Event) => {
+    if (!event.defaultPrevented) {
+      const form = event.target as HTMLFormElement;
+      const data = new FormData(form, (event as SubmitEvent).submitter);
+      posts.push([form.id, ...[...data].map(([name, value]) => `${name}=${String(value)}`)].join(' '));
+    }
+    event.preventDefault();
+  };
+  document.body.addEventListener('submit', onSubmit);
+  handles.push({ update() {}, dispose: () => document.body.removeEventListener('submit', onSubmit) });
+  return posts;
+}
+
+describe('held-submit: the fields of one form', () => {
+  const pairs = [['number', 'number'], ['otp', 'number'], ['number', 'otp']] as const;
+  for (const [first, second] of pairs) {
+    for (const required of [true, false]) {
+      for (const order of ['first', 'second'] as const) {
+        it(`port: a submit waits for both fields, ${first} then ${second}${required ? ', required' : ''}, the ${order} answered first`, async () => {
+          const fields = [add(first, 'a', { required }), add(second, 'b', { required })] as const;
+          const posts = recordPosts();
+          fields[0].type(last(first));
+          fields[1].type(last(second));
+
+          press();
+          const [early, late] = order === 'first' ? fields : [fields[1], fields[0]];
+          early.answer();
+          await settled();
+          expect(posts).toEqual([]);
+          late.answer();
+          await settled();
+
+          expect(posts).toEqual([`form a=${last(first)} b=${last(second)} action=save`]);
+        });
+      }
+    }
+  }
+
+  // The `form` module writes the hidden input in an update of its own, which can come after the answer.
+  for (const other of kinds) {
+    it(`port: a submit waits for a hidden input that has yet to take its value, also when C# answered the ${other} field last`, async () => {
+      const [field, number] = [add(other, 'a'), add('number', 'b')];
+      const posts = recordPosts();
+      field.type(last(other));
+      number.type('7');
+
+      press();
+      number.answer({ write: false });
+      field.answer();
+      await settled();
+      expect(posts).toEqual([]);
+      number.hidden.value = '7';
+      await settled();
+
+      expect(posts).toEqual([`form a=${last(other)} b=7 action=save`]);
+    });
+  }
+
+  // ADR 04 Amendments 2026-12-25, "a kept submission waits for the answer, not for the script": the held one goes within a frame of the value.
+  it('port: a submit that goes before the held one has takes it with it', async () => {
+    const number = add('number', 'a');
+    const posts = recordPosts();
+    number.type('7');
+
+    press();
+    number.answer({ write: false });
+    expect(posts).toEqual([]);
+    number.hidden.value = '7';
+    press();
+    expect(posts).toEqual(['form a=7 action=save']);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(posts).toHaveLength(1);
+  });
+
+  it('port: a submit made after the answer waits for the hidden input too, and no longer than its bound', () => {
+    vi.useFakeTimers();
+    const number = add('number', 'a');
+    const posts = recordPosts();
+    number.type('7');
+    number.answer({ write: false });
+
+    press();
+    vi.advanceTimersByTime(HELD_SUBMIT_BOUND_MS - 1);
+    expect(posts).toEqual([]);
+    vi.advanceTimersByTime(1);
+    expect(posts).toEqual(['form a=7 action=save']);
+
+    // The wait is over for a later submit as well.
+    press();
+    expect(posts).toHaveLength(2);
+  });
+
+  it('port: a form that is not checked stays so, and one that is gets its check back', async () => {
+    const [form, other] = [formOf('form'), formOf('other')];
+    form.noValidate = true;
+    const fields = [add('number', 'a'), add('number', 'b', { form: other })];
+    const posts = recordPosts();
+    for (const field of fields) {
+      field.type('7');
+    }
+
+    press();
+    await settled();
+    expect([form.noValidate, other.noValidate]).toEqual([true, false]);
+    for (const field of fields) {
+      field.answer();
+    }
+    await settled();
+
+    expect(posts).toEqual(['form a=7 action=save']);
+    expect([form.noValidate, other.noValidate]).toEqual([true, false]);
+  });
+
+  it('port: a submit whose last answer came during the press is checked by the browser', async () => {
+    const number = add('number', 'a', { required: true });
+    const posts = recordPosts();
+    number.type('-');
+    document.getElementById('go')!.addEventListener('click', () => number.answer());
+
+    press();
+    await settled();
+
+    expect(posts).toEqual([]);
+  });
+
+  it('port: a form submits while a field of another form on the page is unanswered', async () => {
+    const number = add('number', 'a');
+    add('number', 'b', { form: formOf('other') });
+    const posts = recordPosts();
+    number.type('7');
+
+    press('go-other');
+    await settled();
+
+    expect(posts).toEqual(['other b=']);
+  });
+
+  it('port: two forms hold a submit each, and each goes with its own answer', async () => {
+    const [number, otp] = [add('number', 'a'), add('otp', 'b', { form: formOf('other') })];
+    const posts = recordPosts();
+    number.type('7');
+    otp.type('1234');
+
+    press();
+    press('go-other');
+    await settled();
+    expect(posts).toEqual([]);
+    otp.answer();
+    number.answer();
+    await settled();
+
+    expect(posts).toEqual(['other b=1234', 'form a=7 action=save']);
+  });
+
+  it('port: a field that joins the form while its submit is held is waited for', async () => {
+    const [number, otp] = [add('number', 'a'), add('otp', 'b', { form: formOf('other') })];
+    const posts = recordPosts();
+    number.type('7');
+    otp.type('1234');
+
+    press();
+    document.getElementById('go')!.before(otp.element);
+    number.answer();
+    await settled();
+    expect(posts).toEqual([]);
+    otp.answer();
+    await settled();
+
+    expect(posts).toEqual(['form a=7 b=1234 action=save']);
+  });
+
+  for (const how of ['moves to another form', 'is disposed'] as const) {
+    it(`port: a field that ${how} while the submit is held is waited for no longer`, async () => {
+      const [number, otp] = [add('number', 'a', { required: true }), add('otp', 'b')];
+      const posts = recordPosts();
+      number.type('7');
+      otp.type('1234');
+
+      press();
+      if (how === 'is disposed') {
+        otp.handle.dispose();
+        otp.element.remove();
+      } else {
+        formOf('other').append(otp.element);
+      }
+      await settled();
+      expect(posts).toEqual([]);
+      number.answer();
+      await settled();
+
+      expect(posts).toEqual(['form a=7 action=save']);
+    });
+  }
+
+  // A lost circuit disposes each handle in turn (`disposeOnLost`), and no answer comes.
+  it('port: a held submit goes once the last field that holds it lost its connection', async () => {
+    const [first, second] = [add('number', 'a'), add('number', 'b')];
+    const posts = recordPosts();
+    first.type('7');
+    second.type('8');
+
+    press();
+    first.handle.dispose();
+    await settled();
+    expect(posts).toEqual([]);
+    second.handle.dispose();
+    await settled();
+
+    expect(posts).toEqual(['form a= b= action=save']);
+  });
+
+  // The second round of the typing review, R2-3: a connection that drops takes a report or its answer with it, and the hold
+  // waited for an answer that never came.
+  it.each(['number', 'otp'] as const)('port: a submit held behind a report the connection lost goes once the report was sent again, %s', async (kind) => {
+    vi.useFakeTimers();
+    const field = add(kind, 'a', { required: true });
+    const posts = recordPosts();
+    const before = field.sent().length;
+    field.type(kind === 'otp' ? '1234' : '7');
+    press();
+    vi.advanceTimersByTime(1999);
+    expect(field.sent().length).toBe(before + 1);
+
+    vi.advanceTimersByTime(1000);
+    const [first, again] = field.sent().slice(before);
+    expect(again).toBe(first);
+    // The other half of a lost answer is the `form` module's write of the hidden input.
+    field.answer({ write: false });
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(posts).toEqual([kind === 'otp' ? 'form a=1234 action=save' : 'form a=7 action=save']);
+  });
+
+  // The third round, R3-2: nothing but a submit or the next edit sent a lost report again, so a code whose last digit the
+  // connection took stayed on the page as it was, and AutoSubmit never came.
+  it.each(kinds)('port: a report the connection lost is sent again by itself until it is answered, and not once the field has gone, %s', (kind) => {
+    vi.useFakeTimers();
+    const field = add(kind, 'a');
+    const before = field.sent().length;
+    const sent = () => field.sent().slice(before).map((revision) => revision - before);
+    field.type('7');
+    vi.advanceTimersByTime(1999);
+    expect(sent()).toEqual([1]);
+
+    vi.advanceTimersByTime(2500);
+    expect(sent()).toEqual([1, 1, 1]);
+    field.answer();
+    vi.advanceTimersByTime(9000);
+    expect(sent()).toEqual([1, 1, 1]);
+
+    field.type('78');
+    field.handle.dispose();
+    vi.advanceTimersByTime(9000);
+    expect(sent()).toEqual([1, 1, 1, 2]);
+  });
+
+  // The third round, R3-1: the answer to the last digit went with the connection, and the `form` module's write with it. The
+  // answer to the blur covers both reports, so nothing was sent again, and the form posted the number from before the digit.
+  it('port: a value the hidden input never got is written when the wait for it ends', () => {
+    vi.useFakeTimers();
+    const number = add('number', 'a', { required: true });
+    const posts = recordPosts();
+    number.type('7');
+    number.answer();
+    number.type('78');
+    number.answer({ write: false });
+
+    press();
+    vi.advanceTimersByTime(HELD_SUBMIT_BOUND_MS);
+
+    expect(posts).toEqual(['form a=78 action=save']);
+  });
+
+  it('port: a value C# wrote to the hidden input meanwhile stays when that wait ends', () => {
+    vi.useFakeTimers();
+    const number = add('number', 'a', { required: true });
+    const posts = recordPosts();
+    number.type('7');
+    number.answer({ write: false });
+    // A step button's value, whose update names no hidden value.
+    number.hidden.value = '8';
+
+    press();
+    vi.advanceTimersByTime(HELD_SUBMIT_BOUND_MS);
+
+    expect(posts).toEqual(['form a=8 action=save']);
+  });
+
+  it('port: a report that is answered is not sent again while a person types on', () => {
+    vi.useFakeTimers();
+    const field = add('number', 'a');
+    recordPosts();
+    press();
+    for (const value of ['7', '78', '789', '7890']) {
+      field.type(value);
+      press();
+      vi.advanceTimersByTime(900);
+      field.answer();
+    }
+    vi.advanceTimersByTime(9000);
+
+    expect(field.sent()).toEqual([1, 2, 3, 4]);
+  });
+
+  // R2-4: the browser checks a held submit when it goes, and focuses the control it refuses.
+  describe('a held submit the browser refuses', () => {
+    function refusable() {
+      const field = add('otp', 'a', { required: true });
+      field.type('1234');
+      field.answer();
+      field.type('123');
+      const reported = vi.spyOn(formOf('form'), 'requestSubmit');
+      return { field, reported };
+    }
+
+    function cut(field: Field) {
+      const slot = field.element.querySelectorAll('input')[3]!;
+      field.hidden.value = '123';
+      slot.value = '';
+      field.answer({ write: false });
+    }
+
+    it.each([
+      ['typed on', () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '5', bubbles: true }))],
+      ['pressed elsewhere', () => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))],
+      ['put the focus into a text without either', () => document.querySelector<HTMLInputElement>('#form input')!.focus()],
+    ])('port: leaves the focus to a person who %s', async (_, goOn) => {
+      const posts = recordPosts();
+      const { field, reported } = refusable();
+      press();
+      goOn();
+      cut(field);
+      await settled();
+
+      expect(posts).toEqual([]);
+      expect(reported).not.toHaveBeenCalled();
+    });
+
+    it('port: is refused with the browser\'s message for a person who waits', async () => {
+      const posts = recordPosts();
+      const { field, reported } = refusable();
+      press();
+      cut(field);
+      await settled();
+
+      expect(posts).toEqual([]);
+      expect(reported).toHaveBeenCalledTimes(1);
+    });
+
+    it('port: goes unchecked when its button asks for no check, also for a person who typed on', async () => {
+      const { field, reported } = refusable();
+      const button = document.getElementById('go') as HTMLButtonElement;
+      button.formNoValidate = true;
+      press();
+      document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '5', bubbles: true }));
+      cut(field);
+      await settled();
+
+      expect(reported).toHaveBeenCalledExactlyOnceWith(button);
+    });
+
+    it('port: goes all the same when it is valid and the person typed on', async () => {
+      const field = add('number', 'a', { required: true });
+      const posts = recordPosts();
+      field.type('7');
+      press();
+      document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+      field.answer();
+      await settled();
+
+      expect(posts).toEqual(['form a=7 action=save']);
+    });
+  });
+
+  // The review's third P3 group: by the time the submit goes, the button can be another than it was at the press.
+  for (const { how, change, expected } of [
+    { how: 'is disabled', change: (button: HTMLButtonElement) => (button.disabled = true), expected: 'form a=7 action=save' },
+    { how: 'submits no more', change: (button: HTMLButtonElement) => (button.type = 'button'), expected: 'form a=7' },
+    { how: 'left the form', change: (button: HTMLButtonElement) => button.remove(), expected: 'form a=7' },
+  ]) {
+    it(`port: a held submit whose button ${how} goes`, async () => {
+      const field = add('number', 'a');
+      const posts = recordPosts();
+      const button = document.getElementById('go') as HTMLButtonElement;
+      field.type('7');
+      press();
+      change(button);
+      const disabled = button.disabled;
+      field.answer();
+      await settled();
+
+      expect(posts).toEqual([expected]);
+      expect(button.disabled).toBe(disabled);
+    });
+  }
+
+  it('port: a submit the page prevented is not held, and goes nowhere', async () => {
+    // A listener added before the field's own on the same target has its say first.
+    window.addEventListener('submit', (event) => event.preventDefault(), { capture: true, once: true });
+    const field = add('number', 'a');
+    const posts = recordPosts();
+    field.type('7');
+    press();
+    field.answer();
+    await settled();
+
+    expect(posts).toEqual([]);
+  });
+
+  it('port: a held submit of a form taken out of the page goes nowhere', async () => {
+    const field = add('number', 'a');
+    const posts = recordPosts();
+    const form = formOf('form');
+    const requested = vi.spyOn(form, 'requestSubmit');
+    field.type('7');
+    press();
+    form.remove();
+    field.answer();
+    await settled();
+
+    expect(posts).toEqual([]);
+    expect(requested).not.toHaveBeenCalled();
+  });
+
+  it('port: AutoSubmit waits for the other field, and not for its own', async () => {
+    const [number, otp] = [add('number', 'a', { required: true }), add('otp', 'b', { required: true })];
+    const posts = recordPosts();
+    number.type('7');
+    otp.type('1234');
+
+    otp.answer({ submitRevision: 1, submitValue: '1234' });
+    otp.type('1235');
+    otp.answer();
+    await settled();
+    expect(posts).toEqual([]);
+    number.answer();
+    await settled();
+
+    expect(posts).toEqual(['form a=7 b=1234']);
+  });
+});
+
+// ADR 04 Amendments 2026-12-25, "what comes behind a submission that waits". In Base UI the form has been sent by then.
+describe('held-submit: what comes behind a held submit', () => {
+  /** Adds a control behind the form, and records each event of a press or a key that it gets. */
+  function control<T extends HTMLElement>(element: T, heard: string[]): T {
+    document.body.append(element);
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'keydown', 'keyup']) {
+      element.addEventListener(type, () => heard.push(type));
+    }
+    return element;
+  }
+  const button = (type = 'button') => Object.assign(document.createElement('button'), { type });
+  const pointer = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+  const pressOn = (element: Element) => pointer.map((type) => element.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, composed: true })));
+  const keyOn = (element: Element, key: string) => ['keydown', 'keyup'].map((type) => element.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true, composed: true })));
+
+  it('port: an edit goes to C# once the submission has gone, and into the next one', async () => {
+    const number = add('number', 'a');
+    const posts = recordPosts();
+    number.type('7');
+    press();
+    number.type('78');
+    press();
+    expect(number.sent()).toHaveLength(1);
+
+    number.answer({ value: '7' });
+    await settled();
+    expect(posts).toEqual(['form a=7 action=save']);
+    expect(number.sent()).toHaveLength(2);
+    number.answer();
+    await settled();
+
+    expect(posts).toEqual(['form a=7 action=save', 'form a=78 action=save']);
+  });
+
+  // C# takes a report behind a later one for one it has had.
+  it('port: what the field reports as the browser refuses the submission comes behind the edits that wait', async () => {
+    const number = add('number', 'a');
+    vi.spyOn(formOf('form'), 'requestSubmit').mockImplementationOnce(() => number.element.querySelector('input')!.dispatchEvent(new FocusEvent('blur')));
+    number.type('7');
+    press();
+    number.type('78');
+    const [first] = number.told();
+
+    number.answer({ value: '7' });
+    await settled();
+
+    expect(number.told()).toEqual([first!, first! + 1, first! + 2]);
+  });
+
+  it('port: a code changed behind a submission goes as it was, also where the browser checks its slots', async () => {
+    const otp = add('otp', 'a', { required: true });
+    const posts = recordPosts();
+    otp.type('1234');
+    press();
+    otp.type('123');
+    const slot = otp.element.querySelectorAll('input')[3]!;
+    slot.value = '';
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
+    const sent = otp.sent().length;
+
+    otp.answer({ value: '1234' });
+    await settled();
+
+    expect(posts).toEqual(['form a=1234 action=save']);
+    expect(otp.sent().length).toBeGreaterThan(sent);
+  });
+
+  it("port: a press on a control comes behind the submission, and is the control's own again", async () => {
+    const number = add('number', 'a');
+    const heard = recordPosts();
+    const [own, box] = [control(button(), heard), control(Object.assign(document.createElement('input'), { type: 'checkbox' }), heard)];
+    number.type('7');
+    press();
+
+    pressOn(own);
+    box.click();
+    expect([heard, box.checked]).toEqual([[], false]);
+    number.answer();
+    await settled();
+
+    expect([heard, box.checked]).toEqual([['form a=7 action=save', ...pointer, 'click'], true]);
+    // Nothing waits any more.
+    own.click();
+    expect(heard.at(-1)).toBe('click');
+    expect(heard).toHaveLength(8);
+  });
+
+  it('port: a submission behind such a press comes after it, and one with nothing before it goes with the held one', async () => {
+    const number = add('number', 'a');
+    const heard = recordPosts();
+    const own = control(button(), heard);
+    number.type('7');
+    press();
+    press();
+    own.click();
+    press();
+
+    number.answer();
+    await settled();
+
+    expect(heard).toEqual(['form a=7 action=save', 'click', 'form a=7 action=save']);
+  });
+
+  // ADR 04 Amendments 2026-12-26, "the keys behind a press that waited for a submission": a list's trigger opens on the mousedown, and asks for it a
+  // frame later, as Base UI's does. No person presses a key within that frame, but the line ran both in one task, and an arrow opened the list itself.
+  it('port: a key behind such a press comes a frame after it, and so does one pressed in that frame', async () => {
+    const number = add('number', 'a');
+    const heard = recordPosts();
+    const own = control(button(), heard);
+    own.addEventListener('mousedown', () => requestAnimationFrame(() => heard.push('opens')));
+    number.type('7');
+    press();
+    pressOn(own);
+    keyOn(own, 'ArrowDown');
+
+    number.answer();
+    await vi.waitFor(() => expect(heard).toContain('click'), { interval: 1 });
+    expect(keyOn(own, 'Home')).toEqual([false, true]);
+    expect(heard).toEqual(['form a=7 action=save', ...pointer]);
+
+    await vi.waitFor(() => expect(heard).toHaveLength(11));
+    expect(heard).toEqual(['form a=7 action=save', ...pointer, 'opens', 'keydown', 'keyup', 'keydown', 'keyup']);
+    // Nothing waits any more.
+    expect(keyOn(own, 'End')).toEqual([true, true]);
+    expect(heard).toHaveLength(13);
+  });
+
+  it('port: a press behind such a press comes a frame after it', async () => {
+    const number = add('number', 'a');
+    const heard = recordPosts();
+    const own = control(button(), heard);
+    own.addEventListener('mousedown', () => requestAnimationFrame(() => heard.push('opens')));
+    number.type('7');
+    press();
+    pressOn(own);
+    pressOn(own);
+
+    number.answer();
+
+    await vi.waitFor(() => expect(heard).toHaveLength(13));
+    expect(heard).toEqual(['form a=7 action=save', ...pointer, 'opens', ...pointer, 'opens']);
+  });
+
+  it.each([
+    ['Enter', ['keydown', 'click', 'keyup']],
+    [' ', ['keydown', 'keyup', 'click']],
+    ['ArrowDown', ['keydown', 'keyup']],
+  ])('port: the key "%s" on a control comes behind the submission', async (key, events) => {
+    const number = add('number', 'a');
+    const heard = recordPosts();
+    const [own, part] = [control(button(), heard), control(Object.assign(document.createElement('span'), { role: 'checkbox', tabIndex: 0 }), heard)];
+    number.type('7');
+    press();
+
+    expect(keyOn(own, key)[0]).toBe(false);
+    keyOn(part, key);
+    expect(heard).toEqual([]);
+    number.answer();
+    await settled();
+
+    expect(heard).toEqual(['form a=7 action=save', ...events, 'keydown', 'keyup']);
+  });
+
+  it('port: a key whose handler prevents it presses nothing behind the submission either', async () => {
+    const number = add('number', 'a');
+    const heard = recordPosts();
+    const own = control(button(), heard);
+    own.addEventListener('keydown', (event) => event.preventDefault());
+    number.type('7');
+    press();
+
+    keyOn(own, ' ');
+    keyOn(own, 'Enter');
+    number.answer();
+    await settled();
+
+    expect(heard).toEqual(['form a=7 action=save', 'keydown', 'keyup', 'keydown', 'keyup']);
+  });
+
+  it("port: a press on a text, the browser's own keys and an item another part chooses wait for nothing", () => {
+    const number = add('number', 'a');
+    const heard: string[] = [];
+    const [text, area, range, own, item] = [
+      control(document.createElement('input'), heard),
+      control(document.createElement('textarea'), heard),
+      control(Object.assign(document.createElement('input'), { type: 'range' }), heard),
+      control(button(), heard),
+      control(Object.assign(document.createElement('div'), { role: 'option' }), heard),
+    ];
+    number.type('7');
+    press();
+
+    pressOn(text);
+    keyOn(area, 'Enter');
+    keyOn(range, 'ArrowRight');
+    keyOn(own, 'Tab');
+    keyOn(own, 'Escape');
+    own.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', ctrlKey: true, bubbles: true }));
+    item.click();
+
+    expect(heard).toEqual([...pointer, ...Array.from({ length: 4 }, () => ['keydown', 'keyup']).flat(), 'keydown', 'click']);
+  });
+
+  it('port: a press that began before the submission ends without waiting', () => {
+    const number = add('number', 'a');
+    const heard: string[] = [];
+    const own = control(button(), heard);
+    number.type('7');
+    own.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    press();
+    own.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }));
+
+    expect(heard).toEqual(['pointerdown', 'pointerup']);
+  });
+
+  it('port: a control that has gone gets nothing, and what waits goes no later than its bound', () => {
+    vi.useFakeTimers();
+    const number = add('number', 'a');
+    const heard = recordPosts();
+    const [own, gone] = [control(button(), heard), control(button(), heard)];
+    number.type('7');
+    press();
+    gone.click();
+    own.click();
+    number.type('78');
+    gone.remove();
+
+    vi.advanceTimersByTime(BEHIND_SUBMIT_BOUND_MS - 1);
+    // The report without an answer is sent again meanwhile.
+    expect([heard, new Set(number.sent()).size]).toEqual([[], 1]);
+    vi.advanceTimersByTime(1);
+    expect([heard, new Set(number.sent()).size]).toEqual([['click'], 2]);
+    own.click();
+    expect(heard).toEqual(['click', 'click']);
+  });
+
+  it('port: an edit that waits for a submission goes nowhere once its field has gone', async () => {
+    const [number, other] = [add('number', 'a'), add('number', 'b')];
+    const posts = recordPosts();
+    number.type('7');
+    press();
+    other.type('5');
+    other.handle.dispose();
+
+    number.answer();
+    await settled();
+
+    expect([posts, other.sent()]).toEqual([['form a=7 b= action=save'], []]);
+  });
+});
+
+// The library's Form asks C# before a submission goes ahead, and issues the confirmed one again itself.
+describe('held-submit: in a Form', () => {
+  /** Attaches the `form` module to the form; each call C# gets waits for `answer`. */
+  function attachForm() {
+    const calls: string[] = [];
+    const waiting: ((answer: string) => void)[] = [];
+    const twin: DotNetTwin = {
+      invokeMethod<T>(): T {
+        throw new Error('The current dispatcher does not support synchronous calls from JS to .NET.');
+      },
+      invokeMethodAsync<T>(method: string): Promise<T> {
+        if (!method.startsWith('OnSubmit')) {
+          return Promise.resolve(undefined as T);
+        }
+        calls.push(method);
+        return new Promise<T>((resolve) => waiting.push((answer) => resolve(answer as T)));
+      },
+    };
+    const form = formOf('form');
+    form.noValidate = true;
+    handles.push(attachFormModule(form, JSON.stringify({ submit: { token: 'held-submit' } }), twin));
+    return {
+      calls,
+      async answer(verdict: 'proceed' | 'submit' | 'blocked') {
+        waiting.shift()!(JSON.stringify({ verdict }));
+        await settled();
+      },
+    };
+  }
+
+  it('port: the submission C# confirmed goes out once, whatever was typed since', async () => {
+    const { calls, answer } = attachForm();
+    const [number, otp] = [add('number', 'a'), add('otp', 'b')];
+    const posts = recordPosts();
+    number.type('7');
+    otp.type('1234');
+
+    press();
+    number.answer();
+    otp.answer();
+    await settled();
+    expect(calls).toEqual(['OnSubmitRequest']);
+    await answer('proceed');
+    number.type('78');
+    await answer('submit');
+    expect(posts).toEqual(['form a=7 b=1234 action=save']);
+    number.answer();
+    await settled();
+
+    expect(calls).toEqual(['OnSubmitRequest', 'OnSubmitCommit']);
+    expect(posts).toHaveLength(1);
+  });
+
+  it('port: a submission made while the confirmed one is on its way waits for its own answers', async () => {
+    const { calls, answer } = attachForm();
+    const number = add('number', 'a');
+    const posts = recordPosts();
+    number.type('7');
+    press();
+    number.answer();
+    await settled();
+
+    number.type('78');
+    press();
+    await answer('proceed');
+    await answer('submit');
+    expect(posts).toEqual(['form a=7 action=save']);
+    number.answer();
+    await settled();
+    expect(calls).toEqual(['OnSubmitRequest', 'OnSubmitCommit', 'OnSubmitRequest']);
+    await answer('proceed');
+    await answer('submit');
+
+    expect(posts).toEqual(['form a=7 action=save', 'form a=78 action=save']);
+  });
+
+  it('port: a submit started by the confirmed one is held for what was typed since', async () => {
+    const { calls, answer } = attachForm();
+    const number = add('number', 'a');
+    const posts = recordPosts();
+    const form = formOf('form');
+    let again = true;
+    form.addEventListener('submit', (event) => {
+      if (!event.defaultPrevented && again) {
+        again = false;
+        form.requestSubmit();
+      }
+    });
+    number.type('7');
+    press();
+    number.answer();
+    await settled();
+    number.type('78');
+    await answer('submit');
+
+    expect(calls).toEqual(['OnSubmitRequest']);
+    number.answer();
+    await settled();
+    expect(calls).toEqual(['OnSubmitRequest', 'OnSubmitRequest']);
+    expect(posts).toEqual(['form a=7 action=save']);
+  });
+});

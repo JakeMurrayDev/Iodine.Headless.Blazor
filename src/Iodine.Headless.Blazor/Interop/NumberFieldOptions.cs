@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Iodine.Headless.Blazor.Interop;
 
 // ADR 04 §1 (the `number-field` component module) and Amendments 2026-11-18; issue 277, design points 2 (b) and 7 (a),
@@ -16,6 +18,19 @@ internal sealed record NumberFieldOptions : TwinOptions
     /// <value>The revision; 0 before any report.</value>
     public int Revision { get; init; }
 
+    // NUM-EVT-15, note of 2026-12-16. Sent with a text C# changed by itself, so an update that only echoes an edit stays small.
+    /// <summary>
+    /// Gets the number of times C# changed the text by itself, or <see langword="null"/> when that did not change. An edit
+    /// names the one the input showed, so C# knows whether the person saw the text it has.
+    /// </summary>
+    /// <value>The count; 0 for the text of the first render.</value>
+    public int? Version { get; init; }
+
+    // NUM-EVT-16, NUM-KEY-01.
+    /// <summary>Gets the caret or selection in the text, or <see langword="null"/> for a caret at its end.</summary>
+    /// <value>The index the selection starts from and the caret's, sent with <see cref="Version"/>.</value>
+    public int[]? Caret { get; init; }
+
     // ADR 16 rule 7: the input role's configuration travels apart, at attach and when it changes, so a step's update carries
     // only the text and the revision.
     /// <summary>Gets the input role's configuration, or <see langword="null"/> to keep the last one the module received.</summary>
@@ -28,6 +43,13 @@ internal sealed record NumberFieldOptions : TwinOptions
     /// <summary>Gets the hidden input's value, or <see langword="null"/> to keep the last one the module received.</summary>
     /// <value>The serialized value C# holds, sent when it changes.</value>
     public string? Hidden { get; init; }
+
+    // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): the renderer created the input's new element with
+    // the text frozen at the first attach, which is no text the person typed. Sent only with the attach of a moved handle.
+    /// <summary>Gets a value indicating whether the attach is to the element the part was given in place of its old one.</summary>
+    /// <value><see langword="true"/> for a moved handle's attach, whose element shows <see cref="Value"/> from then on.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Moved { get; init; }
 }
 
 // NUM-KEY-02, NUM-KEY-07, NUM-KEY-09, NUM-KEY-11, NUM-PTR-07, NUM-PTR-09, NUM-EDGE-03 (decision 7 (a); issue 277, 6b).

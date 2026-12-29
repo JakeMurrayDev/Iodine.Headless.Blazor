@@ -85,7 +85,7 @@ public sealed class NumberFieldConsumerVetoTests : IDisposable
         Assert.Empty(changes);
         Assert.Equal(5, cut.Instance.CurrentValue);
         // The report's revision is echoed with the unchanged text, so the module takes C#'s next text.
-        Assert.Equal("""{"value":"5","revision":1}""", test.NumberFieldOptions[^1]);
+        Assert.Equal("""{"value":"5","revision":1,"hidden":"5"}""", test.NumberFieldOptions[^1]);
     }
 
     [Fact(DisplayName = "port: on Server a blur Blazor dispatched before the module's report keeps the report from committing (F9, NUM-EVT-14)")]
@@ -97,7 +97,7 @@ public sealed class NumberFieldConsumerVetoTests : IDisposable
         await test.ChangeAsync(cut, "7");
 
         await cut.InvokeAsync(() => cut.Find("input[type=text]").Blur());
-        await test.BlurAsync(cut, "7", revision: 2);
+        await test.BlurAsync(cut, "7");
 
         Assert.Equal(1, calls);
         Assert.Empty(commits);

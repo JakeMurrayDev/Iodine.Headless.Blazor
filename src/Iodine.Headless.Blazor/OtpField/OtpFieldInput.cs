@@ -164,6 +164,12 @@ public sealed partial class OtpFieldInput : PartBase<OtpFieldInputState>
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         await listItem!.AfterRenderAsync(Element);
+        // The part can go while the browser answers: what follows would attach a behavior nothing disposes, to no element.
+        if (IsDisposed)
+        {
+            return;
+        }
+
         await SyncLabelHandleAsync();
     }
 

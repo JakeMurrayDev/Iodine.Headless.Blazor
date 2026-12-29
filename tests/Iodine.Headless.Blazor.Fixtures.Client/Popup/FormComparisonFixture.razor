@@ -1,0 +1,309 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.PopupFixtures
+@using Iodine.Headless.Blazor
+@using Iodine.Headless.Blazor.Fixtures.Client.ComboboxFixtures
+@inherits ComboboxL4FixtureBase
+
+@*
+    The `form-comparison` page of the comparison with WebAssembly (tests/comparison/CONTEXT.md): one part of `case` in a form, among the controls a person
+    goes to before and after it. `popup.reopen.spec.ts` presses its triggers. The cases, each with what it records:
+    - `select` (`value`, `multiple`): a Select named `city` (`value-changes`);
+    - `menu`: a Menu with items, a checkbox item and a submenu; `menu-filter`: a Menu with a filter (`clicks`: the items run, in order);
+    - `menubar`: a Menubar whose first menu has two items and whose second has one (`clicks`);
+    - `popover`, `dialog`: with a field (`inside`) and a Close in the popup; `dialog-select`: a Select at the end of a Dialog;
+    - `number` (`max`): a NumberField named `amount` that starts at 5, with its step buttons (`value-changes`);
+    - `boxes` (`cancel`: the page refuses each change; `keep`: it doesn't apply it; `off`: the boxes send "no" while unchecked): a Checkbox, a Switch and
+      a RadioGroup, with a CheckboxGroup whose parent box (`all`) checks every other one (`value-changes`);
+    - `slider` (`cancel`, `keep`): a Slider named `volume` from 0 to 10 that starts at 2, whose `track` has 5 in its middle (`value-changes`);
+    - `input`: an Input named `note` whose text the page holds (`value-changes`).
+    With `own` the page holds the number too, and its button `set` gives it and the text a value: 40 and "set".
+    `saved` records what the page has been told of the value as C# hears of a submit.
+*@
+<FixtureContainer Name="form-comparison" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync" data-open-changes="@OpenChanges" @attributes="Records">
+    @* Nearer to the top than 20 px a Select's list opens beside its trigger, which WebKit's smaller controls were. *@
+    <form style="margin-top: 40px" @onsubmit="@(() => Record("saved", told))" @onsubmit:preventDefault>
+        <input data-testid="other" />
+        <button type="button" data-testid="plain">Plain</button>
+        <span data-testid="text">Text, which takes no focus</span>
+        @switch (Case)
+        {
+            case "select":
+                @City
+                break;
+            case "menu":
+                <MenuRoot TPayload="NoPayload" @ref="menu" OnOpenChange="RecordOpenChange">
+                    <MenuTrigger data-testid="trigger">Menu</MenuTrigger>
+                    <MenuPortal>
+                        <MenuPositioner>
+                            <MenuPopup data-testid="menu">
+                                <MenuItem OnClick="@(() => Clicked("New"))">New</MenuItem>
+                                <MenuItem OnClick="@(() => Clicked("Open"))">Open</MenuItem>
+                                <MenuSubmenuRoot>
+                                    <MenuSubmenuTrigger data-testid="share">Share</MenuSubmenuTrigger>
+                                    <MenuPortal>
+                                        <MenuPositioner>
+                                            <MenuPopup data-testid="submenu">
+                                                <MenuItem OnClick="@(() => Clicked("Mail"))">Mail</MenuItem>
+                                                <MenuItem OnClick="@(() => Clicked("Chat"))">Chat</MenuItem>
+                                            </MenuPopup>
+                                        </MenuPositioner>
+                                    </MenuPortal>
+                                </MenuSubmenuRoot>
+                                <MenuItem OnClick="@(() => Clicked("Print"))">Print</MenuItem>
+                            </MenuPopup>
+                        </MenuPositioner>
+                    </MenuPortal>
+                </MenuRoot>
+                break;
+            case "menubar":
+                <Menubar>
+                    <MenuRoot TPayload="NoPayload" @ref="menu" OnOpenChange="RecordOpenChange">
+                        <MenuTrigger data-testid="trigger">File</MenuTrigger>
+                        <MenuPortal>
+                            <MenuPositioner>
+                                <MenuPopup data-testid="menu">
+                                    <MenuItem OnClick="@(() => Clicked("New"))">New</MenuItem>
+                                    <MenuItem OnClick="@(() => Clicked("Open"))">Open</MenuItem>
+                                </MenuPopup>
+                            </MenuPositioner>
+                        </MenuPortal>
+                    </MenuRoot>
+                    <MenuRoot TPayload="NoPayload" OnOpenChange="RecordOpenChange">
+                        <MenuTrigger data-testid="edit">Edit</MenuTrigger>
+                        <MenuPortal>
+                            <MenuPositioner>
+                                <MenuPopup data-testid="edit-menu">
+                                    <MenuItem OnClick="@(() => Clicked("Undo"))">Undo</MenuItem>
+                                </MenuPopup>
+                            </MenuPositioner>
+                        </MenuPortal>
+                    </MenuRoot>
+                </Menubar>
+                break;
+            case "menu-filter":
+                <MenuFilterProvider>
+                    <MenuRoot TPayload="NoPayload" @ref="menu" OnOpenChange="RecordOpenChange">
+                        <MenuTrigger data-testid="trigger">Menu</MenuTrigger>
+                        <MenuPortal>
+                            <MenuPositioner>
+                                <MenuPopup data-testid="menu">
+                                    <MenuInput data-testid="filter" aria-label="Filter" />
+                                    <MenuList>
+                                        @foreach (string item in s_cities)
+                                        {
+                                            <MenuItem @key="item" OnClick="@(() => Clicked(item))">@item</MenuItem>
+                                        }
+                                    </MenuList>
+                                </MenuPopup>
+                            </MenuPositioner>
+                        </MenuPortal>
+                    </MenuRoot>
+                </MenuFilterProvider>
+                break;
+            case "popover":
+                <PopoverRoot TPayload="NoPayload" @ref="popover" OnOpenChange="RecordOpenChange">
+                    <PopoverTrigger data-testid="trigger">Popover</PopoverTrigger>
+                    <PopoverPortal>
+                        <PopoverPositioner>
+                            <PopoverPopup data-testid="popup" aria-label="Popover">
+                                <input data-testid="inside" />
+                                <PopoverClose data-testid="close">Close</PopoverClose>
+                            </PopoverPopup>
+                        </PopoverPositioner>
+                    </PopoverPortal>
+                </PopoverRoot>
+                break;
+            case "dialog" or "dialog-select":
+                <DialogRoot TPayload="NoPayload" @ref="dialog" OnOpenChange="RecordOpenChange">
+                    <DialogTrigger data-testid="trigger">Dialog</DialogTrigger>
+                    <DialogPortal>
+                        <DialogPopup data-testid="popup" aria-label="Dialog">
+                            <input data-testid="inside" />
+                            <DialogClose data-testid="close">Close</DialogClose>
+                            @if (Case == "dialog-select")
+                            {
+                                @City
+                            }
+                        </DialogPopup>
+                    </DialogPortal>
+                </DialogRoot>
+                break;
+            case "number":
+                @if (QueryFlag("own") == true)
+                {
+                    <NumberFieldRoot @ref="number" Name="amount" Value="amount" OnValueChange="OnAmount">@Amount</NumberFieldRoot>
+                }
+                else
+                {
+                    <NumberFieldRoot @ref="number" Name="amount" DefaultValue="5" Max="@(Query("max") is { } max ? double.Parse(max, System.Globalization.CultureInfo.InvariantCulture) : null)"
+                                     OnValueChange="OnAmount">@Amount</NumberFieldRoot>
+                }
+
+                break;
+            case "input":
+                <Input @ref="noteInput" name="note" data-testid="note" Value="@note" OnValueChange="@(args => { Told(args.Value, args.Details.Reason); note = args.Value; })" />
+                break;
+            case "boxes":
+                <CheckboxRoot Name="agree" data-testid="checkbox" style="@BoxStyle" aria-label="Agree" UncheckedValue="@Off" Checked="agree" OnCheckedChange="@(args => Box(args, "agree", value => agree = value))" />
+                <SwitchRoot Name="mail" data-testid="switch" style="@BoxStyle" aria-label="Mail" UncheckedValue="@Off" Checked="mail" OnCheckedChange="@(args => Box(args, "mail", value => mail = value))" />
+                <RadioGroup TValue="string" Name="size" Value="size" OnValueChange="OnSize" aria-label="Size">
+                    <RadioRoot TValue="string" Value="@("small")" data-testid="small" style="@BoxStyle" aria-label="Small" />
+                    <RadioRoot TValue="string" Value="@("large")" data-testid="large" style="@BoxStyle" aria-label="Large" />
+                </RadioGroup>
+                <CheckboxGroup AllValues="s_ports" Value="ports" OnValueChange="OnPorts" aria-label="Ports">
+                    <CheckboxRoot Parent="true" data-testid="all" style="@BoxStyle" aria-label="All" />
+                    <CheckboxRoot Name="lima" Value="Lima" data-testid="lima" style="@BoxStyle" aria-label="Lima" />
+                    <CheckboxRoot Name="oslo" Value="Oslo" data-testid="oslo" style="@BoxStyle" aria-label="Oslo" />
+                </CheckboxGroup>
+                break;
+            case "slider":
+                <SliderRoot @ref="slider" Name="volume" Max="10" Value="volume" OnValueChange="OnVolume" aria-label="Volume">
+                    <SliderControl data-testid="track" style="width: 100px; height: 10px">
+                        <SliderTrack style="position: relative; height: 10px"><SliderThumb style="width: 10px; height: 10px" /></SliderTrack>
+                    </SliderControl>
+                </SliderRoot>
+                break;
+        }
+        @if (Case is "number" or "input" && QueryFlag("own") == true)
+        {
+            <button type="button" data-testid="set" @onclick="Set">Set</button>
+        }
+        <input type="checkbox" data-testid="check" />
+        <button type="submit" data-testid="submit">Submit</button>
+    </form>
+</FixtureContainer>
+
+@code {
+    // Without a size a box takes no press.
+    private const string BoxStyle = "display: inline-block; width: 20px; height: 20px";
+
+    private static readonly string[] s_cities = ["Bern", "Oslo", "Lima", "Lisbon", "Bergen", "Lille", "Elis"];
+
+    private static readonly string[] s_ports = ["Lima", "Oslo"];
+
+    private SelectRoot<string>? select;
+    private MenuRoot<NoPayload>? menu;
+    private PopoverRoot<NoPayload>? popover;
+    private DialogRoot<NoPayload>? dialog;
+    private NumberFieldRoot? number;
+    private NumberFieldInput? numberInput;
+    private NumberFieldDecrement? decrement;
+    private NumberFieldIncrement? increment;
+    private SliderRoot? slider;
+    private string told = "nothing";
+    private bool agree;
+    private bool mail;
+    private string size = "small";
+    private IReadOnlyList<string> ports = [];
+    private double volume = 2;
+    private double? amount = 5;
+    private string? note = "a";
+    private Input? noteInput;
+
+    private string? Off => QueryFlag("off") == true ? "no" : null;
+
+    // A press before these have attached does nothing (FLT-PTR-03's row of ADR 01), so the page says when they have.
+    /// <inheritdoc />
+    protected override IEnumerable<Task> Attachments =>
+        new[] { numberInput?.TwinAttached, decrement?.TwinAttached, increment?.TwinAttached, slider?.TwinAttached, noteInput?.TwinAttached }.OfType<Task>();
+
+    private void Told(string? value, EventReason reason)
+    {
+        told = Format(value);
+        Record("value-changes", Entry(value, reason));
+    }
+
+    private void OnAmount(ValueChangeEventArgs<double?> args)
+    {
+        Told(args.Value?.ToString(System.Globalization.CultureInfo.InvariantCulture), args.Details.Reason);
+        amount = args.Value;
+    }
+
+    private void Set() => (amount, note) = (40, "set");
+
+    private RenderFragment Amount =>
+        @<NumberFieldGroup>
+            <NumberFieldDecrement @ref="decrement" data-testid="decrement">-</NumberFieldDecrement>
+            <NumberFieldInput @ref="numberInput" data-testid="input" />
+            <NumberFieldIncrement @ref="increment" data-testid="increment">+</NumberFieldIncrement>
+        </NumberFieldGroup>;
+
+    private void Clicked(string item) => Record("clicks", item);
+
+    private void Box(ValueChangeEventArgs<bool> args, string name, Action<bool> apply)
+    {
+        Told($"{name}={args.Value}", args.Details.Reason);
+        if (QueryFlag("cancel") == true)
+        {
+            args.Details.Cancel();
+        }
+        else if (QueryFlag("keep") != true)
+        {
+            apply(args.Value);
+        }
+    }
+
+    private void OnSize(ValueChangeEventArgs<string> args)
+    {
+        Told(args.Value, args.Details.Reason);
+        if (QueryFlag("cancel") == true)
+        {
+            args.Details.Cancel();
+        }
+        else if (QueryFlag("keep") != true)
+        {
+            size = args.Value!;
+        }
+    }
+
+    private void OnPorts(ValueChangeEventArgs<IReadOnlyList<string>> args)
+    {
+        Told(string.Join(',', args.Value), args.Details.Reason);
+        if (QueryFlag("cancel") == true)
+        {
+            args.Details.Cancel();
+        }
+        else if (QueryFlag("keep") != true)
+        {
+            ports = args.Value;
+        }
+    }
+
+    private void OnVolume(ValueChangeEventArgs<double> args)
+    {
+        Told(args.Value.ToString(System.Globalization.CultureInfo.InvariantCulture), args.Details.Reason);
+        if (QueryFlag("cancel") == true)
+        {
+            args.Details.Cancel();
+        }
+        else if (QueryFlag("keep") != true)
+        {
+            volume = args.Value;
+        }
+    }
+
+    // A Select refuses the parameters of the mode it isn't in.
+    private RenderFragment City => QueryFlag("multiple") == true
+        ? @<SelectRoot TValue="string" @ref="select" Name="city" Multiple="true" OnValuesChange="@(args => Told(string.Join(',', args.Value ?? []), args.Details.Reason))" OnOpenChange="RecordOpenChange">
+            @Cities
+        </SelectRoot>
+        : @<SelectRoot TValue="string" @ref="select" Name="city" DefaultValue="@Query("value")" OnValueChange="@(args => Told(args.Value, args.Details.Reason))" OnOpenChange="RecordOpenChange">
+            @Cities
+        </SelectRoot>;
+
+    private RenderFragment Cities =>
+        @<text>
+            <SelectTrigger TValue="string" data-testid="@(Case == "select" ? "trigger" : "select")"><SelectValue TValue="string" /></SelectTrigger>
+            <SelectPortal>
+                <SelectPositioner>
+                    <SelectPopup data-testid="list">
+                        <SelectList>
+                            @foreach (string city in s_cities)
+                            {
+                                <SelectItem @key="city" TValue="string" Value="city"><SelectItemText>@city</SelectItemText></SelectItem>
+                            }
+                        </SelectList>
+                    </SelectPopup>
+                </SelectPositioner>
+            </SelectPortal>
+        </text>;
+}

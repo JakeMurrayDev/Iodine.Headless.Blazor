@@ -12,7 +12,9 @@ import { delayCircuit, holdCircuit } from './helpers/circuit';
 // Moves: a real mouse where Base UI's title needs only some movement; where it needs exact `movementX`/`movementY` values
 // (NumberFieldScrubArea.test.tsx:14-36), the move is dispatched in the page as Base UI dispatches it, reaching the module's
 // window capture listener the same way (the tests/browser/CONTEXT.md note on in-page PointerEvent dispatches).
-test.use({ channel: 'chromium' });
+// Firefox and WebKit (the cross-browser projects) have no such channel: Firefox grants the lock in its headless build, and the
+// library asks for none on WebKit.
+test.use({ channel: ({ browserName }, use) => use(browserName === 'chromium' ? 'chromium' : undefined) });
 
 async function gotoScrub(page: Page, mode: RenderMode, scrubCase = 'basic') {
   await page.goto(`/${mode}/number-field-scrub?case=${scrubCase}`, { waitUntil: 'commit' });
@@ -119,13 +121,17 @@ test('calls onValueChange while scrubbing and onValueCommitted on pointerup', as
   expect(commit).toBe(changes[changes.length - 1]);
 });
 
-test('ignores pointer movement once the scrub has ended', async ({ page, mode }) => {
+test('ignores pointer movement once the scrub has ended', async ({ page, mode, browserName }) => {
   const { fixture, area, input } = await gotoScrub(page, mode);
 
   await dispatchDown(area);
   await dispatchMove(area, 10);
   await expect(input).toHaveValue('10');
   await dispatchUp(page);
+  if (browserName === 'firefox') {
+    // On Firefox the scrub ends 20 ms after the release (Base UI's rule for its pointer lock), and a move until then counts.
+    await expect(fixture).toHaveAttribute('data-commits', '10/scrub');
+  }
   await dispatchMove(area, 10);
 
   await expect(fixture).toHaveAttribute('data-commits', '10/scrub');
@@ -349,15 +355,34 @@ test('clears the root scrubbing state when the scrub area unmounts mid-scrub', a
 
 // NumberFieldScrubArea.test.tsx:391's React.Activity block, ported (Deliverable 5): re-keying the scrub area tears its
 // handle down and attaches a new one mid-scrub, without a release.
-test('port: does not resume scrubbing when a re-mounted scrub area sees a bare move (NUM-PTR-12, NUM-EDGE-15)', async ({ page, mode }) => {
+test('port: does not resume scrubbing when a re-mounted scrub area sees a bare move (NUM-PTR-12, NUM-EDGE-15)', async ({ page, mode, browserName }) => {
   const { fixture, area, input } = await gotoScrub(page, mode, 'toggle');
+  if (browserName === 'firefox') {
+    await page.mouse.move(5, 5);
+  }
 
   await dispatchDown(area);
   await dispatchMove(area, 10);
   await expect(input).toHaveValue('10');
 
+  if (browserName === 'firefox') {
+    await page.evaluate(() => {
+      (window as unknown as { cursorReturned: Promise<void> }).cursorReturned = new Promise((resolve) => {
+        window.addEventListener('pointermove', (event) => {
+          if (event.isTrusted && document.pointerLockElement === null) {
+            resolve();
+          }
+        });
+      });
+    });
+  }
   await fixture.getByTestId('rekey').dispatchEvent('click');
   await expect(fixture.getByTestId('root')).not.toHaveAttribute('data-scrubbing');
+  // When a pointer lock ends, Firefox returns the cursor with a real move some 10 ms later. A person's next press comes after
+  // it; this title's could come before, and the move of hundreds of pixels would be the new scrub's.
+  if (browserName === 'firefox') {
+    await page.evaluate(() => (window as unknown as { cursorReturned: Promise<void> }).cursorReturned);
+  }
   // No pointer is down anymore, so a bare mouse move must not change the value.
   await page.evaluate(() => window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, movementX: 10 })));
   await dispatchDown(fixture.getByTestId('scrub-area'));
@@ -397,7 +422,8 @@ test('renders when using mouse input', async ({ page, mode }) => {
   await expect(cursor).toHaveCount(1);
   await expect(cursor).toHaveAttribute('role', 'presentation');
   // NUM-DOM-14: in a portal node appended to the body, outside the component's subtree.
-  expect(await cursor.evaluate((element) => [element.parentElement!.hasAttribute('data-base-ui-portal'), element.parentElement!.parentElement === document.body])).toEqual([true, true]);
+  // The portal module moves the node there once it has rendered.
+  await expect.poll(() => cursor.evaluate((element) => [element.parentElement!.hasAttribute('data-base-ui-portal'), element.parentElement!.parentElement === document.body])).toEqual([true, true]);
   await expect(cursor).toHaveCSS('position', 'fixed');
   await expect(cursor).toHaveCSS('pointer-events', 'none');
   await page.mouse.up();

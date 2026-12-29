@@ -1,5 +1,5 @@
 import { type Locator } from '@playwright/test';
-import { test, expect, type Page, type RenderMode } from './helpers';
+import { test, expect, writeClipboard, type Page, type RenderMode } from './helpers';
 import { Fixture } from './helpers/navigation';
 import { delayCircuit } from './helpers/circuit';
 
@@ -46,8 +46,7 @@ function keyDown(input: Locator, key: string): Promise<boolean> {
 
 /** Writes the clipboard and pastes it into the focused input with a real Ctrl/Cmd+V. */
 async function paste(page: Page, text: string) {
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.evaluate((t) => navigator.clipboard.writeText(t), text);
+  await writeClipboard(page, text);
   await page.keyboard.press('ControlOrMeta+v');
 }
 

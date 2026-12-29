@@ -1,8 +1,8 @@
 // L3 (ADR 06 §1): the twin channel of `twin.ts` against the fake twin in its Server form and its `synchronous: true`
 // (WebAssembly) form. Port titles: Base UI has no counterpart.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeTwin } from './test-support/fake-twin';
-import { attachTarget, createTwinChannel, decisionPolicies, disposeOnLost, markRuntime, registerDocument, registerShadowRoot, resetRuntimeMarks, resolveElement, resolveReference, type DotNetTwin } from './twin';
+import { attachTarget, createTwinChannel, decisionPolicies, disposeOnLost, keyedAttach, markRuntime, registerDocument, registerShadowRoot, resetRuntimeMarks, resolveElement, resolveReference, type DotNetTwin } from './twin';
 
 /** Wraps a fake twin so the test can count the synchronous invocations the channel makes. */
 function counting(twin: DotNetTwin): { twin: DotNetTwin; calls: string[] } {
@@ -56,6 +56,176 @@ describe('createTwinChannel', () => {
     expect(channel.decide('select', undefined, 'stop')).toBe('stop');
     expect(channel.lastDecisionWasSynchronous).toBe(false);
     expect(calls).toEqual(['Ping']);
+  });
+});
+
+// The second review of the lost answers, 2026-12-17: a limit of five seconds took a slow server's answer for a lost one, and
+// what the module then did chose or ran the wrong item.
+describe('whenUnanswered and whenAnswering', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function watched(options: { synchronous?: boolean } = {}, running?: string) {
+    const fake = createFakeTwin(options);
+    const channel = createTwinChannel(fake.twin);
+    const unanswered = vi.fn();
+    const send = () => channel.whenUnanswered(channel.report('OnRequest', {}), unanswered, running);
+    return { fake, channel, unanswered, send };
+  }
+
+  it('port: a message lost with the connection is unanswered once C# answers a later question', async () => {
+    const { fake, unanswered, send } = watched();
+    fake.line.set('down');
+    send();
+    await vi.advanceTimersByTimeAsync(12_000);
+    expect(unanswered).not.toHaveBeenCalled();
+
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(unanswered).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([unanswered.mock.calls.length, fake.questions.length]).toEqual([1, 5]);
+  });
+
+  // The third review, 2026-12-17: a page left offline asked every two seconds for as long as it stayed open.
+  it('port: after a minute without an answer the questions come every ten seconds, and every two seconds again after one', async () => {
+    const { fake, unanswered, send } = watched();
+    send();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fake.questions).toHaveLength(1);
+    fake.line.set('down');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fake.questions).toHaveLength(31);
+    await vi.advanceTimersByTimeAsync(600_000);
+    expect([fake.questions.length, unanswered.mock.calls.length]).toEqual([91, 0]);
+
+    // The message was received, so it takes six answers: the first after ten seconds at most, the others two seconds apart.
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(17_900);
+    expect([fake.questions.length, unanswered.mock.calls.length]).toEqual([95, 0]);
+    await vi.advanceTimersByTimeAsync(2_200);
+    expect([fake.questions.length, unanswered.mock.calls.length]).toEqual([96, 1]);
+  });
+
+  it('port: a message a slow server has not taken yet is waited for, however long it takes', async () => {
+    const { fake, unanswered, send } = watched();
+    fake.line.set('slow');
+    const stop = send();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(unanswered).not.toHaveBeenCalled();
+
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(unanswered).not.toHaveBeenCalled();
+
+    stop();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([unanswered.mock.calls.length, fake.questions.length]).toEqual([0, 28]);
+  });
+
+  it('port: a watch that was stopped hears no answer to the question under way', async () => {
+    const { fake, unanswered, send } = watched();
+    fake.line.set('down');
+    const stop = send();
+    fake.line.set('slow');
+    await vi.advanceTimersByTimeAsync(6_000);
+    stop();
+
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect([unanswered.mock.calls.length, fake.questions.length]).toEqual([0, 1]);
+  });
+
+  it('port: a message C# took whose answer is still missing after further questions is unanswered', async () => {
+    const { unanswered, send } = watched();
+    send();
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(unanswered).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(unanswered).toHaveBeenCalledTimes(1);
+  });
+
+  it('port: a message C# still runs is waited for, and one that is neither running nor settled is unanswered', async () => {
+    const { fake, unanswered, send } = watched({}, 'Running');
+    fake.line.set('down');
+    send();
+    fake.line.set('up');
+    fake.running = true;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(unanswered).not.toHaveBeenCalled();
+
+    fake.running = false;
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(unanswered).toHaveBeenCalledTimes(1);
+    expect(new Set(fake.questions)).toEqual(new Set(['Running']));
+  });
+
+  it('port: a twin disposed meanwhile refuses the question, which answers it', async () => {
+    const { fake, unanswered, send } = watched();
+    fake.line.set('down');
+    send();
+    vi.spyOn(fake.twin, 'invokeMethodAsync').mockRejectedValue(new Error('There was an exception invoking \'Ping\'.'));
+
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(unanswered).toHaveBeenCalledTimes(1);
+  });
+
+  it('port: a wait that has gone wrong ends after five seconds, on a server that is seconds behind once it answers again', async () => {
+    for (const { synchronous, state, until, questions } of [
+      { synchronous: true, state: 'up', until: 5_000, questions: 0 },
+      { synchronous: false, state: 'up', until: 5_000, questions: 4 },
+      // The four asked while it was behind are answered at once, which counts as one answer: three round trips follow.
+      { synchronous: false, state: 'slow', until: 12_000, questions: 7 },
+    ] as const) {
+      const { fake, channel } = watched({ synchronous });
+      const ended = vi.fn();
+      fake.line.set(state);
+      channel.whenAnswering(ended);
+      channel.whenAnswering(() => expect.unreachable())();
+      await vi.advanceTimersByTimeAsync(until - 1);
+      expect(ended).not.toHaveBeenCalled();
+
+      fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(1);
+      expect([state, ended.mock.calls.length, vi.getTimerCount(), fake.questions.length]).toEqual([state, 1, 0, questions]);
+    }
+  });
+
+  it('port: the questions a server that was behind answers all at once count as one round trip', async () => {
+    const { fake, channel } = watched();
+    const ended = vi.fn();
+    fake.line.set('slow');
+    channel.whenAnswering(ended);
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    // It takes what came in so far, and is behind again.
+    fake.line.set('up');
+    fake.line.set('slow');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(ended).not.toHaveBeenCalled();
+
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ended).toHaveBeenCalledTimes(1);
+  });
+
+  it('port: WebAssembly, which loses nothing, is asked nothing', async () => {
+    const { fake, unanswered, send } = watched({ synchronous: true });
+    send();
+
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect([unanswered.mock.calls.length, fake.questions.length, vi.getTimerCount()]).toEqual([0, 0, 0]);
   });
 });
 
@@ -187,6 +357,28 @@ describe('disposeOnLost', () => {
     await settle();
 
     expect(disposals).toHaveBeenCalledTimes(1);
+  });
+
+  // The third round of the typing review, R3-6: a field sends a lost report again every two seconds while the connection is down.
+  it('port: a report that fails is an uncaught error once, not each time it is sent again', async () => {
+    const reported = vi.fn();
+    vi.stubGlobal('reportError', reported);
+    const channel = createTwinChannel({
+      invokeMethod<T>(): T {
+        throw new Error('The current dispatcher does not support synchronous calls from JS to .NET.');
+      },
+      invokeMethodAsync<T>(): Promise<T> {
+        return Promise.reject(new Error("Cannot send data if the connection is not in the 'Connected' State."));
+      },
+    });
+
+    channel.report('OnEdit', {});
+    channel.report('OnEdit', {}, true);
+    channel.report('OnEdit', {}, true);
+    await settle();
+
+    expect(reported).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
   });
 
   it('port: without a channel the handle is returned as it is', () => {
@@ -323,5 +515,157 @@ describe('runtime marks', () => {
     markRuntime('server', null);
 
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+// Issue 549 (decision record 21): the server sends an attach or an update again when the connection took it or its answer, with
+// one argument more. The page takes each once: an attach sent again for a handle it made returns that handle, and an update sent
+// again with what the handle last applied changes nothing.
+describe('keyedAttach', () => {
+  interface Made {
+    id: number;
+    updates: unknown[][];
+    disposed: boolean;
+    update(...args: unknown[]): void;
+    dispose(): void;
+  }
+
+  function module() {
+    const made: Made[] = [];
+    const calls: unknown[][] = [];
+    const attach = keyedAttach((...args: unknown[]): Made => {
+      calls.push(args);
+      const handle: Made = {
+        id: made.length,
+        updates: [],
+        disposed: false,
+        update(...update: unknown[]) {
+          handle.updates.push(update);
+        },
+        dispose() {
+          handle.disposed = true;
+        },
+      };
+      made.push(handle);
+      return handle;
+    });
+    return { attach: attach as (...args: unknown[]) => Made, made, calls };
+  }
+
+  const twin = (id: number) => ({ _id: id }) as unknown as DotNetTwin;
+
+  it('port: an attach sent again for a handle the page made returns that handle, and makes none', () => {
+    const { attach, made, calls } = module();
+    const first = attach(null, '{"token":"a"}', twin(1), [document.body], ['capture-1']);
+
+    const again = attach(null, '{"token":"a"}', twin(1), [document.body], ['capture-1'], true);
+
+    expect(again).toBe(first);
+    expect(made).toHaveLength(1);
+    expect(calls[0]).toEqual([null, '{"token":"a"}', twin(1), [document.body], ['capture-1']]);
+  });
+
+  it('port: an attach sent again that never arrived makes its handle, with the arguments of the first', () => {
+    const { attach, made, calls } = module();
+
+    attach('the-id', '{}', twin(1), null, null, true);
+    attach(null, '{"token":"b"}', twin(2), [document.body], null, true);
+    attach(null, '{"token":"c"}', twin(3), null, ['capture-3'], true);
+
+    expect(made).toHaveLength(3);
+    expect(calls).toEqual([
+      ['the-id', '{}', twin(1)],
+      [null, '{"token":"b"}', twin(2), [document.body]],
+      [null, '{"token":"c"}', twin(3), null, ['capture-3']],
+    ]);
+  });
+
+  it('port: a first attach always makes a handle; another twin, element or options is another handle', () => {
+    const { attach, made } = module();
+    attach('the-id', '{}', twin(1));
+    attach('the-id', '{}', twin(1));
+
+    expect(attach('the-id', '{}', twin(2), null, null, true)).toBe(made[2]);
+    expect(attach('other-id', '{}', twin(1), null, null, true)).toBe(made[3]);
+    expect(attach('the-id', '{"x":1}', twin(1), null, null, true)).toBe(made[4]);
+    expect(attach('the-id', '{}', twin(1), null, null, true)).toBe(made[1]);
+  });
+
+  it('port: a disposed handle is made again by an attach sent again', () => {
+    const { attach, made } = module();
+    const first = attach('the-id', '{}', twin(1));
+    first.dispose();
+
+    const again = attach('the-id', '{}', twin(1), null, null, true);
+
+    expect(again).not.toBe(first);
+    expect(made).toHaveLength(2);
+    expect(first.disposed).toBe(true);
+  });
+
+  it('port: an update sent again with what the handle applied last changes nothing; another one is applied', () => {
+    const { attach, made } = module();
+    const handle = attach('the-id', '{"a":1}', twin(1));
+    handle.update('{"a":1}', undefined, undefined, true);
+    expect(made[0]!.updates).toEqual([]);
+
+    handle.update('{"a":2}');
+    handle.update('{"a":2}', null, null, true);
+    handle.update('{"a":3}', null, null, true);
+    handle.update('{"a":3}', [document.body], null, true);
+
+    expect(made[0]!.updates).toEqual([['{"a":2}'], ['{"a":3}'], ['{"a":3}', [document.body]]]);
+  });
+});
+
+// Issue 550: an edit whose message the connection took is sent again; one C# took asks nothing.
+describe('whenLost', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('port: a message lost with the connection is known lost once C# answers a later question', async () => {
+    const fake = createFakeTwin();
+    const channel = createTwinChannel(fake.twin);
+    const lost = vi.fn();
+    fake.line.set('down');
+    channel.whenLost(channel.report('OnRequest', {}), lost);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(lost).not.toHaveBeenCalled();
+
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(lost).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([lost.mock.calls.length, fake.questions.length]).toEqual([1, 3]);
+  });
+
+  it('port: a message C# took asks nothing, and one a slow server holds is waited for', async () => {
+    const fake = createFakeTwin();
+    const channel = createTwinChannel(fake.twin);
+    const lost = vi.fn();
+    channel.whenLost(channel.report('OnRequest', {}), lost);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([lost.mock.calls.length, fake.questions.length]).toEqual([0, 0]);
+
+    fake.line.set('slow');
+    channel.whenLost(channel.report('OnRequest', {}), lost);
+    await vi.advanceTimersByTimeAsync(60_000);
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(lost).not.toHaveBeenCalled();
+  });
+
+  it('port: WebAssembly loses nothing', async () => {
+    const fake = createFakeTwin({ synchronous: true });
+    const channel = createTwinChannel(fake.twin);
+    const lost = vi.fn();
+    fake.line.set('down');
+    channel.whenLost(channel.report('OnRequest', {}), lost);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect([lost.mock.calls.length, fake.questions.length]).toEqual([0, 0]);
   });
 });

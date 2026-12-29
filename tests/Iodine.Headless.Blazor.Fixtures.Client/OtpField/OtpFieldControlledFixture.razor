@@ -6,12 +6,12 @@
     The `otp-field-controlled` fixture (tests/browser/otp-field.root.spec.ts; OTP-FOC-10, OTP-EVT-10, OTP-EVT-15): six slots
     `slot-{i}` in a root whose Value the fixture owns, starting at `?value=` (""). `?mode=ignore` (default): OnValueChange
     changes nothing; `?mode=defer`: OnValueChange keeps the value until the `accept` button applies it; `?mode=mirror`: OnValueChange applies
-    the value at once. The `apply` button
-    sets the Value to `?apply=` (654321). Recorders as the basic fixture.
+    the value at once; `?mode=consume`: as mirror, and OnValueComplete empties the field; `?mode=slow`: as mirror, and OnValueChange then
+    waits 300 ms. The `apply` button sets the Value to `?apply=` (654321). Recorders as the basic fixture.
 *@
 <FixtureContainer Name="otp-field-controlled" data-attached="@(Attached ? "true" : "false")" data-changes="@string.Join(" ", Changes)"
                   data-completes="@string.Join(" ", Completes)" data-pending="@(pending ?? string.Empty)">
-    <OtpFieldRoot @ref="Root" Length="6" Value="@value" OnValueChange="Change" OnValueComplete="RecordComplete" data-testid="root">
+    <OtpFieldRoot @ref="Root" Length="6" Value="@value" OnValueChange="Change" OnValueComplete="Complete" data-testid="root">
         @for (int i = 0; i < 6; i++)
         {
             int index = i;
@@ -27,16 +27,20 @@
     private string? pending;
     private bool defer;
     private bool mirror;
+    private bool consume;
+    private bool slow;
 
     /// <inheritdoc />
     protected override void OnInitialized()
     {
         value = Query("value", string.Empty);
         defer = Query("mode", "ignore") == "defer";
-        mirror = Query("mode", "ignore") == "mirror";
+        consume = Query("mode", "ignore") == "consume";
+        slow = Query("mode", "ignore") == "slow";
+        mirror = consume || slow || Query("mode", "ignore") == "mirror";
     }
 
-    private void Change(ValueChangeEventArgs<string> args)
+    private async Task Change(ValueChangeEventArgs<string> args)
     {
         RecordChange(args);
         if (defer)
@@ -46,6 +50,20 @@
         else if (mirror)
         {
             value = args.Value;
+        }
+
+        if (slow)
+        {
+            await Task.Delay(300);
+        }
+    }
+
+    private void Complete(OtpFieldCompleteEventArgs args)
+    {
+        RecordComplete(args);
+        if (consume)
+        {
+            value = string.Empty;
         }
     }
 

@@ -358,6 +358,8 @@ describe('the scrub role', () => {
   it('port: a step report carries the input\'s next revision (ADR 04 Amendments 2026-11-18, decision 6 (a))', () => {
     stubLock();
     const input = document.createElement('input');
+    // C# rendered the text it attaches with: another one would be what the user typed meanwhile.
+    input.value = '0';
     const area = document.createElement('span');
     document.body.append(input, area);
     const inputFake = createFakeTwin();

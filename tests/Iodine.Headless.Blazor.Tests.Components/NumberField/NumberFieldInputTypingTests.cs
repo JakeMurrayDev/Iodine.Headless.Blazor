@@ -511,12 +511,8 @@ public sealed class NumberFieldInputTypingTests : IDisposable
         }
     }
 
-    // A blur reports the text the input shows, the module's last `value`, with the revision `update` echoed.
-    private Task BlurAsync(IRenderedComponent<Host> cut)
-    {
-        int revision = JsonDocument.Parse(test.NumberFieldOptions[^1]).RootElement.GetProperty("revision").GetInt32();
-        return test.BlurAsync(cut, test.Text, revision);
-    }
+    // A blur reports the text the input shows, the module's last `value`.
+    private Task BlurAsync(IRenderedComponent<Host> cut) => test.BlurAsync(cut, test.Text);
 
     // NumberFieldInput.test.tsx's renderControlledNumberField: a mirroring parent from `null`, the input focused.
     private async Task<IRenderedComponent<Host>> RenderControlledAsync(NumberFormatOptions format, CultureInfo? culture = null, double? max = null)

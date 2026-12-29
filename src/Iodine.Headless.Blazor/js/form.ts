@@ -18,6 +18,7 @@ import {
   type TwinOptions,
   type TwinCaptures,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 /** The options of an attached control; mirrors `FormControlOptions` in C#. */
@@ -31,7 +32,7 @@ export interface FormControlOptions {
    * module 2026-12-01): a controlled value is written only when it is not older than the module's last `input` report.
    */
   valueRevision?: number;
-  /** Set on the update that answers an edit the consumer did not apply (FLD-API-15): its value is written whatever its revision. */
+  /** Set on the update that answers an edit the consumer did not apply (FLD-API-15), which C# sends though its value has not changed. */
   rollback?: boolean;
   /**
    * Set on the refresh of a commit C# holds for a consumer's value (ADR 04 Amendments 2026-12-03): the value the commit
@@ -44,6 +45,10 @@ export interface FormControlOptions {
   reportKeys?: boolean;
   disabled?: boolean;
   reportEvents?: boolean;
+  /** Reports each `focus` of the element, without its value, while `reportEvents` is on. */
+  reportFocus?: boolean;
+  /** The attach of a moved handle: the element is the one the part was given, and shows C#'s value (issue 553). */
+  moved?: boolean;
   /** Reports each `change` as `OnAutofill` and restores the committed value inside the dispatch (a list root's input). */
   reportAutofill?: boolean;
   focusTarget?: string | null;
@@ -175,6 +180,10 @@ const liveHandle = Symbol('iodine.form.handle');
 // FRM-EVT-01 (audit F6): set on a form element while its form handle is attached. The library's JS initializer (a bundle of
 // its own, so the key is the global registry's) prevents a native submission of a `form[data-iodine-form]` without it.
 const formAttached = Symbol.for('iodine.form.attached');
+
+// The second round of the typing review (R2-1): `held-submit` holds a submit while a number field or a code field of the
+// form waits for C#. The submission C# confirmed carries the values it validated, so it is marked, and goes ahead.
+const submitConfirmedMark = Symbol.for('iodine.form.confirmed');
 // FRM-DOM-02/03, design point F6 (settled by the orchestrator 2026-10-23; ADR 04 §3's one-way contract): the forms of the
 // page by the token C# draws and never renders, each with the controls enrolled on it. The one module-level registry of
 // the module (js/CONTEXT.md): a control and its form attach in either order, so a control enrols by token, and resolves its
@@ -642,7 +651,7 @@ function focusWithVisible(element: HTMLElement): void {
  * @param captures The capture ids C# sends beside the element and the references, which find them inside a shadow root.
  * @returns The handle with `update` and `dispose`; a repeated attach of the same element returns the live handle.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -678,6 +687,17 @@ export function attach(
   return disposeOnLost(channel, wrapper);
 }
 
+// The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): a part given another element by `Render` keeps its C#
+// half, which takes each input revision once, and gets a new handle here. Numbered from one again, the new handle's keystrokes
+// were taken for ones C# had seen until their number passed the old handle's. Every control of the page numbers its input
+// reports from one line, as the composite numbers its acts (`actSequence`), so a handle numbers after the one it replaces.
+let inputRevisions = 0;
+
+/** Restarts the page's line of input revisions. For tests. */
+export function resetInputRevisionsForTest(): void {
+  inputRevisions = 0;
+}
+
 // FLD-EVT-01..07, FLD-FOC-01..04, FLD-KEY-01, FFI-ALG-16, FFI-STA-09, FFI-FOC-05, FFI-EDGE-06/07, FLD-API-15/16.
 function attachControl(element: HTMLElement, initial: FormControlOptions, channel: TwinChannel): TwinHandle {
   let options = initial;
@@ -685,12 +705,13 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
   // The value the module or the renderer last put in the element: a default value follows it only while it is unchanged.
   let expected = tracked;
   let enterTimer: ReturnType<typeof setTimeout> | undefined;
-  // ADR 04 Amendments 2026-11-18 decision 6 (widened to this module 2026-12-01): the revision of the last `input` report.
+  // ADR 04 Amendments 2026-11-18 decision 6 (widened to this module 2026-12-01): the revision of the handle's last `input`
+  // report, from the page's line.
   let inputRevision = 0;
   const checkable = isCheckable(element);
 
-  function report(type: FormControlReport['type'], event: Event | undefined, extra?: Partial<FormControlReport>): void {
-    channel.report('OnControlReport', {
+  function payloadOf(type: FormControlReport['type'], event: Event | undefined, extra?: Partial<FormControlReport>): FormControlReport {
+    return {
       type,
       value: valueOf(element),
       validity: readNativeValidity(element, formById(element, options.formId)),
@@ -698,7 +719,26 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
       sameForm: false,
       revision: options.revision ?? 0,
       ...extra,
-    } satisfies FormControlReport);
+    } satisfies FormControlReport;
+  }
+
+  function report(type: FormControlReport['type'], event: Event | undefined, extra?: Partial<FormControlReport>): void {
+    channel.report('OnControlReport', payloadOf(type, event, extra));
+  }
+
+  // Issue 550: the connection can take an edit's report, or the answer to its call, and Blazor sends neither again; the app kept
+  // the value before it, and a value it set later was older than the edit, so it was not written either. The last edit is sent
+  // again once C# answers a later question (`TwinChannel.whenLost`), with its revision, and C# makes each revision once. Each
+  // report carries the whole value, so an earlier lost one is superseded.
+  let stopInputWatch: (() => void) | null = null;
+  function reportInput(event: Event | undefined): void {
+    inputRevision = ++inputRevisions;
+    const payload = payloadOf('input', event, { revision: inputRevision });
+    stopInputWatch?.();
+    const send = (again: boolean): void => {
+      stopInputWatch = channel.whenLost(channel.report('OnControlReport', payload, again), () => send(true));
+    };
+    send(false);
   }
 
   function setValue(value: string): void {
@@ -707,16 +747,34 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
     tracked = value;
   }
 
+  // A browser puts the caret at the end on every write of another value, and on Server a write answers the key of a round trip
+  // ago: the next letter typed in the middle of the text went to its end. Each end of the selection keeps its distance from the
+  // text's end, which is right for a text changed in place (upper case) and for characters taken out or put in before it
+  // (digits only, a mask). A selection from the start stays one, so typing over the whole text replaces all of it.
+  function setConsumerValue(value: string): void {
+    const input = element as HTMLInputElement;
+    const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = input;
+    const length = input.value.length;
+    const focused = activeElement(ownerDocument(element)) === element;
+    setValue(value);
+    // An email or a number input has no selection to read.
+    if (focused && start !== null && end !== null && start < length) {
+      const moved = (index: number): number => Math.max(0, value.length - (length - index));
+      input.setSelectionRange(start === 0 && end > 0 ? 0 : moved(start), moved(end), direction ?? undefined);
+    }
+  }
+
   function apply(next: FormControlOptions, previous: FormControlOptions | null, keepLiveValue = false): void {
     if (checkable) {
       // The review of the field and form audit, item 6: nothing writes a checkable input's value (its submitted value).
     } else if (next.controlled) {
       // FLD-API-15: the element shows the consumer's value; an edit it did not apply is reverted (the rollback). Decision 6:
-      // a value older than the module's last input report is C#'s echo of an earlier keystroke, so it is not written over
-      // the keys typed since; their own reports bring the value C# settles on.
-      const current = next.rollback === true || (next.valueRevision ?? 0) >= inputRevision;
+      // a value older than the module's last input report is C#'s answer to an earlier keystroke, so it is not written over
+      // the keys typed since; their own reports bring the value C# settles on. A rollback is such an answer too (amended
+      // 2026-12-16): a consumer that normalizes the text answers every key with one.
+      const current = (next.valueRevision ?? 0) >= inputRevision;
       if (!keepLiveValue && current && next.value != null && valueOf(element) !== next.value) {
-        setValue(next.value);
+        setConsumerValue(next.value);
       }
       // FFI-FRM-30 (audit F7): React keeps a controlled input's `value` attribute equal to its value, so a native form reset
       // leaves it alone; Blazor sets only the property, so the module keeps the default value with every value it applies.
@@ -745,7 +803,7 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
       return;
     }
     tracked = current;
-    report('input', event, { revision: ++inputRevision });
+    reportInput(event);
   }
 
   function onBlur(event: Event): void {
@@ -788,8 +846,14 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
     }
   }
 
+  // FLD-FOC-01 (ADR 04 Amendments 2026-12-16): the report has no value. A Blazor event handler on the element would send it
+  // with every focus (`eventFieldInfo`), and a text over the hub's 32 KB message limit then closes the connection; the
+  // reconnect dialog gives the focus back to the control as it closes, which closed the connection again, without end.
   // FFI-FOC-05: a form-participation input hands focus to its visible control.
-  function onFocus(): void {
+  function onFocus(event: Event): void {
+    if (reports && options.reportFocus) {
+      report('focus', event, { value: null, validity: null });
+    }
     if (!options.focusTarget) {
       return;
     }
@@ -804,7 +868,7 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
     const root = element.getRootNode() as Document | ShadowRoot;
     const active = 'activeElement' in root ? root.activeElement : activeElement(ownerDocument(element));
     if (active === element) {
-      report('focus', undefined);
+      report('focus', undefined, { value: null });
     }
   }
 
@@ -855,7 +919,9 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
   // user's edit, made before the module listened, so it is kept and reported rather than overwritten (settled by the
   // orchestrator 2026-10-22).
   const rendered = (options.controlled ? options.value : options.defaultValue) ?? '';
-  const editedBeforeAttach = options.reportEvents !== false && tracked !== null && tracked !== rendered;
+  // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): the element of a moved handle is the one the part was
+  // given, which the renderer created with the value frozen at the first attach: no edit, so the module shows C#'s value.
+  const editedBeforeAttach = options.moved !== true && options.reportEvents !== false && tracked !== null && tracked !== rendered;
   if (editedBeforeAttach) {
     expected = rendered;
   }
@@ -918,7 +984,6 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
     }
   }
   element.addEventListener('change', onAutofill);
-  element.addEventListener('focus', onFocus);
   element.addEventListener('compositionstart', onCompositionStart);
   element.addEventListener('compositionend', onCompositionEnd);
   const removeEnterSubmission = createEnterSubmission(element, () => options.enterSubmit === true && !options.disabled);
@@ -931,8 +996,10 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
       element.focus();
     }
   }
+  // After the autofocus, whose focus `reportFocusIfActive` reports below.
+  element.addEventListener('focus', onFocus);
   if (editedBeforeAttach) {
-    report('input', undefined, { revision: ++inputRevision });
+    reportInput(undefined);
   }
   if (reports && !options.disabled) {
     reportFocusIfActive();
@@ -950,7 +1017,7 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
         const current = valueOf(element);
         if (current !== tracked) {
           tracked = current;
-          report('input', undefined, { revision: ++inputRevision });
+          reportInput(undefined);
         }
       } else {
         listen(options.reportEvents !== false);
@@ -966,6 +1033,7 @@ function attachControl(element: HTMLElement, initial: FormControlOptions, channe
     },
     dispose() {
       withdraw();
+      stopInputWatch?.();
       clearTimeout(enterTimer);
       listen(false);
       element.removeEventListener('change', onAutofill);
@@ -1185,10 +1253,13 @@ function attachForm(element: HTMLElement, initial: FormSubmitOptions, twinRefere
       }
     }
     pass = true;
+    const marked = form as HTMLFormElement & { [submitConfirmedMark]?: boolean };
+    marked[submitConfirmedMark] = true;
     try {
       form.requestSubmit(button);
     } finally {
       pass = false;
+      delete marked[submitConfirmedMark];
       for (const [control, current, selection] of changed) {
         writeState(control, current);
         if (selection) {
@@ -1260,3 +1331,6 @@ function comesBeforeInSameTree(element: Node, reference: Node): boolean {
   const position = element.compareDocumentPosition(reference);
   return (position & Node.DOCUMENT_POSITION_DISCONNECTED) === 0 && (position & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

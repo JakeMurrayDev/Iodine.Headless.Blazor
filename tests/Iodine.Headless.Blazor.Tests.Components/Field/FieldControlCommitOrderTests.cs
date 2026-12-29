@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Bunit;
 using Iodine.Headless.Blazor.Interop;
+using Iodine.Headless.Blazor.Rendering;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -764,7 +765,9 @@ public sealed class FieldControlCommitOrderTests : IDisposable
 
     private FieldControlBehavior Mount(FieldRootContext field, string value, FieldControlParameters? parameters = null)
     {
-        FieldControlBehavior control = new("Input", "own-1", new DefaultFormScope(), runtime, NullLogger.Instance, () => { }, RefreshOrderHost.Inline, _ => Task.CompletedTask);
+        // The part's StateHasChanged renders at once, as on a circuit that does not hold renders back.
+        FieldControlBehavior control = null!;
+        control = new("Input", "own-1", new DefaultFormScope(), runtime, NullLogger.Instance, () => control.AddAttributes(new AttributeList(), default), RefreshOrderHost.Inline, _ => Task.CompletedTask);
         SetValue(control, value);
         control.Initialize(field, null);
         control.SetParameters(parameters ?? Parameters(), null);

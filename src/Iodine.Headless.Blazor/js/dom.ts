@@ -21,6 +21,7 @@ import {
   type TwinOptions,
   type TwinCaptures,
   type TwinReferences,
+  keyedAttach,
 } from './twin';
 
 export { detectPlatform, platform, type NavigatorData, type Platform } from './platform';
@@ -184,6 +185,19 @@ export function closest<E extends Element = Element>(node: Node | null | undefin
     current = (current as Element).assignedSlot ?? current.parentNode ?? (isShadowRoot(current) ? current.host : null);
   }
   return null;
+}
+
+/**
+ * Whether a node is in the dialog Blazor shows while the connection is away. An application can give it an id of its own: Blazor marks an
+ * element of the application's with a class for each state, and builds the dialog in a shadow root otherwise.
+ * @param node The node.
+ * @returns Whether it is.
+ */
+export function isInConnectionDialog(node: Node | null | undefined): boolean {
+  return (
+    closest(node, '#components-reconnect-modal, [class*="components-reconnect-"]') !== null ||
+    (isElement(node) && node.shadowRoot?.querySelector('.components-reconnect-overlay') != null)
+  );
 }
 
 /**
@@ -1188,7 +1202,7 @@ function imageKey(image: ImageLoadOptions | null | undefined): string | null {
  * @param captures The capture ids C# sends beside the element and the references, which find them inside a shadow root.
  * @returns The handle with `update(optionsJson)` and `dispose()`.
  */
-export function attach(
+function attachHandle(
   elementOrId: Element | string | null,
   optionsJson: string,
   twinReference: DotNetTwin,
@@ -1420,6 +1434,16 @@ export function cutoutPolygon(rect: { left: number; top: number; right: number; 
 // before any hit test and before its positioner's handle attaches; the positioner's own cut then follows each pass.
 const CUTOUT_ATTRIBUTE = 'data-iodine-cutout';
 
+/**
+ * Tells the id of the element a backdrop is cut out for: a Select's backdrop names its trigger. Issue 547: Select's trigger
+ * finds its backdrop by it before the Positioner's handle has attached (`select`).
+ * @param element The element.
+ * @returns The id, or `null` for an element that is no such backdrop.
+ */
+export function backdropCutoutId(element: Element): string | null {
+  return element.getAttribute(CUTOUT_ATTRIBUTE);
+}
+
 // The infrastructure audit's F8 (2026-12-01, ADR 16): the observer exists only while a user holds it (a `popup` handle, a
 // menu trigger's `interactions` handle), so a page with no popup left pays nothing for its insertions.
 interface BackdropObserver {
@@ -1545,3 +1569,6 @@ export const PART_OPEN_SELECTOR = `[data-open]:not([${OVERRIDDEN_MARKER}]), [${O
 export function isPartOpen(element: Element, attribute = 'data-open'): boolean {
   return element.hasAttribute(OVERRIDDEN_MARKER) ? element.hasAttribute(OPEN_MARKER) : element.hasAttribute(attribute);
 }
+
+// Issue 549 (decision record 21): an attach the server sends again, as the connection took it or its answer, is taken once.
+export const attach = keyedAttach(attachHandle);

@@ -101,6 +101,36 @@ public sealed class FormTwinWiringTests : IDisposable
         Assert.Equal("kept", rollback.Value);
     }
 
+    // Issue 550: the module sends its last edit again when the connection took the report or the answer to its call; the edit
+    // is made once, whichever arrives first, and one older than an edit made is not made either.
+    [Fact(DisplayName = "port: an edit the module sends again is made once")]
+    [Trait("Requirement", "FLD-API-15")]
+    public void An_edit_the_module_sends_again_is_made_once()
+    {
+        List<string?> changes = [];
+        IRenderedComponent<FieldRoot> cut = Context.Render<FieldRoot>(p => p.AddChildContent<FieldControl>(c => c
+            .Add(x => x.OnValueChange, (ValueChangeEventArgs<string> e) => changes.Add(e.Value))));
+        host.Module.Settle(cut);
+        FormTwin twin = host.Module.Control.Twin!;
+
+        foreach ((string value, int revision) in new[] { ("a", 1), ("ab", 2), ("ab", 2), ("a", 1), ("abc", 3) })
+        {
+            string json = JsonSerializer.Serialize(
+                new FormControlReport
+                {
+                    Type = "input",
+                    Value = value,
+                    Validity = NativeValidity.Default,
+                    Revision = revision,
+                    Event = new EventSnapshot { Kind = EventKind.InputEvent, Type = "input", Target = new EventTargetInfo { TagName = "INPUT" } },
+                },
+                IodineJsonContext.Default.FormControlReport);
+            cut.InvokeAsync(() => twin.OnControlReport(json));
+        }
+
+        Assert.Equal(["a", "ab", "abc"], changes);
+    }
+
     [Fact(DisplayName = "attaches an autofocus control with the autofocus flag")]
     [Trait("Verifies", "ADR06-3")]
     [Trait("Requirement", "FLD-FOC-04")]

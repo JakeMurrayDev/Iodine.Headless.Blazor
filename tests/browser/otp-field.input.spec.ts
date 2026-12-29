@@ -412,7 +412,7 @@ test.describe('OtpFieldInput', () => {
     await expect(field.fixture).toHaveAttribute('data-changes', '');
   });
 
-  test('warns in development when clipboard text cannot be read during paste handling', async ({ page, mode }) => {
+  test('warns in development when clipboard text cannot be read during paste handling', { tag: '@development' }, async ({ page, mode }) => {
     const field = await gotoOtp(page, mode, 'value=12');
     await field.slot(1).focus();
 
@@ -534,7 +534,7 @@ test.describe('OtpFieldInput', () => {
     await expect(field.slot(1)).toHaveAttribute('aria-label', 'Character 2 of 6');
   });
 
-  test('warns when aria-label is provided on the first slot without an associated label', async ({ page, mode }) => {
+  test('warns when aria-label is provided on the first slot without an associated label', { tag: '@development' }, async ({ page, mode }) => {
     const field = await gotoOtp(page, mode, 'case=warn', 'otp-field-labels');
 
     await expect

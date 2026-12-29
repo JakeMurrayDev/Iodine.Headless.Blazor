@@ -9,7 +9,9 @@
     browser's own email constraint (INP-API-08, the native-constraint clause; FieldRoot.test.tsx "should mark field as
     invalid for other errors (e.g., typeMismatch) even if not dirty" over Input, INP-STR-04); `bound`: an Input in a field
     bound with `@bind-Value`, the canonical Blazor usage, its bound value as data-value (FLD-API-15 under ADR 04's revision
-    rule, Amendments 2026-12-01: typing while C#'s echo of an earlier keystroke is on its way keeps every keystroke).
+    rule, Amendments 2026-12-01: typing while C#'s echo of an earlier keystroke is on its way keeps every keystroke);
+    `normalized`: an Input whose consumer keeps the letters of the text, in upper case, so it answers every key with a value
+    other than the typed one.
 *@
 <FixtureContainer Name="input-showcase" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync">
     <button type="button" data-sync-button @onclick="() => Sync++">Sync</button>
@@ -21,6 +23,12 @@
     <div data-case="bound" data-value="@bound">
         <FieldRoot data-testid="root">
             <Input @ref="boundInput" data-testid="control" @bind-Value="bound" />
+        </FieldRoot>
+    </div>
+
+    <div data-case="normalized" data-value="@normalized">
+        <FieldRoot data-testid="root">
+            <Input @ref="normalizedInput" data-testid="control" Value="@normalized" ValueChanged="Normalize" />
         </FieldRoot>
     </div>
 
@@ -36,8 +44,12 @@
     private Input? standalone;
     private Input? fieldInput;
     private Input? boundInput;
+    private Input? normalizedInput;
     private string? bound = string.Empty;
+    private string? normalized = string.Empty;
 
     /// <inheritdoc />
-    protected override IEnumerable<object?> Parts => [standalone, fieldInput, boundInput];
+    protected override IEnumerable<object?> Parts => [standalone, fieldInput, boundInput, normalizedInput];
+
+    private void Normalize(string? value) => normalized = string.Concat((value ?? string.Empty).Where(char.IsAsciiLetter)).ToUpperInvariant();
 }

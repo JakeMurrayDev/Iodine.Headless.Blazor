@@ -70,6 +70,44 @@ public sealed class NumberFieldReportOrderTests : IDisposable
         Assert.Equal("1234.56", Text);
     }
 
+    // The owner's list of 2026-12-24, group 2: a stepper's reports carry no revision, so a submission had nothing to wait for. The
+    // question behind them is answered after the step, also where the application refused it, with the number the form then posts.
+    [Theory(DisplayName = "port: the question behind a stepper's press is answered after the step, with the hidden input's value")]
+    [InlineData(false, "6")]
+    [InlineData(true, "5")]
+    [Trait("Requirement", "NUM-FRM-01")]
+    public async Task The_question_behind_a_steppers_press_is_answered_after_the_step(bool refused, string expected)
+    {
+        using NumberFieldTestContext test = new();
+        List<int> answersAtStep = [];
+        IRenderedComponent<NumberFieldRoot> cut = test.Context.Render<NumberFieldRoot>(p => p
+            .Add(x => x.DefaultValue, 5)
+            .Add(x => x.Culture, s_enUs)
+            .Add(x => x.OnValueChange, args =>
+            {
+                answersAtStep.Add(test.SentRevision);
+                if (refused)
+                {
+                    args.Details.Cancel();
+                }
+            })
+            .Add(x => x.ChildContent, (RenderFragment)(b =>
+            {
+                b.OpenComponent<NumberFieldInput>(0);
+                b.CloseComponent();
+                b.OpenComponent<NumberFieldIncrement>(1);
+                b.CloseComponent();
+            })));
+
+        await test.PressAsync(cut, cut.FindComponent<NumberFieldIncrement>().Instance);
+        await test.AskBehindStepperAsync(cut);
+
+        cut.WaitForAssertion(() => Assert.Equal(1, test.SentRevision));
+        Assert.Equal([0], answersAtStep);
+        JsonElement answer = JsonDocument.Parse(test.NumberFieldOptions[^1]).RootElement;
+        Assert.Equal((expected, expected), (answer.GetProperty("value").GetString(), answer.GetProperty("hidden").GetString()));
+    }
+
     // F6: the typing, key, blur, wheel, paste, autofill and scrub reports dropped a faulted handler's exception.
     [Theory(DisplayName = "port: an exception thrown by OnValueCommitted on a report's path reaches the renderer (F6)")]
     [InlineData("blur")]
@@ -98,7 +136,7 @@ public sealed class NumberFieldReportOrderTests : IDisposable
         {
             case "blur":
                 await test.ChangeAsync(cut, "7");
-                await test.BlurAsync(cut, "7", revision: 2);
+                await test.BlurAsync(cut, "7");
                 break;
             case "key":
                 await test.KeyAsync(cut, "ArrowUp");

@@ -113,6 +113,8 @@ public static class FixtureCatalog
         ["number-field-hold"] = new(typeof(NumberFieldHoldFixture)),
         ["number-field-form"] = new(typeof(NumberFieldFormFixture)),
         ["number-field-input"] = new(typeof(NumberFieldInputFixture)),
+        ["number-field-latency"] = new(typeof(NumberFieldLatencyFixture)),
+        ["number-field-submit"] = new(typeof(NumberFieldSubmitFixture)),
         ["number-field-scrub"] = new(typeof(NumberFieldScrubFixture)),
         ["number-field-toolbar"] = new(typeof(NumberFieldToolbarFixture)),
         ["otp-field-basic"] = new(typeof(OtpFieldBasicFixture)),
@@ -166,6 +168,7 @@ public static class FixtureCatalog
         ["form-reset"] = new(typeof(FormResetFixture)),
         ["form-switch"] = new(typeof(FormSwitchFixture)),
         ["field-null-dirty"] = new(typeof(FieldNullDirtyFixture)),
+        ["field-long-text"] = new(typeof(FieldLongTextFixture)),
         ["field-label-prerender"] = new(typeof(FieldLabelPrerenderFixture), Prerender: true),
         ["switch-basic"] = new(typeof(SwitchBasicFixture)),
         ["switch-labels"] = new(typeof(SwitchLabelsFixture)),
@@ -394,6 +397,7 @@ public static class FixtureCatalog
         ["combobox-parts"] = new(typeof(ComboboxPartsL4Fixture)),
         // combobox.root-a.spec.ts
         ["combobox-root-a"] = new(typeof(ComboboxRootAL4Fixture)),
+        ["form-comparison"] = new(typeof(FormComparisonFixture)),
         // combobox.root-b.spec.ts
         ["combobox-root-b"] = new(typeof(ComboboxRootBL4Fixture)),
         // combobox.root-c.spec.ts

@@ -39,7 +39,7 @@ public sealed class NumberFieldTwinContractTests
         Assert.Equal("""{"value":"1,235","revision":3}""", Assert.Single(handle.Invocations["update"]).Arguments[0]);
     }
 
-    [Fact(DisplayName = "port: the focus and blur reports raise their events with the text, the revision and the event")]
+    [Fact(DisplayName = "port: the focus and blur reports raise their events with the revision and the event")]
     [Trait("Requirement", "NUM-FOC-05")]
     [Trait("Requirement", "NUM-EVT-06")]
     public void The_focus_and_blur_reports_raise_their_events()
@@ -48,13 +48,28 @@ public sealed class NumberFieldTwinContractTests
         NumberFieldTwin twin = new(context.JSInterop.JSRuntime);
         List<string> log = [];
         twin.InputFocused += e => log.Add($"focus:{e.Type}");
-        twin.InputBlurred += r => log.Add($"blur:{r.Text}:{r.Revision}:{r.Event.Type}");
+        twin.InputBlurred += r => log.Add($"blur:{r.Revision}:{r.Event.Type}");
 
         twin.OnInputFocus("""{"event":{"kind":"FocusEvent","type":"focus"}}""");
-        twin.OnInputBlur($$"""{"text":"7","revision":1,"event":{{BlurJson}}}""");
+        twin.OnInputBlur($$"""{"revision":1,"event":{{BlurJson}}}""");
 
-        Assert.Equal(["focus:focus", "blur:7:1:blur"], log);
+        Assert.Equal(["focus:focus", "blur:1:blur"], log);
         Assert.Throws<JsonException>(() => twin.OnInputBlur("null"));
+    }
+
+    [Fact(DisplayName = "port: the question behind a stepper's report raises its event with the revision")]
+    [Trait("Requirement", "NUM-FRM-01")]
+    public void The_question_behind_a_steppers_report_raises_its_event()
+    {
+        using BunitContext context = new();
+        NumberFieldTwin twin = new(context.JSInterop.JSRuntime);
+        List<int> revisions = [];
+        twin.StepperPressed += r => revisions.Add(r.Revision);
+
+        twin.OnStepperPress("""{"revision":4}""");
+
+        Assert.Equal([4], revisions);
+        Assert.Throws<JsonException>(() => twin.OnStepperPress("null"));
     }
 
     [Fact(DisplayName = "port: the input-focus and input-blur points run their deciders, and every other point runs")]
@@ -126,20 +141,35 @@ public sealed class NumberFieldTwinContractTests
         using BunitContext context = new();
         NumberFieldTwin twin = new(context.JSInterop.JSRuntime);
         List<string> log = [];
-        twin.KeyStepped += r => log.Add($"key:{r.Key}:{r.Text}:{r.Revision}:{r.Event.AltKey}");
-        twin.InputChanged += r => log.Add($"change:{r.Text}:{r.Revision}");
-        twin.InputPasted += r => log.Add($"paste:{r.Text}:{r.Revision}");
+        twin.KeyStepped += r => log.Add($"key:{r.Key}:{r.Revision}:{r.Event.AltKey}");
+        twin.InputChanged += r => log.Add($"change:{r.Text}:{r.Revision}:{r.Seen}:{r.Edit}");
+        twin.InputPasted += r => log.Add($"paste:{r.Text}:{r.Revision}:{r.Seen}:{r.Edit}");
         twin.WheelStepped += r => log.Add($"wheel:{r.Direction}");
         twin.Autofilled += r => log.Add($"autofill:{r.Value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "null"}");
 
-        twin.OnKeyStep("""{"key":"ArrowDown","text":"1.5","revision":2,"event":{"kind":"KeyboardEvent","type":"keydown","altKey":true}}""");
-        twin.OnInputChange("""{"text":"1,2","revision":3,"event":{"kind":"InputEvent","type":"input"}}""");
-        twin.OnInputPaste("""{"text":"1453","revision":4,"event":{"kind":"ClipboardEvent","type":"paste"}}""");
+        twin.OnKeyStep("""{"key":"ArrowDown","revision":2,"event":{"kind":"KeyboardEvent","type":"keydown","altKey":true}}""");
+        twin.OnInputChange("""{"text":"1,2","edit":{"start":2,"end":2,"insert":".","erase":0,"unjudged":true},"seen":1,"revision":3,"event":{"kind":"InputEvent","type":"input"}}""");
+        twin.OnInputChange("""{"text":"1","edit":{"start":1,"end":1,"erase":null},"seen":1,"revision":4,"event":{"kind":"InputEvent","type":"input"}}""");
+        twin.OnInputChange("""{"text":"1","edit":{"move":{"step":-1,"extend":true}},"seen":1,"revision":5,"event":{"kind":"KeyboardEvent","type":"keydown"}}""");
+        twin.OnInputChange("""{"text":"1","edit":{"move":{"start":null,"end":2}},"seen":1,"revision":6,"event":{"kind":"InputEvent","type":"beforeinput"}}""");
+        twin.OnInputPaste("""{"text":"1453","edit":{"start":1,"end":2,"insert":"45"},"seen":2,"revision":7,"event":{"kind":"ClipboardEvent","type":"paste"}}""");
         twin.OnWheelStep("""{"direction":-1,"event":{"kind":"WheelEvent","type":"wheel"}}""");
         twin.OnAutofill("""{"value":42,"event":{"kind":"Event","type":"change"}}""");
         twin.OnAutofill("""{"value":null,"event":{"kind":"Event","type":"change"}}""");
 
-        Assert.Equal(["key:ArrowDown:1.5:2:True", "change:1,2:3", "paste:1453:4", "wheel:-1", "autofill:42", "autofill:null"], log);
+        Assert.Equal(
+            [
+                "key:ArrowDown:2:True",
+                $"change:1,2:3:1:{new NumberFieldEdit(".", Start: 2, End: 2, Unjudged: true)}",
+                $"change:1:4:1:{new NumberFieldEdit(Erase: null, Start: 1, End: 1)}",
+                $"change:1:5:1:{new NumberFieldEdit(Move: new(-1, Extend: true))}",
+                $"change:1:6:1:{new NumberFieldEdit(Move: new(Start: null, End: 2))}",
+                $"paste:1453:7:2:{new NumberFieldEdit("45", Start: 1, End: 2)}",
+                "wheel:-1",
+                "autofill:42",
+                "autofill:null",
+            ],
+            log);
         Assert.Throws<JsonException>(() => twin.OnKeyStep("null"));
     }
 
