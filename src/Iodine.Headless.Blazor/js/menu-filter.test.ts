@@ -1197,6 +1197,19 @@ describe('the key router', () => {
         expect(app.input.value).toBe('axyb');
       });
 
+      // A barcode scanner or a text expander types faster than any person.
+      it.each([64, 65, 66, 80])('port: on Server %i letters come out in the order they were typed, a paste among them', async (count) => {
+        const app = await clearing();
+        app.clear.click();
+        const letters = 'abcdefghijklmnopqrstuvwxyz'.repeat(4).slice(0, count);
+        expect(app.press(...letters)).toEqual(Array(count).fill(true));
+        app.input.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', data: '<>', bubbles: true, cancelable: true }));
+        expect([app.press('y', 'z'), app.input.value]).toEqual([[true, true], 't']);
+
+        await app.answered(emptied);
+        expect([app.input.value, app.texts().slice(0, 3)]).toEqual([`${letters}<>yz`, ['t', 'a', 'ab']]);
+      });
+
       // A pasted text is the person's clipboard: no keyboard event carries it, and no one hears of a key that nobody pressed.
       describe('the keyboard events of a text no key typed', () => {
         const listen = (): string[] => {

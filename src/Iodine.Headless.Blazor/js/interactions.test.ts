@@ -17,6 +17,7 @@ import {
   getSession,
   LIST_KEPT_KEYS_KEY,
   madeAgain,
+  holdBehindEscape,
   holdKeysBehindChoice,
   holdKeysBehindReturn,
   holdKeysFrom,
@@ -3918,6 +3919,44 @@ describe('useDismiss', () => {
       await vi.advanceTimersByTimeAsync(50);
 
       expect(seen).toEqual(['Escape@popup', 'ArrowDown@trigger', 'Enter@trigger']);
+    });
+
+    // The 65th key dropped the 64 before it and met the closing popup itself. A key held down repeats by itself, so its repeats have a limit.
+    it.each([
+      ['pressed on the page', false],
+      ['handed over by a list that held them', true],
+    ])('port: on Server more than 64 keys behind an Escape all run, in order, and an arrow held down stops at a limit (%s)', async (_, byList) => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      const floating = element('div');
+      floating.tabIndex = -1;
+      popup.attachFloating(floating);
+      const seen: string[] = [];
+      trigger.addEventListener('keydown', (event) => seen.push(event.key));
+      floating.addEventListener('keydown', (event) => seen.push(`${event.key}@popup`));
+      floating.focus();
+      keyDown(floating);
+      seen.length = 0;
+      const letters = [...'abcdefghij'.repeat(7)];
+      const inits: KeyboardEventInit[] = [
+        ...letters.map((key) => ({ key })),
+        ...Array.from({ length: 200 }, (_, index) => ({ key: 'ArrowDown', repeat: index > 0 })),
+        { key: 'End' },
+      ];
+      if (byList) {
+        expect(holdBehindEscape(document, inits.map((init) => new KeyboardEvent('keydown', init)))).toBe(true);
+      } else {
+        expect(inits.filter((init) => !keyDown(floating, init).defaultPrevented)).toEqual([]);
+      }
+
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      floating.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect([seen.slice(0, 71), seen.at(-1), seen.length]).toEqual([[...letters, 'ArrowDown'], 'End', 72]);
     });
 
     // ADR 04 Amendments 2026-12-25, "a Tab in a popup that is about to close": from inside it the browser's Tab goes to its next control or

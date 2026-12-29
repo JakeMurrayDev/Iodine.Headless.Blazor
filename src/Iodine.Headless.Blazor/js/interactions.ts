@@ -3705,17 +3705,20 @@ export function holdBehindEscape(doc: Document, events: readonly KeyboardEvent[]
     return false;
   }
   for (const event of events) {
-    if (hold.keys.length >= MAX_KEYS_BEHIND_ESCAPE) {
-      endEscapeHold(hold);
-      return true;
-    }
-    hold.keys.push({ key: keptKeyOf(event), up: true });
+    joinHold(hold, { key: keptKeyOf(event), up: true });
   }
   return true;
 }
 
-/** The most keys an Escape holds; one more drops them all, as a list's held keys do. */
+/** The most keys that wait before the repeats of a key that types nothing no longer join them. */
 const MAX_KEYS_BEHIND_ESCAPE = 64;
+
+// What the person presses always joins. The repeats of a key held down come by themselves.
+function joinHold(hold: EscapeHold, held: HeldKeptKey): void {
+  if (hold.keys.length < MAX_KEYS_BEHIND_ESCAPE || !held.key.repeat || Array.from(held.key.key).length === 1) {
+    hold.keys.push(held);
+  }
+}
 
 const escapeHolds = new WeakMap<Document, EscapeHold>();
 
@@ -3939,7 +3942,7 @@ function escapeHoldAt(doc: Document, win: Window): EscapeHold {
     // A Tab with no key before it goes on at once where it leads to the control it reaches in Base UI: from a Combobox's input, or from the
     // trigger of a popup that has no focus to take. Shift+Tab waits with every other key, and so does a Tab behind a press that opens a popup.
     const goesOn = keyEvent.key === 'Tab' && !keyEvent.shiftKey && current.keys.length === 0 && !opens && !leadsIntoPopup(current, keyEvent) && !isBeforeFocusOf(current, keyEvent);
-    if (kind === 'leave' || goesOn || current.keys.length >= MAX_KEYS_BEHIND_ESCAPE) {
+    if (kind === 'leave' || goesOn) {
       endEscapeHold(current);
       return;
     }
@@ -3954,7 +3957,7 @@ function escapeHoldAt(doc: Document, win: Window): EscapeHold {
     if (opens && keyEvent.repeat) {
       return;
     }
-    current.keys.push({ key: keptKeyOf(keyEvent), up: false });
+    joinHold(current, { key: keptKeyOf(keyEvent), up: false });
   };
   // The keyup of a held key goes with it: a native button's Space clicks on its keyup, and a list's item would hear it.
   const onKeyUp = (keyEvent: KeyboardEvent): void => {
