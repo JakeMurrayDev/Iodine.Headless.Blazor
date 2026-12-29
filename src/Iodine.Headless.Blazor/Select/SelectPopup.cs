@@ -545,10 +545,10 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
     }
 
     // SEL-STA-04..06, 12..14: the floating handle's order report reaches the store, which joins the item values to it.
-    // The sweep of 2026-12-02: a reconciliation's value request (its OnValueChange) that fails reaches the part.
     // ADR 04 Amendments 2026-12-29, "the answer to a list's close comes behind its renders".
     private Task ReachRendersAsync() => (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
 
+    // The sweep of 2026-12-02: a reconciliation's value request (its OnValueChange) that fails reaches the part.
     private void OnItemsChanged() => InvokeObserved(() => store!.PublishOrderAsync(OrderedIds()));
 
     private Task<bool> CloseOnFocusOutAsync(EventSnapshot snapshot) =>
