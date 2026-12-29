@@ -983,3 +983,5 @@ Started 2026-12-15 from f94dd56f (1.0.0-rc.2). What it decided is in [ADR 20](de
   | Focus change, WebAssembly | 0.002 | 0.003 | 0.002 | 0.002 | 0.002 | 0.002 |
 
   rc.2's figures for 200 inputs moved between two runs (a letter on WebAssembly 0.035 and 0.073), so differences below 0.05 ms say nothing. What a press still costs is about 1 µs for each input; I did not look further into it.
+
+- *A key in the same frame as the click that opens a Select (2026-12-30; both render modes).* A click, one ArrowDown and Enter with no time between them choose the first item, not the second. A person gets there only on a page that is busy as they press. It is Base UI's result: its trigger asks for the popup a frame after the `mousedown`, so an arrow in between opens the list itself, and the Enter meets the first item. Measured with the page kept busy for 150 ms in the `mousedown`: WebAssembly and Server give Bern for one arrow and Oslo for two, 8 of 8 each. With 30 ms or more between the click and the key both give Oslo for one arrow.
