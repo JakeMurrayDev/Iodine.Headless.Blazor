@@ -5150,6 +5150,20 @@ describe('list navigation rows without a Base UI title (port)', () => {
       next.remove();
     });
 
+    // A trigger the application took out of the tab order has no place in it: the Tab went to the page's first control.
+    it('port: a Tab that takes the open back goes to the control behind a trigger that is in no tab order', () => {
+      const { harness } = pending();
+      const [before, next] = [document.createElement('button'), document.createElement('button')];
+      harness.reference.before(before);
+      harness.reference.after(next);
+      harness.reference.tabIndex = -1;
+      fireClick(harness.reference);
+      keyDown(harness.reference, 'Tab');
+      expect(document.activeElement).toBe(next);
+      before.remove();
+      next.remove();
+    });
+
     // Shift+Tab on the popup that shows before its open brings the focus back to the trigger, which opens a bar's menu again.
     it('port: a Shift+Tab that takes the open back is a close request of its task, so the trigger\'s focus reopen is a collapsed one', () => {
       const { harness } = pending({ mountsWhileClosed: true });

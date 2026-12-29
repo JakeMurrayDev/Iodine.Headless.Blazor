@@ -5117,7 +5117,10 @@ function leaveOpeningList(state: ListState, handle: ListHandle, event: KeyboardE
   }
   const popup = state.floating?.element ?? handle.session.floatingElement;
   const order = tabbable(ownerDocument(trigger).body);
-  const next = event.shiftKey ? trigger : order.slice(order.indexOf(trigger) + 1).find((element) => !element.hasAttribute(FOCUS_GUARD) && !contains(popup, element));
+  const at = order.indexOf(trigger);
+  // A trigger with a negative tabindex is in no such order: the Tab goes on from its place in the page.
+  const behind = at === -1 ? order.filter((element) => (trigger.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0) : order.slice(at + 1);
+  const next = event.shiftKey ? trigger : behind.find((element) => !element.hasAttribute(FOCUS_GUARD) && !contains(popup, element));
   // The item has still to run, and the close behind it returns the focus to the trigger. Taking it there now would close a Select
   // first. Taking it out of the parent menu would close that one and its submenu, and the browser's own Tab out of the last control
   // of a dialog would close the list.
