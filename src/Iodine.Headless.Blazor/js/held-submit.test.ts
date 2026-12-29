@@ -1,13 +1,20 @@
 // L3 for `held-submit` through the modules that use it: the fields of one form share one hold, as on a page. A field here
 // is what C# renders and answers, for a NumberField and for an OtpField: the hidden input takes C#'s value with the answer.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { noteHeldKey, noteHeldKeyRun } from './dom';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { attach as attachButton, dispatchClickWithModifiers } from './button';
+import { noteHeldKey, noteHeldKeyRun, platform } from './dom';
 import { attach as attachFormModule, resetInputRevisionsForTest as resetFormRevisionsForTest } from './form';
 import { BEHIND_SUBMIT_BOUND_MS } from './held-submit';
 import { HELD_SUBMIT_BOUND_MS, attach as attachNumberField, resetInputRevisionsForTest as resetNumberFieldRevisionsForTest } from './number-field';
 import { attach as attachOtpField } from './otp-field';
 import { createFakeTwin } from './test-support/fake-twin';
 import type { DotNetTwin, TwinHandle } from './twin';
+
+// The page's flags are frozen.
+vi.mock('./platform', async (importOriginal) => {
+  const { platform: original, ...rest } = await importOriginal<typeof import('./platform')>();
+  return { ...rest, platform: { ...original, env: { ...original.env } } };
+});
 
 const handles: TwinHandle[] = [];
 const kinds = ['number', 'otp'] as const;
@@ -992,6 +999,38 @@ describe('held-submit: what comes behind a held submit', () => {
     await settled();
 
     expect([heard, box.checked]).toEqual([['form a=7 action=save', 'keydown', 'keyup', 'click'], true]);
+  });
+
+  // ADR 04 Amendments 2026-12-29, "a script's own click behind a submission": a page saves a file with a link it adds, clicks and removes.
+  it('port: a click of the application\'s script waits for nothing, and one that stands for the person\'s press does', async () => {
+    const number = add('number', 'a');
+    const heard = recordPosts();
+    const own = control(button(), heard);
+    number.type('7');
+    press();
+    // jsdom has no event of the person's: only here is a script's told from it.
+    const env = platform.env as { jsdom: boolean };
+    env.jsdom = false;
+    onTestFinished(() => {
+      env.jsdom = true;
+    });
+
+    const link = control(Object.assign(document.createElement('a'), { href: '#file' }), heard);
+    link.click();
+    link.remove();
+    expect(heard).toEqual(['click']);
+    // A Checkbox passes the click on to its input.
+    const [box, input] = [document.createElement('span'), Object.assign(document.createElement('input'), { type: 'checkbox' })];
+    document.body.append(box, input);
+    handles.push(attachButton(box, JSON.stringify({ disabled: false, native: false, composite: false, hiddenInput: true }), createFakeTwin().twin));
+    box.click();
+    expect(input.checked).toBe(true);
+    dispatchClickWithModifiers(own, new KeyboardEvent('keydown'));
+    expect(heard).toEqual(['click']);
+    number.answer();
+    await settled();
+
+    expect(heard).toEqual(['click', 'form a=7 action=save', 'click']);
   });
 
   // Without a type a button submits, but only the form it is in.

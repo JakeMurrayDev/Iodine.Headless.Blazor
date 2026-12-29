@@ -18,7 +18,7 @@
 // instead, which stops the repeat and keeps the release report (NumberField's steppers, NUM-PTR-03; amended 2026-11-18,
 // issue 277, decision 16 (a), chosen by the user 2026-11-18).
 import { decide } from './decide';
-import { isHTMLElement, ownerWindow } from './dom';
+import { forPerson, isHTMLElement, isScriptsClick, ownerWindow } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
 import type { SubmitHold } from './held-submit';
 import {
@@ -187,19 +187,19 @@ export function dispatchClickWithModifiers(
   source: ModifierState,
   { detail = 0, pointerType = '' }: { detail?: number; pointerType?: string } = {},
 ): void {
-  target.dispatchEvent(
-    new (ownerWindow(target).PointerEvent)('click', {
-      bubbles: true,
-      cancelable: true,
-      composed: true,
-      detail,
-      pointerType,
-      shiftKey: source.shiftKey,
-      ctrlKey: source.ctrlKey,
-      altKey: source.altKey,
-      metaKey: source.metaKey,
-    }),
-  );
+  const click = new (ownerWindow(target).PointerEvent)('click', {
+    bubbles: true,
+    cancelable: true,
+    composed: true,
+    detail,
+    pointerType,
+    shiftKey: source.shiftKey,
+    ctrlKey: source.ctrlKey,
+    altKey: source.altKey,
+    metaKey: source.metaKey,
+  });
+  // A script's click passed on is still the script's.
+  target.dispatchEvent(source instanceof MouseEvent && isScriptsClick(source) ? click : forPerson(click));
 }
 
 // The bridge finds the input by position, at click time (ADR 04 Amendments 2026-10-22): the part renders it as the

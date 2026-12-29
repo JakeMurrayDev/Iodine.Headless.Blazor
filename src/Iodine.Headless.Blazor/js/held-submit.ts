@@ -8,7 +8,7 @@
 // any field of its form is behind, and goes once. A hold of each field's own let the first field's answer send the form with
 // the second field's old value. Which form a field is in is asked when it matters, so a field can join, leave or move. The
 // build puts this file into one chunk, which the modules import.
-import { getTarget, isElement, isInConnectionDialog, ownerWindow, wasHeldBy } from './dom';
+import { getTarget, isElement, isInConnectionDialog, isScriptsClick, ownerWindow, wasHeldBy } from './dom';
 
 /** Marks a form while the `form` module issues a submission C# has confirmed, with the values it confirmed. */
 const submitConfirmed = Symbol.for('iodine.form.confirmed');
@@ -488,8 +488,10 @@ function watch(root: EventTarget, win: Window): FieldTree {
       return pressing;
     }
     if (type === 'click') {
-      // A held list's item is clicked for its own Enter; and a second press on the submit button, with nothing in between, is the first's.
-      return !moving && (pressing || target.closest(ITEMS) === null);
+      // ADR 04 Amendments 2026-12-29, "a script's own click behind a submission": the page can remove what it clicked at once. One on a submit
+      // button is a submission, which has its place. A held list's item is clicked for its own Enter; and a second press on the submit button,
+      // with nothing in between, is the first's.
+      return !moving && (!isScriptsClick(event) || isSubmit(target)) && (pressing || target.closest(ITEMS) === null);
     }
     return pressing;
   };

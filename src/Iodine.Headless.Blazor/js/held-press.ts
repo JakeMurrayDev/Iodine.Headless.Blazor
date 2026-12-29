@@ -19,7 +19,7 @@
 // Presses and keys run in the order they were made, one press at a time, and a press behind keys that close a popup, or on a list that is
 // closing, waits until the page shows it closed (ADR 04 Amendments 2026-12-24, "what waits runs in the order it was made").
 // WebAssembly commits the choice inside the key, and holds nothing.
-import { activeElement, backdropCutoutId, closest, contains, getTarget, isElement, isHTMLElement, isInConnectionDialog, isShadowRoot, ownerDocument, ownerWindow } from './dom';
+import { activeElement, backdropCutoutId, closest, contains, forPerson, getTarget, isElement, isHTMLElement, isInConnectionDialog, isShadowRoot, ownerDocument, ownerWindow } from './dom';
 import { behindEscapeKindOf, isClosingIn, isHeldKeyRun, isInClosingPopup, isTypeableElement, keepBehindEscape, keptKeyOf, keysBehindChoice, madeAgain, runKeyBehindEscape, setWaitsBehindChoice, swallowKeyUps, type HeldKeptKey } from './interactions';
 import { platform } from './platform';
 
@@ -788,7 +788,7 @@ function runPress(doc: Document, press: HeldPress): void {
       while (clicked !== null && !contains(clicked, endsOn)) {
         clicked = parentOf(clicked);
       }
-      (clicked ?? doc.body).dispatchEvent(madeAgain(new PointerEventOf('click', { ...endBase, buttons: 0 })));
+      (clicked ?? doc.body).dispatchEvent(forPerson(madeAgain(new PointerEventOf('click', { ...endBase, buttons: 0 }))));
     }
   } finally {
     replaying = false;

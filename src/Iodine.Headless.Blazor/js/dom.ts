@@ -994,6 +994,28 @@ export function wasHeldBy(event: Event, time: number): boolean {
   return (heldSince.get(event) ?? Infinity) <= time;
 }
 
+// The clicks a module makes for a press or a key of the person's.
+const personsClicks = new WeakSet<Event>();
+
+/**
+ * Notes that a click stands for a press or a key of the person's, and is none of the application's own script.
+ * @param click The click.
+ * @returns The click.
+ */
+export function forPerson<T extends Event>(click: T): T {
+  personsClicks.add(click);
+  return click;
+}
+
+/**
+ * Tells whether the application's own script made a click, as `element.click()` does.
+ * @param click The click.
+ * @returns Whether it did; `false` in jsdom, which has no event of the person's to tell it from.
+ */
+export function isScriptsClick(click: Event): boolean {
+  return !click.isTrusted && !platform.env.jsdom && !personsClicks.has(click);
+}
+
 /** Whether an IME composition is in progress in a text control, from its composition events. */
 export interface CompositionTracker {
   /** Returns whether a composition has started and not yet ended. */
