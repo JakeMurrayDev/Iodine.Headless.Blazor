@@ -885,7 +885,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
         (string digits, bool rejected) = OtpValue.NormalizeWithDetails(edit.Raw, Length, EffectiveValidationType, NormalizeValue);
         if (rejected)
         {
-            await OnValueInvalid.InvokeAsync(new OtpFieldInvalidEventArgs(edit.Raw, new GenericEventDetails(reason, edit.Event))).ConfigureAwait(true);
+            await ConsumerTasks.SynchronousPart(OnValueInvalid.InvokeAsync(new OtpFieldInvalidEventArgs(edit.Raw, new GenericEventDetails(reason, edit.Event))), this).ConfigureAwait(true);
         }
 
         if (digits.Length == 0)
@@ -1080,7 +1080,7 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
         (string next, bool rejected) = OtpValue.NormalizeWithDetails(report.Text, Length, EffectiveValidationType, NormalizeValue);
         if (rejected)
         {
-            await OnValueInvalid.InvokeAsync(new OtpFieldInvalidEventArgs(report.Text, new GenericEventDetails(EventReason.InputChange, report.Event))).ConfigureAwait(true);
+            await ConsumerTasks.SynchronousPart(OnValueInvalid.InvokeAsync(new OtpFieldInvalidEventArgs(report.Text, new GenericEventDetails(EventReason.InputChange, report.Event))), this).ConfigureAwait(true);
         }
 
         await SetValueAsync(next, EventReason.InputChange, report.Event, next.Length - 1, editRevision).ConfigureAwait(true);
@@ -1094,9 +1094,9 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
     }
 
     // Audit F2 (SliderRoot.Enqueue is the precedent): edits and autofills run one at a time, in the order they
-    // were reported, each after the previous one's request and callbacks finished. Base UI's onValueChange is synchronous, so
-    // its next keystroke reads the committed value; here an awaited OnValueChange would otherwise let the next edit read the
-    // value from before the commit. With nothing queued the work starts at once, inside a WebAssembly dispatch too.
+    // were reported, each after the previous one's request and the synchronous part of its callbacks finished (ADR 05 Amendments
+    // 2026-12-01): work a callback awaits would hold the person's next digit. With nothing queued the work starts at once, inside
+    // a WebAssembly dispatch too.
     private Task Enqueue<T>(Func<T, Task> work, T item)
     {
         // Only the next edit awaits this one, which .NET then runs inside this one's end (MakeEditsNow). Of several awaiters it

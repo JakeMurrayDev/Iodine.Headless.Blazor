@@ -881,17 +881,20 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
         return false;
     }
 
-    // EVD-ALG-03 step 2: the change callback of the mode's triple; a cancel stops the request.
+    // ADR 05 Amendments 2026-12-01: the requests run one at a time, so work a callback awaits would hold the person's next step.
+    private Task SynchronousPart(Task callback) => ConsumerTasks.SynchronousPart(callback, this);
+
+    // EVD-ALG-03 step 2: the change callback of the mode's triple; a cancel in its synchronous part stops the request.
     private async Task<bool> NotifyAsync(SliderValues candidate, SliderChangeEventDetails details)
     {
         if (candidate.TryGetValue(out IReadOnlyList<double>? list))
         {
-            await OnValuesChange.InvokeAsync(new ValueChangeEventArgs<IReadOnlyList<double>>(list, details));
+            await SynchronousPart(OnValuesChange.InvokeAsync(new ValueChangeEventArgs<IReadOnlyList<double>>(list, details)));
         }
         else
         {
             candidate.TryGetValue(out double number);
-            await OnValueChange.InvokeAsync(new ValueChangeEventArgs<double>(number, details));
+            await SynchronousPart(OnValueChange.InvokeAsync(new ValueChangeEventArgs<double>(number, details)));
         }
 
         return !details.IsCanceled;
@@ -913,11 +916,11 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
     {
         if (value.TryGetValue(out IReadOnlyList<double>? list))
         {
-            return OnValuesCommitted.InvokeAsync(new ValueCommittedEventArgs<IReadOnlyList<double>>(list, details));
+            return SynchronousPart(OnValuesCommitted.InvokeAsync(new ValueCommittedEventArgs<IReadOnlyList<double>>(list, details)));
         }
 
         value.TryGetValue(out double number);
-        return OnValueCommitted.InvokeAsync(new ValueCommittedEventArgs<double>(number, details));
+        return SynchronousPart(OnValueCommitted.InvokeAsync(new ValueCommittedEventArgs<double>(number, details)));
     }
 
     // Issue 550: the module sends its last request again when the connection took it or the answer to its call, and the request
@@ -1254,7 +1257,7 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
             AttributeValue handler = report.Focused ? thumb.Focus : thumb.Blur;
             if (handler.IsHandler)
             {
-                await handler.InvokeAsync(new FocusEventArgs { Type = report.Focused ? "focus" : "blur" });
+                await SynchronousPart(handler.InvokeAsync(new FocusEventArgs { Type = report.Focused ? "focus" : "blur" }));
             }
         }
 
@@ -1277,7 +1280,7 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
         }
 
         // SLD-FRM-06: the current normalized value in the raw value's shape.
-        await field!.HandleBlurOutsideAsync(thumb.Owner, thumbDisabled, BoxedFieldValue());
+        field!.HandleBlurOutside(thumb.Owner, thumbDisabled, BoxedFieldValue());
     }
 
     // SLD-API-22 on Server: the consumer's C# onkeydown runs a round trip after the module handled the key.
@@ -1286,7 +1289,7 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
         SliderThumbEntry? thumb = context!.FindThumb(report.Index);
         if (thumb is { KeyDown.IsHandler: true })
         {
-            await thumb.KeyDown.InvokeAsync(report.Event.ToKeyboardEventArgs());
+            await SynchronousPart(thumb.KeyDown.InvokeAsync(report.Event.ToKeyboardEventArgs()));
         }
     }
 

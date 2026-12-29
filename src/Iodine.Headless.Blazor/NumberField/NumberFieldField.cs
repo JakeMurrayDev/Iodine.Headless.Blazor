@@ -552,7 +552,8 @@ internal sealed class NumberFieldField : IDisposable
         await RefreshAsync().ConfigureAwait(true);
         if (fieldScope is not null && !disposed)
         {
-            await fieldScope.Validation.CommitAsync(value).ConfigureAwait(true);
+            // Observed, not awaited, as Base UI's commit is: the next report waits for this one, not for the validator.
+            fieldScope.Observe(fieldScope.Validation.CommitAsync(value));
         }
     }
 

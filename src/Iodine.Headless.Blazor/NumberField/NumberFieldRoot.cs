@@ -677,12 +677,13 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     /// <param name="committed">The committed value.</param>
     /// <param name="reason">The reason of the interaction.</param>
     /// <param name="snapshot">The event that ended it, or <see langword="null"/>.</param>
-    /// <returns>A task that completes when the consumer's callback has run.</returns>
+    /// <returns>A task that completes when the synchronous part of the consumer's callback has run.</returns>
+    /// <remarks>The next report waits for this one, so a save the callback awaits would hold the person's input until it ends.</remarks>
     internal Task CommitAsync(double? committed, EventReason reason, EventSnapshot? snapshot)
     {
         HasPendingCommit = false;
         return OnValueCommitted.HasDelegate
-            ? OnValueCommitted.InvokeAsync(new ValueCommittedEventArgs<double?>(committed, new GenericEventDetails(reason, snapshot)))
+            ? ConsumerTasks.SynchronousPart(OnValueCommitted.InvokeAsync(new ValueCommittedEventArgs<double?>(committed, new GenericEventDetails(reason, snapshot))), this)
             : Task.CompletedTask;
     }
 

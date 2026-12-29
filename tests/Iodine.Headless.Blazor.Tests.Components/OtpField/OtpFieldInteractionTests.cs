@@ -258,6 +258,38 @@ public sealed class OtpFieldInteractionTests : IDisposable
         Assert.Equal("12", test.OtpOptions[^1].Value);
     }
 
+    // The rest of ADR 05 Amendments 2026-12-01 (2026-12-29): Base UI's onValueInvalid returns nothing the field waits for
+    // (OTPFieldInput.tsx:101-133), so a message shown for seconds, or one that never ends, holds no digit.
+    [Fact(DisplayName = "port: a digit behind a rejected character whose OnValueInvalid still runs is taken (OTP-EVT-07)")]
+    [Trait("Requirement", "OTP-EVT-07")]
+    [Trait("Requirement", "EVD-ALG-03")]
+    public async Task DigitsAreTakenWhileAnOnValueInvalidRuns()
+    {
+        TaskCompletionSource message = new();
+        List<string> calls = [];
+        IRenderedComponent<OtpFieldRoot> cut = test.RenderSix(p => p
+            .Add(r => r.OnValueInvalid, (OtpFieldInvalidEventArgs e) =>
+            {
+                calls.Add($"invalid {e.Value}");
+                return message.Task;
+            })
+            .Add(r => r.OnValueChange, (ValueChangeEventArgs<string> e) => calls.Add($"change {e.Value}")));
+        FormTwin form = ((DotNetObjectReference<FormTwin>)test.FormModule.Invocations["attach"]
+            .First(i => ((string)i.Arguments[1]!).Contains("\"reportAutofill\":true", StringComparison.Ordinal)).Arguments[2]!).Value;
+
+        await test.EditAsync(cut, 0, "input", "x", 1);
+        await test.EditAsync(cut, 0, "input", "1", 2);
+        await test.EditAsync(cut, 1, "input", "2", 3);
+        Assert.Equal(("12", 3), (test.OtpOptions[^1].Value, test.OtpOptions[^1].Revision));
+
+        await cut.InvokeAsync(() => form.OnAutofill($$"""{"text":"34x","event":{{OtpFieldTestContext.EventJson("input")}}}"""));
+        await test.EditAsync(cut, 2, "input", "5", 4);
+
+        Assert.Equal(["invalid x", "change 1", "change 12", "invalid 34x", "change 34", "change 345"], calls);
+        Assert.Equal("345", test.OtpOptions[^1].Value);
+        await cut.InvokeAsync(message.SetResult);
+    }
+
     [Fact(DisplayName = "port: completing the code raises onValueComplete once, after onValueChange, and AutoSubmit raises the submit revision")]
     public async Task CompletionAndAutoSubmit()
     {

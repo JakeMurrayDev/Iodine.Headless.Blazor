@@ -603,6 +603,151 @@ public sealed class SliderRootTests : IDisposable
         Assert.Equal(["68.5:58:0:7:True"], downs);
     }
 
+    // The rest of ADR 05 Amendments 2026-12-01 (2026-12-29): Base UI calls these handlers and goes on (SliderRoot.tsx:193-247,
+    // SliderThumb.tsx:351-366), so work that takes a second, or never ends, holds no later request.
+    [Theory(DisplayName = "port: a step behind one whose callback still runs is made")]
+    [InlineData("OnValueChange")]
+    [InlineData("OnValueCommitted")]
+    [InlineData("onfocus")]
+    [InlineData("onblur")]
+    [InlineData("onkeydown")]
+    [InlineData("Validate")]
+    [Trait("Requirement", "SLD-EVT-01")]
+    [Trait("Requirement", "SLD-EVT-05")]
+    [Trait("Requirement", "EVD-ALG-03")]
+    public async Task Port_a_step_behind_one_whose_callback_still_runs_is_made(string slow)
+    {
+        TaskCompletionSource work = new();
+        List<string> log = [];
+        Task Slow(string name) => name == slow ? work.Task : Task.CompletedTask;
+        IRenderedComponent<FieldRoot> cut = Context.Render<FieldRoot>(p => p
+            .Add(x => x.ValidationMode, ValidationMode.OnBlur)
+            .Add(x => x.Validate, async _ =>
+            {
+                await Slow("Validate");
+                return null;
+            })
+            .AddChildContent(Part<SliderRoot>(r => r
+                .Add(x => x.DefaultValue, 5)
+                .Add(x => x.OnValueChange, EventCallback.Factory.Create<ValueChangeEventArgs<double>>(this, args =>
+                {
+                    log.Add($"change {args.Value}");
+                    return Slow("OnValueChange");
+                }))
+                .Add(x => x.OnValueCommitted, EventCallback.Factory.Create<ValueCommittedEventArgs<double>>(this, args =>
+                {
+                    log.Add($"save {args.Value}");
+                    return Slow("OnValueCommitted");
+                }))
+                .AddChildContent(Part<SliderControl>(c => c.AddChildContent(Thumb(null, t => t
+                    .AddUnmatched("onfocus", EventCallback.Factory.Create<Microsoft.AspNetCore.Components.Web.FocusEventArgs>(this, () => Slow("onfocus")))
+                    .AddUnmatched("onblur", EventCallback.Factory.Create<Microsoft.AspNetCore.Components.Web.FocusEventArgs>(this, () => Slow("onblur")))
+                    .AddUnmatched("onkeydown", EventCallback.Factory.Create<Microsoft.AspNetCore.Components.Web.KeyboardEventArgs>(this, () => Slow("onkeydown"))))))))));
+
+        await test.FocusAsync(cut, 0, focused: true);
+        await test.RequestAsync(cut, "keyboard", 0, [6]);
+        await cut.InvokeAsync(() => test.SliderTwin().OnKeyDown($$"""{"index":0,"event":{{KeyJson()}}}"""));
+        await test.FocusAsync(cut, 0, focused: false);
+        await test.RequestAsync(cut, "keyboard", 0, [7]);
+
+        Assert.Equal(["change 6", "save 6", "change 7", "save 7"], log);
+        Assert.Equal("7", Inputs(cut)[0].GetAttribute("aria-valuenow"));
+        Assert.Equal((7, 2), (test.LastOptions.GetProperty("values")[0].GetDouble(), test.LastOptions.GetProperty("revision").GetInt32()));
+        await cut.InvokeAsync(work.SetResult);
+    }
+
+    [Theory(DisplayName = "port: a list's step behind one whose callback still runs is made")]
+    [InlineData("OnValuesChange")]
+    [InlineData("OnValuesCommitted")]
+    [Trait("Requirement", "SLD-EVT-05")]
+    [Trait("Requirement", "EVD-ALG-03")]
+    public async Task Port_a_lists_step_behind_one_whose_callback_still_runs_is_made(string slow)
+    {
+        TaskCompletionSource work = new();
+        List<string> log = [];
+        IRenderedComponent<SliderRoot> cut = Context.Render<SliderRoot>(p => p
+            .Add(x => x.DefaultValues, new double[] { 20, 50 })
+            .Add(x => x.OnValuesChange, (ValueChangeEventArgs<IReadOnlyList<double>> args) =>
+            {
+                log.Add($"change {string.Join('-', args.Value)}");
+                return slow == "OnValuesChange" ? work.Task : Task.CompletedTask;
+            })
+            .Add(x => x.OnValuesCommitted, (ValueCommittedEventArgs<IReadOnlyList<double>> args) =>
+            {
+                log.Add($"save {string.Join('-', args.Value)}");
+                return slow == "OnValuesCommitted" ? work.Task : Task.CompletedTask;
+            })
+            .AddChildContent(Anatomy(Thumb(0), Thumb(1))));
+
+        await test.RequestAsync(cut, "keyboard", 0, [21, 50]);
+        await test.RequestAsync(cut, "keyboard", 0, [22, 50]);
+
+        Assert.Equal(["change 21-50", "save 21-50", "change 22-50", "save 22-50"], log);
+        await cut.InvokeAsync(work.SetResult);
+    }
+
+    [Fact(DisplayName = "port: a Cancel() before the first await of an asynchronous OnValueChange stops a slider's step, one behind it does not")]
+    [Trait("Requirement", "SLD-EVT-03")]
+    [Trait("Requirement", "EVD-ALG-03")]
+    public async Task Port_a_Cancel_before_the_first_await_of_an_asynchronous_OnValueChange_stops_a_sliders_step()
+    {
+        TaskCompletionSource work = new();
+        List<string> commits = [];
+        IRenderedComponent<SliderRoot> cut = Context.Render<SliderRoot>(p => p
+            .Add(x => x.DefaultValue, 5)
+            .Add(x => x.OnValueChange, async (ValueChangeEventArgs<double> args) =>
+            {
+                if (args.Value == 6)
+                {
+                    args.Details.Cancel();
+                }
+
+                await work.Task;
+                args.Details.Cancel();
+            })
+            .Add(x => x.OnValueCommitted, (ValueCommittedEventArgs<double> args) => commits.Add($"{args.Value}"))
+            .AddChildContent(Anatomy()));
+
+        await test.RequestAsync(cut, "keyboard", 0, [6]);
+        Assert.Equal("5", Inputs(cut)[0].GetAttribute("aria-valuenow"));
+        await test.RequestAsync(cut, "keyboard", 0, [7]);
+        await cut.InvokeAsync(work.SetResult);
+
+        Assert.Equal("7", Inputs(cut)[0].GetAttribute("aria-valuenow"));
+        Assert.Equal(["7"], commits);
+    }
+
+    [Theory(DisplayName = "port: the failure of a slider's callback reaches its error boundary, before its first await and behind it")]
+    [InlineData("OnValueChange", false)]
+    [InlineData("OnValueChange", true)]
+    [InlineData("OnValueCommitted", false)]
+    [InlineData("OnValueCommitted", true)]
+    [InlineData("onblur", false)]
+    [InlineData("onblur", true)]
+    [Trait("Requirement", "SLD-EVT-01")]
+    [Trait("Requirement", "ADR16-8")]
+    [Trait("Coverage", "release-readiness")]
+    public async Task Port_the_failure_of_a_sliders_callback_reaches_its_error_boundary(string failing, bool behind)
+    {
+        Task Run(string name) => name != failing ? Task.CompletedTask
+            : behind ? ReportFailureProbes.FailAfterAwait("The callback failed on purpose.")
+            : throw new InvalidOperationException("The callback failed on purpose.");
+        IRenderedComponent<RecordingErrorBoundary> cut = Context.Render<RecordingErrorBoundary>(b => b.AddChildContent<SliderRoot>(p => p
+            .Add(x => x.DefaultValue, 5)
+            .Add(x => x.OnValueChange, (ValueChangeEventArgs<double> _) => Run("OnValueChange"))
+            .Add(x => x.OnValueCommitted, (ValueCommittedEventArgs<double> _) => Run("OnValueCommitted"))
+            .AddChildContent(Part<SliderControl>(c => c.AddChildContent(Thumb(null, t => t
+                .AddUnmatched("onblur", EventCallback.Factory.Create<Microsoft.AspNetCore.Components.Web.FocusEventArgs>(this, () => Run("onblur")))))))));
+
+        await test.RequestAsync(cut, "keyboard", 0, [6]);
+        if (failing == "onblur")
+        {
+            await test.FocusAsync(cut, 0, focused: false);
+        }
+
+        cut.WaitForAssertion(() => Assert.Equal("The callback failed on purpose.", Assert.Single(cut.Instance.Errors).Message), TimeSpan.FromSeconds(5));
+    }
+
     [Fact(DisplayName = "positions the thumb when the controlled value changes externally")]
     [Trait("Requirement", "SLD-STA-11")]
     [Trait("Requirement", "SLD-EVT-07")]
