@@ -1261,7 +1261,7 @@ describe('the key router', () => {
         expect(app.input.value).toBe('t');
 
         await app.answered(emptied);
-        expect([app.input.value, app.texts()]).toEqual(['xyz', ['t', 'xy', 'xyz']]);
+        await vi.waitFor(() => expect([app.input.value, app.texts()]).toEqual(['xyz', ['t', 'xy', 'xyz']]));
       });
 
       // Korean composes each syllable for itself, and the key that begins the next one ends the wait.

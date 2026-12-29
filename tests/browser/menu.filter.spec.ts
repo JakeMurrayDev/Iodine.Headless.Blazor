@@ -1142,6 +1142,31 @@ test.describe('keys right behind a press on Clear', () => {
     expect(await page.evaluate(() => (window as unknown as { heard: string[] }).heard)).toEqual([]);
   });
 
+  // The page cannot run F2 again, so it ends the wait, and what waited is written: behind the press it waits again.
+  test('port: a text no key typed goes on waiting behind a key that is the browser\'s, 75 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const fixture = await pressClear(page, mode, 'ren');
+    await page.keyboard.insertText('du');
+    await page.keyboard.press('F2');
+    await page.keyboard.insertText('p');
+
+    await expect(fixture).toHaveAttribute('data-value-changes', 'r:input-change|re:input-change|ren:input-change|:clear-press|du:input-change|dup:input-change');
+    await expect(page.getByRole('menuitem')).toHaveText(['Duplicate']);
+    await expect(input(page)).toHaveValue('dup');
+  });
+
+  // A press on Clear waits behind the letter; a click without one does not.
+  test('port: a script\'s click on it empties a letter that still waits, 500 ms each way', { tag: '@coverage' }, async ({ page, mode }) => {
+    await pressClear(page, mode, 'ren', '', 500);
+    await page.keyboard.press('d');
+    await clear(page).evaluate((button: HTMLElement) => button.click());
+
+    await expect(input(page)).toHaveValue('');
+    // Nothing that is still on its way changes it.
+    await page.waitForTimeout(2500);
+    await expect(input(page)).toHaveValue('');
+    await expect(page.getByRole('menuitem')).toHaveCount(3);
+  });
+
   // More than 64 keys wait: all of them come before the answer to the press.
   test('port: a long text comes whole and in order, 500 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
     await pressClear(page, mode, 'ren', '', 500);
