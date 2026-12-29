@@ -176,20 +176,51 @@
         Assert.Contains("\"answered\":1", answer, StringComparison.Ordinal);
     }
 
+    // The list's own handle on a trigger that the page names by the id.
+    private CompositeTwin ListTwin(string id)
+    {
+        string element = ((ElementReference)interactions.Invocations["attach"].First(attach => ((string)attach.Arguments[1]!).Contains($"\"triggerId\":\"{id}\"", StringComparison.Ordinal)).Arguments[0]!).Id;
+        return ((DotNetObjectReference<CompositeTwin>)composite.Invocations["attach"].Last(attach => attach.Arguments[0] is ElementReference reference && reference.Id == element).Arguments[2]!).Value;
+    }
+
+    private static async Task ArrowAsync(IRenderedComponent<BusyScreen<string>> cut, CompositeTwin twin, string id, string key = "ArrowDown")
+    {
+        await cut.InvokeAsync(() => twin.OnListOpenRequest($$"""{"open":true,"reason":"list-navigation","triggerId":"{{id}}","event":{"type":"keydown","kind":"KeyboardEvent","key":"{{key}}"} }"""));
+        await SettledAsync(cut);
+    }
+
     [Fact(DisplayName = "port: an arrow key on a menu's trigger the application has removed opens nothing")]
     [Trait("Requirement", "MNU-DIS-13")]
     [Trait("Coverage", "release-readiness")]
     public async Task An_arrow_key_on_a_removed_trigger_opens_nothing()
     {
         IRenderedComponent<BusyScreen<string>> cut = Rows("Menu");
-        string element = ((ElementReference)interactions.Invocations["attach"].First(attach => ((string)attach.Arguments[1]!).Contains("\"triggerId\":\"first\"", StringComparison.Ordinal)).Arguments[0]!).Id;
-        CompositeTwin twin = ((DotNetObjectReference<CompositeTwin>)composite.Invocations["attach"].Last(attach => attach.Arguments[0] is ElementReference reference && reference.Id == element).Arguments[2]!).Value;
+        CompositeTwin twin = ListTwin("first");
         cut.Render(parameters => parameters.Add(screen => screen.Value, "gone"));
 
-        await cut.InvokeAsync(() => twin.OnListOpenRequest("""{"open":true,"reason":"list-navigation","triggerId":"first","event":{"type":"keydown","kind":"KeyboardEvent","key":"ArrowDown"}}"""));
-        await SettledAsync(cut);
+        await ArrowAsync(cut, twin, "first");
 
         Assert.False(IsOpen("Menu"));
+    }
+
+    [Theory(DisplayName = "port: an arrow key opens the menu on the trigger it was pressed on, whose id the application has changed meanwhile")]
+    [Trait("Requirement", "PSH-STA-23")]
+    [Trait("Requirement", "CMP-EVT-06")]
+    [InlineData("renamed")]
+    [InlineData("moved")]
+    public async Task An_arrow_key_opens_the_menu_on_the_trigger_whose_id_has_changed_meanwhile(string first)
+    {
+        IRenderedComponent<BusyScreen<string>> cut = Rows("Menu");
+        CompositeTwin twin = ListTwin("first");
+        int attached = composite.Invocations["attach"].Count;
+        cut.Render(parameters => parameters.Add(screen => screen.Value, first));
+        // The part is the same one, not another in its place.
+        Assert.Equal(attached, composite.Invocations["attach"].Count);
+
+        await ArrowAsync(cut, twin, "first");
+
+        Assert.True(IsOpen("Menu"));
+        Assert.Equal(["new"], cut.FindAll("[data-popup-open]").Select(element => element.Id));
     }
 
     [Theory(DisplayName = "port: no submenu opens for a trigger the application has removed from the open menu, by the pointer or a key")]

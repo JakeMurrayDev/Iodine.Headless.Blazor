@@ -91,6 +91,7 @@ internal sealed class CompositeRootBehavior : IDisposable
     // promotes; while 0, no id is shared and a removal looks nothing up.
     private int shadowedItems;
     private string? lateId;
+    private string? renderedId;
     private ListNavigationContext? list;
     private ListNavigationContext? attachedList;
     private CompositeListRole listRole;
@@ -402,6 +403,7 @@ internal sealed class CompositeRootBehavior : IDisposable
     {
         // The root rendered in this batch, so its after-render sends whatever the batch changed.
         renderPending = true;
+        renderedId = consumerId ?? lateId;
 
         if (lateId is not null && consumerId is null)
         {
@@ -1033,10 +1035,17 @@ internal sealed class CompositeRootBehavior : IDisposable
         next?.SetHighlighted(true);
     }
 
+    // ADR 04 Amendments 2026-12-30, "an arrow on a trigger whose id has changed": the page names the trigger by the id it last heard of, which can be
+    // an older one, or another trigger's by now. The part knows itself, as PopupTriggerBehavior does for a press.
     private void OnListOpenRequest(CompositeListOpenRequest request)
     {
         if (list?.List is { } navigation)
         {
+            if (request is { Open: true, TriggerId: not null } && renderedId is { } current)
+            {
+                request = request with { TriggerId = current };
+            }
+
             navigation.OnOpenRequest(request, InteractionsSessionBehavior.Find(jsRuntime, navigation.SessionToken));
         }
     }
