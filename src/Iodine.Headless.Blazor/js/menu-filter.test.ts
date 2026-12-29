@@ -1236,6 +1236,64 @@ describe('the key router', () => {
         expect([app.input.value, app.texts().slice(0, 3)]).toEqual([`${letters}<>yz`, ['t', 'a', 'ab']]);
       });
 
+      // As the browser writes a text no key typed: the `beforeinput`, and the edit where nothing prevents it.
+      const write = ({ input }: { input: HTMLInputElement }, data: string): void => {
+        const init = { inputType: 'insertFromPaste', data, bubbles: true };
+        if (input.dispatchEvent(new InputEvent('beforeinput', { ...init, cancelable: true }))) {
+          input.setRangeText(data, input.selectionStart!, input.selectionEnd!, 'end');
+          input.dispatchEvent(new InputEvent('input', init));
+        }
+      };
+      // A key the page cannot run again, a shortcut for example, ends the wait: the text that waited is written then.
+      it.each<[string, KeyboardEventInit]>([
+        ['a', { ctrlKey: true }],
+        ['v', { ctrlKey: true }],
+        ['Process', { keyCode: 229 }],
+        ['ArrowLeft', { shiftKey: true }],
+        ['F2', {}],
+      ])('port: on Server a text no key typed goes on waiting for it behind %s %o', async (key, init) => {
+        const app = await clearing();
+        app.clear.click();
+        write(app, 'xy');
+        keyDown(app.input, key, init);
+        await frames();
+        write(app, 'z');
+        expect(app.input.value).toBe('t');
+
+        await app.answered(emptied);
+        expect([app.input.value, app.texts()]).toEqual(['xyz', ['t', 'xy', 'xyz']]);
+      });
+
+      // Korean composes each syllable for itself, and the key that begins the next one ends the wait.
+      it.each(['during', 'after'] as const)('port: on Server a syllable joins the one before it where C#\'s answer comes %s it', async (when) => {
+        const app = await clearing();
+        const compose = (type: string, data = ''): void => void app.input.dispatchEvent(new CompositionEvent(type, { bubbles: true, data }));
+        const show = (text: string): void => {
+          app.input.value = text;
+          app.input.dispatchEvent(new InputEvent('input', { inputType: 'insertCompositionText', isComposing: true, bubbles: true }));
+        };
+        app.clear.click();
+        compose('compositionstart');
+        show('t한');
+        compose('compositionend', '한');
+        compose('compositionstart');
+        show('t그');
+        keyDown(app.input, 'Process', { keyCode: 229, isComposing: true });
+        if (when === 'during') {
+          await app.answered(emptied);
+        }
+        await frames();
+        // The composition goes on in the text it began in.
+        expect(app.input.value).toBe('t그');
+        show('t글');
+        compose('compositionend', '글');
+        if (when === 'after') {
+          await app.answered(emptied);
+        }
+
+        await vi.waitFor(() => expect([app.input.value, app.texts()]).toEqual(['한글', ['t', '한', '한글']]));
+      });
+
       // A pasted text is the person's clipboard: no keyboard event carries it, and no one hears of a key that nobody pressed.
       describe('the keyboard events of a text no key typed', () => {
         const listen = (): string[] => {

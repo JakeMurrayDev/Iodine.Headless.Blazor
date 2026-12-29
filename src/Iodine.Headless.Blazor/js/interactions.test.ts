@@ -9115,6 +9115,100 @@ describe('a key that waited, run on a control that takes no text', () => {
   });
 });
 
+// Measured on 2026-12-30: `execCommand` fires a `beforeinput` in WebKit 27.2, and none in Chromium 156 and Firefox 157.
+describe('the edit of a key that waited', () => {
+  const EDITS: Readonly<Record<string, string>> = { insertText: 'insertText', delete: 'deleteContentBackward', forwardDelete: 'deleteContentForward' };
+  let ended = new AbortController();
+  beforeEach(() => {
+    ended = new AbortController();
+  });
+  afterEach(() => {
+    ended.abort();
+    delete (document as Partial<Document>).execCommand;
+    delete (document as Partial<Document>).queryCommandSupported;
+    document.body.replaceChildren();
+  });
+
+  async function fieldIn(engine: 'blink' | 'gecko' | 'webkit') {
+    vi.resetModules();
+    vi.doMock('./platform', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('./platform')>();
+      return { ...actual, platform: { ...actual.platform, engine: { ...actual.platform.engine, webkit: false, blink: false, gecko: false, [engine]: true } } };
+    });
+    const { keptKeyOf, keptTextOf, runKeyBehindEscape } = await import('./interactions');
+    vi.doUnmock('./platform');
+    Object.assign(document, {
+      queryCommandSupported: () => true,
+      execCommand: (command: string, _: boolean, data: string | null = null) => {
+        const field = document.activeElement as HTMLInputElement;
+        const init = { inputType: EDITS[command]!, data, bubbles: true, cancelable: true };
+        if (field.readOnly || (engine === 'webkit' && !field.dispatchEvent(new InputEvent('beforeinput', init)))) {
+          return false;
+        }
+        const caret = field.selectionStart!;
+        field.setRangeText(data ?? '', command === 'delete' ? caret - 1 : caret, command === 'forwardDelete' ? caret + 1 : caret, 'end');
+        return field.dispatchEvent(new InputEvent('input', { ...init, cancelable: false }));
+      },
+    });
+    const field = document.createElement('input');
+    field.value = 'abc';
+    document.body.append(field);
+    field.focus();
+    field.setSelectionRange(2, 2);
+    const heard: string[] = [];
+    for (const type of ['beforeinput', 'input']) {
+      document.body.addEventListener(type, (event) => heard.push(`${type} ${(event as InputEvent).inputType} ${(event as InputEvent).data} ${field.value}`), { signal: ended.signal });
+    }
+    return {
+      field,
+      heard,
+      run: (...names: string[]) => names.forEach((name) => runKeyBehindEscape(document, keptKeyOf(new KeyboardEvent('keydown', { key: name })))),
+      insert: (text: string) => runKeyBehindEscape(document, keptTextOf(text).key),
+    };
+  }
+
+  it.each(['blink', 'gecko', 'webkit'] as const)('port: a field hears of it as of typing, with one beforeinput ahead of it, in %s', async (engine) => {
+    const { field, heard, run, insert } = await fieldIn(engine);
+
+    run('x', 'Backspace', 'Delete');
+    insert('yz');
+
+    expect([field.value, heard]).toEqual([
+      'abyz',
+      [
+        'beforeinput insertText x abc',
+        'input insertText x abxc',
+        'beforeinput deleteContentBackward null abxc',
+        'input deleteContentBackward null abc',
+        'beforeinput deleteContentForward null abc',
+        'input deleteContentForward null ab',
+        'beforeinput insertText yz ab',
+        'input insertText yz abyz',
+      ],
+    ]);
+  });
+
+  it.each(['blink', 'gecko', 'webkit'] as const)('port: a listener that prevents the beforeinput stops it, in %s', async (engine) => {
+    const { field, run, insert } = await fieldIn(engine);
+    field.addEventListener('beforeinput', (event) => event.preventDefault());
+
+    run('x', 'Backspace', 'Delete');
+    insert('yz');
+
+    expect(field.value).toBe('abc');
+  });
+
+  it('port: a read-only field hears of none', { tags: ['coverage'] }, async () => {
+    const { field, heard, run, insert } = await fieldIn('blink');
+    field.readOnly = true;
+
+    run('x', 'Backspace');
+    insert('yz');
+
+    expect([field.value, heard]).toEqual(['abc', []]);
+  });
+});
+
 describe('behindEscapeKindOf', () => {
   it.each([
     ['Safari on a Mac', { mac: true, webkit: true }, 'keep'],

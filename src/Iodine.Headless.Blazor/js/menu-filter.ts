@@ -28,7 +28,7 @@ import {
 import { isKeyless } from './dom';
 import { hasEarlyInput, takeEarlyInput } from './early-press';
 import { eventInfo, type EventInfo } from './event-info';
-import { behindEscapeKindOf, getCommittedOpen, getSession, holdKeysBehindReturn, holdKeysBehindSubmenuOpen, holdKeysFrom, holdTextFrom, insertText, isClosingAt, isInNestedPopup, isSessionCloseInFlight, isVirtualPointerEvent, keepBehindEscape, keptTextOf, noteFieldSubmenuTrigger, requestListClose, runAheadOfHeldKeys, setOwnKeyHold, type ChoiceHold, type InteractionSession } from './interactions';
+import { behindEscapeKindOf, getCommittedOpen, getSession, holdKeysBehindReturn, holdKeysBehindSubmenuOpen, holdKeysFrom, holdTextFrom, insertText, isClosingAt, isInNestedPopup, isSessionCloseInFlight, isVirtualPointerEvent, keepBehindEscape, keptTextOf, keysBehindChoice, noteFieldSubmenuTrigger, requestListClose, runAheadOfHeldKeys, setOwnKeyHold, type ChoiceHold, type InteractionSession } from './interactions';
 import { platform } from './platform';
 import {
   createTwinChannel,
@@ -390,7 +390,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   let disposed = false;
   // EVT-19, KEY-31 (FilterDropdownInput.tsx:84-103): IME text is not committed until the composition ends.
   let composing = false;
-  // The text and the selection a composition behind the Clear began on, whose text is still to come.
+  // The text and the selection that a composition behind the Clear, or behind keys that wait, began on, whose text is still to come.
   let composesBehind: { readonly text: string; readonly from: number; readonly to: number } | null = null;
   // STA-22 (FilterDropdownRoot.tsx:49-58): both seeded from a keyboard open on every open.
   let focusVisible = input.ownerDocument.activeElement === input || options.keyboardOpen === true;
@@ -425,6 +425,11 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   let clearSeq = 0;
   let clearedRevision: number | null = null;
   const awaitsClear = (): boolean => awaitsItems() && Math.max(options.inputAck ?? 0, answered) < clearSeq;
+  // What waits comes ahead of a text that is being composed, and nothing can be written into that one.
+  const isComposingBehind = (): boolean => !disposed && options.open === true && composesBehind !== null;
+  const holdsKeys = (): boolean => awaitsItems() || isComposingBehind();
+  // Whether a text that comes now goes behind what waits.
+  const waitsBehind = (): boolean => awaitsClear() || isComposingBehind();
   // Whether C# has still to say what the last edit left as the value; not for an edit the connection lost.
   let lostSeq = 0;
   // `first` is the number it had before it was sent again behind a press on the Clear.
@@ -456,9 +461,9 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     });
   };
   // Starts the wait of an Enter or a submenu's key, or of any key or text behind the Clear, whose bound runs from the press on.
-  const holdFrom = (hold: (session: InteractionSession) => ChoiceHold): boolean => {
+  const holdFrom = (hold: (session: InteractionSession) => ChoiceHold, waits = awaitsItems): boolean => {
     const session = options.menuKey ? getSession(options.menuKey) : undefined;
-    if (session === undefined || !awaitsItems()) {
+    if (session === undefined || !waits()) {
       return false;
     }
     keyHold = hold(session);
@@ -549,7 +554,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   // A text no key typed: behind the keys that wait already, or as the first of them.
   const holdText = (text: string): boolean => {
     const kept = keptTextOf(text);
-    return keepBehindEscape(input.ownerDocument, [kept]) || holdFrom((session) => holdTextFrom(session, input, kept, awaitsItems));
+    return keepBehindEscape(input.ownerDocument, [kept]) || holdFrom((session) => holdTextFrom(session, input, kept, holdsKeys), holdsKeys);
   };
 
   // FilterDropdownInput.tsx:45-53: an edit made while the popup animates out would land after the close reset the query,
@@ -634,7 +639,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
       return;
     }
     composing = true;
-    if (awaitsClear()) {
+    if (awaitsClear() || keysBehindChoice(input.ownerDocument) !== null) {
       const from = input.selectionStart ?? input.value.length;
       composesBehind = { text: input.value, from, to: input.selectionEnd ?? from };
     }
@@ -662,7 +667,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   };
   const onBeforeInput = (event: InputEvent): void => {
     // The browser puts a paste of several lines on the one line of an input.
-    if (awaitsClear() && !composing && event.cancelable && event.data !== null && TEXT_INPUTS.has(event.inputType) && holdText(event.data.replace(/\r\n|[\r\n]/g, ' '))) {
+    if (waitsBehind() && !event.isComposing && event.cancelable && event.data !== null && TEXT_INPUTS.has(event.inputType) && holdText(event.data.replace(/\r\n|[\r\n]/g, ' '))) {
       event.preventDefault();
     }
   };
@@ -710,7 +715,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     }
     // A replayed key is the router's and the list navigation's again, not the consumer's (it had the original).
     const replay = replays.has(event);
-    if (!replay && (waitsForClear(event) || actsOnItem(event)) && holdFrom((session) => holdKeysFrom(session, event, awaitsItems))) {
+    if (!replay && (waitsForClear(event) || actsOnItem(event)) && holdFrom((session) => holdKeysFrom(session, event, holdsKeys))) {
       return;
     }
     // Design point 6 (a): while C# holds the consumer's onKeyDown, it runs first and may veto the router and the list

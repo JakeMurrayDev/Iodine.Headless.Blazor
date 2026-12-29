@@ -10131,18 +10131,28 @@ export function keptKeyOf(event: KeyboardEvent): KeptKey {
 }
 
 // The text edit typing a key makes, which a dispatched keydown does not run. `execCommand` makes it through the browser's
-// editing, as typing does (its `beforeinput` and `input` with the `inputType`, the undo history); without it (jsdom), or once
-// the focus has left the field, the text is written at the selection and an `input` event of the same `inputType` follows,
-// which the input's handle classifies as typed.
+// editing, as typing does (its `input` with the `inputType`, the undo history); without it (jsdom), or once the focus has left
+// the field, the text is written at the selection and an `input` event of the same `inputType` follows, which the input's
+// handle classifies as typed. The `beforeinput` of typing, by which a field can hold the text or know where the edit begins,
+// comes from the command in WebKit alone (measured in three engines on 2026-12-30), so it is made here for the others.
 function editText(field: HTMLElement, inputType: 'insertText' | 'deleteContentBackward' | 'deleteContentForward', data: string | null): void {
   const doc = field.ownerDocument;
   const command = inputType === 'insertText' ? 'insertText' : inputType === 'deleteContentBackward' ? 'delete' : 'forwardDelete';
-  if (activeElement(doc) === field && typeof doc.execCommand === 'function' && doc.queryCommandSupported(command)) {
+  const isTextControl = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
+  if (isTextControl && (field.readOnly || field.disabled)) {
+    return;
+  }
+  const hasCommand = (): boolean => activeElement(doc) === field && typeof doc.execCommand === 'function' && doc.queryCommandSupported(command);
+  const tellsItself = platform.engine.webkit && hasCommand();
+  if (!tellsItself && !field.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, inputType, data }))) {
+    return;
+  }
+  if (hasCommand()) {
     doc.execCommand(command, false, data ?? undefined);
     return;
   }
   // An `email` or a `number` tells no selection, and throws where one is written.
-  if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) || field.readOnly || field.disabled || field.selectionStart === null) {
+  if (!isTextControl || field.selectionStart === null) {
     return;
   }
   const length = field.value.length;
