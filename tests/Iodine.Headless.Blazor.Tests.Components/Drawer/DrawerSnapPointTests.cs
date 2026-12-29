@@ -74,6 +74,47 @@ public sealed class DrawerSnapPointTests : IDisposable
         Assert.NotNull(cut.Find("[data-testid=popup]").GetAttribute("data-open"));
     }
 
+    // The rest of ADR 05 Amendments 2026-12-01 (2026-12-29): the drawer closed at once and kept its snap point until the callback had
+    // ended, so one opened again meanwhile stood at the old one, and lost the one chosen since.
+    [Fact(DisplayName = "port: a close whose asynchronous OnOpenChange still runs resets the snap point, once, and a Cancel() behind the first await does nothing")]
+    [Trait("Requirement", "DRW-STA-04")]
+    [Trait("Requirement", "EVD-ALG-03")]
+    public async Task A_close_whose_asynchronous_OnOpenChange_still_runs_resets_the_snap_point()
+    {
+        TaskCompletionSource save = new();
+        IRenderedComponent<DrawerSnapHarness> cut = test.Context.Render<DrawerSnapHarness>(p => p.Add(x => x.OpenChange, async args =>
+        {
+            await save.Task;
+            args.Details.Cancel();
+        }));
+
+        Task closed = cut.Find("[data-testid=close]").ClickAsync(new MouseEventArgs { Detail = 1 });
+
+        Assert.Null(cut.Find("[data-testid=popup]").GetAttribute("data-open"));
+        Assert.Equal("100px", cut.Find("[data-testid=active-snap]").TextContent);
+        save.SetResult();
+        await closed;
+        Assert.Equal(EventReason.ClosePress, Assert.Single(cut.Instance.Requests).Details.Reason);
+    }
+
+    [Theory(DisplayName = "port: the failure of a drawer's OnOpenChange reaches the error boundary, before its first await and behind it")]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    [Trait("Requirement", "DRW-STA-04")]
+    [Trait("Requirement", "ADR16-8")]
+    public async Task The_failure_of_a_drawers_OnOpenChange_reaches_the_error_boundary(bool behind, int resets)
+    {
+        IRenderedComponent<RecordingErrorBoundary> cut = test.Context.Render<RecordingErrorBoundary>(b => b.AddChildContent<DrawerSnapHarness>(p => p.Add(x => x.OpenChange, _ => behind
+            ? ReportFailureProbes.FailAfterAwait("The save failed on purpose.")
+            : throw new InvalidOperationException("The save failed on purpose."))));
+        DrawerSnapHarness harness = cut.FindComponent<DrawerSnapHarness>().Instance;
+
+        await cut.Find("[data-testid=close]").ClickAsync(new MouseEventArgs { Detail = 1 });
+
+        cut.WaitForAssertion(() => Assert.Equal("The save failed on purpose.", Assert.Single(cut.Instance.Errors).Message), TimeSpan.FromSeconds(5));
+        Assert.Equal(resets, harness.Requests.Count);
+    }
+
     [Fact(DisplayName = "honors canceled snap point changes and falls back from invalid uncontrolled values")]
     [Trait("Requirement", "DRW-STA-02")]
     [Trait("Requirement", "DRW-STA-03")]

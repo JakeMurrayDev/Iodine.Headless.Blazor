@@ -377,7 +377,8 @@ public sealed class DrawerRoot<TPayload> : ComponentBase, IAsyncDisposable, ICon
     // callback has no receiver, so invoking it renders nothing of the root's.
     private async Task OnOpenChangeAsync(ValueChangeEventArgs<bool> args)
     {
-        await OnOpenChange.InvokeAsync(args);
+        // ADR 05 Amendments 2026-12-01: the store commits the close at the callback's first await, and the reset goes with it.
+        await ConsumerTasks.SynchronousPart(OnOpenChange.InvokeAsync(args), this);
         if (args.Details.IsCanceled || args.Value || SnapPoints is not { Count: > 0 })
         {
             return;

@@ -208,6 +208,9 @@ internal abstract class AccordionItemContext
 internal sealed class AccordionItemContext<TValue> : AccordionItemContext, IAccordionRootListener, IDisposable
 {
     private readonly IDisposable collapsibleSubscription;
+
+    // The item, whose parameters are being set, as for a Controlled value.
+    private readonly IConsumerTaskOwner? owner = ConsumerTasks.CurrentOwner;
     private AccordionItemState<TValue> state;
     private bool disabled;
     private bool applied;
@@ -367,7 +370,8 @@ internal sealed class AccordionItemContext<TValue> : AccordionItemContext, IAcco
 
     private async Task ChainSlowAsync(ValueChangeEventArgs<bool> args)
     {
-        await OnOpenChange.InvokeAsync(args);
+        // ADR 05 Amendments 2026-12-01: the item opens while its callback loads what it shows, as in Base UI.
+        await ConsumerTasks.SynchronousPart(OnOpenChange.InvokeAsync(args), owner);
         if (args.Details.IsCanceled)
         {
             return;
