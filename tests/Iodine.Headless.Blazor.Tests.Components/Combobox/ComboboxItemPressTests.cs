@@ -16,6 +16,8 @@ namespace Iodine.Headless.Blazor.Tests.Components;
 /// <summary>What the click of a press on an item chooses at L2, with renders the page has not acknowledged.</summary>
 public sealed class ComboboxItemPressTests : IDisposable
 {
+    private const string ItemSelector = "[role=option], [role=gridcell]";
+
     private static readonly IReadOnlyList<string> s_noTags = [];
 
     private readonly ComboboxTestContext test = new();
@@ -194,7 +196,7 @@ public sealed class ComboboxItemPressTests : IDisposable
         if (where == "on its way")
         {
             await screen.InvokeAsync(() => Press(IdOf(screen, 1), 1));
-            AngleSharp.Dom.IElement element = screen.FindAll("[role=option]")[1];
+            AngleSharp.Dom.IElement element = screen.FindAll(ItemSelector)[1];
             Task click = Task.CompletedTask;
             await screen.Instance.BeforeTheAcknowledgementAsync(next, () => click = element.ClickAsync(new MouseEventArgs { Detail = 1 }));
             await click;
@@ -296,6 +298,23 @@ public sealed class ComboboxItemPressTests : IDisposable
         Assert.Equal(string.Empty, Chosen<string>(screen));
     }
 
+    [Theory(DisplayName = "port: on Server a press on an item in a group, in a row or of a root of several values chooses that item or none")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [InlineData(typeof(ComboboxGroup<string>), false)]
+    [InlineData(typeof(ComboboxRow), false)]
+    [InlineData(null, true)]
+    public async Task A_press_in_another_kind_of_list_chooses_that_item_or_none(Type? around, bool multiple)
+    {
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = Screen<string>(["Bern", "Lima", "Oslo"], template: new(Around: around, Multiple: multiple));
+
+        await PressAndClickAsync(screen, ["Bern", "Oslo", "Rome"], onTheWay: false, changed: true);
+        Assert.Empty(clicked);
+        await screen.InvokeAsync(() => Press(IdOf(screen, 1), 2));
+        await ClickAsync(screen, 1);
+
+        Assert.Equal("Oslo", Assert.Single(clicked));
+    }
+
     [Theory(DisplayName = "port: on Server the page's click is on the item it shows under the id it names, also where a render on its way gives that id to another one")]
     [Trait("Requirement", "CMB-PTR-04")]
     [InlineData("position", "Oslo")]
@@ -307,7 +326,7 @@ public sealed class ComboboxItemPressTests : IDisposable
         IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = Screen<string>(["Bern", "Lima", "Oslo", "Rome", "Paris"], template: template);
         await screen.InvokeAsync(() => Press(IdOf(screen, 2), 1));
         await screen.Instance.BeforeTheAcknowledgementAsync(["Lima", "Oslo", "Rome", "Paris"], static () => { });
-        AngleSharp.Dom.IElement again = screen.FindAll("[role=option]")[1];
+        AngleSharp.Dom.IElement again = screen.FindAll(ItemSelector)[1];
         Task click = Task.CompletedTask;
 
         // Lima leaves the list too: without a `@key` the second element is Rome's once that render arrives.
@@ -445,13 +464,13 @@ public sealed class ComboboxItemPressTests : IDisposable
         void See() => seen.Add(!shown.TryGet(new ItemSlot<string>(own, true), $"{id}", out ItemSlot<string> slot, out string? shownId) ? "?" : slot.Value + shownId + (shown.IsOwn ? "=" : string.Empty));
     }
 
-    private static string IdOf<T>(IRenderedComponent<BusyScreen<IReadOnlyList<T>>> screen, int index) => screen.FindAll("[role=option]")[index].Id!;
+    private static string IdOf<T>(IRenderedComponent<BusyScreen<IReadOnlyList<T>>> screen, int index) => screen.FindAll(ItemSelector)[index].Id!;
 
     private static string Chosen<T>(IRenderedComponent<BusyScreen<IReadOnlyList<T>>> screen) =>
         screen.FindComponents<ComboboxRoot<T>>() is [var root] && root.Instance.Store.State.HasSelectedValue ? root.Instance.Store.SelectedValue!.ToString()! : string.Empty;
 
     private static Task ClickAsync<T>(IRenderedComponent<BusyScreen<IReadOnlyList<T>>> screen, int index, long detail = 1) =>
-        screen.InvokeAsync(() => screen.FindAll("[role=option]")[index].ClickAsync(new MouseEventArgs { Detail = detail }));
+        screen.InvokeAsync(() => screen.FindAll(ItemSelector)[index].ClickAsync(new MouseEventArgs { Detail = detail }));
 
     private void Press(string id, int number) => test.TwinOf(ComboboxTwin.InputPart).OnItemPress($$"""{"id":"{{id}}","number":{{number}}}""");
 
@@ -487,9 +506,16 @@ public sealed class ComboboxItemPressTests : IDisposable
         IRenderedComponent<BusyScreen<IReadOnlyList<T>>> screen = test.Context.Render<BusyScreen<IReadOnlyList<T>>>(p => p
             .Add(x => x.Value, items)
             .Add(x => x.ChildContent, busy => autocomplete ? Autocomplete(busy.Value, template) : Combobox(busy.Value, equal, template)));
-        Assert.Equal(items.Count, screen.FindAll("[role=option]").Count);
+        Assert.Equal(items.Count, screen.FindAll(ItemSelector).Count);
         return screen;
     }
+
+    private static RenderFragment Around(RenderFragment items, Type? part) => part is null ? items : builder =>
+    {
+        builder.OpenComponent(0, part);
+        builder.AddComponentParameter(1, "ChildContent", items);
+        builder.CloseComponent();
+    };
 
     private RenderFragment Combobox<T>(IReadOnlyList<T> items, Func<T, T, bool>? equal, Template<T>? template) => builder =>
     {
@@ -497,12 +523,14 @@ public sealed class ComboboxItemPressTests : IDisposable
         builder.AddComponentParameter(1, nameof(ComboboxRoot<T>.DefaultOpen), true);
         builder.AddComponentParameter(2, nameof(ComboboxRoot<T>.Inline), true);
         builder.AddComponentParameter(3, nameof(ComboboxRoot<T>.IsItemEqualToValue), equal);
-        builder.AddComponentParameter(4, nameof(ComboboxRoot<T>.ChildContent), (RenderFragment)(root =>
+        builder.AddComponentParameter(4, nameof(ComboboxRoot<T>.Multiple), template?.Multiple ?? false);
+        builder.AddComponentParameter(5, nameof(ComboboxRoot<T>.Grid), template?.Around == typeof(ComboboxRow));
+        builder.AddComponentParameter(6, nameof(ComboboxRoot<T>.ChildContent), (RenderFragment)(root =>
         {
             root.OpenComponent<ComboboxInput>(0);
             root.CloseComponent();
             root.OpenComponent<ComboboxList<T>>(1);
-            root.AddComponentParameter(2, "ChildContent", Items(items, typeof(ComboboxItem<T>), template));
+            root.AddComponentParameter(2, "ChildContent", Around(Items(items, typeof(ComboboxItem<T>), template), template?.Around));
             root.CloseComponent();
         }));
         builder.CloseComponent();
@@ -547,8 +575,8 @@ public sealed class ComboboxItemPressTests : IDisposable
         }
     };
 
-    // What the application's template gives an item beside its content.
-    private sealed record Template<T>(Func<T, object>? Key = null, Func<T, int, string>? Id = null, bool HasValue = true);
+    // What the application's template gives an item beside its content, and what is around the items.
+    private sealed record Template<T>(Func<T, object>? Key = null, Func<T, int, string>? Id = null, bool HasValue = true, Type? Around = null, bool Multiple = false);
 
     private sealed record Person(string Name, IReadOnlyList<string> Tags, int Seen)
     {
