@@ -65,7 +65,7 @@ export interface EventWatch {
   /** Says that the field sent a report, or has one to send. */
   reported(): void;
   /**
-   * Has something run ahead of each of the application's events until C# has answered every report.
+   * Has something run ahead of each of the application's events and of the field's own until C# has answered every report.
    * @param run What runs.
    */
   before(run: () => void): void;
@@ -120,7 +120,12 @@ export function watchEventsBehind(element: Element, own: (event: Event) => boole
   let runBefore: (() => void) | null = null;
   let listens = false;
   const onEvent = (event: Event) => {
-    if ((untold || runBefore !== null) && !own(event) && (!focusTypes.includes(event.type) || isFocusHandled(event))) {
+    if (own(event)) {
+      // C# need not hear of it, but it brings C# more than a report of the field's line: a stepper's step, or the application's verdict on a key.
+      runBefore?.();
+      return;
+    }
+    if ((untold || runBefore !== null) && (!focusTypes.includes(event.type) || isFocusHandled(event))) {
       runBefore?.();
       if (untold) {
         // It can send reports of its own first.

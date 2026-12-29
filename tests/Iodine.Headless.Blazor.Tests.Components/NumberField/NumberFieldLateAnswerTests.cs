@@ -241,6 +241,26 @@ public sealed class NumberFieldLateAnswerTests : IDisposable
         Assert.True(answer.TryGetProperty("input", out _));
     }
 
+    // The module sends a digit without an answer again ahead of a press on a stepper, also where only the answer is late (2026-12-30).
+    [Fact(DisplayName = "port: a digit C# has, sent again ahead of a press on a stepper, is typed once and stepped once")]
+    [Trait("Requirement", "NUM-EVT-15")]
+    [Trait("Requirement", "NUM-PTR-05")]
+    public async Task A_digit_sent_again_ahead_of_a_press_on_a_stepper_is_typed_once()
+    {
+        IRenderedComponent<NumberFieldRoot> cut = Render(4);
+        NumberFieldIncrement increment = cut.FindComponent<NumberFieldIncrement>().Instance;
+        await test.EditAsync(cut, new { insert = "7", start = 1, end = 1 }, text: "47");
+
+        await test.ReportAgainAsync();
+        await test.PressAsync(cut, increment);
+        await test.AskBehindStepperAsync(cut);
+        await test.ReleaseAsync(cut, increment);
+
+        Assert.Equal([47d, 48d], changes.Select(change => change.Value));
+        Assert.Equal([48d], commits);
+        Assert.Equal("48", test.Text);
+    }
+
     // The answer to the last digit went with a connection that dropped, and the answer to the blur covers both reports (R3-1).
     [Fact(DisplayName = "port: every answer names the hidden input's value, as the one that changed it can be lost")]
     [Trait("Requirement", "NUM-FRM-01")]

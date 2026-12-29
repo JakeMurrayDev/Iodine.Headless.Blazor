@@ -467,8 +467,9 @@ describe('held-submit: the fields of one form', () => {
         heard.push(`the ${event.type}`);
       };
       const types = ['pointerdown', 'click'];
-      types.forEach((type) => document.addEventListener(type, onEvent, true));
-      handles.push({ update() {}, dispose: () => types.forEach((type) => document.removeEventListener(type, onEvent, true)) });
+      const hears = [...types, 'keydown'];
+      hears.forEach((type) => document.addEventListener(type, onEvent, true));
+      handles.push({ update() {}, dispose: () => hears.forEach((type) => document.removeEventListener(type, onEvent, true)) });
       field.type(last(kind));
       return {
         field,
@@ -501,6 +502,64 @@ describe('held-submit: the fields of one form', () => {
       vi.advanceTimersByTime(600);
       field.type('78');
       expect(heard()).toEqual(['1', '1', '2']);
+    });
+
+    describe('ahead of what the person does in the field itself', () => {
+      /** A number with a lost digit, and its stepper. */
+      function loseDigit() {
+        const { field, heard } = loseOne('number');
+        const input = field.element.querySelector('input')!;
+        input.id = 'edited';
+        const stepper = document.body.appendChild(document.createElement('button'));
+        stepper.setAttribute('aria-controls', input.id);
+        const act = (target: Element, type: string) => void target.dispatchEvent(new PointerEvent(type, { bubbles: true, composed: true, pointerType: 'mouse' }));
+        const key = (name: string) => void input.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, composed: true }));
+        return { field, input, heard, stepper, act, key };
+      }
+
+      // 2026-12-30: a stepper tells C# of its step itself, and the lost 7 was typed into the number behind it: 57 for 48.
+      it('port: it goes again ahead of a press on a stepper, once', () => {
+        const { heard, stepper, act } = loseDigit();
+        vi.advanceTimersByTime(600);
+        act(stepper, 'pointerdown');
+        act(stepper, 'click');
+        expect(heard()).toEqual(['1', '1', 'the pointerdown', 'the click']);
+      });
+
+      it('port: it goes again ahead of the click of a tap on a stepper that began too early', () => {
+        const { heard, stepper, act } = loseDigit();
+        vi.advanceTimersByTime(400);
+        act(stepper, 'pointerdown');
+        vi.advanceTimersByTime(200);
+        act(stepper, 'click');
+        expect(heard()).toEqual(['1', 'the pointerdown', '1', 'the click']);
+      });
+
+      // Blazor brings C# the application's verdict on a key with the keydown, for the report that comes behind it.
+      it('port: it goes again ahead of the keydown of a step key', () => {
+        const { heard, key } = loseDigit();
+        vi.advanceTimersByTime(600);
+        key('ArrowUp');
+        expect(heard()).toEqual(['1', '1', 'the keydown']);
+      });
+
+      it('port: it goes again ahead of a step of the wheel', () => {
+        const { field, input } = loseDigit();
+        field.handle.update(JSON.stringify({ value: '7', revision: 0, hidden: '7', input: { allowed: '.,-', decimal: '.', currency: '', percent: '', wheel: true } }));
+        input.focus();
+        vi.advanceTimersByTime(600);
+        input.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true, cancelable: true }));
+        expect(field.told()).toEqual([1, 1, 2]);
+      });
+
+      it('port: it does not go again where C# answered it', () => {
+        const { field, heard, stepper, act, key } = loseDigit();
+        field.answer();
+        vi.advanceTimersByTime(600);
+        act(stepper, 'pointerdown');
+        key('ArrowUp');
+        expect(heard()).toEqual(['1', 'the pointerdown', 'the keydown']);
+      });
     });
 
     it.each(kinds)('port: does not where the answer can still be on its way, %s', (kind) => {
