@@ -235,6 +235,30 @@ test.describe('what comes behind a choice made with Enter', () => {
     await expect.poll(chosen).toEqual(['Oslo:item-press']);
   });
 
+  // ADR 04 Amendments 2026-12-30, "two picks around a second press": one value was kept for the select, and the second button undid it.
+  test('port: a value picked in a native select behind a second button stays, and the one picked before that button is told before it', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const chosen = await choose(page, mode, `<button type="button" id="apply" ${left('first')}>Apply</button><select id="size" ${left('second')}><option>a</option><option>b</option><option>c</option></select><button type="button" id="reset" ${left('third')}>Reset</button>`, { delay: 250 });
+    const size = page.locator('#size');
+    await page.evaluate(() => document.getElementById('reset')!.addEventListener('click', () => ((document.getElementById('size') as HTMLSelectElement).value = 'a')));
+
+    await press(page, 'first');
+    await press(page, 'second');
+    await page.keyboard.press('b');
+    await page.keyboard.press('Enter');
+    await expect(size).toHaveValue('b');
+    await press(page, 'third');
+    // Letters typed within a second are one word to the select.
+    await page.waitForTimeout(1_100);
+    await press(page, 'second');
+    await page.keyboard.press('c');
+    await page.keyboard.press('Enter');
+    await expect(size).toHaveValue('c');
+
+    await expect.poll(async () => (await heard(page)).filter((event) => event !== 'size click 1'), { timeout: 10_000 }).toEqual(['apply click 1', 'size change', 'reset click 1', 'size change']);
+    await expect(size).toHaveValue('c');
+    await expect.poll(chosen).toEqual(['Oslo:item-press']);
+  });
+
   test('port: a colour input opens at once behind a button', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
     const chosen = await choose(page, mode, `<button type="button" id="own" ${left('first')}>Own</button><input type="color" id="colour" ${left('second')}>`);
 

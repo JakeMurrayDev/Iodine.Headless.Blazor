@@ -881,3 +881,55 @@ for (const away of ['shortly', 'for longer'] as const) {
     await expect(input).toHaveValue('40');
   });
 }
+
+// ADR 21 Amendments 2026-12-30, "a lost edit comes ahead of the field's own acts". A stepper tells C# of its step itself, and the digit was typed
+// into the number the step left.
+test("port: number: a digit the connection took, and a press on the field's own +: the step is made on the number with the digit", async ({ page }) => {
+  const circuit = await droppingCircuit(page, DELAY);
+  await page.goto('/server/number-field-hold?case=basic');
+  const fixture = page.locator('[data-fixture="number-field-hold"][data-interactive="true"][data-attached="true"]');
+  await expect(fixture).toBeAttached();
+  await page.waitForTimeout(500);
+  const input = page.getByTestId('input');
+  await input.fill('4');
+  await expect(fixture).toHaveAttribute('data-changes', '4/input-change/none');
+  await page.keyboard.press('End');
+  await page.waitForTimeout(500);
+
+  circuit.lose('report');
+  await page.keyboard.press('7');
+  await page.waitForTimeout(600);
+  await circuit.drop();
+  await page.getByTestId('increment').click();
+
+  await expect(input).toHaveValue('48');
+  await expect(fixture).toHaveAttribute('data-changes', '4/input-change/none 47/input-change/none 48/increment-press/1');
+  // The digit goes again after two seconds as well, where no answer has come.
+  await page.waitForTimeout(3_000);
+  await expect(input).toHaveValue('48');
+  await expect(fixture).toHaveAttribute('data-changes', '4/input-change/none 47/input-change/none 48/increment-press/1');
+});
+
+// ADR 21 Amendments 2026-12-30, "a key the connection took is the application's too": the field's reports are sent again, Blazor's keydowns are not.
+test('port: number: two arrow keys the application prevents, lost as the connection drops, step nothing', async ({ page }) => {
+  const circuit = await droppingCircuit(page, DELAY);
+  await page.goto('/server/number-field-input?case=veto');
+  const fixture = page.locator('[data-fixture="number-field-input"][data-interactive="true"][data-attached="true"]');
+  await expect(fixture).toBeAttached();
+  await page.waitForTimeout(500);
+  const input = page.getByTestId('input');
+  await input.focus();
+  await page.waitForTimeout(500);
+
+  circuit.lose('report');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await page.waitForTimeout(600);
+  await circuit.drop();
+  await input.fill('8');
+
+  await expect(fixture).toHaveAttribute('data-changes', '8/input-change');
+  await expect(input).toHaveValue('8');
+  // Blazor's dialog can have taken the focus meanwhile, and the application's word on that blur counts here too.
+  expect(Number(await fixture.getAttribute('data-vetoes'))).toBeGreaterThanOrEqual(2);
+});

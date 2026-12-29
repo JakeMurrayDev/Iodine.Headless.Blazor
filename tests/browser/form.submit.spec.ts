@@ -260,6 +260,18 @@ test('port: number: End 7, the submit button and a submission the application as
   await expect.poll(sent).toEqual(['Submit 57', 'no button 57']);
 });
 
+// ADR 04 Amendments 2026-12-30, "a submission a waiting press makes": the draft waited as a press behind the plain button, and then went last.
+test("port: number: End 7, the submit button, a plain button, the draft's and a submission the application asks for: the form sends them in this order", { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+  const sent = await editNumber(page, mode, 'case=number', 400);
+
+  for (const id of ['submit', 'plain', 'draft']) {
+    await page.getByTestId(id).click();
+  }
+  await page.evaluate(() => document.querySelector('form')!.requestSubmit());
+
+  await expect.poll(sent, { timeout: 10_000 }).toEqual(['Submit 57', 'Draft 57', 'no button 57']);
+});
+
 test('port: number: End 7 and two submit buttons, answered after five seconds: the form sends both', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
   test.setTimeout(60_000);
   // Two round trips.
