@@ -1716,6 +1716,41 @@ describe('the chips keys', () => {
     expect(document.activeElement).toBe(input);
   });
 
+  // The review of 2026-12-29: the wait for the removal's render never ended where the application refused it.
+  it.each([
+    ['the application refused the removal', false],
+    ['the removal is still on its way', true],
+  ])('port: a chip takes no focus once the person has left the chips for the page: %s', async (_, renders) => {
+    const { chip, fake, chips } = setupChips();
+    chip[1].focus();
+    key(chip[1], 'Delete');
+    const atOnce = document.activeElement;
+    if (!renders) {
+      await fake.line.send(() => undefined);
+      handles.at(-4)!.update(options({ part: 'chips', inputId: 'the-input', chipIds: ['chip-a', 'chip-b', 'chip-c'] }));
+    }
+    (atOnce as HTMLElement).blur();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    chip[2].remove();
+    await Promise.resolve();
+
+    expect([atOnce, chips.childElementCount, document.activeElement]).toEqual([chip[2], 2, document.body]);
+  });
+
+  // Chrome tells of the focus an element loses as it is taken away, while it is still in the page.
+  it('port: a chip that Blazor takes away with the focus still hands it to the chip of the same value', { tags: ['coverage'] }, async () => {
+    const { chip } = setupChips();
+    ['Bern', 'Oslo', 'Lima'].forEach((name, index) => chip[index]!.append(name));
+    chip[1].focus();
+    key(chip[1], 'Delete');
+    chip[1].lastChild!.textContent = 'Lima';
+    chip[2].blur();
+    chip[2].remove();
+    await Promise.resolve();
+
+    expect(document.activeElement).toBe(chip[1]);
+  });
+
   it("port: a removal names its chip's place on the page, and none while the page shows a chip C# has not told it of", () => {
     const { chips, chip, remove, fake, removeFakes } = setupChips();
     chips.prepend(chip[2]);

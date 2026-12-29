@@ -2944,9 +2944,17 @@ function attachChips(element: ComboboxElement, initial: ComboboxOptions, channel
     current.focused = chip ?? focused;
     (chip ?? (options.inputId ? doc.getElementById(options.inputId) : null))?.focus();
   });
+  // The person has left the chip, and may never see its removal where the application refused it. An element Blazor takes away can tell of its
+  // focus while it is still in the page, so the look is behind the render.
+  const onFocusOut = (): void => queueMicrotask(() => {
+    if (heir !== null && heir.focused.isConnected && doc.activeElement !== heir.focused) {
+      stopFollowing();
+    }
+  });
   const stopFollowing = (): void => {
     heir = null;
     renders.disconnect();
+    element.removeEventListener('focusout', onFocusOut);
   };
   const onKeyDown = (event: KeyboardEvent): void => {
     if (options.disabled || options.readOnly || baseHandlerPrevented.has(event) || isKeyless(event)) {
@@ -2990,6 +2998,7 @@ function attachChips(element: ComboboxElement, initial: ComboboxOptions, channel
       if (taking !== null && shownChipsOf(element).length > taking.left) {
         heir = taking;
         renders.observe(element, { childList: true, characterData: true, subtree: true });
+        element.addEventListener('focusout', onFocusOut);
       }
       // On WebAssembly the page shows the removal by now.
       next = (taking && (heir === null ? heirOf(taking) : taking.focused))?.id;
