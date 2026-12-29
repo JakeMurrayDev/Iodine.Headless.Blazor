@@ -1075,14 +1075,13 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
     /// <inheritdoc />
     public override void StartItemPress(string id, int number)
     {
-        ItemSlot<TValue> shown = default;
-        bool known = renderedList?.FindItem(id) is ComboboxCompositeItem<TValue> item && item.TryGetShownValue(RenderedValueOf(item), out shown);
-        itemPress = new ItemPress(number, id, known, shown);
+        ComboboxCompositeItem<TValue>? item = ShownItem(id, out ItemSlot<TValue> shown);
+        itemPress = new ItemPress(number, id, item, shown);
     }
 
     /// <inheritdoc />
     public override void EndItemPress(string? clickedId, int number, bool changed) =>
-        itemPress = (itemPress.Number == number ? itemPress : new ItemPress(number, null, false, default)) with { ClickedId = clickedId, Changed = changed };
+        itemPress = (itemPress.Number == number ? itemPress : new ItemPress(number, null, null, default)) with { Clicked = ShownItem(clickedId, out _), Changed = changed };
 
     // ADR 04 Amendments 2026-12-29, "C# has the last word on a press on an item": Base UI's item is the one the person pressed, since its element
     // never stands for another one between the press and the click.
@@ -1094,7 +1093,8 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
     public bool TakeItemPress(ComboboxCompositeItem<TValue> item, MouseEventArgs click, ComboboxClickContext context)
     {
         ItemPress press = itemPress;
-        bool pages = press.ClickedId is not null && string.Equals(press.ClickedId, item.Registration.Id, StringComparison.Ordinal);
+        bool pages = ReferenceEquals(press.Clicked, item);
+        bool pressed = ReferenceEquals(press.Item, item);
 
         // Enter's click, and one the application makes, end no press of the person's.
         if (press.Number == 0 || context.SelectionEvent is not null || (click.Detail == 0 && !pages))
@@ -1109,18 +1109,12 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
         }
 
         // A finger that moved on to another item, or an item that had left the list by then: its text led the page to this element.
-        if (pages ? !press.Known : !string.Equals(press.Id, item.Registration.Id, StringComparison.Ordinal))
+        if (press.Item is null || (!pages && !pressed))
         {
-            return item.ShowsOwnValue;
+            return item.ShowsOwnValue && (pages || !string.Equals(press.Id, item.Registration.Id, StringComparison.Ordinal));
         }
 
-        if (!press.Known)
-        {
-            return false;
-        }
-
-        ItemSlot<TValue> own = RenderedValueOf(item);
-        return IsSameItem(own, press.Shown) || (!press.Changed && item.ShowsOwnValue && IsMadeAnew(press.Shown));
+        return IsSameItem(RenderedValueOf(item), press.Shown) || (!press.Changed && item.ShowsOwnValue && IsMadeAnew(press.Shown));
     }
 
     /// <summary>Selects or toggles an item, as an item press does.</summary>
@@ -2188,6 +2182,32 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
     // Whether the value is an object that nothing but its reference tells from another one, and no item has it any more: only the text can tell.
     private bool IsMadeAnew(ItemSlot<TValue> pressed) =>
         inputs.IsItemEqualToValue is null && !typeof(TValue).IsValueType && pressed.Value is not null and not IEquatable<TValue> && !itemValues.ContainsValue(pressed.Value);
+
+    // The item the page shows under an id, which a render on its way can have given to another one.
+    private ComboboxCompositeItem<TValue>? ShownItem(string? id, out ItemSlot<TValue> shown)
+    {
+        shown = default;
+        if (id is null)
+        {
+            return null;
+        }
+
+        if (renderedList?.FindItem(id) is ComboboxCompositeItem<TValue> present && present.TryGetShownValue(id, RenderedValueOf(present), out shown))
+        {
+            return present;
+        }
+
+        foreach ((CompositeItemBehavior other, TValue value) in itemValues)
+        {
+            if (other is ComboboxCompositeItem<TValue> item && item.TryGetShownValue(id, new ItemSlot<TValue>(value, true), out shown))
+            {
+                return item;
+            }
+        }
+
+        shown = default;
+        return null;
+    }
 
     private async Task MaybeOpenOnInputAsync(string trimmed, bool opens, bool autoHighlight, EventSnapshot @event)
     {
@@ -3813,10 +3833,11 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
         ItemSlot<TValue>[] Rendered,
         bool Pending);
 
-    // A press on an item: the value the page showed there, where C# knows it. One the connection lost has no id.
-    private readonly record struct ItemPress(int Number, string? Id, bool Known, ItemSlot<TValue> Shown)
+    // A press on an item: the item and the value the page showed there, where C# knows it. One the connection lost has no id.
+    private readonly record struct ItemPress(int Number, string? Id, ComboboxCompositeItem<TValue>? Item, ItemSlot<TValue> Shown)
     {
-        public string? ClickedId { get; init; }
+        // The item the page clicks itself.
+        public ComboboxCompositeItem<TValue>? Clicked { get; init; }
 
         public bool Changed { get; init; }
     }

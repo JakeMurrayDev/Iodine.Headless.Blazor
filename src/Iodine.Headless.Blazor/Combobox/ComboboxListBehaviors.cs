@@ -755,9 +755,9 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         }
 
         bool valueChanged = !Equality.Is(value, itemValue) || this.valueSupplied != valueSupplied;
-        if (valueChanged && TwinModuleCache.IsShared(services.JSRuntime))
+        if ((valueChanged || !string.Equals(partId, itemId, StringComparison.Ordinal)) && TwinModuleCache.IsShared(services.JSRuntime))
         {
-            item!.ChangeValue(new ItemSlot<TValue>(value, Present));
+            item!.Change(new ItemSlot<TValue>(value, Present), partId, valueChanged);
         }
 
         value = itemValue;

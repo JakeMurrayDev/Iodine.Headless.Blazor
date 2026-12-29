@@ -148,6 +148,89 @@ public sealed class ComboboxItemPressTests : IDisposable
         Assert.Equal(expected, Chosen<Place>(screen));
     }
 
+    // Bern leaves the list. With a `@key` an id by the position goes to the next item, without one an id by the value moves up an element.
+    [Theory(DisplayName = "port: on Server a press is on the item the page shows under its id, also where a render has given the id to another one")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [InlineData("position", true, "page")]
+    [InlineData("position", false, "page")]
+    [InlineData("position", true, "browser")]
+    [InlineData("position", false, "browser")]
+    [InlineData("value", true, "page")]
+    [InlineData("value", false, "page")]
+    [InlineData("value", true, "browser")]
+    [InlineData("value", false, "browser")]
+    public async Task A_press_is_on_the_item_the_page_shows_under_its_id(string idBy, bool onTheWay, string clicks)
+    {
+        bool byPosition = idBy == "position";
+        Template<string> template = new(byPosition ? static item => item : null, byPosition ? static (_, i) => $"option-{i}" : static (item, _) => $"option-{item}");
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = Screen<string>(["Bern", "Lima", "Oslo", "Rome", "Paris"], template: template);
+        string pressed = IdOf(screen, 2);
+        if (!onTheWay)
+        {
+            await screen.InvokeAsync(() => Press(pressed, 1));
+        }
+
+        await screen.Instance.BeforeTheAcknowledgementAsync(["Lima", "Oslo", "Rome", "Paris"], () =>
+        {
+            if (onTheWay)
+            {
+                Press(pressed, 1);
+            }
+        });
+
+        // The page finds Oslo again, with its element's new id. A finger that moves on while it is down gets the browser's click, on the element
+        // it pressed: that is Oslo's with a `@key`, and Rome's without one.
+        if (clicks == "page")
+        {
+            await screen.InvokeAsync(() => End(IdOf(screen, 1), 1));
+            await ClickAsync(screen, 1, detail: 0);
+        }
+        else
+        {
+            await screen.InvokeAsync(() => End(null, 1, changed: true));
+            await ClickAsync(screen, byPosition ? 1 : 2);
+        }
+
+        Assert.Equal(clicks == "page" || byPosition ? "Oslo" : string.Empty, Chosen<string>(screen));
+    }
+
+    [Fact(DisplayName = "port: on Server a press on an item that leaves the list is no press on the next one, which gets its id")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    public async Task A_press_on_an_item_that_leaves_is_none_on_the_next_one()
+    {
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = Screen<string>(["Bern", "Lima"], template: new(static item => item, static (_, i) => $"option-{i}"));
+        await screen.InvokeAsync(() => Press("option-0", 1));
+        await screen.Instance.BeforeTheAcknowledgementAsync(["Lima"], static () => { });
+        await ClickAsync(screen, 0);
+
+        Assert.Equal(string.Empty, Chosen<string>(screen));
+    }
+
+    [Theory(DisplayName = "port: on Server the page's click is on the item it shows under the id it names, also where a render on its way gives that id to another one")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [InlineData("position", "Oslo")]
+    [InlineData("value", "")]
+    public async Task The_pages_click_is_on_the_item_it_shows(string idBy, string expected)
+    {
+        bool byPosition = idBy == "position";
+        Template<string> template = new(byPosition ? static item => item : null, byPosition ? static (_, i) => $"option-{i}" : static (item, _) => $"option-{item}");
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = Screen<string>(["Bern", "Lima", "Oslo", "Rome", "Paris"], template: template);
+        await screen.InvokeAsync(() => Press(IdOf(screen, 2), 1));
+        await screen.Instance.BeforeTheAcknowledgementAsync(["Lima", "Oslo", "Rome", "Paris"], static () => { });
+        AngleSharp.Dom.IElement again = screen.FindAll("[role=option]")[1];
+        Task click = Task.CompletedTask;
+
+        // Lima leaves the list too: without a `@key` the second element is Rome's once that render arrives.
+        await screen.Instance.BeforeTheAcknowledgementAsync(["Oslo", "Rome", "Paris"], () =>
+        {
+            End(again.Id, 1);
+            click = again.ClickAsync(new MouseEventArgs { Detail = 0 });
+        });
+        await click;
+
+        Assert.Equal(expected, Chosen<string>(screen));
+    }
+
     // Blazor sends nothing again after a connection that dropped and came back. The page names the press again ahead of its click.
     [Fact(DisplayName = "port: on Server a press that was lost with the connection chooses nothing, and the next one chooses its item")]
     [Trait("Requirement", "CMB-PTR-04")]
@@ -189,12 +272,12 @@ public sealed class ComboboxItemPressTests : IDisposable
         Assert.Equal(act == "another item" ? "Lima" : "Rome", Chosen<string>(screen));
     }
 
-    [Fact(DisplayName = "port: the value the page shows in an item follows the renders it has acknowledged, one by one")]
+    [Fact(DisplayName = "port: the value and the id the page shows in an item follow the renders it has acknowledged, one by one")]
     [Trait("Requirement", "CMB-PTR-04")]
     public void The_value_the_page_shows_follows_the_acknowledged_renders()
     {
         ComboboxShownValue<string> shown = default;
-        string own = "a";
+        (string own, int id) = ("a", 1);
         List<string> seen = [];
         See();
         shown.StartRender();
@@ -223,15 +306,36 @@ public sealed class ComboboxItemPressTests : IDisposable
         shown.EndRender();
         See();
 
-        Assert.Equal(["?", "?", "?", "a", "b", "b", "d=", "d=", "d", "e="], seen);
+        // Another id with the same value, on its way at another one's change, and a value ahead of the render that brings the id.
+        ChangeId();
+        See();
+        shown.StartRender();
+        Change("f");
+        shown.StartRender();
+        ChangeId();
+        Change("g");
+        shown.StartRender();
+        for (int i = 0; i < 3; i++)
+        {
+            shown.EndRender();
+            See();
+        }
+
+        Assert.Equal(["?", "?", "?", "a1", "b1", "b1", "d1=", "d1=", "d1", "e1=", "e1=", "e2", "f2", "g3="], seen);
 
         void Change(string next)
         {
-            shown.Change(new ItemSlot<string>(own, true));
+            shown.Change(new ItemSlot<string>(own, true), $"{id}", valueChanges: true);
             own = next;
         }
 
-        void See() => seen.Add(!shown.TryGet(new ItemSlot<string>(own, true), out ItemSlot<string> slot) ? "?" : slot.Value + (shown.IsOwn ? "=" : string.Empty));
+        void ChangeId()
+        {
+            shown.Change(new ItemSlot<string>(own, true), $"{id}", valueChanges: false);
+            id++;
+        }
+
+        void See() => seen.Add(!shown.TryGet(new ItemSlot<string>(own, true), $"{id}", out ItemSlot<string> slot, out string? shownId) ? "?" : slot.Value + shownId + (shown.IsOwn ? "=" : string.Empty));
     }
 
     private static string IdOf<T>(IRenderedComponent<BusyScreen<IReadOnlyList<T>>> screen, int index) => screen.FindAll("[role=option]")[index].Id!;
@@ -268,17 +372,17 @@ public sealed class ComboboxItemPressTests : IDisposable
         await ClickAsync(screen, 1);
     }
 
-    // An open list whose template sets no `@key`.
-    private IRenderedComponent<BusyScreen<IReadOnlyList<T>>> Screen<T>(IReadOnlyList<T> items, bool autocomplete = false, Func<T, T, bool>? equal = null)
+    // An open list, whose template sets no `@key` unless a test gives one.
+    private IRenderedComponent<BusyScreen<IReadOnlyList<T>>> Screen<T>(IReadOnlyList<T> items, bool autocomplete = false, Func<T, T, bool>? equal = null, Template<T>? template = null)
     {
         IRenderedComponent<BusyScreen<IReadOnlyList<T>>> screen = test.Context.Render<BusyScreen<IReadOnlyList<T>>>(p => p
             .Add(x => x.Value, items)
-            .Add(x => x.ChildContent, busy => autocomplete ? Autocomplete(busy.Value) : Combobox(busy.Value, equal)));
+            .Add(x => x.ChildContent, busy => autocomplete ? Autocomplete(busy.Value, template) : Combobox(busy.Value, equal, template)));
         Assert.Equal(items.Count, screen.FindAll("[role=option]").Count);
         return screen;
     }
 
-    private RenderFragment Combobox<T>(IReadOnlyList<T> items, Func<T, T, bool>? equal) => builder =>
+    private RenderFragment Combobox<T>(IReadOnlyList<T> items, Func<T, T, bool>? equal, Template<T>? template) => builder =>
     {
         builder.OpenComponent<ComboboxRoot<T>>(0);
         builder.AddComponentParameter(1, nameof(ComboboxRoot<T>.DefaultOpen), true);
@@ -289,13 +393,13 @@ public sealed class ComboboxItemPressTests : IDisposable
             root.OpenComponent<ComboboxInput>(0);
             root.CloseComponent();
             root.OpenComponent<ComboboxList<T>>(1);
-            root.AddComponentParameter(2, "ChildContent", Items(items, typeof(ComboboxItem<T>)));
+            root.AddComponentParameter(2, "ChildContent", Items(items, typeof(ComboboxItem<T>), template));
             root.CloseComponent();
         }));
         builder.CloseComponent();
     };
 
-    private RenderFragment Autocomplete<T>(IReadOnlyList<T> items) => builder =>
+    private RenderFragment Autocomplete<T>(IReadOnlyList<T> items, Template<T>? template) => builder =>
     {
         builder.OpenComponent<AutocompleteRoot<T>>(0);
         builder.AddComponentParameter(1, nameof(AutocompleteRoot<T>.DefaultOpen), true);
@@ -305,23 +409,37 @@ public sealed class ComboboxItemPressTests : IDisposable
             root.OpenComponent<AutocompleteInput>(0);
             root.CloseComponent();
             root.OpenComponent<AutocompleteList<T>>(1);
-            root.AddComponentParameter(2, "ChildContent", Items(items, typeof(AutocompleteItem<T>)));
+            root.AddComponentParameter(2, "ChildContent", Items(items, typeof(AutocompleteItem<T>), template));
             root.CloseComponent();
         }));
         builder.CloseComponent();
     };
 
-    private RenderFragment Items<T>(IReadOnlyList<T> items, Type part) => builder =>
+    private RenderFragment Items<T>(IReadOnlyList<T> items, Type part, Template<T>? template) => builder =>
     {
-        foreach (T item in items)
+        for (int i = 0; i < items.Count; i++)
         {
+            T item = items[i];
             builder.OpenComponent(0, part);
-            builder.AddComponentParameter(1, "Value", item);
-            builder.AddAttribute(2, "onclick", EventCallback.Factory.Create<MouseEventArgs>(this, () => clicked.Add(item!.ToString()!)));
-            builder.AddAttribute(3, "ChildContent", (RenderFragment)(content => content.AddContent(0, item!.ToString())));
+            builder.SetKey(template?.Key?.Invoke(item));
+            if (template is not { HasValue: false })
+            {
+                builder.AddComponentParameter(1, "Value", item);
+            }
+
+            if (template?.Id is { } id)
+            {
+                builder.AddAttribute(2, "id", id(item, i));
+            }
+
+            builder.AddAttribute(3, "onclick", EventCallback.Factory.Create<MouseEventArgs>(this, () => clicked.Add(item!.ToString()!)));
+            builder.AddAttribute(4, "ChildContent", (RenderFragment)(content => content.AddContent(0, item!.ToString())));
             builder.CloseComponent();
         }
     };
+
+    // What the application's template gives an item beside its content.
+    private sealed record Template<T>(Func<T, object>? Key = null, Func<T, int, string>? Id = null, bool HasValue = true);
 
     private sealed record City(string Name, string Country)
     {

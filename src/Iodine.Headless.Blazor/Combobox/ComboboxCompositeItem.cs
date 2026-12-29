@@ -6,22 +6,24 @@ namespace Iodine.Headless.Blazor;
 // ADR 04 Amendments 2026-12-29, "C# has the last word on a press on an item". Blazor uses an element again for another item where the application
 // sets no `@key`, and on Server the page shows the item before it for a round trip. Blazor runs a part's OnAfterRenderAsync once the page has
 // acknowledged the render, ahead of the events and reports the page sends after it, so counting the renders tells what the page showed at a press.
-/// <summary>Follows the value the page shows in an item while renders that bring it another one are on their way.</summary>
+/// <summary>Follows the value and the id the page shows in an item while renders that bring it another one are on their way.</summary>
 /// <typeparam name="TValue">The type of the value.</typeparam>
 internal struct ComboboxShownValue<TValue>
 {
-    // The value the page shows and the ones it shows before the item's own, or null when it shows that.
+    // What the page shows and what it shows before the item's own value and id, or null when it shows those.
     private Earlier? earlier;
 
     private ushort rendersOnTheWay;
 
-    // The acknowledgements until the page shows the item's own value.
+    // The acknowledgements until the page shows the item's own value and id.
     private ushort rendersToOwn;
+
+    private ushort rendersToOwnValue;
 
     private bool rendered;
 
     /// <summary>Gets a value indicating whether the page shows the item's own value.</summary>
-    public readonly bool IsOwn => rendered && earlier is null;
+    public readonly bool IsOwn => rendered && rendersToOwnValue == 0;
 
     /// <summary>Records a render that goes to the page.</summary>
     public void StartRender() => rendersOnTheWay++;
@@ -31,6 +33,11 @@ internal struct ComboboxShownValue<TValue>
     {
         rendered = true;
         rendersOnTheWay--;
+        if (rendersToOwnValue > 0)
+        {
+            rendersToOwnValue--;
+        }
+
         if (earlier is not null)
         {
             rendersToOwn--;
@@ -41,19 +48,31 @@ internal struct ComboboxShownValue<TValue>
         }
     }
 
-    /// <summary>Records that the item gets another value, which its next render brings to the page.</summary>
+    /// <summary>Records that the item gets another value or id, which its next render brings to the page.</summary>
     /// <param name="previous">The value it had.</param>
-    public void Change(ItemSlot<TValue> previous)
+    /// <param name="previousId">The id it had.</param>
+    /// <param name="valueChanges">Whether the value is another one.</param>
+    public void Change(ItemSlot<TValue> previous, string? previousId, bool valueChanges)
     {
-        // No render has drawn an item's first value yet, nor one that another change replaces before the render.
-        int renders = rendersOnTheWay + 1 - rendersToOwn;
-        if (renders == 0 || (!rendered && rendersOnTheWay == 0))
+        if (!rendered && rendersOnTheWay == 0)
         {
             return;
         }
 
+        int renders = rendersOnTheWay + 1 - rendersToOwn;
         rendersToOwn = (ushort)(rendersOnTheWay + 1);
-        Earlier added = new(previous, renders);
+        if (valueChanges)
+        {
+            rendersToOwnValue = rendersToOwn;
+        }
+
+        // No render has drawn what another change replaces before the render.
+        if (renders == 0)
+        {
+            return;
+        }
+
+        Earlier added = new(previous, previousId, renders);
         if (earlier is null)
         {
             earlier = added;
@@ -69,19 +88,23 @@ internal struct ComboboxShownValue<TValue>
         last.Next = added;
     }
 
-    /// <summary>Gets the value the page shows in the item.</summary>
+    /// <summary>Gets the value and the id the page shows in the item.</summary>
     /// <param name="own">The item's own value.</param>
+    /// <param name="ownId">The item's own id.</param>
     /// <param name="shown">The value the page shows.</param>
+    /// <param name="shownId">The id the page shows.</param>
     /// <returns><see langword="false"/> while the page has shown none of the item's renders.</returns>
-    public readonly bool TryGet(ItemSlot<TValue> own, out ItemSlot<TValue> shown)
+    public readonly bool TryGet(ItemSlot<TValue> own, string? ownId, out ItemSlot<TValue> shown, out string? shownId)
     {
-        shown = earlier is null ? own : earlier.Value;
+        (shown, shownId) = earlier is null ? (own, ownId) : (earlier.Value, earlier.Id);
         return rendered;
     }
 
-    private sealed class Earlier(ItemSlot<TValue> value, int renders)
+    private sealed class Earlier(ItemSlot<TValue> value, string? id, int renders)
     {
         public ItemSlot<TValue> Value { get; } = value;
+
+        public string? Id { get; } = id;
 
         public int Renders { get; set; } = renders;
 
@@ -89,7 +112,7 @@ internal struct ComboboxShownValue<TValue>
     }
 }
 
-/// <summary>The composite item of a combobox's item, which knows the value the page shows in it.</summary>
+/// <summary>The composite item of a combobox's item, which knows the value and the id the page shows in it.</summary>
 /// <typeparam name="TValue">The type of the item's value.</typeparam>
 /// <param name="context">The cascaded registry of the list, or <see langword="null"/>.</param>
 /// <param name="part">The name of the item's part, for the error of an item outside a list.</param>
@@ -110,8 +133,13 @@ internal sealed class ComboboxCompositeItem<TValue>(CompositeRootContext? contex
     public void EndRender() => shown.EndRender();
 
     /// <inheritdoc cref="ComboboxShownValue{TValue}.Change" />
-    public void ChangeValue(ItemSlot<TValue> previous) => shown.Change(previous);
+    public void Change(ItemSlot<TValue> previous, string? previousId, bool valueChanges) => shown.Change(previous, previousId, valueChanges);
 
-    /// <inheritdoc cref="ComboboxShownValue{TValue}.TryGet" />
-    public bool TryGetShownValue(ItemSlot<TValue> own, out ItemSlot<TValue> value) => shown.TryGet(own, out value);
+    /// <summary>Gets the value the page shows in the item, if the page shows the item under an id.</summary>
+    /// <param name="id">The id.</param>
+    /// <param name="own">The item's own value.</param>
+    /// <param name="value">The value the page shows.</param>
+    /// <returns>Whether the page shows the item under the id.</returns>
+    public bool TryGetShownValue(string id, ItemSlot<TValue> own, out ItemSlot<TValue> value) =>
+        shown.TryGet(own, Registration.Id, out value, out string? shownId) && string.Equals(shownId, id, StringComparison.Ordinal);
 }
