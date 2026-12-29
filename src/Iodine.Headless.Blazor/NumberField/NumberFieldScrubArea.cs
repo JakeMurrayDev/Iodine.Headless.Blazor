@@ -395,11 +395,8 @@ public sealed partial class NumberFieldScrubArea : PartBase<NumberFieldScrubArea
         pointerDownDecided = true;
         try
         {
-            Task task = consumerPointerDown.InvokeAsync(args);
-            if (task.IsFaulted)
-            {
-                _ = DispatchExceptionAsync(task.Exception!.GetBaseException());
-            }
+            // The browser has its answer at the handler's first await; a failure behind it has no dispatch of Blazor's to go to.
+            ConsumerTasks.Observe(consumerPointerDown.InvokeAsync(args), this);
         }
         catch (Exception exception)
         {

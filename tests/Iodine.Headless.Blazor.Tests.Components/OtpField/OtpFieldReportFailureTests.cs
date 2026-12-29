@@ -1,5 +1,6 @@
 using Bunit;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Web;
 
 namespace Iodine.Headless.Blazor.Tests.Components;
 
@@ -54,6 +55,31 @@ public sealed class OtpFieldReportFailureTests : IDisposable
 
         cut.WaitForAssertion(() => Assert.Single(cut.Instance.Errors), TimeSpan.FromSeconds(5));
         Assert.Equal("The decided edit's invalid notification failed on purpose.", cut.Instance.Errors[0].Message);
+    }
+
+    // The slot's own handler, which the decision runs too and answers the browser at its first await.
+    [Fact(DisplayName = "port: a slot's onkeydown that fails after an await inside the edit decision reaches the error boundary")]
+    [Trait("Requirement", "OTP-EVT-16")]
+    [Trait("Requirement", "ADR16-8")]
+    public async Task A_slots_onkeydown_that_fails_after_an_await_inside_the_edit_decision_reaches_the_error_boundary()
+    {
+        IRenderedComponent<RecordingErrorBoundary> cut = test.Context.Render<RecordingErrorBoundary>(p => p.AddChildContent<OtpFieldRoot>(r => r
+            .Add(x => x.Length, 6)
+            .Add(x => x.DefaultValue, "12")
+            .AddChildContent(builder =>
+            {
+                for (int i = 0; i < 6; i++)
+                {
+                    builder.OpenComponent<OtpFieldInput>(0);
+                    builder.SetKey(i);
+                    builder.AddAttribute(1, "onkeydown", EventCallback.Factory.Create<KeyboardEventArgs>(this, () => ReportFailureProbes.FailAfterAwait("The slot's handler failed on purpose.")));
+                    builder.CloseComponent();
+                }
+            })));
+
+        Assert.Equal("run", await test.DecideEditAsync(cut, 1, "backspace", string.Empty, 1));
+
+        cut.WaitForAssertion(() => Assert.Equal("The slot's handler failed on purpose.", Assert.Single(cut.Instance.Errors).Message), TimeSpan.FromSeconds(5));
     }
 
     private IRenderedComponent<RecordingErrorBoundary> Render(Action<ComponentParameterCollectionBuilder<OtpFieldRoot>> parameters) =>

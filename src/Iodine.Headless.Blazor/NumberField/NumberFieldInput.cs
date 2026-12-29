@@ -539,11 +539,8 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         marker.Decided = true;
         try
         {
-            Task task = consumer.InvokeAsync(args);
-            if (task.IsFaulted)
-            {
-                _ = DispatchExceptionAsync(task.Exception!.GetBaseException());
-            }
+            // The browser has its answer at the handler's first await; a failure behind it has no dispatch of Blazor's to go to.
+            ConsumerTasks.Observe(consumer.InvokeAsync(args), this);
         }
         catch (Exception exception)
         {

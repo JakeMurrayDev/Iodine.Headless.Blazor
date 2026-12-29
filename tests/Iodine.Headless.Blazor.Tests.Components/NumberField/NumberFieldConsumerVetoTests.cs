@@ -2,6 +2,7 @@ using System.Globalization;
 using AngleSharp.Dom;
 using Bunit;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.AspNetCore.Components.Web;
 
 // The namespace is the project's root: a namespace named after the family would hide the parts' types.
@@ -121,6 +122,50 @@ public sealed class NumberFieldConsumerVetoTests : IDisposable
 
         Assert.Equal(1, calls);
         Assert.Equal([6d], changes);
+    }
+
+    // The decision answers the browser at the handler's first await; what fails behind it has no dispatch of Blazor's to go to.
+    [Theory(DisplayName = "port: a handler the decision ran that fails behind its first await reaches the error boundary")]
+    [InlineData("onkeydown", "input-key", KeyJson)]
+    [InlineData("onblur", "input-blur", BlurJson)]
+    [InlineData("onpaste", "input-paste", PasteJson)]
+    [InlineData("onpointerdown", "scrub-start", """{"kind":"PointerEvent","type":"pointerdown","pointerType":"mouse"}""")]
+    [Trait("Requirement", "NUM-API-25")]
+    [Trait("Requirement", "ADR16-8")]
+    public async Task A_handler_the_decision_ran_that_fails_behind_its_first_await_reaches_the_error_boundary(string eventName, string point, string json)
+    {
+        bool scrub = eventName == "onpointerdown";
+        Func<Task> fail = () => ReportFailureProbes.FailAfterAwait("The handler's rest failed on purpose.");
+        IRenderedComponent<RecordingErrorBoundary> cut = test.Context.Render<RecordingErrorBoundary>(p => p.AddChildContent<NumberFieldRoot>(r => r
+            .Add(x => x.DefaultValue, 5)
+            .Add(x => x.ChildContent, (RenderFragment)(b =>
+            {
+                b.OpenComponent<NumberFieldInput>(0);
+                AddHandler(b, scrub ? null : eventName, fail);
+                b.CloseComponent();
+                b.OpenComponent<NumberFieldScrubArea>(2);
+                AddHandler(b, scrub ? eventName : null, fail);
+                b.CloseComponent();
+            }))));
+
+        string verdict = await cut.InvokeAsync(() => scrub ? test.ScrubTwin().Decide(point, json) : test.NumberFieldTwin().Decide(point, json));
+
+        Assert.Equal("run", verdict);
+        cut.WaitForAssertion(() => Assert.Equal("The handler's rest failed on purpose.", Assert.Single(cut.Instance.Errors).Message), TimeSpan.FromSeconds(5));
+    }
+
+    private void AddHandler(RenderTreeBuilder builder, string? eventName, Func<Task> handler)
+    {
+        if (eventName is not null)
+        {
+            builder.AddAttribute(1, eventName, eventName switch
+            {
+                "onkeydown" => (object)EventCallback.Factory.Create<KeyboardEventArgs>(this, handler),
+                "onblur" => EventCallback.Factory.Create<FocusEventArgs>(this, handler),
+                "onpaste" => EventCallback.Factory.Create<ClipboardEventArgs>(this, handler),
+                _ => EventCallback.Factory.Create<PointerEventArgs>(this, handler),
+            });
+        }
     }
 
     private IRenderedComponent<NumberFieldRoot> Render(string eventName, bool veto, List<double?>? changes = null, bool vetoOnlyFirst = false, List<double?>? commits = null)
