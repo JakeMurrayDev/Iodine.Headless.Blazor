@@ -1502,6 +1502,22 @@ describe('the key router', () => {
           expect([app.input.value, app.texts()]).toEqual(['', ['t', 'te']]);
         });
 
+        // The button is still there, as the render that takes it away has not come: C# holds an empty text, which the press leaves as it is.
+        it('port: on Server a letter lost behind the edit that emptied the text goes with a press on it', async () => {
+          const app = await clearing();
+          app.input.value = '';
+          app.input.dispatchEvent(new InputEvent('input', { inputType: 'deleteContentBackward', bubbles: true }));
+          app.fake.line.set('down');
+          app.type('e');
+          app.fake.line.set('up');
+          app.clear.click();
+          app.press('w');
+          await app.answered({ value: '', valueRevision: 0 });
+          await settle();
+
+          expect([app.input.value, app.texts()]).toEqual(['w', ['t', '', 'e', 'w']]);
+        });
+
         it('port: on Server a letter C# has is not sent again behind a press the application cancels', async () => {
           const app = await clearing();
           app.type('e');

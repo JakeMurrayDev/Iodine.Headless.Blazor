@@ -501,9 +501,14 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     watchAnswer(edit.delivery, () => (edit.delivery = channel.report('OnValueChange', change, true)));
   };
   // The connection can have taken a letter typed ahead of the Clear too. Where the Clear has changed nothing, the input still shows it. It has a
-  // new number, for which the keys wait. Behind a Clear that ran it would bring the text back.
-  const sendLostEdit = (): void => {
+  // new number, for which the keys wait. Behind a Clear that ran it would bring the text back: so it would where C# held an empty text already,
+  // which a Clear it has answered (`cleared`) leaves as it is.
+  const sendLostEdit = (cleared = false): void => {
     if (!disposed && options.open === true && seq === clearSeq && (options.valueRevision ?? null) === clearedRevision && lastEdit?.delivery.received === false && !composing && input.value === lastEdit.value) {
+      if (cleared && (options.value ?? '') === '') {
+        shownValue = input.value = '';
+        return;
+      }
       sendEdit(lastEdit.value, lastEdit.event, lastEdit.first);
       boundWait();
     }
@@ -941,7 +946,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
         stopBound();
         if (awaitedClear) {
           // C# took what came before the Clear first, and the page hears of that behind this packet.
-          queueMicrotask(sendLostEdit);
+          queueMicrotask(() => sendLostEdit(true));
         }
         resolveListItems(input);
         reconcileKeys();
