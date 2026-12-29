@@ -811,6 +811,10 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
 
     private IReadOnlyList<TValue>? requestedValues;
 
+    // The changes asked for whose callback still runs, oldest first, a single value as a list of one: an application that stores a value
+    // once it is saved answers each then, and the saves end in any order.
+    private List<OpenRequest>? openRequests;
+
     // The values as the chips' renders keep them, and whether they are the ones selected now.
     private ComboboxChipValues? chipValues;
 
@@ -1552,10 +1556,12 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
             TValue before = valueState.Value;
             bool answered = valueState.Answered;
             valueState.Update(valueSupplied, value!, defaultSupplied, defaultValue!);
-            if (!firstSet && ItemEquality.IsDirty(valueState.Value, before))
+            if (!firstSet && ItemEquality.IsDirty(valueState.Value, before) && !ItemEquality.Compare(valueState.Value, before, inputs.IsItemEqualToValue))
             {
-                NoteSuppliedValue(answered && ItemEquality.IsDirty(valueState.Value, requestedValue));
+                NoteSuppliedValue(answered, multiple: false);
             }
+
+            openRequests?.RemoveAll(OpenRequest.HasEnded);
 
             if (firstSet)
             {
@@ -1578,8 +1584,10 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
             chipValuesChecked = false;
             if (!firstSet && ItemEquality.IsDirty(SelectedValues, before, inputs.IsItemEqualToValue))
             {
-                NoteSuppliedValue(answered && ItemEquality.IsDirty(SelectedValues, requestedValues, inputs.IsItemEqualToValue));
+                NoteSuppliedValue(answered, multiple: true);
             }
+
+            openRequests?.RemoveAll(OpenRequest.HasEnded);
         }
 
         // A root that gives its text as InputText names no input parameters (ApplyInputs reads it).
@@ -2459,12 +2467,24 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
         // AriaCombobox.tsx:854-877 (setSelectedValue, single).
         valueRequested = true;
         requestedValue = value;
-        if (!await valueState.NotifyAsync(value, details, inputs.OnValueChange))
+        Task<bool> notified = valueState.NotifyTrackedAsync(value, details, inputs.OnValueChange, out Task change);
+        if (!change.IsCompleted)
+        {
+            KeepOpen([value], change);
+        }
+
+        if (!await notified)
         {
             return false;
         }
 
-        await valueState.CommitAsync(value, inputs.ValueChanged);
+        Task committed = valueState.CommitTrackedAsync(value, inputs.ValueChanged, out Task binding);
+        if (!binding.IsCompleted)
+        {
+            KeepOpen([value], binding);
+        }
+
+        await committed;
         selectionAwaited = valueRequested && valueState.IsControlled;
         if (!valueState.IsControlled)
         {
@@ -2494,14 +2514,26 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
     {
         valueRequested = true;
         requestedValues = values;
-        if (!await valuesState.NotifyAsync(values, details, inputs.OnValuesChange))
+        Task<bool> notified = valuesState.NotifyTrackedAsync(values, details, inputs.OnValuesChange, out Task change);
+        if (!change.IsCompleted)
+        {
+            KeepOpen(values, change);
+        }
+
+        if (!await notified)
         {
             return false;
         }
 
         // The commit tells the application of the values, whose render is then for them.
         chipValuesChecked = false;
-        await valuesState.CommitAsync(values, inputs.ValuesChanged);
+        Task committed = valuesState.CommitTrackedAsync(values, inputs.ValuesChanged, out Task binding);
+        if (!binding.IsCompleted)
+        {
+            KeepOpen(values, binding);
+        }
+
+        await committed;
         chipValuesChecked = false;
         selectionAwaited = valueRequested && valuesState.IsControlled;
 
@@ -2514,11 +2546,19 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
         return true;
     }
 
-    // The render behind a request brings the consumer's answer to it, whatever that is. One that brings the value asked for is the answer
-    // however late it comes; any other value is a change of the consumer's own.
-    private void NoteSuppliedValue(bool own)
+    // The render behind a request brings the consumer's answer to it, whatever that is. One that brings a value asked for is the answer however
+    // late it comes, to an earlier request too while its callback runs; any other value is a change of the consumer's own.
+    private void NoteSuppliedValue(bool answered, bool multiple)
     {
-        if (own || !valueRequested)
+        bool last = valueRequested && (multiple ? Supplies(requestedValues) : ItemEquality.Compare(valueState.Value, requestedValue!, inputs.IsItemEqualToValue));
+        bool open = TakeOpenRequest(multiple);
+        if (open && !last)
+        {
+            // The answer to an earlier request; the last one still waits for its own.
+            return;
+        }
+
+        if (!last && (answered || !valueRequested))
         {
             OvertakeKeptEnters();
         }
@@ -2528,6 +2568,32 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
         requestedValues = null;
         selectionAwaited = false;
     }
+
+    private void KeepOpen(IReadOnlyList<TValue> values, Task callback)
+    {
+        if (valueState.IsControlled || valuesState.IsControlled)
+        {
+            (openRequests ??= []).Add(new OpenRequest(values, callback));
+        }
+    }
+
+    // Whether the value supplied is one an open request asked for, which is then answered.
+    private bool TakeOpenRequest(bool multiple)
+    {
+        for (int i = 0; i < openRequests?.Count; i++)
+        {
+            IReadOnlyList<TValue> asked = openRequests[i].Values;
+            if (multiple ? Supplies(asked) : ItemEquality.Compare(valueState.Value, asked[0], inputs.IsItemEqualToValue))
+            {
+                openRequests.RemoveAt(i);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private bool Supplies(IReadOnlyList<TValue>? asked) => !ItemEquality.IsDirty(SelectedValues, asked, inputs.IsItemEqualToValue);
 
     // Blazor skips an application's own chip while the text it is given stays the same. Such a chip shows another value after the
     // change, and only a render of its own tells when the page has it, so it asks for one.
@@ -3851,6 +3917,11 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
         public ComboboxCompositeItem<TValue>? Clicked { get; init; }
 
         public bool Changed { get; init; }
+    }
+
+    private readonly record struct OpenRequest(IReadOnlyList<TValue> Values, Task Callback)
+    {
+        public static bool HasEnded(OpenRequest request) => request.Callback.IsCompleted;
     }
 
     private readonly record struct PendingHighlight(bool HasQuery, bool Selection)

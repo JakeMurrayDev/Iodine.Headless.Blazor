@@ -294,9 +294,52 @@ public sealed class Controlled<T>
         return RequestSlowAsync(value, details, onValueChange, valueChanged, nativeTextEdit);
     }
 
+    /// <summary>Runs <see cref="NotifyAsync"/> for a part that has to know how long the callback runs.</summary>
+    /// <param name="value">The requested value.</param>
+    /// <param name="details">The request's details.</param>
+    /// <param name="onValueChange">The consumer's change callback.</param>
+    /// <param name="callback">The callback's task. Its failure is observed here.</param>
+    /// <returns>The task of <see cref="NotifyAsync"/>.</returns>
+    internal Task<bool> NotifyTrackedAsync(T value, ChangeEventDetails details, EventCallback<ValueChangeEventArgs<T>> onValueChange, out Task callback)
+    {
+        callback = Task.CompletedTask;
+        if (!onValueChange.HasDelegate)
+        {
+            return NotifyAsync(value, details, onValueChange);
+        }
+
+        answered = false;
+        callback = onValueChange.InvokeAsync(new ValueChangeEventArgs<T>(value, details));
+        return NotifySlowAsync(callback, details);
+    }
+
+    /// <summary>Runs <see cref="CommitAsync"/> for a part that has to know how long the callback runs.</summary>
+    /// <param name="value">The value to commit.</param>
+    /// <param name="valueChanged">The binding callback of <c>@bind-Value</c>.</param>
+    /// <param name="callback">The callback's task. Its failure is observed here.</param>
+    /// <returns>The task of <see cref="CommitAsync"/>.</returns>
+    internal Task CommitTrackedAsync(T value, EventCallback<T> valueChanged, out Task callback)
+    {
+        callback = Task.CompletedTask;
+        if (!valueChanged.HasDelegate)
+        {
+            return CommitAsync(value, valueChanged);
+        }
+
+        answered = false;
+        callback = valueChanged.InvokeAsync(value);
+        return CommitSlowAsync(value, callback);
+    }
+
     private async Task<bool> NotifySlowAsync(T value, ChangeEventDetails details, EventCallback<ValueChangeEventArgs<T>> onValueChange)
     {
         await ConsumerTasks.SynchronousPart(onValueChange.InvokeAsync(new ValueChangeEventArgs<T>(value, details)), owner);
+        return !details.IsCanceled;
+    }
+
+    private async Task<bool> NotifySlowAsync(Task callback, ChangeEventDetails details)
+    {
+        await ConsumerTasks.SynchronousPart(callback, owner);
         return !details.IsCanceled;
     }
 
@@ -304,6 +347,13 @@ public sealed class Controlled<T>
     {
         answered = false;
         await ConsumerTasks.SynchronousPart(valueChanged.InvokeAsync(value), owner);
+        SetValueIfUncontrolled(value);
+        HoldUntilAnswered(value);
+    }
+
+    private async Task CommitSlowAsync(T value, Task callback)
+    {
+        await ConsumerTasks.SynchronousPart(callback, owner);
         SetValueIfUncontrolled(value);
         HoldUntilAnswered(value);
     }
