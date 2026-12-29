@@ -110,6 +110,7 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
     private bool disposed;
     private FinalFocusAnswer finalAnswer;
     private bool warnedFinalFocus;
+    private bool renderedOpen;
 
     /// <summary>Initializes a new instance of the <see cref="SelectPopup"/> class.</summary>
     public SelectPopup()
@@ -239,6 +240,7 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
     /// <inheritdoc />
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
+        renderedOpen = open!.Value;
         focus!.SetInputs(FocusInputs());
         base.BuildRenderTree(builder);
     }
@@ -275,8 +277,13 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
             Task transitionsSync = SyncTransitionsAsync(element);
             Task moduleSync = popupModule!.SyncAsync(element, ToolbarContext is null ? s_freeKeys : s_stoppedKeys);
             Task listSync = list!.AfterRenderAsync(Enabled, element, Id);
-            focus!.SetInputs(FocusInputs());
-            await focus.AfterRenderAsync(element, Id);
+            // ADR 04 Amendments 2026-12-30, "a FinalFocusResolver that renders the page": a close this popup has not rendered yet waits for its render.
+            if (open!.Value || !renderedOpen)
+            {
+                focus!.SetInputs(FocusInputs());
+            }
+
+            await focus!.AfterRenderAsync(element, Id);
             await listSync;
             current.PopupListAttached = !disposed && list.TwinAttached.IsCompletedSuccessfully;
             await moduleSync;

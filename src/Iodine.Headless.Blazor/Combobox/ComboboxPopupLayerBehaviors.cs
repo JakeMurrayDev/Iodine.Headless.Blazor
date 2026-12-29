@@ -678,7 +678,12 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
             return;
         }
 
-        focus.SetInputs(FocusInputs());
+        // ADR 04 Amendments 2026-12-30, "a FinalFocusResolver that renders the page": a close the popup has not rendered yet waits for its render.
+        if (Store.State.Lifecycle.EffectiveOpen || !sentOpen)
+        {
+            focus.SetInputs(FocusInputs());
+        }
+
         focus.Prepare(element);
         Task focusSync = focus.AfterRenderAsync(element, id);
         if (element is { } target)
