@@ -7257,6 +7257,40 @@ describe('port: a trigger request in flight (Server)', () => {
     expect(popup.open).toBe(true);
   });
 
+  // Base UI's open has rendered by the second press, and the reference is the input again (useFloatingRootContext.ts). On Server the open was on its
+  // way still, named the trigger, and a second Enter, which clicks, closed the list. A mousedown takes the reference, and closes it.
+  const pressTwiceOnTheWay = (again: (button: HTMLElement) => void): unknown[] => {
+    const popup = harness();
+    popup.attachSession();
+    const input = element('input');
+    const button = element('button');
+    popup.attachTrigger(input, { trigger: {} });
+    popup.attachTrigger(button, { trigger: { click: { event: 'mousedown', takesReference: true } } });
+    popup.setReference(input);
+    popup.line.set('slow');
+    button.click();
+    again(button);
+    const asked = presses(popup);
+    popup.line.set('up');
+    expect(popup.open).toBe(asked.at(-1));
+    return asked;
+  };
+
+  it('port: on Server a second click of a key on a trigger with takesReference leaves the popup open while its open is on the way', () => {
+    expect(pressTwiceOnTheWay((button) => button.click())).toEqual([true, true]);
+  });
+
+  it('port: on Server a press of the mouse on a trigger with takesReference closes the popup whose open is on the way', { tags: ['coverage'] }, () => {
+    const press = (button: HTMLElement): void => {
+      hoverPointer(button, 'pointerdown', 'mouse');
+      hoverMouse(button, 'mousedown');
+      hoverMouse(button, 'click');
+      vi.advanceTimersToNextFrame();
+    };
+
+    expect(pressTwiceOnTheWay(press)).toEqual([true, false]);
+  });
+
   // Two answers that reach the session in one update: the earlier one, a canceled reopen's, must still remove its mark.
   it('port: answers that reach the session in one update end every request they answer, the collapsed reopen an earlier one marked included', () => {
     const popup = harness({ onOpenChange: (open, details) => (open ? details.cancel() : undefined) });

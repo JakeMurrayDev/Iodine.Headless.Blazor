@@ -5938,7 +5938,10 @@ function createClickController(context: HandleContext): Controller {
     const options = clickOptions();
     const openEvent = effectiveOpenEvent(record);
     const tookReference = options?.takesReference === true && event.type === 'mousedown';
-    const hasClickedOnInactiveTrigger = !tookReference && effectiveReference(record) !== currentTarget;
+    // Such a trigger's open leaves the reference the input, also while it is on its way (ADR 04 Amendments 2026-12-30, "a second Enter on a
+    // Combobox's trigger beside its input").
+    const reference = options?.takesReference === true ? record.domReferenceElement : effectiveReference(record);
+    const hasClickedOnInactiveTrigger = !tookReference && reference !== currentTarget;
     if (open && hasClickedOnInactiveTrigger) {
       return true;
     }
