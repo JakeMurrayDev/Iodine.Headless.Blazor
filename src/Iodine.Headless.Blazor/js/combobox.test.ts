@@ -4824,6 +4824,47 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
     }
   });
 
+  // WebKit's edit command fires a `beforeinput`; the page makes the others' (interactions `editText`). It would hold the text again.
+  describe.each([['with', true], ['without', false]] as const)('port: a text behind an Enter whose items never come is written after five seconds, by a command %s a beforeinput', (_, fires) => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      Object.assign(document, {
+        queryCommandSupported: () => true,
+        execCommand: (command: string, __: boolean, data: string) => {
+          const field = document.activeElement as HTMLInputElement;
+          const init = { inputType: command, data, bubbles: true };
+          if (!fires || field.dispatchEvent(new InputEvent('beforeinput', { ...init, cancelable: true }))) {
+            field.setRangeText(data, field.selectionStart!, field.selectionEnd!, 'end');
+            field.dispatchEvent(new InputEvent('input', init));
+          }
+        },
+      });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      delete (document as Partial<Document>).execCommand;
+      delete (document as Partial<Document>).queryCommandSupported;
+    });
+
+    it.each(['typed', 'pasted'] as const)('%s', async (how) => {
+      const { harness } = setupList(['apple', 'banana', 'pineapple']);
+      const input = harness.reference as HTMLInputElement;
+      typeInto(input, 'p');
+      keyDown(input, 'Enter');
+      if (how === 'typed') {
+        keyDown(input, 'x');
+      } else {
+        input.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', data: 'x', bubbles: true, cancelable: true }));
+      }
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect(input.value).toBe('p');
+
+      await vi.advanceTimersByTimeAsync(200);
+
+      expect(input.value).toBe('px');
+    });
+  });
+
   it('port: an Enter held for a query that was lost with the connection chooses nothing, and the next one acts on the list shown', async () => {
     vi.useFakeTimers();
     try {

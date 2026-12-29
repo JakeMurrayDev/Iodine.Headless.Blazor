@@ -565,6 +565,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   let askedHighlight: number | null = null;
   // Set while the keys that waited run.
   let running = false;
+  // Set while a text whose wait has ended is written: it is not held again.
+  let writing = false;
   // Set once the person is back at the input, until they leave again or that close is done: what waits here came behind the close for the press
   // or the focus that left. `enter`: but for an Enter from before, which closes the popup itself, so that close has nothing left to do.
   let cameBack: 'enter' | 'free' | null = null;
@@ -1332,14 +1334,19 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       return;
     }
     let completed = escaped;
-    for (const key of keys) {
-      if ((completed || key.key === 'Escape') && options.selection === 'none' && !options.inline) {
-        element.value = reportedText;
+    writing = true;
+    try {
+      for (const key of keys) {
+        if ((completed || key.key === 'Escape') && options.selection === 'none' && !options.inline) {
+          element.value = reportedText;
+        }
+        completed = false;
+        if (key.key !== 'Enter' && key.key !== 'Escape' && key.press === undefined) {
+          runDefault(key);
+        }
       }
-      completed = false;
-      if (key.key !== 'Enter' && key.key !== 'Escape' && key.press === undefined) {
-        runDefault(key);
-      }
+    } finally {
+      writing = false;
     }
   };
 
@@ -2257,7 +2264,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // A text no key types waits with the keys before it: a paste, a drop, and what an input method or the emoji picker writes at once.
   const onBeforeInput = (event: InputEvent): void => {
     // What is composed behind keys that wait joins them at its end (`onCompositionEnd`).
-    if (running || composesBehind !== null) {
+    if (running || writing || composesBehind !== null) {
       return;
     }
     const waits = event.inputType === 'insertFromPaste' ? waitingKeys.length > 0 || meetsUnsettled(null) : ['insertText', 'insertFromDrop'].includes(event.inputType) && !composing && holdsPress();
