@@ -1033,6 +1033,26 @@ describe('held-submit: what comes behind a held submit', () => {
     expect(heard).toEqual(['click', 'form a=7 action=save', 'click']);
   });
 
+  // Cypress, user-event in a browser and extensions that press for a person make every event of a press. Its click carries a count, as the
+  // person's does, and `element.click()` has none.
+  it('port: a press a script makes as a whole keeps its click behind it', async () => {
+    const number = add('number', 'a');
+    const heard = recordPosts();
+    const own = control(button(), heard);
+    number.type('7');
+    press();
+    const env = platform.env as { jsdom: boolean };
+    env.jsdom = false;
+    onTestFinished(() => {
+      env.jsdom = true;
+    });
+
+    pointer.forEach((type) => own.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, detail: 1 })));
+    expect(heard).toEqual([]);
+    number.answer();
+    await vi.waitFor(() => expect(heard).toEqual(['form a=7 action=save', ...pointer]));
+  });
+
   // ADR 04 Amendments 2026-12-29, "another submit button behind a submission": only the second was sent.
   it('port: a press on another submit button of the form is a submission of its own, and a second press on it is not', async () => {
     const number = add('number', 'a');

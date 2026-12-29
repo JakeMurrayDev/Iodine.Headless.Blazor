@@ -1027,12 +1027,13 @@ export function forPerson<T extends Event>(click: T): T {
 }
 
 /**
- * Tells whether the application's own script made a click, as `element.click()` does.
+ * Tells whether the application's own script made a click, as `element.click()` does. One with a count ends a press the script made as a whole,
+ * as Cypress and user-event do, and belongs to that.
  * @param click The click.
  * @returns Whether it did; `false` in jsdom, which has no event of the person's to tell it from.
  */
 export function isScriptsClick(click: Event): boolean {
-  return !click.isTrusted && !platform.env.jsdom && !personsClicks.has(click);
+  return !click.isTrusted && !platform.env.jsdom && (click as UIEvent).detail === 0 && !personsClicks.has(click);
 }
 
 /** Whether an IME composition is in progress in a text control, from its composition events. */
