@@ -4513,7 +4513,7 @@ const isTriggersKey = (state: ListState, handle: ListHandle, event: KeyboardEven
 // What the list makes of a key while it holds them: a navigation key of the open list (stopped, as its navigation stops
 // it), a typeahead character (stopped while open, as useTypeahead.ts:156-160 stops it, and left to the element while
 // closed), a Space that continues a held search (stopped, :143-146), and, once a closed list holds a key, the arrow that
-// opens it, so the open follows the search; `null` for a key the list does not act on.
+// opens it, so the open follows the search, with the Home and End behind it; `null` for a key the list does not act on.
 function heldKindOf(state: ListState, handle: ListHandle, event: KeyboardEvent, open: boolean): { readonly typeahead: boolean; readonly prevent: boolean } | null {
   const list = handle.list();
   const navigates = enabledOf(list);
@@ -4538,7 +4538,9 @@ function heldKindOf(state: ListState, handle: ListHandle, event: KeyboardEvent, 
     return kept ? { typeahead: false, prevent: true } : null;
   }
   const opens = state.heldKeys.length > 0 && !list.nested && list.openOnArrowKeyDown !== false && isMainOrientationKey(event.key, list.triggerOrientation ?? orientationOf(list));
-  return opens ? { typeahead: false, prevent: true } : null;
+  // On the closed trigger Home and End do nothing; behind the key that opens the list they are the list's.
+  const movesInList = isEdgeKey(event) && canOpenBehindCharacters(state);
+  return opens || movesInList ? { typeahead: false, prevent: true } : null;
 }
 
 // Whether a Space comes behind a held character, within the reset time of its search.
@@ -4554,8 +4556,13 @@ function continuesHeldSearch(state: ListState, handle: ListHandle, event: Keyboa
 // Whether a closed list holds keys. The first is always a character, which chooses once the list has its items.
 const holdsClosed = (state: ListState): boolean => !state.heldOpen && state.heldKeys.length > 0;
 
+const isEdgeKey = ({ key }: KeyboardEvent): boolean => key === HOME || key === END;
+
 // Whether one of them, behind the characters, opens it.
-const opensBehindCharacters = (state: ListState): boolean => holdsClosed(state) && state.heldKeys.some(({ typeahead }) => !typeahead);
+const opensBehindCharacters = (state: ListState): boolean => holdsClosed(state) && state.heldKeys.some(({ event, typeahead }) => !typeahead && !isEdgeKey(event));
+
+// Whether one of them can. A Space opens it where the letters before it match nothing: only the items tell.
+const canOpenBehindCharacters = (state: ListState): boolean => opensBehindCharacters(state) || (holdsClosed(state) && state.heldKeys.some(({ event }) => event.key === ' '));
 
 // Whether a key a closed list held is a Space whose search has ended by its turn, as its letters matched nothing: it is the trigger's own
 // then, and opens the list. Only the items tell. Another element than a native button has made its click as the key came up.
@@ -4571,7 +4578,7 @@ function holdBehindCharacters(state: ListState, handle: ListHandle, event: Keybo
   // A Space behind a character continues its search, and a Tab or an Escape there leaves the closed list as it is. An Escape behind such a
   // Space waits all the same: it closes the list where the Space opens it.
   const opens = activates && !continuesHeldSearch(state, handle, event);
-  const leaves = event.key === 'Escape' ? opensBehindCharacters(state) || state.heldKeys.some((held) => held.event.key === ' ') : event.key === TAB && opensBehindCharacters(state);
+  const leaves = event.key === 'Escape' ? canOpenBehindCharacters(state) : event.key === TAB && opensBehindCharacters(state);
   if (!opens && !leaves) {
     return false;
   }

@@ -7,10 +7,12 @@
 // (the typing flag stays in the module); its two titles are restated through the flag's one effect, the Space an item
 // does not activate while typing (design point 2 (c)).
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { attach as attachButton } from './button';
 import { listHoldsChoice } from './composite';
 import { resetFocusManagerState } from './focus-manager';
 import { awaitsTypeahead, resetInteractionsForTest } from './interactions';
 import { resetFrameScheduler } from './transitions';
+import { createFakeTwin } from './test-support/fake-twin';
 import { createListHarness, type ListHarness, type ListHarnessOptions } from './test-support/list-harness';
 
 const harnesses: ListHarness[] = [];
@@ -686,41 +688,173 @@ describe('typeahead before the list attaches (port)', () => {
     });
   });
 
-  // There the open is done inside the event of the key that asks for it, and the keys behind it are the open list's.
-  it.each([['Enter'], [' '], ['ArrowDown']])('port: on WebAssembly the keys behind the %j that opens a closed list for a letter run in the open list', async (opener) => {
-    const run = async (late: boolean): Promise<Array<string | null>> => {
-      let attaches = !late;
-      const harness = menu({ synchronous: true, items: ['Berlin', 'Lima', 'Lisbon', 'Oslo'], list: { typeahead: { resetMs: 750, skip: 'attribute' }, mountsWhileClosed: true }, attaches: () => attaches });
-      const chosen: Array<string | null> = [];
-      const choose = (event: KeyboardEvent): void => {
-        if (event.key === 'Enter' && event.target !== harness.reference) {
-          chosen.push((event.target as HTMLElement).textContent);
+  /** What a Select's keys end in: the items the letters and the Enters chose, whether the list is open, and on which item. */
+  interface KeysEnd {
+    matched: string[];
+    chosen: string[];
+    open: string | false;
+  }
+
+  const SELECT_ITEMS = ['Berlin', 'Lima', 'Lisbon', 'New York', 'Oslo'];
+
+  /**
+   * Presses keys on the trigger of a closed Select, one after another, each with its release. A number is a pause in ms.
+   * @param keys The keys.
+   * @param how On which render mode and trigger. With `late` the list comes only behind the keys, with `holdsLast` the last key comes up only once it has opened the list.
+   * @returns What they end in.
+   */
+  async function press(keys: Array<string | number>, how: { synchronous: boolean; late: boolean; native?: boolean; holdsLast?: boolean }): Promise<KeysEnd> {
+    const { synchronous, late, native = true, holdsLast = false } = how;
+    // Only the steps below move the clock, however slow the computer is.
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    let attaches = !late;
+    const chosen: string[] = [];
+    const reference = document.createElement(native ? 'button' : 'div');
+    reference.id = 'trigger';
+    reference.tabIndex = 0;
+    document.body.append(reference);
+    const harness = menu({
+      reference,
+      synchronous,
+      items: SELECT_ITEMS,
+      list: { typeahead: { resetMs: 750, skip: 'attribute' }, mountsWhileClosed: true },
+      attaches: () => attaches,
+      session: {
+        onOpenChange: (open) => {
+          if (open) {
+            select();
+          }
+          // As the render and the focus manager do.
+          queueMicrotask(render);
+          if (!open) {
+            setTimeout(() => reference.focus(), 10);
+          }
+        },
+      },
+    });
+    const render = (): void => {
+      harness.floating?.toggleAttribute('data-open', harness.popup.open);
+      harness.floating?.toggleAttribute('data-closed', !harness.popup.open);
+      harness.floating?.toggleAttribute('hidden', !harness.popup.open);
+    };
+    const mount = (): void => {
+      harness.forceMount();
+      render();
+    };
+    // C# hears of a letter's choice before the open behind it, and answers between two keys.
+    let selected = 0;
+    const select = (): void => {
+      if (harness.matches.length > selected) {
+        selected = harness.matches.length;
+        harness.update({ selectedIndex: harness.matches.at(-1)!.index });
+      }
+    };
+    const openers = keys.filter((key) => key === 'Enter' || key === ' ').length;
+    let release = (): void => {};
+    const answer = async (): Promise<void> => {
+      for (let message = 0; message < 10; message += 1) {
+        await vi.advanceTimersByTimeAsync(2);
+        if (holdsLast && harness.popup.open && harness.popup.changes.filter(({ open }) => open).length === openers) {
+          // The trigger still has the focus.
+          release();
+          release = () => {};
+        }
+        harness.popup.line.deliver();
+        select();
+      }
+    };
+    if (!synchronous) {
+      harness.popup.line.set('slow');
+    }
+    harness.popup.updateSession({ session: { dismiss: {} } });
+    attachButton(reference, JSON.stringify({ native, disabled: false, composite: false }), createFakeTwin({ synchronous }).twin);
+    const choose = (event: KeyboardEvent): void => {
+      if ((event.key === 'Enter' || event.key === ' ') && (event.target as Element).closest('[data-list-item]') !== null) {
+        chosen.push((event.target as HTMLElement).textContent!);
+        harness.setOpen(false, 'item-press');
+      }
+    };
+    document.addEventListener('keydown', choose);
+    reference.focus();
+    if (!late) {
+      mount();
+      await answer();
+    }
+    for (const key of keys) {
+      if (typeof key === 'number') {
+        await vi.advanceTimersByTimeAsync(key);
+        continue;
+      }
+      const target = document.activeElement as HTMLElement;
+      const down = keyDown(target, key);
+      // The browser's own clicks.
+      if (key === 'Enter' && target instanceof HTMLButtonElement && !down.defaultPrevented) {
+        target.click();
+      }
+      release = () => {
+        const up = new KeyboardEvent('keyup', { key, bubbles: true, cancelable: true, composed: true });
+        const released = document.activeElement!;
+        released.dispatchEvent(up);
+        if (key === ' ' && target instanceof HTMLButtonElement && released === target && !down.defaultPrevented && !up.defaultPrevented) {
+          target.click();
         }
       };
-      document.body.addEventListener('keydown', choose);
-      harness.reference.focus();
-      if (!late) {
-        harness.forceMount();
+      if (!holdsLast || key !== keys.at(-1)) {
+        release();
       }
-      for (const key of ['z', opener, 'ArrowDown', 'Enter']) {
-        const down = keyDown(document.activeElement!, key);
-        // The browser's own click.
-        if ((key === 'Enter' || key === ' ') && document.activeElement === harness.reference && !down.defaultPrevented) {
-          harness.reference.click();
-        }
-        await vi.advanceTimersByTimeAsync(20);
-      }
-      if (late) {
-        expect(harness.popup.open).toBe(false);
-        attaches = true;
-        harness.forceMount();
-        await vi.advanceTimersByTimeAsync(50);
-      }
-      document.body.removeEventListener('keydown', choose);
-      return chosen;
-    };
+      await answer();
+    }
+    if (late) {
+      expect(harness.matches).toEqual([]);
+      attaches = true;
+      mount();
+    }
+    // Each key behind the one that opens the list can wait for an answer.
+    for (let turn = 0; turn < 20; turn += 1) {
+      await answer();
+    }
+    document.removeEventListener('keydown', choose);
+    const matched = harness.matches.map(({ index }) => SELECT_ITEMS[index]!);
+    return { matched, chosen, open: harness.popup.open ? (SELECT_ITEMS[harness.activeIndex ?? -1] ?? '') : false };
+  }
 
-    expect([await run(false), await run(true)]).toEqual([['Lima'], ['Lima']]);
+  const MODES = [
+    ['Server', false],
+    ['WebAssembly', true],
+  ] as const;
+
+  // There the open is done inside the event of the key that asks for it, and the keys behind it are the open list's.
+  it.each([['Enter'], [' '], ['ArrowDown']])('port: on WebAssembly the keys behind the %j that opens a closed list for a letter run in the open list', async (opener) => {
+    const keys = ['z', opener, 'ArrowDown', 'Enter'];
+    const ends = [await press(keys, { synchronous: true, late: false }), await press(keys, { synchronous: true, late: true })];
+
+    expect(ends.map(({ chosen }) => chosen)).toEqual([['Lima'], ['Lima']]);
+  });
+
+  describe.each(MODES)('the keys behind the one that opens a closed list, on %s', (_, synchronous) => {
+    const both = async (keys: Array<string | number>, native = true): Promise<KeysEnd[]> => [
+      await press(keys, { synchronous, late: false, native }),
+      await press(keys, { synchronous, late: true, native }),
+    ];
+
+    it.each([
+      [['l', 'Enter', 'End', 'Enter'], { matched: ['Lima'], chosen: ['Oslo'], open: false }],
+      [['l', 'ArrowDown', 'Home', 'Enter'], { matched: ['Lima'], chosen: ['Berlin'], open: false }],
+      // Nothing begins with the letter, so the Space opens the list.
+      [['z', ' ', 'End', 'Enter'], { matched: [], chosen: ['Oslo'], open: false }],
+    ])('port: %j ends as where the list is there: Home and End are the open list\'s', async (keys, end) => {
+      expect(await both(keys)).toEqual([end, end]);
+    });
+
+    it.each([
+      // Pressed before the key that opens it.
+      [['l', 'End', 'Enter'], { matched: ['Lima'], chosen: [], open: 'Lima' }],
+      // The Space goes on with the search, and the Enter opens the list.
+      [['n', ' ', 'End', 'Enter'], { matched: ['New York'], chosen: [], open: 'New York' }],
+      [['l', 'Enter', 'PageDown', 'Enter'], { matched: ['Lima'], chosen: ['Lima'], open: false }],
+    ])('port: %j ends as where the list is there: on the closed trigger the key does nothing', async (keys, end) => {
+      expect(await both(keys)).toEqual([end, end]);
+    });
   });
 
   // Blazor applies the list's order from a render, and what C# changes in that call renders behind it: the list opened without the letter's index.

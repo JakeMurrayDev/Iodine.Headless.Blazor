@@ -403,6 +403,13 @@ const BEHIND_NO_MATCH: typeof REOPENED = [
   ['Select', { case: 'select' }, 'l z Space ArrowDown Enter', { open: false, ran: 'Lima:none Lisbon:item-press' }],
 ];
 
+// ADR 04 Amendments 2026-12-30, "Home and End behind the key that opens a Select": they belong to the open list. The page gave them to the closed trigger,
+// where they do nothing, and the Enter chose the item the letter had chosen.
+const TO_THE_EDGE: typeof REOPENED = [
+  ['Select', { case: 'select' }, 'l Enter End Enter', { open: false, ran: 'Lima:none Elis:item-press' }],
+  ['Select', { case: 'select' }, 'l ArrowDown Home Enter', { open: false, ran: 'Lima:none Bern:item-press' }],
+];
+
 // These 1.0.0-rc.2 has right on Server too (ADR 11 Amendments 2026-12-01); every other row on WebAssembly alone.
 const RIGHT_BEFORE = new Set([
   'Menu: Enter ~ Shift+Tab Shift+Tab Tab Enter',
@@ -450,7 +457,7 @@ const ROWS = [
   ...REOPENED.map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [110, 100], [150, 100]]] as const),
   ...PRESSED_OUTSIDE.map((row) => [row, [[30, 50], [60, 100], [110, 100], [220, 100]]] as const),
   ...PLACED.map((row) => [row, [[110, 50], [110, 100], [150, 100], [220, 100]]] as const),
-  ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG, ...OPENED, ...FILTERED, ...OPENED_BY_ARROW, ...CLOSED, ...PRESSED_AGAIN, ...CLOSED_BY_PART, ...AT_CHECKBOX, ...LETTERS, ...IN_ORDER, ...LEFT_OPENING].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
+  ...[...CHOSEN, ...TABBED, ...PRESSED_ALONG, ...MOVED_ALONG, ...OPENED, ...FILTERED, ...OPENED_BY_ARROW, ...CLOSED, ...PRESSED_AGAIN, ...CLOSED_BY_PART, ...AT_CHECKBOX, ...LETTERS, ...TO_THE_EDGE, ...IN_ORDER, ...LEFT_OPENING].map((row) => [row, [[30, 50], [75, 50], [110, 100], [220, 100]]] as const),
 ];
 
 // ADR 04 Amendments 2026-12-24, "a tap waits as a press does": the steps with `@` are taps of a finger.
@@ -482,7 +489,7 @@ async function endOf(page: Page, expected: Ending): Promise<Ending> {
 }
 
 type Press = (page: Page, at: { x: number; y: number }) => Promise<void>;
-function define([name, query, steps, ending]: (typeof REOPENED)[number], speeds: readonly (readonly [number, number])[], press: Press, late?: string, tag: string | string[] = '@coverage-wasm'): void {
+function define([name, query, steps, ending]: (typeof REOPENED)[number], speeds: readonly (readonly [number, number])[], press: Press, late?: string, tag: string | string[] = '@coverage-wasm', lateMs = 600): void {
   for (const [pace, delay] of speeds) {
     const title = `port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way${late === undefined ? '' : `, the ${late} script late`}`;
     test(title, { tag }, async ({ page, mode, browserName }) => {
@@ -490,7 +497,7 @@ function define([name, query, steps, ending]: (typeof REOPENED)[number], speeds:
       if (late !== undefined) {
         await page.route(new RegExp(`/js/${late}[.][^/]*js$`), async (route) => {
           // The page asks for these as it starts, before it says that it is ready.
-          await new Promise((done) => setTimeout(done, ['select', 'button', 'menu-filter'].includes(late) ? 1_200 : 600));
+          await new Promise((done) => setTimeout(done, ['select', 'button', 'menu-filter'].includes(late) ? 1_200 : lateMs));
           await route.continue();
         });
       }
@@ -535,6 +542,10 @@ define(['Popover', { case: 'popover' }, 'Enter ~ @close @other', { open: false, 
 // ADR 04 Amendments 2026-12-25, "a page's first popup opens before its scripts": the first popup loads its scripts, on WebAssembly with the open.
 for (const late of ['popup', 'portal', 'positioning']) {
   define(['Select', { case: 'select' }, '@trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press' }], [[30, 50], [75, 50], [150, 50]], click, late, []);
+}
+// On WebAssembly a letter waits for the items only while the scripts of the closed list load.
+for (const row of TO_THE_EDGE) {
+  define(row, [[30, 50], [75, 50]], click, 'portal', [], 1_200);
 }
 define(['Menu with a filter', { case: 'menu-filter' }, 'ArrowDown Enter', { open: false, ran: 'Bern', focus: 'trigger' }], [[30, 50], [75, 50], [150, 50]], click, 'focus-manager', []);
 // ADR 04 Amendments 2026-12-25, "the keys behind the click that opens a menu, before its focus manager attaches": the trigger has the focus until
