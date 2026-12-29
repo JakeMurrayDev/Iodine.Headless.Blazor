@@ -172,6 +172,23 @@ test.describe('virtual focus', () => {
     await expect(item(page, 'Delete')).toBeVisible();
   });
 
+  // MNU-API-57's note of 2026-12-29: C#'s answer to an older letter was written over the letters typed since, and the next one joined it, so
+  // "rename" ended as "REAE". On WebAssembly each letter is answered inside its own event.
+  test('port: every letter typed into a filter whose application writes capitals stays, 75 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    await delayCircuit(page, 75);
+    await page.goto(`/${mode}/menu-filter-root?upper=true`, { waitUntil: 'commit' });
+    await page.locator(Fixture.started).waitFor({ state: 'attached' });
+    const fixture = page.locator(Fixture.interactive('menu-filter-root'));
+    await expect(fixture).toHaveAttribute('data-attached', 'true');
+    await input(page).focus();
+
+    await page.keyboard.type('rename', { delay: 40 });
+
+    await expect(fixture).toHaveAttribute('data-value-changes', /\|rename:input-change$/i);
+    await expect(input(page)).toHaveValue('RENAME');
+    await expect(page.getByRole('menuitem')).toHaveText(['Rename']);
+  });
+
   // MNU-STA-18 (FilterDropdownRoot.tsx:98-184): Base UI filters in the input's change event, so an arrow key moves through
   // the items of the query typed before it. On Server that query reaches C# and comes back filtered a round trip later; an
   // ArrowDown pressed meanwhile highlighted Delete, which "du" then removed, leaving no highlight (menu.filter.spec.ts:1837
@@ -1063,6 +1080,57 @@ test.describe('Menu.Clear', () => {
 
     await expect(input(page)).toHaveValue('');
     await expect(input(page)).toBeFocused();
+  });
+});
+
+// MNU-EVT-17's note of 2026-12-29: Base UI's Clear has emptied the text and brought the items back before the next key. On Server that key met
+// the text and the items from before the press: a letter joined the old text, and an Enter ran an item of the old list.
+test.describe('keys right behind a press on Clear', () => {
+  async function pressClear(page: Page, mode: RenderMode, query: string, search = ''): Promise<Locator> {
+    await delayCircuit(page, 75);
+    await page.goto(`/${mode}/menu-filter-root${search}`, { waitUntil: 'commit' });
+    await page.locator(Fixture.started).waitFor({ state: 'attached' });
+    const fixture = page.locator(Fixture.interactive('menu-filter-root'));
+    await expect(fixture).toHaveAttribute('data-attached', 'true');
+    await input(page).focus();
+    await page.keyboard.type(query);
+    await expect(page.getByRole('menuitem')).toHaveCount(1);
+    await expect(clear(page)).toBeVisible();
+    // The list's items have reached the page's key handling too.
+    await page.waitForTimeout(400);
+    // Where the button is: a click of Playwright's would wait for the page behind it.
+    const box = (await clear(page).boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    return fixture;
+  }
+
+  test('port: a letter starts a new text, 75 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const fixture = await pressClear(page, mode, 'ren');
+    await page.keyboard.press('d');
+
+    await expect(fixture).toHaveAttribute('data-value-changes', 'r:input-change|re:input-change|ren:input-change|:clear-press|d:input-change');
+    await expect(page.getByRole('menuitem')).toHaveText(['Delete', 'Duplicate']);
+    await expect(input(page)).toHaveValue('d');
+    await expect(input(page)).toBeFocused();
+  });
+
+  test('port: an ArrowDown and an Enter run the first of the items it brings back, 75 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const fixture = await pressClear(page, mode, 'del');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+
+    await expect(page.getByTestId('popup')).toHaveCount(0);
+    await expect(fixture).toHaveAttribute('data-presses', 'Rename');
+  });
+
+  test('port: they meet the text and the items that stay where the application cancels it, 75 ms each way', { tag: '@coverage' }, async ({ page, mode }) => {
+    const fixture = await pressClear(page, mode, 'del', '?cancelClear=true');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+
+    await expect(page.getByTestId('popup')).toHaveCount(0);
+    await expect(fixture).toHaveAttribute('data-presses', 'Delete');
+    await expect(fixture).toHaveAttribute('data-value-changes', /\|:clear-press(\|:popup-close)?$/);
   });
 });
 
@@ -1995,6 +2063,33 @@ test('port: highlights the first item when the keyboard opens a kept-mounted men
   await expect(input(page)).not.toHaveAttribute('data-highlighted');
 });
 
+// MNU-KEY-26's note of 2026-12-29: Base UI's menu is closed inside the Shift+Tab. Blazor Server holds the page's own render of the close back while
+// ten batches wait for the page's acknowledgement, and the next key met the menu still open.
+test('port: an ArrowDown behind a Shift+Tab out of a filter opens the menu again on a page that renders all the time and binds the open state', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+  const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+  const fixture = page.locator(Fixture.interactive('menu-filter-initial'));
+  await page.goto(`/${mode}/menu-filter-initial?plain=true&controlled=true&busy=true`, { waitUntil: 'commit' });
+  await page.locator(Fixture.started).waitFor({ state: 'attached' });
+  await expect(fixture).toHaveAttribute('data-attached', 'true');
+  await page.getByRole('button', { name: 'Actions' }).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(input(page)).toBeFocused();
+  await expect(item(page, 'Rename')).toHaveAttribute('data-highlighted', '');
+  await page.waitForTimeout(500);
+  if (circuit !== null) {
+    circuit.oneWayMs = 200;
+    await page.waitForTimeout(800);
+  }
+
+  await page.keyboard.press('Shift+Tab');
+  await page.waitForTimeout(40);
+  await page.keyboard.press('ArrowDown');
+
+  await expect(fixture).toHaveAttribute('data-open-changes', 'true false true');
+  await expect(item(page, 'Rename')).toHaveAttribute('data-highlighted', '');
+  await expect(input(page)).toBeFocused();
+});
+
 // MNU-KEY-28's note of 2026-12-17: Base UI's triggers all read the store's open state, whichever of them opened the menu.
 test('port: typing on a trigger that did not open the menu moves to the input', async ({ page, mode }) => {
   await page.goto(`/${mode}/menu-filter-submenu?detached=true&closed=true&modal=false`, { waitUntil: 'commit' });
@@ -2030,6 +2125,26 @@ test('port: filters what is typed after a reconnect when the connection dropped 
 
   await expect(page.getByRole('menuitem')).toHaveText(['Delete']);
   await expect(input(page)).toHaveValue('del');
+});
+
+// ADR 21, decision 4: the filter sends its last text again, as a Combobox does. The input kept a text by which nothing was filtered.
+test('port: the text of a filter filters the list after the connection took it', async ({ page, mode }) => {
+  test.skip(mode !== 'server', 'only Server has a connection');
+  const circuit = await droppingCircuit(page, 0);
+  const fixture = await render(page, mode);
+  await input(page).focus();
+  await page.keyboard.type('d');
+  await expect(page.getByRole('menuitem')).toHaveText(['Delete', 'Duplicate']);
+
+  circuit.lose('report');
+  await page.keyboard.type('up', { delay: 40 });
+  await page.waitForTimeout(300);
+  await circuit.drop();
+
+  // The page asks C# a question five seconds after the text, and sends it again once that is answered.
+  await expect(page.getByRole('menuitem')).toHaveText(['Duplicate'], { timeout: 15_000 });
+  await expect(input(page)).toHaveValue('dup');
+  await expect(fixture).toHaveAttribute('data-value-changes', 'd:input-change|dup:input-change');
 });
 
 // menu.md §13's table cites these MenuFilterRoot.test.tsx and useMenuFilterItem.test.tsx titles, which track 12 did not

@@ -337,6 +337,53 @@ test.describe('closing a filtered submenu from the keyboard', () => {
     }
   }
 
+  // MNU-KEY-29's note of 2026-12-29: Base UI's trigger reads whether its submenu is open with each key. The page took a submenu for a closing one
+  // until C# told it something new, which it does not where the submenu stays open.
+  for (const parent of ['plain', 'filter'] as const) {
+    test(`port: ArrowRight enters a filtered submenu again whose close the application canceled, in a ${parent} menu`, async ({ page, mode }) => {
+      const fixture = await render(page, mode, { parent, before: '', label: 'More', after: '', children: 'Child', hover: false, childStays: true });
+      const parentFocus = parent === 'filter' ? page.getByRole('searchbox', { name: 'Filter actions' }) : item(page, 'More');
+      await parentFocus.focus();
+      if (parent === 'filter') {
+        await page.keyboard.press('ArrowDown');
+        await expect(item(page, 'More')).toHaveAttribute('data-highlighted', '');
+      }
+      await page.keyboard.press('ArrowRight');
+      await expect(submenuInput(page)).toBeFocused();
+      await expect(fixture).toHaveAttribute('data-child-attached', 'true');
+      await page.keyboard.press('ArrowLeft');
+      await expect(fixture).toHaveAttribute('data-submenu-changes', 'open:list-navigation|close:list-navigation');
+      await expect(parentFocus).toBeFocused();
+
+      await page.keyboard.press('ArrowRight');
+
+      await expect(submenuInput(page)).toBeFocused();
+      await expect(fixture).toHaveAttribute('data-submenu-changes', 'open:list-navigation|close:list-navigation');
+    });
+  }
+
+  // The options C# has for the trigger are the same before the close and after the open, so it sends none.
+  test('port: ArrowRight enters a filtered submenu again that an ArrowLeft and an ArrowRight closed and opened within a round trip, 75 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    await delayCircuit(page, 75);
+    const fixture = await render(page, mode, { ...plain, before: '', label: 'More', after: '', children: 'Child', hover: false });
+    await item(page, 'More').focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(submenuInput(page)).toBeFocused();
+    await expect(fixture).toHaveAttribute('data-child-attached', 'true');
+    await page.waitForTimeout(400);
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowRight');
+    await expect(fixture).toHaveAttribute('data-submenu-changes', 'open:list-navigation|close:list-navigation|open:list-navigation');
+    await expect(submenuInput(page)).toBeFocused();
+    await page.waitForTimeout(400);
+    await item(page, 'More').focus();
+
+    await page.keyboard.press('ArrowRight');
+
+    await expect(submenuInput(page)).toBeFocused();
+    await expect(fixture).toHaveAttribute('data-submenu-changes', 'open:list-navigation|close:list-navigation|open:list-navigation');
+  });
+
   // ADR 04 Amendments 2026-12-25, "a highlight newer than the clear of a trigger's blur": the parent's highlight was cleared once more
   // behind the arrow, so the next one started from an end of the menu.
   for (const child of ['plain', 'filter'] as const) {
