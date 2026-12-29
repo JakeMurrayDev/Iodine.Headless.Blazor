@@ -91,6 +91,24 @@ describe.each([['WebAssembly', true], ['Server', false]] as const)('port: on a p
     expect(searches()).toBe(few);
   });
 
+  // A script that closes the menus of a page sends its click there.
+  it.each(['pointerdown', 'click'])('a %s sent to the document itself throws nothing', (type) => {
+    const list = document.createElement('div');
+    list.id = 'the-list';
+    document.body.append(list);
+    setupInput('', { listId: list.id, open: true, mounted: true }, synchronous);
+    const errors: string[] = [];
+    const onError = (event: ErrorEvent): void => {
+      errors.push(event.message);
+      event.preventDefault();
+    };
+    window.addEventListener('error', onError);
+    document.dispatchEvent(type === 'click' ? new MouseEvent(type, { bubbles: true, detail: 1 }) : new PointerEvent(type, { bubbles: true, isPrimary: true, pointerType: 'mouse' }));
+    window.removeEventListener('error', onError);
+
+    expect(errors).toEqual([]);
+  });
+
   it('an input in a shadow root still hears its own keys', { tags: ['coverage'] }, () => {
     const { input } = setupInput('', { listId: 'the-list', autoHighlight: 'input-change' }, synchronous);
     const host = document.createElement('div');

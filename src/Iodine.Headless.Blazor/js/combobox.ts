@@ -22,7 +22,7 @@
 // Transcribed from Base UI v1.9.0: combobox/input/ComboboxInput.tsx:212-430, combobox/root/AriaCombobox.tsx:681-707,
 // combobox/popup/ComboboxPopup.tsx:85-99, combobox/item/ComboboxItem.tsx:146-185, combobox/utils/parts.ts:46-58.
 import { dropListKeys, expectListOpen, hearListMatch, highlightListEdge, holdListKey, isListKeyHeld, keepHeldKeys, listHighlightActs, listHoldsKeys, listShownHighlight, setCloseBehindOwnKeys, setPointerBehindOwnKeys } from './composite';
-import { activeElement, closest, contains, forPerson, getTarget, isHTMLElement, isInConnectionDialog, isKeyless, isMouseWithinBounds, isScrollableY, ownerWindow, platform as runtimePlatform } from './dom';
+import { activeElement, closest, contains, forPerson, getTarget, isElement, isHTMLElement, isInConnectionDialog, isKeyless, isMouseWithinBounds, isScrollableY, ownerWindow, platform as runtimePlatform } from './dom';
 import { hasEarlyInput, takeEarlyInput, takeEarlyTexts } from './early-press';
 import { eventInfo } from './event-info';
 import { dropAwaitedFocusOut, dropReferenceFocusOut, noteReferenceFocusOut, returnReferenceFocus } from './focus-manager';
@@ -2500,7 +2500,8 @@ function attachPopup(element: HTMLElement, initial: ComboboxOptions, channel: Tw
 }
 
 function itemOf(list: HTMLElement, target: EventTarget | null): HTMLElement | null {
-  let node = target as Element | null;
+  // A script can send an event to the document itself.
+  let node = isElement(target) ? target : null;
   while (node && node !== list) {
     const role = node.getAttribute('role');
     if (role === 'option' || role === 'gridcell') {
