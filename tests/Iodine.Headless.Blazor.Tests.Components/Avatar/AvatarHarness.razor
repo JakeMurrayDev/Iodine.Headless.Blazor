@@ -13,7 +13,7 @@
                      CrossOrigin="@CrossOrigin"
                      ReferrerPolicy="@ReferrerPolicy"
                      KeepMounted="@KeepMounted"
-                     OnLoadingStatusChange="@(status => Statuses.Add(status))"
+                     OnLoadingStatusChange="@RecordAsync"
                      Render="@ImageRender"
                      RenderFunction="@ImageRenderFunction"
                      ClassValue="@ImageClassValue"
@@ -32,6 +32,10 @@
 @code {
     /// <summary>The statuses the image reported through <c>OnLoadingStatusChange</c>, in order.</summary>
     public List<ImageLoadingStatus> Statuses { get; } = [];
+
+    /// <summary>What the image's <c>OnLoadingStatusChange</c> does after it recorded the status.</summary>
+    [Parameter]
+    public Func<ImageLoadingStatus, Task>? StatusChange { get; set; }
 
     [Parameter]
     public bool ShowImage { get; set; } = true;
@@ -84,4 +88,10 @@
 
     [Parameter]
     public IReadOnlyDictionary<string, object>? FallbackAttributes { get; set; }
+
+    private Task RecordAsync(ImageLoadingStatus status)
+    {
+        Statuses.Add(status);
+        return StatusChange?.Invoke(status) ?? Task.CompletedTask;
+    }
 }
