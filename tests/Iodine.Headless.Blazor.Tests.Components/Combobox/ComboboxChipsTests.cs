@@ -404,6 +404,64 @@ public sealed class ComboboxChipsTests : IDisposable
         Assert.Equal(3, calls.Count);
     }
 
+    // ComboboxChip.tsx:69 and ComboboxChipRemove.tsx:85 filter by the index. Only an application supplies equal values.
+    [Theory(DisplayName = "port: a removal takes one of two equal values, the one at the chip's place")]
+    [Trait("Requirement", "CMB-KEY-08")]
+    [Trait("Requirement", "CMB-PTR-10")]
+    [InlineData("press", 2, "apple/1,cherry/1")]
+    [InlineData("press", 0, "cherry/1,apple/2")]
+    [InlineData("Delete", 2, "apple/1,cherry/1")]
+    [InlineData("Delete at its place", 2, "apple/1,cherry/1")]
+    [InlineData("Delete at its place", 0, "cherry/1,apple/2")]
+    public async Task A_removal_takes_one_of_two_equal_values(string by, int index, string left)
+    {
+        string[] values = ["apple/1", "cherry/1", "apple/2"];
+        IRenderedComponent<ComboboxHarness> cut = Render(
+            new()
+            {
+                ["Multiple"] = true,
+                ["DefaultValues"] = (IReadOnlyList<string>)values,
+                ["IsItemEqualToValue"] = (Func<string, string, bool>)((item, value) => item.Split('/')[0] == value.Split('/')[0]),
+            },
+            chips: null,
+            followsSelection: true);
+        await ReportOrderAsync(cut, [.. values.Select(value => cut.Find($"[data-testid='chip-{value}']").Id!)]);
+
+        await RemoveAsync(cut, by, index);
+
+        Assert.Equal(left, string.Join(',', Assert.Single(cut.Instance.ValuesChanges).Values));
+    }
+
+    // Server: the second press or key is made on the page from before the first removal, with the place and the value that page shows.
+    [Theory(DisplayName = "port: a second removal before the page shows the first takes its own chip's value, of two equal ones too")]
+    [Trait("Requirement", "CMB-KEY-08")]
+    [Trait("Requirement", "CMB-PTR-10")]
+    [InlineData(1, 2, "apple/1")]
+    [InlineData(0, 2, "cherry/1")]
+    [InlineData(2, 0, "cherry/1")]
+    public async Task A_second_removal_takes_its_own_chips_value_of_two_equal_ones(int first, int second, string left)
+    {
+        string[] values = ["apple/1", "cherry/1", "apple/2"];
+        IRenderedComponent<ComboboxHarness> cut = Render(
+            new()
+            {
+                ["Multiple"] = true,
+                ["DefaultValues"] = (IReadOnlyList<string>)values,
+                ["IsItemEqualToValue"] = (Func<string, string, bool>)((item, value) => item.Split('/')[0] == value.Split('/')[0]),
+            },
+            chips: null,
+            followsSelection: true);
+        ComboboxStore store = cut.Instance.Root!.Store;
+
+        foreach (int index in (int[])[first, second])
+        {
+            ComboboxChipContext pressed = new() { Position = index, ShowsValue = true, ShownValue = values[index] };
+            await cut.InvokeAsync(() => store.RemoveChipAsync(pressed, EventReason.ChipRemovePress, EventSnapshot.CreatePlaceholder()));
+        }
+
+        Assert.Equal(left, string.Join(',', cut.Instance.ValuesChanges[^1].Values));
+    }
+
     // A part with Enabled set to false renders without its attributes, so nothing had noted the render the page then acknowledged.
     [Fact(DisplayName = "port: a chip that is not enabled renders no element, and is removed by its own button once it is")]
     [Trait("Requirement", "CMB-PTR-10")]

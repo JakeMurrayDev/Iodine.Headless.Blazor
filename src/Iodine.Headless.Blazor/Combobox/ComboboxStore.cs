@@ -1324,16 +1324,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
             return null;
         }
 
-        int index = -1;
-        if (chip.ShowsValue)
-        {
-            TValue shown = (TValue)chip.ShownValue!;
-            for (int i = 0; i < current.Count && index < 0; i++)
-            {
-                index = ItemEquality.Compare(current[i], shown, inputs.IsItemEqualToValue) ? i : -1;
-            }
-        }
-
+        int index = PlaceOf(chip, current);
         ChangeEventDetails details = CreateDetails(reason, @event);
 
         // ComboboxChipRemove.tsx:76-90: the selection is filtered by the chip's index and set whatever the index holds, so a chip
@@ -1345,7 +1336,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
         }
 
         TValue removed = current[index];
-        IReadOnlyList<TValue> next = ItemEquality.RemoveItem(current, removed, inputs.IsItemEqualToValue);
+        TValue[] next = [.. current.Take(index), .. current.Skip(index + 1)];
 
         // ComboboxChipRemove.tsx: the highlight clears when the removed value was the highlighted item.
         bool highlighted = State.ActiveIndex is int active && active < filtered.Flat.Count && ItemEquality.Compare(filtered.Flat[active], removed, inputs.IsItemEqualToValue);
@@ -1388,10 +1379,10 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
         if (request.Place >= 0 && Chips?.PageValues?.Values is TValue[] values)
         {
             bool shows = request.Place < values.Length;
-            return new ComboboxChipContext { ShowsValue = shows, ShownValue = shows ? values[request.Place] : null };
+            return new ComboboxChipContext { Position = request.Place, ShowsValue = shows, ShownValue = shows ? values[request.Place] : null };
         }
 
-        return chip is null ? null : new ComboboxChipContext { ShowsValue = chip.ShowsValue && !chip.IsChanging, ShownValue = chip.ShownValue };
+        return chip is null ? null : new ComboboxChipContext { Position = chip.Position, ShowsValue = chip.ShowsValue && !chip.IsChanging, ShownValue = chip.ShownValue };
     }
 
     // ComboboxTrigger.tsx:116-121: valuesRef[index] with the reason none; an index without a value selects nothing. valuesRef
@@ -2073,6 +2064,36 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
         BeginUnmountCleanup();
         searchEnding |= queryChangedAfterOpen;
         return base.WithUnmounted(state, lifecycle);
+    }
+
+    // ComboboxChipRemove.tsx:85 filters by the chip's index, so of two equal values only the pressed chip's goes. A removal the page does not
+    // show yet has moved the values behind it forward, so the search goes from the chip's place to the front first. The value itself counts
+    // before one that is only equal to it.
+    private int PlaceOf(ComboboxChipContext chip, IReadOnlyList<TValue> values)
+    {
+        if (!chip.ShowsValue)
+        {
+            return -1;
+        }
+
+        TValue shown = (TValue)chip.ShownValue!;
+        int place = Math.Min(chip.Position, values.Count - 1);
+        int equal = -1;
+        for (int i = 0; i < values.Count; i++)
+        {
+            int at = i <= place ? place - i : i;
+            if (!ItemEquality.IsDirty(values[at], shown))
+            {
+                return at;
+            }
+
+            if (equal < 0 && ItemEquality.Compare(values[at], shown, inputs.IsItemEqualToValue))
+            {
+                equal = at;
+            }
+        }
+
+        return equal;
     }
 
     // Base UI clears the highlight and sets the values in one handler. The page answers a clear a round trip later on Server: values stored
