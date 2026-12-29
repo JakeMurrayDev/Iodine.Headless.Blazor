@@ -72,8 +72,10 @@ Keys pressed while a list is still opening wait for it, and then act on the list
 | Press <kbd>Tab</kbd> in Safari right after the <kbd>Enter</kbd> that chooses an item, on Blazor Server. | The focus goes to the next control of the page, also to a button or a link that Safari's own <kbd>Tab</kbd> passes over by default. |
 | Remove a chip right after your code replaces the values of a `Combobox`, where the chip is in a component of your own, on Blazor Server. | For about two round trips the chip's remove button and the <kbd>Delete</kbd> key do nothing. |
 | Listen with your own JavaScript to a click or a key that waited, on Blazor Server. | It arrives when the library makes it again, with `isTrusted` set to `false`. |
-| Submit a form twice in a row with the same values, before the server has answered the last edit, on Blazor Server. | It is sent once. In WebAssembly it is sent twice. |
-| Click right after choosing with <kbd>Enter</kbd> in a `Select` on Blazor Server while the connection drops. | The click and the keys typed right after it do nothing. |
+| Submit a form twice in a row with the same button and the same values, before the server has answered the last edit, on Blazor Server. | It is sent once. In WebAssembly it is sent twice. |
+| Click right after choosing with <kbd>Enter</kbd> in a `Select` on Blazor Server while the connection drops. | The click and the keys typed right after it do nothing. From five seconds later on, clicks act again. The buttons of Blazor's dialog about the lost connection always work. |
+| Press a native range input or draw on a canvas right after another click that still waits for a choice made with <kbd>Enter</kbd>, on Blazor Server. | The press does nothing. Press again. |
+| Click a native `<select>` or a colour input right after keys that wait for such a choice, on Blazor Server. | It gets the focus and doesn't open. Click again. |
 
 Some interactions send many small updates. Blazor Server stops sending render batches once 10 are waiting for the browser's acknowledgement, and one press on a slider makes ten. A render of your own caused by the same press then waits for another round trip. Raising the limit removes that wait, at the cost of some server memory for each slow connection:
 

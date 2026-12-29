@@ -2276,3 +2276,85 @@ Tests: [L3] `menu-filter.test.ts`, the titles of "the key back into a filterable
 - Looked at and right: the Combobox's lists ask for no close; `OnItemPress` waits where an item closes the menu; the Close parts of Dialog and Popover wait; the focus manager's close carries its result in its answer.
 
 Tests: [L2] `MenuCloseAnswerTests` "port: a Shift+Tab out of a menu's list is answered behind the application's render that closes the menu" (the popup's case was right before), "port: a Shift+Tab out of a menu's filter is answered behind the application's render that closes the menu", "port: the key on the trigger of a filterable submenu is answered where the filter hides the trigger", "port: a Shift+Tab out of a menu's filter is answered behind the application's render, also where the filter's own is due ahead of it"; `SelectRootStateTests` "port: a Shift+Tab out of the list is answered behind the application's render that closes the popup" (popup and trigger); red before; [L4] `menu.filter.spec.ts` "port: an ArrowDown behind a Shift+Tab out of a filter opens the menu again on a page that renders all the time and binds the open state" (`@coverage-wasm`). (Commits `b226519fb` and `86f1d3fed`.)
+
+**2026-12-29, a form waits for an item in a row (CMB-FRM-01, CMB-PTR-04; Combobox, Autocomplete; Server; rc.2 sends the form ahead of the choice in every list; settled by the fix, not by the owner, who may overturn it).** Extends 2026-12-25, "what comes behind a submission that waits". An item a list chooses for an `Enter` it held goes ahead of the submission that waits for it. The module knew such an item by its role, and an item of a `ComboboxRow` is a `gridcell`, which it did not know. The choice then waited behind the submission that waited for the choice. In a browser nothing was sent for more than six seconds; with a second `Enter` in the input it went late, in one of two runs. In the module's test the form goes ahead of the item. A press on the submit button was right already, since it waits for the `Enter` before it. A click without a press and an `Enter` in another field were wrong.
+
+- *A `gridcell` is an item too,* as in the hold of presses since 2026-12-25.
+
+Tests: [L3] `held-submit.test.ts` "port: the item a held Enter chooses goes ahead of the submission that waits for it: role "%s"" (`option`, `gridcell`, `menuitemradio`), the second red before; [L4] `combobox.submit.spec.ts` "port: Combobox with rows: l ArrowDown Enter and %s: the form sends the item", for a click without a press on the submit button and for an `Enter` in another field, at two speeds (`@coverage-wasm`), 4 of 4 Server runs red before. (Commit `31d52395d`.)
+
+**2026-12-29, a held press the person takes back (BTN-PTR-01, CMB-PTR-04, FLT-PTR-02; every press behind a choice; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-24, "a held press goes to what it was aimed at" and "a press ends on the control it began on". A browser makes no click where the pointer goes up on another control than it went down on. A held press was made again with a click wherever the pointer had gone up, so a person who slid off a button still pressed it.
+
+- *The release decides.* The hold notes where the pointer went up. Off the control the press was aimed at, it makes the press and its release again, and no click. A click the browser made after all, on what both lie in, goes there.
+- *A render in between changes nothing.* Where the control itself has moved away under a pointer that stayed, the press counts, as before.
+- *On the trigger of a popup nothing is made again,* as the release closes in Base UI what the press opened.
+- *No click for a press of which the browser made none,* such as Ctrl and a click on a Mac.
+
+Tests: [L3] `held-press.test.ts` "port: on Server a held press the person takes back by sliding off a button does not press it", "… taken back on the trigger of a popup opens nothing, as the release closes it again" and "… of which the browser made no click makes none (Ctrl and a click on a Mac)", red before; "… whose control a render moved away before the release presses that control: the browser made %s" and "… released at another place of the same control presses it" (controls); [L4] `held-presses.spec.ts` "port: a press behind a choice that the person takes back by sliding off a button does not press it" at two speeds (`@coverage-wasm`), red before in Chromium, Firefox and WebKit. (Commit `d67c299a6`.)
+
+**2026-12-29, a held key released behind its run (CHK-KEY-01, SWT-KEY-02, BTN-KEY-01; Checkbox, Switch, Radio, buttons that are no native ones; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** A Space behind a choice is run again with a keyup, and these parts act on the keyup. A person who let go only then sent a second one: the box was checked and unchecked.
+
+- *The person's own keyup of a key that has run is dropped,* once.
+
+Tests: [L3] `held-press.test.ts` "port: on Server a held Space toggles a checkbox once, released %s it has run" and "port: on Server a Space behind a held press toggles a checkbox once, released after it has run", red before; [L4] `held-presses.spec.ts` "port: a click and a Space on a Checkbox behind a choice toggle it twice, the Space held for %s ms" (`@coverage-wasm`), with 2500 ms red before in Chromium, Firefox and WebKit, with 0 ms a control. (Commit `0403f5187`.)
+
+**2026-12-29, one held Space is one click (BTN-KEY-01; every key behind a held press; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** The same rule as "a key held down behind an Escape", for the keys behind a held press. The keyboard repeats a key that is held down, and each repeat was run as a press of its own.
+
+- *A held Space clicks once* on a control that is pressed. A text takes each of its spaces, and other keys repeat.
+
+Tests: [L3] `held-press.test.ts` "port: on Server a Space held down for %i repeats, behind a held press, clicks a button once", red before for 1 and 5, and "port: on Server a Space held down behind a held press types its spaces into a text, and other keys repeat". (Commit `0a20ebce3`.)
+
+**2026-12-29, a held press while the connection is away (every press behind a choice, and what comes behind a submission; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-20, "a press behind a choice made by a key". The hold ended only once C# answered. With the connection gone every click of the page waited, the ones on Blazor's own dialog ("Retry", "Reload") too, so the person could not get the connection back.
+
+- *Blazor's dialog is never held.* A press or a key in `#components-reconnect-modal` goes at once, also behind a submission that waits.
+- *Five seconds at most,* the bound the hold of submissions has. The press that waited is dropped, as before where C# never answered. The presses after it do not wait for that choice again.
+
+Tests: [L3] `held-press.test.ts` "port: on Server the buttons of the dialog of a lost connection work at once behind a held press, by mouse, finger and key: %s" and "port: on Server a held press ends with its bound, and the presses after it wait no more for that choice: %s"; `held-submit.test.ts` "port: the buttons of the dialog of a lost connection wait for no submission"; all red before. No [L4] title: a cut connection was not tried in a browser. (Commit `372898f0e`.)
+
+**2026-12-29, a held press inside a shadow root (every press behind a choice; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** For a point in a shadow tree the document answers with the tree's host. The held press took the host for another control at its point and pressed nothing.
+
+- *The hold looks into open shadow roots,* for the control and for what takes the focus.
+
+Tests: [L3] `held-press.test.ts` "port: on Server a held press on a control inside a shadow root presses it, and gives it the focus" and "… on a text inside a shadow root gives the focus to what is around its host", red before. (Commit `e3fc28457`.)
+
+**2026-12-29, a button without a type outside every form (FRM-EVT-01; Server; also in rc.2, where every press goes ahead; settled by the fix, not by the owner, who may overturn it).** Completes 2026-12-25, "what comes behind a submission that waits". A `<button>` without a `type` is a submit button. The module left every submit button to the submission's own hold, also one that is in no form and submits nothing. The application's plain button beside a form went ahead of the submission before it, and the form sent the value the button sets.
+
+- *Only a button that has a form submits.* Any other waits in the line.
+
+Tests: [L3] `held-submit.test.ts` "port: a press on a %s that is in no form comes behind the submission" (three kinds), red before. (Commit `42ff228b3`.)
+
+**2026-12-29, an arrow key on a plain radio behind a submission (FRM-EVT-01; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Completes 2026-12-25, "what comes behind a submission that waits". The key waited in the line and was made again as an untrusted event, for which Chromium and Firefox move no radio. The key was lost.
+
+- *The key goes at once,* and so does the click the browser makes of it, as with a `select` or a range. The form then sends the new choice, as it already does for those.
+
+Tests: [L3] `held-submit.test.ts` "port: an arrow key on a plain radio waits for nothing, and nor does the click the browser makes of it"; [L4] `cross-browser.spec.ts` "port: an arrow key moves the choice of plain radios" (`@coverage`), red on the build before in Chromium and Firefox, 5 of 5 each. (Commit `b06c7efc3`.)
+
+**2026-12-29, a key released once the submission has gone (FRM-EVT-01; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Completes 2026-12-25, "what comes behind a submission that waits". A browser clicks a button for a Space on its keyup, and only where it had the keydown itself. The line keeps the keydown from it. Where the submission had gone by the release, the keydown ran again, the release was the browser's own, and no button was clicked in Chromium and Firefox. WebKit clicks a button, a box and a `<summary>` for a key made again as well, so there the button was clicked twice.
+
+- *The module keeps a key until its release,* also once the line has ended, and makes the click itself.
+- *A click the browser made by itself is heard,* and no second one is made.
+
+Tests: [L3] `held-submit.test.ts` "a key that is still down as the submission goes" (four titles) and "port: a Space on a control the browser clicks itself clicks it once"; [L4] `cross-browser.spec.ts` "port: a Space clicks a button once, released %s the submission has gone" (`@coverage`), in the three engines. On the build before "after" failed 5 of 5 in Chromium and Firefox, and "before" 5 of 5 in WebKit. (Commit `040c6c5f8`.)
+
+**2026-12-29, a script's own click behind a submission (FRM-EVT-01; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-25, "what comes behind a submission that waits". A page saves a file with a link it adds, clicks and removes. That click waited in the line, and the link had gone by the time it ran.
+
+- *A click of a script waits for nothing,* except on a submit button, whose submission keeps its place.
+- *A click the library makes for the person's press* is marked (`forPerson` in `dom.ts`) and keeps its place in the line.
+
+Tests: [L3] `held-submit.test.ts` "port: a click of the application's script waits for nothing, and one that stands for the person's press does". (Commit `58eb38648`.)
+
+**2026-12-29, what a held press cannot make again (every press behind a choice; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-20, "a press behind a choice made by a key". The hold makes a press again as untrusted events, and some things a browser does for the person's own press alone.
+
+- *A click without a press before it,* as assistive technology and voice control make, goes at once. The hold had dropped it, since it had no press to make again.
+- *A double click* is made again as one, with the count of its clicks.
+- *A native `select` and a colour input* open for the person's own press alone. A press on one goes at once, unless keys wait before it or a press on a popup's trigger does. The presses that waited then leave the focus alone.
+- *A native range and a canvas still wait,* and the press on them does nothing. They take a value or a stroke from the press itself. Ahead of a button that resets the range or picks the pen, it would have another effect than the person meant. The owner may choose otherwise.
+
+Tests: [L3] `held-press.test.ts` "held-press: what goes on at once, and what comes twice": a click without a press, a double click, "port: on Server a press on a native %s goes to it at once behind a held press, which then leaves the focus alone", "port: on Server a press on a native select waits where %s", "port: on Server a press on a native range behind a held press waits, and moves nothing". `combobox.test.ts` "a press on an item behind keys that wait" counts one click more: jsdom's click for the test's own `Enter`, which was swallowed before. (Commit `d117146d7`.)
+
+**2026-12-29, another submit button behind a submission (FRM-EVT-01; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-25, "what comes behind a submission that waits", where the later of two submissions with nothing between them replaced the first. "Save" and then "Send" in one form sent "Send" alone. On WebAssembly the application hears of both.
+
+- *A press on another submit button is a submission of its own* and waits in the line. A second press on the same button still counts as the first.
+- *What stays:* the library's `Form` on Server takes the latest submission alone (decision record 19, decision 5). A form the browser itself navigates with goes with the later one, as in plain HTML.
+
+Tests: [L3] `held-submit.test.ts` "port: a press on another submit button of the form is a submission of its own, and a second press on it is not", red before; [L4] `form.submit.spec.ts` "port: number: End 7 and two submit buttons, one behind the other: the form sends both" at two speeds (`@coverage-wasm`), red before. (Commit `9e219734f`.)
