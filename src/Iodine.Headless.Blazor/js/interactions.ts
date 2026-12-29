@@ -4159,7 +4159,7 @@ function awaitsPopupFocus(record: SessionRecord, trigger: Element): boolean {
 // what comes in it. With neither the portal nor the popup, C# is asked as often as the popup's own round trips take, once a key waits.
 function hasNoPopup(record: SessionRecord, trigger: Element): boolean {
   const doc = ownerDocument(trigger);
-  if ((record.floatingElement !== null && showsPopup(record.floatingElement)) || [doc, trigger.getRootNode() as ParentNode].some((root) => showsPopupToCome(root, record.floatingId))) {
+  if (hasPopup(record) || [doc, trigger.getRootNode() as ParentNode].some((root) => showsPopupToCome(root, record.floatingId))) {
     endPopupLook(record);
     return false;
   }
@@ -4168,6 +4168,15 @@ function hasNoPopup(record: SessionRecord, trigger: Element): boolean {
     record.popupLook = look;
   }
   return record.popupLook?.none === true;
+}
+
+function hasPopup({ floatingElement }: SessionRecord): boolean {
+  return floatingElement !== null && showsPopup(floatingElement);
+}
+
+// Whether a look has found no popup, and none has come since.
+function isWithoutPopup(record: SessionRecord): boolean {
+  return record.popupLook?.none === true && !hasPopup(record);
 }
 
 // Whether the element of a popup's floating handle shows the popup: a Positioner is there without its Popup where the application has not rendered
@@ -4381,7 +4390,7 @@ function holdBehindAnswer(closing: readonly SessionRecord[], choice: HeldChoice)
   // A popup the application took away has let go of its session, and its answer may never come: nothing is left to wait for.
   // The session hears of the close a round trip after the page shows it. A list without a popup has none to show, nor has a popup not rendered yet.
   const underWay = (): boolean =>
-    (sessions.get(record.token) === record && choice.pending()) || closing.some((around) => sessions.get(around.token) === around && around.open && !around.inline && around.popupLook?.none !== true && around.floatingElement?.matches(PART_OPEN_SELECTOR) !== true);
+    (sessions.get(record.token) === record && choice.pending()) || closing.some((around) => sessions.get(around.token) === around && around.open && !around.inline && !isWithoutPopup(around) && around.floatingElement?.matches(PART_OPEN_SELECTOR) !== true);
   hold.choices.push({ ...choice, pending: underWay });
   let frame = 0;
   const look = (): void => {
@@ -9885,6 +9894,7 @@ function attachFloating(element: HTMLElement, token: string, initialOptions: Int
   const record = acquireRecord(token);
   record.floatingElement = element;
   record.shown = true;
+  endPopupLook(record);
   const pressed = portalPress?.portal.deref();
   const active = portalPress?.active.deref();
   if (pressed !== undefined && active !== undefined && element.closest(`[${PORTAL_ATTRIBUTE}]`) === pressed && !contains(element, active)) {

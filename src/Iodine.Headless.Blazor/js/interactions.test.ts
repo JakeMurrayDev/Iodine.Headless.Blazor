@@ -32,6 +32,7 @@ import {
   noteCloseRequest,
   expectTypedOpen,
   noteDroppedClose,
+  noteInitialFocus,
   noteInitialFocusArmed,
   runKeyBehindEscape,
   setNextTabStop,
@@ -4005,6 +4006,56 @@ describe('useDismiss', () => {
       trigger.focus();
       await vi.advanceTimersByTimeAsync(50);
       expect(seen).toEqual(['Tab', ' ']);
+    });
+
+    // A key before the popup was there had the page find none, and that stayed noted: the next one ran in the popup, whose close was on its way.
+    it.each(['with its Positioner', 'in the Positioner that was there'])('port: on Server a key behind a choice waits for the close of a popup that came late, %s', async (comes) => {
+      const popup = harness({ channelAnswers: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      trigger.setAttribute('data-base-ui-click-trigger', '');
+      popup.attachTrigger(trigger, { trigger: { click: {} } });
+      const positioner = element('div');
+      positioner.setAttribute('role', 'presentation');
+      positioner.toggleAttribute('data-open', true);
+      const item = document.createElement('button');
+      const together = comes === 'with its Positioner';
+      if (together) {
+        positioner.remove();
+      } else {
+        popup.attachFloating(positioner);
+      }
+      const seen: string[] = [];
+      for (const [name, target] of Object.entries({ trigger, item })) {
+        target.addEventListener('keydown', ({ key }) => seen.push(`${key}@${name}`));
+      }
+      trigger.focus();
+      trigger.click();
+      await vi.advanceTimersByTimeAsync(20);
+      expect(keyDown(trigger, { key: 'x' }).defaultPrevented).toBe(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(seen).toEqual(['x@trigger']);
+
+      positioner.append(item);
+      if (together) {
+        document.body.append(positioner);
+        popup.attachFloating(positioner);
+      }
+      const session = getSession(popup.token)!;
+      noteInitialFocus(session, () => false, true);
+      item.focus();
+      // C# has answered the choice, and the page shows the close; the session hears of it later.
+      holdKeysBehindChoice(session, () => false);
+      positioner.removeAttribute('data-open');
+      expect(keyDown(item, { key: 'Enter' }).defaultPrevented).toBe(true);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(seen).toEqual(['x@trigger']);
+
+      popup.setOpen(false, 'item-press');
+      positioner.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(seen).toEqual(['x@trigger', 'Enter@trigger']);
     });
 
     // ADR 04 Amendments 2026-12-26, "the keys behind a press outside a popup": a click leaves the focus on the page, and the close gives it back to
