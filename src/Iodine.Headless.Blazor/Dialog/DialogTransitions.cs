@@ -206,7 +206,7 @@ internal sealed class DialogTransitions : IAsyncDisposable
         ExternalExit = externalExit,
         UnmountRequests = context.UnmountRequests,
         OpenSelector = OpenSelector,
-        RetainExit = !externalExit && context.PreventUnmountingOnClose,
+        RetainExit = context.PreventUnmountingOnClose,
         OpenRevision = context.OpenRevision,
     };
 

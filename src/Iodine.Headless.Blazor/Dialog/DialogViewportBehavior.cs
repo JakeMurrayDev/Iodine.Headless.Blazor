@@ -18,6 +18,7 @@ internal sealed class DialogViewportBehavior : IAsyncDisposable
     private readonly string familyName;
     private IDialogRootContext? context;
     private IDisposable? subscription;
+    private IDisposable? retainRegistration;
     private bool disposed;
 
     /// <summary>Initializes a new instance of the <see cref="DialogViewportBehavior"/> class.</summary>
@@ -56,6 +57,7 @@ internal sealed class DialogViewportBehavior : IAsyncDisposable
 
         disposed = true;
         subscription?.Dispose();
+        retainRegistration?.Dispose();
         await transitions.DisposeAsync();
     }
 
@@ -75,6 +77,8 @@ internal sealed class DialogViewportBehavior : IAsyncDisposable
         subscription = rootContext.Subscribe(
             DialogFields.Open | DialogFields.Mounted | DialogFields.TransitionStatus | DialogFields.UnmountRequests | DialogFields.Nested | DialogFields.NestedOpenDialogCount,
             requestRender);
+        // ADR 04 Amendments 2026-12-30, "the parts beside the popup hear of a close the application keeps".
+        retainRegistration = rootContext.OnUnmountPreventionChanging(transitions.AnnounceRetainExit);
     }
 
     /// <summary>Adds the viewport's attributes.</summary>

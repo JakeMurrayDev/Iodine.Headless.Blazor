@@ -1,3 +1,4 @@
+import { type Locator, type Page } from '@playwright/test';
 import { delayCircuitMessages, expect, stallModule, test } from './helpers';
 import { gotoPopupFixture, pressControl, settle } from './suites/popupFixture';
 
@@ -159,4 +160,50 @@ function recordShown(element: Element): string[] {
     }
   }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
   return shown;
+}
+
+// ADR 04 Amendments 2026-12-30, "the parts beside the popup hear of a close the application keeps". The popup stayed, and its backdrop, or the
+// Drawer's viewport with the popup in it, was hidden.
+for (const family of ['dialog', 'drawer']) {
+  test(`port: a kept ${family} opened and closed in one render, and kept by the application, stays with all its parts until Unmount()`, async ({ page, mode }) => {
+    const fixture = await gotoPopupFixture(page, mode, 'popup-unseen-open', { case: family, retainEveryClose: true });
+    await pressControl(page.locator('[data-once]'));
+    await staysUntilUnmount(page, fixture);
+
+    // The next close, which the page has seen, is kept as well.
+    await pressControl(page.locator('[data-set="true"]'));
+    await expect(page.getByTestId('backdrop')).toHaveAttribute('data-open');
+    await settle(fixture);
+    await pressControl(page.locator('[data-set="false"]'));
+    await staysUntilUnmount(page, fixture);
+  });
+}
+
+for (const family of ['select']) {
+  const tag = family === 'select' ? ['@coverage-wasm'] : [];
+  test(`port: a close of a ${family} the application keeps leaves its popup and its backdrop until Unmount()`, { tag }, async ({ page, mode }) => {
+    const fixture = await gotoPopupFixture(page, mode, 'popup-unseen-open', { case: family, retainEveryClose: true });
+    await page.getByRole('combobox').focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(page.getByTestId('content')).toBeVisible();
+    await settle(fixture);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false');
+    await staysUntilUnmount(page, fixture);
+  });
+}
+
+async function staysUntilUnmount(page: Page, fixture: Locator): Promise<void> {
+  const [content, backdrop] = [page.getByTestId('content'), page.getByTestId('backdrop')];
+  await expect(backdrop).toHaveAttribute('data-closed');
+  await settle(fixture);
+  // An exit that is not kept ends within a frame or two.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await settle(fixture);
+  await expect(content).toBeVisible();
+  await expect(backdrop).not.toHaveAttribute('hidden');
+
+  await pressControl(page.locator('[data-unmount]'));
+  await expect(content).toBeHidden();
+  await expect(page.locator('[data-testid="backdrop"]:not([hidden])')).toHaveCount(0);
 }

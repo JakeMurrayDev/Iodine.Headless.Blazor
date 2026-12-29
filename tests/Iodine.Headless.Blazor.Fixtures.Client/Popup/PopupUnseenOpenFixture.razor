@@ -10,7 +10,8 @@
       `[data-again]` calls them the other way round, on an open part;
     - `[data-twice]` opens and closes the bound open state in two renders of one step (`bound=true`), or closes and opens it on an open part;
     - `[data-set="true|false"]` opens and closes it in a step of its own, by the bound state or by the handle;
-    - with `kept=false` a Dialog, AlertDialog or Drawer is in the page only while it is mounted.
+    - with `kept=false` a Dialog, AlertDialog or Drawer is in the page only while it is mounted;
+    - with `retainEveryClose=true` a Dialog, Drawer or Select keeps every close it asks for until `[data-unmount]` ends it.
 *@
 <FixtureContainer Name="popup-unseen-open" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync" data-open-change-completes="@OpenChangeCompletes">
     <style>
@@ -23,11 +24,12 @@
     <button type="button" data-twice data-key-control @onclick="TwiceAsync" @onkeydown="OnShift(TwiceAsync)">Open, then close</button>
     <button type="button" data-set="true" data-key-control @onclick="() => SetAsync(true)" @onkeydown="OnShift(() => SetAsync(true))">Open</button>
     <button type="button" data-set="false" data-key-control @onclick="() => SetAsync(false)" @onkeydown="OnShift(() => SetAsync(false))">Close</button>
+    <button type="button" data-unmount data-key-control @onclick="Unmount" @onkeydown="OnShift(Unmount)">Unmount</button>
 
     @switch (Case)
     {
         case "dialog":
-            <DialogRoot TPayload="NoPayload" Handle="dialog" Modal="false" @attributes="BoundOpen" OnOpenChangeComplete="RecordOpenChangeComplete">
+            <DialogRoot TPayload="NoPayload" Handle="dialog" Modal="false" @ref="dialogRoot" @attributes="BoundOpen" OnOpenChange="RecordOpenChange" OnOpenChangeComplete="RecordOpenChangeComplete">
                 <DialogPortal KeepMounted="Kept">
                     <DialogBackdrop ClassValue="state => Look(state.TransitionStatus)" data-testid="backdrop" />
                     <DialogPopup ClassValue="state => Look(state.TransitionStatus)" aria-label="Dialog"><span data-testid="content">Content</span></DialogPopup>
@@ -43,7 +45,7 @@
             </AlertDialogRoot>
             break;
         case "drawer":
-            <DrawerRoot TPayload="NoPayload" Handle="drawer" Modal="false" @attributes="BoundOpen" OnOpenChangeComplete="RecordOpenChangeComplete">
+            <DrawerRoot TPayload="NoPayload" Handle="drawer" Modal="false" @ref="drawerRoot" @attributes="BoundOpen" OnOpenChange="RecordOpenChange" OnOpenChangeComplete="RecordOpenChangeComplete">
                 <DrawerPortal KeepMounted="Kept">
                     <DrawerBackdrop data-testid="backdrop" />
                     <DrawerViewport><DrawerPopup ClassValue="state => Look(state.TransitionStatus)" aria-label="Drawer"><span data-testid="content">Content</span></DrawerPopup></DrawerViewport>
@@ -82,9 +84,10 @@
             </PreviewCardRoot>
             break;
         case "select":
-            <SelectRoot TValue="string" @attributes="BoundOpen" OnOpenChangeComplete="RecordOpenChangeComplete">
-                <SelectTrigger aria-label="Select"><SelectValue /></SelectTrigger>
+            <SelectRoot TValue="string" @ref="selectRoot" @attributes="BoundOpen" OnOpenChange="RecordOpenChange" OnOpenChangeComplete="RecordOpenChangeComplete">
+                <SelectTrigger @ref="selectTrigger" aria-label="Select"><SelectValue /></SelectTrigger>
                 <SelectPortal>
+                    <SelectBackdrop data-testid="backdrop" />
                     <SelectPositioner AlignItemWithTrigger="false"><SelectPopup ClassValue="state => Look(state.TransitionStatus)"><SelectItem TValue="string" Value="@("a")" data-testid="content">Content</SelectItem></SelectPopup></SelectPositioner>
                 </SelectPortal>
             </SelectRoot>
@@ -144,6 +147,18 @@
     private readonly MenuHandle<NoPayload> menu = new();
     private readonly TooltipHandle<NoPayload> tooltip = new();
     private readonly PreviewCardHandle<NoPayload> previewCard = new();
+    private DialogRoot<NoPayload>? dialogRoot;
+    private DrawerRoot<NoPayload>? drawerRoot;
+    private SelectRoot<string>? selectRoot;
+    private SelectTrigger<string>? selectTrigger;
+
+    // The rows that press a key on the Select itself.
+    /// <inheritdoc />
+    protected override IEnumerable<Task> Attachments =>
+    [
+        selectRoot?.SessionAttached ?? Task.CompletedTask,
+        selectTrigger?.TwinsAttached ?? Task.CompletedTask,
+    ];
 
     private bool Kept => QueryFlag("kept") != false;
 
@@ -162,6 +177,13 @@
         "preview-card" => (() => previewCard.OpenAsync(), previewCard.CloseAsync),
         _ => throw new InvalidOperationException($"{Case} has no handle."),
     };
+
+    private void Unmount()
+    {
+        dialogRoot?.Unmount();
+        drawerRoot?.Unmount();
+        selectRoot?.Unmount();
+    }
 
     private async Task OnceAsync()
     {
