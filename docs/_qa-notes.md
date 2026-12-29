@@ -965,3 +965,21 @@ Started 2026-12-15 from f94dd56f (1.0.0-rc.2). What it decided is in [ADR 20](de
   It is rare: about 1 in several thousand runs. The last three passed all of 91 repeats together. Pages left alone for a minute with an animation running never stood still: 0 of 4,072 with Playwright's fake clock, 0 of 4,189 without it, 0 of 3,569 with clock and trace, 0 of 3,853 with the trace alone. The third failure points to the browser or the test tool, and nothing points to the library, but that is not proven. The tests got no retry and no longer timeout for it. A run that meets it again is to be named with its title, and its trace kept.
 - *"Not measured in rc.2" (2026-12-29).* Many ADR 04 amendments of 2026-12-24 say so. Their browser titles ran on the source of rc.2 on 2026-12-26 (`6efcf562`), and the tags say what came out: no tag, rc.2 fails in both modes; `@coverage-wasm`, it fails on Server; `@coverage`, it is right. The tags count where the two differ.
 - *What the kept `Enter` of a Combobox still can't tell (2026-12-29; Server; not changed; found by reading).* An `Enter` that waits for the keys before it chooses nothing where the application answers the choice before it late and with another value than the one asked for. It chooses over the application's own value where that value is the very one a refused choice asked for, or where the refusal rendered nothing of the page.
+- *What 200 Combobox inputs cost the page (2026-12-30; both render modes).* The review of 2026-12-29 asked: each input has seven listeners of its own on the document, where rc.2 has two. Nothing took more than 1 ms, but it was clearly more than in rc.2, and the time went into what each input looked up for an event aimed elsewhere. It now stops after one look at the target (ADR 04 Amendments 2026-12-30). A shared listener was not made: it would run before or after other modules' listeners than today.
+
+  Script time of one event in milliseconds, median of 50, headless Chromium, Debug build, no popup open, on `combobox-comparison?more=199` (200 inputs) and `more=0` (one). Nothing else of mine ran; other areas' builds may have. "Before" is the code before commit `0121c5bbe`, with the other fixes of this area. rc.2 has today's fixtures.
+
+  | Event in a plain field | One input: before | now | rc.2 | 200 inputs: before | now | rc.2 |
+  |---|---|---|---|---|---|---|
+  | Letter, Server | 0.034 | 0.041 | 0.007 | 0.234 | 0.102 | 0.040 |
+  | Escape, Server | 0.030 | 0.021 | 0.007 | 0.490 | 0.086 | 0.038 |
+  | Press, Server | 0.056 | 0.057 | 0.029 | 0.283 | 0.223 | 0.030 |
+  | Click, Server | not measured | 0.064 | 0.043 | not measured | 0.129 | 0.097 |
+  | Focus change, Server | 0.002 | 0.002 | 0.002 | 0.009 | 0.012 | 0.002 |
+  | Letter, WebAssembly | 0.034 | 0.039 | 0.008 | 0.245 | 0.078 | 0.073 |
+  | Escape, WebAssembly | 0.030 | 0.020 | 0.008 | 0.562 | 0.057 | 0.073 |
+  | Press, WebAssembly | 0.056 | 0.055 | 0.029 | 0.295 | 0.193 | 0.030 |
+  | Click, WebAssembly | not measured | 0.062 | 0.044 | not measured | 0.125 | 0.117 |
+  | Focus change, WebAssembly | 0.002 | 0.003 | 0.002 | 0.002 | 0.002 | 0.002 |
+
+  rc.2's figures for 200 inputs moved between two runs (a letter on WebAssembly 0.035 and 0.073), so differences below 0.05 ms say nothing. What a press still costs is about 1 µs for each input; I did not look further into it.

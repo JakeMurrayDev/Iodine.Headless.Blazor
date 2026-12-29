@@ -2581,3 +2581,68 @@ Tests: [L2] `ComboboxInputTests` "port: a text typed right behind the popup's un
 - *The blur makes the waiting edits first.* The edits do not wait for the blur: a slow validator would hold the next digit.
 
 Tests: [L2] `OtpFieldLateAnswerTests` "port: focus leaving the field validates the value an edit that still waits for a held back render leaves", red before. There is no [L4] title: no page brings about the blur alone.
+
+**2026-12-29, a press in the list that chooses nothing (CMB-PTR-04, AUT-KEY-03; Combobox, Autocomplete; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-23, "the keys that wait at a Combobox's input run one by one", where a press on an item drops the keys that wait. The page dropped them for any press in the list: on a group label, the padding, the scrollbar, a disabled item, an item's link, with the second button, and for a press the mouse took back. Typed letters were lost with no choice made.
+
+- *Only the click that chooses an item drops the keys.*
+- *While the button is down on such an item they pause,* so that they cannot edit the text the click chooses. Where no choice comes of the press they run on.
+
+Tests: [L3] `combobox.test.ts` "port: on Server a press on %s leaves the keys that wait: it chooses nothing (%s)" and "port: on Server a press on an item that the mouse leaves before its release leaves the keys that wait, which run once it is over", red before; "port: on Server a press on an item drops the keys that wait with its click, also where C# answers them while the button is down" (control); [L4] `combobox.keys.spec.ts` "port: a letter behind an arrow is there after a press on the padding of the list", at two delays, red on Server before in 6 of 6 runs (`@coverage-wasm`; on rc.2's Server it is red for another reason, the letter behind an arrow of 2026-12-26). (Commit `7d47f36df`; the rows are in `30d3c71d0`.)
+
+**2026-12-29, which key is a shortcut (CMB-KEY-04, CMB-KEY-14, AUT-KEY-04; Combobox, Autocomplete; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-23, "the keys that wait at a Combobox's input run one by one", where a shortcut writes the letters before it at once, which drops an Enter among them. Every key that could not wait was taken for a shortcut: a character typed with Option on a Mac, F8, PageDown, NumLock, a volume key. `l`, Enter, `x`, `@` chose nothing and left "lx@".
+
+- *Only a key with Ctrl, Cmd or Alt that writes nothing is a shortcut.*
+- *A character typed with Option waits* as the texts without a key do (2026-12-24, "a text no key types waits for the keys before it").
+- *A key that does nothing to the text* leaves the keys that wait as they are, and the browser does with it what it does.
+
+Tests: [L3] `combobox.test.ts` "port: on Server %s comes behind the choice" and "port: on Server %s, which does nothing to the text, leaves the Enter its choice", red before; "port: on Server %s, a shortcut of the browser's, still has the letters written before it" (control). No [L4] title: a driven browser makes no Option character. (Commit `fe3ac89f3`.)
+
+**2026-12-29, more than 64 keys behind one that waits (CMB-KEY-04, CMB-KEY-11, CMB-PTR-02; Combobox, Autocomplete; the input on Server, not in rc.2; the Trigger in both modes, also in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-23, "the keys that wait at a Combobox's input run one by one", and 2026-12-02, "the keys typed after a Combobox Trigger press". Both holds had a limit of 64 keys. At the input each key from the 65th on was stopped and never ran, a paste and a press on a chip's remove button too. The Trigger dropped all of its keys with the 65th. A letter held down gets there in two seconds.
+
+- *The limit is for what comes by itself:* the repeats of a key that carries no text, and the mouse's moves.
+- *What a person typed or pressed always waits.* The wait itself still ends at the channel's bound.
+
+Tests: [L3] `combobox.test.ts` "port: on Server every letter typed is there in the end", "port: on Server every letter of a key held down is there in the end", "port: on Server a paste and a Backspace behind them are not lost", "port: on Server a press on a chip's remove button behind more than 64 keys that wait still removes the chip" and "port: more than 64 keys typed on the trigger are all typed into the popup input, and the repeats of an arrow held down stop at a limit", red before; "port: on Server the repeats of an arrow held down among the moves of a mouse wait at most to a limit" (control). (Commit `7b79084fd`.)
+
+**2026-12-29, a `keydown` without a `key` (CMB-KEY-14, CMB-KEY-09; Combobox, Autocomplete; the input on Server, the Trigger and the Chips in both modes; rc.2's input does not throw; settled by the fix, not by the owner, who may overturn it).** Chrome's autofill dispatches a `keydown` that is a plain event. The input's listener read its `key` and threw, once for each such event.
+
+- *An event without a `key` passes by* the listeners of the input, the Trigger and the Chips. The filled text is told to C# as before, by its `input` event.
+
+Tests: [L3] `combobox.test.ts` "port: they throw nothing in an input, and none of its keys waits or runs", "port: they throw nothing on a Trigger that keeps keys, nor on a chip" and "port: on Server the keys that wait stay as they are behind them", red before. A real autofill was not tried. (Commit `e71bb8c31`.)
+
+**2026-12-29, a chip's focus ends with the person's leave (CMB-KEY-09, CMB-FOC-07; Combobox; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-25, "chips without a key". A removal from a chip is followed until the page shows one chip less, to put the focus where Base UI has it. Where the application refused the removal that never came. The person went on to the page, the application took another chip away later, and a chip took the focus.
+
+- *The following ends when the person leaves the chip,* also within the round trip of a removal that is allowed. Blazor taking away the chip that has the focus is no leave.
+
+Tests: [L3] `combobox.test.ts` "port: a chip takes no focus once the person has left the chips for the page: %s", red before; "port: a chip that Blazor takes away with the focus still hands it to the chip of the same value" (control). (Commit `f56146ea2`.)
+
+**2026-12-29, a mouse that slides off its control (CMB-PTR-04, CMB-PTR-10; Combobox, Autocomplete; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-24, "a press ends on the control it began on", where a pointer that moved by less than 10 pixels counts as one that stayed. That is right for a finger, which is never quite still. A mouse that left a chip's remove button by three pixels still removed the chip, and one that slid from an item to the next chose the first, with no delay at all.
+
+- *A mouse outside the control it pressed, which has not moved, has left it.* The browser decides, as on WebAssembly. A slide from an item to the next then chooses nothing: the list prevents the item's `pointerdown`, as Base UI does, so the click goes to the list.
+- *Where a render has moved the control,* a mouse that stayed within the 10 pixels still means the control it pressed.
+
+Tests: [L3] `combobox.test.ts` "port: on %s one that slides on to the next item chooses nothing, where nothing moved on the page" and "port: on %s one that slides off a chip's remove button takes its press back", red before on Server; two controls beside them; [L4] `combobox.keys.spec.ts` "port: a mouse that slides from an item on to the next one chooses nothing" and "port: a mouse that slides off a chip's remove button before its release removes nothing", at two delays, red on Server before in 12 of 12 runs (`@coverage`). (Commit `0ae03aed9`; the rows are in `30d3c71d0`, which also corrects its first script row: that sent a `mouseup` no browser sends there.)
+
+**2026-12-30, what an input asks of an event that goes elsewhere (CMB-KEY-14; Combobox, Autocomplete; Server and WebAssembly; settled by the fix, not by the owner, who may overturn it).** Every Combobox input hears the keys, presses and clicks of the whole page. For each of them it had the browser list all the elements around the target, up to five times, and for an `Escape` it searched all popups of the page. With 200 inputs an `Escape` in another field took 0.5 ms of script on Server and a letter 0.23 ms, where rc.2 takes 0.04 ms. It is no more than 0.1 ms now. A press takes 0.22 ms, after 0.28 ms, where rc.2 takes 0.03 ms: rc.2 has no listener for it.
+
+- *An event that goes elsewhere has an input look at its target, and at nothing more.* The target is `event.target`; the list of the elements around it is asked for only where a shadow root is in front of it.
+- *The reset button under a click* is looked for once for all inputs.
+- The listeners themselves stay one for each input. They cost little, and one shared listener would run before or after other modules' listeners than today.
+
+Tests: [L3] `combobox.test.ts` "port: on a page with many inputs, on %s", "%s elsewhere has none of them search the page" (a letter, an Escape, a press, a click), red before; "an input in a shadow root still hears its own keys" (control). (Commit `0121c5bbe`.)
+
+**2026-12-29, C# has the last word on a press on an item (CMB-PTR-04, AUT-PTR-02; Combobox, Autocomplete; Server; the hint not in rc.2, the element used again for another item also in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-24, "a press ends on the control it began on". That rule knew an item by its text. An item that shows more while it is highlighted (a hint, a shortcut) has another text by the click, as the highlight comes a round trip after the mouse. So a mouse press within that round trip chose nothing. The text cannot settle it: without a `@key` Blazor uses an element again for another item, and "Lima" can turn into "Lima Norte", which contains it.
+
+- *The page reports a press on an item as the button goes down* (`OnItemPress`, with the element's id and a number). SignalR keeps the order, so C# has it before the click. Nothing waits for it.
+- *C# knows which value the page showed there.* An item notes a change of its value until the page has acknowledged the render that carried it. A press takes the value of the last acknowledged render.
+- *The click chooses unless the item's value is another one now,* by the root's item comparison (`IsItemEqualToValue`), or by equality. A new object that equals the old one is the same item.
+- *Objects that only their reference tells apart,* made anew by each render, count as the same item while the text is unchanged and no render is on its way.
+- *The page clicks another element* only where the pressed one has gone, or shows another text and exactly one other element shows the old one. It names that element ahead of the click (`OnItemPressEnd`), and C# checks it in the same way.
+- *A press whose report was lost with the connection chooses nothing.* The page repeats the number ahead of the click where C# had not answered yet, so C# notices the gap.
+- An item without an id keeps the rule of 2026-12-24, by its text. So does a chip's remove button.
+
+What it costs, on Server only: one message for each press on an item, a touch that then scrolls the list included, with 30 characters of JSON and 152 bytes allocated in C#. A second message, 39 characters and 136 bytes, where the click comes before C#'s answer to the first one, where the text changed, or where the page clicks another element. An item whose value changes allocates 48 bytes while its render is on its way. Each item of these lists is 16 bytes larger, in WebAssembly too. SignalR's own framing was not measured.
+
+Rejected: the new text containing the old one (it chooses "Lima Norte" for "Lima"); an id or a mark for the item's value in the markup (a change of the default markup); the acknowledgement alone, without a message (a render that a busy server joins with the next one leaves no trace in the page).
+
+Tests: [L2] `ComboboxItemPressTests` (nine titles; with the rule switched off, the ones not marked as coverage choose another item) and `ComboboxTwinContractTests`; [L3] `combobox.test.ts` "on an item whose text changes meanwhile", ten rows red before; [L4] `combobox.keys.spec.ts` "port: a mouse press on an item that shows a hint while it is highlighted chooses that item" (`@coverage`) and "port: a press on an item without a key right behind a letter chooses that item or none" (`@coverage-wasm`), at two delays: on Server 12 of 12 runs red before, and the second one in 6 of 6 runs on rc.2, where a press on Oslo chose Lima. (Commit `f4af65787`, the last of the area.)
