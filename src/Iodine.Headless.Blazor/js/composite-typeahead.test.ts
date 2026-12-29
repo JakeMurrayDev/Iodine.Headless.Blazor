@@ -489,6 +489,67 @@ describe('typeahead before the list attaches (port)', () => {
     expect(matched(slow)).toEqual([1]);
   });
 
+  it('port: the reset time runs from the press of a held character, not from its replay', async () => {
+    const items = ['Berlin', 'Bern', 'Lima'];
+    const list = { typeahead: { resetMs: 750, skip: 'attribute' as const }, mountsWhileClosed: true };
+    const closed = menu({ items, list });
+    closed.reference.focus();
+    keyDown(closed.reference, 'b');
+    await vi.advanceTimersByTimeAsync(600);
+    closed.forceMount();
+    await vi.advanceTimersByTimeAsync(300);
+    // The search is over, so this Space is the trigger's own.
+    expect(keyDown(closed.reference, ' ').defaultPrevented).toBe(false);
+
+    const next = menu({ items, list });
+    next.reference.focus();
+    keyDown(next.reference, 'b');
+    await vi.advanceTimersByTimeAsync(600);
+    next.forceMount();
+    await vi.advanceTimersByTimeAsync(300);
+    keyDown(next.reference, 'l');
+    expect(next.matches.map((match) => match.index)).toEqual([0, 2]);
+
+    let attaches = false;
+    const open = menu({ items, attaches: () => attaches });
+    open.reference.focus();
+    open.popup.setOpen(true, 'none');
+    keyDown(open.reference, 'b');
+    await vi.advanceTimersByTimeAsync(450);
+    attaches = true;
+    open.setOpen(true);
+    expect(matched(open)).toEqual([0]);
+    await vi.advanceTimersByTimeAsync(300);
+    keyDown(document.activeElement!, 'l');
+    expect(matched(open)).toEqual([0, 2]);
+  });
+
+  it('port: a key that is no character counts for the reset time too: a held Space later than that is the item\'s', async () => {
+    let attaches = false;
+    const harness = menu({ items: ['Berlin', 'Bern', 'Lima'], list: { typeahead: { resetMs: 750, skip: 'attribute' } }, attaches: () => attaches });
+    const spaces: Array<string | null> = [];
+    const listener = (event: KeyboardEvent): void => {
+      if (event.key === ' ' && !event.defaultPrevented) {
+        spaces.push((event.target as HTMLElement).textContent);
+      }
+    };
+    document.body.addEventListener('keydown', listener);
+    try {
+      harness.reference.focus();
+      harness.popup.setOpen(true, 'none');
+      keyDown(harness.reference, 'b');
+      await vi.advanceTimersByTimeAsync(400);
+      keyDown(harness.reference, 'ArrowDown');
+      await vi.advanceTimersByTimeAsync(400);
+      keyDown(harness.reference, ' ');
+      attaches = true;
+      harness.setOpen(true);
+      expect(spaces).toEqual(['Bern']);
+    } finally {
+      document.body.removeEventListener('keydown', listener);
+    }
+  });
+
   it('port: a character typed on a closed list that mounts while closed waits for its items and is matched once it attaches; an arrow after it opens the list after the match', () => {
     const select = { list: { typeahead: { resetMs: 750, skip: 'attribute' as const }, mountsWhileClosed: true } };
     const harness = menu(select);

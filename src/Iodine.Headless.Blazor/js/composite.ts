@@ -22,7 +22,7 @@
 // the focus-driven selection (ADR 04 Amendments 2026-10-20).
 import { dispatchClickWithModifiers, findHiddenInput, hasButtonHandle, isButtonElement, isElementDisabled, isValidLinkElement, markActivated, wasActivated } from './button';
 import { decide } from './decide';
-import { activeElement, closest, compositeKeyBoundaryOf, contains, getTarget, isElement, isElementVisible, isHiddenByStyles, isHTMLElement, isKeyClaimed, noteHeldKey, noteHeldKeyRun, ownerDocument, ownerWindow, platform } from './dom';
+import { activeElement, closest, compositeKeyBoundaryOf, contains, getTarget, isElement, isElementVisible, isHiddenByStyles, isHTMLElement, isKeyClaimed, noteHeldKey, noteHeldKeyRun, ownerDocument, ownerWindow, platform, wasHeldBy } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
 import { readEarlyPress } from './early-press';
 import { addPressOwner, dropHeldPress, isBehindBackdropOf, PRESSED_CONTROLS } from './held-press';
@@ -2909,6 +2909,8 @@ interface TypeaheadState {
   /** The item the last letter chose on the closed list, while C# has still to answer it; `null` for none. */
   chosen: { readonly index: number; readonly answer: Delivery } | null;
   timer: ReturnType<typeof setTimeout> | null;
+  /** When the character that started the timer was pressed. */
+  pressedAt: number;
   typing: boolean;
 }
 
@@ -3830,7 +3832,7 @@ function createListState(session: InteractionSession, list: CompositeListOptions
     reportedIndex: null,
     reportedElement: null,
     descendantTargets: new Set(),
-    typeahead: { text: '', prevIndex: selectedIndexOf(list) ?? -1, matchIndex: null, chosen: null, timer: null, typing: false },
+    typeahead: { text: '', prevIndex: selectedIndexOf(list) ?? -1, matchIndex: null, chosen: null, timer: null, pressedAt: 0, typing: false },
     // FLT-STA-02: the session emits before it applies the state, so the effects read the emitted value.
     onOpenChange: (details) => {
       // The held keys belong to the open state they were pressed under. A close that comes while C# has a typed text still to
@@ -4064,10 +4066,14 @@ function typeaheadKeyDown(state: ListState, handle: ListHandle, event: KeyboardE
   if (t.timer !== null) {
     clearTimeout(t.timer);
   }
+  // A character the list held has used up some of its time.
+  t.pressedAt = pressedAtOf(event);
+  const now = performance.now();
+  const heldMs = wasHeldBy(event, now) ? now - t.pressedAt : 0;
   t.timer = setTimeout(() => {
     t.timer = null;
     endTypeaheadSearch(state);
-  }, options.resetMs);
+  }, Math.max(0, options.resetMs - heldMs));
 
   const prevIndex = isNewSession ? (selectedIndex ?? state.activeIndex ?? -1) : t.prevIndex;
   const startIndex = (prevIndex ?? 0) + 1;
@@ -5241,7 +5247,7 @@ function holdPressedKey(state: ListState, handle: ListHandle, event: KeyboardEve
 
 // The held keys' replay once the list attached: in order, while the open state they were pressed under lasts, after the
 // open's initial highlight (a wait for the list ends with the replay), and with useTypeahead's reset timer applied
-// between the characters as it ran while they were held.
+// between the keys as it ran while they were held.
 function replayHeldKeys(state: ListState, session: InteractionSession): void {
   runHeldKeys(state, session, false);
 }
@@ -5281,7 +5287,6 @@ function runHeldKeys(state: ListState, session: InteractionSession, expired: boo
 }
 
 function runKeys(state: ListState, session: InteractionSession, held: readonly HeldKey[], expired: boolean): void {
-  let previous: KeyboardEvent | null = null;
   for (const [position, key] of held.entries()) {
     if (!state.handles.has(key.handle)) {
       continue;
@@ -5292,12 +5297,9 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
       holdForTrigger(state, session, trigger);
       return;
     }
-    if (key.typeahead) {
-      const resetMs = key.handle.list().typeahead?.resetMs;
-      if (previous !== null && resetMs != null && pressedAtOf(key.event) - pressedAtOf(previous) >= resetMs) {
-        endTypeaheadSearch(state);
-      }
-      previous = key.event;
+    const resetMs = key.handle.list().typeahead?.resetMs;
+    if (state.typeahead.timer !== null && resetMs != null && pressedAtOf(key.event) - state.typeahead.pressedAt >= resetMs) {
+      endTypeaheadSearch(state);
     }
     const before = state.floating ? activeElement(ownerDocument(state.floating.element)) : null;
     // Asked before the key runs: the arrow towards the previous menu of a bar closes its own menu first.
@@ -5308,7 +5310,6 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
     }
     if (key.endsSearch === true) {
       endTypeaheadSearch(state);
-      previous = null;
     }
     const rest = held.slice(position + 1);
     const doc = ownerDocument(key.handle.element);
