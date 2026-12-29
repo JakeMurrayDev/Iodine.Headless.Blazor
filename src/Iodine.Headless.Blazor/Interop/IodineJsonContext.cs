@@ -122,6 +122,7 @@ namespace Iodine.Headless.Blazor.Interop;
 [JsonSerializable(typeof(MenuFilterFocusOut))]
 [JsonSerializable(typeof(MenuFilterSubmenuKey))]
 [JsonSerializable(typeof(MenuFilterOwnedKey))]
+[JsonSerializable(typeof(MenuFilterKeysWait))]
 [JsonSerializable(typeof(ContextMenuOptions))]
 [JsonSerializable(typeof(ContextMenuOpenRequest))]
 [JsonSerializable(typeof(ContextMenuCancelOpen))]

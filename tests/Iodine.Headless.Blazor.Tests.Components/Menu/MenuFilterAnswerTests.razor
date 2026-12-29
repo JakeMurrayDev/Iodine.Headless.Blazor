@@ -141,15 +141,46 @@
         await cut.Instance.WhileRendersAreHeldBackAsync(() => TwinOf("input").OnValueChange("""{"value":"ren","reason":"input-change","seq":2,"event":null}"""));
 
         List<string> answers = [];
-        cut.WaitForAssertion(() => Assert.Contains("2:ren", answers = [.. filterHandle.Invocations["update"]
-            .SelectMany(call => call.Arguments.OfType<string>())
-            .Select(options => JsonDocument.Parse(options).RootElement)
-            .Where(options => options.TryGetProperty("inputAck", out _))
-            .Select(options => $"{options.GetProperty("inputAck")}:{options.GetProperty("value")}")
-            .Distinct()]));
+        cut.WaitForAssertion(() => Assert.Contains("2:ren", answers = [.. AnswersOfInput()]));
         Assert.DoesNotContain("1:r", answers);
         Assert.DoesNotContain("2:re", answers);
     }
+
+    // ADR 04 Amendments 2026-12-29, "what follows a press on the Clear of a menu's filter". The page asks right behind the click.
+    [Fact(DisplayName = "port: the number of a press on the Clear goes out behind the items it brings back, with the text it leaves")]
+    [Trait("Requirement", "MNU-EVT-17")]
+    public async Task The_number_of_a_clear_goes_out_behind_the_items()
+    {
+        (IRenderedComponent<BusyScreen<string>> cut, MenuFilterTwin twin) = await FilteredAsync();
+        sent.Clear();
+
+        await cut.Find("[data-testid=clear]").ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+        await cut.InvokeAsync(() => twin.OnKeysWait("""{"seq":1}"""));
+
+        cut.WaitForAssertion(() => Assert.Contains("number", sent));
+        Assert.Single(cut.FindAll("[role=menuitem]"));
+        Assert.Equal(["items", "number"], sent.Distinct());
+        Assert.Equal(["1:"], AnswersOfInput());
+    }
+
+    [Fact(DisplayName = "port: a press on the Clear that the application cancels is answered too, with the text that stays")]
+    [Trait("Requirement", "MNU-EVT-17")]
+    public async Task A_canceled_clear_is_answered()
+    {
+        IRenderedComponent<BusyScreen<string>> cut = Render<BusyScreen<string>>(Filterable("re", changing: details => details.Cancel()));
+
+        await cut.Find("[data-testid=clear]").ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+        await cut.InvokeAsync(() => TwinOf("input").OnKeysWait("""{"seq":1}"""));
+
+        cut.WaitForAssertion(() => Assert.Equal(["1:re"], AnswersOfInput()));
+    }
+
+    private string[] AnswersOfInput() => [.. filterHandle.Invocations["update"]
+        .SelectMany(call => call.Arguments.OfType<string>())
+        .Select(options => JsonDocument.Parse(options).RootElement)
+        .Where(options => options.TryGetProperty("inputAck", out _))
+        .Select(options => $"{options.GetProperty("inputAck")}:{options.GetProperty("value")}")
+        .Distinct()];
 
     /// <summary>What C# asks of the list's highlight ("none", an index, or nothing) for an edit behind "re", with "Rename" highlighted.</summary>
     private async Task<string> HighlightAfterEditAsync(string text, bool cancels, bool autoHighlight)
@@ -188,6 +219,7 @@
                             <MenuPositioner>
                                 <MenuPopup>
                                     <MenuInput aria-label="Filter actions" />
+                                    <MenuClear data-testid="clear">Clear</MenuClear>
                                     <MenuList>
                                         <MenuItem>Rename</MenuItem>
                                     </MenuList>

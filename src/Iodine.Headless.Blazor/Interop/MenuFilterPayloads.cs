@@ -39,3 +39,8 @@ internal sealed record MenuFilterSubmenuKey(bool Open, EventSnapshot? Event);
 /// <summary>The Input's report of a keydown it kept for its caret.</summary>
 /// <param name="Event">The keydown.</param>
 internal sealed record MenuFilterOwnedKey(EventSnapshot? Event);
+
+// MNU-EVT-17: the keys behind a press on the Clear wait for the text and the items it leaves.
+/// <summary>The Input's question behind a press on the Clear, answered once that press has run.</summary>
+/// <param name="Seq">The press's number, in the line of the edits' (<see cref="MenuFilterValueChange.Seq"/>).</param>
+internal sealed record MenuFilterKeysWait(int Seq);

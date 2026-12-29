@@ -1019,6 +1019,145 @@ describe('the key router', () => {
       app.press('ArrowDown');
       expect(app.highlighted()).toBe('one');
     });
+
+    // FilterDropdownClear.tsx:46-58 (MNU-EVT-17): Base UI's Clear empties the text and brings the items back in its click, so what follows it
+    // meets both. The rule is the Combobox's (ADR 04 Amendments 2026-12-24, "the keys behind a press that changes the value wait for C#").
+    describe('behind a press on the filter\'s Clear', () => {
+      async function clearing({ synchronous = false } = {}) {
+        const app = await typing({ synchronous });
+        app.type('t');
+        app.update({ value: 't', valueRevision: 0, inputAck: app.seqs().at(-1)! });
+        const clear = document.createElement('button');
+        clear.type = 'button';
+        document.body.append(clear);
+        handles.push(attach(clear, JSON.stringify({ part: 'clear', menuKey: app.harness.popup.token }), createFakeTwin().twin));
+        return {
+          ...app,
+          clear,
+          texts: (): string[] => app.fake.reported<ValueChange>('OnValueChange').map(({ value }) => value),
+          asked: (): number[] => app.fake.reported<{ seq: number }>('OnKeysWait').map(({ seq }) => seq),
+          async answered(next: Partial<MenuFilterOptions>): Promise<void> {
+            app.update({ ...next, inputAck: app.fake.reported<{ seq: number }>('OnKeysWait').at(-1)?.seq ?? app.seqs().at(-1)! });
+            await frames();
+          },
+        };
+      }
+      const emptied: Partial<MenuFilterOptions> = { value: '', valueRevision: 1 };
+
+      it.each([
+        ['a letter', ['d'], 'd', ['t', 'd']],
+        ['a Backspace', ['Backspace'], '', ['t']],
+        ['a letter behind Home', ['Home', 'd'], 'd', ['t', 'd']],
+        ['a letter behind an arrow', ['ArrowLeft', 'd'], 'd', ['t', 'd']],
+      ])('port: on Server %s meets the text it leaves', async (_, keys, text, texts) => {
+        const app = await clearing();
+        app.clear.click();
+        expect([app.press(...keys), app.input.value]).toEqual([keys.map(() => true), 't']);
+
+        await app.answered(emptied);
+        expect([app.input.value, app.texts()]).toEqual([text, texts]);
+      });
+
+      it('port: on Server the arrows and an Enter meet the items it brings back', async () => {
+        const app = await clearing();
+        const back = app.harness.item(0);
+        back.remove();
+        app.harness.update({});
+        app.clear.click();
+        expect([app.press('ArrowDown', 'Enter'), app.clicked]).toEqual([[true, true], []]);
+
+        app.harness.floating!.prepend(back);
+        app.harness.update({});
+        await app.answered(emptied);
+        expect([app.highlighted(), app.clicked, app.input.value]).toEqual(['one', ['one'], '']);
+      });
+
+      // A canceled OnValueChange keeps the query and the highlight (FilterDropdownRoot.tsx:155-178).
+      it('port: on Server they go on from the text and the item that are there where the application cancels it', async () => {
+        const app = await clearing();
+        app.press('ArrowDown', 'ArrowDown');
+        expect(app.highlighted()).toBe('two');
+        app.clear.click();
+        expect([app.press('Enter', 'd'), app.clicked]).toEqual([[true, true], []]);
+
+        await app.answered({ value: 't', valueRevision: 0 });
+        expect([app.clicked, app.input.value]).toEqual([['two'], 'td']);
+      });
+
+      it.each(['insertFromPaste', 'insertFromDrop', 'insertText'])('port: on Server a text no key typed (%s) waits in its place among them', async (inputType) => {
+        const app = await clearing();
+        app.clear.click();
+        app.press('a');
+        const text = new InputEvent('beforeinput', { inputType, data: 'xy', bubbles: true, cancelable: true });
+        app.input.dispatchEvent(text);
+        app.press('b');
+        expect([text.defaultPrevented, app.input.value]).toEqual([true, 't']);
+
+        await app.answered(emptied);
+        expect(app.input.value).toBe('axyb');
+      });
+
+      it.each([['after it', false], ['during it', true]])('port: on Server a text an input method composes joins the text it leaves (C#\'s answer comes %s)', async (_, during) => {
+        const app = await clearing();
+        app.clear.click();
+        app.input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+        app.input.value = 'tに';
+        app.input.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+        if (during) {
+          await app.answered(emptied);
+          expect(app.input.value).toBe('tに');
+        }
+        app.input.value = 't日本';
+        app.input.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '日本' }));
+        if (!during) {
+          expect(app.input.value).toBe('t');
+          await app.answered(emptied);
+        }
+        expect([app.input.value, app.texts()]).toEqual(['日本', ['t', '日本']]);
+      });
+
+      it('port: on Server C# is asked behind the click itself', async () => {
+        const app = await clearing();
+        let before = -1;
+        document.addEventListener('click', () => (before = app.asked().length), { once: true });
+        app.clear.click();
+        expect([before, app.asked().length]).toEqual([0, 1]);
+      });
+
+      it('port: on Server the text behind it is written where the connection lost it, and the next keys wait for nothing', async () => {
+        const app = await clearing();
+        app.press('ArrowDown');
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance', 'Date'] });
+        try {
+          app.fake.line.set('down');
+          app.clear.click();
+          app.fake.line.set('up');
+          app.press('Enter', 'w');
+          expect([app.input.value, app.clicked]).toEqual(['t', []]);
+          await vi.advanceTimersByTimeAsync(20_000);
+          expect([app.input.value, app.clicked]).toEqual(['tw', []]);
+          expect(app.press('o')).toEqual([false]);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
+
+      it.each([['Escape', {}], ['Tab', {}], ['ArrowDown', { shiftKey: true }]])('port: on Server %s %o waits for nothing behind it', { tags: ['coverage'] }, async (key, init) => {
+        const app = await clearing();
+        app.clear.click();
+        let heard = 0;
+        app.input.addEventListener('keydown', () => (heard += 1));
+        keyDown(app.input, key, init);
+        expect(heard).toBe(1);
+      });
+
+      it('port: on WebAssembly nothing waits behind it', { tags: ['coverage'] }, async () => {
+        const app = await clearing({ synchronous: true });
+        app.clear.click();
+        app.press('ArrowDown');
+        expect([app.highlighted(), app.asked()]).toEqual(['one', []]);
+      });
+    });
   });
 });
 

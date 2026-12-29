@@ -27,13 +27,14 @@ import {
 } from './composite';
 import { hasEarlyInput, takeEarlyInput } from './early-press';
 import { eventInfo } from './event-info';
-import { getCommittedOpen, getSession, holdKeysBehindReturn, holdKeysBehindSubmenuOpen, holdKeysFrom, isClosingAt, isInNestedPopup, isSessionCloseInFlight, isVirtualPointerEvent, noteFieldSubmenuTrigger, requestListClose, runAheadOfHeldKeys, setOwnKeyHold, type ChoiceHold } from './interactions';
+import { behindEscapeKindOf, getCommittedOpen, getSession, holdKeysBehindReturn, holdKeysBehindSubmenuOpen, holdKeysFrom, insertText, isClosingAt, isInNestedPopup, isSessionCloseInFlight, isVirtualPointerEvent, keepBehindEscape, keptKeyOf, noteFieldSubmenuTrigger, requestListClose, runAheadOfHeldKeys, setOwnKeyHold, type ChoiceHold } from './interactions';
 import { platform } from './platform';
 import {
   createTwinChannel,
   disposeOnLost,
   parseOptions,
   resolveElement,
+  type Delivery,
   type DotNetTwin,
   type TwinCaptures,
   type TwinChannel,
@@ -196,6 +197,8 @@ interface FocusOwner {
   endKeyboardModality: () => void;
   /** Reports the text typed before the list's handle had reported the texts of its items. */
   reportEarlyText: () => void;
+  /** Makes the keys behind a press on the Clear wait for the text and the items it leaves. */
+  clears: () => void;
 }
 
 const owners = new Map<string, FocusOwner>();
@@ -362,11 +365,17 @@ const ARROW_KEYS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'ArrowL
 // composite numbers its acts (`actSequence`), so a handle numbers after the one it replaces.
 let inputSeqs = 0;
 
+// A text no key typed waits among the keys as a key of its own, whose `code` carries it. No keyboard has a key of this name.
+const TEXT_KEY = 'IodineText';
+const TEXT_INPUTS: ReadonlySet<string> = new Set(['insertText', 'insertFromPaste', 'insertFromDrop']);
+
 function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channel: TwinChannel): TwinHandle {
   let options = initial;
   let disposed = false;
   // EVT-19, KEY-31 (FilterDropdownInput.tsx:84-103): IME text is not committed until the composition ends.
   let composing = false;
+  // The text and the selection a composition behind the Clear began on, whose text is still to come.
+  let composesBehind: { readonly text: string; readonly from: number; readonly to: number } | null = null;
   // STA-22 (FilterDropdownRoot.tsx:49-58): both seeded from a keyboard open on every open.
   let focusVisible = input.ownerDocument.activeElement === input || options.keyboardOpen === true;
   let keyboardModality = options.keyboardOpen === true;
@@ -392,37 +401,93 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   // The highlight and the items the first of them met.
   let shownBefore: { readonly highlight: string | null; readonly items: readonly Element[] } | null = null;
   let keyHold: ChoiceHold | null = null;
-  let stopBound = (): void => {};
+  let stopWaitBound: (() => void) | null = null;
   const replays = new WeakSet<Event>();
   const listOf = (): FilterList | undefined => (options.menuKey ? lists.get(options.menuKey) : undefined);
   const awaitsItems = (): boolean => !channel.synchronous && !disposed && options.open === true && Math.max(options.inputAck ?? 0, answered) < seq;
+  // The number of the last press on the Clear, whose text and items C# has still to send.
+  let clearSeq = 0;
+  const awaitsClear = (): boolean => awaitsItems() && Math.max(options.inputAck ?? 0, answered) < clearSeq;
   // Whether C# has still to say what the last edit left as the value; not for an edit the connection lost.
   let lostSeq = 0;
   let stopEditWatch = (): void => {};
   const awaitsValue = (): boolean => !channel.synchronous && options.open === true && Math.max(options.inputAck ?? 0, lostSeq) < seq;
 
+  const stopBound = (): void => {
+    stopWaitBound?.();
+    stopWaitBound = null;
+  };
   const dropKeys = (): void => {
     stopBound();
-    stopBound = () => {};
     pendingKeys.length = 0;
     keyHold?.drop();
     keyHold = null;
   };
-  // Starts the wait of an Enter or a submenu's key. The connection can have taken the edit: its items never come then, the keys
-  // are dropped, and the next ones do not wait.
+  // The connection can have taken the edit or the press: its items never come then, the keys are dropped, and the next ones do not wait.
+  const boundWait = (): void => {
+    stopBound();
+    const edit = seq;
+    stopWaitBound = channel.whenAnswering(() => {
+      answered = Math.max(answered, edit);
+      dropKeys();
+    });
+  };
+  // Starts the wait of an Enter or a submenu's key, or of any key behind the Clear, whose bound runs from the press on.
   const holdKey = (event: KeyboardEvent): boolean => {
     const session = options.menuKey ? getSession(options.menuKey) : undefined;
     if (session === undefined || !awaitsItems()) {
       return false;
     }
     keyHold = holdKeysFrom(session, event, awaitsItems);
-    stopBound();
-    const edit = seq;
-    stopBound = channel.whenAnswering(() => {
-      answered = Math.max(answered, edit);
-      dropKeys();
-    });
+    if (!awaitsClear() || stopWaitBound === null) {
+      boundWait();
+    }
     return true;
+  };
+  const watchAnswer = (delivery: Delivery): void => {
+    const edit = seq;
+    stopEditWatch();
+    stopEditWatch = channel.whenUnanswered(delivery, () => {
+      // What C# last sent is older than this text: only a value it commits from now on is written.
+      lostSeq = edit;
+      lastRevision = options.valueRevision ?? null;
+    });
+  };
+  // MNU-EVT-17: in Base UI the Clear empties the text and brings the items back in its click. On Server C# is asked to say when it has, also
+  // where the application cancels it. Blazor hears of the click on the document, so the question goes behind it.
+  const clears = (): void => {
+    if (channel.synchronous || options.open !== true) {
+      return;
+    }
+    const press = (clearSeq = seq = ++inputSeqs);
+    actsAtEdit = listHighlightActs(input);
+    pendingKeys.length = 0;
+    boundWait();
+    // An application that stops the click keeps it from both.
+    const asked: Delivery = { received: false };
+    watchAnswer(asked);
+    const ask = (): void => {
+      if (!disposed) {
+        channel.report('OnKeysWait', { seq: press }).onReceived = () => {
+          asked.received = true;
+        };
+      }
+    };
+    (input.ownerDocument.defaultView ?? window).addEventListener('click', ask, { once: true });
+  };
+  // Behind the Clear every key waits that types, edits, moves the caret or acts on the list; an Escape and a Tab leave the menu.
+  const waitsForClear = (event: KeyboardEvent): boolean =>
+    awaitsClear() &&
+    event.key !== 'Escape' &&
+    event.key !== 'Tab' &&
+    (event.key === TEXT_KEY || behindEscapeKindOf(event) === 'keep' || ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !(event.shiftKey || event.ctrlKey || event.altKey || event.metaKey)));
+  // A text no key typed: behind the keys that wait already, or as the first of them.
+  const waitAsKey = (text: string): void => {
+    const KeyboardEventConstructor = input.ownerDocument.defaultView?.KeyboardEvent ?? KeyboardEvent;
+    const event = new KeyboardEventConstructor('keydown', { key: TEXT_KEY, code: text, bubbles: true, cancelable: true, composed: true });
+    if (!keepBehindEscape(input.ownerDocument, [{ key: keptKeyOf(event), up: true }])) {
+      input.dispatchEvent(event);
+    }
   };
 
   // FilterDropdownInput.tsx:45-53: an edit made while the popup animates out would land after the close reset the query,
@@ -440,14 +505,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     actsAtEdit = listHighlightActs(input);
     // The new query resets what they highlighted.
     pendingKeys.length = 0;
-    const edit = seq;
-    const delivery = channel.report('OnValueChange', { value, reason: value === '' ? 'input-clear' : 'input-change', seq, event: eventInfo(event) });
-    stopEditWatch();
-    stopEditWatch = channel.whenUnanswered(delivery, () => {
-      // What C# last sent is older than this text: only a value it commits from now on is written.
-      lostSeq = edit;
-      lastRevision = options.valueRevision ?? null;
-    });
+    watchAnswer(channel.report('OnValueChange', { value, reason: value === '' ? 'input-clear' : 'input-change', seq, event: eventInfo(event) }));
   };
 
   // ARIA-15 (MenuStore.ts:107-111, useMenuItemCommonProps.ts:63-68; design point 5 (c)): WebKit only, while the input has
@@ -483,7 +541,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   // value to write, whose revision can have come ahead of it.
   const writeValue = (): void => {
     const revision = options.valueRevision ?? null;
-    if (revision === lastRevision || awaitsValue()) {
+    if (revision === lastRevision || awaitsValue() || composesBehind !== null) {
       return;
     }
     lastRevision = revision;
@@ -518,13 +576,38 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
       return;
     }
     composing = true;
+    if (awaitsClear()) {
+      const from = input.selectionStart ?? input.value.length;
+      composesBehind = { text: input.value, from, to: input.selectionEnd ?? from };
+    }
   };
   const onCompositionEnd = (event: Event): void => {
     if (!composing) {
       return;
     }
     composing = false;
+    if (composesBehind !== null) {
+      const { text, from, to } = composesBehind;
+      composesBehind = null;
+      const { data } = event as CompositionEvent;
+      if (options.open === true && input.value === text.slice(0, from) + data + text.slice(to)) {
+        input.value = text;
+        input.setSelectionRange(from, to);
+        writeValue();
+        if (data !== '') {
+          waitAsKey(data);
+        }
+        return;
+      }
+    }
     commit(event);
+  };
+  const onBeforeInput = (event: InputEvent): void => {
+    if (awaitsClear() && !composing && event.cancelable && event.data !== null && TEXT_INPUTS.has(event.inputType)) {
+      event.preventDefault();
+      // The browser puts a paste of several lines on the one line of an input.
+      waitAsKey(event.data.replace(/\r\n|[\r\n]/g, ' '));
+    }
   };
   const onFocus = (event: FocusEvent): void => {
     focusVisible = true;
@@ -562,11 +645,20 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     // the input still focused; composite's reference handle would otherwise reopen the menu on a vertical arrow.
     if (options.open !== true) {
       skipListNavigation(event);
+      if (event.key === TEXT_KEY) {
+        event.stopImmediatePropagation();
+      }
       return;
     }
     // A replayed key is the router's and the list navigation's again, not the consumer's (it had the original).
     const replay = replays.has(event);
-    if (!replay && actsOnItem(event) && holdKey(event)) {
+    if (!replay && (waitsForClear(event) || actsOnItem(event)) && holdKey(event)) {
+      return;
+    }
+    if (event.key === TEXT_KEY) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      insertText(input, event.code);
       return;
     }
     // Design point 6 (a): while C# holds the consumer's onKeyDown, it runs first and may veto the router and the list
@@ -727,6 +819,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   });
   observer.observe(input, { attributes: true, attributeFilter: ['aria-activedescendant'] });
 
+  input.addEventListener('beforeinput', onBeforeInput);
   input.addEventListener('input', onInput);
   input.addEventListener('compositionstart', onCompositionStart);
   input.addEventListener('compositionend', onCompositionEnd);
@@ -749,7 +842,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
       });
     }
   };
-  const owner: FocusOwner = { input, options: () => options, endKeyboardModality: onPointer, reportEarlyText };
+  const owner: FocusOwner = { input, options: () => options, endKeyboardModality: onPointer, reportEarlyText, clears };
   if (ownerKey !== null) {
     owners.set(ownerKey, owner);
     // MNU-PTR-19: a virtual press the popup took before this handle attached focuses the input now.
@@ -799,6 +892,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
       removeKeyHold();
       observer.disconnect();
       syncSelected();
+      input.removeEventListener('beforeinput', onBeforeInput);
       input.removeEventListener('input', onInput);
       input.removeEventListener('compositionstart', onCompositionStart);
       input.removeEventListener('compositionend', onCompositionEnd);
@@ -992,6 +1086,7 @@ function attachClear(clear: HTMLElement, initial: MenuFilterOptions): TwinHandle
   const onClick = (): void => {
     const owner = options.menuKey ? owners.get(options.menuKey) : undefined;
     if (owner !== undefined) {
+      owner.clears();
       refocusOwner(owner.input);
     }
   };

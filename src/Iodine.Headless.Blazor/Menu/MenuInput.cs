@@ -106,6 +106,9 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
         // The sweep of 2026-12-02 (ADR 05 Amendments 2026-12-02): a report's failure, the consumer's OnValueChange or
         // OnOpenChange among it, reaches the part instead of a discarded task.
         module.Twin.ValueChanged += change => InvokeObserved(() => RequestQueryAsync(current, change));
+
+        // The question comes behind the Clear's click, whose request has run by then, also a canceled one.
+        module.Twin.KeysWait += wait => InvokeObserved(() => AcknowledgeAsync(wait.Seq));
         module.Twin.HighlightedChanged += highlighted => _ = InvokeAsync(() => SetHighlighted(highlighted));
 
         // MenuRoot.tsx:622-638 (M5 track 12, granted by the orchestrator 2026-11-11): under virtual focus the Input holds

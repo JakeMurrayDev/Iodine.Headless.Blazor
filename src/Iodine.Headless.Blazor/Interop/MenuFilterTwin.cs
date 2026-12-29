@@ -52,6 +52,9 @@ internal sealed class MenuFilterTwin(IJSRuntime jsRuntime)
     /// <summary>Occurs when the Input reports a keydown it kept for its caret.</summary>
     public event Action<MenuFilterOwnedKey>? OwnedKey;
 
+    /// <summary>Occurs when the Input asks to hear once a press on the Clear has run.</summary>
+    public event Action<MenuFilterKeysWait>? KeysWait;
+
     /// <summary>Gets or sets the chain the <c>navigate</c> decision runs on WebAssembly: the consumer's key handler.</summary>
     public Func<EventSnapshot, DecisionPolicy>? NavigationDecider { get; set; }
 
@@ -93,6 +96,11 @@ internal sealed class MenuFilterTwin(IJSRuntime jsRuntime)
     /// <param name="payloadJson">The <see cref="MenuFilterOwnedKey"/> JSON.</param>
     [JSInvokable]
     public void OnOwnedKey(string payloadJson) => OwnedKey?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.MenuFilterOwnedKey));
+
+    /// <summary>Receives the Input's question behind a press on the Clear.</summary>
+    /// <param name="payloadJson">The <see cref="MenuFilterKeysWait"/> JSON.</param>
+    [JSInvokable]
+    public void OnKeysWait(string payloadJson) => KeysWait?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.MenuFilterKeysWait));
 
     /// <inheritdoc />
     protected override DecisionPolicy OnDecide(string point, EventSnapshot snapshot) =>
