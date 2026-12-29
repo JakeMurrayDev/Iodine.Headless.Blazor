@@ -2904,6 +2904,16 @@ export function openingTriggerOf(session: InteractionSession): Element | null {
 }
 
 /**
+ * The event of the press that opened the popup, or of the one that has asked for it, which the close before it does not take back.
+ * @param session The session.
+ * @returns The event, or `undefined`.
+ */
+export function openingEventOf(session: InteractionSession): Event | undefined {
+  const record = session as SessionRecord;
+  return record.pressOpen?.event ?? record.dataRef.current.openEvent;
+}
+
+/**
  * Whether an Escape or a press took the session's open back: the open or its list may still arrive, and the close after it.
  * @param session The session.
  * @returns `true` until that close commits or is canceled, or another open is asked for.

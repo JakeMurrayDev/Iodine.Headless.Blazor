@@ -285,6 +285,11 @@ const BEHIND_SUBMISSION: typeof REOPENED = [
   ['Select', { case: 'select' }, 'ArrowDown ArrowDown Enter @submit @trigger ArrowDown Enter', { open: false, ran: 'Oslo:item-press Lima:item-press' }],
 ];
 
+// ADR 04 Amendments 2026-12-26, "a mouse press that opens a filtered menu again": a menu that a mouse opens highlights nothing. On Server it
+// highlighted its first item, as the Enter before had, and an Enter ran that item.
+const FILTERED_AGAIN: typeof REOPENED = [
+];
+
 // ADR 04 Amendments 2026-12-29, "the guards of a popup that is open again": on Server nobody listened to the new guards beside the trigger, and no
 // Tab left the popup any more, however late.
 const NEW_GUARDS: typeof REOPENED = [
@@ -316,7 +321,7 @@ const RIGHT_BEFORE = new Set([
 
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
-  ...NEW_GUARDS.map((row) => [row, [[40, 50], [75, 50], [110, 100]]] as const),
+  ...[...FILTERED_AGAIN, ...NEW_GUARDS].map((row) => [row, [[40, 50], [75, 50], [110, 100]]] as const),
   ...LAST_KEPT.map((row) => [row, [[60, 40], [75, 50], [110, 100]]] as const),
   ...TABBED_BEHIND_CLOSE.map((row) => [row, [[40, 50], [75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),
   ...KEYS_BEHIND_OUTSIDE.map((row) => [row, [[75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),

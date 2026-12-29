@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { highlightListEdge } from './composite';
 import { recordEarlyInputs } from './early-press';
 import { resetFocusManagerState } from './focus-manager';
-import { acquireSession, getSession, noteInitialFocus, resetInteractionsForTest } from './interactions';
+import { acquireSession, claimSessionClose, getSession, noteInitialFocus, resetInteractionsForTest } from './interactions';
 
 import { attach, getMenuFilterKeyAction, type MenuFilterKey, type MenuFilterKeyAction, type MenuFilterOptions } from './menu-filter';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
@@ -452,6 +452,18 @@ describe('the key router', () => {
       harness.setOpen(true);
       harness.setOpen(false);
     });
+
+    expect(keyDown(trigger, 'ArrowDown').defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  // ADR 04 Amendments 2026-12-26, "a mouse press that opens a filtered menu again": the first of two presses has closed the menu in Base UI.
+  it('port: on Server an arrow on the trigger of a menu that is about to close is the trigger\'s own', () => {
+    const { trigger } = renderTrigger({ open: true }, (harness) => harness.setOpen(true));
+    const { popup } = harnesses.at(-1)!;
+    popup.attachTrigger(trigger, { trigger: { click: {} } });
+    popup.line.set('slow');
+    expect(claimSessionClose(getSession(popup.token)!, 'trigger-press')).not.toBeNull();
 
     expect(keyDown(trigger, 'ArrowDown').defaultPrevented).toBe(false);
     expect(document.activeElement).toBe(trigger);

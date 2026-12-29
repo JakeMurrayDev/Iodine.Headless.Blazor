@@ -587,6 +587,21 @@ describe('useListNavigation', () => {
     });
   });
 
+  // A menu with a filter: the value C# gave the open that Enter made comes back a round trip after the press that opens the menu again.
+  it('port: on Server a list a mouse opens again highlights nothing, whatever the open before it said', async () => {
+    const harness = app({ list: { focusItemOnOpen: true, virtual: true } });
+    const highlighted = (): string | null => harness.reference.getAttribute('aria-activedescendant');
+    fireClick(harness.reference);
+    await waitFor(() => {
+      expect(highlighted()).toBe(harness.item(0).id);
+    });
+    harness.popup.setOpen(false, 'focus-out');
+    harness.reference.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', width: 1, height: 1, pressure: 0.5 }));
+    harness.reference.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect([harness.popup.open, highlighted()]).toEqual([true, null]);
+  });
+
   it('navigates down on ArrowDown', async () => {
     const harness = app();
 

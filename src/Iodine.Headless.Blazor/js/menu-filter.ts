@@ -27,7 +27,7 @@ import {
 } from './composite';
 import { hasEarlyInput, takeEarlyInput } from './early-press';
 import { eventInfo } from './event-info';
-import { getCommittedOpen, getSession, holdKeysBehindSubmenuOpen, holdKeysFrom, isInNestedPopup, isVirtualPointerEvent, noteFieldSubmenuTrigger, runAheadOfHeldKeys, setOwnKeyHold, type ChoiceHold } from './interactions';
+import { getCommittedOpen, getSession, holdKeysBehindSubmenuOpen, holdKeysFrom, isClosingAt, isInNestedPopup, isVirtualPointerEvent, noteFieldSubmenuTrigger, runAheadOfHeldKeys, setOwnKeyHold, type ChoiceHold } from './interactions';
 import { platform } from './platform';
 import {
   createTwinChannel,
@@ -999,7 +999,8 @@ function attachTrigger(trigger: HTMLElement, initial: MenuFilterOptions, channel
     const owner = options.menuKey ? owners.get(options.menuKey) : undefined;
     // MNU-KEY-28's note of 2026-12-17: every trigger of the menu reads the same open state, and it changes with the commit.
     // This trigger's own options follow its render, a round trip later on Server, and an inactive trigger has no render.
-    const isOpen = getCommittedOpen(options.menuKey) ?? options.open === true;
+    // A press before the key has closed it: on Server the menu is open until C# has answered.
+    const isOpen = (getCommittedOpen(options.menuKey) ?? options.open === true) && !isClosingAt(trigger);
     if (!isOpen || options.inBar === true || owner === undefined) {
       return;
     }

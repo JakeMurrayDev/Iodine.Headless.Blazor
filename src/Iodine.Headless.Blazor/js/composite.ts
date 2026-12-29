@@ -61,6 +61,7 @@ import {
   FOCUS_MANAGED_EVENT,
   onSessionChange,
   OPEN_DECLINED_EVENT,
+  openingEventOf,
   openingTriggerOf,
   POPUP_INITIAL_FOCUS_KEY,
   releaseSession,
@@ -3689,7 +3690,7 @@ function syncOpenAndMount(state: ListState, handle: ListHandle): void {
       state.key = null;
     }
     if (!open || focusItemOnOpen !== 'auto') {
-      state.focusItemOnOpen = focusItemOnOpen;
+      state.focusItemOnOpen = open ? focusItemOnOpen && !isFocusOnOpenOver(handle, focusItemOnOpen) : focusItemOnOpen;
     }
   }
   state.previousFocusItemOnOpen = focusItemOnOpen;
@@ -3767,6 +3768,14 @@ function focusItemOnOpenBehindClick(session: InteractionSession, list: Composite
   const opener = session.open || openingTriggerOf(session) !== null ? session.dataRef.current.openEvent : undefined;
   const given = focusItemOnOpenOf(list);
   return given === 'auto' && opener?.type === 'click' && isVirtualClick(opener as MouseEvent) ? list.virtual !== true : given;
+}
+
+// ADR 04 Amendments 2026-12-26, "a mouse press that opens a filtered menu again": such a menu, the one list under virtual focus that gives the
+// value, says that the keyboard opened it. On Server it takes that back a round trip after the close, and the press behind the close has opened
+// it by then.
+function isFocusOnOpenOver(handle: ListHandle, given: boolean | 'auto'): boolean {
+  const opener = given === true && handle.list().virtual === true && !handle.channel.synchronous ? openingEventOf(handle.session) : undefined;
+  return (opener?.type === 'click' || opener?.type === 'mousedown') && !isVirtualClick(opener as MouseEvent);
 }
 
 function createListState(session: InteractionSession, list: CompositeListOptions): ListState {
