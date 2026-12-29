@@ -2358,3 +2358,105 @@ Tests: [L3] `held-press.test.ts` "held-press: what goes on at once, and what com
 - *What stays:* the library's `Form` on Server takes the latest submission alone (decision record 19, decision 5). A form the browser itself navigates with goes with the later one, as in plain HTML.
 
 Tests: [L3] `held-submit.test.ts` "port: a press on another submit button of the form is a submission of its own, and a second press on it is not", red before; [L4] `form.submit.spec.ts` "port: number: End 7 and two submit buttons, one behind the other: the form sends both" at two speeds (`@coverage-wasm`), red before. (Commit `9e219734f`.)
+
+**2026-12-29, a Close that takes the popup away (POP-PTR-22, DLG-PTR-19, MNU-KEY-29; Popover, Dialog, AlertDialog, Drawer, Menu with a filter; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Extends 2026-12-24, "the keys behind a popup's Close". The page asks behind a click on a Close, and the answer waited for a render of the popup. An application that renders the popup only while it is open (`@if (editing)`) takes it away inside that click, so no render came, no answer was sent, and the keys waited 5 s and were dropped. The key that opens a filterable submenu waited in the same way, for a menu that went away or for a trigger the filter had hidden.
+
+- *A part that has gone has nothing more to show.* `RenderTurn.End` answers the questions that wait and every later one. A part that stays but no longer renders its element (`Enabled` is false, a trigger the filter hides) answers as well.
+- *The page ends the wait too* once the popup's session has gone. This covers every choice, not only a Close.
+
+Tests: [L2] `ClosePartAnswerTests` "port: the question behind a click on a Close part is answered where the application took the popup away in that click" (four families) and "… where the popup no longer renders its element"; `MenuCloseAnswerTests` "port: the key that opens a filterable submenu is answered where the application took the menu away for it" and "port: the key on the trigger of a filterable submenu is answered where the filter hides the trigger"; [L3] `interactions.test.ts` "port: end once the popup a click on Close took away has let go of its handles, with %s pressed meanwhile"; all red before. [L4] `popup.reopen.spec.ts` "Dialog the page removes", two sequences at three speeds (`@coverage-wasm`). (Commit `b2b5f3a00`.)
+
+The closes a list and a filter ask for are answered in the same way since "the answer to a list's close comes behind its renders" of this date: a part that has gone starts no wait either, where nothing had asked it before. Tests: [L2] `MenuCloseAnswerTests` "port: a Shift+Tab out of a menu's filter is answered where the application took the menu away for it" and "port: the key that closes a filterable submenu is answered where the application took the menu away for it", red before; "port: a close that a menu's list asks for is answered where the application took the menu away for it" and `SelectRootStateTests` "port: a Shift+Tab out of the list is answered where the application took the Select away for it" (coverage). (Commit `78671dcd0`.)
+
+**2026-12-29, a key held down behind an Escape (FLT-KEY-01, FLT-PTR-02; every popup with a trigger; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Extends 2026-12-20, "the keys behind an Escape". A key held until it repeats sends a keydown for each repeat, and each was kept as a press of its own. A Space held behind an Escape pressed the trigger once per repeat. An Enter opened the popup and then pressed what had the focus in it.
+
+- *A held Space presses once,* on a control that takes no text. In a field each repeat types a space, as the browser's own does.
+- *Repeats of a key that opens a popup are not handed to that popup.*
+
+Tests: [L3] `interactions.test.ts` "port: on Server %s held down behind an Escape presses the trigger once, and nothing in the popup that opens again", red before, and "port: on Server a Space held down behind an Escape types each repeat into the field that has the focus then" (coverage). (Commit `f33442e6b`.)
+
+**2026-12-29, the keys the browser acts on itself (FLT-KEY-01; every popup; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-24, "a key that is run again on a checkbox is the checkbox's", whose sentence "An arrow on a radio group or a range input stays without effect" no longer holds. A key the page held and runs again brings no action of the browser's with it, so on these controls it was lost.
+
+- *Enter and Space open a `<summary>`'s details,* with one click.
+- *An arrow in a radio group* moves to the next radio of the same name and form that is not disabled, focuses and clicks it. It goes round at the ends, except in Safari, which stops there.
+- *The arrows of a number input and a range input step it* through `stepUp` and `stepDown`, and Page Up, Page Down, Home and End move a range input. `input` comes before `change`, and neither comes where the value stays. A read-only number, and `step="any"`, stay as they are.
+- *Page Up and Page Down are the browser's at once* where no key waits before them, no popup is opening, and the focus is in no text field or `<select>`. They scroll the page. The listeners of the closing popup do not hear them.
+- *Left as limitations:* a native `<select>`, the arrows of a date or time input, and the other keys that scroll the page.
+
+Chromium and WebKit were measured for the order of the events; Firefox could not be started here. In Chromium the same keys behind an Escape gave the same values and events on Server (250 ms each way, run again by the page) as on WebAssembly (the browser's own), for a `<summary>`, radios, a number, a range and an e-mail input.
+
+Tests: [L3] `interactions.test.ts` "port: %o opens a summary's details, once", "port: from the radio %s of a group %s chooses %s, past a disabled one, another group and another form", "port: in a %s input (%s) at %s, %s gives %s", "port: on Server %s behind an Escape, pressed in a %s of the popup behind %j, waits: %s", red before; "port: Enter and Space do nothing on a summary that opens no details", "port: an arrow leaves the only radio of a group as it is" (coverage). (Commit `bf021a912`.)
+
+**2026-12-29, the caret of a field that hides it (FLT-KEY-01; every popup; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-24, "a Tab behind keys that wait". E-mail, number and date inputs give a script no caret (`selectionStart` is null, `setSelectionRange` throws). A Home or End that waited threw there, and the keys behind it were lost.
+
+- *Home, End and the horizontal arrows go through the browser's own selection* (`Selection.modify`) in e-mail and number inputs. Leaving them out would have been wrong: the Tab before them has selected the text, and the next letter would replace it.
+- *In a date input they do nothing,* as the page cannot tell which part the caret is in.
+
+Tests: [L3] `interactions.test.ts` "port: Home, End and an edit in a field of type %s keep the keys behind them", "port: Home, End and the arrows move the caret of a field of type %s through the browser's selection", red before. (Commit `2f4680d8f`.)
+
+**2026-12-29, a close that a controlled Open does not follow (FLT-STA-03, FLT-FOC-06; Popover, Dialog, Menu, Select; Server for the keys, both render modes for the event; the event also in rc.2, by reading; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-26, "the keys behind an Escape the application refuses". An application can refuse a close by cancelling it or by keeping its `Open` true. After the second, the page took the refused close for the event that had opened the popup. It then expected no focus in the popup, and the keys behind the Escape ran on the trigger.
+
+- *A close that C# answers with the popup still open is not the open's event.* The popup has no open event then, as Base UI clears it with the request (`syncOpenEvent`).
+- *The page remembers the event that opened the popup* for the question whether its focus is still to come, and for nothing else.
+
+Tests: [L3] `focus-manager.test.ts` "port: on Server they act in the popup that stays, once it has the focus, where the application %s" (cancels the close; keeps its controlled Open), `interactions.test.ts` "port: a close that a controlled Open does not follow forgets the open event, as a press outside must not count as the open's", red before but for the cancelled close. (Commit `01ce8bc3e`.)
+
+**2026-12-29, a popup that takes no focus (NAV-FOC-01, FLT-KEY-01; NavigationMenu, Tooltip, PreviewCard; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-26, "the keys behind an Escape the application refuses". The keys behind a refused close wait until the popup has the focus. A NavigationMenu has no focus manager, so that never came: for 5 s the keys on the trigger, in the popup and on the page did nothing.
+
+- *The root says so.* `InteractionsSessionOptions.KeepsFocus` is sent as true by the roots of the three families without a focus manager, and is left out by the others. No key waits for the focus of such a popup.
+
+Tests: [L2] `PopupFocusOptionTests` "port: the root of a popup without a focus manager tells the page that no focus comes" (eight families); [L3] `interactions.test.ts` "port: on Server the keys behind %s that the application refuses go on where the popup, opened by a %s, takes no focus", red before for the two popups a click opened; [L4] `popup.reopen.spec.ts` "NavigationMenu the page keeps open: @trigger ~ Escape Tab" at three speeds (`@coverage`). (Commit `891d1bc0e`.)
+
+**2026-12-29, the keys behind a press that shows no popup yet (FLT-FOC-06, PSH-KEY-01; Popover, Dialog, Menu; both render modes, the two last points on Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-24, "the keys behind the press that opens a dialog". An application can open a popup and render its content only once its data is there. The page waited for that popup's focus for 5 s, on WebAssembly too, and then dropped the keys. In Base UI the Tab goes on from the trigger at once.
+
+- *The page looks for the popup.* Its portal, before its script has moved it, or its element says that a focus is to come, and the wait stays as it was.
+- *With neither, the wait ends early:* on Server when C# has answered four questions in a row, about the round trips a popup takes to show, on WebAssembly after four frames. The look starts with the first key that waits, and starts anew with each opening.
+- *A popup that has not been on the page in this opening has no exit to wait for.* C# keeps it `mounted` after its close, as Base UI does, so the keys behind an Escape waited 5 s and were dropped.
+- *A guard's close that finds the popup closed ends with its answer.* The page can hear of a close before the render that takes the trigger's focus guards away. A Tab that waited met the guard then, and its close was claimed for a state that C# had sent already: the key behind the Tab was dropped.
+
+Tests: [L3] `focus-manager.test.ts` "port: on %s they act on the trigger, soon, where the application has not rendered the popup yet" (both modes), red before, and "port: on %s they wait on while the popup's portal is there without its script, and then its content" (coverage); `interactions.test.ts` "port: on Server the keys behind an Escape go on once C# has closed a popup that was never on the page, though it counts as mounted" and `popup.test.ts` "port: on Server, a guard close that found the popup closed already releases the session's close with its answer", red before; [L4] `popup.reopen.spec.ts` "Popover without its popup yet", "Enter Tab Space" (`@coverage-wasm`) and "Enter ~ Escape Tab Space" (`@coverage`), at three speeds. (Commits `fd1b487c6`, `6b750b09e`, `17cdd5e56`.)
+
+**2026-12-29, a press whose call fails (FLT-KEY-01; every popup with a trigger; Server; the Escape's half also in rc.2, by reading; settled by the fix, not by the owner, who may overturn it).** A press whose call C# refuses ended as a request, but the popup it asked for stayed noted as opening: the next Escape was that popup's, and the keys waited for it. No way to this was found with a live circuit; it is hardening.
+
+- *A failed call ends the press* as an answer that declines it does.
+
+Tests: [L3] `interactions.test.ts` "port: a press whose invocation fails opens nothing: the next Escape is the outer popup's, and a Tab goes on at once", red before. (Commit `6622b13a2`.)
+
+**2026-12-29, text behind two Shift+Tab (PSH-KEY-02, FLT-KEY-01; Menu, Menu with a filter, Menubar; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-26, "a Tab back into a popup that is about to close", which says that any other key goes at once. A field stands before a menu's trigger. Two <kbd>Shift</kbd>+<kbd>Tab</kbd> lead out of the open menu into it. The first one's wait takes the keys on the trigger, the second one's a Tab on the field, and the page asked both of every key. The letters typed in the field waited for the menu's close, and an arrow, a shortcut or a press behind them dropped them.
+
+- *A key on a control outside the popups is judged by what waits on that control alone.*
+
+Tests: [L3] `interactions.test.ts` "port: on Server the text behind two Shift+Tab out of a menu types at once in the field before it, and a Tab back waits", red before, and "port: on Server a key on the trigger behind a Shift+Tab out of a menu waits for its close" (coverage); [L4] `popup.reopen.spec.ts` "Menu: Enter ~ Shift+Tab Shift+Tab a b ArrowLeft c" at three speeds (`@coverage`). (Commit `cdfa3759d`.)
+
+**2026-12-29, two presses lost with the connection (FLT-PTR-02; every popup with a trigger; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Extends 2026-12-29, "the keys behind a second press on the trigger". The number of the closing press before an opening one was kept when both were given up as lost. The next popup then counted as closing for 15 s.
+
+- *The number goes with the requests* (`forgetUnanswered`).
+
+Tests: [L3] `interactions.test.ts` "port: two lost presses on the trigger of an open popup leave no close ahead of the next open", red before. (Commit `6b4e618d9`.)
+
+**2026-12-29, a Tab that waited moves in the browser's order (FLT-FOC-15; every popup; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-24, "a Tab behind keys that wait". The page's own move ignored positive tabindexes, and a <kbd>Shift</kbd>+<kbd>Tab</kbd> into a radio group with none chosen went to its first radio.
+
+- *Positive tabindexes come first,* the lowest first. From an element outside the order the move goes on from its place in the page.
+- *A radio group with none chosen is entered at the radio the move meets first:* the last one backwards. From a radio inside such a group the move leaves the group.
+
+Measured in Chromium; the positive tabindexes in WebKit too. Chromium enters a group with none chosen at the radio the person left last, if there is one; the page does not know it and takes the nearest. Base UI's own functions (`getNextTabbable` and the ones beside it) are as they were.
+
+Tests: [L3] `focus-manager.test.ts`, block "the move of a Tab that waited", four titles, two red before and two coverage. (Commit `2cae91f4a`.)
+
+**2026-12-29, an open for a trigger that has gone (PSH-STA-23, MNU-DIS-13; Menu with its submenus, Tooltip, PreviewCard; Server; also in rc.2, for the Menu measured in a browser; settled by the fix, not by the owner, who may overturn it).** The application removes a trigger, by a timer for example. The page shows it until the render arrives, and a press or a pointer on it in that time still reached C#. The popup opened with the id of a trigger that no longer existed. It had no anchor, and only an Escape or a press outside could close it. The rule that closes a popup whose trigger goes knows only a trigger it has seen during that opening.
+
+- *A request to open that comes to a trigger part that has gone is declined,* in the families that close with their trigger. If another trigger has the popup open, it closes, as it does when the trigger goes just after it opened the popup.
+- *Unless another trigger has its id by then,* so a trigger that has been rendered anew with the same id still opens its popup.
+- *Not for a program's open,* which may name a trigger that registers later, and not for Popover and Dialog, which stay open without their trigger in Base UI.
+- *A deliberate difference from Base UI, on both render modes:* a menu does not open where the handler of the press that opens it takes its trigger away. That is the trigger's own `onmousedown`, or its `onclick` for a press with the keyboard. Base UI runs that handler first too, and then opens the menu without an anchor (by reading: `useImplicitActiveTrigger` closes only for a trigger it has seen while open). C# cannot tell this press from one on a trigger that a timer has removed, and a menu without a place helps nobody.
+
+Tests: [L2] `RemovedTriggerRequestTests` "port: nothing opens for a trigger the application has removed" and the five titles after it, red before but for the two marked coverage, and "port: a menu doesn't open where the onclick of its trigger takes the trigger away" (`318966ca9`), red without the decline; [L4] `popup.reopen.spec.ts` "port: a press on a menu's trigger that C# has removed opens nothing", Server, at three speeds. (Commit `f926356e2`.)
+
+The browser rows and the page's cases for them are in commit `835f43c14`.
+
+**2026-12-29, an open for a trigger whose id has changed (PSH-STA-23, MNU-DIS-13; Menu with its submenus, Tooltip, PreviewCard, Popover, Dialog, AlertDialog, Drawer; Server; also in rc.2, by reading; settled by the fix, not by the owner, who may overturn it).** Extends 2026-12-29, "an open for a trigger that has gone". The page names a trigger by the id it last heard of. Where the application changed that id while a press or a pointer was on its way, the popup opened on no trigger, or on the one that had taken the old id. The amendment above, which first asked by the id, declined it in the families that close with their trigger.
+
+- *The part that the request came to is asked, not the id.* While it is registered the open is its own, and is given the id the part has now.
+- *Also for a press in a field inside a trigger,* on both render modes. The page names the field there, whose id no trigger has.
+
+Tests: [L2] `RemovedTriggerRequestTests` "port: a popup opens on the trigger that was pressed or hovered, whose id the application has changed meanwhile", 11 cases in five families, red before. No browser row. (Commits `318966ca9`, `a01dbb8ea`.)

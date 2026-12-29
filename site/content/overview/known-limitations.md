@@ -58,6 +58,8 @@ Keys pressed while a list is still opening wait for it, and then act on the list
 | Type right after a button of your own that opens a dialog from your code. | The text is lost until the dialog has the focus. A `DialogTrigger` and a `PopoverTrigger` keep the keys for their popup. |
 | Click a button or a field of the page right after the click or key that opens a modal dialog, before the dialog shows, on Blazor Server. | It acts, since you still see it, and the dialog closes as soon as it has opened. Once the dialog shows, and in WebAssembly, the same click only closes the dialog. |
 | Press a key right after a button of your own that closes a popup from your code, on Blazor Server. | The key goes to the popup that is still shown, so <kbd>Enter</kbd> can press your button again. A `Close` part keeps the keys until the popup has closed. |
+| Press a key on a native `<select>`, or an arrow key on a date or time input, right after the <kbd>Escape</kbd> or the click that closes a popup, on Blazor Server. | The key does nothing. Radio buttons, number and range inputs and `<summary>` answer it. |
+| Press <kbd>Space</kbd>, an arrow key, <kbd>Home</kbd> or <kbd>End</kbd> to scroll the page right after such a key or click, on Blazor Server. | The page doesn't scroll. <kbd>Page Up</kbd> and <kbd>Page Down</kbd> scroll it at once. |
 | Submit a form right after a button of your own that sets a value from your code, on Blazor Server. | The form sends the value the page still shows, as with any Blazor field. |
 | Open a `Select` or `Menu` again while it is closing. | The keys go to the list that is closing, as in Base UI, and the old value stays. A short closing animation makes this rare. |
 | Press <kbd>Escape</kbd> before a list has appeared. | The list doesn't open, and the keys before <kbd>Escape</kbd> choose nothing. In a submenu, the whole menu closes. |
@@ -111,6 +113,7 @@ With Auto, a first visit runs on the server, so all of this applies to it.
 
 - **An element stays where the portal was declared.** It has `display: contents`, so it takes no space, but it counts for selectors such as `:last-child` and `* + *`.
 - **A `Select` with an input, a link or a button before its options**, opened from the keyboard on Blazor Server within a few round trips of its button's first focus, gives the focus to the highlighted option. Later openings give it to that element, as Base UI does.
+- **A `Menu` needs its trigger.** If the trigger's own `@onclick` or `@onmousedown` takes the trigger off the page, the menu doesn't open. Base UI opens it without a place on the page. Keep the trigger until the menu has closed.
 - **JavaScript animation libraries aren't integrated.** CSS transitions and animations are detected. For anything else, keep the popup mounted yourself and tell the Root when you are done: see [Manual unmounting](/handbook/animation#manual-unmounting).
 - **`SliderThumbAlignment.Edge` behaves as `SliderThumbAlignment.EdgeClientOnly`.** Base UI places the thumbs with an inline script in the server's HTML; the port has no inline scripts, so the thumbs appear once the component is interactive.
 
