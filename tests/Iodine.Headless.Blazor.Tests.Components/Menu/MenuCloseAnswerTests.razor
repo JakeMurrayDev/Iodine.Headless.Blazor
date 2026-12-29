@@ -178,6 +178,44 @@
         Assert.Equal("false", cut.Find("#actions").GetAttribute("aria-expanded"));
     }
 
+    // The same keydown ends the filter's focus ring, whose render is asked for ahead of the application's. The answer left as soon as that one had run,
+    // within the batch and beside it, so the page could read it ahead of the close.
+    [Fact(DisplayName = "port: a Shift+Tab out of a menu's filter is answered behind the application's render, also where the filter's own is due ahead of it")]
+    [Trait("Requirement", "MNU-KEY-26")]
+    public async Task A_Shift_Tab_is_answered_behind_the_applications_render_where_the_filters_own_comes_first()
+    {
+        BunitJSModuleInterop filter = JSInterop.SetupModule("./_content/Iodine.Headless.Blazor/js/menu-filter.js");
+        filter.SetupModule("attach", _ => true);
+        MenuHandle<NoPayload> handle = new();
+        RenderFragment<BusyScreen<bool>> menu = screen =>
+            @<text>
+                @{
+                    // The time an application's own render takes.
+                    if (!screen.Value)
+                    {
+                        Thread.Sleep(100);
+                    }
+                }
+                <MenuFilterProvider>
+                    <MenuRoot TPayload="NoPayload" Open="screen.Value" OpenChanged="screen.ValueChanged" Handle="handle">
+                        <MenuPortal><MenuPositioner><MenuPopup><MenuInput /><MenuList><MenuItem>Copy</MenuItem></MenuList></MenuPopup></MenuPositioner></MenuPortal>
+                    </MenuRoot>
+                </MenuFilterProvider>
+            </text>;
+        IRenderedComponent<BusyScreen<bool>> cut = Render<BusyScreen<bool>>(@<BusyScreen TValue="bool" Value="true" ChildContent="menu" />);
+        MenuFilterTwin twin = ((DotNetObjectReference<MenuFilterTwin>)filter.Invocations["attach"].Last(attach => ((string)attach.Arguments[1]!).Contains("\"part\":\"input\"", StringComparison.Ordinal)).Arguments[2]!).Value;
+        Assert.True(handle.IsOpen);
+        Task<bool>? openAtAnswer = null;
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            twin.OnHighlightedChange("""{"highlighted":true}""");
+            openAtAnswer = twin.OnFocusOut($$"""{"event":{{ShiftTabJson}}}""").ContinueWith(_ => handle.IsOpen, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        });
+
+        Assert.False(await openAtAnswer!.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken));
+    }
+
     // ADR 04 Amendments 2026-12-25, "the keys behind the one that opens a filterable submenu": the page holds them until the answer, by which
     // the trigger shows whether the submenu opened.
     [Theory(DisplayName = "port: the key that opens a filterable submenu is answered behind the render that opens it, or once the application declined it")]

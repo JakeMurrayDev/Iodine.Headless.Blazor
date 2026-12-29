@@ -83,7 +83,7 @@ internal sealed class MenuFilterTwin(IJSRuntime jsRuntime)
     public Task OnFocusOut(string payloadJson)
     {
         FocusedOut?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.MenuFilterFocusOut));
-        return KeySettler?.Invoke() ?? Task.CompletedTask;
+        return TwinAnswer.BehindRendersAsync(KeySettler);
     }
 
     /// <summary>Receives a filterable submenu's open or close key.</summary>
@@ -93,7 +93,7 @@ internal sealed class MenuFilterTwin(IJSRuntime jsRuntime)
     public Task OnSubmenuKey(string payloadJson)
     {
         SubmenuKey?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.MenuFilterSubmenuKey));
-        return KeySettler?.Invoke() ?? Task.CompletedTask;
+        return TwinAnswer.BehindRendersAsync(KeySettler);
     }
 
     /// <summary>Receives the Input's report of a keydown it kept for its caret.</summary>

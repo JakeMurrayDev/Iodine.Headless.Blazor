@@ -111,7 +111,7 @@ internal sealed class InteractionsTwin(IJSRuntime jsRuntime)
     /// <param name="payloadJson">An empty JSON object.</param>
     /// <returns>A task that completes once the renders the click made are on their way to the page.</returns>
     [JSInvokable]
-    public Task OnClosePress(string payloadJson) => CloseSettler?.Invoke() ?? Task.CompletedTask;
+    public Task OnClosePress(string payloadJson) => TwinAnswer.BehindRendersAsync(CloseSettler);
 
     /// <summary>Receives the press the next press decision is about, inside the dispatch, on WebAssembly only.</summary>
     /// <param name="payloadJson">The JSON of an <see cref="InteractionsPressing"/>.</param>

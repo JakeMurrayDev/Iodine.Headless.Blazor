@@ -195,7 +195,7 @@ internal sealed class CompositeTwin(IJSRuntime jsRuntime)
     {
         CompositeListOpenRequest request = Deserialize(payloadJson, IodineJsonContext.Default.CompositeListOpenRequest);
         ListOpenRequested?.Invoke(request);
-        return request.Open ? Task.CompletedTask : CloseSettler?.Invoke() ?? Task.CompletedTask;
+        return request.Open ? Task.CompletedTask : TwinAnswer.BehindRendersAsync(CloseSettler);
     }
 
     /// <summary>Receives a typeahead match of a closed list.</summary>
@@ -207,14 +207,14 @@ internal sealed class CompositeTwin(IJSRuntime jsRuntime)
     {
         CompositeListMatch match = Deserialize(payloadJson, IodineJsonContext.Default.CompositeListMatch);
         ListMatched?.Invoke(match);
-        return CloseSettler?.Invoke() ?? Task.CompletedTask;
+        return TwinAnswer.BehindRendersAsync(CloseSettler);
     }
 
     /// <summary>Receives the question behind a click on an item that closes the list's popup, which C# hears of from Blazor.</summary>
     /// <param name="payloadJson">An empty JSON object.</param>
     /// <returns>A task that completes once the renders the click made are on their way to the page.</returns>
     [JSInvokable]
-    public Task OnItemPress(string payloadJson) => CloseSettler?.Invoke() ?? Task.CompletedTask;
+    public Task OnItemPress(string payloadJson) => TwinAnswer.BehindRendersAsync(CloseSettler);
 
     /// <inheritdoc />
     /// <remarks>
