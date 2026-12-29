@@ -175,6 +175,9 @@ export function getMenuFilterKeyAction(event: MenuFilterKey, context: MenuFilter
   return hasValue ? 'edit' : 'navigate';
 }
 
+// The browser's autofill fires a `keydown` that is a plain `Event`, without a `key`: no key was pressed.
+const isKeyless = (event: KeyboardEvent): boolean => typeof event.key !== 'string';
+
 const handleKey = Symbol('iodine.menu-filter.handle');
 
 /** The decision point asked before the module handles a key: the consumer's onKeyDown veto (design point 6 (a)). */
@@ -665,6 +668,10 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
       }
       return;
     }
+    if (isKeyless(event)) {
+      skipListNavigation(event);
+      return;
+    }
     // A replayed key is the router's and the list navigation's again, not the consumer's (it had the original).
     const replay = replays.has(event);
     if (!replay && (waitsForClear(event) || actsOnItem(event)) && holdKey(event)) {
@@ -1139,7 +1146,7 @@ function attachTrigger(trigger: HTMLElement, initial: MenuFilterOptions, channel
     // This trigger's own options follow its render, a round trip later on Server, and an inactive trigger has no render.
     // A press before the key has closed it: on Server the menu is open until C# has answered.
     const isOpen = (getCommittedOpen(options.menuKey) ?? options.open === true) && !isClosingAt(trigger);
-    if (!isOpen || options.inBar === true || owner === undefined) {
+    if (!isOpen || options.inBar === true || owner === undefined || isKeyless(event)) {
       return;
     }
     // Design point 6 (a): the consumer's onKeyDown may keep the key on the trigger (MenuFilterDropdown.tsx:131-150 runs

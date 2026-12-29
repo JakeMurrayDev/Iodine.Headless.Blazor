@@ -490,6 +490,29 @@ describe('the key router', () => {
     expect(input.getAttribute('aria-activedescendant')).not.toBe(null);
   });
 
+  // The review of 2026-12-29: Chrome's autofill fires a `keydown` that is a plain event, without a `key`.
+  it("port: a keydown without a key, as the browser's autofill sends it, throws nothing in the filter or on the trigger and moves nothing", async () => {
+    const { input, fake } = await openFilterMenu();
+    const trigger = document.createElement('button');
+    document.body.append(trigger);
+    handles.push(attach(trigger, JSON.stringify({ part: 'trigger', menuKey: 'menu-1', open: true }), createFakeTwin().twin));
+    const errors: string[] = [];
+    const onError = (event: ErrorEvent): void => {
+      errors.push(event.message);
+      event.preventDefault();
+    };
+    window.addEventListener('error', onError);
+    const highlight = input.getAttribute('aria-activedescendant');
+    const reports = fake.reports.length;
+    for (const target of [input, trigger]) {
+      target.focus();
+      target.dispatchEvent(new Event('keydown', { bubbles: true, cancelable: true }));
+    }
+    window.removeEventListener('error', onError);
+
+    expect([errors, document.activeElement === trigger, input.getAttribute('aria-activedescendant') === highlight, fake.reports.length - reports]).toEqual([[], true, true, 0]);
+  });
+
   // KEY-26 (useMenuFilterKeyDown.ts:179-192): Shift+Tab in the input asks C# to close with focus-out.
   it('port: Shift+Tab in the input reports a focus-out close', async () => {
     const { input, fake } = await openFilterMenu();
