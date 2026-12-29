@@ -236,6 +236,29 @@ interface PressedControl {
 }
 
 /**
+ * Gets the target of an event every input of the page hears.
+ * @param event The event.
+ * @returns The target.
+ */
+function targetOnPage(event: Event): Element | null {
+  const target = event.target as Element | null;
+  // `getTarget` has the browser list all the elements around the target, and the document sees another target only in front of a shadow root.
+  return target?.shadowRoot ? (getTarget(event) as Element | null) : target;
+}
+
+// The reset button under a click, looked for once for all the inputs of the page.
+const resets = new WeakMap<Event, HTMLButtonElement | HTMLInputElement | null>();
+
+function resetAt(click: Event, target: Element | null): HTMLButtonElement | HTMLInputElement | null {
+  let reset = resets.get(click);
+  if (reset === undefined) {
+    reset = closest(target, 'button[type="reset"], input[type="reset"]') as HTMLButtonElement | HTMLInputElement | null;
+    resets.set(click, reset);
+  }
+  return reset;
+}
+
+/**
  * Ends a press on the control it began on, or on none, where another one is under the point by the mouse events that follow. The window
  * listens, since a render can replace the input too.
  * @param win The control's window.
@@ -1562,13 +1585,20 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // a popup the session has opened, or counts as opening, is mounted meanwhile, and its Escape is not the closed one's.
   const opensForEscape = (): boolean => !options.inline && isOpenForEscapeAt(element);
   const onKeyDownCapture = (event: KeyboardEvent): void => {
-    if (isKeyless(event) || keepWaiting(event)) {
+    if (isKeyless(event)) {
       return;
     }
-    actedSince ||= getTarget(event) === element;
+    // Each input of a page hears every key, so one that goes elsewhere may cost it no search of the page.
+    if (targetOnPage(event) !== element) {
+      tabbedIn &&= MODIFIERS.has(event.key);
+      return;
+    }
+    if (keepWaiting(event)) {
+      return;
+    }
+    actedSince = true;
     tabbedIn &&= MODIFIERS.has(event.key);
     if (
-      getTarget(event) === element &&
       options.highlighted != null &&
       (!channel.synchronous || !isOpenAt(element) || listShownHighlight(element) === 'opening') &&
       (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
@@ -1580,7 +1610,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     ) {
       fillAwaited = true;
     }
-    if (getTarget(event) === element && !channel.synchronous && !options.insidePopup) {
+    if (!channel.synchronous && !options.insidePopup) {
       if (event.key === 'Escape' && !options.inline && (isMounted() || opensForEscape())) {
         escapeCloses = true;
       } else if (isVerticalArrow(event.key) && !isOpenAt(element)) {
@@ -1974,16 +2004,19 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   const movedByRenders = (target: Element | null): HTMLElement | null => {
     const list = options.listId ? doc.getElementById(options.listId) : null;
     const item = list === null ? null : itemOf(list, target);
+    if (item !== null || !options.chipsId) {
+      return item;
+    }
     const button = closest(target, 'button, [role="button"]') as HTMLElement | null;
-    return item ?? (button !== null && chipOf(button) !== null ? button : null);
+    return button !== null && chipOf(button) !== null ? button : null;
   };
   const chipOf = (button: Element): Element | null => {
     const chips = (button as ComboboxElement)[ownWaitKey] === true && options.chipsId ? doc.getElementById(options.chipsId) : null;
     return chips === null ? null : (chipIdsOf(chips).map((id) => doc.getElementById(id)).find((chip) => contains(chip, button)) ?? null);
   };
   const saysOf = (control: Element): string => spokenText(chipOf(control) ?? control);
-  const notePressed = (event: PointerEvent): void => {
-    const control = channel.synchronous || event.button !== 0 || event.isPrimary === false ? null : movedByRenders(getTarget(event) as Element | null);
+  const notePressed = (event: PointerEvent, target: Element | null): void => {
+    const control = channel.synchronous || event.button !== 0 || event.isPrimary === false ? null : movedByRenders(target);
     if (control !== null) {
       const around = (chipOf(control) === null ? options.listId : options.chipsId)!;
       const likes = (): HTMLElement[] => [...(doc.getElementById(around)?.querySelectorAll<HTMLElement>(control.localName) ?? [])].filter((other) => movedByRenders(other) === other);
@@ -1992,7 +2025,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   };
 
   const onDocumentClick = (event: MouseEvent): void => {
-    const target = getTarget(event) as Element | null;
+    const target = targetOnPage(event);
     if (tapsItem && !running) {
       tapsItem = false;
       dropKeysBeforeItem(target);
@@ -2008,7 +2041,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     }
     // The keys that wait would choose over the reset of the input's form, as over Clear and a chip's remove button, which end the
     // wait themselves (`waitEndKey`). Any other click leaves the Enter before it its choice, as Base UI's has run by then.
-    const reset = closest(target, 'button[type="reset"], input[type="reset"]') as HTMLButtonElement | HTMLInputElement | null;
+    const reset = resetAt(event, target);
     // An input in its popup is outside the root's form, which it can't tell then.
     if (reset?.form != null && (reset.form === element.form || options.insidePopup === true)) {
       (element as ComboboxElement)[waitEndKey]?.();
@@ -2078,7 +2111,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   };
   // The person has left, and now the application moves the focus on: the keys that wait are not this input's any more.
   const onDocumentFocusIn = (event: FocusEvent): void => {
-    if (left !== null && !personMoves && !running && getTarget(event) !== element) {
+    if (left !== null && !personMoves && !running && targetOnPage(event) !== element) {
       dropKeys();
       leaveBehindKeys();
     }
@@ -2109,9 +2142,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   };
   const stopPressEnd = (): void => ['pointerup', 'pointercancel'].forEach((type) => doc.defaultView?.removeEventListener(type, onPressEnd, true));
   const onPointerDownCapture = (event: PointerEvent): void => {
-    notePressed(event);
-    const pressed = getTarget(event) as Element | null;
-    if (contains(element, pressed)) {
+    const pressed = targetOnPage(event);
+    notePressed(event, pressed);
+    if (pressed === element) {
       pressedOutside = null;
       tabbedIn = false;
     } else {

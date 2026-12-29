@@ -56,6 +56,50 @@ function setupInput(value = '', overrides: Partial<ComboboxOptions> = {}, synchr
   return { input, fake, handle };
 }
 
+// The review of 2026-12-29: each input hears every key and press of the page.
+describe.each([['WebAssembly', true], ['Server', false]] as const)('port: on a page with many inputs, on %s', (_, synchronous) => {
+  it.each([
+    ['a letter', (at: Element) => at.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true }))],
+    ['an Escape', (at: Element) => at.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))],
+    ['a press', (at: Element) => at.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, isPrimary: true, pointerType: 'mouse' }))],
+    ['a click', (at: Element) => at.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))],
+  ])('%s elsewhere has none of them search the page', (__, act) => {
+    const around = document.createElement('div');
+    around.innerHTML = '<div><div><div><button type="button">Elsewhere</button></div></div></div>';
+    document.body.append(around);
+    const searches = (): number => {
+      // The list of all the elements around the target, those that are asked for a selector, and the popups that are asked for the input.
+      const spies = [vi.spyOn(Event.prototype, 'composedPath'), vi.spyOn(Element.prototype, 'matches'), vi.spyOn(Map.prototype, 'values')];
+      act(around.querySelector('button')!);
+      const count = spies.reduce((sum, spy) => sum + spy.mock.calls.length, 0);
+      spies.forEach((spy) => spy.mockRestore());
+      return count;
+    };
+    const add = (count: number): void => Array.from({ length: count }).forEach(() => setupInput('', { listId: 'the-list' }, synchronous));
+    add(2);
+    const few = searches();
+    add(10);
+
+    expect(searches()).toBe(few);
+  });
+
+  it('an input in a shadow root still hears its own keys', { tags: ['coverage'] }, () => {
+    const { input } = setupInput('', { listId: 'the-list', autoHighlight: 'input-change' }, synchronous);
+    const host = document.createElement('div');
+    document.body.append(host);
+    host.attachShadow({ mode: 'open' }).append(input);
+    typeInto(input, 'l');
+
+    // On Server the letter behind an Enter waits with it, for the first match of the text.
+    const [, behind] = ['Enter', 'x'].map((key) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, composed: true });
+      input.dispatchEvent(event);
+      return event;
+    });
+    expect(behind!.defaultPrevented).toBe(!synchronous);
+  });
+});
+
 // ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script": C# never heard of the text, so the list stayed the whole one.
 describe.each([['WebAssembly', true], ['Server', false]] as const)('port: a text typed before the input\'s handle attached, on %s', (_, synchronous) => {
   function lateInput(text: string): HTMLInputElement {
