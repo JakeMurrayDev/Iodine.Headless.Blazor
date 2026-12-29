@@ -3,7 +3,7 @@
 // with stubbed sizes (the Tabs `layout()` precedent), the internal backdrop's cut-out, the anchored lock's width test, the
 // trigger-change report and the composite keys' stop (a mark for the composites around the popup since 2026-12-01). Each
 // case builds the DOM C# renders and attaches as the twin would.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
 
 // `positioning`'s reader stands in for an attached Positioner: the rendered physical side is the attribute the test sets.
@@ -1345,6 +1345,23 @@ describe('the trigger guards', () => {
     handle.update(JSON.stringify({ ...triggerOptions, trigger: { ...triggerOptions.trigger, answered: 1, answeredClose: true } }));
 
     expect(claims).toEqual({ claimed: 1, released: 0 });
+  });
+
+  // The guard of a popup that closed a moment ago, which C#'s next render takes off the page: C# finds the popup closed, and relays nothing.
+  it('port: on Server, a guard close that found the popup closed already releases the session\'s close with its answer', () => {
+    const rendered = renderGuards();
+    const twin = createFakeTwin();
+    const handle = attachTo(rendered.trigger, triggerOptions, twin);
+    onTestFinished(() => {
+      session.open = true;
+    });
+    session.open = false;
+
+    rendered.preGuard.focus();
+    expect(claims).toEqual({ claimed: 1, released: 0 });
+    handle.update(JSON.stringify({ ...triggerOptions, trigger: { ...triggerOptions.trigger, answered: 1, answeredClose: true } }));
+
+    expect(claims).toEqual({ claimed: 1, released: 1 });
   });
 
   it('port: on Server, focusing the pre-guard names it, focuses the tabbable before the trigger and reports the guard', () => {

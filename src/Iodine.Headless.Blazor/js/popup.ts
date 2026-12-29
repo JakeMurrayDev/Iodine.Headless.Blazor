@@ -1171,9 +1171,11 @@ function attachTrigger(trigger: HTMLElement, initial: PopupOptions, channel: Twi
       if ((options.answered ?? 0) !== answered) {
         answered = options.answered ?? 0;
         // A committed close keeps the claim until the session's relay brings the closed state, which clears it (the answer
-        // can reach the page before the closing render); the last canceled one releases it.
-        if (options.answeredClose !== true && answered >= sent) {
-          releaseClaim?.(false);
+        // can reach the page before the closing render); the last canceled one releases it. So does one that found the popup
+        // closed already, as nothing is relayed then (ADR 04 Amendments 2026-12-29, "the keys behind a press that shows no popup yet").
+        const closed = options.answeredClose === true;
+        if (answered >= sent && !(closed && sessionToken !== null && getSession(sessionToken)?.open === true)) {
+          releaseClaim?.(closed);
           releaseClaim = null;
         }
       }
