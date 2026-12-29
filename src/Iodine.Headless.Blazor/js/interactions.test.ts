@@ -9078,6 +9078,30 @@ describe('a key that waited, run on a control that takes no text', () => {
     expect((document.getElementById('field') as HTMLInputElement).value).toBe(expected);
   });
 
+  // A fraction: Firefox goes to the next number it counts from `min`, or from the value in the markup. Measured with real keys on 2026-12-30.
+  it.each([
+    ['Chromium', { blink: true }, 'min="1"', '1.5', 'ArrowUp', '2.5'],
+    ['Safari', { webkit: true }, 'min="1"', '1.5', 'ArrowUp', '2.5'],
+    ['Firefox', { gecko: true }, 'min="1"', '1.5', 'ArrowUp', '2'],
+    ['Chromium', { blink: true }, 'min="1"', '1.5', 'ArrowDown', '1'],
+    ['Firefox', { gecko: true }, 'min="1"', '1.5', 'ArrowDown', '1'],
+    ['Chromium', { blink: true }, '', '1.5', 'ArrowUp', '2.5'],
+    ['Firefox', { gecko: true }, '', '1.5', 'ArrowUp', '2.5'],
+    ['Firefox', { gecko: true }, 'min="0" max="1"', '0.2', 'ArrowUp', '1'],
+    ['Chromium', { blink: true }, '', '1.1', 'ArrowDown', '0.1'],
+    ['Firefox', { gecko: true }, '', '0.1', 'ArrowUp', '1.1'],
+    ['Firefox', { gecko: true }, 'min="0"', '0.1', 'ArrowDown', '0'],
+    ['Chromium', { blink: true }, 'max="5.5"', '8', 'ArrowDown', '5.5'],
+    ['Firefox', { gecko: true }, 'max="5.5"', '8', 'ArrowDown', '5'],
+    ['Safari', { webkit: true }, 'min="1"', '0.1', 'ArrowUp', '1'],
+  ])('port: a number without a step in %s (%o, %s) goes from %s, with %s, to %s', async (_, flags, attributes, value, name, expected) => {
+    document.body.innerHTML = `<input id="field" type="number" step="any" ${attributes} value="${value}">`;
+
+    await runIn(flags, 'field', name);
+
+    expect((document.getElementById('field') as HTMLInputElement).value).toBe(expected);
+  });
+
   it('port: an arrow leaves the only radio of a group as it is', { tags: ['coverage'] }, async () => {
     document.body.innerHTML = '<input type="radio" name="a" id="one"><input type="radio" name="b" id="two">';
 
@@ -9091,6 +9115,18 @@ describe('a key that waited, run on a control that takes no text', () => {
     ['number', '', '1', 'ArrowDown', '0'],
     ['number', 'max="1"', '1', 'ArrowUp', null],
     ['number', 'readonly', '1', 'ArrowUp', null],
+    // Every Blazor InputNumber has no step of its own. The three browsers agree on a whole number, and on an empty field.
+    ['number', 'step="any"', '5', 'ArrowUp', '6'],
+    ['number', 'step="any"', '5', 'ArrowDown', '4'],
+    ['number', 'step="any"', '0', 'ArrowDown', '-1'],
+    ['number', 'step="any"', '', 'ArrowUp', '1'],
+    ['number', 'step="any"', '', 'ArrowDown', '-1'],
+    ['number', 'step="any" max="5"', '5', 'ArrowUp', null],
+    ['number', 'step="any" min="0"', '0', 'ArrowDown', null],
+    ['number', 'step="any" min="3"', '', 'ArrowUp', '3'],
+    ['number', 'step="any" max="2"', '5', 'ArrowDown', '2'],
+    ['number', 'step="any" max="2"', '5', 'ArrowUp', null],
+    ['number', 'step="any" readonly', '5', 'ArrowUp', null],
     ['range', '', '50', 'ArrowUp', '51'],
     ['range', '', '50', 'ArrowRight', '51'],
     ['range', 'step="7"', '49', 'ArrowLeft', '42'],

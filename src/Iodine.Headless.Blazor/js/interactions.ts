@@ -10261,6 +10261,11 @@ function chooseRadio(radio: HTMLInputElement, forward: boolean): void {
   }
 }
 
+function numberOf(text: string, otherwise: number): number {
+  const number = parseFloat(text);
+  return Number.isFinite(number) ? number : otherwise;
+}
+
 // The keys of a number field and of the browser's own slider. The input itself keeps to its limits and its steps.
 function stepValue(input: HTMLInputElement, key: string): void {
   const slides = input.type === 'range';
@@ -10268,7 +10273,6 @@ function stepValue(input: HTMLInputElement, key: string): void {
     return;
   }
   const before = input.value;
-  const numberOf = (text: string, otherwise: number): number => (Number.isFinite(parseFloat(text)) ? parseFloat(text) : otherwise);
   const min = numberOf(input.min, 0);
   const max = numberOf(input.max, 100);
   // `step="any"`, measured on 2026-12-30: 1 in Firefox. Elsewhere an arrow goes a hundredth of the range, and a page has no least step.
@@ -10289,11 +10293,33 @@ function stepValue(input: HTMLInputElement, key: string): void {
     } else if (slides) {
       const step = stepless ? (max - min) / 100 : 1;
       moveBy(forward ? step : -step);
+    } else {
+      stepFreely(input, forward);
     }
   }
   if (input.value !== before) {
     input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+}
+
+// ADR 04 Amendments 2026-12-30, "an arrow in a number field without a step": every Blazor InputNumber has `step="any"`, where `stepUp` throws and the
+// browser's arrow goes by 1. It ends at `min` and at the last whole step below `max`, counted from `min` or the value in the markup. Firefox goes to
+// the next number so counted; in the others a value outside the limits goes to the nearer one.
+function stepFreely(input: HTMLInputElement, up: boolean): void {
+  const { gecko } = platform.engine;
+  const min = numberOf(input.min, -Infinity);
+  const max = numberOf(input.max, Infinity);
+  const start = Number.isFinite(min) ? min : numberOf(input.defaultValue, 0);
+  const last = Number.isFinite(max) ? start + Math.floor(max - start) : max;
+  const at = numberOf(input.value, 0);
+  const past = gecko ? at - start - Math.floor(at - start) : 0;
+  let next = Number(Math.max(min, Math.min(last, up ? at + 1 - past : at - (past || 1))).toFixed(12));
+  if (!gecko && (up ? at < min : at > max)) {
+    next = up ? min : max;
+  }
+  if (!(gecko && min > last) && (input.value === '' || (up ? next > at : next < at))) {
+    input.value = String(next);
   }
 }
 
