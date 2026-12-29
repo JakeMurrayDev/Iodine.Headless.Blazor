@@ -4998,6 +4998,9 @@ function replayOn(target: HTMLElement, state: ListState, event: KeyboardEvent): 
   } else if (runs && key === 'Enter' && (isButtonElement(target) || isValidLinkElement(target))) {
     // Enter on a native button or a link is the browser's own click, which a dispatched key does not make.
     target.click();
+  } else if (runs && key === ' ' && (isButtonElement(target) || hasButtonHandle(target))) {
+    // So is a Space's, whose keyup the hold prevented (preventSpaceClick). An item prevents the keydown: it acts on that.
+    target.click();
   }
 }
 
@@ -5186,6 +5189,12 @@ function goesAheadOfFocus(state: ListState, handle: ListHandle, event: KeyboardE
 function holdPressedKey(state: ListState, handle: ListHandle, event: KeyboardEvent, isFloating: boolean): boolean {
   if (replayedKeys.get(event)?.list === state || isComposingKey(event) || !enabledOf(handle.list())) {
     return false;
+  }
+  // A Space held down is one press on a trigger, which makes its click as the key comes up.
+  if (event.repeat && event.key === ' ' && event.target === handle.element && !isFloating && state.heldKeys.at(-1)?.event.key === ' ') {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    return true;
   }
   const activates = activatesItem(event);
   let trigger: AttachedElement | null = null;

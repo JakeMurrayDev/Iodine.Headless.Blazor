@@ -5266,6 +5266,24 @@ describe('list navigation rows without a Base UI title (port)', () => {
       }
     });
 
+    // The browser makes the click of a Space from its keyup, which the hold prevents, and makes one however long the Space is held down.
+    it.each(open)('port: after %s a Space asks the closed trigger for the open once C# declined that open, as an Enter does', async (_, request) => {
+      const { harness, chosen, commit } = pending({ selectedIndex: 0 });
+      request(harness);
+      const keys = [keyDown(harness.reference, ' '), keyDown(harness.reference, ' ', { repeat: true }), keyDown(harness.reference, ' ', { repeat: true })];
+      expect(keys.map((event) => event.defaultPrevented)).toEqual([true, true, true]);
+      keyDown(harness.reference, 'ArrowDown');
+      keyDown(harness.reference, 'Enter');
+      const asked = harness.popup.changes.length;
+      harness.popup.updateSession({ session: { answered: 1, ran: Number.MAX_SAFE_INTEGER } });
+      expect([harness.popup.changes.slice(asked).map((change) => change.open), chosen]).toEqual([[true], []]);
+
+      commit();
+      await waitFor(() => {
+        expect(chosen).toEqual(['item-1']);
+      });
+    });
+
     // The independent review of 2026-12-23: a focus that came back from Blazor's dialog of a lost connection closed the Select C#
     // had just opened, and the page heard of both at once. The keys ran on the closed button: the first arrow opened the list
     // again, and the Enter chose an item one short of the person's.
