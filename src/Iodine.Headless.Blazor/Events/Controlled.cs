@@ -293,14 +293,14 @@ public sealed class Controlled<T>
 
     private async Task<bool> NotifySlowAsync(T value, ChangeEventDetails details, EventCallback<ValueChangeEventArgs<T>> onValueChange)
     {
-        await SynchronousPart(onValueChange.InvokeAsync(new ValueChangeEventArgs<T>(value, details)));
+        await ConsumerTasks.SynchronousPart(onValueChange.InvokeAsync(new ValueChangeEventArgs<T>(value, details)), owner);
         return !details.IsCanceled;
     }
 
     private async Task CommitSlowAsync(T value, EventCallback<T> valueChanged)
     {
         answered = false;
-        await SynchronousPart(valueChanged.InvokeAsync(value));
+        await ConsumerTasks.SynchronousPart(valueChanged.InvokeAsync(value), owner);
         SetValueIfUncontrolled(value);
         HoldUntilAnswered(value);
     }
@@ -361,25 +361,6 @@ public sealed class Controlled<T>
         }
 
         return false;
-    }
-
-    // ADR 16 rule 7: the two requests' halves await this instead of holding the callback's task in a local, which a Debug
-    // build hoists into their state machines (16 B per keystroke in combobox.virtualize.spec.ts's budget on Server).
-    /// <summary>Returns what a request waits for of a consumer callback: its synchronous part only.</summary>
-    /// <param name="callback">The task the consumer's callback returned.</param>
-    /// <returns>
-    /// <paramref name="callback"/> when it has completed, so a failure of its synchronous part fails the request; otherwise a
-    /// completed task, after handing the rest to the dispatch that started the request or to this value's owner.
-    /// </returns>
-    private Task SynchronousPart(Task callback)
-    {
-        if (callback.IsCompleted)
-        {
-            return callback;
-        }
-
-        ConsumerTasks.Defer(callback, owner);
-        return Task.CompletedTask;
     }
 
     // Base UI compares JSON serializations (EVD-EDGE-02/03), which the port cannot produce for an arbitrary T without

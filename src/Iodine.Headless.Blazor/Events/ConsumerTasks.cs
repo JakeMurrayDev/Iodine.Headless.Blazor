@@ -142,6 +142,26 @@ internal static partial class ConsumerTasks
         _ = owner is null ? ObserveUnownedAsync(rest, context) : ObserveOwnedAsync(rest, owner);
     }
 
+    // ADR 16 rule 7: a caller awaits this instead of holding the callback's task in a local, which a Debug build hoists into its
+    // state machine (16 B per keystroke in combobox.virtualize.spec.ts's budget on Server).
+    /// <summary>Returns what the library waits for of a consumer callback: its synchronous part only.</summary>
+    /// <param name="callback">The task the consumer's callback returned.</param>
+    /// <param name="owner">The owner of the request, or <see langword="null"/> for none.</param>
+    /// <returns>
+    /// <paramref name="callback"/> when it has completed, so a failure of its synchronous part fails the caller; otherwise, a
+    /// completed task, after handing the rest to <see cref="Defer"/>.
+    /// </returns>
+    public static Task SynchronousPart(Task callback, IConsumerTaskOwner? owner)
+    {
+        if (callback.IsCompleted)
+        {
+            return callback;
+        }
+
+        Defer(callback, owner);
+        return Task.CompletedTask;
+    }
+
     /// <summary>Runs <paramref name="start"/> inside a scope.</summary>
     /// <typeparam name="TArg">The type of the argument.</typeparam>
     /// <param name="start">The call that may run consumer callbacks, such as a popup store's open change for a request.</param>

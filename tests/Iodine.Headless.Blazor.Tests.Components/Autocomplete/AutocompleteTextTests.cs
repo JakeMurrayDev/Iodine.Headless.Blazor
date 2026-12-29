@@ -117,6 +117,60 @@ public sealed class AutocompleteTextTests : IDisposable
             changes);
     }
 
+    // ADR 05 Amendments 2026-12-01: AutocompleteRoot.tsx:82-88 calls onValueChange and goes on, so the text is stored in the change's own
+    // event. The binding used to wait for the whole handler: its first await rendered the page with the text from before the letter.
+    [Theory(DisplayName = "port: a text typed while an asynchronous OnValueChange runs stays in an autocomplete bound with @bind-Value")]
+    [Trait("Requirement", "AUT-EVT-02")]
+    [Trait("Requirement", "EVD-ALG-03")]
+    [InlineData(AutocompleteMode.List)]
+    [InlineData(AutocompleteMode.Both)]
+    public async Task A_text_typed_while_an_asynchronous_OnValueChange_runs_stays(AutocompleteMode mode)
+    {
+        Dictionary<string, TaskCompletionSource> searches = new() { ["a"] = new(), ["ap"] = new() };
+        IRenderedComponent<AutocompleteBoundHost> cut = test.Context.Render<AutocompleteBoundHost>(p => p
+            .Add(x => x.Mode, mode)
+            .Add(x => x.Search, args => searches[args.Value].Task));
+
+        await TypeAsync(cut, "a");
+        Assert.Equal(("a", "a"), (cut.Instance.Text, cut.Instance.Root!.Store.State.InputValue));
+
+        // The second search ends before the first.
+        await TypeAsync(cut, "ap");
+        await cut.InvokeAsync(searches["ap"].SetResult);
+        Assert.Equal(("ap", "ap"), (cut.Instance.Text, cut.Instance.Root.Store.State.InputValue));
+
+        await cut.InvokeAsync(searches["a"].SetResult);
+        Assert.Equal(("ap", "ap"), (cut.Instance.Text, cut.Instance.Root.Store.State.InputValue));
+        Assert.Contains("\"value\":\"ap\"", test.LastInputOptions(), StringComparison.Ordinal);
+    }
+
+    [Theory(DisplayName = "port: the failure of an autocomplete's change callback reaches its error boundary, before its first await and behind it")]
+    [Trait("Requirement", "ADR16-8")]
+    [Trait("Requirement", "AUT-EVT-02")]
+    [Trait("Coverage", "release-readiness")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_failure_of_an_autocompletes_change_callback_reaches_its_error_boundary(bool behindAnAwait)
+    {
+        TaskCompletionSource search = new();
+        IRenderedComponent<RecordingErrorBoundary> cut = test.Context.Render<RecordingErrorBoundary>(p => p.AddChildContent<AutocompleteBoundHost>(host => host
+            .Add(x => x.Search, async _ =>
+            {
+                if (behindAnAwait)
+                {
+                    await search.Task;
+                }
+
+                throw new InvalidOperationException("The search failed on purpose.");
+            })));
+
+        await TypeAsync(cut, "a");
+        await cut.InvokeAsync(search.SetResult);
+
+        cut.WaitForAssertion(() => Assert.Single(cut.Instance.Errors), TimeSpan.FromSeconds(5));
+        Assert.Equal("The search failed on purpose.", cut.Instance.Errors[0].Message);
+    }
+
     private Task TypeAsync<TComponent>(IRenderedComponent<TComponent> cut, string text)
         where TComponent : Microsoft.AspNetCore.Components.IComponent
     {

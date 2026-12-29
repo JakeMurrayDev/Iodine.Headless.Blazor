@@ -1,0 +1,34 @@
+@namespace Iodine.Headless.Blazor.Tests.Components
+@* An application's page: the text bound with `@bind-Value`, and an `OnValueChange` of its own beside the binding that a test can
+   hold. As on every page, the handler's first await renders the page. *@
+<AutocompleteRoot TValue="string" @ref="Root" Items="s_items" Mode="Mode" DefaultOpen="true" @bind-Value="Text" OnValueChange="args => Search(args)">
+    <AutocompleteInput data-testid="input" />
+    <AutocompletePortal>
+        <AutocompletePositioner>
+            <AutocompletePopup>
+                <AutocompleteList TValue="string">
+                    <ItemContent>
+                        <AutocompleteItem TValue="string" Value="@context.Value" data-testid="@("item-" + context.Value)" @key="context.Value">@context.Value</AutocompleteItem>
+                    </ItemContent>
+                </AutocompleteList>
+            </AutocompletePopup>
+        </AutocompletePositioner>
+    </AutocompletePortal>
+</AutocompleteRoot>
+
+@code {
+    private static readonly string[] s_items = ["apple", "banana", "cherry"];
+
+    [Parameter]
+    public AutocompleteMode Mode { get; set; }
+
+    /// <summary>Gets or sets the application's own <c>OnValueChange</c>.</summary>
+    [Parameter]
+    public Func<ValueChangeEventArgs<string>, Task> Search { get; set; } = static _ => Task.CompletedTask;
+
+    /// <summary>Gets the rendered root.</summary>
+    public AutocompleteRoot<string>? Root { get; private set; }
+
+    /// <summary>Gets the text the application holds.</summary>
+    public string Text { get; private set; } = string.Empty;
+}
