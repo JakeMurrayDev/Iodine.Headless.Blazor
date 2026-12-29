@@ -386,6 +386,20 @@ const IN_FOCUS_FRAME: typeof REOPENED = [
   ['Menubar', { case: 'menubar' }, 'Enter Tab Space', { open: false, changes: 2, focus: 'check', checked: true }],
 ];
 
+// ADR 04 Amendments 2026-12-29, "a new search behind a choice on a closed list": the letter between ends the search. On Server the next one started
+// from the item selected before the first letter, and chose the same item again.
+const SEARCHED_AGAIN: typeof REOPENED = [
+  ['Select', { case: 'select' }, '~ l b l', { open: false, ran: 'Lima:none Lisbon:none' }],
+  ['Select', { case: 'select' }, 'l b l', { open: false, ran: 'Lima:none Lisbon:none' }],
+];
+
+// ADR 04 Amendments 2026-12-29, "a Space behind a letter that matches nothing": no item begins with the letter, so the Space opens the list. On Server
+// it was lost while the closed list was on its way, the arrow opened the list, and the Enter chose the item before.
+const BEHIND_NO_MATCH: typeof REOPENED = [
+  ['Select', { case: 'select' }, 'z Space ArrowDown Enter', { open: false, ran: 'Oslo:item-press' }],
+  ['Select', { case: 'select' }, 'l z Space ArrowDown Enter', { open: false, ran: 'Lima:none Lisbon:item-press' }],
+];
+
 // These 1.0.0-rc.2 has right on Server too (ADR 11 Amendments 2026-12-01); every other row on WebAssembly alone.
 const RIGHT_BEFORE = new Set([
   'Menu: Enter ~ Shift+Tab Shift+Tab Tab Enter',
@@ -410,6 +424,7 @@ const OWN_SPEEDS = new Map<string, readonly (readonly [number, number])[]>([
   ['Menu: Enter ~ @trigger @trigger ArrowDown Enter', [[75, 75], [75, 100], [100, 100]]],
   ['Menu: Enter ~ @trigger @trigger Tab Space', [[75, 50], [110, 100]]],
   ['Select: Enter ~ Shift+Tab @trigger', [[60, 75], [75, 75], [90, 100]]],
+  ['Select: ~ l b l', [[30, 50], [30, 100], [60, 100], [75, 100]]],
 ]);
 
 // The time between two steps and the delay each way, in ms.
@@ -420,6 +435,7 @@ const ROWS = [
   ...[...REMOVED_BY_CLOSE, ...KEPT_OPEN, ...NOT_RENDERED].map((row) => [row, [[30, 75], [75, 100], [110, 100]]] as const),
   ...TYPED_BEFORE.map((row) => [row, [[30, 75], [75, 100], [110, 150]]] as const),
   ...IN_FOCUS_FRAME.map((row) => [row, [[330, 40], [350, 40]]] as const),
+  ...[...SEARCHED_AGAIN, ...BEHIND_NO_MATCH].map((row) => [row, [[30, 50], [30, 100], [60, 100], [75, 50], [75, 100]]] as const),
   ...TABBED_BEHIND_CLOSE.map((row) => [row, [[40, 50], [75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),
   ...KEYS_BEHIND_OUTSIDE.map((row) => [row, [[75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),
   ...BEHIND_SUBMISSION.map((row) => [row, [[58, 100], [98, 50], [110, 100]]] as const),
@@ -590,6 +606,42 @@ for (const [pace, delay] of [[30, 75], [75, 100], [110, 100]] as const) {
     expect([await page.getByTestId('menu').count(), await fixture.getAttribute('data-open-changes')]).toEqual([0, '']);
   });
 }
+// ADR 04 Amendments 2026-12-29, "a Tab in the frame before a submenu takes the focus": on Server the submenu closed alone, and its trigger kept the
+// focus. That frame is too short to meet at a pace, so the page's frames wait for the Tab.
+test('port: Menu: a Tab in the frame before a submenu takes the focus leaves the menus', async ({ page, mode }) => {
+  test.skip(mode !== 'server', 'in Base UI the frame comes with the key, and the item takes the focus back');
+  await page.goto(`/${mode}/form-comparison?case=menu`);
+  await expect(page.locator('[data-fixture="form-comparison"][data-interactive="true"][data-attached="true"][data-trigger-attached="true"]')).toBeAttached();
+  await page.getByTestId('trigger').focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menuitem').first()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  const share = page.getByTestId('share');
+  await expect(share).toBeFocused();
+  const release = await page.evaluateHandle(() => {
+    const { requestAnimationFrame, cancelAnimationFrame } = window;
+    const held: FrameRequestCallback[] = [];
+    window.requestAnimationFrame = (callback) => held.push(callback);
+    window.cancelAnimationFrame = (id) => {
+      held[id - 1] = () => {};
+    };
+    return () => {
+      Object.assign(window, { requestAnimationFrame, cancelAnimationFrame });
+      held.forEach((callback) => requestAnimationFrame(callback));
+    };
+  });
+  await page.keyboard.press('ArrowRight');
+  await expect(page.getByRole('menuitem', { name: 'Mail' })).toHaveAttribute('data-highlighted');
+  await expect(share).toBeFocused();
+  await page.keyboard.press('Tab');
+  await release.evaluate((run) => run());
+  await expect(page.getByTestId('check')).toBeFocused();
+  await expect(page.getByTestId('trigger')).toHaveAttribute('aria-expanded', 'false');
+  // The item takes nothing back.
+  await page.waitForTimeout(500);
+  await expect(page.getByTestId('check')).toBeFocused();
+});
 test.describe('with a finger', () => {
   test.use({ hasTouch: true });
   for (const row of TAPPED) {
