@@ -28,11 +28,29 @@ vi.mock('./positioning', async (importOriginal) => ({
 // Issue 547's titles say whether the trigger's list holds a choice; every other title leaves the list to say it.
 const heldChoice = vi.hoisted(() => ({ value: null as boolean | null }));
 const shownHighlight = vi.hoisted(() => ({ value: null as 'opening' | null }));
+// The placements over the trigger that ended: each lets the list highlight its first item.
+const placed = vi.hoisted(() => ({ count: 0 }));
+function countPlacements(): () => number {
+  const before = placed.count;
+  return () => placed.count - before;
+}
 vi.mock('./composite', async (importOriginal) => {
   const original = await importOriginal<typeof import('./composite')>();
   return {
     ...original,
-    setListPlacement: vi.fn(original.setListPlacement),
+    setListPlacement: vi.fn<typeof original.setListPlacement>((element, placement) => {
+      if (placement !== null) {
+        let highlightsFirst = placement.highlightsFirst;
+        Object.defineProperty(placement, 'highlightsFirst', {
+          get: () => highlightsFirst,
+          set: (value: boolean) => {
+            highlightsFirst = value;
+            placed.count += value ? 1 : 0;
+          },
+        });
+      }
+      original.setListPlacement(element, placement);
+    }),
     endListPlacement: vi.fn(original.endListPlacement),
     hearListMatch: vi.fn(original.hearListMatch),
     listHoldsChoice: (element: Element) => heldChoice.value ?? original.listHoldsChoice(element),
@@ -395,12 +413,12 @@ describe('select module: aligned placement (port titles)', () => {
     const fake = createFakeTwin({ synchronous });
     // C# has joined the order report of the rendered items, unless `overrides` says otherwise.
     const firstItemId = items.length > 0 ? option(items[0]!).id : null;
-    const options = { part: POSITIONER_PART, open: true, mounted: true, alignItemWithTrigger: true, trigger: 0, popup: 1, selectedTextId: 'text-a', firstItemId, ...overrides };
+    const options = { part: POSITIONER_PART, open: true, mounted: true, alignItemWithTrigger: true, highlightItemOnHover: true, trigger: 0, popup: 1, selectedTextId: 'text-a', firstItemId, ...overrides };
     // The trigger as C# renders it (SEL-DOM-04).
     trigger.toggleAttribute('data-placeholder', overrides['hasSelectedValue'] !== true);
+    const placements = countPlacements();
     const handle = attach(positioner, JSON.stringify(options), fake.twin, [trigger, popup]);
     handles.push(handle);
-    const placements = () => fake.reports.filter((report) => report.method === 'OnPlaced').length;
     const update = (next: Record<string, unknown>) => handle.update(JSON.stringify({ ...options, ...next }), [trigger, popup]);
     return { positioner, popup, placements, update };
   }
@@ -739,10 +757,10 @@ describe('select module: aligned placement (port titles)', () => {
     trigger.getBoundingClientRect = () => new DOMRect(100, 200, 160, 40);
     positioner.getBoundingClientRect = () => new DOMRect(110, 240, 180, 120);
     const fake = createFakeTwin();
-    const options = { part: POSITIONER_PART, open: true, mounted: true, alignItemWithTrigger: true, trigger: 0 };
+    const options = { part: POSITIONER_PART, open: true, mounted: true, alignItemWithTrigger: true, highlightItemOnHover: true, trigger: 0 };
+    const placements = countPlacements();
     const handle = attach(positioner, JSON.stringify(options), fake.twin, [trigger]);
     handles.push(handle);
-    const placements = () => fake.reports.filter((report) => report.method === 'OnPlaced').length;
     expect(placements()).toBe(0);
 
     handle.update(JSON.stringify({ ...options, popup: 1 }), [trigger, popup]);
@@ -792,7 +810,8 @@ describe('select module: aligned placement (port titles)', () => {
     positioner.getBoundingClientRect = () => new DOMRect(110, 50, 180, 120);
 
     const fake = createFakeTwin();
-    const options = { part: POSITIONER_PART, open: true, mounted: true, alignItemWithTrigger: true, trigger: 0, popup: 1 };
+    const options = { part: POSITIONER_PART, open: true, mounted: true, alignItemWithTrigger: true, highlightItemOnHover: true, trigger: 0, popup: 1 };
+    const placements = countPlacements();
     const handle = attach(positioner, JSON.stringify(options), fake.twin, [trigger, popup]);
     handles.push(handle);
     const fallbacks = () => fake.reports.filter((report) => report.method === 'OnAlignedChange').length;
@@ -807,7 +826,7 @@ describe('select module: aligned placement (port titles)', () => {
     trigger.getBoundingClientRect = () => new DOMRect(100, 200, 160, 40);
     handle.update(JSON.stringify(options), [trigger, popup]);
     expect(fallbacks()).toBe(1);
-    expect(fake.reports.some((report) => report.method === 'OnPlaced')).toBe(true);
+    expect(placements()).toBe(1);
   });
 
   // SEL-POS-04 (SelectPopup.tsx's `isPinchZoomed`): WebKit alone reports rects of the pinched page.

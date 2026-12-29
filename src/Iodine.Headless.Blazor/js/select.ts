@@ -429,9 +429,8 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
 
   const candidate = (): boolean => Boolean(options.mounted && options.alignItemWithTrigger && !options.touchOpened && !fellBack);
 
-  // SEL-POS-10 (ADR 04 Amendments 2026-12-24, "a Select's first highlight comes with its placement"): on Server C# hears of the placement a
-  // round trip later, so the page highlights the first item itself, and the list's keys wait for the placement that decides it. The
-  // open's render can have come since the last sync.
+  // SEL-POS-10 (ADR 04 Amendments 2026-12-24, "a Select's first highlight comes with its placement"): the page highlights the first item
+  // itself, and the list's keys wait for the placement that decides it. The open's render can have come since the last sync.
   const placement: ListPlacement = {
     awaited: () => {
       const now = asShown();
@@ -716,10 +715,9 @@ function attachPositioner(element: SelectElement, initial: SelectOptions, twinRe
 
       updateArrowVisibility();
 
-      // SEL-POS-10: C# asks list navigation for the first item when nothing is selected or highlighted.
+      // SEL-POS-10: the list highlights its first item when nothing is selected or highlighted.
       placement.highlightsFirst = options.highlightItemOnHover === true;
       endListPlacement(popup);
-      twin.report('OnPlaced', {});
     } finally {
       restoreTransformStyles();
     }

@@ -332,19 +332,7 @@ internal sealed class SelectStore<TValue> : SelectStore, IControlledValueOwner
         // The Select audit's F5 (2026-12-01; the orchestrator's decision: reproduce Base UI): an emptied list reconciles too.
         // Base UI's value registry keeps its length when its items unmount (`delete values[index]`, SelectItem.tsx:72-78), so
         // a map change to an empty map after a non-empty one finds no value and resets it (SelectPositioner.tsx:141-194).
-        Task pending = HighlightFirstItemIfPendingAsync();
-        if (!changed || previousCount == 0 || stale)
-        {
-            return pending;
-        }
-
-        return pending.IsCompletedSuccessfully ? ReconcileAsync() : ReconcileAfterAsync(pending);
-
-        async Task ReconcileAfterAsync(Task first)
-        {
-            await first;
-            await ReconcileAsync();
-        }
+        return !changed || previousCount == 0 || stale ? Task.CompletedTask : ReconcileAsync();
     }
 
     // The Select audit's F4 (2026-12-01; SEL-PTR-08, SEL-PTR-12, SEL-EVT-04): Base UI's single-mode activation closes inside

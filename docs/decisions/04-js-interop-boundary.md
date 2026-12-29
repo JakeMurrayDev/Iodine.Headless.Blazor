@@ -2159,3 +2159,9 @@ Tests: [L3] `focus-manager.test.ts` "a Tab behind an Escape, both ahead of the p
 - *The options count the renders of the guards* (`PopupTriggerOptions.GuardRenders`). A new pair of guards is an update of its own, and the module looks them up again. The field is left out while it is 0.
 
 Tests: [L2] `MenuTriggerGuardTests` and `PopoverFocusTests`, "port: the options of a … trigger tell the guards of a … that opened again from the ones before", red before; [L4] `popup.reopen.spec.ts`, two presses, a pause and a Tab in the three families at three speeds (`@coverage-wasm`).
+
+**2026-12-29, a Select's first highlight is the page's alone (SEL-POS-10; Select; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-24, "a Select's first highlight comes with its placement". C# still heard of the placement and asked for the first item where it knew of no highlight. From the second opening on the popup is placed about a round trip before the session says it is open, so C# hears of the placement before an ArrowUp's highlight on the last item, and its request then moved the highlight to the first: `Enter`, <kbd>Escape</kbd>, ArrowUp, `Enter`, with a pause before each `Enter`, chose Bern for Elis in 36 of 48 runs.
+
+- *C# asks for nothing.* The page knows both, and has made this highlight on both render modes since 2026-12-25. The report `OnPlaced`, whose only use this was, is gone: one message less for each open. The wait for the items' order (issue 261) goes with it, as the page places a popup whose items it has.
+
+Tests: [L3] `select.test.ts`, whose count of the placements reads the list's record instead of the report; [L4] `popup.reopen.spec.ts`, two sequences at three speeds, 18 of 18 Server runs red before (`@coverage-wasm`); `select-nav.spec.ts` "highlights the first item after opening when alignItemWithTrigger is active and no value is selected" stays green with the order report held.

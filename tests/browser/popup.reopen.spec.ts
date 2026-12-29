@@ -293,6 +293,13 @@ const NEW_GUARDS: typeof REOPENED = [
   ['Popover', { case: 'popover' }, 'Enter ~ @trigger @trigger ~ Tab Tab Space', { open: false, changes: 4, focus: 'check', checked: true }],
 ];
 
+// SEL-POS-10 (ADR 04 Amendments 2026-12-29, "a Select's first highlight is the page's alone"): C# heard of the placement before it heard of the
+// highlight the arrow made, and asked for the first item over it.
+const LAST_KEPT: typeof REOPENED = [
+  ['Select', { case: 'select' }, 'Enter ~ Escape ArrowUp ~ Enter', { open: false, ran: 'Elis:item-press', focus: 'trigger' }],
+  ['Select', { case: 'select' }, 'Enter ~ Shift+Tab ArrowUp ~ Enter', { open: false, ran: 'Elis:item-press', focus: 'trigger' }],
+];
+
 // These 1.0.0-rc.2 has right on Server too (ADR 11 Amendments 2026-12-01); every other row on WebAssembly alone.
 const RIGHT_BEFORE = new Set([
   'Menu: Enter ~ @text Enter',
@@ -310,6 +317,7 @@ const RIGHT_BEFORE = new Set([
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
   ...NEW_GUARDS.map((row) => [row, [[40, 50], [75, 50], [110, 100]]] as const),
+  ...LAST_KEPT.map((row) => [row, [[60, 40], [75, 50], [110, 100]]] as const),
   ...TABBED_BEHIND_CLOSE.map((row) => [row, [[40, 50], [75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),
   ...KEYS_BEHIND_OUTSIDE.map((row) => [row, [[75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),
   ...BEHIND_SUBMISSION.map((row) => [row, [[58, 100], [98, 50], [110, 100]]] as const),

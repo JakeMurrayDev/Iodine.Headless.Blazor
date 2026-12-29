@@ -331,7 +331,6 @@ public sealed partial class SelectPositioner : PartBase<SelectPositionerState>
             current.SetScrollArrowVisible(up: true, visibility.Up);
             current.SetScrollArrowVisible(up: false, visibility.Down);
         });
-        twin.Placed += () => _ = InvokeAsync(current.HighlightFirstItemAfterPlacementAsync);
         // The sweep of 2026-12-02 (ADR 05 Amendments 2026-12-02): a report's failure, the consumer's OnOpenChange,
         // onclick or OnValueChange among it, reaches the part instead of a discarded task.
         twin.WindowResized += snapshot => InvokeObserved(() => current.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.WindowResize, snapshot)));
