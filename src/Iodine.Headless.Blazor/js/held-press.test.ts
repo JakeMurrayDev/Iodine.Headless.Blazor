@@ -358,6 +358,56 @@ describe('held-press: a key that waits, and its release', () => {
     expect(key(other, 'keyup').defaultPrevented).toBe(false);
   });
 
+  // An item of a list clicks on the keydown of a Space. A trigger's click has opened the menu by then and focused its first item.
+  it.each([
+    ['as it runs', 0],
+    ['after two repeats', 2],
+  ])('port: on Server a Space still down %s, behind a held press, opens a menu and chooses nothing of it', async (_, repeats) => {
+    const { button } = setUp();
+    const opener = show(document.createElement('button'), 300);
+    const item = show(Object.assign(document.createElement('div'), { role: 'menuitem', tabIndex: -1 }), 400);
+    handles.push(attachButton(item, JSON.stringify({ disabled: false, native: false, composite: true }), createFakeTwin().twin));
+    let chosen = 0;
+    item.addEventListener('click', () => (chosen += 1));
+    opener.addEventListener('click', () => item.focus());
+    button.addEventListener('click', () => opener.focus());
+    heldChoice.value = true;
+    down(button);
+    up(button, button);
+    key(button, 'keydown');
+    for (let i = 0; i < repeats; i += 1) {
+      key(button, 'keydown', ' ', true);
+    }
+    heldChoice.value = false;
+    await frames();
+    expect(document.activeElement).toBe(item);
+
+    key(item, 'keydown', ' ', true);
+    key(item, 'keydown', ' ', true);
+    key(item, 'keyup');
+    expect(chosen).toBe(0);
+
+    // The next Space is the item's.
+    key(item, 'keydown');
+    key(item, 'keyup');
+    expect(chosen).toBe(1);
+  });
+
+  it('port: on Server a Space still down after it ran in a text goes on typing', async () => {
+    const { button } = setUp();
+    const notes = show(document.createElement('input'), 300);
+    button.addEventListener('click', () => notes.focus());
+    heldChoice.value = true;
+    down(button);
+    up(button, button);
+    key(button, 'keydown');
+    heldChoice.value = false;
+    await frames();
+
+    expect(notes.value).toBe(' ');
+    expect(key(notes, 'keydown', ' ', true).defaultPrevented).toBe(false);
+  });
+
   it('port: on Server a Space held down behind a held press types its spaces into a text, and other keys repeat', async () => {
     const { button } = setUp();
     const notes = show(document.createElement('input'), 300);

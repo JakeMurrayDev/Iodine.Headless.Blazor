@@ -197,6 +197,8 @@ const pressHolds = new WeakMap<Window, PressHold>();
 // The keys behind a press that has been made again, until they have run: a key the person presses meanwhile waits behind them.
 const keyRuns = new WeakMap<Window, KeyRun>();
 const pressHearers = new WeakMap<Window, { count: number; stop: () => void }>();
+// The last Space that ran on a control, and whether it is still down: its repeats are no presses of what has the focus by then.
+const spacesRun = new WeakMap<Window, { down: boolean }>();
 // Set while the module makes a held press again or runs a key behind it: those events are not held again.
 let replaying = false;
 
@@ -518,7 +520,22 @@ function hearPresses(win: Window): () => void {
     const onKeyDown = (event: KeyboardEvent): void => {
       const hold = pressHolds.get(win);
       const run = hold === undefined ? keyRuns.get(win) : undefined;
-      if (replaying || !isPersons(event) || hold?.dropped === true) {
+      if (replaying || !isPersons(event)) {
+        return;
+      }
+      const space = event.key === ' ' ? spacesRun.get(win) : undefined;
+      if (space?.down === true && event.repeat) {
+        stopEvent(event);
+        return;
+      }
+      if (space !== undefined && !event.repeat) {
+        // Another press of it. The repeats that still wait are the last one's.
+        space.down = false;
+        if (hold === undefined && run === undefined) {
+          spacesRun.delete(win);
+        }
+      }
+      if (hold?.dropped === true) {
         return;
       }
       forgetOverdue();
@@ -548,6 +565,10 @@ function hearPresses(win: Window): () => void {
     };
     // The keyup of a held key goes with it, as behind an Escape.
     const onKeyUp = (event: KeyboardEvent): void => {
+      const space = event.key === ' ' && !replaying && isPersons(event) ? spacesRun.get(win) : undefined;
+      if (space !== undefined) {
+        space.down = false;
+      }
       const hold = pressHolds.get(win);
       const keys = [...(keyRuns.get(win)?.keys ?? []), ...(hold !== undefined ? keysOf(hold) : [])];
       const held = keys.find(({ key, up }) => !up && key.code === event.code && key.key.toLowerCase() === event.key.toLowerCase());
@@ -770,8 +791,16 @@ function checkHold(hold: PressHold): void {
 
 function runHeldKey(win: Window, held: HeldKeptKey): void {
   // ADR 04 Amendments 2026-12-29, "one held Space is one click": a control clicks on the keyup. A text takes each of its spaces.
-  if (held.key.repeat && held.key.key === ' ' && activeElement(win.document)?.matches(PRESSED_CONTROLS)) {
-    return;
+  if (held.key.key === ' ') {
+    const clicks = activeElement(win.document)?.matches(PRESSED_CONTROLS) === true;
+    if (held.key.repeat && (clicks || spacesRun.has(win))) {
+      return;
+    }
+    if (clicks) {
+      spacesRun.set(win, { down: !held.up });
+    } else {
+      spacesRun.delete(win);
+    }
   }
   replaying = true;
   try {
