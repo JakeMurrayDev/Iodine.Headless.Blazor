@@ -5297,7 +5297,13 @@ function holdPressedKey(state: ListState, handle: ListHandle, event: KeyboardEve
 // open's initial highlight (a wait for the list ends with the replay), and with useTypeahead's reset timer applied
 // between the keys as it ran while they were held.
 function replayHeldKeys(state: ListState, session: InteractionSession): void {
-  runHeldKeys(state, session, false);
+  if (!state.heldOpen && state.heldKeys[0]?.handle.channel.synchronous === true) {
+    // On WebAssembly Blazor calls from a render, and renders what a letter chooses in it behind the call: the key behind the letter opened
+    // the list without that item's index.
+    queueMicrotask(() => runHeldKeys(state, session, false));
+  } else {
+    runHeldKeys(state, session, false);
+  }
 }
 
 // The replay, or, `expired`, the bound's: then the keys run against the list as it is, attached or not, as they would have

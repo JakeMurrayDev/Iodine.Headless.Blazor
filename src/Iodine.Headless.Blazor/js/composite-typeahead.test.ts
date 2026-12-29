@@ -723,6 +723,42 @@ describe('typeahead before the list attaches (port)', () => {
     expect([await run(false), await run(true)]).toEqual([['Lima'], ['Lima']]);
   });
 
+  // Blazor applies the list's order from a render, and what C# changes in that call renders behind it: the list opened without the letter's index.
+  it('port: on WebAssembly the keys a closed list held run behind the render that brings its items', async () => {
+    let rendering = false;
+    const renders: Array<() => void> = [];
+    let answered = 0;
+    const harness = menu({
+      synchronous: true,
+      reportItems: true,
+      items: ['Berlin', 'Oslo', 'Lima', 'Lisbon'],
+      list: { typeahead: { resetMs: 750, skip: 'attribute' }, mountsWhileClosed: true, focusItemOnOpen: true },
+      session: { onOpenChange: () => select() },
+    });
+    // C#'s answer to the letters so far: at once, or behind the render under way.
+    const select = (): void => {
+      for (; answered < harness.matches.length; answered += 1) {
+        const { index } = harness.matches[answered]!;
+        const render = (): void => harness.update({ selectedIndex: index });
+        if (rendering) {
+          renders.push(render);
+        } else {
+          render();
+        }
+      }
+    };
+    harness.reference.focus();
+    harness.forceMount();
+    ['l', 'Enter', 'ArrowDown'].forEach((key) => keyDown(harness.reference, key));
+    rendering = true;
+    harness.applyOrder();
+    select();
+    rendering = false;
+    renders.splice(0).forEach((render) => render());
+    await vi.advanceTimersByTimeAsync(50);
+    expect([harness.popup.open, harness.activeIndex, document.activeElement]).toEqual([true, 3, harness.item(3)]);
+  });
+
   // Whether the letter matches is known with the items: the Space is the item's where it doesn't, and its search's where it does.
   it.each([
     ['matches nothing', 'z', ['Berlin']],
