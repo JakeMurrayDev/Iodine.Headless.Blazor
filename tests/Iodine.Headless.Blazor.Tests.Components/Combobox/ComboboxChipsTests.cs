@@ -620,6 +620,27 @@ public sealed class ComboboxChipsTests : IDisposable
         Assert.Equal(EventReason.ChipRemovePress, reason);
     }
 
+    [Fact(DisplayName = "port: a chip leaves at its remove button's report while the button's asynchronous onclick still runs, and a PreventPartHandler() behind the first await does nothing")]
+    [Trait("Requirement", "CMB-PTR-10")]
+    [Trait("Requirement", "RND-EVT-02")]
+    public async Task A_chip_leaves_while_its_remove_buttons_asynchronous_onclick_still_runs()
+    {
+        TaskCompletionSource save = new();
+        EventCallback<MouseEventArgs> onClick = EventCallback.Factory.Create<MouseEventArgs>(this, async e =>
+        {
+            await save.Task;
+            e.PreventPartHandler();
+        });
+        IRenderedComponent<ComboboxHarness> cut = Render(new() { ["Multiple"] = true, ["DefaultValues"] = (IReadOnlyList<string>)s_values }, removeClick: onClick);
+        await ReportOrderAsync(cut, cut.Find("[data-testid=chip-apple]").Id!, cut.Find("[data-testid=chip-cherry]").Id!);
+
+        await RemoveAsync(cut, "press", 0);
+
+        Assert.Equal(["cherry"], Assert.Single(cut.Instance.ValuesChanges).Values);
+        await cut.InvokeAsync(save.SetResult);
+        Assert.Single(cut.Instance.ValuesChanges);
+    }
+
     [Fact(DisplayName = "port: on WebAssembly the remove point removes the chip's value and stops the event")]
     [Trait("Requirement", "CMB-PTR-10")]
     [Trait("Requirement", "CMB-KEY-10")]
@@ -957,7 +978,7 @@ public sealed class ComboboxChipsTests : IDisposable
         return twins;
     }
 
-    private IRenderedComponent<ComboboxHarness> Render(Dictionary<string, object?> root, IReadOnlyList<string>? chips = null, Func<string, IReadOnlyDictionary<string, object>?>? chipAttributes = null, bool followsSelection = false)
+    private IRenderedComponent<ComboboxHarness> Render(Dictionary<string, object?> root, IReadOnlyList<string>? chips = null, Func<string, IReadOnlyDictionary<string, object>?>? chipAttributes = null, bool followsSelection = false, EventCallback<MouseEventArgs>? removeClick = null)
     {
         void Extra(RenderTreeBuilder builder)
         {
@@ -991,6 +1012,11 @@ public sealed class ComboboxChipsTests : IDisposable
                     chip.AddContent(0, value);
                     chip.OpenComponent<ComboboxChipRemove>(1);
                     chip.AddComponentParameter(2, "data-testid", "remove-" + value);
+                    if (removeClick is { } handler)
+                    {
+                        chip.AddComponentParameter(3, "onclick", handler);
+                    }
+
                     chip.CloseComponent();
                 }));
                 inner.CloseComponent();

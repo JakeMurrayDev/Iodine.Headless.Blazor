@@ -483,8 +483,9 @@ public sealed partial class TabsTab<TValue> : PartBase<TabsTabState>
 
     private async Task ActivateAsync(EventSnapshot snapshot, TabsActivationDirection direction)
     {
+        // ADR 05 Amendments 2026-12-01: only the synchronous part can veto, and the activation waits for no more.
         EventArgs? args = RunConsumerHandler(snapshot, out Task consumer);
-        await consumer;
+        await ConsumerTasks.SynchronousPart(consumer, this);
         if (args is not null && args.PartHandlerPrevented())
         {
             return;

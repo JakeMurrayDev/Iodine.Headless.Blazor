@@ -292,6 +292,36 @@ public sealed class TabsTabTests : IDisposable
         Assert.Equal("true", Tabs(cut)[1].GetAttribute("aria-selected"));
     }
 
+    // The rest of ADR 05 Amendments 2026-12-01 (2026-12-29): the merged handler waits for no promise (mergeProps.ts:218-237).
+    [Fact(DisplayName = "port: a tab is activated by its report while its asynchronous onclick still runs, and a PreventPartHandler() behind the first await does nothing")]
+    [Trait("Requirement", "TAB-PTR-09")]
+    [Trait("Requirement", "RND-EVT-02")]
+    public async Task Port_a_tab_is_activated_while_its_asynchronous_onclick_still_runs()
+    {
+        TaskCompletionSource load = new();
+        List<int> changes = [];
+        IRenderedComponent<TabsRoot<int>> cut = Context.Render<TabsRoot<int>>(p => p
+            .Add(x => x.DefaultValue, 0)
+            .Add(x => x.OnValueChange, args => changes.Add(args.Value))
+            .AddChildContent(List(
+                Tab(0),
+                Tab(1, t => t.AddUnmatched("onclick", EventCallback.Factory.Create<MouseEventArgs>(this, async e =>
+                {
+                    await load.Task;
+                    e.PreventPartHandler();
+                }))),
+                Tab(2))));
+
+        Task slow = test.SelectAsync(cut, Tabs(cut)[1].Id!, "right");
+        Assert.Equal("true", Tabs(cut)[1].GetAttribute("aria-selected"));
+        await test.SelectAsync(cut, Tabs(cut)[2].Id!, "right");
+        await cut.InvokeAsync(load.SetResult);
+        await slow;
+
+        Assert.Equal([1, 2], changes);
+        Assert.Equal("true", Tabs(cut)[2].GetAttribute("aria-selected"));
+    }
+
     [Fact(DisplayName = "port: the consumer's onfocus runs for a reported focus that activates nothing")]
     [Trait("Requirement", "TAB-PTR-09")]
     public async Task Port_the_consumers_onfocus_runs_for_a_reported_focus()

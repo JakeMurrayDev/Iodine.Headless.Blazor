@@ -854,7 +854,7 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         }
 
         ComboboxClickContext context = root.TakeClickContext();
-        if (await clickHandlers.RunAsync(ClickEvent, args) || root.State.ReadOnly)
+        if (clickHandlers.RunSynchronousPart(ClickEvent, args, services.DispatchException) || root.State.ReadOnly)
         {
             return;
         }

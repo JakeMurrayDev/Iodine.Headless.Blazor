@@ -735,11 +735,14 @@ internal sealed class ButtonBehavior : IDisposable
     // consumer's onpointerdown runs here, so a PreventPartHandler() stops the sequence when it arrives, as a boundary does.
     private async Task RunLatePointerDownAsync(ButtonHold repeater, PointerEventArgs e)
     {
-        await repeater.ConsumerPointerDown.InvokeAsync(e).ConfigureAwait(true);
+        // ADR 05 Amendments 2026-12-01: the veto is read at the handler's first await, while the hold steps on.
+        Task consumer = repeater.ConsumerPointerDown.InvokeAsync(e);
         if (e.PartHandlerPrevented())
         {
             await StopHoldAsync().ConfigureAwait(true);
         }
+
+        await consumer.ConfigureAwait(true);
     }
 
     // The `hold-start` decision, on WebAssembly only: the consumer's declined onpointerdown runs here, before the press

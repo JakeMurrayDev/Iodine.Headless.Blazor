@@ -631,6 +631,42 @@ public sealed class NumberFieldRootTests : IDisposable
         Assert.Contains("\"stop\":1", test.ButtonUpdates[^1], StringComparison.Ordinal);
     }
 
+    // The rest of ADR 05 Amendments 2026-12-01 (2026-12-29): the veto waited for the whole handler, and the hold went on stepping.
+    [Theory(DisplayName = "port: a veto in the synchronous part of an asynchronous onpointerdown stops the hold while the handler still runs, one behind its first await does nothing")]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    [Trait("Requirement", "NUM-PTR-02")]
+    [Trait("Requirement", "RND-EVT-04")]
+    public async Task A_veto_in_the_synchronous_part_of_an_asynchronous_onpointerdown_stops_the_hold(bool synchronous, int stops)
+    {
+        TaskCompletionSource save = new();
+        IRenderedComponent<NumberFieldRoot> cut = test.Context.Render<NumberFieldRoot>(p => p
+            .Add(x => x.Culture, s_enUs)
+            .Add(x => x.DefaultValue, 0)
+            .Add(x => x.ChildContent, (RenderFragment)(b =>
+            {
+                b.OpenComponent<NumberFieldIncrement>(0);
+                b.AddComponentParameter(1, "onpointerdown", EventCallback.Factory.Create<Microsoft.AspNetCore.Components.Web.PointerEventArgs>(this, async e =>
+                {
+                    if (synchronous)
+                    {
+                        e.PreventPartHandler();
+                    }
+
+                    await save.Task;
+                    e.PreventPartHandler();
+                }));
+                b.CloseComponent();
+            })));
+
+        Task press = cut.Find("button").TriggerEventAsync("onpointerdown", new Microsoft.AspNetCore.Components.Web.PointerEventArgs { Type = "pointerdown" });
+
+        Assert.Equal(stops, test.ButtonUpdates.Count(update => update.Contains("\"stop\":1", StringComparison.Ordinal)));
+        save.SetResult();
+        await press;
+        Assert.Equal(stops, test.ButtonUpdates.Count(update => update.Contains("\"stop\":1", StringComparison.Ordinal)));
+    }
+
     private static RenderFragment Parts => builder =>
     {
         builder.OpenComponent<NumberFieldGroup>(0);

@@ -96,6 +96,54 @@
         Assert.Contains("\"activationAck\":4", LastSelectOptions("\"part\":\"positioner\"")!, StringComparison.Ordinal);
     }
 
+    // The rest of ADR 05 Amendments 2026-12-01 (2026-12-29): the merged handler waits for no promise (mergeProps.ts:218-237).
+    [Theory(DisplayName = "port: an item is chosen at the click while its asynchronous onclick still runs, and a PreventPartHandler() behind the first await does nothing")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "SEL-PTR-08")]
+    [Trait("Requirement", "RND-EVT-02")]
+    public async Task An_item_is_chosen_at_the_click_while_its_asynchronous_onclick_still_runs(bool decided)
+    {
+        TaskCompletionSource save = new();
+        List<string?> changes = [];
+        async Task OnClick(MouseEventArgs e)
+        {
+            await save.Task;
+            e.PreventPartHandler();
+        }
+
+        IRenderedComponent<SelectHost> cut = RenderSelect(@<SelectRoot TValue="string" OnValueChange="e => changes.Add(e.Value)">
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectPortal>
+                <SelectPositioner AlignItemWithTrigger="false">
+                    <SelectPopup>
+                        <SelectItem Value="@("a")" @onclick="OnClick">a</SelectItem>
+                        <SelectItem Value="@("b")">b</SelectItem>
+                    </SelectPopup>
+                </SelectPositioner>
+            </SelectPortal>
+        </SelectRoot>);
+        await OpenAsync(cut);
+        string a = cut.FindAll("[role=\"option\"]")[0].Id!;
+        SelectTwin twin = SelectTwinOf("\"part\":\"positioner\"")!;
+        string json = $$"""{"itemId":"{{a}}","event":{{Click()}}}""";
+
+        if (decided)
+        {
+            await cut.InvokeAsync(() => twin.OnActivating($$"""{"itemId":"{{a}}"}"""));
+            Assert.Equal("run", await cut.InvokeAsync(() => twin.Decide(SelectTwin.ActivatePoint, Click())));
+        }
+        else
+        {
+            await cut.InvokeAsync(() => twin.OnActivate(json));
+        }
+
+        Assert.Equal(["a"], changes);
+        Assert.Equal("false", Trigger(cut).GetAttribute("aria-expanded"));
+        await cut.InvokeAsync(save.SetResult);
+        Assert.Equal(["a"], changes);
+    }
+
     // The owner's list of 2026-12-24, group 2 (ADR 04 Amendments 2026-12-24, "a submission waits for the value a Select posts").
     [Theory(DisplayName = "port: the question behind a choice is answered on the trigger once the hidden inputs have the value")]
     [InlineData(false)]

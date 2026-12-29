@@ -563,6 +563,28 @@ public sealed class ComboboxItemTests : IDisposable
         Assert.True(cut.Instance.Root.Store.IsOpen);
     }
 
+    // The rest of ADR 05 Amendments 2026-12-01 (2026-12-29): the merged handler waits for no promise (mergeProps.ts:218-237).
+    [Fact(DisplayName = "port: an item is chosen at the click while its asynchronous onclick still runs, and a PreventPartHandler() behind the first await does nothing")]
+    [Trait("Requirement", "CMB-EVT-12")]
+    [Trait("Requirement", "RND-EVT-02")]
+    public async Task An_item_is_chosen_at_the_click_while_its_asynchronous_onclick_still_runs()
+    {
+        TaskCompletionSource save = new();
+        IRenderedComponent<ComboboxStaticHost> cut = Static(new() { ["DefaultOpen"] = true }, ["one", "two"], value => value == "one" ? OnClick(async e =>
+        {
+            await save.Task;
+            e.PreventPartHandler();
+        }) : null);
+
+        Task click = cut.InvokeAsync(() => cut.Find("[data-testid=item-one]").ClickAsync(new MouseEventArgs()));
+
+        Assert.Equal("one", cut.Instance.Root!.Store.SelectedValue);
+        Assert.False(cut.Instance.Root.Store.IsOpen);
+        save.SetResult();
+        await click;
+        Assert.Equal("one", cut.Instance.Root.Store.SelectedValue);
+    }
+
     [Fact(DisplayName = "multiple mode toggles selection and stays open")]
     [Trait("Requirement", "CMB-STA-13")]
     [Trait("Requirement", "CMB-DOM-09")]
@@ -580,6 +602,9 @@ public sealed class ComboboxItemTests : IDisposable
     }
 
     private static Dictionary<string, object> OnClick(Action<MouseEventArgs> handler) =>
+        new() { ["onclick"] = EventCallback.Factory.Create(new object(), handler) };
+
+    private static Dictionary<string, object> OnClick(Func<MouseEventArgs, Task> handler) =>
         new() { ["onclick"] = EventCallback.Factory.Create(new object(), handler) };
 
     private IRenderedComponent<ComboboxStaticHost> Static(Dictionary<string, object?> root, IReadOnlyList<string> values, Func<string, IReadOnlyDictionary<string, object>?>? itemAttributes = null) =>

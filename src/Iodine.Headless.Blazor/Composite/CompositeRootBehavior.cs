@@ -1140,26 +1140,18 @@ internal sealed class CompositeRootBehavior : IDisposable
 
     // Option (i), chosen by the user 2026-10-23: the module handled and stopped a key without running the chain inside the dispatch
     // (Server). The focused item's and the root's consumer key handlers run now, in Base UI's order, and cannot veto.
-    private void OnKeyHandled(EventSnapshot snapshot) => _ = RunHandledKeyAsync(snapshot);
-
-    private async Task RunHandledKeyAsync(EventSnapshot snapshot)
+    // Neither waits for the other's rest or is stopped by its failure, as in DecideNavigation (ADR 05 Amendments 2026-12-01).
+    private void OnKeyHandled(EventSnapshot snapshot)
     {
         KeyboardEventArgs args = snapshot.ToKeyboardEventArgs();
-        try
+        if (FindItem(snapshot.Target?.Id) is { HasKeyHandler: true } item)
         {
-            if (FindItem(snapshot.Target?.Id) is { HasKeyHandler: true } item)
-            {
-                await item.InvokeKeyHandler(args);
-            }
-
-            if (consumerKeyDown.IsHandler)
-            {
-                await consumerKeyDown.InvokeAsync(args);
-            }
+            RunConsumerHandler(item.InvokeKeyHandler, args);
         }
-        catch (Exception exception)
+
+        if (consumerKeyDown.IsHandler)
         {
-            await dispatchException(exception);
+            RunConsumerHandler(e => consumerKeyDown.InvokeAsync(e), args);
         }
     }
 

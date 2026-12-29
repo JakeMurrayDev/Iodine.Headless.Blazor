@@ -677,7 +677,7 @@ internal sealed class ComboboxChipRemoveBehavior : IAsyncDisposable
 
     private async Task RemoveReportedAsync(EventSnapshot @event, ComboboxChipContext pressed)
     {
-        if (!Removes || (IsClick(@event) && await clickHandlers.RunAsync("onclick", FieldConsumerHandlers.ToMouseEventArgs(@event))))
+        if (!Removes || (IsClick(@event) && clickHandlers.RunSynchronousPart("onclick", FieldConsumerHandlers.ToMouseEventArgs(@event), services.DispatchException)))
         {
             return;
         }

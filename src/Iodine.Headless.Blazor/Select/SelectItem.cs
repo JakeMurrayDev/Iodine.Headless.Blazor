@@ -445,7 +445,8 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
         if (consumerClick.HasDelegate)
         {
             MouseEventArgs args = FieldConsumerHandlers.ToMouseEventArgs(snapshot);
-            await consumerClick.InvokeAsync(args);
+            // ADR 05 Amendments 2026-12-01: only the synchronous part can veto, and the choice waits for no more.
+            await ConsumerTasks.SynchronousPart(consumerClick.InvokeAsync(args), this);
             if (args.PartHandlerPrevented())
             {
                 return true;
