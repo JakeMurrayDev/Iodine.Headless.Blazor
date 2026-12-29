@@ -909,6 +909,26 @@ describe('held-submit: what comes behind a held submit', () => {
     expect(heard).toEqual(['click', 'click']);
   });
 
+  // Without a type a button submits, but only the form it is in.
+  it.each([
+    ['button without a type', () => document.createElement('button')],
+    ['button of the type submit', () => button('submit')],
+    ['input of the type image', () => Object.assign(document.createElement('input'), { type: 'image' })],
+  ])('port: a press on a %s that is in no form comes behind the submission', async (_, create) => {
+    const number = add('number', 'a');
+    const heard = recordPosts();
+    const own = control(create(), heard);
+    number.type('7');
+    press();
+
+    pressOn(own);
+    expect(heard).toEqual([]);
+    number.answer();
+    await settled();
+
+    expect(heard).toEqual(['form a=7 action=save', ...pointer]);
+  });
+
   // ADR 04 Amendments 2026-12-29, "a held press while the connection is away".
   it('port: the buttons of the dialog of a lost connection wait for no submission', () => {
     const number = add('number', 'a');

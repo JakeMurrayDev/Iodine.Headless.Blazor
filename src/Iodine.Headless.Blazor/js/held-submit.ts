@@ -288,6 +288,8 @@ export function holdSubmits(element: Element, field: PostingField): SubmitHold {
 const TEXTS = 'input:not([type=button], [type=checkbox], [type=file], [type=image], [type=radio], [type=reset], [type=submit]), textarea, select, [contenteditable]:not([contenteditable=false])';
 const CONTROLS = 'button, a[href], summary, input, [role], [tabindex]';
 const SUBMITS = 'button:not([type=button], [type=reset]), input[type=submit], input[type=image]';
+// A button without a type submits the form it is in, and is the application's own outside one.
+const isSubmit = (target: Element): boolean => (target.closest(SUBMITS) as HTMLButtonElement | null)?.form != null;
 // What a script chooses with a click: a list, for the Enter it got. An item in a row is a grid's cell.
 const ITEMS = '[role=option], [role=gridcell], [role^=menuitem]';
 const ACTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'pointercancel', 'click', 'keydown', 'keyup'];
@@ -485,7 +487,7 @@ function watch(root: EventTarget, win: Window): FieldTree {
       // A list runs a key it held while it opened: the person pressed it before the submission, which waits for what it chooses.
       return;
     }
-    if (running || !(isLineWaiting() || waitsForFrame(event.type)) || !isElement(target) || isInConnectionDialog(target) || target.closest(TEXTS) !== null || (line.length === 0 && target.closest(SUBMITS) !== null) || !waitsForSubmit(event, target)) {
+    if (running || !(isLineWaiting() || waitsForFrame(event.type)) || !isElement(target) || isInConnectionDialog(target) || target.closest(TEXTS) !== null || (line.length === 0 && isSubmit(target)) || !waitsForSubmit(event, target)) {
       return;
     }
     event.stopImmediatePropagation();
