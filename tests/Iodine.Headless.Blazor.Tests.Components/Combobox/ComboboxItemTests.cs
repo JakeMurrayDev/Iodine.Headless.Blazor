@@ -410,6 +410,140 @@ public sealed class ComboboxItemTests : IDisposable
         Assert.Equal(["one", "two"], changes);
     }
 
+    // The application's answer is its next render. A request it answered with the value it had still counted as open, however long ago it was,
+    // and the value its own button set later was taken for the answer.
+    [Theory(DisplayName = "port: an Enter the page kept chooses nothing over the application's value, also behind a request that changed nothing")]
+    [Trait("Requirement", "CMB-KEY-04")]
+    [InlineData(false, "nothing")]
+    [InlineData(false, "the chosen item")]
+    [InlineData(false, "a canceled choice")]
+    [InlineData(false, "a refused choice")]
+    [InlineData(false, "an emptied text")]
+    [InlineData(true, "a canceled choice")]
+    [InlineData(true, "a refused choice")]
+    public async Task An_Enter_the_page_kept_yields_behind_a_request_that_changed_nothing(bool multiple, string request)
+    {
+        List<string> changes = [];
+        bool refuses = true;
+        IRenderedComponent<ComboboxStaticHost>? cut = null;
+        string? current = request == "an emptied text" ? null : "two";
+        void Change(string? value, ChangeEventDetails details)
+        {
+            if (request == "a canceled choice" && refuses)
+            {
+                details.Cancel();
+            }
+            else if (!refuses)
+            {
+                changes.Add(value ?? "none");
+            }
+
+            cut!.Render(p => p.Add(x => x.RootParameters, With(current)));
+        }
+
+        Dictionary<string, object?> With(string? value)
+        {
+            Dictionary<string, object?> root = new()
+            {
+                ["DefaultOpen"] = true,
+                ["OnOpenChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<bool>>(this, static args => args.Details.Cancel()),
+            };
+            if (multiple)
+            {
+                root["Multiple"] = true;
+                root["Values"] = (IReadOnlyList<string>)(value is null ? [] : [value]);
+                root["OnValuesChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<IReadOnlyList<string>>>(this, args => Change(string.Join(',', args.Value), args.Details));
+            }
+            else
+            {
+                root["Value"] = value;
+                root["OnValueChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<string>>(this, args => Change(args.Value, args.Details));
+            }
+
+            return root;
+        }
+
+        cut = Static(With(current), ["one", "two", "three"]);
+        ComboboxTwin input = test.TwinOf(ComboboxTwin.InputPart);
+        switch (request)
+        {
+            case "an emptied text":
+                await cut.InvokeAsync(() => input.OnInputChange($$"""{"text":"o","typed":true,"composing":false,"seq":50,"event":{{ComboboxTestContext.InputEvent}}}"""));
+                await cut.InvokeAsync(() => input.OnInputChange($$"""{"text":"","typed":true,"composing":false,"seq":51,"event":{{ComboboxTestContext.InputEvent}}}"""));
+                break;
+            case "the chosen item":
+                await cut.InvokeAsync(() => cut.Find("[data-testid=item-two]").Click());
+                break;
+            case "a canceled choice" or "a refused choice":
+                await cut.InvokeAsync(() => cut.Find("[data-testid=item-one]").Click());
+                break;
+        }
+
+        refuses = false;
+        await cut.InvokeAsync(() => input.OnEnterKept("""{"event":null,"number":1}"""));
+        current = "three";
+        cut.Render(p => p.Add(x => x.RootParameters, With(current)));
+        await cut.InvokeAsync(() => input.OnSelectionEvent($$"""{"event":{{ComboboxTestContext.Key("Enter")}},"kept":1}"""));
+        await cut.InvokeAsync(() => cut.Find("[data-testid=item-one]").Click());
+        await cut.InvokeAsync(() => input.OnSelectionEvent("""{"event":null}"""));
+
+        Assert.Empty(changes);
+    }
+
+    // The other side of that rule: a value the application gives for the choice, at once or once it has asked its server, is no value of its own.
+    [Theory(DisplayName = "port: an Enter the page kept chooses after the application answered the choice before it, late or with a value of its own")]
+    [Trait("Requirement", "CMB-KEY-04")]
+    [Trait("Coverage", "release-readiness")]
+    [InlineData("at once with another value")]
+    [InlineData("late")]
+    [InlineData("canceled, with another value")]
+    public async Task An_Enter_the_page_kept_chooses_after_an_answer(string answer)
+    {
+        List<string?> changes = [];
+        TaskCompletionSource server = new();
+        IRenderedComponent<ComboboxStaticHost>? cut = null;
+        void Supply(string? value) => cut!.Render(p => p.Add(x => x.RootParameters, With(value)));
+        Dictionary<string, object?> With(string? value) => new()
+        {
+            ["DefaultOpen"] = true,
+            ["Value"] = value,
+            ["OnOpenChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<bool>>(this, static args => args.Details.Cancel()),
+            ["OnValueChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<string>>(this, async args =>
+            {
+                changes.Add(args.Value);
+                if (changes.Count > 1)
+                {
+                    return;
+                }
+
+                if (answer == "late")
+                {
+                    Supply("two");
+                    await server.Task;
+                    Supply(args.Value);
+                    return;
+                }
+
+                if (answer == "canceled, with another value")
+                {
+                    args.Details.Cancel();
+                }
+
+                Supply("three");
+            }),
+        };
+        cut = Static(With("two"), ["one", "two", "three"]);
+        ComboboxTwin input = test.TwinOf(ComboboxTwin.InputPart);
+        await cut.InvokeAsync(() => input.OnEnterKept("""{"event":null,"number":1}"""));
+        await cut.InvokeAsync(() => cut.Find("[data-testid=item-one]").Click());
+        await cut.InvokeAsync(server.SetResult);
+
+        await cut.InvokeAsync(() => input.OnSelectionEvent($$"""{"event":{{ComboboxTestContext.Key("Enter")}},"kept":1}"""));
+        await cut.InvokeAsync(() => cut.Find("[data-testid=item-two]").Click());
+
+        Assert.Equal(["one", "two"], changes);
+    }
+
     [Fact(DisplayName = "does not select the item when onClick prevents Base UI handler")]
     [Trait("Requirement", "CMB-API-60")]
     [Trait("Requirement", "CMB-EVT-12")]

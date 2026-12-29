@@ -105,6 +105,9 @@ public sealed class Controlled<T>
     /// <summary>Gets a value indicating whether the render that brings the last request's answer is held back.</summary>
     internal bool AwaitsAnswer => held is not null;
 
+    /// <summary>Gets a value indicating whether the parameters were set since the last request's callbacks began, or it had none to answer it.</summary>
+    internal bool Answered => answered;
+
     /// <summary>Gets the value the next request starts from.</summary>
     /// <value>The value of the last request while the render that brings its answer is held back; otherwise, <see cref="Value"/>.</value>
     internal T Latest => held is { } request ? request.Value : Value;

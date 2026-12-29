@@ -789,8 +789,12 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
     // The number of that Enter where the page kept it (KeepEnter).
     private int selectionKept;
 
-    // Whether a change of the value was asked for and no other value has been supplied since.
+    // Whether a change of the value was asked for and no other value has been supplied since, and what was asked for.
     private bool valueRequested;
+
+    private TValue? requestedValue;
+
+    private IReadOnlyList<TValue>? requestedValues;
 
     // The values as the chips' renders keep them, and whether they are the ones selected now.
     private ComboboxChipValues? chipValues;
@@ -1480,10 +1484,11 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
             bool valueSupplied = parameters.TryGetValue(valueName, out TValue? value);
             bool defaultSupplied = parameters.TryGetValue(defaultName, out TValue? defaultValue);
             TValue before = valueState.Value;
+            bool answered = valueState.Answered;
             valueState.Update(valueSupplied, value!, defaultSupplied, defaultValue!);
             if (!firstSet && ItemEquality.IsDirty(valueState.Value, before))
             {
-                NoteSuppliedValue();
+                NoteSuppliedValue(answered && ItemEquality.IsDirty(valueState.Value, requestedValue));
             }
 
             if (firstSet)
@@ -1502,11 +1507,12 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
             bool valuesSupplied = parameters.TryGetValue(valuesName, out IReadOnlyList<TValue>? values);
             bool defaultsSupplied = parameters.TryGetValue(defaultValuesName, out IReadOnlyList<TValue>? defaults);
             IReadOnlyList<TValue> before = SelectedValues;
+            bool answered = valuesState.Answered;
             valuesState.Update(valuesSupplied, values ?? [], true, defaults ?? []);
             chipValuesChecked = false;
             if (!firstSet && ItemEquality.IsDirty(SelectedValues, before, inputs.IsItemEqualToValue))
             {
-                NoteSuppliedValue();
+                NoteSuppliedValue(answered && ItemEquality.IsDirty(SelectedValues, requestedValues, inputs.IsItemEqualToValue));
             }
         }
 
@@ -2347,6 +2353,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
     {
         // AriaCombobox.tsx:854-877 (setSelectedValue, single).
         valueRequested = true;
+        requestedValue = value;
         if (!await valueState.NotifyAsync(value, details, inputs.OnValueChange))
         {
             return false;
@@ -2381,6 +2388,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
     private async Task<bool> SetSelectedValuesAsync(IReadOnlyList<TValue> values, ChangeEventDetails details)
     {
         valueRequested = true;
+        requestedValues = values;
         if (!await valuesState.NotifyAsync(values, details, inputs.OnValuesChange))
         {
             return false;
@@ -2401,15 +2409,18 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
         return true;
     }
 
-    // The first change behind a request is the consumer's answer to it, however late; any other is a change of its own.
-    private void NoteSuppliedValue()
+    // The render behind a request brings the consumer's answer to it, whatever that is. One that brings the value asked for is the answer
+    // however late it comes; any other value is a change of the consumer's own.
+    private void NoteSuppliedValue(bool own)
     {
-        if (!valueRequested)
+        if (own || !valueRequested)
         {
             OvertakeKeptEnters();
         }
 
         valueRequested = false;
+        requestedValue = default;
+        requestedValues = null;
         selectionAwaited = false;
     }
 
