@@ -140,6 +140,9 @@ public sealed partial class ComboboxPopup : PartBase<ComboboxPopupState>
     /// <inheritdoc />
     protected override StateAttributesMapping<ComboboxPopupState>? StateAttributesMapping => s_mapping;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => Root;
+
     // For the fixtures and the tests.
     internal Task TwinAttached => behavior?.TwinAttached ?? Task.CompletedTask;
 

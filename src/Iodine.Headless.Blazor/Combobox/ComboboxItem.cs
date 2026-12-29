@@ -126,6 +126,9 @@ public sealed partial class ComboboxItem<TValue> : PartBase<ComboboxItemState>
     /// <inheritdoc />
     protected override bool UsesGeneratedId => true;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => Root;
+
     // For the fixtures and the tests.
     internal Task TwinAttached => behavior?.TwinAttached ?? Task.CompletedTask;
 

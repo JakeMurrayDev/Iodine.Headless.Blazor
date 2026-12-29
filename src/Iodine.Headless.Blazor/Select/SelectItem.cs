@@ -270,6 +270,9 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
     /// <inheritdoc />
     protected override bool UsesGeneratedId => true;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootStore;
+
     /// <summary>Gets a task that completes when the item's behaviors are attached.</summary>
     internal Task TwinsAttached => button?.TwinAttached ?? Task.CompletedTask;
 

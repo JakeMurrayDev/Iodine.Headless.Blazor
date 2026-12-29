@@ -125,6 +125,9 @@ public sealed partial class DrawerViewport : PartBase<DrawerViewportState>
     /// <inheritdoc />
     protected override StateAttributesMapping<DrawerViewportState>? StateAttributesMapping => s_mapping;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => Context as IConsumerTaskOwner;
+
     // For the fixtures: completes once the transitions handle is attached.
     internal Task TwinAttached => behavior?.TwinAttached ?? Task.CompletedTask;
 

@@ -155,6 +155,9 @@ public sealed partial class MenuCheckboxItem : PartBase<MenuCheckboxItemState>, 
     protected override bool UsesGeneratedId => true;
 
     /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootContext?.FailureOwner;
+
+    /// <inheritdoc />
     public override Task SetParametersAsync(ParameterView parameters)
     {
         // The part replaces ChildContent with its own cascade, so a parameter set without content must not keep it.

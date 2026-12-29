@@ -184,6 +184,9 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
     /// <inheritdoc />
     protected override StateAttributesMapping<SelectPopupState>? StateAttributesMapping => s_mapping;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootStore;
+
     /// <summary>Gets a task that completes once the popup's transitions handle has attached the first time.</summary>
     internal Task TwinAttached => attachedSignal.Task;
 

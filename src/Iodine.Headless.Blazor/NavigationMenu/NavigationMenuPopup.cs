@@ -146,6 +146,9 @@ public sealed partial class NavigationMenuPopup : PartBase<NavigationMenuPopupSt
     /// <inheritdoc />
     protected override StateAttributesMapping<NavigationMenuPopupState>? StateAttributesMapping => s_mapping;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootContext?.Store;
+
     /// <summary>Gets a task that completes once the popup's handles have attached.</summary>
     internal Task TwinsAttached => Task.WhenAll(transitions!.Attached, module!.Attached);
 

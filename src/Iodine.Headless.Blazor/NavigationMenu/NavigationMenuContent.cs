@@ -164,6 +164,9 @@ public sealed partial class NavigationMenuContent : PartBase<NavigationMenuConte
     /// <inheritdoc />
     protected override string? HostWrapperTagName => "div";
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootContext?.Store;
+
     /// <summary>Gets a task that completes once the content's handles have attached.</summary>
     internal Task TwinsAttached => Task.WhenAll(composite!.TwinAttached, transitions!.Attached, module!.Attached);
 

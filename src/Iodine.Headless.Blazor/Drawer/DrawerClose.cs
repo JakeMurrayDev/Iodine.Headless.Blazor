@@ -91,6 +91,9 @@ public sealed partial class DrawerClose : PartBase<DrawerCloseState>, IClosePart
     /// <inheritdoc />
     protected override bool UsesGeneratedId => RenderFunction is not null;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => Context as IConsumerTaskOwner;
+
     // For the fixtures: completes once the button's handle is attached.
     internal Task TwinAttached => behavior?.TwinAttached ?? Task.CompletedTask;
 

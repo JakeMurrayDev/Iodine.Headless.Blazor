@@ -128,6 +128,9 @@ public sealed partial class AutocompleteClear : PartBase<AutocompleteClearState>
     /// <inheritdoc />
     protected override bool UsesGeneratedId => true;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => Root;
+
     // For the fixtures: completes once the transitions handle is attached.
     internal Task TwinAttached => behavior?.TwinAttached ?? Task.CompletedTask;
 

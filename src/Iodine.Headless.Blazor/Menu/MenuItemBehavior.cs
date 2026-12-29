@@ -348,7 +348,9 @@ internal sealed class MenuItemBehavior : IDisposable
         }
         else if (!consumer.IsCompleted)
         {
-            _ = ObserveConsumerAsync(consumer);
+            // Nothing here waits for the rest; its failure is the click's, as a plain element's handler's is (ADR 05 Amendments
+            // 2026-12-30: the item has left the page with the menu by then).
+            ConsumerTasks.Defer(consumer, dispatchException);
         }
 
         if (args.PartHandlerPrevented())
@@ -366,20 +368,6 @@ internal sealed class MenuItemBehavior : IDisposable
         if (parameters.CloseOnClick)
         {
             await root!.CloseTreeAsync(EventReason.ItemPress, snapshot);
-        }
-    }
-
-    // The asynchronous part of the consumer's `onclick`, which nothing waits for: its fault goes to the part, as the renderer
-    // would report it.
-    private async Task ObserveConsumerAsync(Task consumer)
-    {
-        try
-        {
-            await consumer;
-        }
-        catch (Exception exception) when (!consumer.IsCanceled)
-        {
-            await dispatchException(exception);
         }
     }
 

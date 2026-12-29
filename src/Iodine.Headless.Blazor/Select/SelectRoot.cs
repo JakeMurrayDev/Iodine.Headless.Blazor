@@ -676,6 +676,12 @@ public sealed class SelectRoot<TValue> : ComponentBase, IAsyncDisposable
         return boxedValue;
     }
 
+    // ADR 05 Amendments 2026-12-30: the renderer refuses a root it no longer has, in tasks nothing awaits.
+    /// <summary>Hands a failure to the root's error boundary or the renderer, or logs it once the root is gone.</summary>
+    /// <param name="exception">The failure.</param>
+    /// <returns>A task that completes when the failure was dispatched or logged.</returns>
+    private new Task DispatchExceptionAsync(Exception exception) => ConsumerTasks.DispatchOrLogAsync(base.DispatchExceptionAsync, exception, Logger);
+
     // SEL-API-19: at most one of the three label forms (design point N1).
     private static void CheckItems(in ParameterView parameters)
     {

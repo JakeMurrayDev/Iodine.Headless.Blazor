@@ -242,6 +242,12 @@ public sealed class TooltipRoot<TPayload> : ComponentBase, IAsyncDisposable
     /// </remarks>
     public void Unmount() => ConsumerTasks.Observe(behavior.Store.UnmountAsync(), behavior.Store);
 
+    // ADR 05 Amendments 2026-12-30: the renderer refuses a root it no longer has, in tasks nothing awaits.
+    /// <summary>Hands a failure to the root's error boundary or the renderer, or logs it once the root is gone.</summary>
+    /// <param name="exception">The failure.</param>
+    /// <returns>A task that completes when the failure was dispatched or logged.</returns>
+    private new Task DispatchExceptionAsync(Exception exception) => ConsumerTasks.DispatchOrLogAsync(base.DispatchExceptionAsync, exception, Logger);
+
     // TIP-DIS-06 (TooltipRoot.tsx:96-100): post-commit, once per change of the stored open state or of `disabled`; the
     // close carries no event and no trigger.
     private Task CloseIfDisabledAsync(TooltipStore<TPayload> store)

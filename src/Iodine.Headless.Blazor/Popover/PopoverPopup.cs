@@ -228,6 +228,9 @@ public sealed partial class PopoverPopup : PartBase<PopoverPopupState>
     /// <inheritdoc />
     protected override StateAttributesMapping<PopoverPopupState>? StateAttributesMapping => s_mapping;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootContext?.FailureOwner;
+
     /// <summary>Gets a task that completes once the popup's transitions handle has attached the first time.</summary>
     internal Task TwinAttached => attached.Task;
 

@@ -80,6 +80,9 @@ public sealed partial class PopoverClose : PartBase<EmptyState>, IClosePart
     /// <inheritdoc />
     protected override bool UsesGeneratedId => RenderFunction is not null;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootContext?.FailureOwner;
+
     /// <summary>Gets a task that completes when the button's behavior is attached.</summary>
     internal Task TwinAttached => button!.TwinAttached;
 

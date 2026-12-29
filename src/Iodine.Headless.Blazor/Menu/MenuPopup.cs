@@ -142,6 +142,9 @@ public sealed partial class MenuPopup : PartBase<MenuPopupState>
     /// <inheritdoc />
     protected override StateAttributesMapping<MenuPopupState>? StateAttributesMapping => s_mapping;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootContext?.FailureOwner;
+
     /// <summary>Gets a task that completes once the popup's handles have attached.</summary>
     internal Task TwinAttached => behavior?.TwinAttached ?? Task.CompletedTask;
 

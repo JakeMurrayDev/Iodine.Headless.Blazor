@@ -283,6 +283,9 @@ public sealed partial class SelectPositioner : PartBase<SelectPositionerState>
     /// <inheritdoc />
     protected override bool UsesGeneratedId => RenderFunction is not null;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootStore;
+
     /// <summary>Gets the positioner's placement context.</summary>
     internal PositionerContext Positioning => positioner!.Context;
 

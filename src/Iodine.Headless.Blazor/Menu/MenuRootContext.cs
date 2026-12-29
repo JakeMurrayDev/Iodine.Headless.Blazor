@@ -24,6 +24,10 @@ internal abstract class MenuRootContext
     /// <summary>Gets the name of the family whose root created the context, such as <c>Menu</c> or <c>ContextMenu</c>.</summary>
     public abstract string FamilyName { get; }
 
+    // ADR 05 Amendments 2026-12-30.
+    /// <summary>Gets the root's store, which takes the failure of a part that has left the page with the popup.</summary>
+    public abstract IConsumerTaskOwner FailureOwner { get; }
+
     /// <summary>Gets the menu's resolved parent.</summary>
     public abstract MenuParent Parent { get; }
 
@@ -298,6 +302,9 @@ internal sealed class MenuRootContext<TPayload> : MenuRootContext
 
     /// <summary>Gets the root's store.</summary>
     public MenuStore<TPayload> Store => store;
+
+    /// <inheritdoc />
+    public override IConsumerTaskOwner FailureOwner => store;
 
     /// <inheritdoc />
     public override IMenuState State => store.State;

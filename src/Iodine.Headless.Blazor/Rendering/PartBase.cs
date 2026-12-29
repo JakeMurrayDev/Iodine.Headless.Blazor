@@ -225,6 +225,12 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IHandleAfter
     /// <value><see langword="false"/>, the default, for a part that never renders it.</value>
     private protected virtual bool Validating => false;
 
+    // ADR 05 Amendments 2026-12-30: a press that closes a popup takes the pressed part off the page while the application's
+    // handler still runs. Overridden by the parts that leave that way.
+    /// <summary>Gets the component that takes the part's failures once the part is gone: the store of its root.</summary>
+    /// <value><see langword="null"/>, the default, to log such a failure as an unhandled error.</value>
+    private protected virtual IConsumerTaskOwner? OutlivingOwner => null;
+
     // An after-render continues past the part's disposal when the browser answers late.
     /// <summary>Gets a value indicating whether the part is disposed.</summary>
     private protected bool IsDisposed { get; private set; }
@@ -1045,6 +1051,36 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IHandleAfter
         }
 
         ConsumerTasks.Observe(task, this);
+    }
+
+    // Every observer of the part and of its behaviors dispatches through this method, most of them in a task nothing awaits: the
+    // renderer refuses a part it no longer has with an ArgumentException, which lost the failure there (ADR 05 Amendments
+    // 2026-12-30).
+    /// <summary>Hands a failure to the part's error boundary or the renderer and, once the part is gone, to its <see cref="OutlivingOwner"/> or the log.</summary>
+    /// <param name="exception">The failure.</param>
+    /// <returns>A task that completes when the failure was dispatched or logged.</returns>
+    private protected new async Task DispatchExceptionAsync(Exception exception)
+    {
+        if (!IsDisposed)
+        {
+            try
+            {
+                await base.DispatchExceptionAsync(exception);
+                return;
+            }
+            catch (Exception refusal) when (IsDisposed && !ReferenceEquals(refusal, exception))
+            {
+                // The part left while the failure was on its way to the renderer's dispatcher.
+            }
+        }
+
+        if (OutlivingOwner is { } owner)
+        {
+            await ConsumerTasks.DispatchOrLogAsync(owner, exception);
+            return;
+        }
+
+        ConsumerTasks.Log(IdGenerator.ConsumerFailureLogger, exception);
     }
 
     // Once the part is gone the failure stays in the task: the renderer awaits it, and climbs from the part's place to the

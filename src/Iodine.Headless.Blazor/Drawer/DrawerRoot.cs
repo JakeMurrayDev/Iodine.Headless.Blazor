@@ -306,6 +306,12 @@ public sealed class DrawerRoot<TPayload> : ComponentBase, IAsyncDisposable, ICon
         }
     }
 
+    // ADR 05 Amendments 2026-12-30: the renderer refuses a root it no longer has, in tasks nothing awaits.
+    /// <summary>Hands a failure to the root's error boundary or the renderer, or logs it once the root is gone.</summary>
+    /// <param name="exception">The failure.</param>
+    /// <returns>A task that completes when the failure was dispatched or logged.</returns>
+    private new Task DispatchExceptionAsync(Exception exception) => ConsumerTasks.DispatchOrLogAsync(base.DispatchExceptionAsync, exception, Logger);
+
     // DRW-STA-14: the open state to the nearest provider, once per change; a provider swap moves the registration.
     private void ReportToProvider()
     {

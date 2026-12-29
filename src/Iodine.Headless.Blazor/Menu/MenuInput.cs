@@ -87,6 +87,9 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
     /// <inheritdoc />
     protected override bool UsesGeneratedId => true;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootContext?.FailureOwner;
+
     /// <summary>Gets a task that completes when the input's <c>menu-filter</c> handle is attached.</summary>
     internal Task FilterAttached => module?.Attached ?? Task.CompletedTask;
 
