@@ -205,4 +205,44 @@ describe('held-press: a key that waits, and its release', () => {
 
     expect(toggles).toEqual([true]);
   });
+
+  // ADR 04 Amendments 2026-12-29, "one held Space is one click": the keyboard repeats a key that is held down, and a button clicks on the keyup alone.
+  it.each([[0], [1], [5]])('port: on Server a Space held down for %i repeats, behind a held press, clicks a button once', async (repeats) => {
+    const { button, heard } = setUp();
+    const other = show(document.createElement('button'), 300);
+    other.addEventListener('click', () => heard.push('other click'));
+    button.addEventListener('click', () => other.focus());
+    heldChoice.value = true;
+    down(button);
+    up(button, button);
+    key(button, 'keydown');
+    for (let i = 0; i < repeats; i += 1) {
+      key(button, 'keydown', ' ', true);
+    }
+    key(button, 'keyup');
+    heldChoice.value = false;
+    await frames();
+
+    expect(heard).toEqual([...events('button'), 'other click']);
+    // The keyup of the next Space is the page's own.
+    expect(key(other, 'keyup').defaultPrevented).toBe(false);
+  });
+
+  it('port: on Server a Space held down behind a held press types its spaces into a text, and other keys repeat', async () => {
+    const { button } = setUp();
+    const notes = show(document.createElement('input'), 300);
+    button.addEventListener('click', () => notes.focus());
+    heldChoice.value = true;
+    down(button);
+    up(button, button);
+    for (const name of [' ', 'a']) {
+      key(button, 'keydown', name);
+      key(button, 'keydown', name, true);
+      key(button, 'keyup', name);
+    }
+    heldChoice.value = false;
+    await frames();
+
+    expect(notes.value).toBe('  aa');
+  });
 });

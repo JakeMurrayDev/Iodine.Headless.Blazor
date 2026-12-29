@@ -426,7 +426,8 @@ function hearPresses(win: Window): () => void {
         return;
       }
       stopEvent(event);
-      (hold?.rest ?? run!.keys).push({ key: keptKeyOf(event), up: false });
+      // A key held down comes again and again, and is let go once: the keyup is the first one's.
+      (hold?.rest ?? run!.keys).push({ key: keptKeyOf(event), up: event.repeat });
     };
     // The keyup of a held key goes with it, as behind an Escape.
     const onKeyUp = (event: KeyboardEvent): void => {
@@ -623,6 +624,10 @@ function checkHold(hold: PressHold): void {
 }
 
 function runHeldKey(win: Window, held: HeldKeptKey): void {
+  // ADR 04 Amendments 2026-12-29, "one held Space is one click": a control clicks on the keyup. A text takes each of its spaces.
+  if (held.key.repeat && held.key.key === ' ' && activeElement(win.document)?.matches(PRESSED_CONTROLS)) {
+    return;
+  }
   replaying = true;
   try {
     runKeyBehindEscape(win.document, held.key);
