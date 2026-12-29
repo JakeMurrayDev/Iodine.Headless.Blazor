@@ -3983,28 +3983,24 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
           const init = { bubbles: true, cancelable: true, clientX: x, clientY: y, detail: 1 };
           target.dispatchEvent(type.startsWith('pointer') ? new PointerEvent(type, { ...init, isPrimary: true, pointerType: 'mouse' }) : new MouseEvent(type, init));
         };
-        // Three items, 20 pixels high each, and a press in the last lines of the second one.
+        // Three items, 20 pixels high each, and a press in the last lines of the second one. The list prevents its `pointerdown`, so a browser sends no
+        // `mousedown`, `mousemove` and `mouseup` for it, and a release on another item has its click on the list.
         const list = (synchronous: boolean): { items: HTMLElement[]; parent: HTMLElement; clicks: () => string[] } => {
           const { harness, listId, clicks } = setupList(['Bern', 'Oslo', 'Lima'], {}, synchronous);
           const parent = document.getElementById(listId)!;
           handles.push(attach(parent, options({ part: 'list', open: true, listId }), createFakeTwin({ synchronous }).twin));
           const items = [0, 1, 2].map((index) => harness.item(index));
           items.forEach((item, index) => place(item, 0, 20 + 20 * index, 100, 20));
-          ['pointerdown', 'mousedown'].forEach((type) => at(type, items[1]!, 50, 58));
+          at('pointerdown', items[1]!, 50, 58);
           return { items, parent, clicks: () => clicks.filter((text) => items.some((item) => item.textContent === text)) };
         };
-        const highlight = (from: Element, to: Element): void => {
-          from.removeAttribute('data-highlighted');
-          to.setAttribute('data-highlighted', '');
-        };
 
-        it.each([['WebAssembly', true], ['Server', false]] as const)('port: on %s one that slides on to the next item chooses that one, where nothing moved on the page', (_, synchronous) => {
+        it.each([['WebAssembly', true], ['Server', false]] as const)('port: on %s one that slides on to the next item chooses nothing, where nothing moved on the page', (_, synchronous) => {
           const { items, parent, clicks } = list(synchronous);
-          highlight(items[1]!, items[2]!);
-          ['pointerup', 'mouseup'].forEach((type) => at(type, items[2]!, 50, 63));
+          at('pointerup', items[2]!, 50, 63);
           at('click', parent, 50, 63);
 
-          expect(clicks()).toEqual(['Lima']);
+          expect(clicks()).toEqual([]);
         });
 
         it.each([['WebAssembly', true], ['Server', false]] as const)('port: on %s one that slides off a chip\'s remove button takes its press back', (_, synchronous) => {
@@ -4029,11 +4025,11 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         });
 
         it('port: on Server one that slid a little while a render moved the items chooses the one it pressed', { tags: ['coverage'] }, () => {
-          const { items, clicks } = list(false);
+          const { items, parent, clicks } = list(false);
           items[0]!.remove();
           items.slice(1).forEach((item, index) => place(item, 0, 20 + 20 * index, 100, 20));
-          highlight(items[1]!, items[2]!);
-          ['pointerup', 'mouseup', 'click'].forEach((type) => at(type, items[2]!, 50, 55));
+          at('pointerup', items[2]!, 50, 55);
+          at('click', parent, 50, 55);
 
           expect(clicks()).toEqual(['Oslo']);
         });

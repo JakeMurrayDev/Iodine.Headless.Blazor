@@ -5,9 +5,10 @@
 
 @*
     The `combobox-comparison` page of the comparison with WebAssembly (tests/comparison/CONTEXT.md): a root in a form, among the controls a person goes
-    to before and after it. No spec visits it. The query:
+    to before and after it. `combobox.keys.spec.ts` visits it too. The query:
     - `case`: a single Combobox (the default), `dialog` (that one in an open Dialog), `inside` (its input is in the popup, behind the Trigger), `chips` (several
-      `values`, `,`-separated) or `auto` (an Autocomplete, with `mode`); `items` (`|`-separated), `value`, `autoHighlight`, `rtl`, `textarea` (the field is one), `second` (another Combobox behind the first),
+      `values`, `,`-separated) or `auto` (an Autocomplete, with `mode`); `items` (`|`-separated), `value`, `autoHighlight`, `rtl`, `textarea` (the field is one), `second` (another Combobox behind the first), `more` (so many
+      closed Comboboxes behind the controls, for a measurement),
       `beside` (behind it a button whose `onclick` in C# moves the focus to the first field, one that does so in JavaScript, and the triggers of a Dialog, a
       Menu and a Popover), `hop` (`app` or `js`: the next field passes the focus on to the first one, from C# or from JavaScript);
     - what the application does: `moveFocus` (`text` or `value`: it answers that change by moving the focus to the first field), `busy` (`disabled` or
@@ -164,6 +165,13 @@
             </ComboboxRoot>
         }
         <button type="submit" data-testid="submit">Submit</button>
+        @for (int i = 0; i < more; i++)
+        {
+            <ComboboxRoot TValue="string" @key="i" Items="items">
+                <ComboboxInput aria-label="@($"More {i}")" />
+                @Popup
+            </ComboboxRoot>
+        }
     </form>
     </DirectionProvider>
 </FixtureContainer>
@@ -203,6 +211,7 @@
     {
         values = Query("values") is { Length: > 0 } list ? list.Split(',') : [];
         chosen = Query("value");
+        more = int.Parse(Query("more") ?? "0", System.Globalization.CultureInfo.InvariantCulture);
         if (Query("items") is { } own)
         {
             items = own.Split('|');
@@ -213,6 +222,8 @@
 
     // What an application that saves in its submit handler would save.
     private string Held => (Case switch { "chips" => string.Join(',', values), "auto" => typedText, _ => chosen }) is { Length: > 0 } held ? held.Replace(' ', '_') : "null";
+
+    private int more;
 
     private Dictionary<string, object> Extra => QueryFlag("upper") == true ? new() { ["InputValue"] = typedText } : [];
 

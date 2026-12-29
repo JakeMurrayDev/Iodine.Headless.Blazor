@@ -1163,6 +1163,68 @@ test.describe('port: a tap on a chip whose neighbor goes meanwhile', () => {
   }
 });
 
+// The review of 2026-12-29. A press on an item or a chip's remove button ended on the control it began on, also with a mouse that had slid off it by a
+// few pixels. A press beside the items dropped the letters that waited.
+const comparison = (query: Record<string, string> = {}): Root => ({ fixture: 'combobox-comparison', query });
+/** The place of an element that has come to rest under the point. */
+async function placeOf(target: Locator): Promise<{ x: number; y: number; width: number; height: number }> {
+  await expect.poll(() => target.evaluate((element) => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  })).toBe(true);
+  return (await target.boundingBox())!;
+}
+for (const delay of [100, 200]) {
+  const speed = `${delay} ms each way`;
+  const start = async (page: Page, mode: RenderMode, root: Root): Promise<Locator> => {
+    if (mode === 'server') {
+      await delayCircuit(page, delay);
+    }
+    const fixture = await open(page, mode, root);
+    // The answers to the attaches have come by now.
+    await page.waitForTimeout(6 * delay);
+    return fixture;
+  };
+
+  // On rc.2's Server the letter joins the text the arrow has still to replace.
+  test(`port: a letter behind an arrow is there after a press on the padding of the list: ${speed}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const fixture = await start(page, mode, ROOTS['mode="both"']);
+    await page.addStyleTag({ content: '[data-testid=list] { padding-top: 40px; }' });
+    await page.keyboard.press('ArrowDown');
+    const { x, y } = await placeOf(page.getByTestId('list'));
+    await page.waitForTimeout(6 * delay);
+    await type(page, 'l ArrowDown i', 15);
+    await page.mouse.click(x + 10, y + 15);
+
+    await endsAs(page, fixture, { text: 'Osloi', value: 'Osloi:input-change', open: true }, LATER);
+  });
+
+  // The list prevents the item's `pointerdown`, as Base UI does, so the browser sends a click to the list and nothing to the next item.
+  test(`port: a mouse that slides from an item on to the next one chooses nothing: ${speed}`, { tag: '@coverage' }, async ({ page, mode }) => {
+    const fixture = await start(page, mode, comparison());
+    await page.keyboard.press('ArrowDown');
+    const { x, y, width, height } = await placeOf(page.getByRole('option').nth(1));
+    await page.waitForTimeout(6 * delay);
+    await page.mouse.move(x + width / 2, y + height - 2, { steps: 4 });
+    await page.mouse.down();
+    await page.mouse.move(x + width / 2, y + height + 4, { steps: 3 });
+    await page.mouse.up();
+
+    await endsAs(page, fixture, { text: '', value: '', open: true }, LATER);
+  });
+
+  test(`port: a mouse that slides off a chip's remove button before its release removes nothing: ${speed}`, { tag: '@coverage' }, async ({ page, mode }) => {
+    const fixture = await start(page, mode, comparison({ case: 'chips', values: 'Bern,Oslo' }));
+    const { x, y, height } = await placeOf(page.getByLabel('Remove Bern'));
+    await page.mouse.move(x + 2, y + height / 2, { steps: 4 });
+    await page.mouse.down();
+    await page.mouse.move(x - 3, y + height / 2, { steps: 3 });
+    await page.mouse.up();
+
+    await endsAs(page, fixture, { text: '', value: '', chips: 'Bern,Oslo' }, LATER);
+  });
+}
+
 // ADR 04 Amendments 2026-12-26, "an arrow behind the clear of a typed text": the server stops while the list's scripts attach, and takes the
 // first arrow's highlight, the letter and the scripts' answers together. rc.2 chose Bern here too; the build before the fix failed in a fifth
 // of the runs, so the L2 title of that amendment is the proof.
