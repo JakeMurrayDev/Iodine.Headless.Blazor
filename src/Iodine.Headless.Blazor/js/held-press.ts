@@ -19,7 +19,7 @@
 // Presses and keys run in the order they were made, one press at a time, and a press behind keys that close a popup, or on a list that is
 // closing, waits until the page shows it closed (ADR 04 Amendments 2026-12-24, "what waits runs in the order it was made").
 // WebAssembly commits the choice inside the key, and holds nothing.
-import { activeElement, backdropCutoutId, contains, getTarget, isElement, isHTMLElement, ownerDocument, ownerWindow } from './dom';
+import { activeElement, backdropCutoutId, contains, getTarget, isElement, isHTMLElement, isInConnectionDialog, ownerDocument, ownerWindow } from './dom';
 import { behindEscapeKindOf, isClosingIn, isHeldKeyRun, isInClosingPopup, isTypeableElement, keepBehindEscape, keptKeyOf, keysBehindChoice, madeAgain, runKeyBehindEscape, setWaitsBehindChoice, swallowKeyUps, type HeldKeptKey } from './interactions';
 import { platform } from './platform';
 
@@ -77,6 +77,12 @@ export const PRESSED_CONTROLS =
 /** The most keys a held press keeps behind it; one more drops them all, as behind an Escape. */
 const MAX_KEYS_BEHIND_PRESS = 64;
 
+/**
+ * How long a press waits at most, as what comes behind a held submission does (`held-submit`): while the connection is away, nothing C# says
+ * ends the wait.
+ */
+export const HELD_PRESS_BOUND_MS = 5000;
+
 /** What a press was aimed at, a control where it is in one: what it says, by which the person knows it, and an item's list. */
 interface AimedControl {
   readonly says: string;
@@ -111,6 +117,26 @@ interface HeldPress {
 // Positioner's first attach (the Enter that opens the list and the one that chooses both come before it).
 const pressOwners = new Set<PressOwner>();
 const partsIn = (win: Window): PressOwner[] => [...pressOwners].filter((part) => ownerWindow(part.element) === win);
+
+// ADR 04 Amendments 2026-12-29, "a held press while the connection is away": what a press waited for until its bound, the parts with their choices
+// and the keys behind one. The next press waits for them no more, until they are over.
+const overdueParts = new Set<PressOwner>();
+let overdueKeys: object | null = null;
+const isPending = (part: PressOwner): boolean => part.choicePending() && !overdueParts.has(part);
+const holdsKeys = (part: PressOwner): boolean => part.keysBehind() && !overdueParts.has(part);
+
+function keysBefore(doc: Document): { readonly dropped: boolean } | null {
+  const keys = keysBehindChoice(doc);
+  return keys === overdueKeys ? null : keys;
+}
+
+function forgetOverdue(): void {
+  for (const part of overdueParts) {
+    if (!part.choicePending()) {
+      overdueParts.delete(part);
+    }
+  }
+}
 
 /** The keys behind a press that has been made again, which run from the frame after it on. */
 interface KeyRun {
@@ -166,7 +192,7 @@ const isPersons = (event: Event): boolean => event.isTrusted || (platform.env.js
 
 // The part a press on an element comes after: its choice is under way, and the element is its own or keys wait behind the choice.
 const ownerBefore = (target: Element): PressOwner | null =>
-  partsIn(ownerWindow(target)).find((part) => part.choicePending() && (part.keysBehind() || part.owns(target) || part.awaits?.(target) === true)) ?? null;
+  partsIn(ownerWindow(target)).find((part) => isPending(part) && (part.keysBehind() || part.owns(target) || part.awaits?.(target) === true)) ?? null;
 
 // The part whose choice comes before an Enter or a Space on a control, after a Tab that went ahead of it (ADR 04 Amendments 2026-12-25, "the
 // application's button behind a choice the list still holds").
@@ -175,7 +201,7 @@ function ownerBeforeActivation(event: KeyboardEvent): PressOwner | null {
   if ((event.key !== 'Enter' && event.key !== ' ') || !isElement(target) || behindEscapeKindOf(event) !== 'keep') {
     return null;
   }
-  return partsIn(ownerWindow(target)).find((part) => part.choicePending() && !part.owns(target) && part.awaits?.(target) === true) ?? null;
+  return partsIn(ownerWindow(target)).find((part) => isPending(part) && !part.owns(target) && part.awaits?.(target) === true) ?? null;
 }
 
 setWaitsBehindChoice((target) => pressHolds.has(ownerWindow(target)) || ownerBefore(target) !== null);
@@ -277,6 +303,7 @@ export function addPressOwner(owner: PressOwner): () => void {
   const stopHearing = hearPresses(ownerWindow(owner.element));
   return () => {
     pressOwners.delete(owner);
+    overdueParts.delete(owner);
     const hold = pressHolds.get(ownerWindow(owner.element));
     if (hold?.owner === owner && !owner.answered()) {
       dropHold(hold);
@@ -293,8 +320,15 @@ export function addPressOwner(owner: PressOwner): () => void {
 function hearPresses(win: Window): () => void {
   let entry = pressHearers.get(win);
   if (entry === undefined) {
+    // Whether the last press went to the page as it began: so does the rest of it.
+    let passes = false;
     // The press an event begins, held when something it comes behind still waits.
     const holdFrom = (event: MouseEvent, pressOf: () => HeldPress): HeldPress | null => {
+      const held = isInConnectionDialog(getTarget(event) as Node | null) ? null : holdBehind(event, pressOf);
+      passes = held === null;
+      return held;
+    };
+    const holdBehind = (event: MouseEvent, pressOf: () => HeldPress): HeldPress | null => {
       const hold = pressHolds.get(win);
       if (hold !== undefined) {
         stopEvent(event);
@@ -317,7 +351,7 @@ function hearPresses(win: Window): () => void {
       const after = keyRuns.get(win) ?? null;
       // Nor does the list under a close take one: in Base UI it has gone.
       const inClosing = isClosingPart(win, target);
-      if (owner === null && after === null && !inClosing && keysBehindChoice(win.document) === null) {
+      if (owner === null && after === null && !inClosing && keysBefore(win.document) === null) {
         return null;
       }
       stopEvent(event);
@@ -341,9 +375,10 @@ function hearPresses(win: Window): () => void {
       if (replaying || !isPersons(event)) {
         return;
       }
+      forgetOverdue();
       const target = getTarget(event);
       if (event.pointerType === 'touch' && event.isPrimary !== false) {
-        const waits = pressHolds.has(win) || keyRuns.has(win) || keysBehindChoice(win.document) !== null || (isElement(target) && (ownerBefore(target) !== null || isClosingPart(win, target)));
+        const waits = pressHolds.has(win) || keyRuns.has(win) || keysBefore(win.document) !== null || (isElement(target) && (ownerBefore(target) !== null || isClosingPart(win, target)));
         finger = { event, press: waits ? heldPressOf(event, event) : null };
         return;
       }
@@ -387,7 +422,7 @@ function hearPresses(win: Window): () => void {
         return;
       }
       const hold = pressHolds.get(win);
-      if (replaying || !isPersons(event) || hold === undefined || event.button !== 0) {
+      if (replaying || !isPersons(event) || hold === undefined || event.button !== 0 || passes || isInConnectionDialog(getTarget(event) as Node | null)) {
         return;
       }
       stopEvent(event);
@@ -405,6 +440,7 @@ function hearPresses(win: Window): () => void {
       if (replaying || !isPersons(event) || hold?.dropped === true) {
         return;
       }
+      forgetOverdue();
       if (hold === undefined && run === undefined) {
         const owner = ownerBeforeActivation(event);
         if (owner !== null) {
@@ -414,7 +450,7 @@ function hearPresses(win: Window): () => void {
         return;
       }
       const kind = behindEscapeKindOf(event);
-      if (kind === 'pass') {
+      if (kind === 'pass' || isInConnectionDialog(getTarget(event) as Node | null)) {
         return;
       }
       if (kind === 'leave' || (hold !== undefined ? keysOf(hold) : run!.keys).length >= MAX_KEYS_BEHIND_PRESS) {
@@ -492,7 +528,17 @@ function startPressHold(win: Window, owner: PressOwner | null, press: HeldPress 
   pressHolds.set(win, hold);
   // The review of the fix (2026-12-21, F1): once the wait has gone wrong, what the press would meet is not what the person saw;
   // on a list C# never closed it chose the item under it. The press and the keys are dropped.
-  hold.stopBound = (owner ?? partsIn(win)[0])?.whenAnswering(() => dropHold(hold)) ?? hold.stopBound;
+  const giveUp = (): void => {
+    partsIn(win).filter((part) => part.choicePending()).forEach((part) => overdueParts.add(part));
+    overdueKeys = keysBehindChoice(win.document);
+    dropHold(hold);
+  };
+  const stopAsking = (owner ?? partsIn(win)[0])?.whenAnswering(giveUp);
+  const bound = setTimeout(giveUp, HELD_PRESS_BOUND_MS);
+  hold.stopBound = () => {
+    stopAsking?.();
+    clearTimeout(bound);
+  };
   // The list runs the Enter it holds without a word to this module, so the hold looks again at each frame. It looks nowhere
   // else but as a press ends: the close and the acknowledgement can come in one packet, and the closed popup lets a press
   // through only once `positioning`'s observer has seen the close, in a microtask after it (the complete run of 2026-12-23).
@@ -507,9 +553,9 @@ function startPressHold(win: Window, owner: PressOwner | null, press: HeldPress 
 
 // Whether keys pressed before the press still wait, in the opening list or for the choice's answer.
 function noteKeysBefore(hold: PressHold): boolean {
-  const waiting = keysBehindChoice(hold.win.document);
+  const waiting = keysBefore(hold.win.document);
   hold.fate = waiting ?? hold.fate;
-  hold.behindKeys ||= waiting !== null || partsIn(hold.win).some((part) => part.keysBehind());
+  hold.behindKeys ||= waiting !== null || partsIn(hold.win).some(holdsKeys);
   return waiting !== null;
 }
 
@@ -567,7 +613,7 @@ function checkHold(hold: PressHold): void {
     if (hold.after !== null && keyRuns.get(hold.win) === hold.after) {
       return;
     }
-    if (noteKeysBefore(hold) || partsIn(hold.win).some((part) => part.choicePending() || (hold.behindKeys && part.opening())) || (hold.behindKeys && isClosingIn(hold.win.document))) {
+    if (noteKeysBefore(hold) || partsIn(hold.win).some((part) => isPending(part) || (hold.behindKeys && part.opening())) || (hold.behindKeys && isClosingIn(hold.win.document))) {
       return;
     }
     // The application can have moved the focus: the key was for the control it was pressed on.

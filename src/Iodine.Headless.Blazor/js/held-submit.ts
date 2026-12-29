@@ -8,7 +8,7 @@
 // any field of its form is behind, and goes once. A hold of each field's own let the first field's answer send the form with
 // the second field's old value. Which form a field is in is asked when it matters, so a field can join, leave or move. The
 // build puts this file into one chunk, which the modules import.
-import { getTarget, isElement, ownerWindow, wasHeldBy } from './dom';
+import { getTarget, isElement, isInConnectionDialog, ownerWindow, wasHeldBy } from './dom';
 
 /** Marks a form while the `form` module issues a submission C# has confirmed, with the values it confirmed. */
 const submitConfirmed = Symbol.for('iodine.form.confirmed');
@@ -485,7 +485,7 @@ function watch(root: EventTarget, win: Window): FieldTree {
       // A list runs a key it held while it opened: the person pressed it before the submission, which waits for what it chooses.
       return;
     }
-    if (running || !(isLineWaiting() || waitsForFrame(event.type)) || !isElement(target) || target.closest(TEXTS) !== null || (line.length === 0 && target.closest(SUBMITS) !== null) || !waitsForSubmit(event, target)) {
+    if (running || !(isLineWaiting() || waitsForFrame(event.type)) || !isElement(target) || isInConnectionDialog(target) || target.closest(TEXTS) !== null || (line.length === 0 && target.closest(SUBMITS) !== null) || !waitsForSubmit(event, target)) {
       return;
     }
     event.stopImmediatePropagation();

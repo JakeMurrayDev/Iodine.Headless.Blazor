@@ -909,6 +909,23 @@ describe('held-submit: what comes behind a held submit', () => {
     expect(heard).toEqual(['click', 'click']);
   });
 
+  // ADR 04 Amendments 2026-12-29, "a held press while the connection is away".
+  it('port: the buttons of the dialog of a lost connection wait for no submission', () => {
+    const number = add('number', 'a');
+    const heard: string[] = [];
+    const dialog = Object.assign(document.createElement('dialog'), { id: 'components-reconnect-modal', open: true });
+    const retry = control(button(), heard);
+    dialog.append(retry);
+    document.body.append(dialog);
+    number.type('7');
+    press();
+
+    pressOn(retry);
+    keyOn(retry, 'Enter');
+
+    expect(heard).toEqual([...pointer, 'keydown', 'keyup']);
+  });
+
   it('port: an edit that waits for a submission goes nowhere once its field has gone', async () => {
     const [number, other] = [add('number', 'a'), add('number', 'b')];
     const posts = recordPosts();

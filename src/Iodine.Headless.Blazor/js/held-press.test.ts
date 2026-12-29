@@ -2,8 +2,9 @@
 // Select's, a Menu's and a Combobox's own parts are in the files of those modules.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { attach as attachButton } from './button';
+import { HELD_PRESS_BOUND_MS } from './held-press';
 import { attach, TRIGGER_PART } from './select';
-import { createFakeTwin } from './test-support/fake-twin';
+import { createFakeTwin, type FakeConnection, type FakeLine } from './test-support/fake-twin';
 import type { TwinHandle } from './twin';
 
 /** Whether the list of the page's Select holds a key that chooses. */
@@ -43,7 +44,7 @@ function show<T extends HTMLElement>(element: T, left: number): T {
   return element;
 }
 
-function setUp(): { trigger: HTMLButtonElement; button: HTMLButtonElement; text: HTMLElement; heard: string[] } {
+function setUp(): { trigger: HTMLButtonElement; button: HTMLButtonElement; text: HTMLElement; heard: string[]; line: FakeLine } {
   lefts.clear();
   Object.defineProperty(document, 'elementFromPoint', {
     configurable: true,
@@ -51,7 +52,8 @@ function setUp(): { trigger: HTMLButtonElement; button: HTMLButtonElement; text:
   });
   const trigger = show(document.createElement('button'), 100);
   trigger.setAttribute('aria-haspopup', 'listbox');
-  handles.push(attach(trigger, JSON.stringify({ part: TRIGGER_PART, open: false }), createFakeTwin().twin, []));
+  const { twin, line } = createFakeTwin();
+  handles.push(attach(trigger, JSON.stringify({ part: TRIGGER_PART, open: false }), twin, []));
   const button = show(document.createElement('button'), 10);
   const text = show(document.createElement('p'), 180);
   const heard: string[] = [];
@@ -60,7 +62,7 @@ function setUp(): { trigger: HTMLButtonElement; button: HTMLButtonElement; text:
       element.addEventListener(type, (event) => event.target === element && heard.push(`${name} ${type}`));
     }
   }
-  return { trigger, button, text, heard };
+  return { trigger, button, text, heard, line };
 }
 
 const down = (target: Element, init: PointerEventInit = {}): void => {
@@ -244,5 +246,81 @@ describe('held-press: a key that waits, and its release', () => {
     await frames();
 
     expect(notes.value).toBe('  aa');
+  });
+});
+
+// ADR 04 Amendments 2026-12-29, "a held press while the connection is away". The hold ended only once C# answered again: until then every click of
+// the page was lost, on the buttons of Blazor's own dialog too.
+describe('held-press: while the connection is away', () => {
+  /** A press on the page's button that waits for a choice C# never answers. */
+  function waiting(connection: FakeConnection = 'down'): ReturnType<typeof setUp> {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
+    const page = setUp();
+    page.line.set(connection);
+    heldChoice.value = true;
+    down(page.button);
+    up(page.button, page.button);
+    return page;
+  }
+
+  it.each([
+    ["the application's own", '<div id="components-reconnect-modal"><button>Retry</button></div>'],
+    ['an element with a class for its state', '<dialog open id="lost" class="components-reconnect-failed"><button>Retry</button></dialog>'],
+  ])('port: on Server the buttons of the dialog of a lost connection work at once behind a held press, by mouse, finger and key: %s', (_, html) => {
+    const { button, heard } = waiting();
+    document.body.insertAdjacentHTML('beforeend', html);
+    const retry = document.body.lastElementChild!.querySelector('button')!;
+    retry.addEventListener('click', ({ detail }) => heard.push(`retry ${detail}`));
+
+    down(retry);
+    up(retry, retry);
+    // A finger's mouse events come once it has lifted.
+    retry.dispatchEvent(new PointerEvent('pointerdown', { ...POINTER, pointerType: 'touch', pointerId: 2 }));
+    retry.dispatchEvent(new PointerEvent('pointerup', { ...POINTER, pointerType: 'touch', pointerId: 2 }));
+    retry.dispatchEvent(new MouseEvent('mousedown', { ...POINTER, detail: 1 }));
+    retry.dispatchEvent(new MouseEvent('mouseup', { ...POINTER, detail: 1 }));
+    retry.dispatchEvent(new MouseEvent('click', { ...POINTER, detail: 1 }));
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    // The page's own press is the last one before the key.
+    down(button);
+    up(button, button);
+    retry.dispatchEvent(enter);
+    retry.click();
+
+    expect([heard, enter.defaultPrevented]).toEqual([['retry 1', 'retry 1', 'retry 0'], false]);
+  });
+
+  it.each<[string, FakeConnection]>([
+    ['C# answers nothing', 'down'],
+    ['C# answers, and the choice never ends', 'up'],
+  ])('port: on Server a held press ends with its bound, and the presses after it wait no more for that choice: %s', async (_, connection) => {
+    const { button, heard } = waiting(connection);
+    button.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', bubbles: true, cancelable: true }));
+    await vi.advanceTimersByTimeAsync(HELD_PRESS_BOUND_MS - 1);
+    down(button);
+    up(button, button);
+    await vi.advanceTimersByTimeAsync(1);
+    // What waited presses nothing: the page it was made on has gone.
+    expect(heard).toEqual([]);
+
+    down(button);
+    up(button, button);
+    expect(heard).toEqual(events('button'));
+    const key = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    button.focus();
+    button.dispatchEvent(key);
+    expect(key.defaultPrevented).toBe(false);
+
+    // The connection is back: the next choice is waited for again.
+    heldChoice.value = false;
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true, cancelable: true }));
+    heldChoice.value = true;
+    heard.length = 0;
+    down(button);
+    up(button, button);
+    expect(heard).toEqual([]);
+    heldChoice.value = false;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(heard).toEqual(events('button'));
   });
 });
