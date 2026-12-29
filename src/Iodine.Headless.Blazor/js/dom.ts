@@ -994,6 +994,16 @@ export function wasHeldBy(event: Event, time: number): boolean {
   return (heldSince.get(event) ?? Infinity) <= time;
 }
 
+/**
+ * Tells whether a keyboard event stands for no key. The browser's autofill fires a `keydown` that is a plain `Event`, without a `key`; React
+ * gives its handlers "Unidentified" there, the port's modules leave the event alone.
+ * @param event The event.
+ * @returns Whether it does.
+ */
+export function isKeyless(event: KeyboardEvent): boolean {
+  return typeof event.key !== 'string';
+}
+
 // The clicks a module makes for a press or a key of the person's.
 const personsClicks = new WeakSet<Event>();
 

@@ -5,7 +5,7 @@
 // `handleInputFocus`, `requestSubmit`). C# owns normalization and distribution: the module reports each edit once and
 // writes the slot values C# answers.
 import { decide } from './decide';
-import { contains, getTarget, ownerWindow, platform as runtimePlatform, selectAll, trackComposition, writeTextValue } from './dom';
+import { contains, getTarget, isKeyless, ownerWindow, platform as runtimePlatform, selectAll, trackComposition, writeTextValue } from './dom';
 import type { CompositionTracker, Platform } from './dom';
 import { eventInfo } from './event-info';
 import type { EventInfo } from './event-info';
@@ -560,7 +560,7 @@ function attachWith(
   // OTPFieldInput.tsx:219-304.
   const onKeyDown = (event: KeyboardEvent) => {
     const index = indexOf(event.target);
-    if (index < 0 || disposed) {
+    if (index < 0 || disposed || isKeyless(event)) {
       return;
     }
     const slot = event.target as HTMLInputElement;

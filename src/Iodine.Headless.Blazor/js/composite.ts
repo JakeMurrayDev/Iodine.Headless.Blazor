@@ -22,7 +22,7 @@
 // the focus-driven selection (ADR 04 Amendments 2026-10-20).
 import { dispatchClickWithModifiers, findHiddenInput, hasButtonHandle, isButtonElement, isElementDisabled, isValidLinkElement, markActivated, wasActivated } from './button';
 import { decide } from './decide';
-import { activeElement, closest, compositeKeyBoundaryOf, contains, getTarget, isElement, isElementVisible, isHiddenByStyles, isHTMLElement, isKeyClaimed, noteHeldKey, noteHeldKeyRun, ownerDocument, ownerWindow, platform, wasHeldBy } from './dom';
+import { activeElement, closest, compositeKeyBoundaryOf, contains, getTarget, isElement, isElementVisible, isHiddenByStyles, isHTMLElement, isKeyClaimed, isKeyless, noteHeldKey, noteHeldKeyRun, ownerDocument, ownerWindow, platform, wasHeldBy } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
 import { readEarlyPress } from './early-press';
 import { addPressOwner, dropHeldPress, isBehindBackdropOf, PRESSED_CONTROLS } from './held-press';
@@ -4463,9 +4463,6 @@ const PORTAL = 'data-base-ui-portal';
 
 // Keys pressed alone to modify the next one: they neither join the held keys nor drop them (Shift before a capital).
 const MODIFIER_ONLY_KEYS: ReadonlySet<string> = new Set([...MODIFIER_KEYS, 'AltGraph', 'CapsLock', 'Dead']);
-
-// The browser's autofill fires a `keydown` without a key; React names it "Unidentified", which nothing acts on.
-const isKeyless = (event: KeyboardEvent): boolean => typeof event.key !== 'string';
 
 // useTypeahead.ts:148-150: a printable character without Control, Meta or Alt.
 function isTypeaheadCharacter(event: KeyboardEvent): boolean {

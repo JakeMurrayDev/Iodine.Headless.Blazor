@@ -25,6 +25,7 @@ import {
   resolveListItems,
   skipListNavigation,
 } from './composite';
+import { isKeyless } from './dom';
 import { hasEarlyInput, takeEarlyInput } from './early-press';
 import { eventInfo } from './event-info';
 import { behindEscapeKindOf, getCommittedOpen, getSession, holdKeysBehindReturn, holdKeysBehindSubmenuOpen, holdKeysFrom, insertText, isClosingAt, isInNestedPopup, isSessionCloseInFlight, isVirtualPointerEvent, keepBehindEscape, keptKeyOf, noteFieldSubmenuTrigger, requestListClose, runAheadOfHeldKeys, setOwnKeyHold, type ChoiceHold } from './interactions';
@@ -174,9 +175,6 @@ export function getMenuFilterKeyAction(event: MenuFilterKey, context: MenuFilter
   // submenu.
   return hasValue ? 'edit' : 'navigate';
 }
-
-// The browser's autofill fires a `keydown` that is a plain `Event`, without a `key`: no key was pressed.
-const isKeyless = (event: KeyboardEvent): boolean => typeof event.key !== 'string';
 
 const handleKey = Symbol('iodine.menu-filter.handle');
 

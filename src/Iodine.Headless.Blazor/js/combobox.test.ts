@@ -27,6 +27,7 @@ import type { TwinHandle } from './twin';
 import { attach as attachTransitions, resetFrameScheduler } from './transitions';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
 import { createPopupHarness } from './test-support/interactions-harness';
+import { errorsOfKeylessEvents } from './test-support/keyless-events';
 import { createListHarness, type ListHarness, type ListHarnessOptions } from './test-support/list-harness';
 
 // The page's own platform can be changed: jsdom, which has no event of the person's, tells no click of a script's.
@@ -1152,20 +1153,6 @@ describe('the input', () => {
 
 // The review of 2026-12-29: Chrome's autofill fires a `keydown` and a `keyup` that are plain events, without a `key`.
 describe("the keys without a name of the browser's autofill (port)", () => {
-  // The errors the page would show in its console.
-  const errorsOf = (target: Element): string[] => {
-    const errors: string[] = [];
-    const onError = (event: ErrorEvent): void => {
-      errors.push(event.message);
-      event.preventDefault();
-    };
-    window.addEventListener('error', onError);
-    for (const type of ['keydown', 'keyup']) {
-      target.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
-    }
-    window.removeEventListener('error', onError);
-    return errors;
-  };
   const part = (html: string, own: Partial<ComboboxOptions>, synchronous: boolean): { element: HTMLElement; fake: FakeTwin } => {
     document.body.insertAdjacentHTML('beforeend', html);
     const element = document.body.lastElementChild as HTMLElement;
@@ -1178,20 +1165,20 @@ describe("the keys without a name of the browser's autofill (port)", () => {
     it('port: they throw nothing in an input, and none of its keys waits or runs', () => {
       const { input, fake } = setupInput('', { open: false }, synchronous);
       input.focus();
-      const alone = errorsOf(input);
+      const alone = errorsOfKeylessEvents(input);
       typeInto(input, 'l');
       const reports = fake.reports.length;
 
-      expect([alone, errorsOf(input), fake.reports.length - reports]).toEqual([[], [], 0]);
+      expect([alone, errorsOfKeylessEvents(input), fake.reports.length - reports]).toEqual([[], [], 0]);
     });
 
     it('port: they throw nothing on a Trigger that keeps keys, nor on a chip', () => {
       const { element: trigger } = part('<button aria-expanded="false"></button>', { part: 'trigger', insidePopup: true }, synchronous);
       const chips = part('<div><span id="chip-a" tabindex="-1">Bern</span></div>', { part: 'chips', chipIds: ['chip-a'] }, synchronous);
-      const before = errorsOf(trigger);
+      const before = errorsOfKeylessEvents(trigger);
       trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
 
-      expect([before, errorsOf(trigger), errorsOf(chips.element.firstElementChild!), chips.fake.reports]).toEqual([[], [], [], []]);
+      expect([before, errorsOfKeylessEvents(trigger), errorsOfKeylessEvents(chips.element.firstElementChild!), chips.fake.reports]).toEqual([[], [], [], []]);
     });
   });
 
@@ -1200,7 +1187,7 @@ describe("the keys without a name of the browser's autofill (port)", () => {
     const { input, fake, handle } = setupInput('', several);
     input.focus();
     ['Backspace', 'x', 'y'].forEach((key) => input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, composed: true })));
-    const errors = errorsOf(input);
+    const errors = errorsOfKeylessEvents(input);
     answerAll(handle, fake, several);
 
     expect([errors, input.value]).toEqual([[], 'xy']);

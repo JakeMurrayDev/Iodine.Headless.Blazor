@@ -21,7 +21,7 @@
 // Requirements: docs/components/number-field.md (NUM-STA-05/06, NUM-EVT-06..08, NUM-EVT-13..16, NUM-FOC-01/02/04/05,
 // NUM-KEY-01..12, NUM-PTR-07..19, NUM-FRM-05/07, NUM-EDGE-03/06/09/10/15, NUM-STR-05/06, NUM-DOM-13/14).
 import { decide } from './decide';
-import { activeElement, claimKey, getTarget, ownerDocument, ownerWindow, setCaret, styleWriter, writeTextValue } from './dom';
+import { activeElement, claimKey, getTarget, isKeyless, ownerDocument, ownerWindow, setCaret, styleWriter, writeTextValue } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
 import { holdSubmits, isFieldKey, openReports, watchEventsBehind } from './held-submit';
 import { platform } from './platform';
@@ -719,7 +719,7 @@ function attachHandle(
   // Under an unanswered step the text to judge NUM-KEY-08/09 on is C#'s: the symbol goes in, and C# refuses a second one.
   let unjudged = false;
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.target !== input || event.defaultPrevented || inactive()) {
+    if (event.target !== input || event.defaultPrevented || inactive() || isKeyless(event)) {
       return;
     }
 

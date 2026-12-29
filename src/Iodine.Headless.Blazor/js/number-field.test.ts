@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { attach, HELD_SUBMIT_BOUND_MS, resetInputRevisionsForTest, type NumberFieldInputOptions, type NumberFieldOptions } from './number-field';
 import type { TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin, type FakeTwinOptions } from './test-support/fake-twin';
+import { errorsOfKeylessEvents } from './test-support/keyless-events';
 
 const handles: TwinHandle[] = [];
 
@@ -178,6 +179,12 @@ describe('number-field module: the input role', () => {
 
       expect(event.defaultPrevented).toBe(true);
       expect(fake.reports).toEqual([]);
+    });
+
+    it("port: the browser's autofill, whose keydown has no key, throws nothing (NUM-KEY-05)", () => {
+      const { input, fake } = mount(EN_US, {}, '12');
+
+      expect([errorsOfKeylessEvents(input), fake.reports]).toEqual([[], []]);
     });
 
     it('port: lets every supported numeral system and the allowed set through (NUM-KEY-06, NUM-KEY-07)', () => {

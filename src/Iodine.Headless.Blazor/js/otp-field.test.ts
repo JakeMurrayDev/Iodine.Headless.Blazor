@@ -16,6 +16,7 @@ import {
 import { detectPlatform, type Platform } from './platform';
 import type { TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
+import { errorsOfKeylessEvents } from './test-support/keyless-events';
 
 const handles: TwinHandle[] = [];
 
@@ -215,6 +216,13 @@ describe('otp-field: keyboard navigation (OTP-STA-12, OTP-KEY-02..08)', () => {
 });
 
 describe('otp-field: editing keys (OTP-KEY-10..12, OTP-KEY-14..16)', () => {
+  it("port: the browser's autofill, whose keydown has no key, throws nothing", () => {
+    const { slots, fake } = mount({ value: '12' });
+    slots[0].select();
+
+    expect([errorsOfKeylessEvents(slots[0]), fake.reports]).toEqual([[], []]);
+  });
+
   it('port: Backspace, Delete and Ctrl+Backspace each report one edit of their kind and are stopped', () => {
     const { slots, fake } = mount({ value: '123' });
     slots[2].focus();

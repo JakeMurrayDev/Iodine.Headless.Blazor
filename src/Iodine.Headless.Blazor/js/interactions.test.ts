@@ -8936,6 +8936,12 @@ describe('behindEscapeKindOf', () => {
     const kindOf = (init: KeyboardEventInit) => behindEscapeKindOf(new KeyboardEvent('keydown', { key: 'Tab', ...init }));
     expect([kindOf({ altKey: true }), kindOf({ altKey: true, shiftKey: true }), kindOf({}), kindOf({ altKey: true, ctrlKey: true })]).toEqual([kind, kind, 'keep', 'leave']);
   });
+
+  it("port: the browser's autofill, whose keydown has no key, passes by the keys that wait", async () => {
+    const { behindEscapeKindOf } = await import('./interactions');
+
+    expect(behindEscapeKindOf(new Event('keydown') as KeyboardEvent)).toBe('pass');
+  });
 });
 
 describe('readPlatformFlags', () => {

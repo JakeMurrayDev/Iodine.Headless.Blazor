@@ -19,7 +19,7 @@
 // useHoverInteractionSharedState.ts; safePolygon.ts; utils/createEventEmitter.ts, event.ts, element.ts, nodes.ts.
 import { classifyClick, dispatchClickWithModifiers, isButtonElement, isValidLinkElement, type InteractionType } from './button';
 import { decide } from './decide';
-import { activeElement, closest, contains, getElementAtPoint, getTarget, isElement, isHTMLElement, isInConnectionDialog, isMouseWithinBounds, observeBackdropInsertions, ownerDocument, ownerWindow, PART_OPEN_SELECTOR, platform } from './dom';
+import { activeElement, closest, contains, getElementAtPoint, getTarget, isElement, isHTMLElement, isInConnectionDialog, isKeyless, isMouseWithinBounds, observeBackdropInsertions, ownerDocument, ownerWindow, PART_OPEN_SELECTOR, platform } from './dom';
 import { hasEarlyInput, takeEarlyPress } from './early-press';
 import { eventInfo, type EventInfo } from './event-info';
 import { cancelFrame, requestFrame } from './transitions';
@@ -3779,7 +3779,7 @@ export function behindEscapeKindOf(event: KeyboardEvent): 'keep' | 'pass' | 'lea
   if (event.isComposing || event.which === 229 || event.key === 'Process') {
     return 'leave';
   }
-  if (PASSING_KEYS.has(event.key)) {
+  if (isKeyless(event) || PASSING_KEYS.has(event.key)) {
     return 'pass';
   }
   const target = getTarget(event);

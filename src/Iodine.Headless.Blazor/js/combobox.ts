@@ -22,7 +22,7 @@
 // Transcribed from Base UI v1.9.0: combobox/input/ComboboxInput.tsx:212-430, combobox/root/AriaCombobox.tsx:681-707,
 // combobox/popup/ComboboxPopup.tsx:85-99, combobox/item/ComboboxItem.tsx:146-185, combobox/utils/parts.ts:46-58.
 import { dropListKeys, expectListOpen, hearListMatch, highlightListEdge, holdListKey, isListKeyHeld, keepHeldKeys, listHighlightActs, listHoldsKeys, listShownHighlight, setCloseBehindOwnKeys, setPointerBehindOwnKeys } from './composite';
-import { activeElement, closest, contains, forPerson, getTarget, isHTMLElement, isInConnectionDialog, isMouseWithinBounds, isScrollableY, ownerWindow, platform as runtimePlatform } from './dom';
+import { activeElement, closest, contains, forPerson, getTarget, isHTMLElement, isInConnectionDialog, isKeyless, isMouseWithinBounds, isScrollableY, ownerWindow, platform as runtimePlatform } from './dom';
 import { hasEarlyInput, takeEarlyInput, takeEarlyTexts } from './early-press';
 import { eventInfo } from './event-info';
 import { dropAwaitedFocusOut, dropReferenceFocusOut, noteReferenceFocusOut, returnReferenceFocus } from './focus-manager';
@@ -217,8 +217,6 @@ interface WaitingKey extends KeptKey {
   readonly kept?: number;
 }
 
-// The browser's autofill fires a `keydown` that is a plain `Event`, without a `key`: no key was pressed.
-const isKeyless = (event: KeyboardEvent): boolean => typeof event.key !== 'string';
 
 /** How far, in pixels, a click can be from the start of its press and still be on the same point, where the control has moved or a finger pressed it. */
 const SAME_POINT = 10;
