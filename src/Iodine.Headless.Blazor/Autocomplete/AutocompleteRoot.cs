@@ -68,6 +68,10 @@ public sealed class AutocompleteRoot<TValue> : ComponentBase, IAsyncDisposable, 
     // AUT-STA-04, 05: the inline completion's text, "" while none is shown.
     private string overlay = string.Empty;
 
+    // Counts what decides the shown text: a text, a value the application set, a highlight that labels. A label that waited for the
+    // application's OnItemHighlighted is written only while its highlight is the last of them.
+    private int shownChange;
+
     private string? lastControlledValue;
 
     // AUT-STA-06 (b), (c): a reset is pending until the root's after-render, Base UI's after-paint effect; the engine's
@@ -343,6 +347,7 @@ public sealed class AutocompleteRoot<TValue> : ComponentBase, IAsyncDisposable, 
     {
         if (!InlineEnabled || (text!.IsControlled && !string.Equals(lastControlledValue, text.Value, StringComparison.Ordinal)))
         {
+            shownChange++;
             overlay = string.Empty;
             overlayResetPending = true;
         }
@@ -478,6 +483,7 @@ public sealed class AutocompleteRoot<TValue> : ComponentBase, IAsyncDisposable, 
     // follow-ups. An uncontrolled text, or a controlled one no consumer callback will render, reaches the engine at once.
     private async Task HandleTextChangeAsync(ValueChangeEventArgs<string> args)
     {
+        shownChange++;
         overlay = string.Empty;
         overlayResetPending = false;
         text!.SetValueIfUncontrolled(args.Value);
@@ -501,14 +507,16 @@ public sealed class AutocompleteRoot<TValue> : ComponentBase, IAsyncDisposable, 
     // the completion is enabled, or the committed text again. The value is the engine's, by its index (UTL-I18N-13).
     private async Task HandleHighlightedAsync(TValue? value, HighlightEventDetails details)
     {
+        bool labels = details.Reason != EventReason.Pointer;
+        int change = labels ? ++shownChange : shownChange;
         if (OnItemHighlighted.HasDelegate)
         {
-            await OnItemHighlighted.InvokeAsync(new AutocompleteItemHighlightedEventArgs<TValue>(value, details));
+            await BeforeLabel(OnItemHighlighted.InvokeAsync(new AutocompleteItemHighlightedEventArgs<TValue>(value, details)));
         }
 
         // AUT-STA-06 (b), (c) (design point 10 of M5 track 11): the reconciliation the reset's own render causes does not
         // complete again, as Base UI's reset effect runs after the engine's layout effect.
-        if (details.Reason == EventReason.Pointer || (overlayResetPending && details.Reason == EventReason.None))
+        if (!labels || change != shownChange || (overlayResetPending && details.Reason == EventReason.None))
         {
             return;
         }
@@ -520,6 +528,10 @@ public sealed class AutocompleteRoot<TValue> : ComponentBase, IAsyncDisposable, 
             ApplyEngine();
         }
     }
+
+    // The label follows the whole handler, and the input sends the highlighted index with it (ADR 04 Amendments 2026-12-21, "the keys behind
+    // an arrow's label"). Where no label comes, nothing waits for the handler's rest (ADR 05 Amendments 2026-12-01).
+    private Task BeforeLabel(Task handler) => InlineEnabled ? handler : ConsumerTasks.SynchronousPart(handler, this);
 
     private async Task ObserveAsync(Task task)
     {
