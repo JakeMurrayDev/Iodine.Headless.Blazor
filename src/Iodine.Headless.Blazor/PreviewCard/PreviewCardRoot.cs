@@ -141,7 +141,7 @@ public sealed class PreviewCardRoot<TPayload> : ComponentBase, IAsyncDisposable
         {
             PreviewCardStore<TPayload> store = behavior.Store;
             context = new PreviewCardRootContext<TPayload>(store);
-            session = new InteractionsSessionBehavior(JSRuntime, store.SessionToken!, RouteAsync, DispatchExceptionAsync);
+            session = new InteractionsSessionBehavior(JSRuntime, store.SessionToken!, RouteAsync, DispatchExceptionAsync) { KeepsFocus = true };
 
             // The commit path (ADR 01 Amendments 2026-10-27): a committed change reaches the session without a render of
             // the root, which renders only at a batch boundary the store requests.

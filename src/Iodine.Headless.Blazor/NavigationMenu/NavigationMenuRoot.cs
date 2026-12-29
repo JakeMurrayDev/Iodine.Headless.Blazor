@@ -217,7 +217,7 @@ public sealed partial class NavigationMenuRoot<TValue> : PartBase<NavigationMenu
         context = new NavigationMenuRootContext<TValue>(store, () => Element, RequestAsync);
         store.ConsumerStep = RunLifecycleRequestAsync;
         store.Unmounted += OnUnmounted;
-        session = new InteractionsSessionBehavior(JSRuntime, store.SessionToken!, request => context.RouteAsync(request), DispatchExceptionAsync);
+        session = new InteractionsSessionBehavior(JSRuntime, store.SessionToken!, request => context.RouteAsync(request), DispatchExceptionAsync) { KeepsFocus = true };
         module = new NavigationMenuModule(JSRuntime);
         open = behavior.Subscription.Select(NavigationMenuSelectors.Open);
         committed = new SelectorSubscription<NavigationMenuStoreState>(store, OnCommitted);

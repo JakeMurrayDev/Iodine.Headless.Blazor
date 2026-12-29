@@ -4334,6 +4334,40 @@ describe('useDismiss', () => {
       expect(seen).toEqual(expected);
     });
 
+    // A NavigationMenu, a Tooltip and a PreviewCard have no focus manager, so no focus of theirs is to come.
+    it.each([
+      ['an Escape', 'click'],
+      ['a press outside', 'click'],
+      ['an Escape', 'mouseenter'],
+    ])('port: on Server the keys behind %s that the application refuses go on where the popup, opened by a %s, takes no focus', async (closes, opened) => {
+      const popup = harness({ deferred: true, channelAnswers: true, onOpenChange: (open, details) => { if (!open) details.cancel(); } });
+      popup.attachSession({ session: { dismiss: {}, keepsFocus: true } });
+      const trigger = element('button');
+      popup.attachTrigger(trigger);
+      popup.setOpen(true, 'trigger-press', trigger.id, opened);
+      const floating = element('div');
+      floating.setAttribute('data-open', '');
+      popup.attachFloating(floating);
+      await vi.advanceTimersByTimeAsync(0);
+      trigger.focus();
+      const seen: string[] = [];
+      if (closes === 'an Escape') {
+        keyDown(trigger);
+      } else {
+        for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+          document.body.dispatchEvent(type.startsWith('pointer') ? new PointerEvent(type, { bubbles: true, isPrimary: true, pointerType: 'mouse' }) : new MouseEvent(type, { bubbles: true, detail: 1 }));
+        }
+      }
+      trigger.addEventListener('keydown', ({ key }) => seen.push(key));
+
+      keyDown(trigger, { key: 'ArrowDown' });
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(100);
+      const next = keyDown(trigger, { key: 'ArrowRight' });
+
+      expect([popup.open, seen, next.defaultPrevented]).toEqual([true, ['ArrowDown', 'ArrowRight'], false]);
+    });
+
     // Finding 4: the hold runs a key's keydown and keyup together; the key's own keyup, still to come, then reached the page and
     // acted a second time (a trigger that opens on Space's keyup opened and closed again).
     it('port: on Server the keyup of a key run behind an Escape before it was released is swallowed when it comes', async () => {

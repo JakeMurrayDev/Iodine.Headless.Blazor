@@ -71,6 +71,11 @@ internal sealed record InteractionsSessionOptions
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Inline { get; init; }
 
+    /// <summary>Gets a value indicating whether the popup has no focus manager, so an open moves no focus into it and no key waits for one.</summary>
+    /// <value><see langword="true"/> for a navigation menu, a tooltip and a preview card; the default <see langword="false"/> is not sent.</value>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool KeepsFocus { get; init; }
+
     /// <summary>Gets a value indicating whether the popup is in its closing transition.</summary>
     /// <value><see langword="true"/> while the exit animation runs; the default <see langword="false"/> is not sent.</value>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

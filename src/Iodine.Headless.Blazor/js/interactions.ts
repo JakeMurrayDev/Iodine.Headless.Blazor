@@ -144,6 +144,8 @@ export interface SessionRoleOptions {
   floatingId?: string | null;
   /** Whether the list shows without a popup (Combobox's `Inline`): the session is open, and no popup ever shows it. */
   inline?: boolean | null;
+  /** Whether the popup has no focus manager, so an open moves no focus into it (NavigationMenu, Tooltip, PreviewCard). */
+  keepsFocus?: boolean | null;
   // FLT-PTR-13
   /** Whether the popup is in its closing transition (`transitionStatus === 'ending'`). */
   ending?: boolean | null;
@@ -867,6 +869,7 @@ interface SessionRecord extends InteractionSession {
   parentToken: string | null;
   floatingId: string | undefined;
   inline: boolean;
+  keepsFocus: boolean;
   floatingElement: HTMLElement | null;
   hasNode: boolean;
   placement: string | undefined;
@@ -1041,6 +1044,7 @@ function createSessionRecord(token: string): SessionRecord {
     parentToken: null,
     floatingId: undefined,
     inline: false,
+    keepsFocus: false,
     floatingElement: null,
     hasNode: false,
     placement: undefined,
@@ -1311,6 +1315,7 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   record.parentToken = role.parentToken ?? null;
   record.floatingId = role.floatingId ?? undefined;
   record.inline = role.inline === true;
+  record.keepsFocus = role.keepsFocus === true;
   record.ending = role.ending === true;
   // ADR 04 Amendments 2026-10-29 (design point 11.2 of M4 track 7): PreviewCardStore.ts resets the hovered-line record when
   // the card unmounts, so a controlled reopen of the same trigger positions against the side-aligned line.
@@ -4092,7 +4097,7 @@ export function holdTabBackBehindLeave(session: InteractionSession, from: Elemen
 function holdKeysBehindOpening(record: SessionRecord, asked: () => boolean, trigger: Element): void {
   // ADR 04 Amendments 2026-12-25, "a focus that is in the popup already": it stays there, as in Base UI, so no focus is waited for.
   const isFocusInside = (): boolean => record.open && contains(record.floatingElement, activeElement(ownerDocument(trigger)));
-  const awaitsFocus = (): boolean => sessions.get(record.token) === record && record.open && !isFocusInside() && (record.initialFocusToCome?.() ?? true);
+  const awaitsFocus = (): boolean => sessions.get(record.token) === record && record.open && !isFocusInside() && (record.initialFocusToCome?.() ?? !record.keepsFocus);
   if (isBeforeList(trigger) && !isTypeableElement(trigger)) {
     // The list can be there while its popup has still to take the focus. A Combobox's input has the focus before the trigger's own handle has
     // come, and holds its keys itself.
@@ -4219,7 +4224,7 @@ export const FOCUS_MANAGED_EVENT = 'focusmanaged';
  */
 export function awaitsFocusManager(session: InteractionSession, isSubmenu: boolean): boolean {
   const record = session as SessionRecord;
-  return record.open && (!isSubmenu || isBarMenu(record)) && record.initialFocusToCome === null && isClickLikeOpenEvent(openEventOf(record)?.type, false);
+  return record.open && (!isSubmenu || isBarMenu(record)) && record.initialFocusToCome === null && !record.keepsFocus && isClickLikeOpenEvent(openEventOf(record)?.type, false);
 }
 
 /**
@@ -4449,7 +4454,7 @@ function awaitsFocusOf(record: SessionRecord): boolean {
     return record.openTakenBack;
   }
   const isSubmenu = record.parentToken !== null && !isBarMenu(record);
-  return record.initialFocusToCome?.() ?? (!isSubmenu && isClickLikeOpenEvent(openEventOf(record)?.type, false));
+  return record.initialFocusToCome?.() ?? (!isSubmenu && !record.keepsFocus && isClickLikeOpenEvent(openEventOf(record)?.type, false));
 }
 
 // Whether a session's close has ended on the page: C# canceled it, or the popup is gone or hidden, after its exit animation,

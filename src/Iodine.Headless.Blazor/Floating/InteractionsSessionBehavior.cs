@@ -104,6 +104,10 @@ internal sealed class InteractionsSessionBehavior : IAsyncDisposable
     /// <value><see langword="true"/> for an inline Combobox; otherwise, <see langword="false"/>.</value>
     public bool Inline { get; set; }
 
+    /// <summary>Gets a value indicating whether the popup has no focus manager (<see cref="InteractionsSessionOptions.KeepsFocus"/>).</summary>
+    /// <value><see langword="true"/> for a navigation menu, a tooltip and a preview card; otherwise, <see langword="false"/>.</value>
+    public bool KeepsFocus { get; init; }
+
     /// <summary>Gets or sets a value indicating whether the popup is in its closing transition.</summary>
     /// <value><see langword="true"/> while the exit animation runs.</value>
     public bool Ending { get; set; }
@@ -272,6 +276,7 @@ internal sealed class InteractionsSessionBehavior : IAsyncDisposable
             ParentToken = ParentToken,
             FloatingId = FloatingId,
             Inline = Inline,
+            KeepsFocus = KeepsFocus,
             Ending = Ending,
             Mounted = Mounted,
             Answered = answered,
