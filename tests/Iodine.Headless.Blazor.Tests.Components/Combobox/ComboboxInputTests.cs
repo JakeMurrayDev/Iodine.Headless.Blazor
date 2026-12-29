@@ -650,6 +650,61 @@ public sealed class ComboboxInputTests : IDisposable
         Assert.Contains("\"value\":\"apple\"", test.LastOptions(ComboboxTwin.InputPart), StringComparison.Ordinal);
     }
 
+    // AriaCombobox.tsx:952-992 clears the highlight and gives the input its text in one step. The text came behind the page's answer to the
+    // clear, and behind the application's whole OnItemHighlighted, over what the person had typed meanwhile.
+    [Theory(DisplayName = "port: a text typed right behind the popup's unmount stays")]
+    [Trait("Requirement", "CMB-STA-30")]
+    [InlineData(false, "page")]
+    [InlineData(true, "page")]
+    [InlineData(false, "handler")]
+    [InlineData(true, "handler")]
+    public async Task A_text_typed_right_behind_the_unmount_stays(bool multiple, string waitsFor)
+    {
+        TaskCompletionSource handler = new();
+        bool holds = false;
+        Dictionary<string, object?> root = new()
+        {
+            ["Items"] = (IReadOnlyList<string>)["apple", "banana"],
+            ["OnItemHighlighted"] = EventCallback.Factory.Create<ComboboxItemHighlightedEventArgs<string>>(this, _ => holds && waitsFor == "handler" ? handler.Task : Task.CompletedTask),
+        };
+        if (multiple)
+        {
+            root["Multiple"] = true;
+        }
+
+        IRenderedComponent<ComboboxHarness> cut = test.Context.Render<ComboboxHarness>(p => p.Add(x => x.RootParameters, root));
+        ComboboxStore store = cut.Instance.Root!.Store;
+        await test.EchoAsync(cut);
+        await test.TypeAsync(cut, "b");
+        JSRuntimeInvocation list = test.Snap(test.Composite, "attach").Last(invocation => invocation.Arguments[1] is string options && options.Contains("\"virtual\":true", StringComparison.Ordinal));
+        CompositeTwin listTwin = ((DotNetObjectReference<CompositeTwin>)list.Arguments[2]!).Value;
+        await cut.InvokeAsync(() => listTwin.OnListHighlight($$"""{"index":0,"itemId":"{{cut.FindAll("[role=option]")[0].Id}}","event":{{ComboboxTestContext.Key("ArrowDown")}},"revision":1000}"""));
+        await test.DismissAsync(cut, "escape-key");
+        holds = true;
+        JSRuntimeInvocationHandler? clear = waitsFor == "page"
+            ? test.CompositeHandle.SetupVoid("update", invocation => invocation.Arguments[0] is string json && json.Contains("\"highlight\":{\"revision\":", StringComparison.Ordinal))
+            : null;
+
+        await cut.InvokeAsync(() => store.CompleteTransitionAsync(false));
+        string left = store.State.InputValue;
+        await cut.InvokeAsync(() => test.TwinOf(ComboboxTwin.InputPart).OnInputChange($$"""{"text":"ba","typed":true,"composing":false,"seq":90,"event":{{ComboboxTestContext.InputEvent}}}"""));
+        await cut.InvokeAsync(() =>
+        {
+            handler.SetResult();
+            clear?.SetVoidResult();
+        });
+        DateTime deadline = DateTime.UtcNow.AddSeconds(5);
+        while (store.UnmountCleanupPending && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(10, Xunit.TestContext.Current.CancellationToken);
+        }
+
+        Assert.False(store.UnmountCleanupPending);
+        Assert.Equal("ba", store.State.InputValue);
+        Assert.True(store.IsOpen);
+        Assert.Equal(string.Empty, left);
+    }
+
     [Fact(DisplayName = "port: an inline input keeps its field's state")]
     [Trait("Requirement", "CMB-STA-05")]
     public void An_inline_input_keeps_its_fields_state()

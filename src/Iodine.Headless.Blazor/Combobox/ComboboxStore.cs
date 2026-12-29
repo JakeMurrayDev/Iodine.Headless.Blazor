@@ -2028,15 +2028,13 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
                     closeQuery = query;
                 }
 
-                if (State.InputInsidePopup)
-                {
-                    await SetIndicesAsync(null, null, fromModule: false);
-                }
-
+                Task cleared = State.InputInsidePopup ? SetIndicesAsync(null, null, fromModule: false) : Task.CompletedTask;
                 if (!State.InputInsidePopup || State.Inline)
                 {
                     await SetInputValueAsync(string.Empty, CreateDetails(EventReason.InputClear, details.Event, isItemPress: details.Reason == EventReason.ItemPress));
                 }
+
+                await cleared;
             }
         }
 
@@ -2251,9 +2249,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
         // keys typed within that round trip would otherwise reach C# before it.
         Task focusSent = Task.CompletedTask;
 
-        // The keys behind an Escape (ADR 04 Amendments 2026-12-21): the highlight's clear waits for the list's handles, and a
-        // consumer's handler may be awaited here, so a render goes out before the input has its text. The input's update says
-        // the popup unmounted only from the end of these writes (UnmountCleanupPending, begun in WithUnmounted).
+        // The keys behind an Escape (ADR 04 Amendments 2026-12-21): the highlight's clear waits for the list's handles, and an Autocomplete's
+        // for its label, so the input's update says the popup unmounted only from the end of both (UnmountCleanupPending, begun in
+        // WithUnmounted). The text waits for neither: the person can type the next one meanwhile.
         try
         {
             if (queryChanged && listBehavior is not null)
@@ -2262,7 +2260,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
                 focusSent = listBehavior.FlushAsync();
             }
 
-            await SetIndicesAsync(null, null, fromModule: false, clearSelectedIndex: State.SelectionMode == ComboboxSelectionMode.None);
+            Task cleared = SetIndicesAsync(null, null, fromModule: false, clearSelectedIndex: State.SelectionMode == ComboboxSelectionMode.None);
             if (Multiple && State.InputValue.Length != 0 && !hadInputClear)
             {
                 await SetInputValueAsync(string.Empty, CreateDetails(EventReason.InputClear, null));
@@ -2288,6 +2286,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
             }
 
             RefreshDerivation(State);
+            await cleared;
         }
         finally
         {
