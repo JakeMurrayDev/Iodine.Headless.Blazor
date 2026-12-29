@@ -889,6 +889,39 @@ describe('typeahead before the list attaches (port)', () => {
     });
   });
 
+  // A Select's popup stays in the page. A menu's goes, and Blazor gives the focus back in a later task: a key between the two would be the page's.
+  it("port: on WebAssembly the keys behind an Escape that a menu's list held act on nothing", { tags: ['coverage'] }, async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: false });
+    let attaches = false;
+    const harness = menu({
+      synchronous: true,
+      attaches: () => attaches,
+      session: {
+        onOpenChange: (open) => {
+          if (!open) {
+            queueMicrotask(() => harness.floating?.remove());
+            setTimeout(() => harness.reference.focus(), 20);
+          }
+        },
+      },
+    });
+    harness.popup.updateSession({ session: { dismiss: {} } });
+    harness.reference.focus();
+    harness.popup.setOpen(true, 'trigger-press');
+    for (const key of ['ArrowDown', 'Escape', 'ArrowDown', 'ArrowDown', 'Enter']) {
+      keyDown(harness.reference, key);
+    }
+    const ran: string[] = [];
+    const onKey = ({ key }: KeyboardEvent): void => void ran.push(key);
+    document.addEventListener('keydown', onKey, true);
+    attaches = true;
+    harness.setOpen(true);
+    await vi.advanceTimersByTimeAsync(500);
+    document.removeEventListener('keydown', onKey, true);
+
+    expect([harness.popup.open, ran]).toEqual([false, ['ArrowDown', 'Escape']]);
+  });
+
   // Blazor applies the list's order from a render, and what C# changes in that call renders behind it: the list opened without the letter's index.
   it('port: on WebAssembly the keys a closed list held run behind the render that brings its items', async () => {
     let rendering = false;

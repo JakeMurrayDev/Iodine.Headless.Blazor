@@ -5366,8 +5366,9 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
       endTypeaheadSearch(state);
     }
     const doc = ownerDocument(key.handle.element);
-    if (key.event.key === 'Escape' && state.heldOpen && key.handle.channel.synchronous && position < held.length - 1) {
+    if (key.event.key === 'Escape' && state.heldOpen && key.handle.channel.synchronous && position < held.length - 1 && key.handle.list().mountsWhileClosed === true) {
       // On WebAssembly it closes the list inside its event, and starts no hold (holdBehindEscape): the keys behind it wait for the end of that close.
+      // Only a Select's: a menu's popup goes from the page a moment before its trigger has the focus again, and the next key would be the page's.
       runKeysAtFocus(doc, held.slice(position).map(({ event }) => event));
       return;
     }
