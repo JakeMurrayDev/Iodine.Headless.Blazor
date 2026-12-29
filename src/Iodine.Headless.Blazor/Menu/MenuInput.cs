@@ -271,13 +271,18 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
             return;
         }
 
+        // One sent again behind a press on the Clear has a new number, which is answered in any case.
+        bool made = change.Again != 0 && change.Again <= requestedEdit;
         requestedEdit = change.Seq;
         try
         {
-            await current.RequestQueryAsync(
-                change.Value,
-                string.Equals(change.Reason, "input-clear", StringComparison.Ordinal) ? EventReason.InputClear : EventReason.InputChange,
-                change.Event);
+            if (!made)
+            {
+                await current.RequestQueryAsync(
+                    change.Value,
+                    string.Equals(change.Reason, "input-clear", StringComparison.Ordinal) ? EventReason.InputClear : EventReason.InputChange,
+                    change.Event);
+            }
         }
         finally
         {

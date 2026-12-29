@@ -8,7 +8,8 @@ namespace Iodine.Headless.Blazor.Interop;
 /// <param name="Reason">The literal of the change's reason.</param>
 /// <param name="Event">The event the change came from.</param>
 /// <param name="Seq">The edit's number, counted by the input's handle from one.</param>
-internal sealed record MenuFilterValueChange(string Value, string Reason, EventSnapshot? Event, int Seq = 0);
+/// <param name="Again">The number the edit had when the connection took it, for one sent again behind a press on the Clear; otherwise zero.</param>
+internal sealed record MenuFilterValueChange(string Value, string Reason, EventSnapshot? Event, int Seq = 0, int Again = 0);
 
 // MNU-STA-17; M5 track 12's design point 2 (b′), settled by the orchestrator 2026-11-11: the List handle's report of the textContent of
 // the items C# named in TextIds, at attach and after a mutation changes one, coalesced to one report per microtask.

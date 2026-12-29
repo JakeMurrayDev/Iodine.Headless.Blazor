@@ -1335,6 +1335,58 @@ describe('the key router', () => {
 
           expect([app.input.value, app.texts()]).toEqual([text, ['t', ...keys]]);
         });
+
+        async function letterLost(clear: 'lost' | 'answered') {
+          const app = await clearing();
+          app.fake.line.set('down');
+          app.type('e');
+          app.fake.line.set(clear === 'lost' ? 'down' : 'up');
+          app.clear.click();
+          app.fake.line.set('up');
+          expect(app.texts()).toEqual(['t', 'te']);
+          return app;
+        }
+
+        it('port: on Server a letter lost ahead of a lost press on it is sent again, once', async () => {
+          const app = await letterLost('lost');
+          await settle();
+          app.update({ value: 'te', valueRevision: 0, inputAck: app.seqs().at(-1)! });
+          await settle();
+
+          expect([app.input.value, app.texts()]).toEqual(['te', ['t', 'te', 'te']]);
+          // C# makes the edit once, by the number it had.
+          expect(app.fake.reported<{ again?: number }>('OnValueChange').map(({ again }) => again)).toEqual([undefined, undefined, app.seqs()[1]]);
+        });
+
+        it('port: on Server a letter lost ahead of a press the application cancels is sent again, and the keys behind the press wait for its items', async () => {
+          const app = await letterLost('answered');
+          app.press('ArrowDown', 'Enter');
+          await app.answered({ value: 't', valueRevision: 0 });
+          expect([app.input.value, app.texts(), app.clicked]).toEqual(['te', ['t', 'te', 'te'], []]);
+
+          app.update({ value: 'te', valueRevision: 0, inputAck: app.seqs().at(-1)! });
+          await vi.advanceTimersByTimeAsync(200);
+          expect([app.texts().length, app.clicked]).toEqual([3, ['one']]);
+        });
+
+        // Sent again, it would bring back the text the person cleared.
+        it.each(['lost', 'answered'] as const)('port: on Server a letter lost ahead of a press that has emptied the text is never sent again (the answer to the press %s)', async (answer) => {
+          const app = await letterLost(answer);
+          app.update({ ...emptied, ...(answer === 'answered' ? { inputAck: app.asked().at(-1)! } : {}) });
+          await settle();
+
+          expect([app.input.value, app.texts()]).toEqual(['', ['t', 'te']]);
+        });
+
+        it('port: on Server a letter C# has is not sent again behind a press the application cancels', async () => {
+          const app = await clearing();
+          app.type('e');
+          app.clear.click();
+          await app.answered({ value: 'te', valueRevision: 0 });
+          await settle();
+
+          expect([app.input.value, app.texts()]).toEqual(['te', ['t', 'te']]);
+        });
       });
 
       it.each([['Escape', {}], ['Tab', {}], ['ArrowDown', { shiftKey: true }]])('port: on Server %s %o waits for nothing behind it', { tags: ['coverage'] }, async (key, init) => {

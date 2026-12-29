@@ -27,7 +27,7 @@ import {
 } from './composite';
 import { isKeyless } from './dom';
 import { hasEarlyInput, takeEarlyInput } from './early-press';
-import { eventInfo } from './event-info';
+import { eventInfo, type EventInfo } from './event-info';
 import { behindEscapeKindOf, getCommittedOpen, getSession, holdKeysBehindReturn, holdKeysBehindSubmenuOpen, holdKeysFrom, holdTextFrom, insertText, isClosingAt, isInNestedPopup, isSessionCloseInFlight, isVirtualPointerEvent, keepBehindEscape, keptTextOf, noteFieldSubmenuTrigger, requestListClose, runAheadOfHeldKeys, setOwnKeyHold, type ChoiceHold, type InteractionSession } from './interactions';
 import { platform } from './platform';
 import {
@@ -426,6 +426,8 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   const awaitsClear = (): boolean => awaitsItems() && Math.max(options.inputAck ?? 0, answered) < clearSeq;
   // Whether C# has still to say what the last edit left as the value; not for an edit the connection lost.
   let lostSeq = 0;
+  // `first` is the number it had before it was sent again behind a press on the Clear.
+  let lastEdit: { readonly value: string; readonly event: EventInfo; readonly first: number; delivery: Delivery } | null = null;
   let stopEditWatch = (): void => {};
   const awaitsValue = (): boolean => !channel.synchronous && options.open === true && Math.max(options.inputAck ?? 0, lostSeq) < seq;
 
@@ -482,6 +484,24 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
       lastRevision = options.valueRevision ?? null;
     });
   };
+  const sendEdit = (value: string, event: EventInfo, first?: number): void => {
+    seq = ++inputSeqs;
+    actsAtEdit = listHighlightActs(input);
+    // The new query resets what they highlighted.
+    pendingKeys.length = 0;
+    const change = { value, reason: value === '' ? 'input-clear' : 'input-change', seq, event, again: first };
+    const edit = { value, event, first: first ?? seq, delivery: channel.report('OnValueChange', change) };
+    lastEdit = edit;
+    watchAnswer(edit.delivery, () => (edit.delivery = channel.report('OnValueChange', change, true)));
+  };
+  // The connection can have taken a letter typed ahead of the Clear too. Where the Clear has changed nothing, the input still shows it. It has a
+  // new number, for which the keys wait. Behind a Clear that ran it would bring the text back.
+  const sendLostEdit = (): void => {
+    if (!disposed && options.open === true && seq === clearSeq && (options.valueRevision ?? null) === clearedRevision && lastEdit?.delivery.received === false && !composing && input.value === lastEdit.value) {
+      sendEdit(lastEdit.value, lastEdit.event, lastEdit.first);
+      boundWait();
+    }
+  };
   // The answer to the Clear never comes. It typed nothing, so a text C# has sent since is the one it left; without one it has changed nothing.
   const loseClear = (): void => {
     stopEditWatch();
@@ -491,6 +511,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     }
     writeValue();
     dropKeys();
+    sendLostEdit();
   };
   // MNU-EVT-17: in Base UI the Clear empties the text and brings the items back in its click. On Server C# is asked to say when it has, also
   // where the application cancels it. Blazor hears of the click on the document, so the question goes behind it.
@@ -541,12 +562,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     }
     const value = input.value;
     shownValue = value;
-    seq = ++inputSeqs;
-    actsAtEdit = listHighlightActs(input);
-    // The new query resets what they highlighted.
-    pendingKeys.length = 0;
-    const change = { value, reason: value === '' ? 'input-clear' : 'input-change', seq, event: eventInfo(event) };
-    watchAnswer(channel.report('OnValueChange', change), () => channel.report('OnValueChange', change, true));
+    sendEdit(value, eventInfo(event));
   };
 
   // ARIA-15 (MenuStore.ts:107-111, useMenuItemCommonProps.ts:63-68; design point 5 (c)): WebKit only, while the input has
@@ -897,6 +913,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
         return;
       }
       const wasOpen = options.open === true;
+      const awaitedClear = awaitsClear();
       const wasKeyboardOpen = options.keyboardOpen === true;
       options = parseOptions<MenuFilterOptions>(optionsJson);
       // FilterDropdownRoot.tsx:60-68: both follow a change of the keyboard open too, as when a key moves an open menu to another trigger.
@@ -913,6 +930,10 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
         dropKeys();
       } else if (!awaitsItems()) {
         stopBound();
+        if (awaitedClear) {
+          // C# took what came before the Clear first, and the page hears of that behind this packet.
+          queueMicrotask(sendLostEdit);
+        }
         resolveListItems(input);
         reconcileKeys();
       }
