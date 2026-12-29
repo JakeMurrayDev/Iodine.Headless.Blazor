@@ -1347,7 +1347,8 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
         record.listOpen = null;
       }
       record.optimisticOpenEvent = null;
-      record.openTakenBack &&= open;
+      // The close of an open that is still to come is not this one.
+      record.openTakenBack &&= open || later;
       syncOpenEvent(record, open, event);
       if (open && !record.open) {
         reconcileCollapsedReopen(record, relay.reason, event);
@@ -1849,6 +1850,13 @@ export function noteCloseRequest(session: InteractionSession): void {
   setTimeout(() => {
     record.closeRequestedInTask = false;
   }, 0);
+}
+
+/** Ends the task a close was requested in, ahead of a key that is made again: the person pressed it after the one that asked for the close. */
+export function endCloseTask(): void {
+  for (const record of sessions.values()) {
+    record.closeRequestedInTask = false;
+  }
 }
 
 // Issue 372 (design point 10l-1 (a), chosen by the user 2026-11-26): every open request replaces the mark, so it names
@@ -2876,6 +2884,13 @@ export function isNextBarMenuFocused(session: InteractionSession, focused: Eleme
 
 function isBarMenuTakingOver(record: SessionRecord): boolean {
   return record.open || isBarMenuFocusOpening(record);
+}
+
+// ADR 04 Amendments 2026-12-26, "the focus of a bar's trigger behind a close": C# says that a menu of the bar is open until it has heard of
+// the close. The task that asks for one still has it open: Base UI renders behind it.
+function hasOpenBarMenu(record: SessionRecord): boolean {
+  return [...sessions.values()].some((other) =>
+    other.parentToken === record.parentToken && isBarMenuTakingOver(other) && ((other.closeInFlight === null && !other.openTakenBack) || other.closeRequestedInTask));
 }
 
 // The other menus of the bar hear that this one closed, or never opened.
@@ -4637,6 +4652,7 @@ export function runKeyBehindEscape(doc: Document, key: KeptKey, pressed: Element
   const init: KeyboardEventInit = { ...key, bubbles: true, cancelable: true, composed: true };
   const down = new (ownerWindow(target).KeyboardEvent)('keydown', init);
   runBehindEscape.add(down);
+  endCloseTask();
   const runs = target.dispatchEvent(down);
   if (runs && key.key === 'Tab') {
     moveByTab(target === doc.body && isHTMLElement(pressed) ? pressed : target, key.shiftKey);
@@ -8748,6 +8764,9 @@ function createFocusController(context: HandleContext): Controller {
   };
 
   const onFocus = (event: FocusEvent) => {
+    if (!channel.synchronous && isBarMenu(record) && !hasOpenBarMenu(record)) {
+      return;
+    }
     const delay = focusOptions()?.delay ?? 0;
     // Tooltip's nested triggers (tooltip/trigger/TooltipTrigger.tsx:234-238): a focus inside an enabled nested tooltip
     // trigger is that trigger's, so the outer trigger's focus handling is skipped (its preventBaseUIHandler()).

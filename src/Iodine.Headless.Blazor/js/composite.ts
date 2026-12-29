@@ -40,6 +40,7 @@ import {
   hoverBehindBarChoice,
   holdBehindEscape,
   awaitsFieldHandle,
+  endCloseTask,
   holdKeysBehindChoice,
   holdKeysBehindSubmenuClose,
   holdKeysFrom,
@@ -4937,6 +4938,7 @@ function replayOn(target: HTMLElement, state: ListState, event: KeyboardEvent): 
   const again = new (ownerWindow(target).KeyboardEvent)('keydown', { key, code, location, repeat, shiftKey, bubbles: true, cancelable: true, composed: true });
   replayedKeys.set(again, { list: state, pressedAt: pressedAtOf(event) });
   noteHeldKeyRun(again, event);
+  endCloseTask();
   const runs = target.dispatchEvent(again);
   if (runs && key === TAB) {
     moveByTab(target, shiftKey);

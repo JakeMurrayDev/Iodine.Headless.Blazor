@@ -2173,6 +2173,13 @@ Tests: [L3] `composite-list.test.ts` "port: on Server a list a mouse opens again
 
 Tests: [L3] `composite-list.test.ts` "port: on Server a %s in the frame before the first focus of a list leaves the list", two titles, red before; [L4] `popup.reopen.spec.ts` "Enter Tab Space" in a Menu and a Menubar. 1,400 of 1,400 runs right since.
 
+**2026-12-26, the focus of a bar's trigger behind a close (MBR-FOC-03, MBR-FOC-04; Menubar; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** The focus on a bar's trigger opens its menu while a menu of the bar is open. On Server a menu that closes is open until C# answers, so the focus that came back to the trigger behind two <kbd>Shift</kbd>+<kbd>Tab</kbd> opened a menu that Base UI leaves closed.
+
+- *A menu whose close is on its way does not count as open,* except in the task that asked for the close, where Base UI's bar still shows it. A key that is made again ends that task.
+- *The first close's answer leaves a second one alone.* An open taken back behind it stays taken back.
+
+Tests: [L3] `interactions.test.ts`, three titles, red before, and one coverage title for the same task; [L4] `popup.reopen.spec.ts` "Menubar: Enter ~ Shift+Tab Shift+Tab Tab Enter".
+
 **2026-12-29, the guards of a popup that is open again (PSH-FOC-07, PSH-KEY-01, PSH-KEY-02; Menu, Menu with a filter, Popover; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** C# renders the focus guards beside the trigger with the open popup and names them to the `popup` module, which listens on them. A popup closed and opened again within a round trip, by two presses on its trigger for example, renders new guards. The trigger's options read as before, so C# sent nothing, and nobody listened to the new guards: no <kbd>Tab</kbd> left the popup any more, however late it came. It went round in the popup until an <kbd>Escape</kbd> or a press closed it.
 
 - *The options count the renders of the guards* (`PopupTriggerOptions.GuardRenders`). A new pair of guards is an update of its own, and the module looks them up again. The field is left out while it is 0.

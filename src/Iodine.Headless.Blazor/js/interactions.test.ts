@@ -30,6 +30,8 @@ import {
   expectTypedOpen,
   noteDroppedClose,
   noteInitialFocusArmed,
+  runKeyBehindEscape,
+  setNextTabStop,
   isSessionCloseInFlight,
   OPEN_DECLINED_EVENT,
   awaitsCloseAt,
@@ -9176,6 +9178,45 @@ describe('a bar trigger\'s blur before its menu\'s initial focus (issue 367)', (
 
     expect(file.popup.open).toBe(false);
     expect(closes(file.popup)).toEqual(['trigger-focus']);
+  });
+
+  // ADR 04 Amendments 2026-12-26, "the focus of a bar's trigger behind a close": Base UI's bar has no open menu then, and the focus on its
+  // trigger opens none. On Server the menu that closes is open until C# answers.
+  it.each(['file', 'edit'] as const)('port: on Server the focus on the %s trigger of a bar whose open menu is closing opens nothing', async (name) => {
+    const menus = bar();
+    noteInitialFocusArmed(menus.file.session());
+    menus.outside.focus();
+    await vi.advanceTimersByTimeAsync(0);
+    menus.file.popup.setOpen(true, 'trigger-focus', menus.file.button.id, 'focusin');
+    const asked = [menus.file.popup.requests.length, menus.edit.popup.requests.length];
+    expect(claimSessionClose(menus.file.session())).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(20);
+
+    menus[name].button.focus();
+    await vi.advanceTimersByTimeAsync(20);
+    expect([menus.file.popup.requests.length, menus.edit.popup.requests.length]).toEqual(asked);
+  });
+
+  it('port: on Server a Tab made again behind the key that closes a menu of a bar opens none on the next trigger', async () => {
+    const { file, edit } = bar();
+    setNextTabStop(() => edit.button);
+    noteInitialFocusArmed(file.session());
+    noteCloseRequest(file.session());
+    expect(claimSessionClose(file.session())).not.toBeNull();
+    runKeyBehindEscape(document, { key: 'Tab', code: 'Tab', location: 0, repeat: false, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false });
+    await vi.advanceTimersByTimeAsync(20);
+    setNextTabStop(() => null);
+    expect([document.activeElement?.id, edit.popup.requests.length]).toEqual([edit.button.id, 0]);
+  });
+
+  it('port: the focus on a bar\'s trigger in the task of its menu\'s close opens the menu again', { tags: ['coverage'] }, async () => {
+    const { file, edit } = bar();
+    noteInitialFocusArmed(file.session());
+    noteCloseRequest(file.session());
+    expect(claimSessionClose(file.session())).not.toBeNull();
+    edit.button.focus();
+    await vi.advanceTimersByTimeAsync(20);
+    expect(edit.popup.changes.map(({ open, details }) => [open, details.reason])).toEqual([[true, 'trigger-focus']]);
   });
 
   it('port: a held bar trigger blur is dropped at the arm when focus is then on a sibling trigger of the bar or in the popup', async () => {
