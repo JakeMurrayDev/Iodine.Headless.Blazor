@@ -3154,6 +3154,16 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         expect([pressed, input.value]).toEqual(['Bern', 'Berni']);
       });
 
+      // Ctrl+click on a Mac: the system's menu takes the release.
+      it('port: on Server the keys that wait run on where a press on an item opens the context menu, whose release the page never hears', async () => {
+        const { harness, input, settle } = waits();
+        down(harness.item(1), 'mouse', { ctrlKey: true });
+        harness.item(1).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, ctrlKey: true }));
+        settle();
+
+        await vi.waitFor(() => expect(input.value).toBe('Berni'));
+      });
+
       it('port: on Server a press on an item drops the keys that wait with its click, also where C# answers them while the button is down', { tags: ['coverage'] }, async () => {
         const { harness, input, settle } = waits();
         down(harness.item(1), 'mouse');

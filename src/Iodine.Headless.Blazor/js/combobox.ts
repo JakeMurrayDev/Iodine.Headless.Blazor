@@ -344,6 +344,9 @@ const MAC_CONTROL_ACTS: Readonly<Record<string, TextAct>> = {
 // The events in which the browser moves the focus for the person: a Tab's keydown, a press, and the click on a label.
 const MOVES = ['keydown', 'mousedown', 'click'] as const;
 
+// What ends a press on an item. A menu of the system's, as Ctrl+click opens on a Mac, keeps the release for itself.
+const PRESS_ENDS = ['pointerup', 'pointercancel', 'contextmenu'] as const;
+
 const MODIFIERS: ReadonlySet<string> = new Set(['Shift', 'Control', 'Alt', 'Meta']);
 
 const NO_KEY: KeptKey = { key: '', code: '', location: 0, repeat: false, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false };
@@ -2173,7 +2176,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       lookAgain();
     }, 0);
   };
-  const stopPressEnd = (): void => ['pointerup', 'pointercancel'].forEach((type) => doc.defaultView?.removeEventListener(type, onPressEnd, true));
+  const stopPressEnd = (): void => PRESS_ENDS.forEach((type) => doc.defaultView?.removeEventListener(type, onPressEnd, true));
   const onPointerDownCapture = (event: PointerEvent): void => {
     const pressed = targetOnPage(event);
     notePressed(event, pressed);
@@ -2187,7 +2190,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     tapsItem = event.pointerType === 'touch';
     if (!tapsItem && event.button === 0 && waitingKeys.length > 0 && !awaitsEnter() && choosesItem(pressed)) {
       tapsItem = pressesItem = true;
-      ['pointerup', 'pointercancel'].forEach((type) => doc.defaultView?.addEventListener(type, onPressEnd, true));
+      PRESS_ENDS.forEach((type) => doc.defaultView?.addEventListener(type, onPressEnd, true));
     }
   };
   const onFocusIn = (): void => {
