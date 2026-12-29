@@ -1,0 +1,146 @@
+// L3 for `held-press` through a Select's trigger, whose list holds the key that chooses: what waits is any press of the page. The presses on a
+// Select's, a Menu's and a Combobox's own parts are in the files of those modules.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { attach, TRIGGER_PART } from './select';
+import { createFakeTwin } from './test-support/fake-twin';
+import type { TwinHandle } from './twin';
+
+/** Whether the list of the page's Select holds a key that chooses. */
+const heldChoice = vi.hoisted(() => ({ value: false }));
+vi.mock('./composite', async (importOriginal) => ({ ...(await importOriginal<typeof import('./composite')>()), listHoldsChoice: () => heldChoice.value }));
+
+const handles: TwinHandle[] = [];
+const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => queueMicrotask(resolve)));
+
+async function frames(count = 3): Promise<void> {
+  for (let i = 0; i < count; i += 1) {
+    await frame();
+  }
+}
+
+afterEach(async () => {
+  vi.useRealTimers();
+  heldChoice.value = false;
+  await frames();
+  for (const handle of handles.splice(0)) {
+    handle.dispose();
+  }
+  await frames(2);
+  Reflect.deleteProperty(document, 'elementFromPoint');
+  document.body.replaceChildren();
+});
+
+const POINTS = { button: 20, other: 200 };
+const POINTER = { bubbles: true, cancelable: true, composed: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, button: 0, clientY: 10 };
+
+/** Shows elements on the page, each at its `left`, 50 wide; what lies at a point is the last one there. */
+const lefts = new Map<Element, number>();
+function show<T extends HTMLElement>(element: T, left: number): T {
+  document.body.append(element);
+  lefts.set(element, left);
+  element.getBoundingClientRect = () => new DOMRect(lefts.get(element)!, 0, 50, 20);
+  return element;
+}
+
+function setUp(): { trigger: HTMLButtonElement; button: HTMLButtonElement; text: HTMLElement; heard: string[] } {
+  lefts.clear();
+  Object.defineProperty(document, 'elementFromPoint', {
+    configurable: true,
+    value: (x: number) => [...lefts].filter(([element, left]) => element.isConnected && x >= left && x <= left + 50).at(-1)?.[0] ?? null,
+  });
+  const trigger = show(document.createElement('button'), 100);
+  trigger.setAttribute('aria-haspopup', 'listbox');
+  handles.push(attach(trigger, JSON.stringify({ part: TRIGGER_PART, open: false }), createFakeTwin().twin, []));
+  const button = show(document.createElement('button'), 10);
+  const text = show(document.createElement('p'), 180);
+  const heard: string[] = [];
+  for (const [name, element] of Object.entries({ trigger, button, text, page: document.body })) {
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick']) {
+      element.addEventListener(type, (event) => event.target === element && heard.push(`${name} ${type}`));
+    }
+  }
+  return { trigger, button, text, heard };
+}
+
+const down = (target: Element, init: PointerEventInit = {}): void => {
+  target.dispatchEvent(new PointerEvent('pointerdown', { ...POINTER, clientX: POINTS.button, buttons: 1, ...init }));
+  target.dispatchEvent(new MouseEvent('mousedown', { ...POINTER, clientX: POINTS.button, buttons: 1, detail: 1, ...init }));
+};
+/** The release, and the click the browser makes of the press: on `click`, or none. */
+const up = (target: Element, click: Element | null, init: PointerEventInit = {}): void => {
+  target.dispatchEvent(new PointerEvent('pointerup', { ...POINTER, clientX: POINTS.button, ...init }));
+  target.dispatchEvent(new MouseEvent('mouseup', { ...POINTER, clientX: POINTS.button, detail: 1, ...init }));
+  click?.dispatchEvent(new MouseEvent('click', { ...POINTER, clientX: POINTS.button, detail: 1, ...init }));
+};
+const events = (name: string, types = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']): string[] => types.map((type) => `${name} ${type}`);
+
+// ADR 04 Amendments 2026-12-29, "a held press the person takes back": it was made again where it began, with a click, wherever the pointer went up.
+describe('held-press: a press that waits, and its release', () => {
+  it('port: on Server a held press the person takes back by sliding off a button does not press it', async () => {
+    const { button, text, heard } = setUp();
+    heldChoice.value = true;
+    down(button);
+    up(text, document.body, { clientX: POINTS.other });
+    expect(heard).toEqual([]);
+
+    heldChoice.value = false;
+    await frames();
+
+    expect(heard).toEqual([...events('button', ['pointerdown', 'mousedown']), ...events('text', ['pointerup', 'mouseup']), 'page click']);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('port: on Server a held press taken back on the trigger of a popup opens nothing, as the release closes it again', async () => {
+    const { trigger, text, heard } = setUp();
+    heldChoice.value = true;
+    down(trigger, { clientX: 120 });
+    up(text, document.body, { clientX: POINTS.other });
+    heldChoice.value = false;
+    await frames();
+
+    expect(heard).toEqual(['trigger pointerdown', ...events('text', ['pointerup', 'mouseup']), 'page click']);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('port: on Server a held press of which the browser made no click makes none (Ctrl and a click on a Mac)', async () => {
+    const { button, heard } = setUp();
+    heldChoice.value = true;
+    down(button, { ctrlKey: true });
+    up(button, null, { ctrlKey: true });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    heldChoice.value = false;
+    await frames();
+
+    expect(heard).toEqual(events('button', ['pointerdown', 'mousedown', 'pointerup', 'mouseup']));
+  });
+
+  // The choice's render can come while the button is down: the browser then finds another element at the release, and makes its click on what
+  // is around both, or none.
+  it.each([
+    ['no click', null],
+    ['a click on what is around both', document.body],
+  ])('port: on Server a held press whose control a render moved away before the release presses that control: the browser made %s', async (_, click) => {
+    const { button, text, heard } = setUp();
+    heldChoice.value = true;
+    down(button);
+    lefts.set(button, 300);
+    lefts.set(text, 10);
+    up(text, click, { clientX: POINTS.button + 2 });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    heldChoice.value = false;
+    await frames();
+
+    expect(heard).toEqual(events('button'));
+  });
+
+  it('port: on Server a held press released at another place of the same control presses it', async () => {
+    const { button, heard } = setUp();
+    heldChoice.value = true;
+    down(button);
+    up(button, button, { clientX: 55 });
+    heldChoice.value = false;
+    await frames();
+
+    expect(heard).toEqual(events('button'));
+  });
+});

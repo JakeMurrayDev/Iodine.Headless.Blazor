@@ -99,6 +99,12 @@ interface HeldPress {
   settled: boolean;
   /** Whether it was canceled, and so makes no click. */
   canceled: boolean;
+  /** What its first event was on. */
+  readonly target: EventTarget | null;
+  /** Its release, where the person took it back: the pointer went up off what it was aimed at. */
+  release: HeldPress | null;
+  /** Whether it clicks: the browser made a click of it, or a render between its start and its end kept the browser from one. */
+  clicks: boolean;
 }
 
 // The parts whose presses wait behind a choice: the attached Positioners, and the triggers, which hold a press before their
@@ -224,10 +230,7 @@ function heldPressOf(event: MouseEvent, down: PointerEvent): HeldPress {
   const { pointerId, pointerType } = down;
   const tap = pointerType === 'touch' ? down : null;
   const target = getTarget(event);
-  // The backdrop and the Positioner, which covers more than its popup, have that role.
-  const covered = isElement(target) && target.getAttribute('role') === 'presentation';
-  const under = covered ? ownerDocument(target).elementsFromPoint(clientX, clientY).find((other) => other.getAttribute('role') !== 'presentation') : target;
-  const element = isElement(under) ? (controlOf(under) ?? under) : null;
+  const element = isElement(target) ? aimedAt(target, clientX, clientY) : null;
   return {
     aim: element === null ? null : { element, bounds: element.getBoundingClientRect(), control: aimedControl(element) },
     init: { clientX, clientY, screenX, screenY, ctrlKey, shiftKey, altKey, metaKey, pointerId, pointerType, isPrimary: true, width: 1, height: 1 },
@@ -235,7 +238,33 @@ function heldPressOf(event: MouseEvent, down: PointerEvent): HeldPress {
     ended: tap !== null,
     settled: false,
     canceled: false,
+    target,
+    release: null,
+    clicks: tap !== null,
   };
+}
+
+// The control the person sees at a point, or the element: what lies under a backdrop, and under the Positioner, which covers more than its
+// popup. Both have that role.
+function aimedAt(top: Element | null, x: number, y: number): Element | null {
+  const covered = top?.getAttribute('role') === 'presentation';
+  const seen = covered ? (ownerDocument(top).elementsFromPoint(x, y).find((other) => other.getAttribute('role') !== 'presentation') ?? null) : top;
+  return seen && (controlOf(seen) ?? seen);
+}
+
+// ADR 04 Amendments 2026-12-29, "a held press the person takes back": whether the pointer went up off what the press was aimed at. The browser
+// tells by its click, but a render during the press can bring another element under a pointer that has not moved, or take the pressed one away.
+function isTakenBack({ aim, init }: HeldPress, release: HeldPress): boolean {
+  const { clientX = 0, clientY = 0 } = release.init;
+  if (aim === null || release.aim?.element === aim.element || (clientX === init.clientX && clientY === init.clientY)) {
+    return false;
+  }
+  const doc = ownerDocument(aim.element);
+  if (aimedAt(doc.elementFromPoint(init.clientX!, init.clientY!), init.clientX!, init.clientY!) === aim.element) {
+    return true;
+  }
+  const { left, right, top, bottom } = aim.bounds;
+  return clientX < left || clientX > right || clientY < top || clientY > bottom;
 }
 
 /**
@@ -344,6 +373,11 @@ function hearPresses(win: Window): () => void {
       stopEvent(event);
       press.ended = true;
       press.canceled = event.type === 'pointercancel';
+      const release = heldPressOf(event, event);
+      press.release = isTakenBack(press, release) ? release : null;
+      // Where a render brought another element under the pointer, the browser can make no click. On the same one it makes none on purpose, as
+      // for Ctrl and a click on a Mac, which opens the context menu.
+      press.clicks = press.release === null && release.target !== press.target;
       settleSoon(press);
     };
     // The compatibility mouse events and the clicks of the held presses, which no listener of the page hears either.
@@ -360,7 +394,7 @@ function hearPresses(win: Window): () => void {
       if (event.type === 'click') {
         const press = pressesOf(hold).find((held) => held.ended && !held.settled);
         if (press !== undefined) {
-          press.settled = true;
+          press.clicks = press.settled = true;
           checkHold(hold);
         }
       }
@@ -634,35 +668,56 @@ const isOwned = (win: Window, element: Element): boolean => partsIn(win).some((p
 
 const isClosingPart = (win: Window, element: Element): boolean => isInClosingPopup(element) && isOwned(win, element);
 
+// What a held press, or its release, meets at its point now: nothing the person did not aim at.
+function placeOf(doc: Document, press: HeldPress): { readonly init: PointerEventInit; readonly target: Element; readonly meets: boolean } {
+  const init = movedInit(press);
+  const target = doc.elementFromPoint(init.clientX!, init.clientY!) ?? doc.body;
+  return { init, target, meets: !meetsAnother(ownerWindow(target), target, press) };
+}
+
+// A trigger that opens its popup on the mousedown, which a release elsewhere closes again (SelectTrigger.tsx:179-201, MenuTrigger.tsx).
+const isPopupTrigger = (element: Element): boolean => element.closest('[aria-haspopup]') !== null && !isTypeableElement(element);
+
 // A held press made again at its point: on what is there now, with the focus a press gives (its nearest focusable ancestor,
 // or none) when no listener prevented its `mousedown`, and a click. A tap's pointer events have gone out as they came.
 function runPress(doc: Document, press: HeldPress): void {
-  const init = movedInit(press);
-  const { clientX = 0, clientY = 0 } = init;
-  const target = doc.elementFromPoint(clientX, clientY) ?? doc.body;
+  const { init, target, meets } = placeOf(doc, press);
   const win = ownerWindow(target);
-  if (meetsAnother(win, target, press)) {
+  if (!meets) {
     // It presses nothing, and the focus goes where the person put it, with the keys behind it: nowhere from the closed list.
     const { element } = press.aim!;
     focusByPress(doc, isOwned(win, element) ? doc.body : element);
     return;
   }
   const PointerEventOf = win.PointerEvent ?? win.MouseEvent;
-  const base: PointerEventInit = { ...init, bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 };
+  const at = (point: PointerEventInit): PointerEventInit => ({ ...point, bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 });
+  const base = at(init);
+  const { release, tap } = press;
   replaying = true;
   try {
-    const pointerRuns = press.tap !== null ? !press.tap.defaultPrevented : target.dispatchEvent(madeAgain(new PointerEventOf('pointerdown', { ...base, buttons: 1, pressure: 0.5 })));
-    const mouseRuns = pointerRuns && target.dispatchEvent(madeAgain(new win.MouseEvent('mousedown', { ...base, buttons: 1 })));
+    const pointerRuns = tap !== null ? !tap.defaultPrevented : target.dispatchEvent(madeAgain(new PointerEventOf('pointerdown', { ...base, buttons: 1, pressure: 0.5 })));
+    const opensNothing = release !== null && isPopupTrigger(target);
+    const mouseRuns = pointerRuns && (opensNothing || target.dispatchEvent(madeAgain(new win.MouseEvent('mousedown', { ...base, buttons: 1 }))));
     if (mouseRuns) {
       focusByPress(doc, target);
     }
-    if (press.tap === null) {
-      target.dispatchEvent(new PointerEventOf('pointerup', { ...base, buttons: 0, pressure: 0 }));
+    const end = release === null ? { init, target, meets } : placeOf(doc, release);
+    const endsOn = end.meets ? end.target : doc.body;
+    const endBase = at(end.init);
+    if (tap === null) {
+      endsOn.dispatchEvent(new PointerEventOf('pointerup', { ...endBase, buttons: 0, pressure: 0 }));
     }
     if (pointerRuns) {
-      target.dispatchEvent(new win.MouseEvent('mouseup', { ...base, buttons: 0 }));
+      endsOn.dispatchEvent(new win.MouseEvent('mouseup', { ...endBase, buttons: 0 }));
     }
-    target.dispatchEvent(madeAgain(new PointerEventOf('click', { ...base, buttons: 0 })));
+    if (press.clicks) {
+      // As the browser does: on the nearest element around both.
+      let clicked: Element | null = target;
+      while (clicked !== null && !contains(clicked, endsOn)) {
+        clicked = clicked.parentElement;
+      }
+      (clicked ?? doc.body).dispatchEvent(madeAgain(new PointerEventOf('click', { ...endBase, buttons: 0 })));
+    }
   } finally {
     replaying = false;
   }
