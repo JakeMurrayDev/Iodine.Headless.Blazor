@@ -1097,7 +1097,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     if (options.insidePopup) {
       popupAround = sessionAround(element) ?? sessionAt(element);
     }
-    if (waitingKeys.length < MAX_KEPT_KEYS) {
+    // What the person typed, pasted or pressed always joins. What comes by itself while a key is down or the mouse moves has a limit.
+    if (waitingKeys.length < MAX_KEPT_KEYS || !(key.points === true || (key.repeat && !typesText(key)))) {
       waitingKeys.push(key);
     }
     if (options.selection === 'none' && changesValue(key)) {
@@ -2534,7 +2535,7 @@ function attachList(element: HTMLElement, initial: ComboboxOptions, channel: Twi
 // makes, so the input's own handling (its typed reports, their acknowledgement, the filter, the list's navigation and its
 // held keys) runs as for typing.
 
-/** The most keys the trigger keeps; one more drops them all, as `composite`'s held keys do. */
+/** The most keys that wait before the repeats of a key that carries no text no longer join them. */
 const MAX_KEPT_KEYS = 64;
 
 // The trigger's handle (PTR-02, PTR-03; ComboboxTrigger.tsx:96-100,177-233): a press that is not a touch focuses the input
@@ -2757,11 +2758,9 @@ function attachTrigger(element: HTMLElement, initial: ComboboxOptions, channel: 
     event.preventDefault();
     event.stopImmediatePropagation();
     keptCodes.add(event.code || event.key);
-    if (kept.length >= MAX_KEPT_KEYS) {
-      stopKeeping();
-      return;
+    if (kept.length < MAX_KEPT_KEYS || !event.repeat || Array.from(event.key).length === 1) {
+      kept.push(keptKeyOf(event));
     }
-    kept.push(keptKeyOf(event));
   };
   const onKeyUpCapture = (event: KeyboardEvent): void => {
     if (keptCodes.delete(event.code || event.key)) {

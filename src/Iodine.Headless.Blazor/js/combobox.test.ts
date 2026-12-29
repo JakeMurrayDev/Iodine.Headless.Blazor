@@ -2597,6 +2597,23 @@ describe('keys typed before the popup input takes the focus (port)', () => {
     expect([field.value, seen.length]).toEqual(['cabd', 6]);
   });
 
+  // The review of 2026-12-29: the 65th key dropped them all.
+  it('port: more than 64 keys typed on the trigger are all typed into the popup input, and the repeats of an arrow held down stop at a limit', async () => {
+    const { trigger, open, seen } = setup();
+    press(trigger);
+    const typed = 'abcdefghij'.repeat(8);
+    [...typed].forEach((name) => key(trigger, name));
+    for (let index = 0; index < 200; index += 1) {
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', repeat: index > 0, bubbles: true, cancelable: true, composed: true }));
+    }
+
+    const { input } = open();
+    input.focus();
+    await Promise.resolve();
+
+    expect([input.value, seen.filter((name) => name === 'input:ArrowDown').length]).toEqual([typed, 1]);
+  });
+
   it('port: kept keys wait at most five seconds for the input; then they run on the trigger, as without the keeping', async () => {
     vi.useFakeTimers();
     const { trigger, seen } = setup();
@@ -4286,6 +4303,90 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       ])('port: on Server %s, a shortcut of the browser\'s, still has the letters written before it', { tags: ['coverage'] }, (_, key, init) => {
         expect(ends(key, init, null)).toEqual([[], 'lx']);
       });
+    });
+
+    // The review of 2026-12-29: the 65th key and all behind it were prevented and never ran.
+    describe('more than 64 keys behind an Enter that waits', () => {
+      const highlights = { selection: 'none', autoHighlight: 'input-change' } as const;
+      const ends = (act: (input: HTMLInputElement) => void): string => {
+        const { harness, handle, listId, fake } = setupList(['Lima', 'Oslo'], highlights);
+        const input = harness.reference as HTMLInputElement;
+        typeInto(input, 'l');
+        keyDown(input, 'Enter');
+        act(input);
+        harness.update({ highlight: { index: 0, revision: 1 } });
+        answer(handle, fake, { ...highlights, ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+        harness.setOpen(false);
+        // C# answers the choice, and then the texts the keys behind it make.
+        for (const inputAck of [1, 100, 100]) {
+          answerAll(handle, fake, { ...highlights, open: false, mounted: false, listId, inputAck, value: 'Lima', valueRevision: 2 });
+        }
+        return input.value;
+      };
+      const letters = 'abcdefgh'.repeat(8);
+      const type = (input: HTMLInputElement, text: string): void => [...text].forEach((letter) => keyDown(input, letter));
+
+      it('port: on Server every letter typed is there in the end', () => {
+        expect(ends((input) => type(input, `${letters}ijkl`))).toBe(`Lima${letters}ijkl`);
+      });
+
+      it('port: on Server every letter of a key held down is there in the end', () => {
+        const held = (input: HTMLInputElement): void => {
+          for (let index = 0; index < 80; index += 1) {
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'x', code: 'KeyX', repeat: index > 0, bubbles: true, cancelable: true, composed: true }));
+          }
+        };
+
+        expect(ends(held)).toBe(`Lima${'x'.repeat(80)}`);
+      });
+
+      it('port: on Server a paste and a Backspace behind them are not lost', () => {
+        const paste = (input: HTMLInputElement): void => {
+          type(input, letters);
+          input.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', data: 'Rome', bubbles: true, cancelable: true }));
+          keyDown(input, 'Backspace');
+        };
+
+        expect(ends(paste)).toBe(`Lima${letters}Rom`);
+      });
+    });
+
+    it('port: on Server a press on a chip\'s remove button behind more than 64 keys that wait still removes the chip', () => {
+      const several = { multiple: true, hasValue: true, chipsId: 'none', inputId: 'the-input' } as const;
+      const { input, fake, handle } = setupInput('', several);
+      input.id = 'the-input';
+      const button = document.createElement('button');
+      document.body.append(button);
+      const removeFake = createFakeTwin();
+      handles.push(createAttach(desktop)(button, options({ part: 'chip-remove', inputId: 'the-input' }), removeFake.twin));
+      input.focus();
+      keyDown(input, 'Backspace');
+      [...'abcdefgh'.repeat(8)].forEach((letter) => keyDown(input, letter));
+      button.click();
+      for (let inputAck = 0; inputAck < 70; inputAck += 1) {
+        answerAll(handle, fake, { ...several, inputAck });
+      }
+
+      expect([...fake.reported<{ number?: number }>('OnRemove'), ...removeFake.reported<{ number?: number }>('OnRemove')].filter(({ number }) => number !== undefined)).toHaveLength(2);
+    });
+
+    // Keys that carry no text come from the system by themselves while one is held, and so do the mouse's moves.
+    it('port: on Server the repeats of an arrow held down among the moves of a mouse wait at most to a limit', { tags: ['coverage'] }, () => {
+      const { harness, handle, listId, fake, clicks } = setupList(['Bern', 'Oslo'], { selection: 'none', highlighted: -1 });
+      const input = harness.reference as HTMLInputElement;
+      ['ArrowDown', 'x'].forEach((key) => keyDown(input, key));
+      let ran = 0;
+      harness.reference.addEventListener('keydown', () => (ran += 1));
+      for (let index = 0; index < 200; index += 1) {
+        input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', repeat: index > 0, bubbles: true, cancelable: true, composed: true }));
+        harness.item(index % 2).dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' }));
+        harness.item(index % 2).dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: index }));
+      }
+      for (let inputAck = 0; inputAck < 100; inputAck += 1) {
+        answerAll(handle, fake, { selection: 'none', ...state, listId, highlighted: harness.activeIndex ?? -1, inputAck, value: input.value, valueRevision: inputAck });
+      }
+
+      expect([ran > 1, ran <= 70, clicks]).toEqual([true, true, []]);
     });
 
     it('port: on Server a caret key that waited passes a whole character', () => {
