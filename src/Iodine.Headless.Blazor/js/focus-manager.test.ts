@@ -30,7 +30,7 @@ import {
 } from './focus-manager';
 import { attach as attachComposite, LIST_OPEN_REQUEST_REPORT, type CompositeOptions } from './composite';
 import { attach as attachPortal, getPortalState } from './portal';
-import { awaitSessionAnswer, claimSessionClose, COLLAPSED_REOPEN_KEY, getSession, LIST_KEPT_KEYS_KEY, noteCloseRequest, resetInteractionsForTest, type CloseBehindKeptKeys } from './interactions';
+import { awaitSessionAnswer, claimSessionClose, COLLAPSED_REOPEN_KEY, getSession, LIST_KEPT_KEYS_KEY, moveByTab, noteCloseRequest, resetInteractionsForTest, type CloseBehindKeptKeys } from './interactions';
 import { createPopupHarness, type PopupHarness } from './test-support/interactions-harness';
 import { resetFrameScheduler } from './transitions';
 import { createTwinChannel, type TwinHandle } from './twin';
@@ -422,6 +422,46 @@ describe('tabbable', () => {
     expect(tabbable(document.body)).toEqual(direction === 1 ? [peer, other] : [other, peer]);
     expect(getTabbableNearElement(anchor, direction)).toBe(peer);
     expect(getTabbableNearElement(anchor, direction === 1 ? -1 : 1)).toBe(other);
+  });
+});
+
+// ADR 04 Amendments 2026-12-29, "a Tab that waited moves in the browser's order": measured in Chromium, and the positive `tabindex` in WebKit too.
+describe('the move of a Tab that waited', () => {
+  const page = (html: string): void => {
+    document.body.innerHTML = html;
+  };
+  const moved = (from: string, backwards = false): string => {
+    byTestId(from).focus();
+    moveByTab(byTestId(from), backwards);
+    return document.activeElement!.getAttribute('data-testid')!;
+  };
+  const button = (id: string, tabIndex = 0): string => `<button data-testid="${id}" tabindex="${tabIndex}"></button>`;
+  const radio = (id: string, attributes = ''): string => `<input type="radio" name="size" data-testid="${id}" ${attributes}>`;
+
+  it('port: positive tabindexes come first, in ascending order', () => {
+    page(button('a') + button('two', 2) + button('b') + button('one', 1) + button('second two', 2));
+
+    expect(['one', 'two', 'second two', 'a'].map((from) => moved(from))).toEqual(['two', 'second two', 'a', 'b']);
+    expect(['b', 'a', 'second two', 'two'].map((from) => moved(from, true))).toEqual(['a', 'second two', 'two', 'one']);
+  });
+
+  it('port: from an element outside the order the move goes on from its place in the page', { tags: ['coverage'] }, () => {
+    page(button('a') + button('one', 1) + button('item', -1) + button('b'));
+
+    expect([moved('item'), moved('item', true)]).toEqual(['b', 'one']);
+  });
+
+  it('port: a radio group with none chosen is entered at its first radio, and backwards at its last', () => {
+    page(button('before') + radio('small') + radio('medium') + radio('large') + radio('huge', 'disabled') + button('after'));
+
+    expect([moved('before'), moved('after', true)]).toEqual(['small', 'large']);
+    expect(['small', 'medium', 'large'].map((from) => [moved(from), moved(from, true)])).toEqual(Array(3).fill(['after', 'before']));
+  });
+
+  it('port: a radio group is entered at its chosen radio from both sides', { tags: ['coverage'] }, () => {
+    page(button('before') + radio('small') + radio('medium', 'checked') + radio('large') + button('after'));
+
+    expect([moved('before'), moved('after', true)]).toEqual(['medium', 'medium']);
   });
 });
 

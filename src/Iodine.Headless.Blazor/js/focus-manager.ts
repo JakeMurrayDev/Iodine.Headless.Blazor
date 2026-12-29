@@ -294,6 +294,8 @@ function getTabbableIn(container: HTMLElement, dir: 1 | -1): FocusableElement | 
   return list[nextIndex];
 }
 
+const MAX_TAB_INDEX = 32767;
+
 // ADR 04 Amendments 2026-12-24, "a Tab behind keys that wait": the move the browser makes on a Tab, for one the page held and runs again. A
 // focus guard is in the order, and sends the focus on. From the page's last control the browser's own Tab leaves the page, which no
 // script can do: the focus stays.
@@ -304,16 +306,18 @@ setNextTabStop((from, backwards) => {
     return portal !== null && portal.querySelector(PART_OPEN_SELECTOR) === null;
   };
   const { body } = ownerDocument(from);
-  const order = tabbable(body).filter((element) => !(isFocusGuard(element) && inClosedPortal(element)));
-  if (backwards) {
-    order.reverse();
-  }
+  // Backwards before the radios are told apart: the browser enters a group with none chosen at the radio it meets first.
+  const candidates = backwards ? focusable(body).reverse() : focusable(body);
+  const places = candidates.filter((element) => getTabIndex(element) >= 0 && isTabbableRadio(element, candidates) && !(isFocusGuard(element) && inClosedPortal(element)));
+  // The positive tabindexes come before the page's own order, the lowest first.
+  const rank = (element: FocusableElement): number => getTabIndex(element) || MAX_TAB_INDEX + 1;
+  const order = [...places].sort((a, b) => (backwards ? rank(b) - rank(a) : rank(a) - rank(b)));
   // An item of a list is in no such order: the Tab goes on from its place in the page. So does one behind a press on the page, or from the
   // page's end where a closed popup's backdrop took the press (ADR 04 Amendments 2026-12-26, "the keys behind a press outside a popup").
   const wanted = backwards ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
   const at = order.indexOf(from as FocusableElement);
   const nowhere = at === -1 && (from === body || !from.isConnected || inClosedPortal(from));
-  return (at === -1 && !nowhere ? order.find((element) => (from.compareDocumentPosition(element) & wanted) !== 0) : order[at + 1]) ?? null;
+  return (at === -1 && !nowhere ? places.find((element) => (from.compareDocumentPosition(element) & wanted) !== 0) : order[at + 1]) ?? null;
 });
 
 /**
