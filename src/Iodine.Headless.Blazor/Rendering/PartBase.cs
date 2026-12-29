@@ -1047,13 +1047,15 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IHandleAfter
         ConsumerTasks.Observe(task, this);
     }
 
+    // Once the part is gone the failure stays in the task: the renderer awaits it, and climbs from the part's place to the
+    // error boundary around it, as for the handler of a plain element (ADR 05 Amendments 2026-12-30).
     private async Task AwaitAndDispatchAsync(Task task)
     {
         try
         {
             await task;
         }
-        catch (Exception exception) when (!task.IsCanceled)
+        catch (Exception exception) when (!task.IsCanceled && !IsDisposed)
         {
             // Review item 4: several failures of one dispatch arrive as one ConsumerFailures, dispatched once, because an
             // error boundary disposes its subtree, this part included, at the first exception it receives.
