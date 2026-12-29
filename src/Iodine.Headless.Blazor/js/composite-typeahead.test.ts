@@ -6,7 +6,8 @@
 // labels`, the `listRef` of strings Base UI's tests pass) unless a title registers items. There is no `onTyping` report
 // (the typing flag stays in the module); its two titles are restated through the flag's one effect, the Space an item
 // does not activate while typing (design point 2 (c)).
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { listHoldsChoice } from './composite';
 import { resetFocusManagerState } from './focus-manager';
 import { awaitsTypeahead, resetInteractionsForTest } from './interactions';
 import { resetFrameScheduler } from './transitions';
@@ -574,6 +575,152 @@ describe('typeahead before the list attaches (port)', () => {
     keyDown(unmounted.reference, 'c');
     unmounted.setOpen(true);
     expect([unmounted.matches, unmounted.highlights]).toEqual([[], []]);
+  });
+
+  describe('a Space behind a letter a closed list holds', () => {
+    /** The closed list, whose items come with `arrive`, and an open C# answers with `open`. */
+    function closedSelect(): { harness: ListHarness; chosen: string[]; arrive: () => Promise<void>; open: () => Promise<void> } {
+      let attaches = false;
+      let answered = false;
+      const harness = menu({
+        items: ['Berlin', 'Bern', 'Lima'],
+        list: { typeahead: { resetMs: 750, skip: 'attribute' }, mountsWhileClosed: true },
+        attaches: () => attaches,
+        session: { onOpenChange: (opens, details) => (opens && !answered ? details.cancel() : undefined) },
+      });
+      harness.popup.answering = false;
+      const chosen: string[] = [];
+      const choose = (event: KeyboardEvent): void => {
+        if (event.key === 'Enter' && event.target !== harness.reference) {
+          chosen.push((event.target as HTMLElement).textContent ?? '');
+        }
+      };
+      document.body.addEventListener('keydown', choose);
+      onTestFinished(() => document.body.removeEventListener('keydown', choose));
+      harness.reference.focus();
+      return {
+        harness,
+        chosen,
+        arrive: async () => {
+          attaches = true;
+          harness.forceMount();
+          await vi.advanceTimersByTimeAsync(50);
+        },
+        open: async () => {
+          answered = true;
+          harness.setOpen(true, 'trigger-press');
+          await vi.advanceTimersByTimeAsync(50);
+        },
+      };
+    }
+
+    const asked = ({ popup }: ListHarness): boolean[] => popup.changes.map((change) => change.open);
+
+    it('port: that matches nothing is the trigger\'s own: it opens the list, and the keys behind it run there', async () => {
+      const { harness, chosen, arrive, open } = closedSelect();
+      keyDown(harness.reference, 'z');
+      const space = keyDown(harness.reference, ' ');
+      const keyup = new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true, composed: true });
+      harness.reference.dispatchEvent(keyup);
+      // Neither of them makes the browser's click: the replay does.
+      expect([space.defaultPrevented, keyup.defaultPrevented]).toEqual([true, true]);
+      keyDown(harness.reference, 'ArrowDown');
+      keyDown(harness.reference, 'Enter');
+      expect(asked(harness)).toEqual([]);
+
+      await arrive();
+      expect([asked(harness), harness.matches]).toEqual([[true], []]);
+
+      await open();
+      expect(chosen).toEqual(['Bern']);
+    });
+
+    it('port: opens the list where it comes later than the reset time, on the item the letter chose', async () => {
+      const { harness, arrive } = closedSelect();
+      keyDown(harness.reference, 'b');
+      await vi.advanceTimersByTimeAsync(800);
+      expect(keyDown(harness.reference, ' ').defaultPrevented).toBe(true);
+      await arrive();
+
+      expect([harness.matches.map((match) => match.index), asked(harness)]).toEqual([[0], [true]]);
+    });
+
+    it('port: goes on with its search where the letter matches, and opens nothing', { tags: ['coverage'] }, async () => {
+      const { harness, arrive } = closedSelect();
+      keyDown(harness.reference, 'b');
+      keyDown(harness.reference, ' ');
+      await arrive();
+
+      expect([harness.matches.map((match) => match.index), asked(harness)]).toEqual([[0], []]);
+    });
+
+    it('port: opens nothing where the focus left the trigger behind it, also once it is back', { tags: ['coverage'] }, async () => {
+      const outside = document.createElement('button');
+      for (const comesBack of [false, true]) {
+        const { harness, arrive } = closedSelect();
+        document.body.append(outside);
+        keyDown(harness.reference, 'z');
+        keyDown(harness.reference, ' ');
+        outside.focus();
+        if (comesBack) {
+          harness.reference.focus();
+        }
+        await arrive();
+
+        expect([asked(harness), document.activeElement === outside]).toEqual([[], !comesBack]);
+      }
+    });
+
+    it('port: opens a list that an Escape behind it closes', { tags: ['coverage'] }, async () => {
+      const { harness, arrive, open } = closedSelect();
+      harness.popup.updateSession({ session: { dismiss: {} } });
+      keyDown(harness.reference, 'z');
+      keyDown(harness.reference, ' ');
+      keyDown(harness.reference, 'Escape');
+      await arrive();
+      if (asked(harness).at(-1) === true) {
+        await open();
+      }
+
+      expect(harness.popup.open).toBe(false);
+    });
+  });
+
+  // Whether the letter matches is known with the items: the Space is the item's where it doesn't, and its search's where it does.
+  it.each([
+    ['matches nothing', 'z', ['Berlin']],
+    ['matches', 'l', []],
+  ] as const)('port: a Tab behind a letter that %s and a Space leaves an opening list behind them', async (_, letter, expected) => {
+    let hold = true;
+    const harness = menu({
+      items: ['Berlin', 'Bern', 'Lima'],
+      list: { typeahead: { resetMs: 750, skip: 'attribute' }, focusItemOnOpen: true },
+      session: { onOpenChange: (opens, details) => (hold && opens ? details.cancel() : undefined) },
+    });
+    harness.popup.answering = false;
+    const next = document.createElement('button');
+    document.body.append(next);
+    const chosen: Array<string | null> = [];
+    const choose = (event: KeyboardEvent): void => {
+      if (event.key === ' ' && event.target !== harness.reference && !event.defaultPrevented) {
+        chosen.push((event.target as HTMLElement).textContent);
+      }
+    };
+    document.body.addEventListener('keydown', choose);
+    onTestFinished(() => document.body.removeEventListener('keydown', choose));
+    harness.reference.focus();
+    harness.reference.click();
+    keyDown(harness.reference, letter);
+    keyDown(harness.reference, ' ');
+    expect(listHoldsChoice(harness.reference)).toBe(true);
+    keyDown(harness.reference, 'Tab');
+    expect(document.activeElement).toBe(next);
+
+    hold = false;
+    harness.setOpen(true, 'trigger-press');
+    await vi.advanceTimersByTimeAsync(50);
+    expect([chosen, harness.popup.open, document.activeElement]).toEqual([expected, false, next]);
+    expect(listHoldsChoice(harness.reference)).toBe(false);
   });
 
   // Base UI has chosen by the time the focus leaves (2026-12-24; the review of 2026-12-01 had the characters dropped with the focus, and

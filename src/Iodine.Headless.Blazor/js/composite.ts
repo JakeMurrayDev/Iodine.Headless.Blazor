@@ -3044,6 +3044,8 @@ interface HeldKey {
   closes?: () => void;
   /** Whether the focus left the closed list behind this character, so the next one starts a search of its own. */
   endsSearch?: boolean;
+  /** Whether the focus left the closed list with this Space held, which then opens nothing any more. */
+  opensNothing?: boolean;
 }
 
 /** One list handle as the shared logic sees it: its element, its channel and its current options. */
@@ -4520,7 +4522,7 @@ function heldKindOf(state: ListState, handle: ListHandle, event: KeyboardEvent, 
     if (event.key !== ' ') {
       return { typeahead: true, prevent: open };
     }
-    return state.heldKeys.at(-1)?.typeahead === true ? { typeahead: true, prevent: true } : null;
+    return continuesHeldSearch(state, handle, event) ? { typeahead: true, prevent: true } : null;
   }
   if (!navigates || event.ctrlKey || event.metaKey || event.altKey) {
     return null;
@@ -4538,11 +4540,26 @@ function heldKindOf(state: ListState, handle: ListHandle, event: KeyboardEvent, 
   return opens ? { typeahead: false, prevent: true } : null;
 }
 
+// Whether a Space comes behind a held character, within the reset time of its search.
+function continuesHeldSearch(state: ListState, handle: ListHandle, event: KeyboardEvent): boolean {
+  const last = state.heldKeys.at(-1);
+  if (event.key !== ' ' || last?.typeahead !== true) {
+    return false;
+  }
+  const resetMs = handle.list().typeahead?.resetMs;
+  return resetMs == null || pressedAtOf(event) - pressedAtOf(last.event) < resetMs;
+}
+
 // Whether a closed list holds keys. The first is always a character, which chooses once the list has its items.
 const holdsClosed = (state: ListState): boolean => !state.heldOpen && state.heldKeys.length > 0;
 
 // Whether one of them, behind the characters, opens it.
 const opensBehindCharacters = (state: ListState): boolean => holdsClosed(state) && state.heldKeys.some(({ typeahead }) => !typeahead);
+
+// Whether a key a closed list held is a Space whose search has ended by its turn, as its letters matched nothing: it is the trigger's own
+// then, and opens the list. Only the items tell. Another element than a native button has made its click as the key came up.
+const opensAsTrigger = (state: ListState, { handle, event, typeahead, opensNothing }: HeldKey): boolean =>
+  typeahead && event.key === ' ' && !state.heldOpen && state.typeahead.text === '' && opensNothing !== true && isButtonElement(handle.element);
 
 // ADR 04 Amendments 2026-12-24, "what opens a closed list waits for the letters before it": in Base UI the letters have chosen, and the list
 // opens on that item. The keys that follow act on the open list, and an Escape or a Tab leaves it.
@@ -4550,9 +4567,11 @@ function holdBehindCharacters(state: ListState, handle: ListHandle, event: Keybo
   if (!holdsClosed(state) || event.target !== handle.element || holdingOpenOf(state, handle) !== false || state.heldKeys.length >= MAX_HELD_KEYS) {
     return false;
   }
-  // A Space behind a character continues its search, and a Tab or an Escape there leaves the closed list as it is.
-  const opens = activates && !(event.key === ' ' && state.heldKeys.at(-1)?.typeahead === true);
-  if (!opens && !(opensBehindCharacters(state) && (event.key === TAB || event.key === 'Escape'))) {
+  // A Space behind a character continues its search, and a Tab or an Escape there leaves the closed list as it is. An Escape behind such a
+  // Space waits all the same: it closes the list where the Space opens it.
+  const opens = activates && !continuesHeldSearch(state, handle, event);
+  const leaves = event.key === 'Escape' ? opensBehindCharacters(state) || state.heldKeys.some((held) => held.event.key === ' ') : event.key === TAB && opensBehindCharacters(state);
+  if (!opens && !leaves) {
     return false;
   }
   event.preventDefault();
@@ -4650,6 +4669,9 @@ function keepHeldCharacters(state: ListState): void {
   const opens = state.heldKeys.findIndex((key) => !key.typeahead);
   if (opens !== -1) {
     state.heldKeys.length = opens;
+  }
+  for (const key of state.heldKeys) {
+    key.opensNothing = true;
   }
   const last = state.heldKeys.at(-1);
   if (last === undefined) {
@@ -4755,7 +4777,7 @@ function pushHeldKey(state: ListState, key: HeldKey): void {
 function holdAgain(state: ListState, keys: readonly HeldKey[]): void {
   for (const key of keys) {
     pushHeldKey(state, key);
-    if (!key.typeahead && activatesItem(key.event)) {
+    if (activatesItem(key.event)) {
       state.heldForEnter = state.heldKeys.length;
     }
   }
@@ -4945,7 +4967,14 @@ function holdKey(state: ListState, handle: ListHandle, dispatch: KeyDispatch, ru
   if (kind.prevent) {
     stopDispatch(dispatch);
   }
+  if (!open && event.key === ' ' && isButtonElement(handle.element)) {
+    preventSpaceClick(handle.element);
+  }
   pushHeldKey(state, { handle, event, run, followers: [], typeahead: kind.typeahead });
+  if (open && activatesItem(event)) {
+    // A Space behind letters that match nothing is the item's: only the items tell.
+    state.heldForEnter = state.heldKeys.length;
+  }
   return true;
 }
 
@@ -5043,9 +5072,11 @@ function settleHighlight(state: ListState, handle: ListHandle): void {
 const isPlain = ({ ctrlKey, metaKey, altKey }: KeyboardEvent): boolean => !ctrlKey && !metaKey && !altKey;
 const activatesItem = (event: KeyboardEvent): boolean => (event.key === 'Enter' || event.key === ' ') && isPlain(event);
 
-// Where the Enter or the Space is that chooses, among the keys the list holds; -1 without one.
+// Where the Enter or the Space is that chooses, among the keys the list holds; -1 without one. A Space behind letters does where they match
+// nothing.
 function choiceAt(state: ListState): number {
-  return state.heldKeys.findIndex(({ event, typeahead }) => !typeahead && activatesItem(event));
+  const at = state.heldKeys.findIndex(({ event, typeahead }) => !typeahead && activatesItem(event));
+  return at === -1 && state.heldOpen ? state.heldKeys.map(({ event }) => activatesItem(event)).lastIndexOf(true) : at;
 }
 
 // Whether the opening list holds a key that leaves it: a press behind it comes to the closed list.
@@ -5229,7 +5260,7 @@ function holdPressedKey(state: ListState, handle: ListHandle, event: KeyboardEve
     typeahead = kind?.typeahead === true;
   } else {
     const { element, list } = handle;
-    const continuesSearch = event.key === ' ' && state.heldKeys.at(-1)?.typeahead === true;
+    const continuesSearch = continuesHeldSearch(state, handle, event);
     const isReference = element === referenceElementOf(state, handle.session) || element === openingTriggerOf(handle.session);
     if (!activates || continuesSearch || list().virtual === true || event.target !== element || !isReference || isTypeableElement(element) || isTriggersKey(state, handle, event)) {
       return false;
@@ -5245,7 +5276,7 @@ function holdPressedKey(state: ListState, handle: ListHandle, event: KeyboardEve
     preventSpaceClick(handle.element);
   }
   pushHeldKey(state, { handle, event, run: (held) => (state.heldOpen ? replayOnHighlight(state, held) : replayOn(handle.element, state, held)), followers: [], typeahead });
-  if (activates && !typeahead) {
+  if (activates) {
     state.heldForEnter = state.heldKeys.length;
   }
   if (trigger !== null) {
@@ -5313,7 +5344,11 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
     const before = state.floating ? activeElement(ownerDocument(state.floating.element)) : null;
     // Asked before the key runs: the arrow towards the previous menu of a bar closes its own menu first.
     const relayed = state.floating?.relays(key.event) === true;
-    key.run?.(key.event);
+    if (opensAsTrigger(state, key)) {
+      replayOn(key.handle.element, state, key.event);
+    } else {
+      key.run?.(key.event);
+    }
     for (const follower of key.followers) {
       follower(state.heldOpen);
     }
