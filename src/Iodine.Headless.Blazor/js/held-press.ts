@@ -107,8 +107,10 @@ interface HeldPress {
   canceled: boolean;
   /** What its first event was on. */
   readonly target: EventTarget | null;
-  /** Its release, where the person took it back: the pointer went up off what it was aimed at. */
+  /** Its release, where the pointer went up on another element than it went down on. */
   release: HeldPress | null;
+  /** Whether the person took it back: the release was off what it was aimed at. */
+  takenBack: boolean;
   /** The count of its click, 2 for the second of a double click: the browser's, or 1 where a render between its start and its end kept the browser from one. 0 for none. */
   clicks: number;
   /** Whether the browser made a `dblclick` of it. */
@@ -270,6 +272,7 @@ function heldPressOf(event: MouseEvent, down: PointerEvent): HeldPress {
     canceled: false,
     target,
     release: null,
+    takenBack: false,
     clicks: tap !== null ? 1 : 0,
     doubled: false,
     overtaken: false,
@@ -449,10 +452,13 @@ function hearPresses(win: Window): () => void {
       press.ended = true;
       press.canceled = event.type === 'pointercancel';
       const release = heldPressOf(event, event);
-      press.release = isTakenBack(press, release) ? release : null;
+      const isElsewhere = release.target !== press.target;
+      press.takenBack = isTakenBack(press, release);
+      // Two rows of a panel that takes the focus are in one control: the press ends on the second, and the click is on the panel.
+      press.release = press.takenBack || (isElsewhere && press.aim !== null && release.aim?.element === press.aim.element) ? release : null;
       // Where a render brought another element under the pointer, the browser can make no click. On the same one it makes none on purpose, as
       // for Ctrl and a click on a Mac, which opens the context menu.
-      press.clicks = press.release === null && release.target !== press.target ? 1 : 0;
+      press.clicks = !press.takenBack && isElsewhere ? 1 : 0;
       settleSoon(press);
     };
     // The compatibility mouse events and the clicks of the held presses, which no listener of the page hears either.
@@ -822,7 +828,7 @@ function runPress(doc: Document, press: HeldPress): void {
   replaying = true;
   try {
     const pointerRuns = tap !== null ? !tap.defaultPrevented : target.dispatchEvent(madeAgain(new PointerEventOf('pointerdown', { ...base, buttons: 1, pressure: 0.5 })));
-    const opensNothing = release !== null && isPopupTrigger(target);
+    const opensNothing = press.takenBack && isPopupTrigger(target);
     const mouseRuns = pointerRuns && (opensNothing || target.dispatchEvent(madeAgain(new win.MouseEvent('mousedown', { ...base, buttons: 1 }))));
     if (mouseRuns && !press.overtaken) {
       focusByPress(doc, target);

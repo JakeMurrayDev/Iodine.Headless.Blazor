@@ -146,6 +146,32 @@ describe('held-press: a press that waits, and its release', () => {
 
     expect(heard).toEqual(events('button'));
   });
+
+  // A panel of Tabs, a dialog and a scroll area's viewport have a `tabindex`: both rows lay in the same control.
+  it.each([
+    ['a panel with a tabindex', { tabIndex: 0 }],
+    ['one without', {}],
+  ])('port: on Server a held press the person slides off to another row of %s presses neither row', async (_, props) => {
+    const { button } = setUp();
+    const panel = show(Object.assign(document.createElement('div'), props), 300);
+    const rows = [show(document.createElement('div'), 300), show(document.createElement('div'), 400)] as const;
+    panel.append(...rows);
+    lefts.delete(panel);
+    const pressed: string[] = [];
+    rows.forEach((row, index) => row.addEventListener('click', () => pressed.push(`row ${index}`)));
+    panel.addEventListener('click', ({ target }) => target === panel && pressed.push('panel'));
+    heldChoice.value = true;
+    down(button);
+    up(button, button);
+    down(rows[0], { clientX: 320 });
+    // The browser clicks what is around both.
+    up(rows[1], panel, { clientX: 420 });
+
+    heldChoice.value = false;
+    await frames(6);
+
+    expect(pressed).toEqual(['panel']);
+  });
 });
 
 describe('held-press: a key that waits, and its release', () => {
