@@ -437,6 +437,8 @@ function watch(root: EventTarget, win: Window): FieldTree {
   // is made again on what it was aimed at. The next submit is one of them.
   const line: HeldStep[] = [];
   let running = false;
+  // Where the step that runs was in the line: a submission it makes comes ahead of what was done behind it.
+  let place = 0;
   // ADR 04 Amendments 2026-12-26, "the keys behind a press that waited for a submission": a popup's trigger asks for its popup a frame after the
   // mousedown, as Base UI's does. A person's next key or press comes later than that.
   let frameOfPress = 0;
@@ -473,6 +475,7 @@ function watch(root: EventTarget, win: Window): FieldTree {
     try {
       for (let at = nextStep(); at !== -1 && !holds() && !waitsForFrame(line[at]!.type); at = nextStep()) {
         const [step] = line.splice(at, 1) as [HeldStep];
+        place = at;
         step.run();
         if (step.type === 'mousedown' && frameOfPress === 0 && !stopped) {
           frameOfPress = win.requestAnimationFrame(() => {
@@ -642,14 +645,14 @@ function watch(root: EventTarget, win: Window): FieldTree {
     const submit: HeldSubmit = { submitter: (event as SubmitEvent).submitter ?? null, by: null };
     // ADR 04 Amendments 2026-12-29, "another submit button behind a submission": the application hears of both, in their order.
     const first = held.get(form);
-    const isAnother = (first !== undefined && first.submitter !== submit.submitter) || line.some(({ submission }) => submission?.form === form);
+    const isAnother = (first !== undefined && first.submitter !== submit.submitter) || (!running && line.some(({ submission }) => submission?.form === form));
     if (isAnother || (isLineWaiting() && line.length > 0)) {
       event.preventDefault();
       event.stopImmediatePropagation();
       if (submitsAgain(submit.submitter)) {
         return;
       }
-      line.push({
+      line.splice(running ? place++ : line.length, 0, {
         submission: { form, submit },
         run: () => {
           hold(form, submit);

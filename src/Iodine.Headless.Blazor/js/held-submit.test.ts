@@ -1333,6 +1333,32 @@ describe('held-submit: what comes behind a held submit', () => {
       expect(heard).toEqual(['form a=7 action=save', 'form a=7', 'form a=7 action=draft']);
     });
 
+    // 2026-12-30: with another button's press before it the draft waited as a press, and its submission found the application's already in the line.
+    it("port: a button's submission pressed behind another button stays ahead of one the application asks for after it", async () => {
+      const { number, heard, draft } = twoButtons();
+      pressOn(control(button(), heard));
+      pressOn(draft);
+      formOf('form').requestSubmit();
+      number.answer();
+      await vi.waitFor(() => expect(heard).toHaveLength(pointer.length + 3));
+
+      expect(heard).toEqual(['form a=7 action=save', ...pointer, 'form a=7 action=draft', 'form a=7']);
+    });
+
+    it('port: and so it does where C# answers after the bound', async () => {
+      vi.useFakeTimers();
+      const { number, heard, draft } = twoButtons();
+      pressOn(control(button(), heard));
+      pressOn(draft);
+      formOf('form').requestSubmit();
+      await vi.advanceTimersByTimeAsync(BEHIND_SUBMIT_BOUND_MS + 1_000);
+      expect(heard).toEqual(pointer);
+
+      number.answer();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(heard).toEqual([...pointer, 'form a=7 action=save', 'form a=7 action=draft', 'form a=7']);
+    });
+
     it("port: a button's submission behind one the application asked for without a button is one of its own", async () => {
       const number = add('number', 'a');
       const heard = recordPosts();
