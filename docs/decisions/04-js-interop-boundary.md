@@ -2479,3 +2479,105 @@ Tests: [L3] the groups "an open and a close the page never showed" of `transitio
 - *The page also helps* where its open attribute changed there and back in one task on an open part. It says its status once more. That is for the parts that take their status in their own render (a Tabs panel, the indicators), and for a boundary that belonged to an earlier render. C# ignores a status it already has.
 
 Tests: [L1] `PopupLifecycleTests` "port: a reopen in the step of the close takes back the ending status" and "port: a popup closed and reopened while it still starts is starting again", red before, "port: a reopen behind the render of the close keeps the ending status until the page reports it cleared" (coverage); [L3] `transitions.test.ts` "port: an open part says its status again: %s", red before; [L4] `popup.unseen-open.spec.ts` "port: an open … that closes and opens … is not left ending", 13 families: on Server 18 of 20 titles red before, on WebAssembly 11 of 20.
+
+**2026-12-29, a new search behind a choice on a closed list (SEL-KEY-04, CMB-KEY-12, CMP-STA-42, CMP-STA-44; Select, the trigger of a Combobox; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** Extends 2026-12-24, "what opens a closed list waits for the letters before it". A letter on a closed list chooses the next match behind the selected item. In Base UI that is the item the letter before has chosen. On Server the page knew the selected item only from C#, a round trip behind the choice. A letter that matched nothing, or the reset time, ended the search, and the next one started from the old item: `l`, `b`, `l` chose Lima twice where Base UI chooses Lima and then Lisbon.
+
+- *The page remembers what the last letter chose* until C# has answered it. A new search starts behind that item.
+- *From the answer on C#'s index holds.* An application that refuses the choice, or chooses another item, is followed. So is one that selected an item after C# heard of the letter.
+- *The answer comes behind the renders the choice made.* The Select's trigger answered at once, and on a busy circuit the answer came ahead of the new index. It now answers through `RenderTurn`, as the Combobox's trigger did.
+- *A choice the connection lost is forgotten* once C# answers again. On WebAssembly nothing is remembered.
+
+What it does not cover: where the application refuses or changes the first choice, and a second new search is typed within the same round trip, that search starts behind the item the page remembers. The page cannot know of the refusal yet. (In a random comparison 15 of 1,200 sequences with a refusing application asked for another item than without a delay, where none did before the fix. Where the application takes the choice, none of 2,400 did, and 118 before.)
+
+Tests: [L3] `composite-typeahead.test.ts`, the titles of "a new search on a closed list behind a choice C# has still to answer (port)", five red before; [L2] `SelectRootItemsTests` "port: the letter that chooses on the closed trigger is answered once the page has the selected index", red before, and the same title in `ComboboxTriggerTests` (coverage); [L4] `popup.reopen.spec.ts` "~ l b l" and "l b l" in a Select, at four and five speeds (`@coverage-wasm`), red each time before, and once each in rc.2.
+
+**2026-12-29, the reset time of a held letter (CMP-STA-43; Select, Menu, Combobox's trigger; Server, and WebAssembly before the list's script; the timer's part also in rc.2; settled by the fix, not by the owner, who may overturn it).** Extends 2026-12-24, "what opens a closed list waits for the letters before it". Base UI's reset time runs from the press of a letter. A letter the list held started it anew as it ran: `b`, with the list there after 600 ms, and `l` a second behind the `b` searched for "bl", which matches nothing. Between held keys the time was compared from letter to letter only. A Space 800 ms behind a letter, with an arrow between them, went on with the search and did not choose.
+
+- *The timer takes off the time the letter was held.*
+- *Each held key, also one that is no letter, ends a search it is too late for.*
+
+Letters that `interactions`, `combobox` or `menu-filter` run again as new events carry no press time. They still start a full reset time.
+
+Tests: [L3] `composite-typeahead.test.ts` "port: the reset time runs from the press of a held character, not from its replay" and "port: a key that is no character counts for the reset time too: a held Space later than that is the item's", both red before.
+
+**2026-12-29, a Space behind an open the application refused (SEL-KEY-03, CMP-KEY-21; Select, Menu; Server; not measured in rc.2; settled by the fix, not by the owner, who may overturn it).** The keys behind a press on the trigger wait for the list. Where the application refuses the open they run on the closed trigger, and an <kbd>Enter</kbd> asks for it again. A Space did nothing, as the browser makes its click when the key comes up, which the hold prevents. The arrow behind it opened the list in its place, and an <kbd>Enter</kbd> chose one item too early.
+
+- *The replay of a Space makes the click,* on a native button and on an element with a button handle, unless a listener prevented the key.
+- *The repeats of a Space held down* are no presses of their own.
+
+Tests: [L3] `composite-list.test.ts` "port: after %s a Space asks the closed trigger for the open once C# declined that open, as an Enter does", two titles, red before.
+
+**2026-12-29, a Space behind a letter that matches nothing (SEL-KEY-04, SEL-KEY-11, CMP-STA-42; Select, Menu; Server, and WebAssembly before the list's script; also in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-24, "what opens a closed list waits for the letters before it". A Space behind a letter goes on with its search. Without a search it opens a closed list, and chooses the item of an open one. Whether the letter matched is known with the items. While the list held its keys it took every such Space for the search's: on a closed Select `z`, Space, <kbd>ArrowDown</kbd>, <kbd>Enter</kbd> lost the Space, the arrow opened the list in its place, and the Enter chose the first item where Base UI chooses the second.
+
+- *The Space is judged as it runs.* With no search left it opens the closed list, and the keys behind it wait for that open.
+- *One that comes later than the reset time* is the trigger's from the start.
+- *Where the focus has left the trigger meanwhile* it opens nothing.
+- *An <kbd>Escape</kbd> behind it waits too,* as it closes the list the Space opens.
+- *On an opening list a <kbd>Tab</kbd> behind such a Space* comes behind the choice the Space may make. It dropped that choice.
+
+Tests: [L3] `composite-typeahead.test.ts`, the titles of "a Space behind a letter a closed list holds" and "port: a Tab behind a letter that %s and a Space leaves an opening list behind them", four red before; [L4] `popup.reopen.spec.ts` "z Space ArrowDown Enter" and "l z Space ArrowDown Enter" in a Select, at five speeds (`@coverage-wasm`), red each time before, and once each in rc.2.
+
+**2026-12-29, the keys behind a held key that opens the list, on WebAssembly (SEL-KEY-03, SEL-KEY-04, CMP-STA-33; Select; WebAssembly with a late script; the first point also in rc.2, where the letter could be lost too; settled by the fix, not by the owner, who may overturn it).** Completes 2026-12-24, "what opens a closed list waits for the letters before it", for WebAssembly, where the script of the page's first popup can be late. The keys a closed list held then ended wrong in two ways: `l`, <kbd>Enter</kbd>, <kbd>ArrowDown</kbd>, <kbd>Enter</kbd> chose Lima and left the list open, or chose Lima and then the list's second item, where Base UI goes on from Lima to Lisbon.
+
+- *The held <kbd>Enter</kbd> opens the list inside its event there.* The keys behind it were held for the closed list, and were dropped as it was no longer closed. They now wait for the open list, as on Server.
+- *A closed list's held keys run behind the call from Blazor that lets them run.* That call comes from a render. What a letter chooses in it renders behind the call, so the next key opened a list without the letter's item, and the highlight started at the top. They now run in a microtask, when each key's renders are done inside its event. An open list's held keys run in the call as before.
+
+Tests: [L3] `composite-typeahead.test.ts` "port: on WebAssembly the keys behind the %j that opens a closed list for a letter run in the open list", three titles, and "port: on WebAssembly the keys a closed list held run behind the render that brings its items", all red before; there is no [L4] title, as no pace brings either fault about each time. A probe with the portal's script 600 ms late ended wrong in 35 of 63 runs before, and in none of 30 now; with the script of the popup or of the list late, in none of 60 now. rc.2 ended wrong in 23 of 36.
+
+**2026-12-29, a Tab out of an opening list whose trigger is in no tab order (PSH-KEY-01; Select, Menu; Server; not in rc.2, where a Tab did not leave such a list at all; settled by the fix, not by the owner, who may overturn it).** Extends 2026-12-24, "a Tab behind keys that wait". A <kbd>Tab</kbd> pressed while a list opens closes it and goes to the control behind the trigger. A trigger with a negative `tabindex` has no place in the tab order, and the Tab went to the page's first control.
+
+- *The Tab goes on from the trigger's place in the page,* as the browser's own Tab does.
+
+Tests: [L3] `composite-list.test.ts` "port: a Tab that takes the open back goes to the control behind a trigger that is in no tab order", red before.
+
+**2026-12-29, a Tab in the frame before a submenu takes the focus (PSH-KEY-01, CMP-FOC-09; Menu, Menubar; Server; in rc.2 the submenu's item takes the focus back; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-26, "a Tab in the frame before a list's first focus". The page prevented the <kbd>Tab</kbd> before it looked for the next control. Behind a submenu's trigger there is none but the guard of its menu, which only the browser's Tab reaches. So the submenu closed alone, the menu stayed open with the focus on the submenu's trigger, and an <kbd>Enter</kbd> opened the submenu again.
+
+- *The Tab is prevented only where the page moves the focus itself.* Otherwise it is the browser's, on from the trigger.
+
+Tests: [L3] `composite-list.test.ts` "port: a Tab in the frame before a submenu takes the focus is the browser's, on from the submenu's trigger", red before; [L4] `popup.reopen.spec.ts` "port: Menu: a Tab in the frame before a submenu takes the focus leaves the menus" (Server alone; the page's frames wait for the key), 8 of 8 red before, 12 of 12 green now, 4 of 4 red in rc.2. WebAssembly keeps Base UI's behaviour: in that one frame the item takes the focus back.
+
+**2026-12-29, the observer of a list opened again while it closes (Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Completes 2026-12-24, "a list that is about to close takes no focus". Until such a list shows, an observer on it and on every element around it waits for that. Blazor disposes the Root ahead of the list, and then nothing ended the wait: the observer stayed on the page's `body` and `html`, with the removed popup, for the life of the page. The list's handle now ends it. Memory only.
+
+Tests: [L3] `composite-list.test.ts` "port: a list opened again while it closes watches the page no longer once %s is disposed", red before for the Root disposed first.
+
+**2026-12-29, a keydown without a key (CMP-KEY-18; every list; both render modes; also in rc.2, by the same lines; settled by the fix, not by the owner, who may overturn it).** The browser's autofill fires a `keydown` without a `key` at the field it fills. The list's listeners read the length of that key and threw a `TypeError`. React names such a key "Unidentified", which nothing in Base UI acts on. The list now lets it pass, and it ends the pointer's highlighting as any key does.
+
+Tests: [L3] `composite-list.test.ts` "port: does nothing and throws nothing on %s", eight titles, red before. Made with a plain `Event`, not with a real autofill.
+
+**2026-12-29, a label the highlight writes gives way to what came since (AUT-API-15, AUT-STA-05; Autocomplete; Server and WebAssembly; also in rc.2; settled by the fix, not by the owner, who may overturn it).** In the modes `Both` and `Inline` the highlighted item's label fills the input, behind the application's `OnItemHighlighted` (2026-12-21). Of two arrows whose first handler ended last, the first item's label stayed. A text typed while the handler ran was replaced by the label. The text is the value, so a <kbd>Tab</kbd> or a submission took it.
+
+- *A label is written only while its highlight is the last thing that decided the text.* A newer highlight, a typed text and a value the application sets each count as newer. A highlight by the pointer fills nothing, so it does not.
+- *The label still waits for the whole handler.* Base UI writes it at once. Without a completion nothing waits for more than the synchronous part.
+
+Tests: [L2] `AutocompleteInlineCompletionTests` "port: a highlight whose asynchronous OnItemHighlighted ends late writes no label over a newer highlight's, or over a newer text", red before, and the coverage title "port: a pointer highlight behind a keyboard one leaves the label that waits for OnItemHighlighted".
+
+**2026-12-29, what comes right behind the removal of the highlighted value (CMB-KEY-07, CMB-KEY-09, CMB-PTR-10, CMB-FRM-01; Combobox; Server, and WebAssembly with an asynchronous `OnItemHighlighted`; also in rc.2; settled by the fix, not by the owner, who may overturn it).** <kbd>Backspace</kbd> in the empty input, <kbd>Backspace</kbd> or <kbd>Delete</kbd> on a chip, and a press on a chip's remove button clear the list's highlight and set the values. C# computed the new values, waited for the page's answer to the clear, and set them then. A second removal or a choice made in that round trip was written over with the values from before it. A submission behind the removal was told that the removal was done, and could send the removed value.
+
+- *The clear and the values go in one step,* as in Base UI: the highlight's callback first, then the values', then the page's answer.
+
+Tests: [L2] `ComboboxChipsTests` "port: what the person does right behind the removal of the highlighted value stays", "port: the page is told that the removal of the highlighted value is done once the form has the values it leaves", "port: the removal of the highlighted value reports the cleared highlight before the new values, both in its own event", red before; [L4] `combobox.submit.spec.ts`, "ArrowDown ArrowDown Enter Backspace @submit" with C#'s messages joined, at three speeds, and "ArrowDown ArrowDown Enter #Oslo #Lima @submit" at two (`@coverage-wasm`). Before, the form sent `city=Bern&city=Oslo` in 50 of 50 runs with joined messages, and in 27 of 30 without, up to 300 ms a step; the second press's removal was lost in 10 of 10. rc.2 on Server: wrong in 15 of 15 runs of these rows; right on WebAssembly.
+
+**2026-12-29, the removal of a chip takes one value (CMB-KEY-09, CMB-PTR-10; Combobox; Server and WebAssembly; also in rc.2; settled by the fix, not by the owner, who may overturn it).** Extends 2026-12-25, "chips without a key". Where an application gives a multiple Combobox two values that are equal, by `IsItemEqualToValue` for instance, a press on one chip's remove button, or <kbd>Delete</kbd> on the chip, took both. Base UI filters by the chip's place.
+
+- *The value the page shows in the chip goes,* at its place, or where an earlier removal the page has still to show has moved it.
+- *An item's own toggle still takes every equal value,* as in Base UI.
+
+Tests: [L2] `ComboboxChipsTests` "port: a removal takes one of two equal values, the one at the chip's place", "port: a second removal before the page shows the first takes its own chip's value, of two equal ones too", red before.
+
+**2026-12-29, a request that changed nothing is answered (CMB-KEY-04; Combobox; Server; not in rc.2, which has no kept `Enter`; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-24, "a kept Enter is as old as its keydown": an `Enter` the page keeps for the keys before it chooses nothing over a value the application set meanwhile. C# tells the application's own value from its answer to the person's choice by the request that is still open. A choice the application canceled or refused, the chosen item chosen again, and a text typed and deleted with no value left a request open for good. The value of the application's own button then passed for its answer, and the `Enter` chose over it.
+
+- *The render behind a request answers it.* The value that was asked for is still an answer when it comes late.
+
+Tests: [L2] `ComboboxItemTests` "port: an Enter the page kept chooses nothing over the application's value, also behind a request that changed nothing", red before, and the coverage title "port: an Enter the page kept chooses after the application answered the choice before it, late or with a value of its own".
+
+**2026-12-29, a text typed right behind the popup's unmount (CMB-STA-30; Combobox; WebAssembly with an asynchronous `OnItemHighlighted`, and Server for a text no key types, such as a paste from a menu; also in rc.2; settled by the fix, not by the owner, who may overturn it).** When its popup has closed, the input gets the value's label back, or is emptied. C# wrote that text behind the page's answer to the highlight's clear, so a text typed in between was replaced by it, with the popup open again.
+
+- *The text comes in the unmount's own step,* as in Base UI. A multiple Combobox whose list stands in the page empties its search the same way.
+
+Tests: [L2] `ComboboxInputTests` "port: a text typed right behind the popup's unmount stays", red before.
+
+**2026-12-29, focus that leaves a code field (OTP-FRM-10; OtpField; Server; also in rc.2, there behind a <kbd>Tab</kbd> too; settled by the fix, not by the owner, who may overturn it).** An edit waits on a busy circuit for the render that shows the edit before it. Focus that left meanwhile did not wait: a Field that validates on blur was given the value from before the last key, and showed a code of six digits as valid over a value of five. The page tells C# of a <kbd>Tab</kbd> and of a press outside ahead of the blur, so this was left for a blur alone: "Done" on a phone's keyboard, or a script.
+
+- *The blur makes the waiting edits first.* The edits do not wait for the blur: a slow validator would hold the next digit.
+
+Tests: [L2] `OtpFieldLateAnswerTests` "port: focus leaving the field validates the value an edit that still waits for a held back render leaves", red before. There is no [L4] title: no page brings about the blur alone.
