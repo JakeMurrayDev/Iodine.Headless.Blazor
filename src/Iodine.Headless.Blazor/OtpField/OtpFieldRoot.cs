@@ -1052,10 +1052,11 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
         }
     }
 
-    // OTP-EVT-08..15 (OTPFieldRoot.tsx:192-199): the completion, then AutoSubmit's revision (design point 7 (a)).
+    // OTP-EVT-08..15 (OTPFieldRoot.tsx:192-199): the completion, then AutoSubmit's revision (design point 7 (a)). The form goes at
+    // once, as in Base UI, whatever the callback still awaits; an edit behind the completion does not wait for it either.
     private async Task CompleteAsync(string completed, GenericEventDetails details)
     {
-        await OnValueComplete.InvokeAsync(new OtpFieldCompleteEventArgs(completed, details)).ConfigureAwait(true);
+        await ConsumerTasks.SynchronousPart(OnValueComplete.InvokeAsync(new OtpFieldCompleteEventArgs(completed, details)), this).ConfigureAwait(true);
         if (AutoSubmit)
         {
             submitRevision++;
