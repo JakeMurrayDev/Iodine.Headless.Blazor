@@ -6383,6 +6383,41 @@ describe('port: a trigger request in flight (Server)', () => {
     expect([presses(popup).at(-1), behindOwn, openingTriggerOf(session)]).toEqual([true, button, button]);
   });
 
+  // ADR 04 Amendments 2026-12-29, "the keys behind a second press on the trigger": the first press closes the popup, the second one opens it.
+  function pressedTwice(): { popup: PopupHarness; session: NonNullable<ReturnType<typeof getSession>>; button: HTMLElement; closes: () => void } {
+    const options = { commit: true, channelAnswers: true };
+    const popup = harness(options);
+    popup.attachSession({ session: { dismiss: {} } });
+    const button = element('button');
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    popup.setOpen(true, 'trigger-press', button.id);
+    options.commit = false;
+    press(button);
+    press(button);
+    expect(presses(popup)).toEqual([false, true]);
+    options.commit = true;
+    const [first] = popup.requests.filter(({ method }) => method === 'OnPress');
+    const closes = (): void => popup.coalesce(() => {
+      popup.setOpen(false, 'trigger-press');
+      popup.updateSession({ session: { ran: first!.payload.request as number } });
+    });
+    return { popup, session: getSession(popup.token)!, button, closes };
+  }
+
+  it('port: on Server the second of two presses on the trigger is the opening one, before and behind the close of the first', () => {
+    const { session, button, closes } = pressedTwice();
+    const before = openingTriggerOf(session);
+    closes();
+    expect([before, openingTriggerOf(session)]).toEqual([button, button]);
+  });
+
+  it('port: on Server the close of the first of two presses does not answer a close asked for behind the second', () => {
+    const { session, closes } = pressedTwice();
+    expect(claimSessionClose(session)).not.toBeNull();
+    closes();
+    expect(isSessionCloseInFlight(session)).toBe(true);
+  });
+
   it('port: an Escape behind a press that opens the popup again is sent while the close before that press awaits C#', () => {
     const popup = harness({ commit: false });
     popup.attachSession({ session: { dismiss: {} } });

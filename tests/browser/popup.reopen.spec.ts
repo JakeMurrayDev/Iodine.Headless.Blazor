@@ -290,6 +290,18 @@ const BEHIND_SUBMISSION: typeof REOPENED = [
 const FILTERED_AGAIN: typeof REOPENED = [
 ];
 
+// ADR 04 Amendments 2026-12-29, "the keys behind a second press on the trigger": the first press closes the popup and the second one opens it. On
+// Server the page did not take the second one for an opening press before the first had its answer: an Enter closed the popup, a Tab left it open.
+const PRESSED_TWICE: typeof REOPENED = [
+  ['Menu', { case: 'menu' }, 'Enter ~ @trigger @trigger Enter', { open: true, changes: 3 }],
+  ['Menu', { case: 'menu' }, 'Enter ~ @trigger @trigger ArrowDown Enter', { open: false, ran: 'New', focus: 'trigger' }],
+  ['Menu', { case: 'menu' }, 'Enter ~ @trigger @trigger Tab Space', { open: false, changes: 4, focus: 'check', checked: true }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'Enter ~ @trigger @trigger Enter', { open: true, changes: 3, focus: 'filter' }],
+  ['Menu with a filter', { case: 'menu-filter' }, 'Enter ~ @trigger @trigger ArrowDown Enter', { open: false, ran: 'Bern', focus: 'trigger' }],
+  ['Menubar', { case: 'menubar' }, 'Enter ~ @trigger @trigger ArrowDown Enter', { open: false, ran: 'New', focus: 'trigger' }],
+  ['Menubar', { case: 'menubar' }, 'Enter ~ @trigger @trigger Shift+Tab', { open: true, changes: 5, focus: 'trigger' }],
+];
+
 // ADR 04 Amendments 2026-12-29, "the guards of a popup that is open again": on Server nobody listened to the new guards beside the trigger, and no
 // Tab left the popup any more, however late.
 const NEW_GUARDS: typeof REOPENED = [
@@ -327,7 +339,7 @@ const RIGHT_BEFORE = new Set([
 
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
-  ...[...FILTERED_AGAIN, ...NEW_GUARDS].map((row) => [row, [[40, 50], [75, 50], [110, 100]]] as const),
+  ...[...FILTERED_AGAIN, ...PRESSED_TWICE, ...NEW_GUARDS].map((row) => [row, [[40, 50], [75, 50], [110, 100]]] as const),
   ...LAST_KEPT.map((row) => [row, [[60, 40], [75, 50], [110, 100]]] as const),
   ...IN_FOCUS_FRAME.map((row) => [row, [[330, 40], [350, 40]]] as const),
   ...TABBED_BEHIND_CLOSE.map((row) => [row, [[40, 50], [75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),

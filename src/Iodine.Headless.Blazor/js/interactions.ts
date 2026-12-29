@@ -894,6 +894,8 @@ interface SessionRecord extends InteractionSession {
    * 2026-12-24): its answer comes first and says nothing about the open behind it, nor about a close behind that open.
    */
   closeBefore: CloseClaim | null;
+  /** The number of the press on a trigger that closes the popup, once an open was asked for behind it (`isCloseAhead`), or 0. */
+  pressCloseBefore: number;
   /** The dismissal sequence when C# committed a close this session had requested, or 0 (`nestedEscapeGateLifted`). */
   requestedCloseSequence: number;
   /** A press's open event recorded on its request, with the one it replaced, until C# commits or cancels the request. */
@@ -1046,6 +1048,7 @@ function createSessionRecord(token: string): SessionRecord {
     pending: null,
     closeInFlight: null,
     closeBefore: null,
+    pressCloseBefore: 0,
     openTakenBack: false,
     closeAwaitingAnswer: null,
     requestedCloseSequence: 0,
@@ -1290,7 +1293,8 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   const relayed = relay !== null && relay.revision !== record.lastRevision;
   const answeredRequest = relayed || answered !== record.answered;
   const before = record.closeBefore;
-  const claim = before === null ? record.closeInFlight : null;
+  const behindClose = isCloseAhead(record);
+  const claim = behindClose ? null : record.closeInFlight;
   const closeWasInFlight = claim !== null || before !== null;
   const tookOver = isBarMenu(record) && isBarMenuTakingOver(record);
   record.parentToken = role.parentToken ?? null;
@@ -1312,7 +1316,7 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   // G4 of M5 track 5 (settled by the orchestrator 2026-11-04): a press still pending when the open it raced commits.
   let laterPress: PendingRequest | null = null;
   if (relayed) {
-    if (before === null) {
+    if (!behindClose) {
       record.closeInFlight = null;
     }
     const first = record.lastRevision === undefined;
@@ -1397,13 +1401,13 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
     record.answered = answered;
     // A canceled close moves no revision: the name it was given does not wait for a later close.
     record.namedTrigger = null;
-    if (before === null) {
+    if (!behindClose) {
       record.closeInFlight = null;
       rearmDismiss(record);
     }
     // ADR 04 Amendments 2026-11-11: C# answers a press it declined (canceled or vetoed), which stops counting as open. The
     // answer to the close before the press is none to the press, which C# has still to run (2026-12-24).
-    if (before === null || record.inFlight === null || record.inFlight.number <= (role.ran ?? 0)) {
+    if (!behindClose || record.inFlight === null || record.inFlight.number <= (role.ran ?? 0)) {
       declined = record.pressOpen !== null || record.listOpen !== null;
       record.pressOpen = null;
       record.listOpen = null;
@@ -1431,11 +1435,11 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   }
   if (!record.open) {
     // A committed closed state ends any close a module dropped meanwhile, as Base UI's later close finds the popup closed.
-    if (before === null && (!closeWasInFlight || record.closeInFlight !== null)) {
+    if (!behindClose && (!closeWasInFlight || record.closeInFlight !== null)) {
       discardDroppedCloses(record);
     }
   }
-  if (before !== null && record.closeBefore === null) {
+  if (behindClose && !isCloseAhead(record)) {
     notifyCloseSettledListeners(record);
   }
   if (claim !== null && record.closeInFlight === null) {
@@ -1624,6 +1628,12 @@ function leaveCloseBehind(record: SessionRecord): void {
   }
 }
 
+// Whether C# has still to close the popup of before the open that is on its way: the popup it shows is not that open's (ADR 04 Amendments
+// 2026-12-29, "the keys behind a second press on the trigger"). A press claims no close, so its number tells.
+function isCloseAhead(record: SessionRecord): boolean {
+  return record.closeBefore !== null || record.pressCloseBefore > record.ran;
+}
+
 /**
  * The effective reference: an open in flight that names a trigger makes it the reference at once, as Base UI's `setOpen`
  * writes the active trigger.
@@ -1664,6 +1674,9 @@ function beginRequest(record: SessionRecord, channel: HandleChannel, open: boole
   }
   if (open) {
     leaveCloseBehind(record);
+    if (record.inFlight?.open === false) {
+      record.pressCloseBefore = record.inFlight.number;
+    }
   }
   requestCounter += 1;
   const number = requestCounter;
@@ -2887,7 +2900,7 @@ export const OPEN_DECLINED_EVENT = 'opendeclined';
 export function openingTriggerOf(session: InteractionSession): Element | null {
   const record = session as SessionRecord;
   // The popup a close is still to end is not the one the press behind that close asked for.
-  if (record.open && record.closeBefore === null) {
+  if (record.open && !isCloseAhead(record)) {
     return null;
   }
   if (record.typedOpen !== null) {
@@ -4773,7 +4786,7 @@ function createSessionDismissController(context: HandleContext): Controller {
     if (!details.open) {
       // A recorded press belongs to the open it was made in (issue 367's replay too). Behind a press that asked for the popup again it is
       // that open's, which C# has still to commit (`leaveCloseBehind` ended the ones before).
-      if (record.closeBefore === null) {
+      if (!isCloseAhead(record)) {
         state.pendingPresses = [];
       }
       state.sawPressWhileOpen = false;
@@ -5613,7 +5626,7 @@ function createClickController(context: HandleContext): Controller {
       noteBarMenuOpenRequest(record);
     }
     // ADR 04 Amendments 2026-11-11: before the call, which WebAssembly answers inside.
-    const opens = nextOpen && (!record.open || record.closeBefore !== null);
+    const opens = nextOpen && (!record.open || isCloseAhead(record));
     if (opens) {
       setPressOpen(record, request);
     }

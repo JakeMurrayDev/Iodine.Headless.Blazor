@@ -2184,3 +2184,10 @@ Tests: [L2] `MenuTriggerGuardTests` and `PopoverFocusTests`, "port: the options 
 - *C# asks for nothing.* The page knows both, and has made this highlight on both render modes since 2026-12-25. The report `OnPlaced`, whose only use this was, is gone: one message less for each open. The wait for the items' order (issue 261) goes with it, as the page places a popup whose items it has.
 
 Tests: [L3] `select.test.ts`, whose count of the placements reads the list's record instead of the report; [L4] `popup.reopen.spec.ts`, two sequences at three speeds, 18 of 18 Server runs red before (`@coverage-wasm`); `select-nav.spec.ts` "highlights the first item after opening when alignItemWithTrigger is active and no value is selected" stays green with the order report held.
+
+**2026-12-29, the keys behind a second press on the trigger (FLT-PTR-02, FLT-ALG-16; Menu, Menu with a filter, Menubar, Popover; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** Extends 2026-12-24, "a close asked for counts as closed for the trigger", to the close a press asks for. A press claims no close: it is a request with a number. So the page did not see that a second press behind it opens the popup before the first had its answer. An `Enter` behind the two closed the menu again, an arrow was lost, and a <kbd>Tab</kbd> left the menu open.
+
+- *The number tells.* An open asked for behind a closing press keeps that press's number, and until C# has run it the popup on the page is not the one asked for (`isCloseAhead`). The keys wait for the popup as behind any press that opens one.
+- *The answer to the first press ends nothing of the second:* neither the second press's own wait nor a close asked for behind it, such as a <kbd>Tab</kbd>'s.
+
+Tests: [L3] `interactions.test.ts` "port: on Server the second of two presses on the trigger is the opening one…", "port: on Server the close of the first of two presses does not answer a close asked for behind the second", red before; [L4] `popup.reopen.spec.ts`, seven sequences at three speeds (`@coverage-wasm`). 480 of 480 runs of the comparison tool, where rc.2 had nearly every one wrong.
