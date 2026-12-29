@@ -8690,6 +8690,38 @@ describe('a key that waited, run on a control that takes no text', () => {
     expect(clicked).not.toHaveBeenCalled();
   });
 
+  // `setSelectionRange` throws in an input without a selection, and `setRangeText` too, where the browser has no edit command.
+  it.each(['email', 'number', 'date'])('port: Home, End and an edit in a field of type %s keep the keys behind them', async (type) => {
+    delete (document as Partial<Document>).execCommand;
+    const field = inputOf(type);
+    const heard: string[] = [];
+    field.addEventListener('keydown', ({ key }) => heard.push(key));
+    document.body.append(field);
+    field.id = 'field';
+
+    await run('field', 'Home', 'End', 'x', 'Backspace', 'ArrowLeft', 'Escape');
+
+    expect(heard).toEqual(['Home', 'End', 'x', 'Backspace', 'ArrowLeft', 'Escape']);
+  });
+
+  it.each(['email', 'number'])('port: Home, End and the arrows move the caret of a field of type %s through the browser\'s selection', async (type) => {
+    const modify = vi.fn();
+    const spy = vi.spyOn(document, 'getSelection').mockReturnValue({ modify } as unknown as Selection);
+    const field = inputOf(type);
+    document.body.append(field);
+    field.id = 'field';
+
+    await run('field', 'Home', 'End', 'ArrowLeft', 'ArrowRight');
+    spy.mockRestore();
+
+    expect(modify.mock.calls).toEqual([
+      ['move', 'backward', 'lineboundary'],
+      ['move', 'forward', 'lineboundary'],
+      ['move', 'left', 'character'],
+      ['move', 'right', 'character'],
+    ]);
+  });
+
   // What Chromium does with these keys, measured on 2026-12-29: the focus, a click, then `input` and `change`.
   it.each([
     ['one', 'ArrowDown', 'three'],

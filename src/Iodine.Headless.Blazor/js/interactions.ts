@@ -9939,11 +9939,12 @@ function editText(field: HTMLElement, inputType: 'insertText' | 'deleteContentBa
     doc.execCommand(command, false, data ?? undefined);
     return;
   }
-  if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) || field.readOnly || field.disabled) {
+  // An `email` or a `number` tells no selection, and throws where one is written.
+  if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) || field.readOnly || field.disabled || field.selectionStart === null) {
     return;
   }
   const length = field.value.length;
-  let from = field.selectionStart ?? length;
+  let from = field.selectionStart;
   let to = field.selectionEnd ?? from;
   if (from === to && inputType === 'deleteContentBackward') {
     from = Math.max(0, from - 1);
@@ -10000,7 +10001,9 @@ export function runKeyDefault(target: HTMLElement, key: KeptKey): void {
   } else if (key.key === 'Home' || key.key === 'End') {
     // The caret's move, which a dispatched keydown does not make (an input the `combobox` handle owns moves it itself and
     // prevents the key, CMB-KEY-06).
-    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+    if (hidesSelection(target)) {
+      moveHiddenCaret(target, key.key === 'Home' ? 'backward' : 'forward', 'lineboundary', key.shiftKey);
+    } else if ((target instanceof HTMLInputElement && target.selectionStart !== null) || target instanceof HTMLTextAreaElement) {
       const caret = key.key === 'Home' ? 0 : target.value.length;
       if (key.shiftKey) {
         // With Shift the selection grows from its anchor, the end the caret did not move last, to the start or the end.
@@ -10070,8 +10073,22 @@ function stepValue(input: HTMLInputElement, key: string): void {
   }
 }
 
+// The text fields that tell no selection and throw where a script sets one. A Tab selects their text, so an End that did nothing would let the
+// letter behind it replace all of it.
+function hidesSelection(field: HTMLElement): boolean {
+  return field instanceof HTMLInputElement && (field.type === 'email' || field.type === 'number');
+}
+
+function moveHiddenCaret(field: HTMLElement, direction: 'backward' | 'forward' | 'left' | 'right', by: 'character' | 'lineboundary', grows = false): void {
+  ownerDocument(field).getSelection()?.modify?.(grows ? 'extend' : 'move', direction, by);
+}
+
 // ArrowLeft and ArrowRight in a field: the caret goes one character on, or to that end of the selection.
 function moveCaret(field: HTMLElement, left: boolean): void {
+  if (hidesSelection(field)) {
+    moveHiddenCaret(field, left ? 'left' : 'right', 'character');
+    return;
+  }
   if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) || field.selectionStart === null || field.selectionEnd === null) {
     return;
   }
