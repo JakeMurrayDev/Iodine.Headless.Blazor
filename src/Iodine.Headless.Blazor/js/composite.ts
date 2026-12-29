@@ -73,6 +73,7 @@ import {
   requestListClose,
   requestListOpen,
   runAheadOfHeldKeys,
+  runBeforeKeys,
   runKeysAtFocus,
   setEscapeKeyHolder,
   setTypeaheadWitness,
@@ -5366,19 +5367,23 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
       endTypeaheadSearch(state);
     }
     const doc = ownerDocument(key.handle.element);
-    if (key.event.key === 'Escape' && state.heldOpen && key.handle.channel.synchronous && position < held.length - 1 && key.handle.list().mountsWhileClosed === true) {
-      // On WebAssembly it closes the list inside its event, and starts no hold (holdBehindEscape): the keys behind it wait for the end of that close.
-      // Only a Select's: a menu's popup goes from the page a moment before its trigger has the focus again, and the next key would be the page's.
-      runKeysAtFocus(doc, held.slice(position).map(({ event }) => event));
-      return;
-    }
     const before = state.floating ? activeElement(ownerDocument(state.floating.element)) : null;
     // Asked before the key runs: the arrow towards the previous menu of a bar closes its own menu first.
     const relayed = state.floating?.relays(key.event) === true;
     if (opensAsTrigger(state, key)) {
       replayOn(key.handle.element, state, key.event);
     } else {
-      key.run?.(key.event);
+      const run = (): void => key.run?.(key.event);
+      if (state.heldOpen && isAnsweredLater(key.event) && position < held.length - 1) {
+        const item = elementsOf(state)[state.activeIndex ?? -1];
+        runBeforeKeys(doc, run);
+        if (item && key.handle.channel.synchronous && !key.typeahead && activatesItem(key.event) && isOpen(state, session) && state.floating?.closesOnClick(item) === true) {
+          // The keys run in a call of C#'s, and Blazor hears of the click once that is over.
+          awaitItemPress(key.handle);
+        }
+      } else {
+        run();
+      }
       if (key.typeahead && key.event.key === ' ' && !state.heldOpen && key.opensNothing !== true && !isButtonElement(key.handle.element)) {
         // On any other trigger the Space opens the list as it comes up, also where it went on with a search.
         releaseSpace(key.handle.element, key.event);

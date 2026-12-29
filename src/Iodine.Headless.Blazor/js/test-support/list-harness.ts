@@ -93,6 +93,8 @@ export interface ListHarnessOptions {
   lateField?: boolean;
   /** Whether the list shows without a popup, as an `Inline` Combobox's: its session is open and has no floating element. */
   inline?: boolean;
+  /** Whether the popup's `interactions` handle has still to attach: the session knows the popup by its id alone. */
+  latePopup?: boolean;
   /** `false` for an input in the popup, whose keys no trigger's `interactions` handle hears first. */
   listTrigger?: boolean;
 }
@@ -336,8 +338,9 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
 
   let scriptLoaded = options.lateScript !== true;
   // C#'s render after a commit: the popup mounts with the open, unmounts with the close (unless kept mounted).
+  let attaching = false;
   const render = (): void => {
-    if (options.attaches?.() === false) {
+    if (options.attaches?.() === false || attaching) {
       return;
     }
     const shouldMount = popup.open || options.keepMounted === true || forceMounted;
@@ -345,11 +348,15 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
       mounted = true;
       floating = shown ?? createList();
       shown = null;
-      if (options.inline !== true) {
+      if (options.inline !== true && options.latePopup !== true) {
         popup.attachFloating(floating);
       }
       if (scriptLoaded) {
+        // The keys the list held run inside this call, and one can close it: C# renders that once the call is over.
+        attaching = true;
         floatingHandle = attach(floating, floatingOptions(true), twin, options.references);
+        attaching = false;
+        render();
       }
     } else if (!shouldMount && mounted) {
       mounted = false;
@@ -361,7 +368,7 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
   };
 
   renderAfterCommit = render;
-  popup.attachSession(options.inline === true ? { session: { inline: true, floatingId: `${popup.token}-floating` } } : {});
+  popup.attachSession(options.inline === true || options.latePopup === true ? { session: { inline: options.inline === true, floatingId: `${popup.token}-floating` } } : {});
   popup.attachTrigger(reference, { trigger: { click: {}, list: options.listTrigger !== false, ...(options.lateField === true ? { field: true } : {}) } });
   if (options.reference === 'input' && options.lateField !== true) {
     setOwnKeyHold(reference, () => false);

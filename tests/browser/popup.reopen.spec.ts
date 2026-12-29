@@ -491,13 +491,13 @@ async function endOf(page: Page, expected: Ending): Promise<Ending> {
 type Press = (page: Page, at: { x: number; y: number }) => Promise<void>;
 function define([name, query, steps, ending]: (typeof REOPENED)[number], speeds: readonly (readonly [number, number])[], press: Press, late?: string, tag: string | string[] = '@coverage-wasm', lateMs = 600): void {
   for (const [pace, delay] of speeds) {
-    const title = `port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way${late === undefined ? '' : `, the ${late} script late`}`;
+    const title = `port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way${late === undefined ? '' : `, the ${late.replace('+', ' and then the ')} script late`}`;
     test(title, { tag }, async ({ page, mode, browserName }) => {
       test.skip(press === tapAt && browserName !== 'chromium', 'the DevTools protocol makes the touches');
-      if (late !== undefined) {
-        await page.route(new RegExp(`/js/${late}[.][^/]*js$`), async (route) => {
+      for (const [index, script] of (late?.split('+') ?? []).entries()) {
+        await page.route(new RegExp(`/js/${script}[.][^/]*js$`), async (route) => {
           // The page asks for these as it starts, before it says that it is ready.
-          await new Promise((done) => setTimeout(done, ['select', 'button', 'menu-filter'].includes(late) ? 1_200 : lateMs));
+          await new Promise((done) => setTimeout(done, (['select', 'button', 'menu-filter'].includes(script) ? 1_200 : lateMs) + 100 * index));
           await route.continue();
         });
       }
@@ -550,10 +550,21 @@ const LATE_LIST: typeof REOPENED = [
   ['Select', { case: 'select' }, 'l Enter Escape Enter', { open: true, ran: 'Lima:none' }],
   ['Select', { case: 'select' }, 'l Enter Escape ArrowDown ArrowDown Enter', { open: false, ran: 'Lima:none Lisbon:item-press' }],
   ['Select', { case: 'select' }, 'l Enter Escape b', { open: false, ran: 'Lima:none Bergen:none' }],
+  // ADR 04 Amendments 2026-12-30, "the keys behind one that closes a list, among those it held": they were lost. Run as the popup goes, the first is
+  // the page's, and the rest choose an item too early.
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Escape ArrowDown Enter', { open: false, ran: 'New' }],
+  ['Menu', { case: 'menu' }, 'ArrowDown ArrowDown Escape ArrowDown ArrowDown Enter', { open: false, ran: 'Open' }],
+  ['Menubar', { case: 'menubar' }, 'ArrowDown ArrowDown Escape ArrowDown ArrowDown Enter', { open: false, ran: 'Open' }],
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter Enter ArrowDown Enter', { open: false, ran: 'Open Open' }],
+  ['Menubar', { case: 'menubar' }, 'ArrowDown ArrowDown Enter ArrowDown ArrowDown Enter', { open: false, ran: 'Open Open' }],
+  ['Select', { case: 'select' }, 'l Enter ArrowDown Enter Enter ArrowDown Enter', { open: false, ran: 'Lima:none Lisbon:item-press Bergen:item-press' }],
 ];
 for (const row of LATE_LIST) {
   define(row, [[30, 50], [75, 50]], click, 'portal', [], 1_200);
 }
+define(['Menu', { case: 'menu' }, 'Enter ArrowDown Escape Enter', { open: true, changes: 3 }], [[30, 50], [75, 50]], click, 'portal', '@coverage-wasm', 1_200);
+// Without its focus manager C# asks for the return of the focus once the popup has gone.
+define(['Menu', { case: 'menu' }, 'ArrowDown ArrowDown Escape ArrowDown ArrowDown Enter', { open: false, ran: 'Open' }], [[30, 50], [75, 50]], click, 'portal+focus-manager', [], 1_200);
 define(['Menu with a filter', { case: 'menu-filter' }, 'ArrowDown Enter', { open: false, ran: 'Bern', focus: 'trigger' }], [[30, 50], [75, 50], [150, 50]], click, 'focus-manager', []);
 // ADR 04 Amendments 2026-12-25, "the keys behind the click that opens a menu, before its focus manager attaches": the trigger has the focus until
 // then. It lost some of the menu's keys, its bar acted on Home and End, and an Enter closed the menu.

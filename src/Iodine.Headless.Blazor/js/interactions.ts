@@ -4085,6 +4085,8 @@ interface HeldChoice {
   readonly list?: boolean;
   /** The element the first key was pressed in. A field keeps the text among the keys that are dropped. */
   readonly field?: Element | null;
+  /** The session whose popup had the focus, and no focus manager yet, as it closed: C# asks for the focus's return some tasks after the popup has gone. */
+  readonly returning?: SessionRecord | undefined;
 }
 
 /**
@@ -4095,7 +4097,10 @@ interface HeldChoice {
  * @returns The hold.
  */
 export function holdKeysBehindChoice(session: InteractionSession, pending: () => boolean): ChoiceHold {
-  return holdBehindAnswer(sessionsAround(session as SessionRecord), { pending, holds: () => true });
+  const around = sessionsAround(session as SessionRecord);
+  // On Server C# answers behind the renders of the close.
+  const returning = around.find((record) => record.channel?.synchronous === true && takesFocusAlong(record, ownerDocument(record.domReferenceElement)));
+  return holdBehindAnswer(around, { pending, holds: () => true, returning });
 }
 
 /**
@@ -4192,6 +4197,11 @@ function rootsAround(doc: Document, trigger: Element | null): readonly ParentNod
 
 function findPopup(roots: readonly ParentNode[], floatingId: string | undefined): Element | null {
   return floatingId === undefined ? null : (roots.map((root) => root.querySelector(`[id="${CSS.escape(floatingId)}"]`)).find((popup) => popup !== null) ?? null);
+}
+
+// The popup of a session, also before its handle has attached.
+function popupOf(record: SessionRecord, doc: Document): Element | null {
+  return record.floatingElement ?? findPopup(rootsAround(doc, record.domReferenceElement), record.floatingId);
 }
 
 function showsPopupToCome(roots: readonly ParentNode[], floatingId: string | undefined): boolean {
@@ -4609,7 +4619,7 @@ function isCloseEnded(record: SessionRecord, doc: Document, focused: Element | n
     return !record.openTakenBack && !awaitsFocusOf(record);
   }
   const roots = rootsAround(doc, record.domReferenceElement);
-  const floating = record.floatingElement ?? findPopup(roots, record.floatingId);
+  const floating = popupOf(record, doc);
   if (floating === null || !floating.isConnected) {
     // The review of 2026-12-20, finding 1: a Combobox's positioner lets go of its floating handle in the close's commit, and
     // C# keeps the popup mounted through its exit animation, which the session's `mounted` and `ending` say. One the application
@@ -4617,6 +4627,11 @@ function isCloseEnded(record: SessionRecord, doc: Document, focused: Element | n
     return (!record.mounted && !record.ending) || (!record.shown && !showsPopupToCome(roots, record.floatingId));
   }
   return !showsPopup(floating) || (closest(floating, '[hidden]') !== null && !contains(floating, focused));
+}
+
+// Whether a popup that closes now has the focus, and no focus manager that returns it in the task that takes the popup away.
+function takesFocusAlong(record: SessionRecord, doc: Document): boolean {
+  return record.initialFocusToCome === null && !record.keepsFocus && contains(popupOf(record, doc), activeElement(doc));
 }
 
 // Whether the field a key goes to holds it itself: every Escape the hold is for closed that field's own popup.
@@ -4639,6 +4654,14 @@ function awaitCloseBehindEscape(hold: EscapeHold): void {
   const records = [...hold.sessions.keys()];
   const channel = records.find((record) => record.channel !== null)?.channel ?? null;
   let ended = false;
+  let framesOnPage = 0;
+  // ADR 04 Amendments 2026-12-30, "the keys behind one that closes a list, among those it held": the popup has gone, and the focus it had is on
+  // its way back to the trigger. The keys would be the page's. It may never come back (an application that wants none), so they wait as long as on
+  // a focus guard.
+  const awaitsReturn = (focused: Element | null): boolean =>
+    (focused === null || focused === hold.doc.body) &&
+    hold.choices.some(({ returning }) => returning !== undefined && sessions.get(returning.token) === returning) &&
+    (framesOnPage += 1) <= MAX_GUARD_FRAMES;
   const end = (): void => {
     if (ended || escapeHolds.get(hold.doc) !== hold) {
       return;
@@ -4648,7 +4671,7 @@ function awaitCloseBehindEscape(hold: EscapeHold): void {
   };
   const check = (): boolean => {
     const focused = activeElement(hold.doc);
-    if (records.every((record) => isCloseEnded(record, hold.doc, focused)) && !awaitsTypeahead(focused)) {
+    if (records.every((record) => isCloseEnded(record, hold.doc, focused)) && !awaitsTypeahead(focused) && !awaitsReturn(focused)) {
       end();
       return true;
     }
@@ -4780,11 +4803,11 @@ function runInOrder(doc: Document, keys: KeptKey[], pressed: Element | null = nu
     }
     const key = keys.shift();
     if (key !== undefined) {
-      const open = keys.length > 0 ? [...sessions.values()].filter((record) => record.open && record.floatingElement?.ownerDocument === doc) : [];
-      runKeyBehindEscape(doc, key, pressed);
-      const closing = open.filter((record) => !record.open && sessions.get(record.token) === record);
-      if (closing.length > 0 && !escapeHolds.has(doc)) {
-        holdBehindAnswer(closing, { pending: () => false, holds: () => true });
+      const run = (): void => runKeyBehindEscape(doc, key, pressed);
+      if (keys.length > 0) {
+        runBeforeKeys(doc, run);
+      } else {
+        run();
       }
       queueMicrotask(next);
     }
@@ -4799,6 +4822,22 @@ function runInOrder(doc: Document, keys: KeptKey[], pressed: Element | null = nu
  */
 export function runKeysAtFocus(doc: Document, events: readonly KeyboardEvent[]): void {
   runInOrder(doc, events.map(keptKeyOf));
+}
+
+/**
+ * Runs a key that waited, with others behind it. On WebAssembly it can close a popup at once: those behind it then wait for the end of that close,
+ * in the hold it starts (`holdBehindEscape`).
+ * @param doc The document.
+ * @param run Runs the key.
+ */
+export function runBeforeKeys(doc: Document, run: () => void): void {
+  const open = [...sessions.values()].filter((record) => record.open && popupOf(record, doc)?.ownerDocument === doc);
+  const focused = open.filter((record) => takesFocusAlong(record, doc));
+  run();
+  const closing = open.filter((record) => !record.open && sessions.get(record.token) === record);
+  if (closing.length > 0 && !escapeHolds.has(doc)) {
+    holdBehindAnswer(closing, { pending: () => false, holds: () => true, returning: closing.find((record) => focused.includes(record)) });
+  }
 }
 
 /**
@@ -4821,7 +4860,7 @@ export function setNextTabStop(next: (from: HTMLElement, backwards: boolean) => 
   nextTabStop = next;
 }
 
-/** The most frames the keys behind a Tab wait on a focus guard. */
+/** The most frames the keys behind a Tab wait on a focus guard, and those behind an Escape for the return of the focus. */
 const MAX_GUARD_FRAMES = 30;
 
 /**

@@ -889,37 +889,86 @@ describe('typeahead before the list attaches (port)', () => {
     });
   });
 
-  // A Select's popup stays in the page. A menu's goes, and Blazor gives the focus back in a later task: a key between the two would be the page's.
-  it("port: on WebAssembly the keys behind an Escape that a menu's list held act on nothing", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: false });
-    let attaches = false;
-    const harness = menu({
-      synchronous: true,
-      attaches: () => attaches,
-      session: {
-        onOpenChange: (open) => {
-          if (!open) {
-            queueMicrotask(() => harness.floating?.remove());
-            setTimeout(() => harness.reference.focus(), 20);
-          }
+  // A menu's popup goes from the page, and where its focus manager is not there yet the focus is back on the trigger some tasks later. A key
+  // between the two would be the page's, and the next ones would go on in a menu it never opened.
+  describe('on WebAssembly the keys a menu held, with one among them that closes it', () => {
+    /** Runs the keys on a menu whose popup comes late, and tells what each met. An Enter on an item chooses it; `answers` runs what C# makes of that. */
+    async function run(keys: string[], returned: number | null, { latePopup = false, answers = (close: () => void): void => close() } = {}): Promise<{ met: string[]; open: boolean }> {
+      vi.useFakeTimers({ shouldAdvanceTime: false });
+      let attaches = false;
+      const harness = menu({
+        synchronous: true,
+        attaches: () => attaches,
+        latePopup,
+        itemRegistration: () => ({ closesOnClick: true }),
+        list: { focusItemOnOpen: true },
+        session: {
+          onOpenChange: (open) => {
+            if (!open && returned !== null) {
+              setTimeout(() => harness.reference.focus(), returned);
+            }
+          },
         },
-      },
-    });
-    harness.popup.updateSession({ session: { dismiss: {} } });
-    harness.reference.focus();
-    harness.popup.setOpen(true, 'trigger-press');
-    for (const key of ['ArrowDown', 'Escape', 'ArrowDown', 'ArrowDown', 'Enter']) {
-      keyDown(harness.reference, key);
+      });
+      harness.popup.updateSession({ session: { dismiss: {} } });
+      harness.reference.focus();
+      harness.popup.setOpen(true, 'trigger-press');
+      for (const key of keys) {
+        keyDown(harness.reference, key);
+      }
+      const met: string[] = [];
+      const onKey = ({ key, target }: KeyboardEvent): void => {
+        met.push(`${key} ${target === harness.reference ? 'trigger' : target === document.body ? 'page' : (target as Element).textContent!}`);
+        harness.floating?.setAttribute('data-open', '');
+        if (key === 'Enter' && harness.floating?.contains(target as Element) === true) {
+          answers(() => {
+            harness.setOpen(false, 'item-press');
+            setTimeout(() => harness.reference.focus(), returned ?? 0);
+          });
+        }
+      };
+      document.addEventListener('keydown', onKey, true);
+      attaches = true;
+      harness.setOpen(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      document.removeEventListener('keydown', onKey, true);
+      return { met, open: harness.popup.open };
     }
-    const ran: string[] = [];
-    const onKey = ({ key }: KeyboardEvent): void => void ran.push(key);
-    document.addEventListener('keydown', onKey, true);
-    attaches = true;
-    harness.setOpen(true);
-    await vi.advanceTimersByTimeAsync(500);
-    document.removeEventListener('keydown', onKey, true);
 
-    expect([harness.popup.open, ran]).toEqual([false, ['ArrowDown', 'Escape']]);
+    it.each([
+      ['has its handle', false],
+      ['has still to get its handle', true],
+    ])('port: the keys behind the Escape act on the trigger, once it has the focus again, where the popup %s', async (_, latePopup) => {
+      // The first arrow opens the menu on its first item again. The second, which the opening menu holds, goes from there to the next item.
+      expect(await run(['ArrowDown', 'Escape', 'ArrowDown', 'ArrowDown', 'Enter'], 20, { latePopup })).toEqual({
+        met: ['ArrowDown Apple', 'Escape Banana', 'ArrowDown trigger', 'ArrowDown trigger', 'ArrowDown Apple', 'Enter Banana'],
+        open: false,
+      });
+    });
+
+    // The keys run in the call that attaches the list, and Blazor hears of an item's click once that call is over: the menu stays open until then.
+    it.each([
+      ['Enter', 'in the click', (close: () => void) => close(), ['Enter trigger', 'ArrowDown trigger']],
+      ['ArrowDown', 'in the click', (close: () => void) => close(), ['ArrowDown trigger', 'ArrowDown trigger']],
+      ['Enter', 'behind the keys', queueMicrotask, ['Enter trigger', 'ArrowDown trigger']],
+      ['ArrowDown', 'behind the keys', queueMicrotask, ['ArrowDown trigger', 'ArrowDown trigger']],
+    ])('port: the keys behind an Enter that chooses act on the trigger too, and an %s opens the menu again: C# answers %s', async (opener, _, answers, onTrigger) => {
+      expect(await run(['ArrowDown', 'Enter', opener, 'ArrowDown', 'Enter'], 20, { answers })).toEqual({
+        met: ['ArrowDown Apple', 'Enter Banana', ...onTrigger, 'ArrowDown Apple', 'Enter Banana'],
+        open: false,
+      });
+    });
+
+    it('port: the keys behind an Enter on an item that leaves the menu open go on in the menu', async () => {
+      expect(await run(['ArrowDown', 'Enter', 'ArrowDown', 'Enter'], 20, { answers: () => {} })).toEqual({
+        met: ['ArrowDown Apple', 'Enter Banana', 'ArrowDown Banana', 'Enter Cherry'],
+        open: true,
+      });
+    });
+
+    it('port: where the focus never comes back, the keys behind the Escape are the page\'s and open nothing', async () => {
+      expect(await run(['ArrowDown', 'Escape', 'ArrowDown', 'Enter'], null)).toEqual({ met: ['ArrowDown Apple', 'Escape Banana', 'ArrowDown page', 'Enter page'], open: false });
+    });
   });
 
   // Blazor applies the list's order from a render, and what C# changes in that call renders behind it: the list opened without the letter's index.
