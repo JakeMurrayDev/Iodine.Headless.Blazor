@@ -275,11 +275,13 @@ public sealed class AccordionPortTests : IDisposable
                 args.Details.Cancel();
             }));
 
+        // The press isn't awaited, as its callback is still running: on a busy computer it can begin behind a render.
         Task opened = cut.Find("button").ClickAsync(new());
-        Assert.Equal("true", cut.Find("button").GetAttribute("aria-expanded"));
+        cut.WaitForAssertion(() => Assert.Equal("true", cut.Find("button").GetAttribute("aria-expanded")));
         Task closed = cut.Find("button").ClickAsync(new());
-        Assert.Equal("false", cut.Find("button").GetAttribute("aria-expanded"));
+        cut.WaitForAssertion(() => Assert.Equal("false", cut.Find("button").GetAttribute("aria-expanded")));
         Task again = cut.Find("button").ClickAsync(new());
+        cut.WaitForAssertion(() => Assert.Equal("true", cut.Find("button").GetAttribute("aria-expanded")));
         load.SetResult();
         await Task.WhenAll(opened, closed, again);
 

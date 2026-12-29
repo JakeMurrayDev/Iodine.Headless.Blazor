@@ -313,7 +313,8 @@ public sealed class TabsTabTests : IDisposable
                 Tab(2))));
 
         Task slow = test.SelectAsync(cut, Tabs(cut)[1].Id!, "right");
-        Assert.Equal("true", Tabs(cut)[1].GetAttribute("aria-selected"));
+        // The press isn't awaited, as its callback is still running: on a busy computer it can begin behind a render.
+        cut.WaitForAssertion(() => Assert.Equal("true", Tabs(cut)[1].GetAttribute("aria-selected")));
         await test.SelectAsync(cut, Tabs(cut)[2].Id!, "right");
         await cut.InvokeAsync(load.SetResult);
         await slow;

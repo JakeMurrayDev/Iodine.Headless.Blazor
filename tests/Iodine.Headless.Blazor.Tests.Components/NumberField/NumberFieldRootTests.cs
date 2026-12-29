@@ -640,6 +640,7 @@ public sealed class NumberFieldRootTests : IDisposable
     public async Task A_veto_in_the_synchronous_part_of_an_asynchronous_onpointerdown_stops_the_hold(bool synchronous, int stops)
     {
         TaskCompletionSource save = new();
+        TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
         IRenderedComponent<NumberFieldRoot> cut = test.Context.Render<NumberFieldRoot>(p => p
             .Add(x => x.Culture, s_enUs)
             .Add(x => x.DefaultValue, 0)
@@ -653,6 +654,7 @@ public sealed class NumberFieldRootTests : IDisposable
                         e.PreventPartHandler();
                     }
 
+                    started.SetResult();
                     await save.Task;
                     e.PreventPartHandler();
                 }));
@@ -661,7 +663,9 @@ public sealed class NumberFieldRootTests : IDisposable
 
         Task press = cut.Find("button").TriggerEventAsync("onpointerdown", new Microsoft.AspNetCore.Components.Web.PointerEventArgs { Type = "pointerdown" });
 
-        Assert.Equal(stops, test.ButtonUpdates.Count(update => update.Contains("\"stop\":1", StringComparison.Ordinal)));
+        // The press isn't awaited, as its callback is still running: on a busy computer it can begin behind a render.
+        await started.Task;
+        cut.WaitForAssertion(() => Assert.Equal(stops, test.ButtonUpdates.Count(update => update.Contains("\"stop\":1", StringComparison.Ordinal))));
         save.SetResult();
         await press;
         Assert.Equal(stops, test.ButtonUpdates.Count(update => update.Contains("\"stop\":1", StringComparison.Ordinal)));

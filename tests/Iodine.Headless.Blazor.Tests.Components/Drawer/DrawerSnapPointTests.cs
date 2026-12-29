@@ -90,8 +90,12 @@ public sealed class DrawerSnapPointTests : IDisposable
 
         Task closed = cut.Find("[data-testid=close]").ClickAsync(new MouseEventArgs { Detail = 1 });
 
-        Assert.Null(cut.Find("[data-testid=popup]").GetAttribute("data-open"));
-        Assert.Equal("100px", cut.Find("[data-testid=active-snap]").TextContent);
+        // The press isn't awaited, as its callback is still running: on a busy computer it can begin behind a render.
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Null(cut.Find("[data-testid=popup]").GetAttribute("data-open"));
+            Assert.Equal("100px", cut.Find("[data-testid=active-snap]").TextContent);
+        });
         save.SetResult();
         await closed;
         Assert.Equal(EventReason.ClosePress, Assert.Single(cut.Instance.Requests).Details.Reason);

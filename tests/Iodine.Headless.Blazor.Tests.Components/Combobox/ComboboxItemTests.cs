@@ -578,11 +578,15 @@ public sealed class ComboboxItemTests : IDisposable
 
         Task click = cut.InvokeAsync(() => cut.Find("[data-testid=item-one]").ClickAsync(new MouseEventArgs()));
 
-        Assert.Equal("one", cut.Instance.Root!.Store.SelectedValue);
-        Assert.False(cut.Instance.Root.Store.IsOpen);
+        // The press isn't awaited, as its callback is still running: on a busy computer it can begin behind a render.
+        cut.WaitForAssertion(() =>
+        {
+            Assert.Equal("one", cut.Instance.Root!.Store.SelectedValue);
+            Assert.False(cut.Instance.Root.Store.IsOpen);
+        });
         save.SetResult();
         await click;
-        Assert.Equal("one", cut.Instance.Root.Store.SelectedValue);
+        Assert.Equal("one", cut.Instance.Root!.Store.SelectedValue);
     }
 
     [Fact(DisplayName = "multiple mode toggles selection and stays open")]
