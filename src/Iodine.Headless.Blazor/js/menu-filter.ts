@@ -462,10 +462,19 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     }
     return true;
   };
-  const watchAnswer = (delivery: Delivery): void => {
+  // `again` sends an edit the connection took once more (ADR 21, decision 4): C# makes each number once.
+  const watchAnswer = (delivery: Delivery, again?: () => Delivery): void => {
     const edit = seq;
     stopEditWatch();
     stopEditWatch = channel.whenUnanswered(delivery, () => {
+      // The end of a composition sends its own text.
+      if (again !== undefined && !delivery.received && !composing) {
+        // The keys behind the lost text are long past; the next ones wait for this one's items.
+        dropKeys();
+        answered = Math.min(answered, edit - 1);
+        watchAnswer(again(), again);
+        return;
+      }
       // What C# last sent is older than this text: only a value it commits from now on is written.
       lostSeq = edit;
       lastRevision = options.valueRevision ?? null;
@@ -523,7 +532,8 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     actsAtEdit = listHighlightActs(input);
     // The new query resets what they highlighted.
     pendingKeys.length = 0;
-    watchAnswer(channel.report('OnValueChange', { value, reason: value === '' ? 'input-clear' : 'input-change', seq, event: eventInfo(event) }));
+    const change = { value, reason: value === '' ? 'input-clear' : 'input-change', seq, event: eventInfo(event) };
+    watchAnswer(channel.report('OnValueChange', change), () => channel.report('OnValueChange', change, true));
   };
 
   // ARIA-15 (MenuStore.ts:107-111, useMenuItemCommonProps.ts:63-68; design point 5 (c)): WebKit only, while the input has

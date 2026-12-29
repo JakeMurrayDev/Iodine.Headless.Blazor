@@ -50,6 +50,7 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
     private IDisposable? inputRegistration;
     private string frozenValue = "";
     private int inputAck;
+    private int requestedEdit;
 
     /// <summary>Initializes a new instance of the <see cref="MenuInput"/> class.</summary>
     public MenuInput()
@@ -264,6 +265,13 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
     // browser after their batches, without waiting for the after-render work.
     private async Task RequestQueryAsync(MenuFilterRootContext current, MenuFilterValueChange change)
     {
+        // ADR 21, decision 4: the module sends an edit again whose report, or only the answer to it, the connection took.
+        if (change.Seq != 0 && change.Seq <= requestedEdit)
+        {
+            return;
+        }
+
+        requestedEdit = change.Seq;
         try
         {
             await current.RequestQueryAsync(

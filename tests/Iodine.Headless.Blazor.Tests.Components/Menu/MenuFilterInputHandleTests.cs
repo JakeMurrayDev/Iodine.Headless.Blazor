@@ -188,6 +188,29 @@ public sealed class MenuFilterInputHandleTests : BunitContext
         Assert.Contains("\"inputAck\":3", LastUpdate(), StringComparison.Ordinal);
     }
 
+    // ADR 21, decision 4: the module sends an edit again whose report, or only the answer to it, the connection took.
+    [Fact(DisplayName = "port: an edit the module sends again is made once")]
+    [Trait("Requirement", "MNU-EVT-16")]
+    public async Task An_edit_sent_again_is_made_once()
+    {
+        List<string> changes = [];
+        IRenderedComponent<MenuFilterInputHost> cut = Render<MenuFilterInputHost>(p => p
+            .Add(x => x.OnValueChange, (ValueChangeEventArgs<string> args) =>
+            {
+                changes.Add(args.Value);
+                args.Details.Cancel();
+            }));
+        MenuFilterTwin twin = Twin();
+
+        foreach (int seq in new[] { 1, 1, 3, 3, 4 })
+        {
+            await cut.InvokeAsync(() => twin.OnValueChange($$"""{"value":"d{{seq}}","reason":"input-change","seq":{{seq}},"event":null}"""));
+        }
+
+        Assert.Equal(["d1", "d3", "d4"], changes);
+        Assert.Contains("\"inputAck\":4", LastUpdate(), StringComparison.Ordinal);
+    }
+
     [Fact(DisplayName = "port: mirrors the module's focus ring into the input's state")]
     [Trait("Requirement", "MNU-STA-22")]
     public async Task Mirrors_the_focus_ring_into_the_state()

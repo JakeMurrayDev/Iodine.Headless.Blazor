@@ -2,7 +2,7 @@
 // menu/filter-root/useMenuFilterKeyDown.test.ts, both `it.each` tables with every row, against the module's pure
 // getMenuFilterKeyAction (MNU-KEY-22, KEY-30 re-tagged to L3 with "(L4 for …)" for the rest).
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { highlightListEdge } from './composite';
 import { recordEarlyInputs } from './early-press';
 import { resetFocusManagerState } from './focus-manager';
@@ -243,24 +243,83 @@ describe('the Input handle', () => {
     expect(input.value).toBe('');
   });
 
-  it('port: on Server a text C# writes later is written where the connection lost the last letter', async () => {
-    const { input, fake, update } = renderInput();
-    type(input, 'n');
-    fake.line.set('down');
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      type(input, 'no');
-      // C#'s answer to the first letter: not written, as the second came after it.
-      update({ value: 'N', valueRevision: 1, inputAck: fake.reported<{ seq: number }>('OnValueChange')[0]!.seq });
-      expect(input.value).toBe('no');
-      fake.line.set('up');
-      await vi.advanceTimersByTimeAsync(20_000);
-      expect(input.value).toBe('no');
-      update({ value: 'x', valueRevision: 2, inputAck: fake.reported<{ seq: number }>('OnValueChange')[0]!.seq });
-      expect(input.value).toBe('x');
-    } finally {
+  // Issue 550's rule for a Combobox (ADR 21 Amendments 2026-12-23, "a Combobox sends its lost text again"): the input kept a text by which
+  // nothing was filtered.
+  describe('a text the connection took', () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    });
+    afterEach(() => {
       vi.useRealTimers();
+    });
+    const texts = (fake: FakeTwin): [string, number][] => fake.reported<{ value: string; seq: number }>('OnValueChange').map(({ value, seq }) => [value, seq]);
+    function lose() {
+      const app = renderInput();
+      app.fake.line.set('down');
+      type(app.input, 'n');
+      return { ...app, seq: texts(app.fake)[0]![1] };
     }
+    const reconnect = async (fake: FakeTwin): Promise<void> => {
+      fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(10_000);
+    };
+
+    it('port: is sent again with its number, and stays over a text C# wrote before it knew', async () => {
+      const { input, fake, seq, update } = lose();
+      update({ value: 'early', valueRevision: 1 });
+      await reconnect(fake);
+
+      expect([input.value, texts(fake)]).toEqual(['n', [['n', seq], ['n', seq]]]);
+      update({ value: 'late', valueRevision: 2 });
+      expect(input.value).toBe('n');
+      update({ value: 'N', valueRevision: 3, inputAck: seq });
+      expect(input.value).toBe('N');
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(texts(fake)).toHaveLength(2);
+    });
+
+    it('port: is sent again when the connection took it a second time', async () => {
+      const { fake, seq } = lose();
+      fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(4_900);
+      fake.line.set('down');
+      await vi.advanceTimersByTimeAsync(3_000);
+      await reconnect(fake);
+
+      expect(texts(fake).every(([value, number]) => value === 'n' && number === seq)).toBe(true);
+      expect(texts(fake).length).toBeGreaterThan(1);
+    });
+
+    it('port: is not sent again behind a newer one', { tags: ['coverage'] }, async () => {
+      const { input, fake, seq } = lose();
+      fake.line.set('up');
+      type(input, 'no');
+      await reconnect(fake);
+
+      expect([input.value, texts(fake)]).toEqual(['no', [['n', seq], ['no', seq + 1]]]);
+    });
+
+    it.each<[string, (app: ReturnType<typeof lose>) => void]>([
+      ['into a composition, whose end sends the text', ({ input }) => input.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))],
+      ['once the menu has closed', ({ update }) => update({ open: false })],
+    ])('port: is not sent again %s', { tags: ['coverage'] }, async (_, act) => {
+      const app = lose();
+      act(app);
+      await reconnect(app.fake);
+
+      expect(texts(app.fake)).toEqual([['n', app.seq]]);
+    });
+
+    it('port: is not sent again when C# took it and only its answer is missing, and a text C# writes later is written', async () => {
+      const { input, fake, update } = renderInput();
+      type(input, 'n');
+      update({ value: 'early', valueRevision: 1 });
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect([input.value, texts(fake).length]).toEqual(['n', 1]);
+      update({ value: 'late', valueRevision: 2 });
+      expect(input.value).toBe('late');
+    });
   });
 
   it('port: shows the focus ring while focused, until keyboard navigation highlights an item', async () => {
@@ -797,6 +856,24 @@ describe('the key router', () => {
 
       await app.answer(0, 3);
       expect([app.highlighted(), app.clicked, app.input.value]).toEqual([null, [], 't']);
+    });
+
+    // As in a Combobox: the keys behind the lost text are dropped, and those pressed once it is sent again wait for its items.
+    it('port: on Server the keys behind an edit the connection took are dropped, and the next ones wait for the items of the one sent again', async () => {
+      const app = await typing();
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      app.fake.line.set('down');
+      app.type('t');
+      app.press('ArrowDown', 'Enter');
+      app.fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(20_000);
+      vi.useRealTimers();
+      expect([app.clicked, app.seqs()]).toEqual([[], [app.seqs()[0], app.seqs()[0]]]);
+      app.press('ArrowDown', 'Enter');
+      expect(app.clicked).toEqual([]);
+
+      await app.answer(0, 3);
+      expect([app.highlighted(), app.clicked]).toEqual(['two', ['two']]);
     });
 
     // ADR 04 Amendments 2026-12-25, "the keys in a menu's filter before its script": the list's script was there first. An Enter did nothing, and
