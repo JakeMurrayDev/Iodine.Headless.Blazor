@@ -1535,10 +1535,10 @@ describe('the key back into a filterable submenu behind the one that closes it',
     document.body.replaceChildren();
   });
 
-  // An open submenu in its open parent, with the focus in the submenu's input.
-  function inside(synchronous = false) {
+  // A submenu in its open plain parent, with the focus in the submenu's input, or on the trigger of a closed one.
+  function inside(synchronous = false, { open = true, rtl }: { open?: boolean; rtl?: boolean } = {}) {
     const parent = createPopupHarness({ open: true });
-    const own = createPopupHarness({ open: true });
+    const own = createPopupHarness({ open });
     const parentPopup = document.createElement('div');
     const trigger = document.createElement('div');
     trigger.tabIndex = -1;
@@ -1547,16 +1547,16 @@ describe('the key back into a filterable submenu behind the one that closes it',
     const input = document.createElement('input');
     popup.append(input);
     document.body.append(parentPopup, popup);
-    for (const element of [parentPopup, popup]) {
+    for (const element of open ? [parentPopup, popup] : [parentPopup]) {
       element.setAttribute('data-open', '');
     }
     handles.push(parent.attachSession(), parent.attachFloating(parentPopup), own.attachSession({ session: { parentToken: parent.token } }), own.attachFloating(popup));
     const fake = createFakeTwin({ synchronous });
-    const common = { menuKey: own.token, parentKey: parent.token, orientation: 'vertical', parentOrientation: 'vertical', open: true };
+    const common = { menuKey: own.token, parentKey: parent.token, orientation: 'vertical', parentOrientation: 'vertical', open, rtl };
     handles.push(attach(trigger, JSON.stringify({ part: 'submenu-trigger', ...common }), fake.twin));
     handles.push(attach(input, JSON.stringify({ part: 'input', ...common }), createFakeTwin({ synchronous }).twin));
     handles.push(attach(popup, JSON.stringify({ part: 'popup', submenu: true, ...common }), fake.twin));
-    input.focus();
+    (open ? input : trigger).focus();
     return {
       own,
       input,
@@ -1577,6 +1577,33 @@ describe('the key back into a filterable submenu behind the one that closes it',
     app.press('ArrowRight');
     await frames();
     expect([app.focused(), app.reports()]).toEqual(['submenu', [false]]);
+  });
+
+  // MNU-I18N-01: Base UI's submenu reads its own direction (MenuFilterSubmenuRoot.tsx:157, 249); a plain parent has no filter to read it from.
+  describe.each([['Server', false], ['WebAssembly', true]] as const)('right to left in a plain menu, on %s', (_, synchronous) => {
+    it.each([
+      ['ArrowLeft', [true]],
+      ['ArrowRight', []],
+    ])('port: %s on the trigger of a closed one asks for %j', (key, asked) => {
+      const app = inside(synchronous, { open: false, rtl: true });
+      app.press(key);
+      expect(app.reports()).toEqual(asked);
+    });
+
+    // A hover opens the submenu and leaves the focus on the trigger.
+    it('port: ArrowLeft on the trigger of an open one goes into it, and ArrowRight closes it', async () => {
+      const app = inside(synchronous, { rtl: true });
+      app.input.blur();
+      app.trigger.focus();
+      app.press('ArrowLeft');
+      expect([app.focused(), app.reports()]).toEqual(['submenu', []]);
+
+      app.input.blur();
+      app.trigger.focus();
+      app.press('ArrowRight');
+      await frames();
+      expect([app.focused(), app.reports()]).toEqual(['trigger', [false]]);
+    });
   });
 
   it('port: on Server it waits for the answer to the close, with the keys behind it', async () => {

@@ -176,6 +176,7 @@ internal sealed class MenuPopupBehavior : IAsyncDisposable
                 Reason = openChangeReason!.Value?.ToLiteral(),
                 ParentKey = menu.Parent.Kind == MenuParentKind.Menu ? menu.Parent.Menu?.SessionToken : null,
                 ParentOrientation = menu.Parent.Kind == MenuParentKind.Menu ? (menu.Parent.Menu?.Orientation == Orientation.Horizontal ? "horizontal" : "vertical") : null,
+                Rtl = menu.List.List.Rtl ? true : null,
             }) ?? Task.CompletedTask;
 
             // The list's handle waits for the session inside track 1's behavior; the batch boundary does not wait for it.

@@ -34,7 +34,7 @@ internal sealed record MenuFilterOptions : TwinOptions
     /// <summary>Gets the axis of the menu's list, <c>horizontal</c> or <c>vertical</c>; the Input's.</summary>
     public string? Orientation { get; init; }
 
-    /// <summary>Gets a value indicating whether the reading direction is right to left; the Input's.</summary>
+    /// <summary>Gets a value indicating whether the reading direction is right to left; the Input's, the submenu trigger's and the popup's.</summary>
     public bool? Rtl { get; init; }
 
     /// <summary>Gets a value indicating whether the menu is a submenu, whose close key returns to its parent; the Input's.</summary>

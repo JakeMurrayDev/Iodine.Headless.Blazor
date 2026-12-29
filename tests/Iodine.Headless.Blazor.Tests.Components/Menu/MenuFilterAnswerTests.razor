@@ -175,6 +175,54 @@
         cut.WaitForAssertion(() => Assert.Equal(["1:re"], AnswersOfInput()));
     }
 
+    // MNU-I18N-01 (MenuFilterSubmenuRoot.tsx:157): a plain parent has no input to read the direction from.
+    [Theory(DisplayName = "port: a submenu's trigger and popup tell the page the submenu's own direction, also once it has changed")]
+    [Trait("Requirement", "MNU-I18N-01")]
+    [InlineData("submenu-trigger", true)]
+    [InlineData("popup", true)]
+    [InlineData("popup", false)]
+    public async Task A_submenu_tells_the_page_its_direction(string part, bool filterable)
+    {
+        RenderFragment submenu =
+            @<MenuSubmenuRoot DefaultOpen="true">
+                <MenuSubmenuTrigger>More</MenuSubmenuTrigger>
+                <MenuPortal><MenuPositioner><MenuPopup>@if (filterable) { <MenuInput /> }<MenuItem>Copy</MenuItem></MenuPopup></MenuPositioner></MenuPortal>
+            </MenuSubmenuRoot>;
+        RenderFragment menu =
+            @<MenuRoot TPayload="NoPayload" DefaultOpen="true">
+                <MenuPortal><MenuPositioner><MenuPopup>
+                    @if (filterable)
+                    {
+                        <MenuFilterProvider>@submenu</MenuFilterProvider>
+                    }
+                    else
+                    {
+                        <MenuInput />
+                        @submenu
+                    }
+                </MenuPopup></MenuPositioner></MenuPortal>
+            </MenuRoot>;
+        RenderFragment<BusyScreen<TextDirection>> page = screen =>
+            @<DirectionProvider Direction="screen.Value">
+                @if (filterable)
+                {
+                    @menu
+                }
+                else
+                {
+                    <MenuFilterProvider>@menu</MenuFilterProvider>
+                }
+            </DirectionProvider>;
+        IRenderedComponent<BusyScreen<TextDirection>> cut = Render<BusyScreen<TextDirection>>(@<BusyScreen TValue="TextDirection" Value="TextDirection.Rtl" ChildContent="page" />);
+        bool IsOfSubmenu(string options) => options.Contains($"\"part\":\"{part}\"", StringComparison.Ordinal) && options.Contains(filterable ? "\"parentKey\":" : "\"handoff\":true", StringComparison.Ordinal);
+        string attached = Assert.Single(filter.Invocations["attach"].Select(attach => (string)attach.Arguments[1]!), IsOfSubmenu);
+        Assert.Contains("\"rtl\":true", attached, StringComparison.Ordinal);
+
+        await cut.InvokeAsync(() => cut.Instance.ValueChanged.InvokeAsync(TextDirection.Ltr));
+
+        cut.WaitForAssertion(() => Assert.DoesNotContain("\"rtl\":true", filterHandle.Invocations["update"].SelectMany(update => update.Arguments.OfType<string>()).Last(IsOfSubmenu), StringComparison.Ordinal));
+    }
+
     // ADR 21, decision 4. The page can't tell whether the connection took the edit or only C#'s word that it came.
     [Theory(DisplayName = "port: an edit sent again behind a press on the Clear, under a new number, is made once and answered")]
     [Trait("Requirement", "MNU-STA-18")]

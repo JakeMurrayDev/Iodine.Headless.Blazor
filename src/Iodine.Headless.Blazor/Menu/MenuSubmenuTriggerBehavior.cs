@@ -512,6 +512,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
             Reason = menu.State.OpenChangeReason?.ToLiteral(),
             Orientation = menu.Orientation == Orientation.Horizontal ? "horizontal" : "vertical",
             ParentOrientation = parent?.Orientation == Orientation.Horizontal ? "horizontal" : "vertical",
+            Rtl = menu.List.List.Rtl ? true : null,
         });
         filterAttachedSignal.Complete();
     }

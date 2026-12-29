@@ -67,7 +67,7 @@ export interface MenuFilterOptions extends TwinOptions {
   keyboardOpen?: boolean | null;
   /** The axis of the menu's list; the Input's. */
   orientation?: 'horizontal' | 'vertical' | null;
-  /** Whether the reading direction is right to left; the Input's. */
+  /** Whether the reading direction is right to left; the Input's, the submenu trigger's and the Popup's. */
   rtl?: boolean | null;
   /** Whether the menu is a submenu; the Input's. */
   submenu?: boolean | null;
@@ -1253,7 +1253,8 @@ function attachSubmenuTrigger(trigger: HTMLElement, initial: MenuFilterOptions, 
       return;
     }
     const parent = options.parentKey ? owners.get(options.parentKey) : undefined;
-    const rtl = parent?.options().rtl === true;
+    // Its own direction (MenuFilterSubmenuRoot.tsx:157): a plain parent has no input that says one.
+    const rtl = options.rtl === true;
     const parentOrientation = options.parentOrientation ?? 'vertical';
     if (isOpen() && isCrossOrientationCloseKey(event.key, options.orientation ?? 'vertical', rtl, false)) {
       skipListNavigation(event);
@@ -1501,7 +1502,7 @@ function attachPopup(popup: HTMLElement, initial: MenuFilterOptions, channel: Tw
   let keyClose = false;
   const onHandoffKeyDown = (event: KeyboardEvent): void => {
     const orientation = popup.getAttribute('aria-orientation') === 'horizontal' ? 'horizontal' : 'vertical';
-    keyClose = event.key === 'Escape' || isCrossOrientationCloseKey(event.key, orientation, parentOwner()?.options().rtl === true, false);
+    keyClose = event.key === 'Escape' || isCrossOrientationCloseKey(event.key, orientation, options.rtl === true, false);
   };
   const onHandoffPointer = (): void => {
     keyClose = false;
