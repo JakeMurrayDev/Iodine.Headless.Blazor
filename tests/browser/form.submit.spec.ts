@@ -198,3 +198,30 @@ for (const row of rows.filter(([query]) => query.case === 'boxes' && query.cance
     await run(page, mode, row, 30, 50);
   });
 }
+
+// ADR 04 Amendments 2026-12-29, "a submission asked for inside itself": a press the page holds and makes again comes before the timer of the first
+// one on a busy computer. The page's clock stands still here instead.
+test('port: number: a press on the submit button behind one that something stopped sends the number', { tag: '@coverage' }, async ({ page, mode }) => {
+  const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+  await page.clock.install();
+  await page.goto(`/${mode}/form-comparison?case=number`);
+  await expect(page.locator('[data-fixture="form-comparison"][data-interactive="true"][data-attached="true"]')).toBeAttached();
+  await page.waitForTimeout(300);
+  const submits = await watchSubmits(page);
+  await page.getByTestId('submit').evaluate((button) => button.addEventListener('click', (event) => event.preventDefault(), { once: true }));
+  await page.getByTestId('input').focus();
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1_000);
+  if (circuit !== null) {
+    circuit.oneWayMs = 200;
+  }
+  await page.keyboard.press('End');
+  await page.keyboard.press('7');
+  await page.getByTestId('submit').click();
+  await expect(page.locator('input[name="amount"]')).toHaveValue('57');
+  await page.waitForTimeout(600);
+  expect(await submits()).toEqual([]);
+
+  await page.getByTestId('submit').click();
+
+  await expect.poll(submits).toEqual(['amount=57']);
+});

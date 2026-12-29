@@ -571,16 +571,20 @@ function watch(root: EventTarget, win: Window): FieldTree {
       });
       return;
     }
-    // An answer that came during the press leaves nothing to wait for, but the browser has checked nothing.
-    if (!skippedCheck && !waits(form, null)) {
+    if (!waits(form, null)) {
       // It goes, and the one held with it.
       held.delete(form);
+      // An answer that came during the press leaves nothing to wait for, but the browser has checked nothing. It ignores a `requestSubmit` inside
+      // the form's submission, so the check is made here (ADR 04 Amendments 2026-12-29, "a submission asked for inside itself").
+      if (skippedCheck && (submit.submitter as HTMLButtonElement | null)?.formNoValidate !== true && !form.reportValidity()) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
       return;
     }
     event.preventDefault();
     event.stopImmediatePropagation();
     hold(form, submit);
-    settle();
   };
 
   root.addEventListener('click', onClick, true);

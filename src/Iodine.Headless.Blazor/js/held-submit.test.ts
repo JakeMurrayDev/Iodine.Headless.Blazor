@@ -32,6 +32,20 @@ beforeEach(() => {
   document.body.innerHTML = '<form id="form"><button id="go" type="submit" name="action" value="save">Save</button></form><form id="other"><button id="go-other">Go</button></form>';
 });
 
+/** jsdom lets a form submit once more inside its own `submit` event; the browsers ignore that `requestSubmit`. */
+beforeEach(() => {
+  const submissions = new WeakMap<EventTarget, Event>();
+  const onSubmit = (event: Event) => void submissions.set(event.target!, event);
+  window.addEventListener('submit', onSubmit, true);
+  handles.push({ update() {}, dispose: () => window.removeEventListener('submit', onSubmit, true) });
+  const { requestSubmit } = HTMLFormElement.prototype;
+  vi.spyOn(HTMLFormElement.prototype, 'requestSubmit').mockImplementation(function (this: HTMLFormElement, submitter) {
+    if ((submissions.get(this)?.eventPhase ?? Event.NONE) === Event.NONE) {
+      requestSubmit.call(this, submitter);
+    }
+  });
+});
+
 afterEach(() => {
   resetNumberFieldRevisionsForTest();
   resetFormRevisionsForTest();
@@ -40,6 +54,7 @@ afterEach(() => {
   }
   document.body.replaceChildren();
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 const formOf = (id: string) => document.getElementById(id) as HTMLFormElement;
@@ -264,6 +279,38 @@ describe('held-submit: the fields of one form', () => {
     await settled();
 
     expect(posts).toEqual([]);
+  });
+
+  // The browser ignores a `requestSubmit` inside the form's own submission.
+  it.each([
+    ['the button', 'go'],
+    ['a button that skips the check', 'unchecked'],
+  ])('port: a submit of %s whose last answer came during the press goes', async (_, id) => {
+    formOf('form').insertAdjacentHTML('beforeend', '<button id="unchecked" formnovalidate>Save anyway</button>');
+    const number = add('number', 'a', { required: true });
+    const posts = recordPosts();
+    number.type(id === 'go' ? '7' : '-');
+    document.getElementById(id)!.addEventListener('click', () => number.answer());
+
+    press(id);
+    await settled();
+
+    expect(posts).toEqual([id === 'go' ? 'form a=7 action=save' : 'form a=']);
+  });
+
+  // What holds a press makes it again before the browser has run the timer that ends the check left out for the press itself.
+  it('port: a press that something held and made again at once submits', async () => {
+    const number = add('number', 'a');
+    const posts = recordPosts();
+    number.type('7');
+    document.getElementById('go')!.addEventListener('click', (event) => event.preventDefault(), { once: true });
+    press();
+    number.answer();
+
+    press();
+    await settled();
+
+    expect(posts).toEqual(['form a=7 action=save']);
   });
 
   it('port: a form submits while a field of another form on the page is unanswered', async () => {
@@ -946,7 +993,8 @@ describe('held-submit: in a Form', () => {
     form.addEventListener('submit', (event) => {
       if (!event.defaultPrevented && again) {
         again = false;
-        form.requestSubmit();
+        // The browser ignores one inside this event.
+        setTimeout(() => form.requestSubmit(), 0);
       }
     });
     number.type('7');
@@ -955,6 +1003,7 @@ describe('held-submit: in a Form', () => {
     await settled();
     number.type('78');
     await answer('submit');
+    await settled();
 
     expect(calls).toEqual(['OnSubmitRequest']);
     number.answer();
