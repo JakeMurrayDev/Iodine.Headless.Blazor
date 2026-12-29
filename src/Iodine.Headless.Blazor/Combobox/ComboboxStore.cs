@@ -1312,8 +1312,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
             }
         }
 
-        await ClearHighlightAsync(@event);
-        await SetSelectedValuesAsync(next, CreateDetails(EventReason.None, @event));
+        await SetValuesBehindAsync(ClearHighlightAsync(@event), next, CreateDetails(EventReason.None, @event));
     }
 
     /// <inheritdoc />
@@ -1349,12 +1348,8 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
         IReadOnlyList<TValue> next = ItemEquality.RemoveItem(current, removed, inputs.IsItemEqualToValue);
 
         // ComboboxChipRemove.tsx: the highlight clears when the removed value was the highlighted item.
-        if (State.ActiveIndex is int active && active < filtered.Flat.Count && ItemEquality.Compare(filtered.Flat[active], removed, inputs.IsItemEqualToValue))
-        {
-            await ClearHighlightAsync(@event);
-        }
-
-        await SetSelectedValuesAsync(next, details);
+        bool highlighted = State.ActiveIndex is int active && active < filtered.Flat.Count && ItemEquality.Compare(filtered.Flat[active], removed, inputs.IsItemEqualToValue);
+        await SetValuesBehindAsync(highlighted ? ClearHighlightAsync(@event) : Task.CompletedTask, next, details);
         return details;
     }
 
@@ -2080,6 +2075,20 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
         return base.WithUnmounted(state, lifecycle);
     }
 
+    // Base UI clears the highlight and sets the values in one handler. The page answers a clear a round trip later on Server: values stored
+    // behind that answer wrote over what the person had done meanwhile, and a submission let go by then missed the removal.
+    private async Task SetValuesBehindAsync(Task cleared, IReadOnlyList<TValue> values, ChangeEventDetails details)
+    {
+        try
+        {
+            await SetSelectedValuesAsync(values, details);
+        }
+        finally
+        {
+            await cleared;
+        }
+    }
+
     private async Task MaybeOpenOnInputAsync(string trimmed, bool opens, bool autoHighlight, EventSnapshot @event)
     {
         if (State.ReadOnly || State.Disabled || trimmed.Length == 0 || !opens)
@@ -2115,12 +2124,17 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
             // A request equal to the module's mirror is not sent: on Server a typed change's clear, answered a round trip late,
             // would otherwise overwrite a highlight the user moved since (the mirror already shows none for the typing). The mirror
             // counts a request still on its way, which the module applies after the report it last sent (the root-a race, 2026-12-21).
-            if (!fromModule && requestHighlight is not null && listBehavior?.ExpectedHighlightedIndex != activeIndex)
-            {
-                await requestHighlight(activeIndex);
-            }
+            Task asked = !fromModule && requestHighlight is not null && listBehavior?.ExpectedHighlightedIndex != activeIndex ? requestHighlight(activeIndex) : Task.CompletedTask;
 
-            await EmitHighlightAsync(activeIndex, @event);
+            // Base UI's setIndices reports the highlight in its own call: what a caller does next follows it, not the page's answer.
+            try
+            {
+                await EmitHighlightAsync(activeIndex, @event);
+            }
+            finally
+            {
+                await asked;
+            }
         }
         finally
         {

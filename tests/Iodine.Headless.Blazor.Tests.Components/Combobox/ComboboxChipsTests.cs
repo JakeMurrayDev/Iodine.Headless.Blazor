@@ -285,6 +285,125 @@ public sealed class ComboboxChipsTests : IDisposable
         Assert.Equal(left, cut.Instance.ValuesChanges.Select(change => string.Join(',', change.Item1)).SingleOrDefault());
     }
 
+    // ComboboxInput.tsx:369-391, ComboboxChip.tsx:62-80 and ComboboxChipRemove.tsx:55-90 clear the highlight and set the values in one handler.
+    // Here the clear waited for the page's answer, or for the application's OnItemHighlighted, before the values were stored: what the
+    // person did meanwhile was written over with the values from before it.
+    [Theory(DisplayName = "port: what the person does right behind the removal of the highlighted value stays")]
+    [Trait("Requirement", "CMB-KEY-08")]
+    [Trait("Requirement", "CMB-PTR-10")]
+    [InlineData("press", "press", "page", "apple")]
+    [InlineData("press", "choice", "page", "apple,cherry,lime")]
+    [InlineData("Backspace", "choice", "page", "apple,banana,lime")]
+    [InlineData("Delete", "choice", "page", "apple,cherry,lime")]
+    [InlineData("press", "press", "handler", "apple")]
+    [InlineData("Backspace", "choice", "handler", "apple,banana,lime")]
+    public async Task What_the_person_does_behind_the_removal_of_the_highlighted_value_stays(string by, string next, string waitsFor, string left)
+    {
+        string[] values = ["apple", "banana", "cherry"];
+        int removed = by == "Backspace" ? 2 : 1;
+        TaskCompletionSource handler = new();
+        bool holds = false;
+        IRenderedComponent<ComboboxHarness> cut = Render(
+            new()
+            {
+                ["Items"] = (string[])[.. values, "lime"],
+                ["Multiple"] = true,
+                ["DefaultOpen"] = true,
+                ["DefaultValues"] = (IReadOnlyList<string>)values,
+                ["OnItemHighlighted"] = EventCallback.Factory.Create<ComboboxItemHighlightedEventArgs<string>>(this, _ => holds && waitsFor == "handler" ? handler.Task : Task.CompletedTask),
+            },
+            chips: null,
+            followsSelection: true);
+        await ReportOrderAsync(cut, [.. values.Select(value => cut.Find($"[data-testid=chip-{value}]").Id!)]);
+        await HighlightAsync(cut, removed);
+        holds = true;
+        JSRuntimeInvocationHandler? clear = waitsFor == "page" ? HoldHighlightClear() : null;
+        List<ComboboxTwin> removes = RemoveTwins();
+
+        await RemoveAsync(cut, by, removed);
+        await cut.InvokeAsync(() =>
+        {
+            if (next == "press")
+            {
+                removes[2].OnRemove($$"""{"event":{{ComboboxTestContext.Click}}}""");
+            }
+            else
+            {
+                cut.Find("[data-testid=item-lime]").Click();
+            }
+        });
+        await cut.InvokeAsync(() =>
+        {
+            handler.SetResult();
+            clear?.SetVoidResult();
+        });
+
+        Assert.Equal(left, string.Join(',', ((ComboboxStore<string>)(object)cut.Instance.Root!.Store).SelectedValues));
+        Assert.Null(cut.Instance.Root.Store.State.ActiveIndex);
+        Assert.Equal(2, cut.Instance.ValuesChanges.Count);
+    }
+
+    // ADR 04 Amendments 2026-12-23: a submission behind a removal waits for C#'s answer. The answer came while the values were still to be
+    // stored, so the page could let the submission go with the removed one.
+    [Theory(DisplayName = "port: the page is told that the removal of the highlighted value is done once the form has the values it leaves")]
+    [Trait("Requirement", "CMB-KEY-08")]
+    [Trait("Requirement", "CMB-DOM-19")]
+    [InlineData("Backspace", "apple,banana")]
+    [InlineData("press", "apple,cherry")]
+    [InlineData("Delete", "apple,cherry")]
+    public async Task The_page_is_told_of_a_removal_once_the_form_has_the_values_it_leaves(string by, string left)
+    {
+        string[] values = ["apple", "banana", "cherry"];
+        int removed = by == "Backspace" ? 2 : 1;
+        IRenderedComponent<ComboboxHarness> cut = Render(
+            new() { ["Items"] = values, ["Multiple"] = true, ["Name"] = "fruit", ["DefaultOpen"] = true, ["DefaultValues"] = (IReadOnlyList<string>)values },
+            chips: null,
+            followsSelection: true);
+        await ReportOrderAsync(cut, [.. values.Select(value => cut.Find($"[data-testid=chip-{value}]").Id!)]);
+        await test.EchoAsync(cut);
+        await HighlightAsync(cut, removed);
+        JSRuntimeInvocationHandler clear = HoldHighlightClear();
+        ComboboxTwin input = test.TwinOf(ComboboxTwin.InputPart);
+
+        await RemoveAsync(cut, by, removed);
+        await cut.InvokeAsync(() => input.OnKeysWait("""{"event":null,"number":7}"""));
+        Assert.True(await test.InputSentAsync(options => options.Contains("\"keyAck\":7", StringComparison.Ordinal)));
+        string posted = string.Join(',', cut.FindAll("input[name=fruit]").Select(hidden => hidden.GetAttribute("value")));
+        await cut.InvokeAsync(clear.SetVoidResult);
+
+        Assert.Equal(left, posted);
+    }
+
+    // ComboboxInput.tsx:383-388: onItemHighlighted(undefined) comes before onValueChange, both in the key's own event.
+    [Fact(DisplayName = "port: the removal of the highlighted value reports the cleared highlight before the new values, both in its own event")]
+    [Trait("Requirement", "CMB-EVT-05")]
+    public async Task The_removal_of_the_highlighted_value_reports_the_highlight_first()
+    {
+        string[] values = ["apple", "banana", "cherry"];
+        List<string> calls = [];
+        IRenderedComponent<ComboboxHarness> cut = Render(
+            new()
+            {
+                ["Items"] = values,
+                ["Multiple"] = true,
+                ["DefaultOpen"] = true,
+                ["DefaultValues"] = (IReadOnlyList<string>)values,
+                ["OnItemHighlighted"] = EventCallback.Factory.Create<ComboboxItemHighlightedEventArgs<string>>(this, args => calls.Add("highlight " + (args.Value ?? "none"))),
+                ["OnValuesChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<IReadOnlyList<string>>>(this, args => calls.Add("values " + string.Join(',', args.Value))),
+            },
+            chips: null,
+            followsSelection: true);
+        await ReportOrderAsync(cut, [.. values.Select(value => cut.Find($"[data-testid=chip-{value}]").Id!)]);
+        await HighlightAsync(cut, 2);
+        JSRuntimeInvocationHandler clear = HoldHighlightClear();
+
+        await RemoveAsync(cut, "Backspace", 2);
+
+        Assert.Equal(["highlight cherry", "highlight none", "values apple,banana"], calls);
+        await cut.InvokeAsync(clear.SetVoidResult);
+        Assert.Equal(3, calls.Count);
+    }
+
     // A part with Enabled set to false renders without its attributes, so nothing had noted the render the page then acknowledged.
     [Fact(DisplayName = "port: a chip that is not enabled renders no element, and is removed by its own button once it is")]
     [Trait("Requirement", "CMB-PTR-10")]
@@ -697,6 +816,38 @@ public sealed class ComboboxChipsTests : IDisposable
         }
 
         return twins;
+    }
+
+    // The list's highlight, as the composite module reports an arrow's.
+    private Task HighlightAsync(IRenderedComponent<ComboboxHarness> cut, int index)
+    {
+        JSRuntimeInvocation list = test.Snap(test.Composite, "attach").Last(invocation => invocation.Arguments[1] is string options && options.Contains("\"virtual\":true", StringComparison.Ordinal));
+        CompositeTwin twin = ((DotNetObjectReference<CompositeTwin>)list.Arguments[2]!).Value;
+        string id = cut.FindAll("[role=option]")[index].Id!;
+        return cut.InvokeAsync(() => twin.OnListHighlight($$"""{"index":{{index}},"itemId":"{{id}}","event":{{ComboboxTestContext.Key("ArrowDown")}},"revision":1000,"act":1}"""));
+    }
+
+    // The page's answer to a highlight C# asks the list for stays out until the handler is completed: a round trip on Server.
+    private JSRuntimeInvocationHandler HoldHighlightClear() =>
+        test.CompositeHandle.SetupVoid("update", invocation => invocation.Arguments[0] is string json && json.Contains("\"highlight\":{\"revision\":", StringComparison.Ordinal));
+
+    private Task RemoveAsync(IRenderedComponent<ComboboxHarness> cut, string by, int index)
+    {
+        ComboboxTwin twin = by switch
+        {
+            "Backspace" => test.TwinOf(ComboboxTwin.InputPart),
+            "press" => RemoveTwins()[index],
+            _ => test.TwinOf(ComboboxTwin.ChipsPart),
+        };
+        string chip = cut.FindAll("[data-testid^=chip-]")[index].Id!;
+        string request = by switch
+        {
+            "Backspace" => $$"""{"event":{{ComboboxTestContext.Key("Backspace")}}}""",
+            "press" => $$"""{"event":{{ComboboxTestContext.Click}}}""",
+            "Delete" => $$"""{"chipId":"{{chip}}","event":{{ComboboxTestContext.Key("Delete")}}}""",
+            _ => $$"""{"chipId":"{{chip}}","event":{{ComboboxTestContext.Key("Delete")}},"place":{{index}}}""",
+        };
+        return cut.InvokeAsync(() => twin.OnRemove(request));
     }
 
     private Task ReportOrderAsync(IRenderedComponent<ComboboxHarness> cut, params string[] ids)

@@ -443,8 +443,9 @@ public sealed class ComboboxRoot<TValue> : ComponentBase, IAsyncDisposable
         }
     }
 
+    // ADR 05 Amendments 2026-12-01.
     private Task InvokeHighlightedAsync(TValue? value, HighlightEventDetails details) =>
-        OnItemHighlighted.InvokeAsync(new ComboboxItemHighlightedEventArgs<TValue>(value, details));
+        ConsumerTasks.SynchronousPart(OnItemHighlighted.InvokeAsync(new ComboboxItemHighlightedEventArgs<TValue>(value, details)), Behavior.Store);
 
     private async Task ObserveAsync(Task task)
     {

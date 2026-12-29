@@ -269,8 +269,15 @@ internal sealed class ComboboxChipsBehavior : IAsyncDisposable
         // ComboboxChip.tsx:113, asked again here: on Server the page learns of a change of either later than a key can come.
         if (root.State is { Disabled: false, ReadOnly: false } && root.ShownOnPage(context.Find(request.ChipId), request) is { } chip)
         {
-            await root.ClearHighlightAsync(request.Event);
-            await root.RemoveChipAsync(chip, EventReason.None, request.Event);
+            Task cleared = root.ClearHighlightAsync(request.Event);
+            try
+            {
+                await root.RemoveChipAsync(chip, EventReason.None, request.Event);
+            }
+            finally
+            {
+                await cleared;
+            }
         }
     }
 }
