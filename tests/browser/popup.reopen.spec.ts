@@ -377,6 +377,13 @@ const RIGHT_BEFORE = new Set([
   'Select: @trigger ~ Escape @trigger @text',
 ]);
 
+// The rows whose fault in rc.2 took a speed of its own: at the ones of their group some runs there were right.
+const OWN_SPEEDS = new Map<string, readonly (readonly [number, number])[]>([
+  ['Menu: Enter ~ @trigger @trigger ArrowDown Enter', [[75, 75], [75, 100], [100, 100]]],
+  ['Menu: Enter ~ @trigger @trigger Tab Space', [[75, 50], [110, 100]]],
+  ['Select: Enter ~ Shift+Tab @trigger', [[60, 75], [75, 75], [90, 100]]],
+]);
+
 // The time between two steps and the delay each way, in ms.
 const ROWS = [
   ...[...BEHIND_SHIFT_TAB, ...BACK_TO_BAR, ...BACK_AT_ONCE].map((row) => [row, [[75, 50], [110, 100], [100, 60]]] as const),
@@ -466,7 +473,8 @@ function define([name, query, steps, ending]: (typeof REOPENED)[number], speeds:
 
 const click: Press = (page, { x, y }) => page.mouse.click(x, y);
 for (const [row, speeds] of ROWS) {
-  define(row, speeds, click, undefined, RIGHT_BEFORE.has(`${row[0]}: ${row[2]}`) ? '@coverage' : '@coverage-wasm');
+  const name = `${row[0]}: ${row[2]}`;
+  define(row, OWN_SPEEDS.get(name) ?? speeds, click, undefined, RIGHT_BEFORE.has(name) ? '@coverage' : '@coverage-wasm');
 }
 // ADR 04 Amendments 2026-12-25, "one close is told once": the page dismissed a popup that C# had closed meanwhile, and the application heard
 // of two closes.
