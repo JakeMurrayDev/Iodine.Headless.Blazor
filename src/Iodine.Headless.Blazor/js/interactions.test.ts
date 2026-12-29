@@ -7093,6 +7093,29 @@ describe('port: a trigger request in flight (Server)', () => {
 
     expect(presses(popup)).toEqual([true, true]);
   });
+
+  it('port: a press whose invocation fails opens nothing: the next Escape is the outer popup\'s, and a Tab goes on at once', async () => {
+    const outer = harness({ open: true });
+    outer.attachSession({ session: { dismiss: {} } });
+    const outerPopup = element('div');
+    outerPopup.setAttribute('data-open', '');
+    outer.attachFloating(outerPopup);
+    const popup = harness({ reject: true });
+    popup.attachSession({ session: { dismiss: {}, parentToken: outer.token } });
+    const button = document.createElement('button');
+    button.setAttribute('data-base-ui-click-trigger', '');
+    outerPopup.append(button);
+    popup.attachTrigger(button, { trigger: { click: {} } });
+    button.focus();
+
+    press(button);
+    await vi.advanceTimersByTimeAsync(20);
+    const keys = ['Tab', 'Escape'].map((key) => new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    keys.forEach((event) => button.dispatchEvent(event));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect([keys[0]!.defaultPrevented, popup.open, outer.open]).toEqual([false, false, false]);
+  });
 });
 
 describe('useHoverFloatingInteraction', () => {

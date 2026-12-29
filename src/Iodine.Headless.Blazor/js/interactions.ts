@@ -5825,7 +5825,14 @@ function createClickController(context: HandleContext): Controller {
     decide(channel, PRESS_POINT, event, 'run');
     const call = channel.invoke('OnPress', { ...payload, event: eventInfo(event) });
     awaitAnswer(record, channel, deliveryOf(call));
-    void call.catch(() => forgetRequest(record, number));
+    void call.catch(() => {
+      forgetRequest(record, number);
+      if (record.pressOpen === request) {
+        setPressOpen(record, null);
+        rollBackOptimisticOpenEvent(record);
+        record.events.emit(OPEN_DECLINED_EVENT, true);
+      }
+    });
   };
 
   // FLT-PTR-04: a touch open waits `touchOpenDelay`; a close never waits. A tap that waited behind a choice has waited already, and the
