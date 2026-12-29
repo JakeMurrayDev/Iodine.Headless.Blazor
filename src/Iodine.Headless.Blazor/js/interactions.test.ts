@@ -6730,6 +6730,24 @@ describe('port: a trigger request in flight (Server)', () => {
       expect([presses(popup), popup.open]).toEqual([[true, true], true]);
     });
 
+    it('port: two lost presses on the trigger of an open popup leave no close ahead of the next open', async () => {
+      const { popup, button, session } = pressed();
+      popup.setOpen(true, 'trigger-press', button.id);
+      popup.line.set('down');
+      press(button);
+      press(button);
+      await vi.advanceTimersByTimeAsync(14_000);
+      popup.line.set('up');
+      await vi.advanceTimersByTimeAsync(5_000);
+
+      // A Tab out of the popup, whose close another module claims, and a press that opens it again.
+      claimSessionClose(session, 'focus-out');
+      popup.setOpen(false, 'focus-out');
+      press(button);
+
+      expect([popup.open, isSessionCloseInFlight(session)]).toEqual([true, false]);
+    });
+
     it('port: a press a slow server takes half a minute later is no lost one: an Escape meanwhile closes the popup it opens', async () => {
       const { popup, button, session, declined } = pressed();
       popup.line.set('slow');

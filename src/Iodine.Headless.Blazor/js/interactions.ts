@@ -1601,6 +1601,7 @@ function forgetUnanswered(record: SessionRecord): void {
     record.pendingAnchorMark = null;
     notifyPositionListeners(record);
   }
+  record.pressCloseBefore = 0;
   setPressOpen(record, null);
   setListOpen(record, null);
   rollBackOptimisticOpenEvent(record);
