@@ -203,7 +203,8 @@ public sealed partial class OtpFieldRoot : PartBase<OtpFieldRootState>
     /// The callback, which receives the cleaned next value and the change details, whose reason is
     /// <see cref="EventReason.InputChange"/>, <see cref="EventReason.InputClear"/>, <see cref="EventReason.InputPaste"/> or
     /// <see cref="EventReason.Keyboard"/>. Calling <see cref="ChangeEventDetails.Cancel"/> keeps the current value: the
-    /// slots show it again and focus stays where it was. The next edit runs once this callback, awaited, has finished.
+    /// slots show it again and focus stays where it was. The next edit runs once this callback has returned or reached its
+    /// first <see langword="await"/>.
     /// </value>
     [Parameter]
     public EventCallback<ValueChangeEventArgs<string>> OnValueChange { get; set; }
