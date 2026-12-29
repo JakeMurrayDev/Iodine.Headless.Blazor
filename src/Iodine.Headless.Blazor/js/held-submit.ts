@@ -237,6 +237,12 @@ interface HeldStep {
   run(): void;
 }
 
+/** A key that waits or has been made again, until its release: a control clicks for a Space that went down on it and up on it. */
+interface HeldKey {
+  readonly target: Element;
+  prevented: boolean;
+}
+
 /** The fields of one document or shadow root. */
 interface FieldTree {
   fields: Set<PostingField>;
@@ -410,7 +416,7 @@ function watch(root: EventTarget, win: Window): FieldTree {
   let pressing = false;
   // When the first of the submissions that wait was made.
   let submittedAt = 0;
-  const keys = new Set<string>();
+  const keys = new Map<string, HeldKey>();
   // ADR 04 Amendments 2026-12-29, "an arrow key on a plain radio behind a submission": the browser moves the choice itself, for a key of the
   // person's alone, with a click on the next radio in the same task.
   let moving = false;
@@ -445,19 +451,23 @@ function watch(root: EventTarget, win: Window): FieldTree {
     } finally {
       running = false;
     }
-    if (line.length === 0 && held.size === 0 && frameOfPress === 0) {
+    if (line.length === 0 && held.size === 0 && frameOfPress === 0 && keys.size === 0) {
       listen(false);
     }
   };
   // Each event is copied as it comes: the browser empties one that has ended of its target.
   const makeAgain = (event: Event, target: Element): boolean => target.isConnected && target.dispatchEvent(new (event.constructor as typeof Event)(event.type, event));
-  // The browser presses a button or a link itself, for a key of the person's alone.
-  let prevented = false;
-  const pressAgain = (event: KeyboardEvent, target: Element) => {
+  // The browser presses a button or a link itself, for a key of the person's alone. WebKit does for any Space, on its release.
+  const pressAgain = (event: KeyboardEvent, target: Element, held: HeldKey) => {
+    const isDown = event.type === 'keydown';
+    let clicked = false;
+    const hearClick = () => (clicked = !isDown);
+    target.addEventListener('click', hearClick, true);
     const ran = makeAgain(event, target);
-    prevented = event.type === 'keydown' ? !ran : prevented || !ran;
-    const presses = event.type === 'keydown' ? event.key === 'Enter' && !target.matches('input:not([type=button], [type=submit], [type=reset], [type=image])') : event.key === ' ' && !target.matches('a');
-    if (presses && !prevented && target.matches('button, a[href], summary, input')) {
+    target.removeEventListener('click', hearClick, true);
+    held.prevented = isDown ? !ran : held.prevented || !ran;
+    const presses = isDown ? event.key === 'Enter' && !target.matches('input:not([type=button], [type=submit], [type=reset], [type=image])') : event.key === ' ' && held.target === target && !target.matches('a');
+    if (presses && !clicked && !held.prevented && target.matches('button, a[href], summary, input')) {
       (target as HTMLElement).click();
     }
   };
@@ -471,13 +481,7 @@ function watch(root: EventTarget, win: Window): FieldTree {
         return false;
       }
       const isOwn = ctrlKey || metaKey || altKey || isComposing || key === 'Tab' || key === 'Escape' || MODIFIER_KEYS.has(key) || !target.matches(CONTROLS);
-      if (!isOwn) {
-        keys.add(key);
-      }
       return !isOwn;
-    }
-    if (type === 'keyup') {
-      return keys.delete((event as KeyboardEvent).key);
     }
     if (type === 'pointerdown' || type === 'mousedown') {
       pressing = !((event as MouseEvent).button > 0);
@@ -495,14 +499,35 @@ function watch(root: EventTarget, win: Window): FieldTree {
       // A list runs a key it held while it opened: the person pressed it before the submission, which waits for what it chooses.
       return;
     }
-    if (running || !(isLineWaiting() || waitsForFrame(event.type)) || !isElement(target) || isInConnectionDialog(target) || target.closest(TEXTS) !== null || (line.length === 0 && isSubmit(target)) || !waitsForSubmit(event, target)) {
+    if (running) {
+      return;
+    }
+    // ADR 04 Amendments 2026-12-29, "a key released once the submission has gone": the browser never had its keydown, so its repeats and its release
+    // are made again too. A keydown that is no repeat means that the page never heard the release.
+    const { type } = event;
+    const { key, repeat } = event as KeyboardEvent;
+    let held = type.startsWith('key') ? keys.get(key) : undefined;
+    if (held !== undefined && !repeat) {
+      keys.delete(key);
+      held = type === 'keyup' ? held : undefined;
+    }
+    const isElsewhere = !isElement(target) || isInConnectionDialog(target) || target.closest(TEXTS) !== null;
+    if (isElsewhere || (held === undefined && (!(isLineWaiting() || waitsForFrame(type)) || (line.length === 0 && isSubmit(target)) || type === 'keyup' || !waitsForSubmit(event, target)))) {
       return;
     }
     event.stopImmediatePropagation();
-    if (event.type === 'click' || event.type === 'keydown') {
+    if (type === 'click' || type === 'keydown' || key === ' ') {
       event.preventDefault();
     }
-    line.push({ type: event.type, run: () => void (event.type.startsWith('key') ? pressAgain(event as KeyboardEvent, target) : makeAgain(event, target)) });
+    if (type === 'keydown') {
+      held ??= { target, prevented: false };
+      keys.set(key, held);
+    }
+    const step = held;
+    line.push({ type, run: () => void (step !== undefined ? pressAgain(event as KeyboardEvent, target, step) : makeAgain(event, target)) });
+    if (!isLineWaiting()) {
+      runLine();
+    }
   };
   const listen = (on: boolean) => {
     const change = on ? 'addEventListener' : 'removeEventListener';
@@ -518,7 +543,6 @@ function watch(root: EventTarget, win: Window): FieldTree {
       listen(true);
       submittedAt = performance.now();
       pressing = false;
-      keys.clear();
       overdue = false;
       clearTimeout(bound);
       bound = setTimeout(() => {

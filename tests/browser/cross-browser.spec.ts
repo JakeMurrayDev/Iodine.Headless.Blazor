@@ -1,5 +1,5 @@
 import { devices, type Browser, type BrowserContextOptions, type Locator, type Page } from '@playwright/test';
-import { expect, Fixture, isScrollLocked, test, waitForPositioned, type RenderMode } from './helpers';
+import { delayCircuit, expect, Fixture, isScrollLocked, test, waitForPositioned, type RenderMode } from './helpers';
 import { gotoOtp } from './otp-field.helpers';
 import { gotoPopupFixture, openChanges, settle, type PopupFixtureOptions } from './suites/popupFixture';
 
@@ -302,6 +302,55 @@ test.describe('text composition', () => {
     await expect(slot(0)).toHaveValue('1');
     await expect(fixture).toHaveAttribute('data-changes', '1:input-change');
     await expect(fixture).toHaveAttribute('data-invalids', '1a:input-change');
+  });
+});
+
+// Each engine acts on a key itself in its own way: which events make a click, and whether one a script made does (ADR 04 Amendments 2026-12-29, "a key
+// released once the submission has gone" and "an arrow key on a plain radio behind a submission").
+test.describe("the browser's own keys behind a submission that waits", () => {
+  /** A form whose number was edited and submitted, with C#'s answer still to come on Server. */
+  async function submitted(page: Page, mode: RenderMode): Promise<void> {
+    const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+    await page.goto(`/${mode}/form-comparison?case=number&own=true`);
+    await expect(page.locator('[data-fixture="form-comparison"][data-interactive="true"][data-attached="true"]')).toBeAttached();
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML('beforeend', '<input type="radio" name="plain" id="one" checked><input type="radio" name="plain" id="two">');
+      document.addEventListener('click', ({ target }) => target instanceof HTMLButtonElement && (target.dataset['clicks'] = String(Number(target.dataset['clicks'] ?? 0) + 1)));
+    });
+    await page.waitForTimeout(300);
+    if (circuit !== null) {
+      circuit.oneWayMs = 150;
+    }
+    await page.getByTestId('input').focus();
+    for (const key of ['End', '7', 'Enter']) {
+      await page.keyboard.press(key);
+    }
+  }
+
+  for (const [released, ms] of [['before', 50], ['after', 900]] as const) {
+    test(`port: a Space clicks a button once, released ${released} the submission has gone`, { tag: '@coverage' }, async ({ page, mode }) => {
+      await submitted(page, mode);
+      const own = page.getByTestId('set');
+      // Safari's Tab passes buttons by.
+      await own.focus();
+
+      await page.keyboard.down('Space');
+      await page.waitForTimeout(ms);
+      await page.keyboard.up('Space');
+
+      await expect(page.getByTestId('input')).toHaveValue('40');
+      await expect(own).toHaveAttribute('data-clicks', '1');
+    });
+  }
+
+  test('port: an arrow key moves the choice of plain radios', { tag: '@coverage' }, async ({ page, mode }) => {
+    await submitted(page, mode);
+    await page.locator('#one').focus();
+
+    await page.keyboard.press('ArrowDown');
+
+    await expect(page.locator('#two')).toBeChecked();
+    await expect(page.locator('#two')).toBeFocused();
   });
 });
 

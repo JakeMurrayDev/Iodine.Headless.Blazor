@@ -909,6 +909,91 @@ describe('held-submit: what comes behind a held submit', () => {
     expect(heard).toEqual(['click', 'click']);
   });
 
+  // ADR 04 Amendments 2026-12-29, "a key released once the submission has gone": the browser clicks a button for a Space whose keydown it had itself.
+  // Chromium and Firefox made no click then, as the keydown was held.
+  describe('a key that is still down as the submission goes', () => {
+    const key = (element: Element, type: 'keydown' | 'keyup', name = ' ', repeat = false): KeyboardEvent => {
+      const event = new KeyboardEvent(type, { key: name, repeat, bubbles: true, cancelable: true, composed: true });
+      element.dispatchEvent(event);
+      return event;
+    };
+    /** A Space that goes down on a button behind a submission, which then goes. */
+    async function goneMeanwhile(): Promise<{ own: HTMLButtonElement; other: HTMLButtonElement; heard: string[]; down: KeyboardEvent }> {
+      const number = add('number', 'a');
+      const heard = recordPosts();
+      const [own, other] = [control(button(), heard), control(button(), heard)];
+      number.type('7');
+      press();
+      const down = key(own, 'keydown');
+      number.answer();
+      await settled();
+      expect(heard).toEqual(['form a=7 action=save', 'keydown']);
+      heard.length = 0;
+      return { own, other, heard, down };
+    }
+
+    it('port: a Space clicks a button once, on its release', async () => {
+      const { own, heard } = await goneMeanwhile();
+
+      expect(key(own, 'keydown', ' ', true).defaultPrevented).toBe(true);
+      expect(key(own, 'keyup').defaultPrevented).toBe(true);
+
+      expect(heard).toEqual(['keydown', 'keyup', 'click']);
+      // Nothing waits any more: the next press is the browser's own.
+      expect([key(own, 'keydown'), key(own, 'keyup')].map(({ defaultPrevented }) => defaultPrevented)).toEqual([false, false]);
+      expect(heard).toEqual(['keydown', 'keyup', 'click', 'keydown', 'keyup']);
+    });
+
+    it('port: a Space released on another control clicks none, as in the browser', async () => {
+      const { other, heard } = await goneMeanwhile();
+
+      key(other, 'keyup');
+
+      expect(heard).toEqual(['keyup']);
+    });
+
+    it("port: a Space whose release the page never heard leaves the next one to the browser", async () => {
+      const { own, other, heard } = await goneMeanwhile();
+
+      expect([key(other, 'keydown'), key(other, 'keyup')].map(({ defaultPrevented }) => defaultPrevented)).toEqual([false, false]);
+      expect([key(own, 'keydown'), key(own, 'keyup')].map(({ defaultPrevented }) => defaultPrevented)).toEqual([false, false]);
+
+      expect(heard).toEqual(['keydown', 'keyup', 'keydown', 'keyup']);
+    });
+
+    it('port: two keys that overlap keep their own prevented defaults', async () => {
+      const number = add('number', 'a');
+      const heard = recordPosts();
+      const own = control(button(), heard);
+      own.addEventListener('keydown', (event) => event.key === 'x' && event.preventDefault());
+      number.type('7');
+      press();
+      key(own, 'keydown');
+      key(own, 'keydown', 'x');
+      key(own, 'keyup');
+      key(own, 'keyup', 'x');
+      number.answer();
+      await settled();
+
+      expect(heard).toEqual(['form a=7 action=save', 'keydown', 'keydown', 'keyup', 'click', 'keyup']);
+    });
+  });
+
+  // WebKit clicks a button, a checkbox and a summary for a Space a script made as well: two clicks, and a checkbox ended as it began.
+  it('port: a Space on a control the browser clicks itself clicks it once', async () => {
+    const number = add('number', 'a');
+    const heard = recordPosts();
+    const box = control(Object.assign(document.createElement('input'), { type: 'checkbox' }), heard);
+    box.addEventListener('keyup', () => box.click());
+    number.type('7');
+    press();
+    keyOn(box, ' ');
+    number.answer();
+    await settled();
+
+    expect([heard, box.checked]).toEqual([['form a=7 action=save', 'keydown', 'keyup', 'click'], true]);
+  });
+
   // Without a type a button submits, but only the form it is in.
   it.each([
     ['button without a type', () => document.createElement('button')],
