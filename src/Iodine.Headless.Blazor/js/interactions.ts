@@ -3891,7 +3891,7 @@ function escapeHoldAt(doc: Document, win: Window): EscapeHold {
     if (kind === 'pass' || (current.keys.length === 0 && !starts)) {
       return;
     }
-    const opens = current.choices.some((choice) => choice.opens !== undefined && choice.pending());
+    const opens = opensPopup(current);
     // A Tab with no key before it goes on at once where it leads to the control it reaches in Base UI: from a Combobox's input, or from the
     // trigger of a popup that has no focus to take. Shift+Tab waits with every other key, and so does a Tab behind a press that opens a popup.
     const goesOn = keyEvent.key === 'Tab' && !keyEvent.shiftKey && current.keys.length === 0 && !opens && !leadsIntoPopup(current, keyEvent) && !isBeforeFocusOf(current, keyEvent);
@@ -3912,9 +3912,12 @@ function escapeHoldAt(doc: Document, win: Window): EscapeHold {
     if (runBehindEscape.has(keyEvent)) {
       return;
     }
-    const held = current.keys.find(({ key, up }) => !up && key.code === keyEvent.code && key.key.toLowerCase() === keyEvent.key.toLowerCase());
-    if (held !== undefined) {
-      held.up = true;
+    // With its repeats, which are one press.
+    const held = current.keys.filter(({ key, up }) => !up && key.code === keyEvent.code && key.key.toLowerCase() === keyEvent.key.toLowerCase());
+    if (held.length > 0) {
+      for (const key of held) {
+        key.up = true;
+      }
       keyEvent.preventDefault();
       keyEvent.stopImmediatePropagation();
     }
@@ -4380,8 +4383,20 @@ export function isHeldKeyRun(event: Event): boolean {
  */
 export function keepBehindEscape(doc: Document, keys: readonly HeldKeptKey[]): boolean {
   const hold = escapeHolds.get(doc);
-  hold?.keys.push(...keys);
+  if (hold !== undefined) {
+    handOver(hold, keys);
+  }
   return hold !== undefined;
+}
+
+// Whether a press before the keys opens a popup, which has still to take the focus.
+function opensPopup(hold: EscapeHold): boolean {
+  return hold.choices.some((choice) => choice.opens !== undefined && choice.pending());
+}
+
+// Hands a hold the keys behind the one that started it. The repeats of a key that opened a popup would press what the popup focuses.
+function handOver(hold: EscapeHold, keys: readonly HeldKeptKey[]): void {
+  hold.keys.push(...(opensPopup(hold) ? keys.filter(({ key }) => !key.repeat) : keys));
 }
 
 // One closing session has its answer; once all have, the keys wait for the popups to go.
@@ -4549,7 +4564,8 @@ function typedInField(hold: EscapeHold): KeptKey[] {
  * @param keys The keys still down.
  */
 export function swallowKeyUps(win: Window, keys: KeptKey[]): void {
-  const pending = [...keys];
+  // A key held until it repeats is let go once.
+  const pending = keys.filter((key, index) => keys.findIndex(({ code, key: name }) => code === key.code && name === key.key) === index);
   const stop = (): void => {
     win.removeEventListener('keyup', onKeyUp, true);
     win.removeEventListener('blur', stop);
@@ -4590,7 +4606,7 @@ function runInOrder(doc: Document, keys: KeptKey[], pressed: Element | null = nu
   const next = (): void => {
     const later = escapeHolds.get(doc);
     if (later !== undefined) {
-      later.keys.push(...keys.splice(0).map((key) => ({ key, up: true })));
+      handOver(later, keys.splice(0).map((key) => ({ key, up: true })));
       return;
     }
     const key = keys.shift();
@@ -4689,6 +4705,10 @@ export function moveByTab(from: HTMLElement, backwards: boolean): void {
 export function runKeyBehindEscape(doc: Document, key: KeptKey, pressed: Element | null = null): void {
   const focused = activeElement(doc);
   const target = isHTMLElement(focused) ? focused : doc.body;
+  // A Space held down until it repeats presses once, on its keyup; only a field takes each repeat, as text.
+  if (key.repeat && key.key === ' ' && !takesText(target)) {
+    return;
+  }
   const init: KeyboardEventInit = { ...key, bubbles: true, cancelable: true, composed: true };
   const down = new (ownerWindow(target).KeyboardEvent)('keydown', init);
   runBehindEscape.add(down);
@@ -9935,6 +9955,10 @@ export function insertText(field: HTMLElement, text: string): void {
 // gives it the focus back.
 const TEXTLESS_INPUTS: ReadonlySet<string> = new Set(['button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit']);
 
+function takesText(target: HTMLElement): boolean {
+  return isTypeableElement(target) && !(target instanceof HTMLInputElement && TEXTLESS_INPUTS.has(target.type));
+}
+
 // The default action of a kept key that its keydown left alone: a character, Backspace and Delete edit a text field, Home
 // and End move its caret; Enter in an input submits its form as the browser's implicit submission would (CMB-FRM-07), and in a
 // textarea adds a new line.
@@ -9948,7 +9972,7 @@ export function runKeyDefault(target: HTMLElement, key: KeptKey): void {
     } else if (target instanceof HTMLTextAreaElement) {
       insertText(target, '\n');
     }
-  } else if (target instanceof HTMLInputElement && TEXTLESS_INPUTS.has(target.type)) {
+  } else if (!takesText(target)) {
     return;
   } else if (key.key === 'Backspace') {
     editText(target, 'deleteContentBackward', null);

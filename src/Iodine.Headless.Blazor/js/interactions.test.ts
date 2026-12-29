@@ -4315,6 +4315,75 @@ describe('useDismiss', () => {
       expect([seen, ownUp.defaultPrevented, nextUp.defaultPrevented]).toEqual([['Space up@trigger', 'Space up@trigger'], true, false]);
     });
 
+    // A key held until it repeats is one press: the browser clicks a button on the keyup of a Space, and a popup the key opened takes no repeats of it.
+    it.each([
+      ['Space', ' ', false],
+      ['Space, let go before the popup has closed,', ' ', true],
+      ['Enter', 'Enter', false],
+    ])('port: on Server %s held down behind an Escape presses the trigger once, and nothing in the popup that opens again', async (_, held, released) => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      trigger.setAttribute('data-base-ui-click-trigger', '');
+      popup.attachTrigger(trigger, { trigger: { click: {} } });
+      const dialog = element('div');
+      dialog.innerHTML = '<button>Delete</button>';
+      const inside = dialog.firstElementChild as HTMLButtonElement;
+      const presses: string[] = [];
+      trigger.addEventListener('click', () => presses.push('trigger'));
+      inside.addEventListener('click', () => presses.push('Delete'));
+      const first = popup.attachFloating(dialog);
+      inside.focus();
+      const init = { key: held, code: held === ' ' ? 'Space' : held };
+      const keyUp = (): boolean => dispatch(document.activeElement!, new KeyboardEvent('keyup', { ...init, bubbles: true, cancelable: true })).defaultPrevented;
+
+      keyDown(inside);
+      for (const repeat of [false, true, true, true]) {
+        keyDown(inside, { ...init, repeat });
+      }
+      if (released) {
+        keyUp();
+      }
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      first.dispose();
+      dialog.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(100);
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      document.body.append(dialog);
+      dialog.setAttribute('data-open', '');
+      popup.attachFloating(dialog);
+      inside.focus();
+      await vi.advanceTimersByTimeAsync(100);
+
+      expect([popup.open, presses]).toEqual([true, ['trigger']]);
+      expect(released ? [keyUp()] : [keyUp(), keyUp()]).toEqual(released ? [false] : [true, false]);
+    });
+
+    it('port: on Server a Space held down behind an Escape types each repeat into the field that has the focus then', { tags: ['coverage'] }, async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const field = element('input') as HTMLInputElement;
+      const floating = element('div');
+      floating.tabIndex = -1;
+      popup.attachFloating(floating);
+      floating.focus();
+
+      keyDown(floating);
+      for (const repeat of [false, true, true]) {
+        keyDown(floating, { key: ' ', code: 'Space', repeat });
+      }
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      floating.remove();
+      field.focus();
+      await vi.advanceTimersByTimeAsync(50);
+
+      expect(field.value).toBe('   ');
+    });
+
     // ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script": the keys run back to back, and the Backspace edited the text the
     // closing popup had still to give back.
     it('port: on WebAssembly the keys that run again wait for the end of the popup one of them closed', async () => {
