@@ -22,7 +22,7 @@
 // the focus-driven selection (ADR 04 Amendments 2026-10-20).
 import { dispatchClickWithModifiers, findHiddenInput, hasButtonHandle, isButtonElement, isElementDisabled, isValidLinkElement, markActivated, wasActivated } from './button';
 import { decide } from './decide';
-import { activeElement, closest, compositeKeyBoundaryOf, contains, getTarget, isElement, isElementVisible, isHiddenByStyles, isHTMLElement, isKeyClaimed, isKeyless, noteHeldKey, noteHeldKeyRun, ownerDocument, ownerWindow, platform, wasHeldBy } from './dom';
+import { activeElement, closest, compositeKeyBoundaryOf, contains, getTarget, isElement, isElementVisible, isHiddenByStyles, isHTMLElement, isIdleRepeat, isKeyClaimed, isKeyless, noteHeldKey, noteHeldKeyRun, ownerDocument, ownerWindow, platform, wasHeldBy } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
 import { readEarlyPress } from './early-press';
 import { addPressOwner, dropHeldPress, isBehindBackdropOf, PRESSED_CONTROLS } from './held-press';
@@ -4454,7 +4454,7 @@ function isKeptNavigationKey(event: KeyboardEvent, list: CompositeListOptions, r
 // open's initial highlight, while the same open state lasts.
 // ---------------------------------------------------------------------------------------------------------------
 
-/** The most keys a list holds; a key past it drops them all, as a key the list cannot hold does. */
+/** The most keys a list holds before the repeats of a key that types nothing no longer join them. */
 const MAX_HELD_KEYS = 64;
 
 // The marker of the focus guards a portal renders beside the trigger.
@@ -4564,7 +4564,7 @@ const opensAsTrigger = (state: ListState, { handle, event, typeahead, opensNothi
 // ADR 04 Amendments 2026-12-24, "what opens a closed list waits for the letters before it": in Base UI the letters have chosen, and the list
 // opens on that item. The keys that follow act on the open list, and an Escape or a Tab leaves it.
 function holdBehindCharacters(state: ListState, handle: ListHandle, event: KeyboardEvent, activates: boolean): boolean {
-  if (!holdsClosed(state) || event.target !== handle.element || holdingOpenOf(state, handle) !== false || state.heldKeys.length >= MAX_HELD_KEYS) {
+  if (!holdsClosed(state) || event.target !== handle.element || holdingOpenOf(state, handle) !== false) {
     return false;
   }
   // A Space behind a character continues its search, and a Tab or an Escape there leaves the closed list as it is. An Escape behind such a
@@ -4627,7 +4627,6 @@ function holdForList(state: ListState, handle: ListHandle, event: KeyboardEvent)
     !state.heldOpen ||
     isComposingKey(event) ||
     replayedKeys.get(event)?.list === state ||
-    state.heldKeys.length >= MAX_HELD_KEYS ||
     handle.list().virtual === true ||
     state.heldKeys.some((held) => held.event === event)
   ) {
@@ -4763,7 +4762,11 @@ function holdForTrigger(state: ListState, session: InteractionSession, trigger: 
 }
 
 // Holds one more key; the first starts the bound on the wait.
-function pushHeldKey(state: ListState, key: HeldKey): void {
+// What the person presses always joins. The repeats of a key held down come by themselves, and past the limit they are left out (`false`).
+function pushHeldKey(state: ListState, key: HeldKey): boolean {
+  if (state.heldKeys.length >= MAX_HELD_KEYS && isIdleRepeat(key.event)) {
+    return false;
+  }
   noteHeldKey(key.event);
   state.heldKeys.push(key);
   setEscapeKeyHolder(key.handle.session, (event) => holdEscapeBehindKeys(state, event));
@@ -4771,13 +4774,13 @@ function pushHeldKey(state: ListState, key: HeldKey): void {
     boundHeldKeys(state, key.handle);
     awaitsShow(state, key.handle.session);
   }
+  return true;
 }
 
 // Holds the keys again that a run of them has not come to, with where their last Enter or Space is: a key that leaves the list closes it behind that one.
 function holdAgain(state: ListState, keys: readonly HeldKey[]): void {
   for (const key of keys) {
-    pushHeldKey(state, key);
-    if (activatesItem(key.event)) {
+    if (pushHeldKey(state, key) && activatesItem(key.event)) {
       state.heldForEnter = state.heldKeys.length;
     }
   }
@@ -4956,10 +4959,6 @@ function holdKey(state: ListState, handle: ListHandle, dispatch: KeyDispatch, ru
     }
     return false;
   }
-  if (state.heldKeys.length >= MAX_HELD_KEYS) {
-    dropHeldKeys(state);
-    return false;
-  }
   const proceeds = kind.typeahead ? typeaheadProceeds(dispatch, handle, event) : proceed(dispatch, handle);
   if (!proceeds) {
     return false;
@@ -4970,8 +4969,7 @@ function holdKey(state: ListState, handle: ListHandle, dispatch: KeyDispatch, ru
   if (!open && event.key === ' ' && isButtonElement(handle.element)) {
     preventSpaceClick(handle.element);
   }
-  pushHeldKey(state, { handle, event, run, followers: [], typeahead: kind.typeahead });
-  if (open && activatesItem(event)) {
+  if (pushHeldKey(state, { handle, event, run, followers: [], typeahead: kind.typeahead }) && open && activatesItem(event)) {
     // A Space behind letters that match nothing is the item's: only the items tell.
     state.heldForEnter = state.heldKeys.length;
   }
@@ -4987,11 +4985,8 @@ function holdFollowedKey(state: ListState, handle: ListHandle, event: KeyboardEv
   const existing = state.heldKeys.find((held) => held.event === event);
   if (existing) {
     existing.followers.push(replay);
-  } else if (state.heldKeys.length < MAX_HELD_KEYS) {
-    pushHeldKey(state, { handle, event, run: null, followers: [replay], typeahead: false });
   } else {
-    dropHeldKeys(state);
-    return false;
+    pushHeldKey(state, { handle, event, run: null, followers: [replay], typeahead: false });
   }
   stopEvent(event);
   return true;
@@ -5271,17 +5266,12 @@ function holdPressedKey(state: ListState, handle: ListHandle, event: KeyboardEve
       return false;
     }
   }
-  if (state.heldKeys.length >= MAX_HELD_KEYS) {
-    dropHeldKeys(state);
-    return false;
-  }
   event.preventDefault();
   event.stopImmediatePropagation();
   if (!isFloating && event.key === ' ') {
     preventSpaceClick(handle.element);
   }
-  pushHeldKey(state, { handle, event, run: (held) => (state.heldOpen ? replayOnHighlight(state, held) : replayOn(handle.element, state, held)), followers: [], typeahead });
-  if (activates) {
+  if (pushHeldKey(state, { handle, event, run: (held) => (state.heldOpen ? replayOnHighlight(state, held) : replayOn(handle.element, state, held)), followers: [], typeahead }) && activates) {
     state.heldForEnter = state.heldKeys.length;
   }
   if (trigger !== null) {

@@ -1004,6 +1004,15 @@ export function isKeyless(event: KeyboardEvent): boolean {
   return typeof event.key !== 'string';
 }
 
+/**
+ * Tells whether a key came by itself: a repeat of one held down that types nothing. Past the most keys a hold keeps, these alone are left out.
+ * @param key The key.
+ * @returns Whether it did.
+ */
+export function isIdleRepeat({ key, repeat }: { readonly key: string; readonly repeat: boolean }): boolean {
+  return repeat && Array.from(key).length !== 1;
+}
+
 // The clicks a module makes for a press or a key of the person's.
 const personsClicks = new WeakSet<Event>();
 

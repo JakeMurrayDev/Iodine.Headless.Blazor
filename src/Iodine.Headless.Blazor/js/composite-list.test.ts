@@ -3614,6 +3614,24 @@ describe('list navigation rows without a Base UI title (port)', () => {
       });
     });
 
+    // ADR 04 Amendments 2026-12-30, "more than 64 keys a list holds": the 65th dropped the ones before it, and the Enter chose another item.
+    // The repeats of a key held down come by themselves, and stop at the limit.
+    it.each([
+      ['71 arrows, pressed one by one, and the Enter behind them choose the item they lead to', false, 'item-2'],
+      ['an arrow held down stops at 64, and the Enter behind it chooses the item that leads to', true, 'item-1'],
+    ])('port: %s', async (_, repeat, item) => {
+      const { harness, chosen, commit } = pending({ loopFocus: true });
+      fireClick(harness.reference);
+      const keys = Array.from({ length: 71 }, () => keyDown(harness.reference, 'ArrowDown', { repeat }));
+      keys.push(keyDown(harness.reference, 'Enter'));
+      expect(keys.every((event) => event.defaultPrevented)).toBe(true);
+
+      commit();
+      await waitFor(() => {
+        expect(chosen).toEqual([item]);
+      });
+    });
+
     // The owner's list of 2026-12-24, 1 e: a press on the trigger behind an Escape opens the list again. The commit of the earlier
     // open or of the Escape's close dropped the keys behind that press, so they chose nothing.
     it.each([

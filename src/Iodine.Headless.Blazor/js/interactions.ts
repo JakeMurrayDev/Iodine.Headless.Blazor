@@ -19,7 +19,7 @@
 // useHoverInteractionSharedState.ts; safePolygon.ts; utils/createEventEmitter.ts, event.ts, element.ts, nodes.ts.
 import { classifyClick, dispatchClickWithModifiers, isButtonElement, isValidLinkElement, type InteractionType } from './button';
 import { decide } from './decide';
-import { activeElement, closest, contains, getElementAtPoint, getTarget, isElement, isHTMLElement, isInConnectionDialog, isKeyless, isMouseWithinBounds, observeBackdropInsertions, ownerDocument, ownerWindow, PART_OPEN_SELECTOR, platform } from './dom';
+import { activeElement, closest, contains, getElementAtPoint, getTarget, isElement, isHTMLElement, isIdleRepeat, isInConnectionDialog, isKeyless, isMouseWithinBounds, observeBackdropInsertions, ownerDocument, ownerWindow, PART_OPEN_SELECTOR, platform } from './dom';
 import { hasEarlyInput, takeEarlyPress } from './early-press';
 import { eventInfo, type EventInfo } from './event-info';
 import { cancelFrame, requestFrame } from './transitions';
@@ -3715,7 +3715,7 @@ const MAX_KEYS_BEHIND_ESCAPE = 64;
 
 // What the person presses always joins. The repeats of a key held down come by themselves.
 function joinHold(hold: EscapeHold, held: HeldKeptKey): void {
-  if (hold.keys.length < MAX_KEYS_BEHIND_ESCAPE || !held.key.repeat || Array.from(held.key.key).length === 1) {
+  if (hold.keys.length < MAX_KEYS_BEHIND_ESCAPE || !isIdleRepeat(held.key)) {
     hold.keys.push(held);
   }
 }
