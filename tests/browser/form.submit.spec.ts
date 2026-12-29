@@ -199,6 +199,36 @@ for (const row of rows.filter(([query]) => query.case === 'boxes' && query.cance
   });
 }
 
+// ADR 04 Amendments 2026-12-29, "another submit button behind a submission": the second took the place of the first.
+for (const [pace, delay] of [[30, 50], [75, 100]] as const) {
+  test(`port: number: End 7 and two submit buttons, one behind the other: the form sends both: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+    await page.goto(`/${mode}/form-comparison?case=number`);
+    const fixture = page.locator('[data-fixture="form-comparison"][data-interactive="true"][data-attached="true"]');
+    await expect(fixture).toBeAttached();
+    await page.waitForTimeout(300);
+    await page.evaluate(() => {
+      const buttons: string[] = [];
+      (window as unknown as { buttons: string[] }).buttons = buttons;
+      document.querySelector('form')!.insertAdjacentHTML('beforeend', '<button data-testid="draft">Draft</button>');
+      window.addEventListener('submit', ({ submitter }) => buttons.push(submitter!.textContent!));
+    });
+    const submits = await watchSubmits(page);
+    if (circuit !== null) {
+      circuit.oneWayMs = delay;
+    }
+    await page.getByTestId('input').focus();
+    for (const step of [() => page.keyboard.press('End'), () => page.keyboard.press('7'), () => page.getByTestId('submit').click(), () => page.getByTestId('draft').click()]) {
+      await step();
+      await page.waitForTimeout(pace);
+    }
+
+    await expect.poll(submits).toEqual(['amount=57', 'amount=57']);
+    expect(await page.evaluate(() => (window as unknown as { buttons: string[] }).buttons)).toEqual(['Submit', 'Draft']);
+    await expect.poll(() => recorded(fixture, 'data-saved')).toEqual(['57', '57']);
+  });
+}
+
 // ADR 04 Amendments 2026-12-29, "a submission asked for inside itself": a press the page holds and makes again comes before the timer of the first
 // one on a busy computer. The page's clock stands still here instead.
 test('port: number: a press on the submit button behind one that something stopped sends the number', { tag: '@coverage' }, async ({ page, mode }) => {

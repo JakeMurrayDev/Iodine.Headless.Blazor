@@ -1033,6 +1033,24 @@ describe('held-submit: what comes behind a held submit', () => {
     expect(heard).toEqual(['click', 'form a=7 action=save', 'click']);
   });
 
+  // ADR 04 Amendments 2026-12-29, "another submit button behind a submission": only the second was sent.
+  it('port: a press on another submit button of the form is a submission of its own, and a second press on it is not', async () => {
+    const number = add('number', 'a');
+    const heard = recordPosts();
+    const draft = Object.assign(button('submit'), { name: 'action', value: 'draft' });
+    formOf('form').append(draft);
+    number.type('7');
+    press();
+    press();
+    draft.click();
+    pressOn(draft);
+
+    number.answer();
+    await settled();
+
+    expect(heard).toEqual(['form a=7 action=save', 'form a=7 action=draft']);
+  });
+
   // Without a type a button submits, but only the form it is in.
   it.each([
     ['button without a type', () => document.createElement('button')],

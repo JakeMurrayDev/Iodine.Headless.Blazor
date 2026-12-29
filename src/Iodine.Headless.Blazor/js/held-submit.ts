@@ -234,6 +234,8 @@ interface HeldSubmit {
 /** What waits behind a held submit: a report, a submission, or an event of the person's with its type. */
 interface HeldStep {
   readonly type?: string;
+  /** The button of a submission. */
+  readonly submitter?: Element | null;
   run(): void;
 }
 
@@ -295,7 +297,10 @@ const TEXTS = 'input:not([type=button], [type=checkbox], [type=file], [type=imag
 const CONTROLS = 'button, a[href], summary, input, [role], [tabindex]';
 const SUBMITS = 'button:not([type=button], [type=reset]), input[type=submit], input[type=image]';
 // A button without a type submits the form it is in, and is the application's own outside one.
-const isSubmit = (target: Element): boolean => (target.closest(SUBMITS) as HTMLButtonElement | null)?.form != null;
+const submitOf = (target: Element): Element | null => {
+  const button = target.closest<HTMLButtonElement>(SUBMITS);
+  return button?.form != null ? button : null;
+};
 // What a script chooses with a click: a list, for the Enter it got. An item in a row is a grid's cell.
 const ITEMS = '[role=option], [role=gridcell], [role^=menuitem]';
 const ACTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'pointercancel', 'click', 'keydown', 'keyup'];
@@ -491,10 +496,13 @@ function watch(root: EventTarget, win: Window): FieldTree {
       // ADR 04 Amendments 2026-12-29, "a script's own click behind a submission": the page can remove what it clicked at once. One on a submit
       // button is a submission, which has its place. A held list's item is clicked for its own Enter; and a second press on the submit button,
       // with nothing in between, is the first's.
-      return !moving && (!isScriptsClick(event) || isSubmit(target)) && (pressing || target.closest(ITEMS) === null);
+      return !moving && (!isScriptsClick(event) || submitOf(target) !== null) && (pressing || target.closest(ITEMS) === null);
     }
     return pressing;
   };
+  // A press on a submit button makes its submission at once, which finds its place itself. A second one with nothing in between is the first's.
+  const submitsAgain = (submitter: Element | null) => submitter !== null && line.at(-1)?.submitter === submitter;
+  const submitsNow = (target: Element) => submitOf(target) !== null && (line.length === 0 || submitsAgain(submitOf(target)));
   const onAct = (event: Event) => {
     const target = getTarget(event);
     if (wasHeldBy(event, submittedAt)) {
@@ -514,7 +522,7 @@ function watch(root: EventTarget, win: Window): FieldTree {
       held = type === 'keyup' ? held : undefined;
     }
     const isElsewhere = !isElement(target) || isInConnectionDialog(target) || target.closest(TEXTS) !== null;
-    if (isElsewhere || (held === undefined && (!(isLineWaiting() || waitsForFrame(type)) || (line.length === 0 && isSubmit(target)) || type === 'keyup' || !waitsForSubmit(event, target)))) {
+    if (isElsewhere || (held === undefined && (!(isLineWaiting() || waitsForFrame(type)) || submitsNow(target) || type === 'keyup' || !waitsForSubmit(event, target)))) {
       return;
     }
     event.stopImmediatePropagation();
@@ -596,10 +604,16 @@ function watch(root: EventTarget, win: Window): FieldTree {
       return;
     }
     const submit: HeldSubmit = { submitter: (event as SubmitEvent).submitter ?? null, by: null };
-    if (isLineWaiting() && line.length > 0) {
+    // ADR 04 Amendments 2026-12-29, "another submit button behind a submission": the application hears of both, in their order.
+    const first = held.get(form)?.submitter;
+    if (isLineWaiting() && (line.length > 0 || (first != null && submit.submitter !== null && submit.submitter !== first))) {
       event.preventDefault();
       event.stopImmediatePropagation();
+      if (submitsAgain(submit.submitter)) {
+        return;
+      }
       line.push({
+        submitter: submit.submitter,
         run: () => {
           hold(form, submit);
           settle();
