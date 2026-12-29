@@ -1476,6 +1476,90 @@ describe('the completion revision of an options input', () => {
   });
 });
 
+// ADR 04 Amendments 2026-12-29, "a reopen and a close the page never saw apart": both reached the page in one task, behind an exit it had ended. C#
+// dropped that exit's completion at the reopen, and its `resync` named the open state, which the page never showed. Nothing asked for the
+// completion of the last close, and the closed popup stayed mounted.
+describe('a reopen and a close in one task behind a dropped exit completion', () => {
+  const popup: Partial<TransitionsOptions> = { openSelector: '[data-open]' };
+  const render = (element: HTMLElement, open: boolean): void => {
+    element.toggleAttribute('data-open', open);
+    element.toggleAttribute('data-closed', !open);
+  };
+  type Page = { element: HTMLElement; handle: TransitionsTwinHandle; close(): void };
+  const both = ({ element }: Page): void => [true, false].forEach((open) => render(element, open));
+
+  it.each<[string, (page: Page) => Promise<void> | void]>([
+    ['the update that follows brings the count', async (page) => { page.handle.resync(3); both(page); await flushTasks(); page.close(); }],
+    ['the update is in the same task', (page) => { page.handle.resync(3); both(page); page.close(); }],
+    ['no update follows, and the resync comes first', (page) => { page.handle.resync(3); both(page); }],
+    ['no update follows, and the resync comes last', (page) => { both(page); page.handle.resync(3); }],
+    ['no update follows, and the resync comes a task ahead', async (page) => { page.handle.resync(3); await flushTasks(); both(page); }],
+  ])('port: the last close is reported completed, once: %s', async (_, act) => {
+    const fake = createFakeTwin();
+    const element = createElement();
+    render(element, true);
+    const handle = attachTo(element, fake, { ...popup, open: true, mounted: true, openRevision: 1 }) as TransitionsTwinHandle;
+    render(element, false);
+    await flushTasks();
+    await act({ element, handle, close: () => update(handle, { ...popup, open: false, openRevision: 4 }) });
+    await flushTasks();
+    await flushTasks();
+
+    expect(fake.reported('OnTransitionComplete')).toEqual([
+      { open: false, revision: 2 },
+      { open: false, revision: 4 },
+    ]);
+  });
+
+  it('port: the last close of an options input is reported completed, once', async () => {
+    const fake = createFakeTwin();
+    const element = createElement();
+    const handle = attachTo(element, fake, { open: true, mounted: true, openRevision: 1 }) as TransitionsTwinHandle;
+    update(handle, { open: false, openRevision: 2 });
+    await flushTasks();
+    handle.resync(3);
+    await flushTasks();
+    update(handle, { open: false, openRevision: 4 });
+    await flushTasks();
+    update(handle, { open: false, openRevision: 4 });
+    await flushTasks();
+
+    expect(fake.reported('OnTransitionComplete')).toEqual([
+      { open: false, revision: 2 },
+      { open: false, revision: 4 },
+    ]);
+  });
+
+  it('port: a change there and back says nothing of a resync that comes in a later task', { tags: ['coverage'] }, async () => {
+    const fake = createFakeTwin();
+    const element = createElement();
+    render(element, true);
+    const handle = attachTo(element, fake, { ...popup, open: true, mounted: true, reportOpenComplete: true, openRevision: 1 }) as TransitionsTwinHandle;
+    await flushTasks();
+    [false, true].forEach((open) => render(element, open));
+    await flushTasks();
+    // The resync of the next close, ahead of its batch.
+    handle.resync(4);
+    await flushTasks();
+
+    expect(fake.reported('OnTransitionComplete')).toEqual([{ open: true, revision: 1 }]);
+  });
+
+  it('port: an attribute the open state does not read says nothing of a reopen', { tags: ['coverage'] }, async () => {
+    const fake = createFakeTwin();
+    const element = createElement();
+    render(element, true);
+    const handle = attachTo(element, fake, { ...popup, open: true, mounted: true, openRevision: 1 }) as TransitionsTwinHandle;
+    render(element, false);
+    await flushTasks();
+    handle.resync(3);
+    ['a', 'b'].forEach((value) => element.setAttribute('data-side', value));
+    await flushTasks();
+
+    expect(fake.reported('OnTransitionComplete')).toEqual([{ open: false, revision: 2 }]);
+  });
+});
+
 // Found by the L4 run of the review's fix (popup.spec.ts PSH-STA-23 on WebAssembly): a close another part commits in its
 // after-render reaches the store's count before the popup renders it, so the popup's own after-render can send that count in
 // an update ahead of the batch that closes its element. A count the page does not show yet is not taken.

@@ -437,6 +437,28 @@ describe('the completion revision', () => {
   });
 });
 
+// ADR 04 Amendments 2026-12-29, "a reopen and a close the page never saw apart": both reached the page in one task, behind an exit it had ended.
+describe('a reopen and a close in one task behind a dropped exit', () => {
+  it.each([true, false])('port: the last close is reported completed, once (an update follows: %s)', async (follows) => {
+    const fake = createFakeTwin();
+    const panel = createPanel({ open: true });
+    const handle = attachTo(panel, fake, { open: true, mounted: true, status: 'idle', keepMounted: true, openRevision: 1 }) as TwinHandle & { resync(revision: number): void };
+    await renderOpen(panel, false);
+    void renderOpen(panel, true);
+    handle.resync(3);
+    await renderOpen(panel, false);
+    if (follows) {
+      update(handle, { open: false, mounted: true, status: 'idle', keepMounted: true, openRevision: 4 });
+    }
+    await flushTasks();
+
+    expect(fake.reported('OnTransitionComplete')).toEqual([
+      { open: false, revision: 2 },
+      { open: false, revision: 4 },
+    ]);
+  });
+});
+
 // The final review of 2026-12-03 (ADR 04 Amendments 2026-12-03): an attach whose count names an open state the panel does
 // not show took the panel's state as C#'s state at that count, so every later count named the opposite state and the panel
 // kept its ending status. C# answers each report it drops with `resync(count)`, as `answer` does here.

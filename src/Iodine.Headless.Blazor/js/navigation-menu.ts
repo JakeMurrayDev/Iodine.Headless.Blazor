@@ -36,6 +36,7 @@ import {
   type StyleLayer,
   isPartOpen,
   OPEN_MARKER_ATTRIBUTES,
+  PART_OPEN_SELECTOR,
 } from './dom';
 import { eventInfo } from './event-info';
 import { getNextTabbable, getPreviousTabbable, getTabbableNearElement, isOutsideEvent, disableFocusInside, enableFocusInside } from './focus-manager';
@@ -43,6 +44,7 @@ import { clearSessionOpenEvent, getNodeChildren, getSession } from './interactio
 import { platform } from './platform';
 import { getPopupAnchoringStyles, type PhysicalSide } from './popup';
 import {
+  changedTwice,
   createAnimationsWatcher,
   createCompletionRevision,
   createFrameSlot,
@@ -1760,7 +1762,20 @@ function attachViewport(element: HTMLElement, initial: NavigationMenuOptions, me
       }, abort.signal);
     }
   };
-  const rootObserver = new MutationObserver(onRootChange);
+  // A report C# dropped stands when no open change was applied since and the menu is still closed: C# counted a change the page never showed.
+  const reportAgain = () => {
+    const count = revision.settled();
+    if (count !== null && !isOpen(menu) && exitAbort === null && revision.restamp(false, count)) {
+      channel.report(VIEWPORT_EXIT_REPORT, { revision: count });
+    }
+  };
+  const rootObserver = new MutationObserver((records) => {
+    if (isOpen(menu) === wasOpen && changedTwice(records, PART_OPEN_SELECTOR)) {
+      revision.changedBack();
+    }
+    onRootChange();
+    reportAgain();
+  });
   rootObserver.observe(menu.root, { attributes: true, attributeFilter: ['data-open', ...OPEN_MARKER_ATTRIBUTES] });
 
   const observer = new MutationObserver(sync);
@@ -1779,6 +1794,7 @@ function attachViewport(element: HTMLElement, initial: NavigationMenuOptions, me
         // The Root's open state when the options were built: their count's.
         if (options.openRevision != null) {
           revision.takeAt(options.openRevision, onRootChange);
+          reportAgain();
         }
         sync();
       }
@@ -1788,14 +1804,8 @@ function attachViewport(element: HTMLElement, initial: NavigationMenuOptions, me
         if (disposed) {
           return;
         }
-        if (!revision.takeAt(count, onRootChange)) {
-          return;
-        }
-        // A report C# dropped stands when no open change was applied since and the menu is still closed: C# counted a change
-        // the page never showed.
-        if (!isOpen(menu) && exitAbort === null && revision.restamp(false, count)) {
-          channel.report(VIEWPORT_EXIT_REPORT, { revision: count });
-        }
+        revision.resyncAt(count, onRootChange);
+        reportAgain();
       });
     },
     dispose() {

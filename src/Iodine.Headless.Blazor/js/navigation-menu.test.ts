@@ -1620,6 +1620,20 @@ describe('the inline Viewport target revision', () => {
   });
 });
 
+// ADR 04 Amendments 2026-12-29, "a reopen and a close the page never saw apart": both reached the page in one task, behind an exit it had ended.
+it('port: the exit of a menu that opened and closed again in one task is reported completed, once', async () => {
+  const rendered = renderMenu({ positioner: false, open: 'item-1', viewportRevision: 4 });
+  await settle();
+  rendered.commit(null);
+  await settle();
+  rendered.commit('item-1');
+  (handles[handles.length - 1] as TwinHandle & { resync(revision: number): void }).resync(7);
+  rendered.commit(null);
+  await settle();
+
+  expect(rendered.twin.reported(VIEWPORT_EXIT_REPORT)).toEqual([{ revision: 6 }, { revision: 8 }]);
+});
+
 // The final review of 2026-12-03 (ADR 04 Amendments 2026-12-03): a Viewport whose attach count names an open state the menu
 // does not show (a re-attach that sent the count of its first options, or a close committed before the attach whose batch
 // follows) took the menu's state as C#'s state at that count, so the target's exit was dropped for the handle's life.
