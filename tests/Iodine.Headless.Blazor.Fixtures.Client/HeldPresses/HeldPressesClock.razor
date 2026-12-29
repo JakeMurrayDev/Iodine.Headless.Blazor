@@ -8,6 +8,10 @@
     private readonly CancellationTokenSource stopping = new();
     private int ticks;
 
+    /// <summary>Gets or sets the callback of each tick, behind which the page renders as well.</summary>
+    [Parameter]
+    public EventCallback Ticked { get; set; }
+
     /// <inheritdoc />
     protected override void OnAfterRender(bool firstRender)
     {
@@ -33,7 +37,11 @@
             while (await timer.WaitForNextTickAsync(stopping.Token))
             {
                 ticks++;
-                await InvokeAsync(StateHasChanged);
+                await InvokeAsync(() =>
+                {
+                    StateHasChanged();
+                    return Ticked.InvokeAsync();
+                });
             }
         }
         catch (OperationCanceledException)

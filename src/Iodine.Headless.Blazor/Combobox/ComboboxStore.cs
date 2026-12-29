@@ -2036,6 +2036,12 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
         }
     }
 
+    /// <summary>
+    /// Notes that a binding callback for the text begins, whose render brings the application's answer: that of the change callback before
+    /// it can still have the text from before.
+    /// </summary>
+    public void ExpectInputAnswer() => inputParametersApplied = false;
+
     /// <inheritdoc />
     public override void ForceMount()
     {
@@ -2830,6 +2836,11 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
 
     private async Task CommitInputValueAsync(string text, bool typed, int? report = null)
     {
+        if (inputs.InputValueChanged.HasDelegate)
+        {
+            ExpectInputAnswer();
+        }
+
         await inputValueState.CommitAsync(text, inputs.InputValueChanged);
         string committed = inputValueState.Value;
         bool controlledTyped = typed && inputValueState.IsControlled;

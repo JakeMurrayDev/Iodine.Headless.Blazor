@@ -5,14 +5,19 @@
 @*
     A `part` whose next value depends on the one before, with a value the page owns (ADR 05 Amendments 2026-12-25, "a request whose answer waits for a
     render"): `toggle`, `toggles`, `accordion`, `collapsible`, `tabs`, `checkbox`, `switch`, `boxes`, `radios`, `menu` (its checkbox items), `select` and
-    `combobox` (several values). `busy`: a number on the page renders every 15 ms. At 200 ms each way more than ten render batches then wait for the
-    page's acknowledgement all the time, so Blazor Server holds the renders back, and the part gets the page's answer late. What the part asks for is recorded in `data-asked`, what
-    the page holds is in `data-held`.
+    `combobox` (several values); or a text whose change callback and binding both render: `autocomplete`, `text` (a Combobox's) and `filter` (a Menu's).
+    `busy`: a number on the page renders every 15 ms; `busy=page`: the page itself does. At 200 ms each way more than ten render batches then wait for the
+    page's acknowledgement all the time, so Blazor Server holds the renders back, and the part gets the page's answer late. A double click on `render`
+    renders the page once. What the part asks for is recorded in `data-asked`, what the page holds is in `data-held`.
 *@
 <FixtureContainer Name="held-presses" data-held="@held" @attributes="Records">
     @if (QueryFlag("busy") == true)
     {
         <HeldPressesClock />
+    }
+    else if (Query("busy") == "page")
+    {
+        <HeldPressesClock Ticked="@(() => { })" />
     }
     <div style="margin-top: 40px">
         @switch (Part)
@@ -120,17 +125,62 @@
                     </ComboboxPortal>
                 </ComboboxRoot>
                 break;
+            case "autocomplete":
+                <AutocompleteRoot TValue="string" Items="s_words" Value="@one" ValueChanged="One" OnValueChange="@(_ => { })">
+                    <AutocompleteInput data-testid="input" />
+                    <AutocompletePortal>
+                        <AutocompletePositioner>
+                            <AutocompletePopup>
+                                <AutocompleteList>
+                                    @foreach (string value in s_words)
+                                    {
+                                        <AutocompleteItem TValue="string" Value="value">@value</AutocompleteItem>
+                                    }
+                                </AutocompleteList>
+                            </AutocompletePopup>
+                        </AutocompletePositioner>
+                    </AutocompletePortal>
+                </AutocompleteRoot>
+                break;
+            case "filter":
+                <MenuFilterProvider Value="@one" ValueChanged="One" OnValueChange="@(_ => { })">
+                    <MenuRoot TPayload="NoPayload" DefaultOpen="true" Modal="false">
+                        <MenuTrigger TPayload="NoPayload" data-testid="trigger">Menu</MenuTrigger>
+                        <MenuPortal>
+                            <MenuPositioner>
+                                <MenuPopup>
+                                    <MenuInput data-testid="input" />
+                                    <MenuList>
+                                        @foreach (string value in s_words)
+                                        {
+                                            <MenuItem>@value</MenuItem>
+                                        }
+                                    </MenuList>
+                                </MenuPopup>
+                            </MenuPositioner>
+                        </MenuPortal>
+                    </MenuRoot>
+                </MenuFilterProvider>
+                break;
+            case "text":
+                <ComboboxRoot TValue="string" Items="s_words" InputValue="@one" InputValueChanged="One" OnInputValueChange="@(_ => { })">
+                    <ComboboxInput data-testid="input" />
+                </ComboboxRoot>
+                break;
         }
+        <button type="button" data-testid="render" @ondblclick="() => renders++">@renders</button>
     </div>
 </FixtureContainer>
 
 @code {
     private const string Box = "display: inline-block; width: 20px; height: 20px; border: 1px solid";
     private static readonly string[] s_values = ["a", "b", "c"];
+    private static readonly string[] s_words = ["a", "ab", "abc"];
     private bool on;
     private string one = "a";
     private IReadOnlyList<string> several = [];
     private string held = "";
+    private int renders;
 
     private string? Part => Query("part");
 

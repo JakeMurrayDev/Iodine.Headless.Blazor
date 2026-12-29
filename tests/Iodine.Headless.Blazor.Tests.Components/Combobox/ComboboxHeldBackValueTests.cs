@@ -163,6 +163,65 @@ public sealed class ComboboxHeldBackValueTests : IDisposable
         Assert.Equal(["50:ab"], Acknowledged(before));
     }
 
+    // ADR 04 Amendments 2026-12-30: the change callback's render took the last of the ten batches and went out with the text before the letter,
+    // and the binding's was held back. The first one counted as the application's answer to the letter.
+    [Theory(DisplayName = "port: a typed text is acknowledged with the text the application gives it, also where only the render of its binding is held back")]
+    [Trait("Requirement", "CMB-API-09")]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public async Task A_typed_text_is_acknowledged_with_the_text_its_binding_gives_it(bool autocomplete, bool accepts)
+    {
+        using ComboboxTestContext context = AutocompleteTesting.CreateContext();
+        string text = "a";
+        bool held = false;
+        TaskCompletionSource render = new();
+        Action supply = static () => { };
+        Action<Action> eventually;
+        ComboboxStore store;
+        if (autocomplete)
+        {
+            IRenderedComponent<AutocompleteHarness> cut = context.Context.Render<AutocompleteHarness>(p => p.Add(x => x.RootParameters, Parameters("Value")));
+            supply = () => cut.Render(p => p.Add(x => x.RootParameters, Parameters("Value")));
+            eventually = assertion => cut.WaitForAssertion(assertion, TimeSpan.FromSeconds(5));
+            store = cut.Instance.Root!.Store;
+        }
+        else
+        {
+            IRenderedComponent<ComboboxHarness> cut = context.Context.Render<ComboboxHarness>(p => p.Add(x => x.RootParameters, Parameters("InputValue")));
+            supply = () => cut.Render(p => p.Add(x => x.RootParameters, Parameters("InputValue")));
+            eventually = assertion => cut.WaitForAssertion(assertion, TimeSpan.FromSeconds(5));
+            store = cut.Instance.Root!.Store;
+        }
+
+        Func<Task> reach = store.ReachRenders!;
+        store.ReachRenders = () => held ? render.Task : reach();
+        int before = context.AllInvocations().Length;
+
+        await context.Context.Renderer.Dispatcher.InvokeAsync(() => context.TwinOf(ComboboxTwin.InputPart).OnInputChange(
+            $$"""{"text":"ab","typed":true,"composing":false,"seq":50,"event":{{ComboboxTestContext.InputEvent}}}"""));
+        Assert.Empty(Acknowledged(context, before));
+        held = false;
+        supply();
+        await context.Context.Renderer.Dispatcher.InvokeAsync(render.SetResult);
+
+        eventually(() => Assert.Equal([accepts ? "50:ab" : "50:a"], Acknowledged(context, before)));
+
+        Dictionary<string, object?> Parameters(string name) => new()
+        {
+            ["Items"] = s_cities,
+            ["DefaultOpen"] = true,
+            [name] = text,
+            [$"On{name}Change"] = EventCallback.Factory.Create<ValueChangeEventArgs<string>>(new object(), _ => supply()),
+            [$"{name}Changed"] = EventCallback.Factory.Create<string>(new object(), value =>
+            {
+                text = accepts ? value : text;
+                held = true;
+            }),
+        };
+    }
+
     /// <summary>Types while the renders are held back, with a key that waits behind it, and names what the page is sent for them, in order.</summary>
     private async Task<IEnumerable<string>> SentWhileEmptiedAsync(IRenderedComponent<BusyScreen<string?>> screen, params string[] texts)
     {
@@ -202,10 +261,12 @@ public sealed class ComboboxHeldBackValueTests : IDisposable
         $$"""{"text":"{{text}}","typed":true,"composing":false,"seq":{{number}},"event":{{ComboboxTestContext.InputEvent}}}""");
 
     /// <summary>Lists the text the page was sent with each new acknowledgement of a typed text.</summary>
-    private List<string> Acknowledged(int before)
+    private List<string> Acknowledged(int before) => Acknowledged(test, before);
+
+    private static List<string> Acknowledged(ComboboxTestContext context, int before)
     {
         List<string> sent = [];
-        foreach (JSRuntimeInvocation call in test.AllInvocations()[before..])
+        foreach (JSRuntimeInvocation call in context.AllInvocations()[before..])
         {
             string options = call.Arguments.OfType<string>().FirstOrDefault() ?? string.Empty;
             Match value = Regex.Match(options, "\"value\":\"([^\"]*)\"");

@@ -501,6 +501,11 @@ public sealed class AutocompleteRoot<TValue> : ComponentBase, IAsyncDisposable, 
         // ADR 05 Amendments 2026-12-01: up to the synchronous part of each. The first await of a handler renders the page, whose text
         // has to be the typed one by then.
         await ConsumerTasks.SynchronousPart(OnValueChange.InvokeAsync(args), this);
+        if (ValueChanged.HasDelegate)
+        {
+            Store.ExpectInputAnswer();
+        }
+
         await ConsumerTasks.SynchronousPart(ValueChanged.InvokeAsync(args.Value), this);
         if (text.IsControlled && !OnValueChange.HasDelegate && !ValueChanged.HasDelegate)
         {

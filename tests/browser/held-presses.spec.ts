@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { gotoAccessibility } from './accessibility.helpers';
-import { delayCircuit } from './helpers';
+import { delayCircuit, watchCircuit } from './helpers';
 import { recorded } from './combobox.helpers';
 import { expect, test, type RenderMode } from './helpers/test';
 import { openScenario } from './scenarios.helpers';
@@ -69,6 +69,48 @@ for (const row of rows) {
   test(`port: ${part}: ${presses} on a page that renders all the time asks for ${asked}`, { tag }, async ({ page, mode }) => {
     await run(page, mode, row, 200);
   });
+}
+
+// A text with a change callback and a binding renders twice for a letter. Where the first render takes the last of the ten batches and the
+// second is held back, the first one still has the text from before the letter. The page wrote it over the letter, and a letter typed until
+// the second render came joined the wrong text (ADR 04 Amendments 2026-12-30).
+for (const part of ['autocomplete', 'text', 'filter']) {
+  // The renders that wait for the page's acknowledgement as the letter comes: none on a quiet page.
+  for (const [waiting, tag] of [[0, '@coverage'], [9, '@coverage-wasm']] as const) {
+    test(`port: ${part}: a typed text keeps its letters with ${waiting} renders unacknowledged`, { tag }, async ({ page, mode }) => {
+      const circuit = await watchCircuit(page);
+      await page.goto(`/${mode}/held-presses?part=${part}`);
+      const fixture = page.locator('[data-fixture="held-presses"][data-interactive="true"]');
+      await expect(fixture).toBeAttached();
+      const input = page.getByTestId('input');
+      await expect(input).toHaveValue('a');
+      // The filter's menu opens with the page: its input takes the focus and the key once it is shown.
+      await expect(input).toBeVisible();
+      await input.focus();
+      await input.press('End');
+      await expect.poll(() => input.evaluate((element: HTMLInputElement) => element.selectionStart)).toBe(1);
+      await page.waitForTimeout(500);
+      if (waiting > 0) {
+        circuit.holdAcknowledgements();
+        for (let render = 0; render < waiting; render++) {
+          await page.getByTestId('render').dispatchEvent('dblclick');
+        }
+        await expect(page.getByTestId('render')).toHaveText(String(waiting));
+      }
+
+      // C# has all the time it needs to answer the first letter.
+      await page.keyboard.press('b');
+      await page.waitForTimeout(400);
+      await page.keyboard.press('c');
+      await page.waitForTimeout(400);
+      circuit.release();
+
+      await expect(fixture).toHaveAttribute('data-held', 'abc');
+      await page.waitForTimeout(300);
+      await expect(input).toHaveValue('abc');
+      expect(await recorded(fixture, 'data-asked')).toEqual(['ab', 'abc']);
+    });
+  }
 }
 
 // A press or a key right behind an Enter that chooses in a Combobox waits on Server until C# has answered, and is then made again (ADR 04 Amendments
