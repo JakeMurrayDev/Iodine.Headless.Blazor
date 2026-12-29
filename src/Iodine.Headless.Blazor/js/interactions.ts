@@ -4244,9 +4244,24 @@ function holdKeysBehindClosing(record: SessionRecord, number: number, trigger: E
 export function holdKeysFrom(session: InteractionSession, event: KeyboardEvent, pending: () => boolean, list = false): ChoiceHold {
   event.preventDefault();
   event.stopImmediatePropagation();
-  const record = session as SessionRecord;
-  const held = holdBehindAnswer([record], { pending, holds: () => true, sideArrows: true, list, field: getTarget(event) as Element | null });
-  escapeHolds.get(ownerDocument(getTarget(event) as Element))?.keys.push({ key: keptKeyOf(event), up: runBehindEscape.has(event) });
+  return holdFromField(session as SessionRecord, getTarget(event) as Element, { key: keptKeyOf(event), up: runBehindEscape.has(event) }, pending, list);
+}
+
+/**
+ * Holds a text no key typed, such as a paste, as `holdKeysFrom` holds a key.
+ * @param session The popup's session.
+ * @param field The field it goes into.
+ * @param text The text, as `keptTextOf` keeps it.
+ * @param pending Whether C# has still to render the items.
+ * @returns The hold.
+ */
+export function holdTextFrom(session: InteractionSession, field: Element, text: HeldKeptKey, pending: () => boolean): ChoiceHold {
+  return holdFromField(session as SessionRecord, field, text, pending, false);
+}
+
+function holdFromField(record: SessionRecord, field: Element, first: HeldKeptKey, pending: () => boolean, list: boolean): ChoiceHold {
+  const held = holdBehindAnswer([record], { pending, holds: () => true, sideArrows: true, list, field });
+  escapeHolds.get(ownerDocument(field))?.keys.push(first);
   return held;
 }
 
@@ -4815,6 +4830,13 @@ export function moveByTab(from: HTMLElement, backwards: boolean): void {
 export function runKeyBehindEscape(doc: Document, key: KeptKey, pressed: Element | null = null): void {
   const focused = activeElement(doc);
   const target = isHTMLElement(focused) ? focused : doc.body;
+  // No key made this text, which can come from the clipboard: no one hears of one.
+  if (key.pasted !== undefined) {
+    if (takesText(target)) {
+      insertText(target, key.pasted);
+    }
+    return;
+  }
   // A Space held down until it repeats presses once, on its keyup; only a field takes each repeat, as text.
   if (key.repeat && key.key === ' ' && !takesText(target)) {
     return;
@@ -9999,6 +10021,8 @@ export interface KeptKey {
   readonly altKey: boolean;
   readonly ctrlKey: boolean;
   readonly metaKey: boolean;
+  /** A text no key typed (a paste, a drop, what an input method writes at once), which waits among the keys and is none. */
+  readonly pasted?: string;
 }
 
 /**
@@ -10021,6 +10045,15 @@ export function keptKindOf(event: KeyboardEvent): 'keep' | 'leave' | 'pass' {
     return event.metaKey || ((event.ctrlKey || event.altKey) && !altGraph) ? 'pass' : 'keep';
   }
   return !event.ctrlKey && !event.metaKey && !event.altKey && KEPT_NAMED_KEYS.has(event.key) ? 'keep' : 'pass';
+}
+
+/**
+ * A text no key typed, in its place among the kept keys.
+ * @param text The text.
+ * @returns What waits.
+ */
+export function keptTextOf(text: string): HeldKeptKey {
+  return { key: { key: '', code: '', location: 0, repeat: false, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, pasted: text }, up: true };
 }
 
 export function keptKeyOf(event: KeyboardEvent): KeptKey {

@@ -20,6 +20,7 @@ import {
   holdKeysBehindChoice,
   holdKeysBehindReturn,
   holdKeysFrom,
+  keptTextOf,
   setOwnKeyHold,
   setOutsidePressGate,
   isTopmostOpenSession,
@@ -9881,5 +9882,29 @@ describe('a bar trigger\'s blur before its menu\'s initial focus (issue 367)', (
 
     expect(file.popup.open).toBe(false);
     expect(closes(file.popup)).toEqual(['trigger-focus']);
+  });
+});
+
+// A pasted text is the person's clipboard: no keyboard event carries it.
+describe('a text that waited among kept keys', () => {
+  afterEach(() => document.body.replaceChildren());
+
+  it.each([
+    ['a text field', 'input', 'text', 'secret'],
+    ['a checkbox', 'input', 'checkbox', 'on'],
+    ['a button', 'button', 'button', ''],
+  ])('port: on %s that has the focus it is no key', (_, name, type, value) => {
+    const control = document.createElement(name) as HTMLInputElement;
+    control.type = type;
+    document.body.append(control);
+    control.focus();
+    const heard: string[] = [];
+    for (const event of ['keydown', 'keypress', 'keyup', 'click']) {
+      control.addEventListener(event, () => heard.push(event));
+    }
+
+    runKeyBehindEscape(document, keptTextOf('secret').key);
+
+    expect([control.value, heard]).toEqual([value, []]);
   });
 });

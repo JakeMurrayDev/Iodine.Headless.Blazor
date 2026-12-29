@@ -28,7 +28,7 @@ import {
 import { isKeyless } from './dom';
 import { hasEarlyInput, takeEarlyInput } from './early-press';
 import { eventInfo } from './event-info';
-import { behindEscapeKindOf, getCommittedOpen, getSession, holdKeysBehindReturn, holdKeysBehindSubmenuOpen, holdKeysFrom, insertText, isClosingAt, isInNestedPopup, isSessionCloseInFlight, isVirtualPointerEvent, keepBehindEscape, keptKeyOf, noteFieldSubmenuTrigger, requestListClose, runAheadOfHeldKeys, setOwnKeyHold, type ChoiceHold } from './interactions';
+import { behindEscapeKindOf, getCommittedOpen, getSession, holdKeysBehindReturn, holdKeysBehindSubmenuOpen, holdKeysFrom, holdTextFrom, insertText, isClosingAt, isInNestedPopup, isSessionCloseInFlight, isVirtualPointerEvent, keepBehindEscape, keptTextOf, noteFieldSubmenuTrigger, requestListClose, runAheadOfHeldKeys, setOwnKeyHold, type ChoiceHold, type InteractionSession } from './interactions';
 import { platform } from './platform';
 import {
   createTwinChannel,
@@ -381,8 +381,7 @@ const ARROW_KEYS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'ArrowL
 // composite numbers its acts (`actSequence`), so a handle numbers after the one it replaces.
 let inputSeqs = 0;
 
-// A text no key typed waits among the keys as a key of its own, whose `code` carries it. No keyboard has a key of this name.
-const TEXT_KEY = 'IodineText';
+// The texts no key typed.
 const TEXT_INPUTS: ReadonlySet<string> = new Set(['insertText', 'insertFromPaste', 'insertFromDrop']);
 
 function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channel: TwinChannel): TwinHandle {
@@ -448,13 +447,13 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
       dropKeys();
     });
   };
-  // Starts the wait of an Enter or a submenu's key, or of any key behind the Clear, whose bound runs from the press on.
-  const holdKey = (event: KeyboardEvent): boolean => {
+  // Starts the wait of an Enter or a submenu's key, or of any key or text behind the Clear, whose bound runs from the press on.
+  const holdFrom = (hold: (session: InteractionSession) => ChoiceHold): boolean => {
     const session = options.menuKey ? getSession(options.menuKey) : undefined;
     if (session === undefined || !awaitsItems()) {
       return false;
     }
-    keyHold = holdKeysFrom(session, event, awaitsItems);
+    keyHold = hold(session);
     if (!awaitsClear() || stopWaitBound === null) {
       boundWait();
     }
@@ -505,14 +504,11 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     awaitsClear() &&
     event.key !== 'Escape' &&
     event.key !== 'Tab' &&
-    (event.key === TEXT_KEY || behindEscapeKindOf(event) === 'keep' || ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !(event.shiftKey || event.ctrlKey || event.altKey || event.metaKey)));
+    (behindEscapeKindOf(event) === 'keep' || ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !(event.shiftKey || event.ctrlKey || event.altKey || event.metaKey)));
   // A text no key typed: behind the keys that wait already, or as the first of them.
-  const waitAsKey = (text: string): void => {
-    const KeyboardEventConstructor = input.ownerDocument.defaultView?.KeyboardEvent ?? KeyboardEvent;
-    const event = new KeyboardEventConstructor('keydown', { key: TEXT_KEY, code: text, bubbles: true, cancelable: true, composed: true });
-    if (!keepBehindEscape(input.ownerDocument, [{ key: keptKeyOf(event), up: true }])) {
-      input.dispatchEvent(event);
-    }
+  const holdText = (text: string): boolean => {
+    const kept = keptTextOf(text);
+    return keepBehindEscape(input.ownerDocument, [kept]) || holdFrom((session) => holdTextFrom(session, input, kept, awaitsItems));
   };
 
   // FilterDropdownInput.tsx:45-53: an edit made while the popup animates out would land after the close reset the query,
@@ -620,8 +616,8 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
         input.value = text;
         input.setSelectionRange(from, to);
         writeValue();
-        if (data !== '') {
-          waitAsKey(data);
+        if (data !== '' && !holdText(data)) {
+          insertText(input, data);
         }
         return;
       }
@@ -629,10 +625,9 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     commit(event);
   };
   const onBeforeInput = (event: InputEvent): void => {
-    if (awaitsClear() && !composing && event.cancelable && event.data !== null && TEXT_INPUTS.has(event.inputType)) {
+    // The browser puts a paste of several lines on the one line of an input.
+    if (awaitsClear() && !composing && event.cancelable && event.data !== null && TEXT_INPUTS.has(event.inputType) && holdText(event.data.replace(/\r\n|[\r\n]/g, ' '))) {
       event.preventDefault();
-      // The browser puts a paste of several lines on the one line of an input.
-      waitAsKey(event.data.replace(/\r\n|[\r\n]/g, ' '));
     }
   };
   const onFocus = (event: FocusEvent): void => {
@@ -671,9 +666,6 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     // the input still focused; composite's reference handle would otherwise reopen the menu on a vertical arrow.
     if (options.open !== true) {
       skipListNavigation(event);
-      if (event.key === TEXT_KEY) {
-        event.stopImmediatePropagation();
-      }
       return;
     }
     if (isKeyless(event)) {
@@ -682,13 +674,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     }
     // A replayed key is the router's and the list navigation's again, not the consumer's (it had the original).
     const replay = replays.has(event);
-    if (!replay && (waitsForClear(event) || actsOnItem(event)) && holdKey(event)) {
-      return;
-    }
-    if (event.key === TEXT_KEY) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      insertText(input, event.code);
+    if (!replay && (waitsForClear(event) || actsOnItem(event)) && holdFrom((session) => holdKeysFrom(session, event, awaitsItems))) {
       return;
     }
     // Design point 6 (a): while C# holds the consumer's onKeyDown, it runs first and may veto the router and the list

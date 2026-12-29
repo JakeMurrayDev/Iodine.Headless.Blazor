@@ -1197,6 +1197,58 @@ describe('the key router', () => {
         expect(app.input.value).toBe('axyb');
       });
 
+      // A pasted text is the person's clipboard: no keyboard event carries it, and no one hears of a key that nobody pressed.
+      describe('the keyboard events of a text no key typed', () => {
+        const listen = (): string[] => {
+          const heard: string[] = [];
+          const hear = (event: Event): void => {
+            const { type, key, code, isTrusted } = event as KeyboardEvent;
+            heard.push(`${type} ${key} ${code} ${isTrusted}`);
+          };
+          for (const target of [window, document]) {
+            for (const type of ['keydown', 'keypress', 'keyup']) {
+              target.addEventListener(type, hear, true);
+              stops.push(() => target.removeEventListener(type, hear, true));
+            }
+          }
+          return heard;
+        };
+        const stops: (() => void)[] = [];
+        afterEach(() => stops.splice(0).forEach((stop) => stop()));
+        const paste = (inputType: string): void => {
+          document.activeElement!.dispatchEvent(new InputEvent('beforeinput', { inputType, data: 'secret', bubbles: true, cancelable: true }));
+        };
+
+        it.each(['insertFromPaste', 'insertText'])('port: on Server the application hears of none where it waits (%s)', async (inputType) => {
+          const app = await clearing();
+          app.clear.click();
+          const heard = listen();
+          paste(inputType);
+          await app.answered(emptied);
+
+          expect([app.input.value, heard]).toEqual(['secret', []]);
+        });
+
+        it.each([['a Shift+Tab', 'Tab', true], ['an Escape', 'Escape', false]])('port: on Server nor does the control that has the focus where %s before it closes the menu', async (_, key, shiftKey) => {
+          const app = await clearing();
+          const trigger = document.createElement('button');
+          document.body.append(trigger);
+          app.clear.click();
+          app.fake.line.set('slow');
+          keyDown(app.input, key, { shiftKey });
+          const heard = listen();
+          paste('insertFromPaste');
+          trigger.focus();
+          app.update({ ...emptied, inputAck: app.asked().at(-1)!, open: false });
+          app.harness.popup.setOpen(false, key === 'Tab' ? 'focus-out' : 'escape-key');
+          app.fake.line.set('up');
+          await frames();
+          await frames();
+
+          expect([app.input.value, heard]).toEqual(['', []]);
+        });
+      });
+
       it.each([['after it', false], ['during it', true]])('port: on Server a text an input method composes joins the text it leaves (C#\'s answer comes %s)', async (_, during) => {
         const app = await clearing();
         app.clear.click();
