@@ -207,8 +207,8 @@ export const OMITTED: readonly { reason: string; files: readonly string[] }[] = 
   },
   {
     reason:
-      'Presses on a trigger right behind the key that closes its popup, against a slow circuit and at several speeds. They guard the order of the requests and of C#\'s answers, which no engine changes.',
-    files: ['popup.reopen.spec.ts'],
+      'Presses on a trigger, and keys, right behind the key that closes its popup or that the application refuses, against a slow circuit and at several speeds. They guard the order of the requests and of C#\'s answers, which no engine changes.',
+    files: ['popup.reopen.spec.ts', 'refused-escape.spec.ts'],
   },
   {
     reason:
