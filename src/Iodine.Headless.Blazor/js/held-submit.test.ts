@@ -929,6 +929,29 @@ describe('held-submit: what comes behind a held submit', () => {
     expect(heard).toEqual(['form a=7 action=save', ...pointer]);
   });
 
+  // ADR 04 Amendments 2026-12-29, "an arrow key on a plain radio behind a submission": the browser moves the choice itself, for a key of the
+  // person's alone, with a click on the next radio.
+  it('port: an arrow key on a plain radio waits for nothing, and nor does the click the browser makes of it', async () => {
+    const number = add('number', 'a');
+    const heard: string[] = [];
+    const [one, two] = ['one', 'two'].map((value) => control(Object.assign(document.createElement('input'), { type: 'radio', name: 'size', value }), heard)) as [HTMLInputElement, HTMLInputElement];
+    number.type('7');
+    press();
+
+    const down = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
+    one.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(false);
+    two.click();
+    two.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    expect([heard, two.checked]).toEqual([['keydown', 'click', 'keyup'], true]);
+
+    // A press on one waits as before.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    one.click();
+    keyOn(one, ' ');
+    expect([heard.length, one.checked]).toEqual([3, false]);
+  });
+
   // ADR 04 Amendments 2026-12-29, "a held press while the connection is away".
   it('port: the buttons of the dialog of a lost connection wait for no submission', () => {
     const number = add('number', 'a');

@@ -411,6 +411,9 @@ function watch(root: EventTarget, win: Window): FieldTree {
   // When the first of the submissions that wait was made.
   let submittedAt = 0;
   const keys = new Set<string>();
+  // ADR 04 Amendments 2026-12-29, "an arrow key on a plain radio behind a submission": the browser moves the choice itself, for a key of the
+  // person's alone, with a click on the next radio in the same task.
+  let moving = false;
   const holds = () => held.size > 0 && !overdue;
   // Also what comes in that frame waits, behind what waits already.
   const isLineWaiting = () => holds() || (frameOfPress !== 0 && line.length > 0 && !running);
@@ -462,6 +465,11 @@ function watch(root: EventTarget, win: Window): FieldTree {
     const { type } = event;
     if (type === 'keydown') {
       const { key, ctrlKey, metaKey, altKey, isComposing } = event as KeyboardEvent;
+      if (key.startsWith('Arrow') && target.matches('input[type=radio]')) {
+        moving = true;
+        setTimeout(() => (moving = false), 0);
+        return false;
+      }
       const isOwn = ctrlKey || metaKey || altKey || isComposing || key === 'Tab' || key === 'Escape' || MODIFIER_KEYS.has(key) || !target.matches(CONTROLS);
       if (!isOwn) {
         keys.add(key);
@@ -477,7 +485,7 @@ function watch(root: EventTarget, win: Window): FieldTree {
     }
     if (type === 'click') {
       // A held list's item is clicked for its own Enter; and a second press on the submit button, with nothing in between, is the first's.
-      return pressing || target.closest(ITEMS) === null;
+      return !moving && (pressing || target.closest(ITEMS) === null);
     }
     return pressing;
   };
