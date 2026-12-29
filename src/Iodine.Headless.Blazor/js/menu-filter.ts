@@ -396,6 +396,10 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   const replays = new WeakSet<Event>();
   const listOf = (): FilterList | undefined => (options.menuKey ? lists.get(options.menuKey) : undefined);
   const awaitsItems = (): boolean => !channel.synchronous && !disposed && options.open === true && Math.max(options.inputAck ?? 0, answered) < seq;
+  // Whether C# has still to say what the last edit left as the value; not for an edit the connection lost.
+  let lostSeq = 0;
+  let stopEditWatch = (): void => {};
+  const awaitsValue = (): boolean => !channel.synchronous && options.open === true && Math.max(options.inputAck ?? 0, lostSeq) < seq;
 
   const dropKeys = (): void => {
     stopBound();
@@ -436,7 +440,14 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     actsAtEdit = listHighlightActs(input);
     // The new query resets what they highlighted.
     pendingKeys.length = 0;
-    channel.report('OnValueChange', { value, reason: value === '' ? 'input-clear' : 'input-change', seq, event: eventInfo(event) });
+    const edit = seq;
+    const delivery = channel.report('OnValueChange', { value, reason: value === '' ? 'input-clear' : 'input-change', seq, event: eventInfo(event) });
+    stopEditWatch();
+    stopEditWatch = channel.whenUnanswered(delivery, () => {
+      // What C# last sent is older than this text: only a value it commits from now on is written.
+      lostSeq = edit;
+      lastRevision = options.valueRevision ?? null;
+    });
   };
 
   // ARIA-15 (MenuStore.ts:107-111, useMenuItemCommonProps.ts:63-68; design point 5 (c)): WebKit only, while the input has
@@ -467,10 +478,12 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   };
 
   // C# -> JS (ADR 04 Amendments 2026-10-22, the Input/Field.Control precedent): a committed value is written when its
-  // revision moves and the live text differs, which also re-asserts a controlled value the consumer did not apply.
+  // revision moves and the live text differs, which also re-asserts a controlled value the consumer did not apply. As in the
+  // Combobox (`resolveCommittedValue`), a value from before the last edit is not written over it. That edit's answer brings the
+  // value to write, whose revision can have come ahead of it.
   const writeValue = (): void => {
     const revision = options.valueRevision ?? null;
-    if (revision === lastRevision) {
+    if (revision === lastRevision || awaitsValue()) {
       return;
     }
     lastRevision = revision;
@@ -763,6 +776,9 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
         focusVisible = input.ownerDocument.activeElement === input || options.keyboardOpen === true;
         keyboardModality = options.keyboardOpen === true;
       }
+      if (!awaitsValue()) {
+        stopEditWatch();
+      }
       writeValue();
       syncHighlighted();
       if (options.open !== true) {
@@ -778,6 +794,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
         return;
       }
       disposed = true;
+      stopEditWatch();
       dropKeys();
       removeKeyHold();
       observer.disconnect();

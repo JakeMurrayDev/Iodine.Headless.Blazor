@@ -177,21 +177,90 @@ describe('the Input handle', () => {
   });
 
   it('port: writes a committed value when its revision moves and the text differs, and re-asserts one the consumer did not apply', () => {
-    const { input, update } = renderInput({ value: 'a', valueRevision: 1 });
+    const { input, fake, update } = renderInput({ value: 'a', valueRevision: 1 });
+    const inputAck = () => fake.reported<{ seq: number }>('OnValueChange').at(-1)!.seq;
     type(input, 'ab');
 
-    update({ value: 'ab', valueRevision: 2 });
+    update({ value: 'ab', valueRevision: 2, inputAck: inputAck() });
     expect(input.value).toBe('ab');
 
     type(input, 'abc');
-    update({ value: 'ab', valueRevision: 2 });
+    update({ value: 'ab', valueRevision: 2, inputAck: inputAck() });
     expect(input.value).toBe('abc');
 
-    update({ value: 'ab', valueRevision: 3 });
+    update({ value: 'ab', valueRevision: 3, inputAck: inputAck() });
     expect(input.value).toBe('ab');
 
-    update({ value: '', valueRevision: 4 });
+    update({ value: '', valueRevision: 4, inputAck: inputAck() });
     expect(input.value).toBe('');
+  });
+
+  // MNU-STA-18: in Base UI the value of an edit is there with it, so an application's text never meets the next letter. On Server it
+  // comes a round trip later. The value comes ahead of the edit's acknowledgement, which waits for the items.
+  function answers(letters: string, late: number, app: (text: string) => { value: string; moves: boolean }) {
+    const fake = createFakeTwin();
+    const { input, update } = renderInput({ value: '' }, fake);
+    const shown: string[] = [];
+    let revision = 0;
+    let answered = 0;
+    let acknowledged: number | undefined;
+    const answerNext = (): void => {
+      const edit = fake.reported<{ value: string; seq: number }>('OnValueChange')[answered++]!;
+      const { value, moves } = app(edit.value);
+      revision += moves ? 1 : 0;
+      update({ value, valueRevision: revision, ...(acknowledged !== undefined && { inputAck: acknowledged }) });
+      acknowledged = edit.seq;
+      update({ value, valueRevision: revision, inputAck: edit.seq });
+      shown.push(input.value);
+    };
+    Array.from(letters).forEach((letter, index) => {
+      type(input, input.value + letter);
+      if (index >= late) {
+        answerNext();
+      }
+    });
+    while (answered < letters.length) {
+      answerNext();
+    }
+    return shown;
+  }
+
+  it.each([
+    ['of an application that writes capitals', (text: string) => ({ value: text.toUpperCase(), moves: true }), ['no', 'nor', 'NOR']],
+    ['of a plain binding whose render the circuit held back', (text: string) => ({ value: text, moves: true }), ['no', 'nor', 'nor']],
+  ])('port: on Server the older text %s is not written over the letters typed since', (_, app, shown) => {
+    expect(answers('nor', 1, app)).toEqual(shown);
+  });
+
+  it('port: on Server the text an application writes for the last letter is written', { tags: ['coverage'] }, () => {
+    expect(answers('nor', 0, (text) => ({ value: text.toUpperCase(), moves: true }))).toEqual(['N', 'NO', 'NOR']);
+  });
+
+  it('port: on Server the text of a menu that closes is written at once', { tags: ['coverage'] }, () => {
+    const { input, update } = renderInput();
+    type(input, 'n');
+    update({ open: false, value: '', valueRevision: 1 });
+    expect(input.value).toBe('');
+  });
+
+  it('port: on Server a text C# writes later is written where the connection lost the last letter', async () => {
+    const { input, fake, update } = renderInput();
+    type(input, 'n');
+    fake.line.set('down');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      type(input, 'no');
+      // C#'s answer to the first letter: not written, as the second came after it.
+      update({ value: 'N', valueRevision: 1, inputAck: fake.reported<{ seq: number }>('OnValueChange')[0]!.seq });
+      expect(input.value).toBe('no');
+      fake.line.set('up');
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(input.value).toBe('no');
+      update({ value: 'x', valueRevision: 2, inputAck: fake.reported<{ seq: number }>('OnValueChange')[0]!.seq });
+      expect(input.value).toBe('x');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('port: shows the focus ring while focused, until keyboard navigation highlights an item', async () => {
