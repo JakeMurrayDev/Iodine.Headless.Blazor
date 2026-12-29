@@ -17,6 +17,8 @@ import {
   claimSessionClose,
   COLLAPSED_REOPEN_KEY,
   type CollapsedReopen,
+  findPressedPopup,
+  focusBeforePressIn,
   getNodeAncestors,
   getNodeChildren,
   getSession,
@@ -56,6 +58,7 @@ import { cancelFrame, observeOpenInput, requestFrame } from './transitions';
 import {
   createTwinChannel,
   disposeOnLost,
+  findCaptured,
   parseOptions,
   resolveElement,
   resolveReference as resolveTwinReference,
@@ -1157,12 +1160,13 @@ function returnFocusBeforeAttach(
   const anchor = reference?.isConnected ? reference : null;
   const isGone = (element: Element): boolean => element.closest('[hidden]') !== null || contains(popup, element);
   const session = options.sessionToken ? getSession(options.sessionToken) : null;
-  addPreviouslyFocusedElement(session ? takeFocusBeforePress(session) : null);
+  addPreviouslyFocusedElement((session ? takeFocusBeforePress(session) : null) ?? focusBeforePressIn(popup));
   const previous = getPreviouslyFocusedElement(isGone) ?? null;
   const defaultElement = options.openInteractionType === null ? previous || anchor : anchor || previous;
   const returnElement = explicitTarget ? resolveTarget(options.returnFocusElement, options.returnFocusId) || defaultElement : defaultElement;
   const active = activeElement(doc);
-  const insidePopup = contains(popup, active);
+  // The popup's guards are beside it, in its portal.
+  const insidePopup = contains(popup?.closest(`[${PORTAL_ATTRIBUTE}]`) ?? popup, active);
   queueMicrotask(() => {
     const tabbable = getFirstTabbableElement(returnElement);
     const hasExplicitReturnFocus = options.explicitReturnFocus ?? explicitTarget;
@@ -1180,13 +1184,20 @@ function returnFocusBeforeAttach(
 }
 
 /**
- * Issue 552 (ADR 04 Amendments 2026-12-20): returns the focus for a popup that was shown and closed again before its attach
- * arrived, and had left the document by then, so that no handle attached.
+ * Issue 552 (ADR 04 Amendments 2026-12-20): returns the focus for a popup that was shown and goes before C# has a handle for it. Its element is
+ * gone already, or on Server still there with the focus in it: the request is ahead of the render that takes it away (2026-12-30).
  * @param optionsJson The `FocusManagerOptions` JSON of the close.
  * @param references The elements the options name by index, revived by Blazor.
- * @param captures The capture ids, the element's slot empty, as a handle's `update` receives them.
+ * @param captures The capture ids, the popup's first, as `attach` receives them.
  */
 export function returnFocus(optionsJson: string, references?: TwinReferences, captures?: TwinCaptures): void {
+  const captured = captures?.[0];
+  const popup = captured ? ((document.querySelector(`[_bl_${captured}]`) ?? findCaptured(captured) ?? findPressedPopup(captured)) as AttachedElement | null) : null;
+  if (popup?.[attachedHandle]) {
+    // The attach came first, and its answer is on its way to C#: the handle's end returns the focus.
+    popup[attachedHandle].dispose();
+    return;
+  }
   const options = parseOptions<FocusManagerOptions>(optionsJson);
   const doc = document;
   const resolveId = (id: string | null | undefined): HTMLElement | null => {
@@ -1198,7 +1209,7 @@ export function returnFocus(optionsJson: string, references?: TwinReferences, ca
     return isHTMLElement(element) ? element : resolveId(id);
   };
   const anchor = options.sessionToken ? (getSession(options.sessionToken)?.domReferenceElement ?? null) : null;
-  returnFocusBeforeAttach(doc, options, resolveTarget, isHTMLElement(anchor) ? anchor : resolveId(options.domReferenceId), null);
+  returnFocusBeforeAttach(doc, options, resolveTarget, isHTMLElement(anchor) ? anchor : resolveId(options.domReferenceId), popup);
 }
 
 function attachHandle(

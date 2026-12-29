@@ -62,6 +62,7 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
     private bool closedUnattached;
     // The trigger of that close: a part names it only while its popup is mounted, and the request can go out after that.
     private string? closedReferenceId;
+    private ElementReference? shownElement;
     private bool disposed;
 
     /// <summary>Initializes a new instance of the <see cref="FocusManagerBehavior"/> class.</summary>
@@ -143,9 +144,10 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
         }
 
         // Issue 552 (ADR 04 Amendments 2026-12-20): the popup was shown, closed and leaves with no handle attached. The
-        // request waits for the module, so it runs apart from this disposal and disposes its twin after. A popup removed
-        // while open, its tree with it, asks nothing: its anchor has gone too.
-        bool returns = handle is null && closedUnattached;
+        // request waits for the module, so it runs apart from this disposal, on a twin of its own: the part's would send its
+        // attach first, for an element that has gone. A popup the application removes while it is open returns the focus too,
+        // as Base UI's effect does when it is cleaned up (2026-12-30).
+        bool returns = handle is null && (closedUnattached || (shownUnattached && inputs is { Open: true, Disabled: false }));
         handle = null;
         FocusManagerTwin? current = twin;
         twin = null;
@@ -154,8 +156,7 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
             closedUnattached = false;
             shownUnattached = false;
             (FocusManagerOptions options, TwinReferences? references, _) = Build();
-            _ = ReturnFocusThenDisposeAsync(current ?? new FocusManagerTwin(jsRuntime), options, references);
-            return;
+            _ = ReturnFocusThenDisposeAsync(new FocusManagerTwin(jsRuntime), shownElement, options, references);
         }
 
         if (current is not null)
@@ -230,6 +231,21 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
         if (RendersInsideGuards)
         {
             RenderGuard(builder);
+        }
+    }
+
+    // ADR 04 Amendments 2026-12-30, "a Close pressed before the popup's focus manager came": asked for only once the portal had moved, the module of a
+    // page's first popup came a round trip after the page showed the popup.
+    /// <summary>Imports the module ahead of the first attach, so that it follows the portal's move at once.</summary>
+    /// <param name="element">The popup's element, or <see langword="null"/> under a substitute callback.</param>
+    /// <remarks>Call it from the part's <c>OnAfterRenderAsync</c>, before it waits for the portal.</remarks>
+    public void Prepare(ElementReference? element)
+    {
+        shownElement = element;
+        if (!disposed && twin is null)
+        {
+            twin = CreateTwin();
+            _ = ImportAsync(twin);
         }
     }
 
@@ -358,6 +374,18 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
         return true;
     }
 
+    private static async Task ImportAsync(FocusManagerTwin owner)
+    {
+        try
+        {
+            await owner.PrepareAsync();
+        }
+        catch (JSException)
+        {
+            // The attach imports it again, and handles its failure.
+        }
+    }
+
     private FocusManagerTwin CreateTwin()
     {
         FocusManagerTwin created = new(jsRuntime);
@@ -443,7 +471,7 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
         (FocusManagerOptions options, TwinReferences? references, _) = Build();
         try
         {
-            await twin.ReturnFocusAsync(options, references);
+            await twin.ReturnFocusAsync(shownElement, options, references);
         }
         catch (JSException)
         {
@@ -451,11 +479,11 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
         }
     }
 
-    private static async Task ReturnFocusThenDisposeAsync(FocusManagerTwin owner, FocusManagerOptions options, TwinReferences? references)
+    private static async Task ReturnFocusThenDisposeAsync(FocusManagerTwin owner, ElementReference? popup, FocusManagerOptions options, TwinReferences? references)
     {
         try
         {
-            await owner.ReturnFocusAsync(options, references);
+            await owner.ReturnFocusAsync(popup, options, references);
         }
         catch (JSException)
         {

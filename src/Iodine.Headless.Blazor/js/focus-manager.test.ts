@@ -3966,6 +3966,92 @@ describe('FloatingFocusManager', () => {
         });
       }
 
+      // ADR 04 Amendments 2026-12-30, "a Close pressed before the popup's focus manager came": C# asks as it takes the popup away, and on Server the
+      // request is ahead of the render that does.
+      describe('the request that is ahead of the popup\'s removal', () => {
+        function leaving() {
+          const app = sessionApp();
+          const portal = element('div', undefined, { 'data-base-ui-portal': '' });
+          const guard = element('span', undefined, { 'tabindex': '0', 'data-base-ui-focus-guard': '' });
+          const own = element('button', 'own');
+          const close = element('button', 'close');
+          app.floating.setAttribute('_bl_7', '');
+          app.floating.append(close);
+          portal.append(app.floating, guard);
+          document.body.append(own, portal);
+          const press = (from: HTMLElement): void => {
+            from.focus();
+            close.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+            close.focus();
+          };
+          const ask = (options: FocusManagerOptions): Promise<void> => {
+            returnFocus(JSON.stringify(options), undefined, ['7']);
+            return settle();
+          };
+          return { ...app, portal, guard, own, close, press, ask };
+        }
+
+        it.each(['close', 'guard'] as const)('port: returns the focus from the popup\'s %s to the trigger', async (from) => {
+          const app = leaving();
+          app.press(app.reference);
+          app[from].focus();
+          await app.ask({ domReferenceId: 'reference', openInteractionType: 'mouse' });
+          expect(document.activeElement).toBe(app.reference);
+        });
+
+        it.each([['there', false], ['gone', true]])('port: returns the focus to the element that had it before the press, with no trigger and its session released, the popup %s', async (_, gone) => {
+          const app = leaving();
+          app.press(app.own);
+          app.popup.dispose();
+          if (gone) {
+            app.portal.remove();
+          }
+          await app.ask({ openInteractionType: 'mouse' });
+          expect(document.activeElement).toBe(app.own);
+        });
+
+        it('port: does not take the press in a popup that went before for one in this popup', { tags: ['coverage'] }, async () => {
+          const app = leaving();
+          const before = element('div', undefined, { 'data-base-ui-portal': '' });
+          document.body.append(before);
+          app.own.focus();
+          before.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+          before.remove();
+          app.portal.remove();
+          (document.activeElement as HTMLElement).blur();
+          await app.ask({ openInteractionType: 'keyboard' });
+          expect(document.activeElement).toBe(document.body);
+        });
+
+        it('port: leaves a focus that is elsewhere, and one that is to stay', { tags: ['coverage'] }, async () => {
+          const app = leaving();
+          app.press(app.reference);
+          await app.ask({ domReferenceId: 'reference', openInteractionType: 'mouse', returnFocus: false });
+          expect(document.activeElement).toBe(app.close);
+
+          app.outside.focus();
+          await app.ask({ domReferenceId: 'reference', openInteractionType: 'mouse' });
+          expect(document.activeElement).toBe(app.outside);
+        });
+
+        it('port: returns the focus at once where the manager has attached and C# does not know it yet, and only once', async () => {
+          const app = leaving();
+          app.popup.attachFloating(app.floating);
+          const options = { domReferenceId: 'reference', sessionToken: app.popup.token, returnFocusId: 'reference', explicitReturnFocus: true } satisfies FocusManagerOptions;
+          const manager = attachManager(app.floating, options);
+          await settle();
+          expect(document.activeElement).toBe(app.one);
+          await app.ask(options);
+          expect(document.activeElement).toBe(app.reference);
+
+          app.portal.remove();
+          app.outside.focus();
+          manager.handle.dispose();
+          await settle();
+          expect(document.activeElement).toBe(app.outside);
+        });
+      });
+
       it('port: takes its initial focus in the next open', { tags: ['coverage'] }, async () => {
         const { floating, one, popup, outer } = await lateManagers();
         popup.setOpen(false);

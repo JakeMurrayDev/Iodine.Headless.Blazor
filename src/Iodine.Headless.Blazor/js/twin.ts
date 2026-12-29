@@ -606,7 +606,7 @@ function isRealmHTMLElement(element: unknown): element is HTMLElement {
   return view != null && element instanceof view.HTMLElement;
 }
 
-function findCaptured(captureId: string | null | undefined): Element | null {
+export function findCaptured(captureId: string | null | undefined): Element | null {
   return captureId ? findInShadowRoots((root) => root.querySelector(`[_bl_${captureId}]`)) : null;
 }
 

@@ -679,6 +679,7 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
         }
 
         focus.SetInputs(FocusInputs());
+        focus.Prepare(element);
         Task focusSync = focus.AfterRenderAsync(element, id);
         if (element is { } target)
         {

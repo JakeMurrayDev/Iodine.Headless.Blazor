@@ -127,6 +127,7 @@ internal sealed class DialogPopupBehavior : IAsyncDisposable
             PushFocusInputs();
         }
 
+        focus.Prepare(element);
         Task moved = PopupPortalContext.WhenMoved(portal);
         Task transitioned = transitions.SyncAsync(element, root, root.PortalKeepMounted, moved);
         Task stopped = StopCompositeKeysAsync(element, moved);

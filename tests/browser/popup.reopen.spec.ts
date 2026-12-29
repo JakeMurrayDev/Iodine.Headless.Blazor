@@ -635,6 +635,34 @@ for (const [pace, delay] of [[30, 75], [75, 100], [110, 150]] as const) {
     expect(await page.getByTestId('menu').count()).toBe(0);
   });
 }
+// ADR 04 Amendments 2026-12-30, "a Close pressed before the popup's focus manager came": for a round trip the page took a new popup's Close for any other
+// button, and for another one nothing gave the focus back. The keys ran in the closing popup, or from the page's start.
+for (const [name, family] of [['Dialog', 'dialog'], ['Dialog the page removes', 'dialog-if']] as const) {
+  for (const later of [0, 150, 300]) {
+    test(`port: ${name}: Tab Space behind a Close pressed ${later} ms after it shows: 110 ms a step, 150 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+      await page.goto(`/${mode}/form-comparison?case=${family}`);
+      await expect(page.locator('[data-fixture="form-comparison"][data-interactive="true"][data-attached="true"][data-trigger-attached="true"]')).toBeAttached();
+      await page.waitForTimeout(300);
+      if (circuit !== null) {
+        circuit.oneWayMs = 150;
+      }
+      await click(page, await pointOf(page.getByTestId('trigger')));
+      // Each frame: a locator looks less often.
+      await page.waitForFunction(() => (document.querySelector('[data-testid="close"]')?.getBoundingClientRect().width ?? 0) > 0, null, { polling: 'raf' });
+      await page.waitForTimeout(later);
+      for (const step of ['@close', 'Tab', 'Space']) {
+        await (step === '@close' ? click(page, await pointOf(page.getByTestId('close'))) : page.keyboard.press(step));
+        await page.waitForTimeout(110);
+      }
+      const ending: Ending = { open: false, focus: 'check', checked: true };
+
+      await expect.poll(() => endOf(page, ending)).toEqual(ending);
+      await page.waitForTimeout(1_500);
+      expect(await endOf(page, ending)).toEqual(ending);
+    });
+  }
+}
 // ADR 04 Amendments 2026-12-29, "a Tab in the frame before a submenu takes the focus": on Server the submenu closed alone, and its trigger kept the
 // focus. That frame is too short to meet at a pace, so the page's frames wait for the Tab.
 test('port: Menu: a Tab in the frame before a submenu takes the focus leaves the menus', async ({ page, mode }) => {

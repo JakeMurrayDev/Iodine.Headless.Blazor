@@ -9875,6 +9875,26 @@ function attachTrigger(element: HTMLElement, token: string, initialOptions: Inte
 let portalPress: { readonly portal: WeakRef<Element>; readonly active: WeakRef<Element> } | null = null;
 let notesPortalPresses = false;
 
+/**
+ * The element that had the focus before the last presses in a popup, for one whose session has not come to its element or is gone.
+ * @param popup The popup's element.
+ * @returns The element, or `null` where the last press was not in that popup.
+ */
+export function focusBeforePressIn(popup: Element | null): Element | null {
+  const portal = portalPress?.portal.deref();
+  const active = portalPress?.active.deref();
+  return portal !== undefined && active !== undefined && popup?.closest(`[${PORTAL_ATTRIBUTE}]`) === portal && !contains(popup, active) ? active : null;
+}
+
+/**
+ * Finds a popup that has left the page, where the last press was in it.
+ * @param captureId The capture id of its element.
+ * @returns The element, or `null`.
+ */
+export function findPressedPopup(captureId: string): Element | null {
+  return portalPress?.portal.deref()?.querySelector(`[_bl_${captureId}]`) ?? null;
+}
+
 function notePortalPresses(): void {
   if (notesPortalPresses) {
     return;
@@ -9902,11 +9922,7 @@ function attachFloating(element: HTMLElement, token: string, initialOptions: Int
   record.floatingElement = element;
   record.shown = true;
   endPopupLook(record);
-  const pressed = portalPress?.portal.deref();
-  const active = portalPress?.active.deref();
-  if (pressed !== undefined && active !== undefined && element.closest(`[${PORTAL_ATTRIBUTE}]`) === pressed && !contains(element, active)) {
-    record.focusBeforePress = active;
-  }
+  record.focusBeforePress = focusBeforePressIn(element) ?? record.focusBeforePress;
   record.hasNode = initialOptions.floating?.node !== false;
   // FLT-STR-05, FLT-STR-08: the latest floating context, never cleared once published (FLT §10 Q13, replicated).
   record.dataRef.current.floatingContext = record.context;

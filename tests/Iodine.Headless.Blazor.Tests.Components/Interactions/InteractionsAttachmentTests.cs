@@ -55,6 +55,33 @@ public sealed class InteractionsAttachmentTests
         Assert.Empty(runtime.Updates);
     }
 
+    // ADR 04 Amendments 2026-12-30, "a Close pressed before the popup's focus manager came".
+    [Theory(DisplayName = "port: the floating handle of a popup with Close parts goes once the portal's move is on its way, and every other one with the portal's answer")]
+    [Trait("Requirement", "DLG-PTR-19")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_floating_handle_with_close_parts_goes_behind_the_portals_move(bool closes)
+    {
+        StallingRuntime runtime = new();
+        runtime.CompleteAttach();
+        PopupPortalContext portal = new();
+        await using InteractionsFloatingBehavior floating = new(runtime, _ => Task.FromResult(false), _ => Task.CompletedTask)
+        {
+            SessionToken = "base-ui-1",
+            PortalContext = portal,
+            CloseParts = closes ? new CloseParts() : null,
+        };
+        Task first = floating.AfterRenderAsync(true, null, "base-ui-2");
+
+        portal.CompleteMoveSent();
+        await Task.WhenAny(first, Task.Delay(50, TestContext.Current.CancellationToken));
+
+        Assert.Equal(closes ? 1 : 0, runtime.Attaches);
+        portal.CompleteMove();
+        await first;
+        Assert.Equal(1, runtime.Attaches);
+    }
+
     [Fact]
     public async Task The_floating_handle_outside_any_portal_attaches_at_its_first_render()
     {

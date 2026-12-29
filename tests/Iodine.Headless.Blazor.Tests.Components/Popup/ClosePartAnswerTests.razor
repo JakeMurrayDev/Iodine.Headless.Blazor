@@ -103,6 +103,37 @@
         Assert.Equal([Reference(cut, "close")], Names(Assert.Single(FloatingOptions)));
     }
 
+    // ADR 04 Amendments 2026-12-30, "a Close pressed before the popup's focus manager came": the names waited for the portal's answer, so for a round
+    // trip the page showed a Close it took for any other button, and the keys behind a click on it ran in the closing popup.
+    [Theory(DisplayName = "port: on Server a popup names its Close parts right behind the portal's move, without waiting for its answer")]
+    [MemberData(nameof(Families))]
+    [Trait("Requirement", "POP-PTR-22")]
+    [Trait("Requirement", "DLG-PTR-19")]
+    public async Task On_Server_a_popup_names_its_close_parts_right_behind_the_portals_move(string family)
+    {
+        Services.AddSingleton<IJSRuntime>(new HeldAttachRuntime(JSInterop.JSRuntime, "portal.js", dispatcher: () => Renderer.Dispatcher, holdAnswer: true));
+
+        IRenderedComponent<BusyScreen<bool>> cut = Render<BusyScreen<bool>>(@<BusyScreen TValue="bool">@Popup(family)</BusyScreen>);
+        await cut.InvokeAsync(static () => { });
+
+        Assert.Equal([Reference(cut, "close")], Names(Assert.Single(FloatingOptions)));
+    }
+
+    [Theory(DisplayName = "port: on Server a popup names its Close parts not before the portal's move, whose script is still on its way")]
+    [MemberData(nameof(Families))]
+    [Trait("Coverage", "release-readiness")]
+    public async Task On_Server_a_popup_names_its_close_parts_not_before_the_portals_move(string family)
+    {
+        HeldAttachRuntime runtime = new(JSInterop.JSRuntime, "portal.js", holdImport: true, dispatcher: () => Renderer.Dispatcher);
+        Services.AddSingleton<IJSRuntime>(runtime);
+
+        IRenderedComponent<BusyScreen<bool>> cut = Render<BusyScreen<bool>>(@<BusyScreen TValue="bool">@Popup(family)</BusyScreen>);
+        await cut.InvokeAsync(static () => { });
+
+        Assert.Contains(runtime.Imports, static path => path.EndsWith("/portal.js", StringComparison.Ordinal));
+        Assert.DoesNotContain(interactions.Invocations["attach"], static attach => attach.Arguments[1] is string json && json.Contains("\"floating\":{", StringComparison.Ordinal));
+    }
+
     [Theory(DisplayName = "port: a popup names a Close part that comes later")]
     [MemberData(nameof(Families))]
     [Trait("Requirement", "POP-PTR-22")]

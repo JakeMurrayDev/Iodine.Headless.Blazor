@@ -24,6 +24,7 @@ namespace Iodine.Headless.Blazor;
 // - The move completes the context's Moved task (design point 3, settled by the orchestrator 2026-10-27), and only the
 //   attach that moved the node completes it: TwinBase hands a repeated attach the pending handle at once, so a render
 //   during the first attach awaits that attach instead of attaching again.
+// - On Server the context also tells when that attach is on its way (`CompleteMoveSent`), for the handle that names a popup's Close parts.
 // - The options are built only for an attach or when their inputs changed (the container, the enclosing node it resolves
 //   to, the lite flag, the consumer's style; ADR 16 rule 7, the Collapsible precedent), so a render that changes nothing
 //   builds nothing and sends nothing, and the container crosses through TwinReferences, its one boxing site. The renders
@@ -34,6 +35,8 @@ internal sealed class PopupPortalBehavior : IAsyncDisposable
     private const string WrapperStyle = "display: contents";
     private const string Hidden = "display: none";
 
+    // On Server the calls keep their order, and an answer is a round trip away; on WebAssembly the parts go with the answer, as they did.
+    private readonly bool sendsAhead;
     private readonly PortalTwin twin;
     private readonly Action requestRender;
     private readonly IDisposable publicationSubscription;
@@ -60,6 +63,7 @@ internal sealed class PopupPortalBehavior : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(requestRender);
         this.requestRender = requestRender;
+        sendsAhead = TwinModuleCache.IsShared(jsRuntime);
         twin = new PortalTwin(jsRuntime) { FollowsElement = true };
         publicationSubscription = Context.OnPublicationChanged(requestRender);
     }
@@ -323,7 +327,18 @@ internal sealed class PopupPortalBehavior : IAsyncDisposable
         TwinHandle<PortalOptions> attached;
         try
         {
-            attached = await twin.AttachOrThrowAsync(node, options, references);
+            if (sendsAhead)
+            {
+                await twin.PrepareAsync();
+            }
+
+            ValueTask<TwinHandle<PortalOptions>> move = twin.AttachOrThrowAsync(node, options, references);
+            if (sendsAhead && attachedGeneration == generation)
+            {
+                Context.CompleteMoveSent();
+            }
+
+            attached = await move;
         }
         catch (JSException)
         {

@@ -530,12 +530,62 @@ public sealed class FocusManagerBehaviorTests : IDisposable
         Assert.Contains("\"domReferenceId\":\"trigger\"", returned, StringComparison.Ordinal);
     }
 
+    // ADR 04 Amendments 2026-12-30, "a Close pressed before the popup's focus manager came". Base UI's effect returns the focus as it is cleaned
+    // up, also where the application takes the popup away while it is open: a dialog under an `@if`, whose Close ends it.
+    [Theory(DisplayName = "port: a shown popup the application removes while it is open, before its focus manager attached, returns the focus, and names its element")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "FLT-FOC-07")]
+    public async Task An_unattached_popup_removed_while_open_returns_the_focus(bool loaded)
+    {
+        LateModuleRuntime runtime = new();
+        PopupPortalContext portal = new();
+        FocusManagerBehavior behavior = new(runtime, static work => work(), static _ => Task.FromResult(false), static _ => Task.CompletedTask) { Portal = portal };
+        behavior.SetInputs(new FocusManagerInputs { Open = true, DomReferenceId = "trigger" });
+        behavior.Prepare(new ElementReference("popup"));
+        Task attach = behavior.AfterRenderAsync(new ElementReference("popup"), null);
+        if (loaded)
+        {
+            runtime.Load();
+        }
+
+        await behavior.DisposeAsync();
+        runtime.Load();
+        portal.CompleteMove();
+        await attach;
+
+        (string identifier, string options) = Assert.Single(runtime.Sent);
+        Assert.Equal("returnFocus", identifier);
+        Assert.Contains("\"domReferenceId\":\"trigger\"", options, StringComparison.Ordinal);
+        Assert.Equal(["popup"], Assert.IsType<string?[]>(runtime.Captured));
+    }
+
+    [Theory(DisplayName = "port: a popup that was never shown, or that the pointer left before its focus manager attached, returns no focus")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "FLT-FOC-07")]
+    [Trait("Coverage", "release-readiness")]
+    public async Task An_unattached_popup_never_shown_or_left_by_the_pointer_returns_no_focus(bool shown)
+    {
+        LateModuleRuntime runtime = new();
+        FocusManagerBehavior behavior = new(runtime, static work => work(), static _ => Task.FromResult(false), static _ => Task.CompletedTask);
+        behavior.SetInputs(new FocusManagerInputs { Open = shown, DomReferenceId = "trigger" });
+        behavior.SetInputs(new FocusManagerInputs { DomReferenceId = "trigger", CloseEvent = shown ? new EventSnapshot { Type = "mouseleave" } : null });
+        runtime.Load();
+        await behavior.DisposeAsync();
+
+        Assert.Empty(runtime.Sent);
+    }
+
     // Holds the import until the module has loaded; the popup has left the document by then.
     private sealed class LateModuleRuntime : IJSRuntime, IJSObjectReference
     {
         private readonly TaskCompletionSource loaded = new();
 
         public List<(string Identifier, string Options)> Sent { get; } = [];
+
+        // The capture ids the last call named, the popup's first.
+        public string?[]? Captured { get; private set; }
 
         public void Load() => loaded.TrySetResult();
 
@@ -556,6 +606,7 @@ public sealed class FocusManagerBehaviorTests : IDisposable
         private ValueTask<TValue> Module<TValue>(string identifier, object?[]? args)
         {
             Sent.Add((identifier, string.Join(' ', args?.OfType<string>() ?? [])));
+            Captured = args?.OfType<string?[]>().LastOrDefault();
             return string.Equals(identifier, "attach", StringComparison.Ordinal) ? ValueTask.FromException<TValue>(new JSException("The element is gone.")) : ValueTask.FromResult(default(TValue)!);
         }
     }

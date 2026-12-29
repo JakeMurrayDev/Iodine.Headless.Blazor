@@ -8,7 +8,7 @@ namespace Iodine.Headless.Blazor;
 // and the hover leave (FLT-DIS-04/12, FLT-KEY-01, FLT-PTR-23/24), and publishes the tree node's context (FLT-STR-08). The
 // Positioner carries a second handle (positioning's), so the attach order of the two is pinned by an L4 title. Inside a
 // portal the first attach awaits the portal's move (PopupPortalContext.WhenMoved; design point 3 of M4 track 1, settled by
-// the orchestrator 2026-10-27).
+// the orchestrator 2026-10-27), or only its sending where the popup has Close parts (2026-12-30).
 /// <summary>The floating element's handle on the <c>interactions</c> module: its tree node, its hover close and its requests.</summary>
 internal sealed class InteractionsFloatingBehavior : IAsyncDisposable
 {
@@ -99,7 +99,10 @@ internal sealed class InteractionsFloatingBehavior : IAsyncDisposable
             return attachment.DetachAsync();
         }
 
-        return attachment.SyncAsync(new InteractionsTarget(element, element is null ? id : null, null), Unchanged, BuildOptions, PopupPortalContext.WhenMoved(PortalContext));
+        // ADR 04 Amendments 2026-12-30, "a Close pressed before the popup's focus manager came": the page has to know a popup's Close as soon as it
+        // shows it, so on Server the handle that names it goes right behind the portal's move.
+        Task ready = closeParts is null ? PopupPortalContext.WhenMoved(PortalContext) : PopupPortalContext.WhenMoveSent(PortalContext);
+        return attachment.SyncAsync(new InteractionsTarget(element, element is null ? id : null, null), Unchanged, BuildOptions, ready);
     }
 
     private bool Unchanged(InteractionsOptions sent) =>
