@@ -675,6 +675,17 @@ describe('number-field module: the input role', () => {
       expect([input.selectionStart, input.selectionEnd]).toEqual([3, 3]);
     });
 
+    // 2026-12-30: Blazor Server closed the connection at the message, and again each time the module sent it again.
+    it('port: on Server a text longer than any number changes nothing, and C# does not hear of it (NUM-EVT-16)', () => {
+      const { input, fake } = mount(EN_US, {}, '12');
+
+      expect(paste(input, '9'.repeat(40_000)).defaultPrevented).toBe(true);
+      expect([input.value, fake.reports]).toEqual(['12', []]);
+
+      paste(input, '3');
+      expect(fake.reported<{ text: string; revision: number }>('OnInputPaste')).toEqual([expect.objectContaining({ text: '123', revision: 1 })]);
+    });
+
     it('port: a clipboard that throws warns once, with the development checks on, and lets the browser paste (NUM-EDGE-03)', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       try {

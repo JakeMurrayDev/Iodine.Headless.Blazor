@@ -353,6 +353,14 @@ describe('otp-field: typing and the revision rule (variant (ii), decision 6 (a);
     expect(slots.map((slot) => slot.value).join('')).toBe('12345');
   });
 
+  // 2026-12-30: Blazor Server closed the connection at a longer message, and again each time the module sent it again.
+  it('port: on Server C# hears of the first 4,000 characters of a pasted text (OTP-KEY-18)', () => {
+    const { slots, fake } = mount({ value: '' });
+    slots[0].focus();
+    paste(slots[0], () => '12'.repeat(20_000));
+    expect(edits(fake).map(({ kind, raw }) => [kind, raw])).toEqual([['paste', '12'.repeat(2_000)]]);
+  });
+
   // Audit F3: a focus request answers one edit; a later edit the module reported makes it stale (C# answers that one).
   // Since 2026-12-16 that later edit follows the paste, so it goes to the slot the paste moves focus to.
   it('port: a focus request for an edit older than the last reported one is not performed (a paste, then a typed digit)', () => {

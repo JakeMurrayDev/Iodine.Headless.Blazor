@@ -380,6 +380,9 @@ function warnOnce(message: string): void {
  */
 export const HELD_SUBMIT_BOUND_MS = 2000;
 
+/** The longest text a paste makes on Server. No number has as many characters, and Blazor closes the connection at a message over 32 KB. */
+const LONGEST_NUMBER = 1_000;
+
 // The input handle's line of reports, on the input element, so a scrub step takes the next revision of it.
 const inputReports = Symbol('iodine.numberField.inputReports');
 type DeliverStep = (revision: number, ...how: Parameters<Deliver>) => void;
@@ -862,6 +865,9 @@ function attachHandle(
     }
     const { start, end } = selectionOf();
     const spliced = text.slice(0, start) + pasted + text.slice(end);
+    if (!twin.synchronous && spliced.length > LONGEST_NUMBER) {
+      return;
+    }
     // NUM-EVT-16: C#'s answer writes the spliced text and puts the caret just after the pasted one.
     send('OnInputPaste', { text: spliced, edit: { start, end, insert: pasted }, seen, revision: nextRevision(), event: eventInfo(event) } satisfies NumberFieldPasteReport);
   };

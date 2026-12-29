@@ -69,7 +69,8 @@ export interface TwinChannel {
    * rejects because the twin is gone (its circuit no longer available, its reference disposed) marks the channel lost:
    * later reports send nothing, `decide` returns the fallback, and the `onLost` callbacks run once. Only Blazor's own
    * sentences count. Any other rejection (a failure of the twin's handler) is reported as an uncaught error
-   * (`reportError`) and leaves the channel live, unless the delivery is sent `again`: the first one reported it.
+   * (`reportError`) and leaves the channel live, unless the delivery is sent `again`: the first one reported it. One too long
+   * for Blazor Server, which closes the connection at it, goes once.
    * @returns What is known of the payload's arrival, for `whenUnanswered`.
    */
   report(methodName: string, payload: unknown, again?: boolean): Delivery;
@@ -191,6 +192,15 @@ const ANSWERED_QUESTIONS = 6;
 /** The round trips that show a server is not behind (`TwinChannel.whenAnswering`): a render, its acknowledgement and an attach. */
 const QUESTIONS_IN_A_ROW = 4;
 
+/** What fits into one message to Blazor Server, in bytes: 32 KB, unless the application raises the limit, less what Blazor puts around it. */
+const LONGEST_MESSAGE = 32_000;
+
+// At a longer message the hub closes the connection, which is how that message was lost, and it would close it each time. A character takes three
+// bytes at most.
+function isTooLong(message: string): boolean {
+  return message.length > LONGEST_MESSAGE / 3 && new TextEncoder().encode(JSON.stringify([message])).length > LONGEST_MESSAGE;
+}
+
 /**
  * Creates a module's channel to its twin.
  * @param twin The twin's `DotNetObjectReference` received with `attach`.
@@ -269,10 +279,11 @@ export function createTwinChannel(twin: DotNetTwin): TwinChannel {
       return lastSynchronous;
     },
     report(methodName, payload, again = false) {
-      if (lost) {
+      const message = JSON.stringify(payload);
+      if (lost || (again && isTooLong(message))) {
         return { received: true };
       }
-      const call = twin.invokeMethodAsync<void>(methodName, JSON.stringify(payload));
+      const call = twin.invokeMethodAsync<void>(methodName, message);
       const delivery = deliveryOf(call);
       call.catch((error: unknown) => {
         if (isLostTwin(error)) {

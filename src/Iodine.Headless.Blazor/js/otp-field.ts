@@ -68,6 +68,9 @@ export interface OtpFieldOptions extends TwinOptions {
 /** The keys, besides characters, that change the code or move between its slots. */
 const EDIT_KEYS = new Set(['Backspace', 'Delete', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
 
+/** The characters of a pasted text C# hears of on Server: Blazor closes the connection at a message over 32 KB. */
+const LONGEST_PASTE = 4_000;
+
 /** The kinds of edit the module reports. */
 export type OtpFieldEditKind = 'input' | 'paste' | 'backspace' | 'delete' | 'clear';
 
@@ -534,7 +537,7 @@ function attachWith(
       }
       return;
     }
-    if (edit(index, 'paste', raw, event, false)) {
+    if (edit(index, 'paste', twin.synchronous ? raw : raw.slice(0, LONGEST_PASTE), event, false)) {
       event.preventDefault();
     }
   };

@@ -1715,6 +1715,21 @@ describe('an edit the connection took', () => {
     expect(fake.reported('OnControlReport')).toHaveLength(3);
   });
 
+  // 2026-12-30: the connection was closed by the text itself, and again each time.
+  it('port: is sent once when it is longer than a message to Blazor Server can be', async () => {
+    const element = input();
+    const { fake } = attachControl(element, { controlled: true, value: '' });
+    fake.line.set('down');
+    type(element, 'x'.repeat(40_000));
+    await vi.advanceTimersByTimeAsync(1_000);
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fake.reported('OnControlReport')).toHaveLength(1);
+
+    type(element, 'short');
+    expect(fake.reported<{ value: string }>('OnControlReport').map(({ value }) => value.length)).toEqual([40_000, 5]);
+  });
+
   it('port: is sent once when C# took it', async () => {
     const element = input();
     const { fake } = attachControl(element, { controlled: true, value: '' });
