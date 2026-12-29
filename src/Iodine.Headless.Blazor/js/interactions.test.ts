@@ -4303,6 +4303,38 @@ describe('useDismiss', () => {
       expect([popup.open, [...seen], keyDown(trigger, { key: 'ArrowUp' }).defaultPrevented]).toEqual([false, ['ArrowDown'], false]);
     });
 
+    it.each([
+      ['on the page', 'popup'],
+      ['on the page', 'portal'],
+      ['in a shadow root', 'popup'],
+      ['in a shadow root', 'portal'],
+    ])('port: on Server the keys behind an Escape wait for the end of a popup %s of which the page has only the %s without its script', { tags: ['coverage'] }, async (where, part) => {
+      const popup = harness({ deferred: true, channelAnswers: true });
+      popup.attachSession({ session: { dismiss: {}, mounted: true, floatingId: 'late' } });
+      const host = element('div');
+      const root = where === 'on the page' ? host : host.attachShadow({ mode: 'open' });
+      const trigger = document.createElement('button');
+      const late = document.createElement('div');
+      late.setAttribute(part === 'popup' ? 'id' : 'data-base-ui-portal', part === 'popup' ? 'late' : '');
+      root.append(trigger, late);
+      trigger.id = 'trigger';
+      popup.attachTrigger(trigger);
+      popup.setOpen(true, 'none', 'trigger');
+      trigger.focus();
+      const seen: string[] = [];
+      keyDown(trigger);
+      trigger.addEventListener('keydown', ({ key }) => seen.push(key));
+      keyDown(trigger, { key: 'ArrowDown' });
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(200);
+      expect([popup.open, seen]).toEqual([false, []]);
+
+      late.remove();
+      popup.updateSession({ session: { mounted: false } });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(seen).toEqual(['ArrowDown']);
+    });
+
     it('port: on Server the keys behind an Escape go on once C# has closed a popup whose Positioner showed none, though it counts as mounted', async () => {
       const popup = harness({ open: true, deferred: true, channelAnswers: true });
       popup.attachSession({ session: { dismiss: {}, mounted: true } });

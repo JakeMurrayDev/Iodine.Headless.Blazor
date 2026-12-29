@@ -4159,7 +4159,7 @@ function awaitsPopupFocus(record: SessionRecord, trigger: Element): boolean {
 // what comes in it. With neither the portal nor the popup, C# is asked as often as the popup's own round trips take, once a key waits.
 function hasNoPopup(record: SessionRecord, trigger: Element): boolean {
   const doc = ownerDocument(trigger);
-  if (hasPopup(record) || [doc, trigger.getRootNode() as ParentNode].some((root) => showsPopupToCome(root, record.floatingId))) {
+  if (hasPopup(record) || showsPopupToCome(rootsAround(doc, trigger), record.floatingId)) {
     endPopupLook(record);
     return false;
   }
@@ -4185,11 +4185,17 @@ function showsPopup(floating: Element): boolean {
   return floating.childElementCount > 0 || floating.getAttribute('role') !== 'presentation';
 }
 
-function showsPopupToCome(root: ParentNode, floatingId: string | undefined): boolean {
-  return (
-    (floatingId !== undefined && root.querySelector(`[id="${CSS.escape(floatingId)}"]`) !== null) ||
-    Array.from(root.querySelectorAll(`[${PORTAL_ATTRIBUTE}]`)).some((portal) => !(PORTAL_STATE in portal))
-  );
+// Where a popup can be: on the page, or in its trigger's shadow root.
+function rootsAround(doc: Document, trigger: Element | null): readonly ParentNode[] {
+  return trigger === null ? [doc] : [doc, trigger.getRootNode() as ParentNode];
+}
+
+function findPopup(roots: readonly ParentNode[], floatingId: string | undefined): Element | null {
+  return floatingId === undefined ? null : (roots.map((root) => root.querySelector(`[id="${CSS.escape(floatingId)}"]`)).find((popup) => popup !== null) ?? null);
+}
+
+function showsPopupToCome(roots: readonly ParentNode[], floatingId: string | undefined): boolean {
+  return findPopup(roots, floatingId) !== null || roots.some((root) => Array.from(root.querySelectorAll(`[${PORTAL_ATTRIBUTE}]`)).some((portal) => !(PORTAL_STATE in portal)));
 }
 
 function afterOpenRenders(channel: TwinChannel, win: Window, callback: () => void): () => void {
@@ -4602,12 +4608,13 @@ function isCloseEnded(record: SessionRecord, doc: Document, focused: Element | n
     // An Escape that took an open back closes it after it commits: the open that came is not the close canceled.
     return !record.openTakenBack && !awaitsFocusOf(record);
   }
-  const floating = record.floatingElement ?? (record.floatingId ? doc.getElementById(record.floatingId) : null);
+  const roots = rootsAround(doc, record.domReferenceElement);
+  const floating = record.floatingElement ?? findPopup(roots, record.floatingId);
   if (floating === null || !floating.isConnected) {
     // The review of 2026-12-20, finding 1: a Combobox's positioner lets go of its floating handle in the close's commit, and
     // C# keeps the popup mounted through its exit animation, which the session's `mounted` and `ending` say. One the application
     // never rendered has no exit (ADR 04 Amendments 2026-12-29, "the keys behind a press that shows no popup yet"), and stays `mounted`.
-    return (!record.mounted && !record.ending) || (!record.shown && !showsPopupToCome(doc, record.floatingId));
+    return (!record.mounted && !record.ending) || (!record.shown && !showsPopupToCome(roots, record.floatingId));
   }
   return !showsPopup(floating) || (closest(floating, '[hidden]') !== null && !contains(floating, focused));
 }
