@@ -279,6 +279,56 @@ public sealed class PopupLifecycleTests
         Assert.Equal([false], completions);
     }
 
+    // ADR 04 Amendments 2026-12-30: no render has carried the close out yet, so the reopen takes it back whole, as React does within one
+    // batch. The page never shows it and has no status to report for it.
+    [Fact(DisplayName = "port: a reopen in the step of the close takes back the ending status")]
+    [Trait("Requirement", "TRN-STA-09")]
+    public async Task A_reopen_in_the_step_of_the_close_takes_back_the_ending_status()
+    {
+        TestLifecycleStore store = new();
+        store.ApplyOpenParameters(openProp: null, defaultOpen: true);
+
+        await store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.ImperativeAction));
+        Assert.Equal(TransitionStatus.Ending, store.Lifecycle.TransitionStatus);
+        await store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.ImperativeAction));
+
+        Assert.True(store.Lifecycle.Mounted);
+        Assert.Null(store.Lifecycle.TransitionStatus);
+    }
+
+    [Fact(DisplayName = "port: a popup closed and reopened while it still starts is starting again")]
+    [Trait("Requirement", "TRN-STA-09")]
+    public void A_popup_closed_and_reopened_while_it_still_starts_is_starting_again()
+    {
+        TestLifecycleStore store = new();
+        store.ApplyOpenParameters(openProp: false, defaultOpen: false);
+        store.ApplyOpenParameters(openProp: true, defaultOpen: false);
+        Assert.Equal(TransitionStatus.Starting, store.Lifecycle.TransitionStatus);
+
+        store.ApplyOpenParameters(openProp: false, defaultOpen: false);
+        store.ApplyOpenParameters(openProp: true, defaultOpen: false);
+
+        Assert.Equal(TransitionStatus.Starting, store.Lifecycle.TransitionStatus);
+    }
+
+    // The page has shown that close: its machine clears the status a frame after the reopen, and reports it.
+    [Fact(DisplayName = "port: a reopen behind the render of the close keeps the ending status until the page reports it cleared")]
+    [Trait("Requirement", "TRN-STA-09")]
+    [Trait("Coverage", "release-readiness")]
+    public async Task A_reopen_behind_the_render_of_the_close_keeps_the_ending_status_until_the_page_reports_it_cleared()
+    {
+        TestLifecycleStore store = new();
+        store.ApplyOpenParameters(openProp: null, defaultOpen: true);
+        await store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.ImperativeAction));
+        await store.AtBatchBoundaryAsync();
+
+        await store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.ImperativeAction));
+
+        Assert.Equal(TransitionStatus.Ending, store.Lifecycle.TransitionStatus);
+        store.MirrorStatus(null);
+        Assert.Null(store.Lifecycle.TransitionStatus);
+    }
+
     // PSH-PTR-02 and PSH-PTR-03's Root-level variant: the interaction type is written only while closed, and the close's
     // reset runs at the render-batch boundary.
     [Fact(DisplayName = "port: the open interaction type is written only while closed and is reset at the boundary after a close")]

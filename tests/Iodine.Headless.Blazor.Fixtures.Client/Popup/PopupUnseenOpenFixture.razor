@@ -5,9 +5,10 @@
 @*
     The `popup-unseen-open` fixture (tests/browser/popup.unseen-open.spec.ts): one part with `KeepMounted` that the page opens and closes before the
     browser has shown it open (ADR 04 Amendments 2026-12-29, "an open and a close the page never showed"). `case` names the family, and its
-    content is `content`. `animated=true` fades the part in and out for 100 ms (open the page with `animations=1`).
+    content is `content`; the part's class names the status C# holds (`status-Ending`). `animated=true` fades the part in and out for 100 ms (open the page with `animations=1`).
     - `[data-once]` calls the handle's OpenAsync and CloseAsync in one handler, which is one render (the families with a handle, the root unbound);
-    - `[data-twice]` opens and closes the bound open state in two renders of one step (`bound=true`);
+      `[data-again]` calls them the other way round, on an open part;
+    - `[data-twice]` opens and closes the bound open state in two renders of one step (`bound=true`), or closes and opens it on an open part;
     - `[data-set="true|false"]` opens and closes it in a step of its own, by the bound state or by the handle.
 *@
 <FixtureContainer Name="popup-unseen-open" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync" data-open-change-completes="@OpenChangeCompletes">
@@ -17,6 +18,7 @@
     </style>
     <button type="button" data-sync-button data-key-control @onclick="() => Sync++" @onkeydown="OnShift(() => Sync++)">Sync</button>
     <button type="button" data-once data-key-control @onclick="OnceAsync" @onkeydown="OnShift(OnceAsync)">Open and close</button>
+    <button type="button" data-again data-key-control @onclick="AgainAsync" @onkeydown="OnShift(AgainAsync)">Close and open</button>
     <button type="button" data-twice data-key-control @onclick="TwiceAsync" @onkeydown="OnShift(TwiceAsync)">Open, then close</button>
     <button type="button" data-set="true" data-key-control @onclick="() => SetAsync(true)" @onkeydown="OnShift(() => SetAsync(true))">Open</button>
     <button type="button" data-set="false" data-key-control @onclick="() => SetAsync(false)" @onkeydown="OnShift(() => SetAsync(false))">Close</button>
@@ -26,50 +28,50 @@
         case "dialog":
             <DialogRoot TPayload="NoPayload" Handle="dialog" Modal="false" @attributes="BoundOpen" OnOpenChangeComplete="RecordOpenChangeComplete">
                 <DialogPortal KeepMounted="true">
-                    <DialogBackdrop Class="@Fades" data-testid="backdrop" />
-                    <DialogPopup Class="@Fades" aria-label="Dialog"><span data-testid="content">Content</span></DialogPopup>
+                    <DialogBackdrop ClassValue="state => Look(state.TransitionStatus)" data-testid="backdrop" />
+                    <DialogPopup ClassValue="state => Look(state.TransitionStatus)" aria-label="Dialog"><span data-testid="content">Content</span></DialogPopup>
                 </DialogPortal>
             </DialogRoot>
             break;
         case "alert-dialog":
             <AlertDialogRoot TPayload="NoPayload" Handle="alertDialog" @attributes="BoundOpen" OnOpenChangeComplete="RecordOpenChangeComplete">
                 <AlertDialogPortal KeepMounted="true">
-                    <AlertDialogPopup Class="@Fades" aria-label="Alert"><span data-testid="content">Content</span></AlertDialogPopup>
+                    <AlertDialogPopup ClassValue="state => Look(state.TransitionStatus)" aria-label="Alert"><span data-testid="content">Content</span></AlertDialogPopup>
                 </AlertDialogPortal>
             </AlertDialogRoot>
             break;
         case "drawer":
             <DrawerRoot TPayload="NoPayload" Handle="drawer" Modal="false" @attributes="BoundOpen" OnOpenChangeComplete="RecordOpenChangeComplete">
                 <DrawerPortal KeepMounted="true">
-                    <DrawerViewport><DrawerPopup Class="@Fades" aria-label="Drawer"><span data-testid="content">Content</span></DrawerPopup></DrawerViewport>
+                    <DrawerViewport><DrawerPopup ClassValue="state => Look(state.TransitionStatus)" aria-label="Drawer"><span data-testid="content">Content</span></DrawerPopup></DrawerViewport>
                 </DrawerPortal>
             </DrawerRoot>
             break;
         case "popover":
             <PopoverRoot TPayload="NoPayload" Handle="popover" @attributes="BoundOpen" OnOpenChangeComplete="RecordOpenChangeComplete">
                 <PopoverPortal KeepMounted="true">
-                    <PopoverPositioner><PopoverPopup Class="@Fades" aria-label="Popover"><span data-testid="content">Content</span></PopoverPopup></PopoverPositioner>
+                    <PopoverPositioner><PopoverPopup ClassValue="state => Look(state.TransitionStatus)" aria-label="Popover"><span data-testid="content">Content</span></PopoverPopup></PopoverPositioner>
                 </PopoverPortal>
             </PopoverRoot>
             break;
         case "menu":
             <MenuRoot TPayload="NoPayload" Handle="menu" @attributes="BoundOpen" OnOpenChangeComplete="RecordOpenChangeComplete">
                 <MenuPortal KeepMounted="true">
-                    <MenuPositioner><MenuPopup Class="@Fades" aria-label="Menu"><MenuItem data-testid="content">Content</MenuItem></MenuPopup></MenuPositioner>
+                    <MenuPositioner><MenuPopup ClassValue="state => Look(state.TransitionStatus)" aria-label="Menu"><MenuItem data-testid="content">Content</MenuItem></MenuPopup></MenuPositioner>
                 </MenuPortal>
             </MenuRoot>
             break;
         case "tooltip":
             <TooltipRoot TPayload="NoPayload" Handle="tooltip" @attributes="BoundOpen" OnOpenChangeComplete="RecordOpenChangeComplete">
                 <TooltipPortal KeepMounted="true">
-                    <TooltipPositioner><TooltipPopup Class="@Fades"><span data-testid="content">Content</span></TooltipPopup></TooltipPositioner>
+                    <TooltipPositioner><TooltipPopup ClassValue="state => Look(state.TransitionStatus)"><span data-testid="content">Content</span></TooltipPopup></TooltipPositioner>
                 </TooltipPortal>
             </TooltipRoot>
             break;
         case "preview-card":
             <PreviewCardRoot TPayload="NoPayload" Handle="previewCard" @attributes="BoundOpen" OnOpenChangeComplete="RecordOpenChangeComplete">
                 <PreviewCardPortal KeepMounted="true">
-                    <PreviewCardPositioner><PreviewCardPopup Class="@Fades"><span data-testid="content">Content</span></PreviewCardPopup></PreviewCardPositioner>
+                    <PreviewCardPositioner><PreviewCardPopup ClassValue="state => Look(state.TransitionStatus)"><span data-testid="content">Content</span></PreviewCardPopup></PreviewCardPositioner>
                 </PreviewCardPortal>
             </PreviewCardRoot>
             break;
@@ -77,7 +79,7 @@
             <SelectRoot TValue="string" @attributes="BoundOpen" OnOpenChangeComplete="RecordOpenChangeComplete">
                 <SelectTrigger aria-label="Select"><SelectValue /></SelectTrigger>
                 <SelectPortal>
-                    <SelectPositioner AlignItemWithTrigger="false"><SelectPopup Class="@Fades"><SelectItem TValue="string" Value="@("a")" data-testid="content">Content</SelectItem></SelectPopup></SelectPositioner>
+                    <SelectPositioner AlignItemWithTrigger="false"><SelectPopup ClassValue="state => Look(state.TransitionStatus)"><SelectItem TValue="string" Value="@("a")" data-testid="content">Content</SelectItem></SelectPopup></SelectPositioner>
                 </SelectPortal>
             </SelectRoot>
             break;
@@ -85,7 +87,7 @@
             <ComboboxRoot TValue="string" @attributes="BoundOpen" OnOpenChangeComplete="RecordOpenChangeComplete">
                 <ComboboxInput aria-label="Combobox" />
                 <ComboboxPortal KeepMounted="true">
-                    <ComboboxPositioner><ComboboxPopup Class="@Fades"><ComboboxList><ComboboxItem TValue="string" Value="@("a")" data-testid="content">Content</ComboboxItem></ComboboxList></ComboboxPopup></ComboboxPositioner>
+                    <ComboboxPositioner><ComboboxPopup ClassValue="state => Look(state.TransitionStatus)"><ComboboxList><ComboboxItem TValue="string" Value="@("a")" data-testid="content">Content</ComboboxItem></ComboboxList></ComboboxPopup></ComboboxPositioner>
                 </ComboboxPortal>
             </ComboboxRoot>
             break;
@@ -98,21 +100,21 @@
                     </NavigationMenuItem>
                 </NavigationMenuList>
                 <NavigationMenuPortal KeepMounted="true">
-                    <NavigationMenuPositioner><NavigationMenuPopup Class="@Fades"><NavigationMenuViewport /></NavigationMenuPopup></NavigationMenuPositioner>
+                    <NavigationMenuPositioner><NavigationMenuPopup ClassValue="state => Look(state.TransitionStatus)"><NavigationMenuViewport /></NavigationMenuPopup></NavigationMenuPositioner>
                 </NavigationMenuPortal>
             </NavigationMenuRoot>
             break;
         case "collapsible":
             <CollapsibleRoot @attributes="BoundOpen">
                 <CollapsibleTrigger>Collapsible</CollapsibleTrigger>
-                <CollapsiblePanel KeepMounted="true" Class="@Fades"><span data-testid="content">Content</span></CollapsiblePanel>
+                <CollapsiblePanel KeepMounted="true" ClassValue="state => Look(state.TransitionStatus)"><span data-testid="content">Content</span></CollapsiblePanel>
             </CollapsibleRoot>
             break;
         case "accordion":
             <AccordionRoot TValue="string" Value="@(IsOpen ? s_first : s_none)">
                 <AccordionItem TValue="string" Value="@("a")">
                     <AccordionHeader><AccordionTrigger>Item</AccordionTrigger></AccordionHeader>
-                    <AccordionPanel KeepMounted="true" Class="@Fades"><span data-testid="content">Content</span></AccordionPanel>
+                    <AccordionPanel KeepMounted="true" ClassValue="state => Look(state.TransitionStatus)"><span data-testid="content">Content</span></AccordionPanel>
                 </AccordionItem>
             </AccordionRoot>
             break;
@@ -120,7 +122,7 @@
             <TabsRoot TValue="string" Value="@(IsOpen ? "b" : "a")">
                 <TabsList><TabsTab TValue="string" Value="@("a")">A</TabsTab><TabsTab TValue="string" Value="@("b")">B</TabsTab></TabsList>
                 <TabsPanel TValue="string" Value="@("a")">First</TabsPanel>
-                <TabsPanel TValue="string" Value="@("b")" KeepMounted="true" Class="@Fades"><span data-testid="content">Content</span></TabsPanel>
+                <TabsPanel TValue="string" Value="@("b")" KeepMounted="true" ClassValue="state => Look(state.TransitionStatus)"><span data-testid="content">Content</span></TabsPanel>
             </TabsRoot>
             break;
     }
@@ -137,7 +139,7 @@
     private readonly TooltipHandle<NoPayload> tooltip = new();
     private readonly PreviewCardHandle<NoPayload> previewCard = new();
 
-    private string? Fades => QueryFlag("animated") == true ? "fades" : null;
+    private string Look(TransitionStatus? status) => $"{(QueryFlag("animated") == true ? "fades" : null)} status-{status?.ToString() ?? "None"}";
 
     private bool IsOpen => BoundOpen?["Open"] is true;
 
@@ -157,6 +159,12 @@
     {
         await Handle.Open();
         await Handle.Close();
+    }
+
+    private async Task AgainAsync()
+    {
+        await Handle.Close();
+        await Handle.Open();
     }
 
     // Behind the yield no event is dispatched, so each StateHasChanged renders at once.

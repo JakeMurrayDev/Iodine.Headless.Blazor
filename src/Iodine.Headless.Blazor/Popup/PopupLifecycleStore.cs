@@ -47,6 +47,10 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
     // Whether the application closed the popup by its own Open, which leaves the requested open state as it was.
     private bool closedByParameter;
 
+    // TakeBackClose: whether the last close has reached no render-batch boundary, and the transition status it replaced.
+    private bool closePending;
+    private TransitionStatus? statusBeforeClose;
+
     /// <summary>Occurs when the store needs a render-batch boundary that no part's render will bring: the root renders.</summary>
     public event Action? BoundaryRequested;
 
@@ -569,7 +573,7 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
         }
 
         TState current = State;
-        PopupLifecycleState lifecycle = WithTransition(current.Lifecycle, next.Lifecycle);
+        PopupLifecycleState lifecycle = WithTransition(current.Lifecycle, TakeBackClose(current.Lifecycle, next.Lifecycle));
         if (lifecycle != next.Lifecycle)
         {
             next = TState.WithLifecycle(next, lifecycle);
@@ -653,7 +657,11 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
     }
 
     /// <summary>Records that a render-batch boundary was reached, which ends the batch a coalesced close travels in.</summary>
-    private protected void MarkBatchBoundary() => boundaryRevision = openChangeRevision;
+    private protected void MarkBatchBoundary()
+    {
+        boundaryRevision = openChangeRevision;
+        closePending = false;
+    }
 
     /// <summary>Runs the unmount action an open popup's request left for the boundary, if the popup is now closed.</summary>
     /// <returns>A task that completes when the unmount cleanup has run, or at once when there is none.</returns>
@@ -667,6 +675,27 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
         unmountPending = false;
         PopupLifecycleState lifecycle = State.Lifecycle;
         return !lifecycle.EffectiveOpen && lifecycle.Mounted ? RunUnmountAsync() : Task.CompletedTask;
+    }
+
+    // TRN-STA-09's note of 2026-12-30: React commits a close and a reopen of one batch as no change. Here the close has written its ending status,
+    // which the page clears a frame after the reopen where it has shown that close. Before a boundary no page has answered for it.
+    private PopupLifecycleState TakeBackClose(in PopupLifecycleState current, in PopupLifecycleState next)
+    {
+        if (current.EffectiveOpen == next.EffectiveOpen)
+        {
+            return next;
+        }
+
+        if (!next.EffectiveOpen)
+        {
+            closePending = true;
+            statusBeforeClose = current.TransitionStatus;
+            return next;
+        }
+
+        bool takenBack = closePending && next.Mounted && next.TransitionStatus == TransitionStatus.Ending;
+        closePending = false;
+        return takenBack ? next with { TransitionStatus = statusBeforeClose } : next;
     }
 
     // TRN-ALG-01 evaluated at the write that flips the effective open state (useTransitionStatus at render; the Collapsible

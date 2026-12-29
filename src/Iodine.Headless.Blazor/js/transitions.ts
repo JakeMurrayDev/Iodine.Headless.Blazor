@@ -1310,8 +1310,10 @@ function attachHandle(
       twin.report('OnTransitionComplete', { open: false, revision: revision.stamp(false) });
       return;
     }
-    twin.report('OnStatusChange', { status: statusToLiteral(status), mounted: state.mounted });
+    reportStatus();
   };
+
+  const reportStatus = () => twin.report('OnStatusChange', { status: statusToLiteral(reported.status), mounted: reported.mounted });
 
   const completeClose = () => {
     if (!machine.open && machine.mounted) {
@@ -1445,6 +1447,14 @@ function attachHandle(
     return ended;
   };
 
+  // ADR 04 Amendments 2026-12-30: C# closed and reopened the part in two batches this element applied in one task. It holds the ending status of
+  // that close, which the machine never had and so never clears.
+  const reportReopen = ({ twice }: OpenInputChange): void => {
+    if (twice && machine.open && openInput()) {
+      reportStatus();
+    }
+  };
+
   // A completion C# dropped stands when no open change was applied since and its side still holds: C# counted a change
   // the page never showed (two in one render, or two batches the page applied in one task). An exit of `externalExit` ends with its part's.
   const reportAgain = (unseen = false) => {
@@ -1478,6 +1488,7 @@ function attachHandle(
         if (change.twice && open === inputOpen) {
           revision.changedBack();
         }
+        reportReopen(change);
         applyOpen();
         reportAgain(hideUnseen(unseen));
       });
@@ -1542,7 +1553,11 @@ function attachHandle(
       // The count is C#'s after every batch applied so far. One that says closed and mounted waits for an exit, which this element may have ended,
       // or never have started.
       const count = options.openRevision ?? 0;
-      const unseen = stopObserving !== null && isUnseen(stopObserving.take());
+      const change = stopObserving?.take() ?? null;
+      const unseen = change !== null && isUnseen(change);
+      if (change !== null) {
+        reportReopen(change);
+      }
       if (options.mounted && !namesOpen(count)) {
         revision.resyncAt(count, applyOpen);
       } else {

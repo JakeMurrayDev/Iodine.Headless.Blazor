@@ -1560,6 +1560,49 @@ describe('a reopen and a close in one task behind a dropped exit completion', ()
   });
 });
 
+// ADR 04 Amendments 2026-12-30: C# closed and reopened a part in two batches of one task, and holds the ending status of that close.
+describe('a close and a reopen the page never saw apart', () => {
+  const close = (element: HTMLElement): void => element.removeAttribute('data-open');
+  const open = (element: HTMLElement): void => element.setAttribute('data-open', '');
+
+  it.each([
+    ['settled', false, { status: null, mounted: true }],
+    ['settled, with the idle status', true, { status: 'idle', mounted: true }],
+  ] as const)('port: an open part says its status again: %s', async (_, enableIdleState, status) => {
+    const fake = createFakeTwin();
+    const element = createElement();
+    open(element);
+    attachTo(element, fake, { open: true, mounted: true, openSelector: '[data-open]', enableIdleState, status: enableIdleState ? 'idle' : null });
+    await flushTasks();
+    const before = fake.reported('OnStatusChange').length;
+
+    close(element);
+    open(element);
+    await flushTasks();
+
+    expect(fake.reported('OnStatusChange').slice(before)).toEqual([status]);
+    expect(element.hasAttribute('data-ending-style')).toBe(false);
+  });
+
+  it('port: a part closed and reopened in two tasks reports each status once', { tags: ['coverage'] }, async () => {
+    globalThis.BASE_UI_ANIMATIONS_DISABLED = false;
+    const fake = createFakeTwin();
+    const element = createElement(() => [createAnimation().animation]);
+    open(element);
+    attachTo(element, fake, { open: true, mounted: true, openSelector: '[data-open]' });
+    await flushTasks();
+
+    close(element);
+    await flushTasks();
+    open(element);
+    await flushTasks();
+    runFrame();
+    await flushTasks();
+
+    expect(fake.reported('OnStatusChange')).toEqual([{ status: 'ending', mounted: true }, { status: null, mounted: true }]);
+  });
+});
+
 // ADR 04 Amendments 2026-12-29, "an open and a close the page never showed" (the second review's L1): a kept popup whose last exit C# had accepted
 // opened and closed in one handler, or in two batches of one task. C# waited for the exit of a popup the page had never opened.
 describe('an open and a close the page never showed', () => {
