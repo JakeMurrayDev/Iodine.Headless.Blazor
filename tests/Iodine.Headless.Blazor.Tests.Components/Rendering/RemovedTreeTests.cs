@@ -120,6 +120,22 @@ public sealed class RemovedTreeTests
     public Task A_prerendered_tree_asks_the_page_for_nothing(string change) =>
         PrerenderAsync(s_mounts.Select(static mount => (mount.Key, mount.Value.Family, Parameters(mount.Value.Parameters))), change);
 
+    // The same amendment: a page that waits for its data, and then opens its drawer.
+    [Theory(DisplayName = "port: a popup that opens or closes while its page is prerendered asks the page for nothing")]
+    [Trait("Requirement", "ADR16-11")]
+    [InlineData("opens")]
+    [InlineData("closes")]
+    public Task A_popup_that_changes_while_prerendered_asks_the_page_for_nothing(string change) =>
+        PrerenderAsync(
+            s_mounts.Where(static mount => mount.Value.Parameters.Any(static pair => pair.Name is "DefaultOpen")).Select(mount =>
+            {
+                Dictionary<string, object> root = Parameters(mount.Value.Parameters);
+                root.Remove("DefaultOpen");
+                root["Open"] = change is "closes";
+                return (mount.Key, mount.Value.Family, root);
+            }),
+            change);
+
     // The review of the lost answers, 2026-12-17: Blazor sends no call again after a connection that dropped, and cancels it once
     // its time limit has passed. Most parts kept the lost attach, and the parts of a popup that wait for one another never came
     // to theirs. A lost attach itself is still not sent again (`docs/_qa-notes.md`).
@@ -990,7 +1006,7 @@ public sealed class RemovedTreeTests
         }
     }
 
-    // A page that waits once while it is prerendered, and then takes the tree away.
+    // A page that waits once while it is prerendered, and then opens or closes its popup, or takes the tree away.
     private sealed class PrerenderedTree : ComponentBase
     {
         private bool waited;
@@ -1019,7 +1035,7 @@ public sealed class RemovedTreeTests
 
             builder.OpenComponent<RemovableTree>(0);
             builder.AddComponentParameter(1, nameof(RemovableTree.Family), Family);
-            builder.AddComponentParameter(2, nameof(RemovableTree.Root), Root);
+            builder.AddComponentParameter(2, nameof(RemovableTree.Root), waited && Change is ("opens" or "closes") ? new Dictionary<string, object>(Root, StringComparer.Ordinal) { ["Open"] = Change is "opens" } : Root);
             builder.CloseComponent();
         }
     }
