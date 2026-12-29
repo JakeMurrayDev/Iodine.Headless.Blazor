@@ -254,6 +254,27 @@ async function expectRan(page: Page, ran: string, delay: number): Promise<void> 
   expect(await log.textContent()).toBe(ran);
 }
 
+// ADR 04 Amendments 2026-12-30, "a Space that waits on a trigger that is no native button": its click comes as the Space comes up, also of one that
+// goes on with a search. Behind a letter that waited for the list the Space opened nothing, or opened the list ahead of the letter.
+for (const { pace, delay } of [
+  { pace: 30, delay: 100 },
+  { pace: 120, delay: 100 },
+  { pace: 120, delay: 300 },
+  // The Space comes later than the reset time of the search.
+  { pace: 800, delay: 300 },
+]) {
+  test(`port: select-div: m Space ArrowDown Enter, ${pace} ms a key, ${delay} ms one way`, async ({ page, mode }) => {
+    test.skip(mode === 'wasm', 'no circuit');
+    const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay });
+    await popupScripts(page);
+    await page.locator('#select-div').focus();
+    await pressKeys(page, 'select-div', 'm Space ArrowDown Enter', pace, delay);
+    await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS.closed);
+    await expectRan(page, 'Manila Paris', delay);
+    await expectNoProblems(page, scenario);
+  });
+}
+
 // The review's finding 1 (ADR 04 Amendments 2026-12-21): an Escape on a list that an arrow or a press opened again closes it,
 // as in Base UI, and changes no value; CMB-KEY-05's clear is the closed list's. On Server the input's own update, which says
 // the list is mounted, comes two round trips after the key, one after the render that shows the list open, and an Escape

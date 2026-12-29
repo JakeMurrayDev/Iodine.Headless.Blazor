@@ -863,6 +863,30 @@ describe('typeahead before the list attaches (port)', () => {
     ])('port: %j ends as where the list is there: what follows the Escape waits for the end of the close', async (keys, end) => {
       expect(await both(keys)).toEqual([end, end]);
     });
+
+    it.each([
+      // Later than the reset time.
+      [['b', 800, ' '], { matched: ['Berlin'], chosen: [], open: 'Berlin' }],
+      [['l', ' '], { matched: ['Lima'], chosen: [], open: 'Lima' }],
+      [['l', ' ', 'ArrowDown', 'Enter'], { matched: ['Lima'], chosen: ['Lisbon'], open: false }],
+      [['z', ' ', 'ArrowDown', 'Enter'], { matched: [], chosen: ['Lima'], open: false }],
+      // The Space belongs to the search in the list that opens.
+      [['Enter', 'l', ' ', 'Enter'], { matched: [], chosen: ['Lima'], open: false }],
+      // The second opens the list again, and the Space chooses in it.
+      [['b', 'Enter', 'Escape', 'Enter', ' '], { matched: ['Berlin'], chosen: ['Berlin'], open: false }],
+      [['b', 'Enter', 'Escape', ' ', 'ArrowDown', ' '], { matched: ['Berlin'], chosen: ['Lima'], open: false }],
+    ])('port: %j ends as where the list is there, on a trigger that is no native button: each Space opens the list once', async (keys, end) => {
+      expect(await both(keys, false)).toEqual([end, end]);
+    });
+
+    it.each([
+      [['b', 800, ' '], true],
+      [['b', 800, ' '], false],
+      [['b', 'Enter', 'Escape', ' '], true],
+      [['b', 'Enter', 'Escape', ' '], false],
+    ])('port: %j, with the Space down until the list has opened, opens it once (native button: %s)', async (keys, native) => {
+      expect(await press(keys, { synchronous, late: true, native, holdsLast: true })).toEqual({ matched: ['Berlin'], chosen: [], open: 'Berlin' });
+    });
   });
 
   // Blazor applies the list's order from a render, and what C# changes in that call renders behind it: the list opened without the letter's index.

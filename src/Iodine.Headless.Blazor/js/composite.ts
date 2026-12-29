@@ -47,6 +47,7 @@ import {
   holdKeysBehindReturn,
   holdTabBackBehindLeave,
   holdKeysFrom,
+  isHeldKeyRun,
   isInPopupTree,
   isOpenTakenBack,
   isSessionCloseInFlight,
@@ -71,6 +72,7 @@ import {
   releaseSession,
   requestListClose,
   requestListOpen,
+  runAheadOfHeldKeys,
   runKeysAtFocus,
   setEscapeKeyHolder,
   setTypeaheadWitness,
@@ -4565,7 +4567,7 @@ const opensBehindCharacters = (state: ListState): boolean => holdsClosed(state) 
 const canOpenBehindCharacters = (state: ListState): boolean => opensBehindCharacters(state) || (holdsClosed(state) && state.heldKeys.some(({ event }) => event.key === ' '));
 
 // Whether a key a closed list held is a Space whose search has ended by its turn, as its letters matched nothing: it is the trigger's own
-// then, and opens the list. Only the items tell. Another element than a native button has made its click as the key came up.
+// then, and opens the list. Only the items tell. On another element than a native button each Space opens it, as in Base UI (runKeys).
 const opensAsTrigger = (state: ListState, { handle, event, typeahead, opensNothing }: HeldKey): boolean =>
   typeahead && event.key === ' ' && !state.heldOpen && state.typeahead.text === '' && opensNothing !== true && isButtonElement(handle.element);
 
@@ -4585,7 +4587,7 @@ function holdBehindCharacters(state: ListState, handle: ListHandle, event: Keybo
   event.preventDefault();
   event.stopImmediatePropagation();
   if (event.key === ' ') {
-    preventSpaceClick(handle.element);
+    preventSpaceClick(handle.element, event);
   }
   const run = (held: KeyboardEvent): void => {
     if (state.heldOpen && state.floating !== null) {
@@ -4974,8 +4976,8 @@ function holdKey(state: ListState, handle: ListHandle, dispatch: KeyDispatch, ru
   if (kind.prevent) {
     stopDispatch(dispatch);
   }
-  if (!open && event.key === ' ' && isButtonElement(handle.element)) {
-    preventSpaceClick(handle.element);
+  if (event.key === ' ') {
+    preventSpaceClick(handle.element, event);
   }
   if (pushHeldKey(state, { handle, event, run, followers: [], typeahead: kind.typeahead }) && open && activatesItem(event)) {
     // A Space behind letters that match nothing is the item's: only the items tell.
@@ -5030,20 +5032,33 @@ function replayOn(target: HTMLElement, state: ListState, event: KeyboardEvent): 
   } else if (runs && key === 'Enter' && (isButtonElement(target) || isValidLinkElement(target))) {
     // Enter on a native button or a link is the browser's own click, which a dispatched key does not make.
     target.click();
-  } else if (runs && key === ' ' && (isButtonElement(target) || hasButtonHandle(target))) {
+  } else if (runs && key === ' ' && isButtonElement(target)) {
     // So is a Space's, whose keyup the hold prevented (preventSpaceClick). An item prevents the keydown: it acts on that.
     target.click();
+  } else if (key === ' ' && !wasActivated(again) && !elementsOf(state).includes(target)) {
+    releaseSpace(target, event);
+  }
+}
+
+// The keyup of a held Space on a trigger that is no native button: `button.ts` prevents the keydown there, and makes the click on this one.
+function releaseSpace(target: HTMLElement, event: KeyboardEvent): void {
+  if (hasButtonHandle(target)) {
+    const { key, code, location, shiftKey } = event;
+    const up = new (ownerWindow(target).KeyboardEvent)('keyup', { key, code, location, shiftKey, bubbles: true, cancelable: true, composed: true });
+    // The person can still have the key down: what waits for that keyup leaves this one alone.
+    runAheadOfHeldKeys(up);
+    target.dispatchEvent(up);
   }
 }
 
 // A trigger's Space click comes with the keyup: a native button's own, which a browser may make although the keydown was
 // prevented (useButton.ts prevents that keyup too), and the one `button.ts` makes on any other element. The keyup goes to
 // the document, as the focus may have moved by then. The next press of Space has a keyup of its own: the one of a key held
-// for a second time can have come before.
-function preventSpaceClick(button: Element): void {
+// for a second time can have come before. A Space can run while the person still has it down: the events it runs with pass here.
+function preventSpaceClick(button: Element, held: KeyboardEvent): void {
   const doc = ownerDocument(button);
   const onKey = (event: KeyboardEvent): void => {
-    if (event.key !== ' ' || (event.type === 'keydown' && (event.repeat || replayedKeys.has(event)))) {
+    if (event.key !== ' ' || (event.type === 'keydown' && (event.repeat || replayedKeys.has(event))) || (isHeldKeyRun(event) && !isHeldKeyRun(held))) {
       return;
     }
     doc.removeEventListener('keyup', onKey, true);
@@ -5190,7 +5205,7 @@ function followsFocusIntoList(state: ListState, handle: ListHandle, event: Keybo
   event.preventDefault();
   event.stopImmediatePropagation();
   if (event.key === ' ') {
-    preventSpaceClick(element);
+    preventSpaceClick(element, event);
   }
   settleHighlight(state, handle);
   replayOnHighlight(state, event);
@@ -5210,7 +5225,7 @@ function goesAheadOfFocus(state: ListState, handle: ListHandle, event: KeyboardE
   event.preventDefault();
   event.stopImmediatePropagation();
   if (event.key === ' ') {
-    preventSpaceClick(element);
+    preventSpaceClick(element, event);
   }
   replayOnHighlight(state, event);
   return true;
@@ -5277,7 +5292,7 @@ function holdPressedKey(state: ListState, handle: ListHandle, event: KeyboardEve
   event.preventDefault();
   event.stopImmediatePropagation();
   if (!isFloating && event.key === ' ') {
-    preventSpaceClick(handle.element);
+    preventSpaceClick(handle.element, event);
   }
   if (pushHeldKey(state, { handle, event, run: (held) => (state.heldOpen ? replayOnHighlight(state, held) : replayOn(handle.element, state, held)), followers: [], typeahead }) && activates) {
     state.heldForEnter = state.heldKeys.length;
@@ -5363,6 +5378,10 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
       replayOn(key.handle.element, state, key.event);
     } else {
       key.run?.(key.event);
+      if (key.typeahead && key.event.key === ' ' && !state.heldOpen && key.opensNothing !== true && !isButtonElement(key.handle.element)) {
+        // On any other trigger the Space opens the list as it comes up, also where it went on with a search.
+        releaseSpace(key.handle.element, key.event);
+      }
     }
     for (const follower of key.followers) {
       follower(state.heldOpen);

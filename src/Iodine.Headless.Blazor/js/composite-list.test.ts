@@ -3571,9 +3571,9 @@ describe('list navigation rows without a Base UI title (port)', () => {
   // The review of the scenario suite, 2026-12-16: the first keys after the one that opens the list come inside the request's
   // round trip, while the session is still closed. An arrow key asked for the open again and Enter took it back.
   describe('the keys pressed on a trigger whose open awaits C#', () => {
-    const pending = (list: ListHarnessOptions['list'] = {}, container?: HTMLElement): { harness: ListHarness; chosen: string[]; commit: (then?: () => void) => void } => {
+    const pending = (list: ListHarnessOptions['list'] = {}, container?: HTMLElement, reference?: HTMLElement): { harness: ListHarness; chosen: string[]; commit: (then?: () => void) => void } => {
       let hold = true;
-      const harness = app({ list, ...(container ? { container } : {}), session: { onOpenChange: (open, details) => (hold && open ? details.cancel() : undefined) } });
+      const harness = app({ list, ...(container ? { container } : {}), ...(reference ? { reference } : {}), session: { onOpenChange: (open, details) => (hold && open ? details.cancel() : undefined) } });
       // The request's commit has not arrived yet, so C# has not answered it either.
       harness.popup.answering = false;
       const chosen: string[] = [];
@@ -5386,6 +5386,41 @@ describe('list navigation rows without a Base UI title (port)', () => {
       await waitFor(() => {
         expect(chosen).toEqual(['item-1']);
       });
+    });
+
+    describe('on a trigger that is no native button, whose click comes as the Space comes up', () => {
+      const otherTrigger = (): HTMLElement => {
+        const trigger = document.createElement('div');
+        trigger.tabIndex = 0;
+        document.body.append(trigger);
+        return trigger;
+      };
+      const release = (trigger: HTMLElement): void => void trigger.dispatchEvent(new KeyboardEvent('keyup', { key: ' ', bubbles: true, cancelable: true, composed: true }));
+
+      it.each(open.flatMap(([title, request]) => ['before', 'behind'].map((when) => [title, when, request] as const)))(
+        'port: after %s a Space that comes up %s its turn asks once for the open C# declined',
+        async (_, when, request) => {
+          const trigger = otherTrigger();
+          const { harness, commit } = pending({ selectedIndex: 0 }, undefined, trigger);
+          attachButton(trigger, JSON.stringify({ native: false, disabled: false, composite: false }), createFakeTwin().twin);
+          request(harness);
+          keyDown(trigger, ' ');
+          if (when === 'before') {
+            release(trigger);
+          }
+          const asked = harness.popup.changes.length;
+          harness.popup.updateSession({ session: { answered: 1, ran: Number.MAX_SAFE_INTEGER } });
+          if (when === 'behind') {
+            release(trigger);
+          }
+          expect(harness.popup.changes.slice(asked).map((change) => change.open)).toEqual([true]);
+
+          commit();
+          await settle();
+          // The request, and C#'s open.
+          expect(harness.popup.changes.slice(asked).map((change) => change.open)).toEqual([true, true]);
+        },
+      );
     });
 
     // The independent review of 2026-12-23: a focus that came back from Blazor's dialog of a lost connection closed the Select C#
