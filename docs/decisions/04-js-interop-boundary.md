@@ -2915,3 +2915,23 @@ Tests: [L3] `menu-filter.test.ts` "port: on Server a text no key typed comes beh
 - *Where C# holds an empty text when it answers the press, the page's text goes too,* and the lost letters are not sent again. A press that was lost itself still leaves them, and they are sent again.
 
 Tests: [L3] `menu-filter.test.ts`, "where the connection drops": "port: on Server a letter lost behind the edit that emptied the text goes with a press on it", red before. Found by the review's random comparison with composed texts added. (Commit `5cdc5ecd2`.)
+
+**2026-12-30, two picks around a second press (every press behind a choice; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-29, "a value picked ahead of a held press". The page kept one value for each `select`, behind the first press that waited. A person who pressed "Apply", picked b, pressed "Reset" and picked c found a: c was put back behind "Apply", and "Reset" ran last.
+
+- *Each value is kept behind the last press made before it,* also where a key moves the select. The page hears of b, of the Reset and of c, in the person's order.
+- *A value picked before the Reset alone still gives way to it,* and so does a colour whose picker the press on "Reset" closes: the browser tells of that change only then.
+- *What stays:* b picked again behind the Reset. The select shows b already, so the browser tells of nothing.
+
+Tests: [L3] `held-press.test.ts` "with a second button pressed behind the first": "port: on Server a value picked before it is told before it, and one picked behind it, in the select %s, stays" (`pressed`, `moved by a key`), red before, and "port: on Server a value picked behind both is told behind both", "port: on Server a value picked between them gives way to the second, %s" (two) and "port: on Server a color whose picker the second press closes gives way to that press" (controls); [L4] `held-presses.spec.ts` "port: a value picked in a native select behind a second button stays, and the one picked before that button is told before it" (`@coverage-wasm`), red before 5 of 5 in Chromium, Firefox and WebKit. (Commit `8b6b2e254`.)
+
+**2026-12-30, a submission a waiting press makes (FRM-EVT-01; Server; not in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-29, "two submissions of one form always both go". Behind a held "Save" a person pressed a plain button and then "Draft", and the application asked for a submission with `requestSubmit()`. "Draft" waited as a press. When the page made it, its submission found the application's in the line and went behind it: Save, the application's, Draft. The later one is the one that counts for the library's `Form` and for a form the browser navigates with.
+
+- *A submission has the place of the press that makes it,* also where C# answers only after the bound.
+
+Tests: [L3] `held-submit.test.ts` "port: a button's submission pressed behind another button stays ahead of one the application asks for after it" and "port: and so it does where C# answers after the bound", red before; [L4] `form.submit.spec.ts` "port: number: End 7, the submit button, a plain button, the draft's and a submission the application asks for: the form sends them in this order" (`@coverage-wasm`), red before 5 of 5. (Commit `eee248d53`.)
+
+**2026-12-30, a text typed behind a button that waits for a submission (every form with a NumberField, an OtpField, a Combobox or a Select; Server; also before this round; not changed; settled by the fix, not by the owner, who may overturn it).** Extends 2026-12-25, "what comes behind a submission that waits": texts and native selects wait for nothing. A person typed a number, pressed "Save", then a plain "Clear", and typed into another text, all before C# had answered. "Clear" runs once the form has gone, and takes the new text with it. On WebAssembly the text stays.
+
+- *The text is not put back.* The application has heard of it by then. Told again, it could do the same thing twice, as a list that adds an entry on `change` does. Kept from the application until "Clear" has run, the text would come behind the <kbd>Enter</kbd> or the leaving of the field that was meant for it, and one the application had just taken and cleared would come back.
+- *A pick in a native select or a colour input could be kept,* as behind a held press. That code would then come with every field that holds a submission, for something a person can do only in the time the server takes to answer.
+- It is in the known limitations.
