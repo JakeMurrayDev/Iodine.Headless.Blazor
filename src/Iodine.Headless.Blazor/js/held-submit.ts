@@ -515,10 +515,12 @@ function watch(root: EventTarget, win: Window): FieldTree {
     // ADR 04 Amendments 2026-12-29, "a key released once the submission has gone": the browser never had its keydown, so its repeats and its release
     // are made again too. A keydown that is no repeat means that the page never heard the release.
     const { type } = event;
-    const { key, repeat } = event as KeyboardEvent;
-    let held = type.startsWith('key') ? keys.get(key) : undefined;
+    const { key, code, repeat } = event as KeyboardEvent;
+    // The place on the keyboard: a letter goes up under another name where Shift was let go before it.
+    const place = code || key;
+    let held = type.startsWith('key') ? keys.get(place) : undefined;
     if (held !== undefined && !repeat) {
-      keys.delete(key);
+      keys.delete(place);
       held = type === 'keyup' ? held : undefined;
     }
     const isElsewhere = !isElement(target) || isInConnectionDialog(target) || target.closest(TEXTS) !== null;
@@ -531,7 +533,7 @@ function watch(root: EventTarget, win: Window): FieldTree {
     }
     if (type === 'keydown') {
       held ??= { target, prevented: false };
-      keys.set(key, held);
+      keys.set(place, held);
     }
     const step = held;
     line.push({ type, run: () => void (step !== undefined ? pressAgain(event as KeyboardEvent, target, step) : makeAgain(event, target)) });
@@ -539,8 +541,14 @@ function watch(root: EventTarget, win: Window): FieldTree {
       runLine();
     }
   };
+  // A window without the focus hears no release.
+  const onBlur = () => {
+    keys.clear();
+    runLine();
+  };
   const listen = (on: boolean) => {
     const change = on ? 'addEventListener' : 'removeEventListener';
+    win[change]('blur', onBlur);
     for (const type of ['keydown', 'pointerdown', 'focusin']) {
       root[change](type, onLeave, true);
     }
@@ -669,6 +677,7 @@ function watch(root: EventTarget, win: Window): FieldTree {
       win.cancelAnimationFrame(frameOfPress);
       frameOfPress = 0;
       stopped = true;
+      keys.clear();
       check();
     },
   };

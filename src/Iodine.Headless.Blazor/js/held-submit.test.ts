@@ -968,6 +968,47 @@ describe('held-submit: what comes behind a held submit', () => {
       expect(heard).toEqual(['keydown', 'keyup', 'keydown', 'keyup']);
     });
 
+    /** The types of the listeners on the window, as they come and go. */
+    function windowListeners(): () => string[] {
+      const live = new Map<unknown, string[]>();
+      const { addEventListener, removeEventListener } = window;
+      vi.spyOn(window, 'addEventListener').mockImplementation((type: string, listener: unknown, options?: unknown) => {
+        live.set(listener, [...(live.get(listener) ?? []).filter((other) => other !== type), type]);
+        addEventListener.call(window, type, listener as EventListener, options as boolean);
+      });
+      vi.spyOn(window, 'removeEventListener').mockImplementation((type: string, listener: unknown, options?: unknown) => {
+        live.set(listener, (live.get(listener) ?? []).filter((other) => other !== type));
+        removeEventListener.call(window, type, listener as EventListener, options as boolean);
+      });
+      return () => [...live.values()].flat();
+    }
+
+    // Shift+A with Shift let go first says `A` and then `a`. A window that loses the focus hears no release at all.
+    it.each([
+      ['comes under another name', (own: Element) => own.dispatchEvent(new KeyboardEvent('keyup', { key: 'a', code: 'KeyA', bubbles: true, cancelable: true, composed: true }))],
+      ['never comes, as the window lost the focus', () => window.dispatchEvent(new FocusEvent('blur'))],
+      ['never comes', () => {}],
+    ])('port: a key whose release %s leaves no listener behind once the field has gone', async (release, end) => {
+      const number = add('number', 'a');
+      const heard = recordPosts();
+      const own = control(button(), heard);
+      const listeners = windowListeners();
+      number.type('7');
+      press();
+      own.dispatchEvent(new KeyboardEvent('keydown', { key: 'A', code: 'KeyA', shiftKey: true, bubbles: true, cancelable: true, composed: true }));
+      end(own);
+      number.answer();
+      await settled();
+      await settled();
+      if (release !== 'never comes') {
+        expect(listeners()).toEqual([]);
+      }
+
+      number.handle.dispose();
+      await settled();
+      expect(listeners()).toEqual([]);
+    });
+
     it('port: two keys that overlap keep their own prevented defaults', async () => {
       const number = add('number', 'a');
       const heard = recordPosts();
