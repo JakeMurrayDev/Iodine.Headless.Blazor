@@ -1416,6 +1416,8 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // to the trigger, where in Base UI it was by the next key, and C#'s answer can be here before the page knows which of the two it is.
   const closedAround = (): InteractionSession | null =>
     popupAround !== null && !popupAround.open && lastEnter !== null && heldEnters.length === 0 && !isListKeyHeld(element, lastEnter) ? popupAround : null;
+  // Whether the mouse is down on an item, whose click drops the keys that wait (`dropKeysBeforeItem`).
+  let pressesItem = false;
   const awaitsReturn = (): boolean => {
     if (left !== null || closedAround() === null || fadedBehind === lastEnter) {
       return false;
@@ -1430,7 +1432,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       // The keys behind the one the application answered by disabling the input reach nothing in Base UI.
       waitingKeys = [];
     }
-    if (running || waitingKeys.length === 0 || awaitsReturn() || !canRun(waitingKeys[0]!, null)) {
+    if (running || waitingKeys.length === 0 || pressesItem || awaitsReturn() || !canRun(waitingKeys[0]!, null)) {
       return;
     }
     // The list has moved its highlight, and an Enter chooses the item the input names, which C# renders.
@@ -2065,16 +2067,31 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       leaveBehindKeys();
     }
   };
-  // A press on an item while keys wait chooses that item; run behind the press, the keys would edit or replace the choice. A finger can
-  // scroll the list instead, so its press is the click of a tap.
+  // A press on an item while keys wait chooses that item; run behind the press, the keys would edit or replace the choice. The click is what
+  // chooses: a finger can scroll the list instead, and a mouse can leave the item, so until the button is up again the keys only pause.
   let tapsItem = false;
-  const dropKeysBeforeItem = (target: Element | null): void => {
+  // Whether a click there chooses an item. One on a label, on the list's padding or scrollbar, on a disabled item or on an item's link does not.
+  const choosesItem = (target: Element | null): boolean => {
     const list = options.listId ? doc.getElementById(options.listId) : null;
-    if (waitingKeys.length > 0 && !awaitsEnter() && list !== null && contains(list, target)) {
+    const item = list === null ? null : itemOf(list, target);
+    return item !== null && !options.readOnly && !item.hasAttribute('data-disabled') && item.getAttribute('aria-disabled') !== 'true' && !closest(target, 'a')?.getAttribute('href');
+  };
+  const dropKeysBeforeItem = (target: Element | null): void => {
+    if (waitingKeys.length > 0 && !awaitsEnter() && choosesItem(target)) {
       dropKeys();
       fillAwaited = false;
     }
   };
+  const onPressEnd = (): void => {
+    stopPressEnd();
+    // The click comes in the same task.
+    setTimeout(() => {
+      tapsItem = pressesItem = false;
+      runWaitingKeys();
+      lookAgain();
+    }, 0);
+  };
+  const stopPressEnd = (): void => ['pointerup', 'pointercancel'].forEach((type) => doc.defaultView?.removeEventListener(type, onPressEnd, true));
   const onPointerDownCapture = (event: PointerEvent): void => {
     notePressed(event);
     const pressed = getTarget(event) as Element | null;
@@ -2086,8 +2103,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       cameBack = null;
     }
     tapsItem = event.pointerType === 'touch';
-    if (!tapsItem) {
-      dropKeysBeforeItem(pressed);
+    if (!tapsItem && event.button === 0 && waitingKeys.length > 0 && !awaitsEnter() && choosesItem(pressed)) {
+      tapsItem = pressesItem = true;
+      ['pointerup', 'pointercancel'].forEach((type) => doc.defaultView?.addEventListener(type, onPressEnd, true));
     }
   };
   const onFocusIn = (): void => {
@@ -2143,7 +2161,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   (element as ComboboxElement)[behindKey] = isBehind;
   // ADR 04 Amendments 2026-12-24, "a press on a control waits for the keys before it at a Combobox's input": Clear and the form's reset
   // ended the wait of the Enter before them, whose choice was lost, and so did an item's press. Where no Enter waits, the item's is the last
-  // word, and drops the letters and arrows before it (`onPointerDownCapture`).
+  // word, and drops the letters and arrows before it (`dropKeysBeforeItem`).
   const enterWaits = (): boolean => heldEnters.length > 0 || awaitsEnter() || waitingKeys.some((key) => key.key === 'Enter');
   const isInList = (target: Element): boolean => options.listId != null && contains(doc.getElementById(options.listId), target);
   let removePressOwner: (() => void) | null = null;
@@ -2319,6 +2337,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       heldEnters = [];
       // Chips without a `@key` can take the input with them.
       dropKeys();
+      stopPressEnd();
       ownerWindow(element).cancelAnimationFrame(looking);
       stopTextWatch?.();
       stopWaitBound?.();

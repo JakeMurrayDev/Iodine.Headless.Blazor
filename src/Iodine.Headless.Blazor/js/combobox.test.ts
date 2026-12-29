@@ -2952,6 +2952,72 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       expect([beforeChoice, input.value, fake.reported('OnInputChange')]).toEqual(['Bern', 'Oslo', []]);
     });
 
+    // The review of 2026-12-29: any press in the list dropped them, also one that chooses nothing.
+    describe('a press in the list', () => {
+      const fills = { selection: 'none', highlighted: -1 } as const;
+      const down = (target: Element, pointerType: string, init: PointerEventInit = {}): void => {
+        target.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, isPrimary: true, pointerType, ...init }));
+      };
+      const up = async (target: Element, pointerType: string, click: Element | null, init: PointerEventInit = {}): Promise<void> => {
+        target.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true, isPrimary: true, pointerType, ...init }));
+        click?.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: init.clientX ?? 0 }));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      };
+      function waits(): { harness: ListHarness; list: HTMLElement; input: HTMLInputElement; settle: () => void } {
+        const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo'], fills);
+        const input = harness.reference as HTMLInputElement;
+        ['ArrowDown', 'i'].forEach((key) => keyDown(input, key));
+        return { harness, input, list: document.getElementById(listId)!, settle: () => answerAll(handle, fake, { ...fills, ...state, listId, highlighted: 0, value: 'Bern', valueRevision: 1 }) };
+      }
+      const inside = (item: HTMLElement, html: string): Element => {
+        item.innerHTML = html;
+        return item.firstElementChild!;
+      };
+
+      it.each([
+        ['a group label', 'mouse', {}, (_: HTMLElement, list: HTMLElement) => list.appendChild(document.createElement('div'))],
+        ['a group label', 'touch', {}, (_: HTMLElement, list: HTMLElement) => list.appendChild(document.createElement('div'))],
+        ['its padding or its scrollbar', 'mouse', {}, (_: HTMLElement, list: HTMLElement) => list],
+        ['a disabled item', 'mouse', {}, (item: HTMLElement) => {
+          item.setAttribute('aria-disabled', 'true');
+          return item;
+        }],
+        ['a link in an item', 'mouse', {}, (item: HTMLElement) => inside(item, '<a href="#oslo">Oslo</a>')],
+        ['an item, with the second button', 'mouse', { button: 2 }, (item: HTMLElement) => item],
+      ] as const)('port: on Server a press on %s leaves the keys that wait: it chooses nothing (%s)', async (_, pointerType, init, targetOf) => {
+        const { harness, list, input, settle } = waits();
+        const target = targetOf(harness.item(1), list);
+        // Where the item is disabled the list stops its click; the second button makes none.
+        target.addEventListener('click', (event) => event.stopPropagation());
+        down(target, pointerType, init);
+        await up(target, pointerType, 'button' in init ? null : target, init);
+        settle();
+
+        expect(input.value).toBe('Berni');
+      });
+
+      it('port: on Server a press on an item that the mouse leaves before its release leaves the keys that wait, which run once it is over', async () => {
+        const { harness, input, settle } = waits();
+        down(harness.item(1), 'mouse');
+        settle();
+        const pressed = input.value;
+        await up(document.body, 'mouse', document.body, { clientX: 50 });
+        settle();
+
+        expect([pressed, input.value]).toEqual(['Bern', 'Berni']);
+      });
+
+      it('port: on Server a press on an item drops the keys that wait with its click, also where C# answers them while the button is down', { tags: ['coverage'] }, async () => {
+        const { harness, input, settle } = waits();
+        down(harness.item(1), 'mouse');
+        settle();
+        await up(harness.item(1), 'mouse', harness.item(1));
+        settle();
+
+        expect(input.value).toBe('Bern');
+      });
+    });
+
     it('port: on Server a finger that scrolls the list leaves the keys that wait: it chooses nothing', () => {
       const fills = { selection: 'none', highlighted: -1 } as const;
       const { harness, handle, listId, fake } = setupList(['Bern', 'Oslo'], fills);
