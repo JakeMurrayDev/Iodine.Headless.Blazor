@@ -2090,9 +2090,19 @@ describe('select module: a press behind a choice made by a key (port titles)', (
     trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, pointerType: 'mouse', pointerId: 1, isPrimary: true, button: 0, buttons: 1 }));
     press(trigger);
     acknowledge(fake.reported<{ number: number }>('OnActivate')[0]!.number);
-    await frame();
-    await frame();
-    expect(heard).toEqual(['trigger pointerdown', 'trigger mousedown', 'trigger pointerup', 'trigger mouseup', 'trigger click']);
+    // Well within the hold's own bound of five seconds.
+    await vi.waitFor(() => expect(heard).toContain('trigger click'));
+    for (let i = 0; i < 5; i += 1) {
+      await frame();
+    }
+    const whole = ['trigger pointerdown', 'trigger mousedown', 'trigger pointerup', 'trigger mouseup', 'trigger click'];
+    expect(heard).toEqual(whole);
+    // Nothing waits any longer for the release that never came.
+    const elsewhere = document.createElement('p');
+    elsewhere.addEventListener('pointerdown', () => heard.push('elsewhere pointerdown'));
+    document.body.append(elsewhere);
+    press(elsewhere);
+    expect(heard).toEqual([...whole, 'elsewhere pointerdown']);
   });
 
   it('port: on Server a press on a list that shows open before its update goes on at once, with no choice made by a key', { tags: ['coverage'] }, () => {
