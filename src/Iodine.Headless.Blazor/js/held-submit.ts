@@ -30,9 +30,10 @@ export interface OpenReports {
   send(revision: number, deliver: (again: boolean) => void): void;
   /**
    * Takes the reports C# answered off the list.
-   * @returns Whether one was sent again, so what C# wrote besides its answer can be lost too.
+   * @returns `'late'` where one was sent again after `RESEND_AFTER_MS`, so what C# wrote besides its answer can be lost too; `'early'` where one
+   * was ahead of the person's next act alone, and the answer can only have been slow; or `null`.
    */
-  answer(revision: number): boolean;
+  answer(revision: number): 'late' | 'early' | null;
   /** Ends the list with the field: nothing is sent again. */
   stop(): void;
 }
@@ -162,14 +163,14 @@ export function watchEventsBehind(element: Element, own: (event: Event) => boole
 export function openReports(watch: EventWatch | null): OpenReports {
   let open: { revision: number; deliver(again: boolean): void }[] = [];
   let heardAt = 0;
-  let resent = false;
+  let resent: 'late' | 'early' | null = null;
   let timer: ReturnType<typeof setInterval> | undefined;
   // C# does an edit again in the text it has by then. What the person does next comes behind the ones the connection may have taken: a button that
   // sets 40 gave 407 with a lost 7.
   const resend = (after = RESEND_AFTER_MS) => {
     if (open.length > 0 && Date.now() - heardAt >= after) {
+      resent = resent === 'late' || Date.now() - heardAt >= RESEND_AFTER_MS ? 'late' : 'early';
       heardAt = Date.now();
-      resent = true;
       for (const report of open) {
         report.deliver(true);
       }
@@ -192,15 +193,15 @@ export function openReports(watch: EventWatch | null): OpenReports {
       deliver(false);
     },
     answer(revision) {
-      const lost = resent;
+      const sentAgain = resent;
       open = open.filter((report) => report.revision > revision);
-      resent &&= open.length > 0;
+      resent = open.length > 0 ? resent : null;
       heardAt = Date.now();
       if (open.length === 0) {
         rest();
         watch?.answered();
       }
-      return lost;
+      return sentAgain;
     },
     stop() {
       open = [];

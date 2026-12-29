@@ -509,6 +509,37 @@ describe('held-submit: the fields of one form', () => {
       pressButton();
       expect(heard()).toEqual(['1', 'the pointerdown', 'the click']);
     });
+
+    // With 400 ms each way every answer is late. The field then wrote the hidden input itself, and the submission went ahead of the `form` module's
+    // word to C# on the input's validity.
+    it("port: a submission behind a number that was only late waits for the `form` module's write", async () => {
+      vi.useFakeTimers();
+      const field = add('number', 'a', { required: true });
+      const posts = recordPosts();
+      field.type('7');
+      vi.advanceTimersByTime(600);
+      press();
+      expect(field.sent()).toEqual([1, 1]);
+
+      field.answer({ write: false });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(posts).toEqual([]);
+      field.hidden.value = '7';
+      await vi.advanceTimersByTimeAsync(0);
+      expect(posts).toEqual(['form a=7 action=save']);
+    });
+
+    it.each(kinds)('port: a submission behind one whose answer the connection took posts the value typed, %s', async (kind) => {
+      vi.useFakeTimers();
+      const field = add(kind, 'a', { required: true });
+      const posts = recordPosts();
+      field.type(last(kind));
+      vi.advanceTimersByTime(600);
+      press();
+      field.answer({ write: false });
+      await vi.advanceTimersByTimeAsync(HELD_SUBMIT_BOUND_MS);
+      expect(posts).toEqual([`form a=${last(kind)} action=save`]);
+    });
   });
 
   // The third round, R3-1: the answer to the last digit went with the connection, and the `form` module's write with it. The

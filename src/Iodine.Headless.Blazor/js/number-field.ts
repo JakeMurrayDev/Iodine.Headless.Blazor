@@ -591,7 +591,8 @@ function attachHandle(
   // The handover at attach (ADR 04 Amendments 2026-10-18): C# rendered the first text; from now on the module writes it.
   // An answer older than the module's last report is not applied (design point 7 (a)).
   const write = (next: NumberFieldOptions) => {
-    const lost = reports.answer(next.revision);
+    // Behind an early one the `form` module's write can still come, with its word on the validity, ahead of which no submission may go.
+    const lost = reports.answer(next.revision) === 'late';
     if (typeof next.hidden === 'string') {
       expectedHidden = next.hidden;
       if (lost && hidden !== null) {
