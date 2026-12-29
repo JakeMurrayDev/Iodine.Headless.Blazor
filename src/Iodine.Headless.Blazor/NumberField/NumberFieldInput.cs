@@ -99,12 +99,12 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         };
         blurred = report =>
         {
-            bool vetoed = !context!.Root.IsRepeated(report.Revision) && TakeVerdict(blurMarker, consumerBlur, null);
+            bool vetoed = !context!.Root.IsRepeated(report.Revision) && IsVetoed(blurMarker, consumerBlur, report.Event, null, report.Again);
             context.Root.Report(report.Revision, () => vetoed ? Task.CompletedTask : context.Root.HandleInputBlurAsync(report.Revision, report.Event));
         };
         keyStepped = report =>
         {
-            bool vetoed = !context!.Root.IsRepeated(report.Revision) && TakeVerdict(keyMarker, consumerKeyDown, report.Key);
+            bool vetoed = !context!.Root.IsRepeated(report.Revision) && IsVetoed(keyMarker, consumerKeyDown, report.Event, report.Key, report.Again);
             context.Root.Report(report.Revision, () => vetoed ? Task.CompletedTask : context.Root.HandleKeyStepAsync(report.Key, report.Revision, report.Event));
         };
         stepperPressed = report => context!.Root.Report(report.Revision, () => Task.CompletedTask);
@@ -521,6 +521,13 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
             }
         }
 
+        marker.Decided = true;
+        return AskConsumer(snapshot, consumer) ? DecisionPolicy.Stop : DecisionPolicy.Run;
+    }
+
+    // Runs the consumer's handler for an event Blazor did not bring; the result says whether it vetoed the part's own handling.
+    private bool AskConsumer(EventSnapshot snapshot, AttributeValue consumer)
+    {
         EventArgs args = snapshot.Type switch
         {
             "keydown" => new KeyboardEventArgs
@@ -537,7 +544,6 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
             "input" => new ChangeEventArgs(),
             _ => new FocusEventArgs { Type = snapshot.Type },
         };
-        marker.Decided = true;
         try
         {
             // The browser has its answer at the handler's first await; a failure behind it has no dispatch of Blazor's to go to.
@@ -548,7 +554,7 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
             _ = DispatchExceptionAsync(exception);
         }
 
-        return args.PartHandlerPrevented() ? DecisionPolicy.Stop : DecisionPolicy.Run;
+        return args.PartHandlerPrevented();
     }
 
     // NUM-API-25 and design point 1 (a): the consumer handlers the part runs itself.
@@ -612,13 +618,15 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
             return false;
         }
 
-        bool vetoed = marker.Ran
-            && consumer.IsHandler
-            && (key is null || string.Equals(marker.RanKey, key, StringComparison.Ordinal))
-            && marker.RanPrevented;
+        bool vetoed = consumer.IsHandler && marker.HasVerdict(key) && marker.RanPrevented;
         marker.Ran = false;
         return vetoed;
     }
+
+    // ADR 21 Amendments 2026-12-30, "a key the connection took is the application's too". A connection that drops takes Blazor's event along with
+    // the report, and only the report is sent again. Without a verdict behind it the consumer never heard of the event, and hears of it now.
+    private bool IsVetoed(ConsumerMarker marker, AttributeValue consumer, EventSnapshot snapshot, string? key, bool again) =>
+        again && !marker.Asked && consumer.IsHandler && !marker.HasVerdict(key) ? AskConsumer(snapshot, consumer) : TakeVerdict(marker, consumer, key);
 
     // Whether the decision or Blazor's dispatch ran a declined consumer handler for the event in flight.
     private sealed class ConsumerMarker(bool blazorFirst)
@@ -636,5 +644,10 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
 
         // The key of the keydown Blazor's dispatch ran the consumer for; null for the other events.
         public string? RanKey { get; set; }
+
+        /// <summary>Tells whether Blazor's dispatch left a verdict on an event: a key's holds for the same key alone.</summary>
+        /// <param name="key">The key, or <see langword="null"/> for another event.</param>
+        /// <returns><see langword="true"/> when the consumer has heard of it.</returns>
+        public bool HasVerdict(string? key) => Ran && (key is null || string.Equals(RanKey, key, StringComparison.Ordinal));
     }
 }

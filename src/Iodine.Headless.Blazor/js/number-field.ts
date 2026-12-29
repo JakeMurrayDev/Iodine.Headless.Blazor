@@ -85,6 +85,8 @@ export interface NumberFieldKeyStepReport {
   key: 'ArrowUp' | 'ArrowDown' | 'Home' | 'End';
   revision: number;
   event: EventInfo;
+  /** Present on a report sent before that got no answer. */
+  again?: true;
 }
 
 /** A move of the caret while the input did not show C#'s text yet. */
@@ -164,6 +166,8 @@ export interface NumberFieldFocusReport {
 export interface NumberFieldBlurReport {
   revision: number;
   event: EventInfo;
+  /** Present on a report sent before that got no answer. */
+  again?: true;
 }
 
 /** The payload of `OnStepperPress`, the question behind a stepper's reports: C# answers its revision and does nothing else. */
@@ -575,9 +579,12 @@ function attachHandle(
       setTimeout(() => flushStep(), 0);
     }
   };
+  // ADR 21 Amendments 2026-12-30, "a key the connection took is the application's too": Blazor's event of a key or a blur went with the report, and
+  // C# asks the application itself about one that is sent again.
+  const tell = (method: string, payload: object, again: boolean) => twin.report(method, again ? { ...payload, again } : payload, again);
   const send = <T extends object>(method: string, payload: T & { revision?: number }) => {
     flushStep(payload.revision !== undefined);
-    const deliver = (again: boolean) => twin.report(method, payload, again);
+    const deliver = (again: boolean) => tell(method, payload, again);
     if (payload.revision === undefined) {
       submits.after(() => !disposed && deliver(false));
     } else {
@@ -771,7 +778,7 @@ function attachHandle(
       if (twin.synchronous) {
         send('OnKeyStep', step);
       } else {
-        defer(step.revision, (again) => twin.report('OnKeyStep', step, again), false);
+        defer(step.revision, (again) => tell('OnKeyStep', step, again), false);
       }
     }
   };

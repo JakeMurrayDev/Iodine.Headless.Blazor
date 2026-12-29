@@ -164,6 +164,68 @@ public sealed class NumberFieldConsumerVetoTests : IDisposable
         Assert.Equal("7", test.Text);
     }
 
+    // A connection that drops takes Blazor's event along with the report, and only the report is sent again: a step the application prevents was
+    // made, as it had never heard of the key (2026-12-30).
+    [Theory(DisplayName = "port: on Server the application is asked about a key or a blur the connection took, once its report is sent again")]
+    [InlineData("onkeydown", true)]
+    [InlineData("onkeydown", false)]
+    [InlineData("onblur", true)]
+    [InlineData("onblur", false)]
+    [Trait("Requirement", "NUM-KEY-11")]
+    [Trait("Requirement", "NUM-EVT-14")]
+    public async Task On_Server_the_application_is_asked_about_an_event_the_connection_took(string eventName, bool veto)
+    {
+        List<double?> changes = [];
+        List<double?> commits = [];
+        IRenderedComponent<NumberFieldRoot> cut = Render(eventName, veto, changes, commits: commits);
+        bool isKey = eventName == "onkeydown";
+        if (isKey)
+        {
+            // The digit's own verdict is not the arrow's.
+            await cut.InvokeAsync(() => cut.Find("input[type=text]").KeyDown(new KeyboardEventArgs { Key = "7" }));
+        }
+
+        await test.ChangeAsync(cut, "7");
+        calls = 0;
+
+        await (isKey ? test.KeyAsync(cut, "ArrowUp", again: true) : test.BlurAsync(cut, "7", again: true));
+        await test.ReportAgainAsync();
+
+        Assert.Equal(1, calls);
+        Assert.Equal(isKey && !veto ? [7d, 8d] : [7d], changes);
+        Assert.Equal(veto ? [] : [isKey ? 8d : 7d], commits);
+
+        // The next event is Blazor's to tell of again.
+        await cut.InvokeAsync(() =>
+        {
+            IElement input = cut.Find("input[type=text]");
+            if (isKey)
+            {
+                input.KeyDown(new KeyboardEventArgs { Key = "ArrowUp" });
+            }
+            else
+            {
+                input.Blur();
+            }
+        });
+        Assert.Equal(2, calls);
+    }
+
+    [Fact(DisplayName = "port: on Server the verdict of a key whose report alone was lost holds for the report sent again, and the application hears of it once")]
+    [Trait("Requirement", "NUM-KEY-11")]
+    [Trait("Coverage", "review-2026-12-29")]
+    public async Task On_Server_the_verdict_of_a_key_whose_report_alone_was_lost_holds()
+    {
+        List<double?> changes = [];
+        IRenderedComponent<NumberFieldRoot> cut = Render("onkeydown", veto: true, changes);
+
+        await cut.InvokeAsync(() => cut.Find("input[type=text]").KeyDown(new KeyboardEventArgs { Key = "ArrowUp" }));
+        await test.KeyAsync(cut, "ArrowUp", again: true);
+
+        Assert.Equal(1, calls);
+        Assert.Empty(changes);
+    }
+
     // The decision answers the browser at the handler's first await; what fails behind it has no dispatch of Blazor's to go to.
     [Theory(DisplayName = "port: a handler the decision ran that fails behind its first await reaches the error boundary")]
     [InlineData("onkeydown", "input-key", KeyJson)]

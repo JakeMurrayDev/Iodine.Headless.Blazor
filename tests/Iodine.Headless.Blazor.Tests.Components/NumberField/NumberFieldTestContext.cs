@@ -226,11 +226,11 @@ public sealed class NumberFieldTestContext : IDisposable
     }
 
     /// <summary>Reports a blur of the visible input with the text it shows and the next revision, as the module does.</summary>
-    internal Task BlurAsync<TComponent>(IRenderedComponent<TComponent> cut, string text)
+    internal Task BlurAsync<TComponent>(IRenderedComponent<TComponent> cut, string text, bool again = false)
         where TComponent : IComponent
     {
         NumberFieldTwin twin = NumberFieldTwin();
-        string json = JsonSerializer.Serialize(new { text, revision = ++inputRevision, @event = new { kind = "FocusEvent", type = "blur" } });
+        string json = JsonSerializer.Serialize(new { text, revision = ++inputRevision, @event = new { kind = "FocusEvent", type = "blur" }, again });
         return ReportAsync(() => cut.InvokeAsync(() => twin.OnInputBlur(json)));
     }
 
@@ -287,11 +287,11 @@ public sealed class NumberFieldTestContext : IDisposable
     internal Task ReportAgainAsync() => lastReport();
 
     /// <summary>Reports a step key the module prevented, with the text the input showed and the next revision.</summary>
-    internal Task KeyAsync<TComponent>(IRenderedComponent<TComponent> cut, string key, bool altKey = false, bool shiftKey = false, string? text = null)
+    internal Task KeyAsync<TComponent>(IRenderedComponent<TComponent> cut, string key, bool altKey = false, bool shiftKey = false, string? text = null, bool again = false)
         where TComponent : IComponent
     {
         NumberFieldTwin twin = NumberFieldTwin();
-        string json = JsonSerializer.Serialize(new { key, text = text ?? Text, revision = ++inputRevision, @event = new { kind = "KeyboardEvent", type = "keydown", key, altKey, shiftKey } });
+        string json = JsonSerializer.Serialize(new { key, text = text ?? Text, revision = ++inputRevision, @event = new { kind = "KeyboardEvent", type = "keydown", key, altKey, shiftKey }, again });
         return ReportAsync(() => cut.InvokeAsync(() => twin.OnKeyStep(json)));
     }
 

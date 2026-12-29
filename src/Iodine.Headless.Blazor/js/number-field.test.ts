@@ -614,6 +614,22 @@ describe('number-field module: the input role', () => {
 
       expect(fake.reported('OnKeyStep')).toHaveLength(1);
     });
+
+    // Blazor sends nothing again, so C# asks the application itself about an event that went with the connection (2026-12-30).
+    it('port: says so where it is sent again, and so does the report of a blur (NUM-KEY-11, NUM-EVT-14)', () => {
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+      try {
+        const { input, fake } = mount(EN_US);
+        key(input, { key: 'ArrowUp' });
+        input.dispatchEvent(new FocusEvent('blur'));
+        vi.advanceTimersByTime(2_000);
+
+        const reports = fake.reports.filter(({ method }) => method !== 'OnEventBehind').map(({ method, payload }) => [method, (payload as { again?: boolean }).again]);
+        expect(reports).toEqual([['OnKeyStep', undefined], ['OnInputBlur', undefined], ['OnKeyStep', true], ['OnInputBlur', true]]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   describe('paste', () => {

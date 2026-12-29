@@ -9,7 +9,8 @@ internal sealed record NumberFieldFocusReport(EventSnapshot Event);
 /// <summary>The payload of the <c>number-field</c> module's blur report.</summary>
 /// <param name="Revision">The revision of this report, which C# echoes in its next options.</param>
 /// <param name="Event">The snapshot of the <c>blur</c> event.</param>
-internal sealed record NumberFieldBlurReport(int Revision, EventSnapshot Event);
+/// <param name="Again">Whether the module sent the report before and heard no answer.</param>
+internal sealed record NumberFieldBlurReport(int Revision, EventSnapshot Event, bool Again = false);
 
 // NUM-FRM-01, note of 2026-12-24: a stepper's own reports carry no revision, so a submission had nothing to wait for.
 /// <summary>The payload of the <c>number-field</c> module's question behind the reports of a stepper.</summary>
@@ -21,7 +22,8 @@ internal sealed record NumberFieldStepperReport(int Revision);
 /// <param name="Key">The step key: <c>ArrowUp</c>, <c>ArrowDown</c>, <c>Home</c> or <c>End</c>.</param>
 /// <param name="Revision">The revision of this report, which C# echoes in its next options.</param>
 /// <param name="Event">The snapshot of the <c>keydown</c>, whose modifiers pick the amount.</param>
-internal sealed record NumberFieldKeyStepReport(string Key, int Revision, EventSnapshot Event);
+/// <param name="Again">Whether the module sent the report before and heard no answer.</param>
+internal sealed record NumberFieldKeyStepReport(string Key, int Revision, EventSnapshot Event, bool Again = false);
 
 // NUM-EVT-15, note of 2026-12-16: on Server a step, a press of a stepper or the app can change the text while the edit of the
 // text before it is on its way, so what the person did travels with the text it left.
