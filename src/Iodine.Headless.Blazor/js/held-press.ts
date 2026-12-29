@@ -83,6 +83,12 @@ const MAX_KEYS_BEHIND_PRESS = 64;
  */
 export const HELD_PRESS_BOUND_MS = 5000;
 
+/**
+ * How long a pen's press waits for its click. On a touch screen the browser recognises the tap first, as a finger's: up to 300 ms, in which it could
+ * become a double tap. A click later than that goes to the page by itself.
+ */
+const PEN_CLICK_MS = 400;
+
 /** What a press was aimed at, a control where it is in one: what it says, by which the person knows it, and an item's list. */
 interface AimedControl {
   readonly says: string;
@@ -397,15 +403,15 @@ function hearPresses(win: Window): () => void {
       clearTimeout(stopPointed);
       stopPointed = setTimeout(() => (pointed = false), 0);
     };
-    // A click comes in the same task as its `pointerup`, or as a tap's `mousedown`, when it comes at all.
-    const settleSoon = (press: HeldPress): void => {
+    // A click comes in the same task as its `pointerup`, or as a tap's `mousedown`, when it comes at all; a pen's can come later.
+    const settleSoon = (press: HeldPress, ms = 0): void => {
       setTimeout(() => {
         press.settled = true;
         const hold = pressHolds.get(win);
         if (hold !== undefined) {
           checkHold(hold);
         }
-      }, 0);
+      }, ms);
     };
     // The finger that is or was last down, and what it was aimed at as it came down, by a page that had still to answer.
     let finger: { readonly event: PointerEvent; readonly press: HeldPress | null } | null = null;
@@ -459,7 +465,7 @@ function hearPresses(win: Window): () => void {
       // Where a render brought another element under the pointer, the browser can make no click. On the same one it makes none on purpose, as
       // for Ctrl and a click on a Mac, which opens the context menu.
       press.clicks = !press.takenBack && isElsewhere ? 1 : 0;
-      settleSoon(press);
+      settleSoon(press, event.pointerType === 'pen' && !press.takenBack && !press.canceled ? PEN_CLICK_MS : 0);
     };
     // The compatibility mouse events and the clicks of the held presses, which no listener of the page hears either.
     const onMouse = (event: MouseEvent): void => {

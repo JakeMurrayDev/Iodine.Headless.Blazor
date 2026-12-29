@@ -172,6 +172,52 @@ describe('held-press: a press that waits, and its release', () => {
 
     expect(pressed).toEqual(['panel']);
   });
+
+  // On a touch screen the browser recognises the tap of a pen first, as a finger's, and clicks some milliseconds after the release.
+  it.each([
+    ['in the task of its release', 0, 100],
+    ['a moment later, before the answer', 40, 100],
+    ['a moment later, after the answer', 40, 10],
+  ])('port: on Server a held tap of a pen is one press, whose click the browser makes %s', async (_, clickAfter, answerAfter) => {
+    const { button, heard } = setUp();
+    const pen = { ...POINTER, clientX: POINTS.button, pointerType: 'pen', pointerId: 7 };
+    const click = (): boolean => button.dispatchEvent(new PointerEvent('click', { ...pen, detail: 1 }));
+    heldChoice.value = true;
+    // The `pointerdown` is prevented: no mouse events follow.
+    button.dispatchEvent(new PointerEvent('pointerdown', { ...pen, buttons: 1 }));
+    button.dispatchEvent(new PointerEvent('pointerup', pen));
+    if (clickAfter === 0) {
+      click();
+    } else {
+      setTimeout(click, clickAfter);
+    }
+    setTimeout(() => (heldChoice.value = false), answerAfter);
+    await new Promise((resolve) => setTimeout(resolve, Math.min(clickAfter + 5, answerAfter - 5)));
+    expect(heard).toEqual([]);
+
+    await vi.waitFor(() => expect(heard).toEqual(events('button')));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(heard).toEqual(events('button'));
+  });
+
+  it.each([
+    ['none', Infinity, []],
+    ['one later than the press waits for it', 800, ['button click']],
+  ])('port: on Server a held tap of a pen of which the browser makes no click soon makes none itself: %s', async (_, clickAfter, late) => {
+    const { button, heard } = setUp();
+    const pen = { ...POINTER, clientX: POINTS.button, pointerType: 'pen', pointerId: 7 };
+    heldChoice.value = true;
+    button.dispatchEvent(new PointerEvent('pointerdown', { ...pen, buttons: 1 }));
+    button.dispatchEvent(new PointerEvent('pointerup', pen));
+    heldChoice.value = false;
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    if (clickAfter !== Infinity) {
+      button.dispatchEvent(new PointerEvent('click', { ...pen, detail: 1 }));
+    }
+    await frames();
+
+    expect(heard).toEqual([...events('button', ['pointerdown', 'mousedown', 'pointerup', 'mouseup']), ...late]);
+  });
 });
 
 describe('held-press: a key that waits, and its release', () => {
