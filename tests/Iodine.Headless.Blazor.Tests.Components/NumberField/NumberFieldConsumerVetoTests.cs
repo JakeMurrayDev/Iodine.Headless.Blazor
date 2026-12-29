@@ -124,6 +124,46 @@ public sealed class NumberFieldConsumerVetoTests : IDisposable
         Assert.Equal([6d], changes);
     }
 
+    // The module sends a report without an answer again, which can come between Blazor's dispatch of the next event and that event's report.
+    // The copy took the verdict on the next event, whose report then found none (2026-12-30).
+    [Theory(DisplayName = "port: on Server the consumer's veto of a second key or blur holds behind the first report sent again")]
+    [InlineData("onkeydown")]
+    [InlineData("onblur")]
+    [Trait("Requirement", "NUM-KEY-11")]
+    [Trait("Requirement", "NUM-EVT-14")]
+    public async Task On_Server_the_veto_of_a_second_event_holds_behind_the_first_report_sent_again(string eventName)
+    {
+        List<double?> changes = [];
+        List<double?> commits = [];
+        IRenderedComponent<NumberFieldRoot> cut = Render(eventName, veto: true, changes, commits: commits);
+        await test.ChangeAsync(cut, "7");
+        bool isKey = eventName == "onkeydown";
+        Func<Task> dispatch = () => cut.InvokeAsync(() =>
+        {
+            IElement input = cut.Find("input[type=text]");
+            if (isKey)
+            {
+                input.KeyDown(new KeyboardEventArgs { Key = "ArrowUp" });
+            }
+            else
+            {
+                input.Blur();
+            }
+        });
+        Func<Task> report = () => isKey ? test.KeyAsync(cut, "ArrowUp") : test.BlurAsync(cut, "7");
+
+        await dispatch();
+        await report();
+        await dispatch();
+        await test.ReportAgainAsync();
+        await report();
+
+        Assert.Equal(2, calls);
+        Assert.Equal([7d], changes);
+        Assert.Empty(commits);
+        Assert.Equal("7", test.Text);
+    }
+
     // The decision answers the browser at the handler's first await; what fails behind it has no dispatch of Blazor's to go to.
     [Theory(DisplayName = "port: a handler the decision ran that fails behind its first await reaches the error boundary")]
     [InlineData("onkeydown", "input-key", KeyJson)]

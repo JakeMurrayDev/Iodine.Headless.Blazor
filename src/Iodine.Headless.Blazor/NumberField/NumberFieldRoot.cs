@@ -1140,7 +1140,7 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     {
         // A connection that dropped can have taken a report or its answer, so the module sends the report again: what it says
         // is done once, and the answer comes behind the handler, which can still run.
-        if (revision != 0 && revision <= receivedRevision)
+        if (IsRepeated(revision))
         {
             handler = AnswerAgainAsync;
         }
@@ -1153,6 +1153,11 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
         // it; the one thread on WebAssembly), so the chain is extended in place, with no lock and no dispatch to allocate.
         reports = RunReportAsync(reports, revision, ++receivedReports, handler);
     }
+
+    /// <summary>Tells whether C# has had a report already, which the module sent again for want of an answer.</summary>
+    /// <param name="revision">The report's revision, or 0 for a report without one.</param>
+    /// <returns><see langword="true"/> for a report that is only answered once more.</returns>
+    internal bool IsRepeated(int revision) => revision != 0 && revision <= receivedRevision;
 
     // ADR 04 Amendments 2026-12-25, "the application's event behind edits that wait for a render": Blazor calls the application's handler for a
     // press or a key right after this, and in Base UI every edit before that event has been made by then.

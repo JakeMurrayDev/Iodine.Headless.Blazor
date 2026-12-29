@@ -231,7 +231,7 @@ public sealed class NumberFieldTestContext : IDisposable
     {
         NumberFieldTwin twin = NumberFieldTwin();
         string json = JsonSerializer.Serialize(new { text, revision = ++inputRevision, @event = new { kind = "FocusEvent", type = "blur" } });
-        return cut.InvokeAsync(() => twin.OnInputBlur(json));
+        return ReportAsync(() => cut.InvokeAsync(() => twin.OnInputBlur(json)));
     }
 
     private int inputRevision;
@@ -283,7 +283,7 @@ public sealed class NumberFieldTestContext : IDisposable
 
     private Task ReportAsync(Func<Task> report) => (lastReport = report)();
 
-    /// <summary>Reports the last edit or step key once more, as the module does when the connection lost it or its answer.</summary>
+    /// <summary>Reports the last edit, step key or blur once more, as the module does when the connection lost it or its answer.</summary>
     internal Task ReportAgainAsync() => lastReport();
 
     /// <summary>Reports a step key the module prevented, with the text the input showed and the next revision.</summary>

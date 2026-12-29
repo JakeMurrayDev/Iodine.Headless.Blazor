@@ -82,7 +82,8 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         onBlur = CreateHandler<FocusEventArgs>("onblur", e => RunConsumerAsync(e, consumerBlur, blurMarker));
         // Audit findings F5 and F6: every report runs through the root's queue, one at a time, its exception to the renderer;
         // a report with a revision has it echoed whatever path its handler takes (F4). Audit finding F9: the consumer's
-        // verdict on the focus, the blur and the key is taken when the report arrives, before the queue.
+        // verdict on the focus, the blur and the key is taken when the report arrives, before the queue. A report C# has had takes
+        // none: a verdict there is belongs to the next event, whose report is still to come (ADR 21 Amendments 2026-12-30).
         focused = snapshot =>
         {
             bool vetoed = TakeVerdict(focusMarker, consumerFocus, null);
@@ -98,13 +99,13 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         };
         blurred = report =>
         {
-            bool vetoed = TakeVerdict(blurMarker, consumerBlur, null);
-            context!.Root.Report(report.Revision, () => vetoed ? Task.CompletedTask : context.Root.HandleInputBlurAsync(report.Revision, report.Event));
+            bool vetoed = !context!.Root.IsRepeated(report.Revision) && TakeVerdict(blurMarker, consumerBlur, null);
+            context.Root.Report(report.Revision, () => vetoed ? Task.CompletedTask : context.Root.HandleInputBlurAsync(report.Revision, report.Event));
         };
         keyStepped = report =>
         {
-            bool vetoed = TakeVerdict(keyMarker, consumerKeyDown, report.Key);
-            context!.Root.Report(report.Revision, () => vetoed ? Task.CompletedTask : context.Root.HandleKeyStepAsync(report.Key, report.Revision, report.Event));
+            bool vetoed = !context!.Root.IsRepeated(report.Revision) && TakeVerdict(keyMarker, consumerKeyDown, report.Key);
+            context.Root.Report(report.Revision, () => vetoed ? Task.CompletedTask : context.Root.HandleKeyStepAsync(report.Key, report.Revision, report.Event));
         };
         stepperPressed = report => context!.Root.Report(report.Revision, () => Task.CompletedTask);
         changed = report => context!.Root.Report(report.Revision, () => context.Root.HandleInputChangeAsync(report));
