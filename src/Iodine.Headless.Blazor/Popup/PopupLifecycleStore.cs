@@ -714,12 +714,13 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
             : next with { Mounted = mounted, TransitionStatus = status, PreventUnmountingOnClose = preventUnmounting };
     }
 
-    // TRN-EVT-01: once per open count (completedOpen), from the module's report or from the attach that came after it.
+    // TRN-EVT-01: once per open count (completedOpen), from the module's report or from the attach that came after it. A part's work behind a
+    // completion waits only for the callback's synchronous part (ADR 05 Amendments 2026-12-29), here and in RunUnmountAsync.
     private Task CompleteOpen(int open)
     {
         completedOpen = open;
         OnOpenCompleting();
-        return OnOpenChangeComplete.InvokeAsync(true);
+        return ConsumerTasks.SynchronousPart(OnOpenChangeComplete.InvokeAsync(true), this);
     }
 
     // PSH-STA-45, TRN-ANI-27 (popupStoreUtils.ts:586-595): clear mounted and the opt-out, then the family's cleanup, then the
@@ -740,7 +741,7 @@ internal class PopupLifecycleStore<TState> : ComponentStore<TState>, IConsumerTa
             UnmountRequests = lifecycle.UnmountRequests + 1,
         }));
         OnUnmount();
-        await OnOpenChangeComplete.InvokeAsync(false);
+        await ConsumerTasks.SynchronousPart(OnOpenChangeComplete.InvokeAsync(false), this);
     }
 
     // Each listener only sends its part's announcement and none registers or unregisters during the raise, so the list is

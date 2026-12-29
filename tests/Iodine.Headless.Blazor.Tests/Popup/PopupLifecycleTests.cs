@@ -329,6 +329,50 @@ public sealed class PopupLifecycleTests
         Assert.Null(store.Lifecycle.TransitionStatus);
     }
 
+    // ADR 05 Amendments 2026-12-29: what a part does behind the boundary (its module's options, a Combobox's query) waited for the whole callback.
+    [Theory(DisplayName = "port: a completion waits only for the synchronous part of OnOpenChangeComplete, and the failure of its rest reaches the root")]
+    [Trait("Requirement", "TRN-EVT-01")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_completion_waits_only_for_the_synchronous_part_of_OnOpenChangeComplete(bool opened)
+    {
+        TaskCompletionSource rest = new();
+        TaskCompletionSource<Exception> dispatched = new();
+        TestLifecycleStore store = new();
+        store.RootDispatch = failure =>
+        {
+            dispatched.SetResult(failure);
+            return Task.CompletedTask;
+        };
+        store.ApplyOpenParameters(openProp: null, defaultOpen: false);
+        List<bool> completions = [];
+        store.OnOpenChangeComplete = new EventCallback<bool>(null, (Func<bool, Task>)(value =>
+        {
+            completions.Add(value);
+            return rest.Task;
+        }));
+        await store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.TriggerPress));
+
+        Task completion;
+        if (opened)
+        {
+            completion = store.CompleteTransitionAsync(true);
+        }
+        else
+        {
+            await store.UnmountAsync();
+            await store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.TriggerPress));
+            completion = store.AtBatchBoundaryAsync();
+        }
+
+        Assert.True(completion.IsCompletedSuccessfully);
+        Assert.Equal([opened], completions);
+
+        InvalidOperationException failure = new("the rest");
+        rest.SetException(failure);
+        Assert.Same(failure, await dispatched.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+    }
+
     // PSH-PTR-02 and PSH-PTR-03's Root-level variant: the interaction type is written only while closed, and the close's
     // reset runs at the render-batch boundary.
     [Fact(DisplayName = "port: the open interaction type is written only while closed and is reset at the boundary after a close")]
