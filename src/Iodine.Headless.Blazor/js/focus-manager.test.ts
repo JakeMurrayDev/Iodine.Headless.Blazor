@@ -4023,7 +4023,17 @@ describe('FloatingFocusManager', () => {
         const trigger = element('button', 'trigger', { id: 'reference', 'data-base-ui-click-trigger': '' });
         const next = element('button', 'next');
         document.body.append(trigger, next);
-        const popup = sessionPopup(options);
+        // C# renders the portal with its answer, and the content once the script has moved the portal.
+        const portal = element('div', undefined, { 'data-base-ui-portal': '' });
+        const popup = sessionPopup({
+          ...options,
+          onOpenChange: (open, details) => {
+            options.onOpenChange?.(open, details);
+            if (open && !details.isCanceled) {
+              document.body.append(portal);
+            }
+          },
+        });
         popup.attachSession({ session: { dismiss: {} } });
         popup.attachTrigger(trigger, { trigger: { click: {} } });
         const floating = element('div', undefined, { 'data-open': '' });
@@ -4044,12 +4054,39 @@ describe('FloatingFocusManager', () => {
         };
         // C#'s render of the open popup, and its focus manager.
         const show = (focusOptions: FocusManagerOptions = {}): void => {
+          portal.remove();
           document.body.append(floating);
           popup.attachFloating(floating);
           attachManager(floating, { modal: false, sessionToken: popup.token, ...focusOptions });
         };
-        return { trigger, next, popup, floating, one, two, heard, type, show };
+        return { trigger, next, popup, portal, floating, one, two, heard, type, show };
       }
+
+      // An application renders the popup only once its data is there. Base UI's Tab goes on from the trigger at once.
+      it.each([['Server', false], ['WebAssembly', true]])('port: on %s they act on the trigger, soon, where the application has not rendered the popup yet', async (_, synchronous) => {
+        const app = opening({ synchronous });
+        app.trigger.click();
+        await settle();
+        app.portal.remove();
+        const tab = app.type('Tab');
+        app.type('x');
+        expect([app.popup.open, tab.defaultPrevented, app.heard]).toEqual([true, true, []]);
+
+        await vi.waitFor(() => expect(app.heard).toEqual(['trigger Tab', 'next x']), 500);
+        expect([document.activeElement, app.type('y').defaultPrevented]).toEqual([app.next, false]);
+      });
+
+      it.each([['Server', false], ['WebAssembly', true]])('port: on %s they wait on while the popup\'s portal is there without its script, and then its content', { tags: ['coverage'] }, async (_, synchronous) => {
+        const app = opening({ synchronous });
+        app.trigger.click();
+        app.type('Tab');
+        app.type('x');
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect([app.popup.open, app.heard]).toEqual([true, []]);
+
+        app.show();
+        await vi.waitFor(() => expect([app.heard, app.two.value]).toEqual([['one Tab', 'two x'], 'x']));
+      });
 
       it.each([['Server', false], ['WebAssembly', true]])('port: on %s they wait until the popup has taken the focus, then act there', async (_, synchronous) => {
         const app = opening({ synchronous });

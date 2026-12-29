@@ -870,6 +870,8 @@ interface SessionRecord extends InteractionSession {
   floatingId: string | undefined;
   inline: boolean;
   keepsFocus: boolean;
+  /** The look for a popup C# has still to render, while a key waits for its focus, or `null`. */
+  popupLook: PopupLook | null;
   floatingElement: HTMLElement | null;
   hasNode: boolean;
   placement: string | undefined;
@@ -1045,6 +1047,7 @@ function createSessionRecord(token: string): SessionRecord {
     floatingId: undefined,
     inline: false,
     keepsFocus: false,
+    popupLook: null,
     floatingElement: null,
     hasNode: false,
     placement: undefined,
@@ -1196,6 +1199,7 @@ export function releaseSession(session: InteractionSession): void {
     stopAwaitingAnswer(record);
     // Issue 367: a bar menu's unarmed window ends with its session.
     endUnarmedBarOpen(record);
+    endPopupLook(record);
     releaseEscapeHold(record);
   }
 }
@@ -1384,6 +1388,9 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
     }
   }
   const opened = open && !record.open;
+  if (open !== record.open) {
+    endPopupLook(record);
+  }
   if (opened) {
     openCounter += 1;
     record.openOrder = openCounter;
@@ -2670,6 +2677,8 @@ interface Controller {
 const INERT_MARKER_SELECTOR = '[data-base-ui-inert]';
 // The portal node's attribute, read by Dialog's backdrop predicate (dialog/root/useDialogRoot.ts:72-76).
 const PORTAL_ATTRIBUTE = 'data-base-ui-portal';
+// What the `portal` module, which imports this one through `focus-manager`, keeps on a portal it has moved.
+const PORTAL_STATE = Symbol.for('iodine.portal');
 
 // One close per keydown (FLT §10 Q11, POP §16 Q7; the js/button.ts precedent): the tokens of the sessions that asked
 // `escape` for a keydown, so a session's document listener skips a keydown its floating or reference listener handled.
@@ -4091,13 +4100,73 @@ export function holdTabBackBehindLeave(session: InteractionSession, from: Elemen
   }
 }
 
+/** A look for the popup of an open: whether it has found that C# renders none now, and what ends it. */
+interface PopupLook {
+  none: boolean;
+  readonly stop: () => void;
+}
+
+/** The frames in which WebAssembly, on the page's own thread, renders what an open renders. */
+const FRAMES_OF_AN_OPEN = 4;
+
+function endPopupLook(record: SessionRecord): void {
+  record.popupLook?.stop();
+  record.popupLook = null;
+}
+
+// Whether the open popup has still to take the focus. Before its focus manager is there, that is while its popup is on its way.
+function awaitsPopupFocus(record: SessionRecord, trigger: Element): boolean {
+  return record.initialFocusToCome?.() ?? (!record.keepsFocus && !hasNoPopup(record, trigger));
+}
+
+// ADR 04 Amendments 2026-12-29, "the keys behind a press that shows no popup yet": the application can render the popup only once its data is
+// there, and in Base UI the next key goes to the trigger meanwhile. The page shows the popup's portal with the open, and waits for its script and
+// what comes in it. With neither the portal nor the popup, C# is asked as often as the popup's own round trips take, once a key waits.
+function hasNoPopup(record: SessionRecord, trigger: Element): boolean {
+  const doc = ownerDocument(trigger);
+  if (record.floatingElement !== null || [doc, trigger.getRootNode() as ParentNode].some((root) => showsPopupToCome(root, record.floatingId))) {
+    endPopupLook(record);
+    return false;
+  }
+  if (record.popupLook === null && record.channel !== null && (escapeHolds.get(doc)?.keys.length ?? 0) > 0) {
+    const look: PopupLook = { none: false, stop: afterOpenRenders(record.channel, ownerWindow(trigger), () => (look.none = true)) };
+    record.popupLook = look;
+  }
+  return record.popupLook?.none === true;
+}
+
+function showsPopupToCome(root: ParentNode, floatingId: string | undefined): boolean {
+  return (
+    (floatingId !== undefined && root.querySelector(`[id="${CSS.escape(floatingId)}"]`) !== null) ||
+    Array.from(root.querySelectorAll(`[${PORTAL_ATTRIBUTE}]`)).some((portal) => !(PORTAL_STATE in portal))
+  );
+}
+
+function afterOpenRenders(channel: TwinChannel, win: Window, callback: () => void): () => void {
+  if (!channel.synchronous) {
+    return channel.whenAnswering(callback, true);
+  }
+  let frames = 0;
+  let frame = 0;
+  const next = (): void => {
+    frames += 1;
+    if (frames === FRAMES_OF_AN_OPEN) {
+      callback();
+    } else {
+      frame = win.requestAnimationFrame(next);
+    }
+  };
+  frame = win.requestAnimationFrame(next);
+  return () => win.cancelAnimationFrame(frame);
+}
+
 // ADR 04 Amendments 2026-12-24, "the keys behind the press that opens a dialog": Base UI's popup is open from the press's commit and takes
 // the focus a frame later, so the next key meets it. On Server it met the trigger, and a Tab left for the page's next control, where an
 // Enter pressed it; on WebAssembly too while the page's first popup loads its scripts. A list's trigger holds such keys itself (`composite`).
 function holdKeysBehindOpening(record: SessionRecord, asked: () => boolean, trigger: Element): void {
   // ADR 04 Amendments 2026-12-25, "a focus that is in the popup already": it stays there, as in Base UI, so no focus is waited for.
   const isFocusInside = (): boolean => record.open && contains(record.floatingElement, activeElement(ownerDocument(trigger)));
-  const awaitsFocus = (): boolean => sessions.get(record.token) === record && record.open && !isFocusInside() && (record.initialFocusToCome?.() ?? !record.keepsFocus);
+  const awaitsFocus = (): boolean => sessions.get(record.token) === record && record.open && !isFocusInside() && awaitsPopupFocus(record, trigger);
   if (isBeforeList(trigger) && !isTypeableElement(trigger)) {
     // The list can be there while its popup has still to take the focus. A Combobox's input has the focus before the trigger's own handle has
     // come, and holds its keys itself.
@@ -4138,7 +4207,7 @@ export function noteFieldSubmenuTrigger(trigger: Element): () => void {
 export function holdKeysBehindSubmenuOpen(session: InteractionSession, trigger: Element, asked: () => boolean, shown: () => boolean): ChoiceHold {
   const record = session as SessionRecord;
   const pending = (): boolean =>
-    sessions.get(record.token) === record && (asked() || (record.open ? (record.initialFocusToCome?.() ?? true) : shown()));
+    sessions.get(record.token) === record && (asked() || (record.open ? awaitsPopupFocus(record, trigger) : shown()));
   return holdBehindAnswer([record], { pending, holds: () => true, opens: record, sideArrows: true, from: activeElement(ownerDocument(trigger)) });
 }
 
@@ -4254,9 +4323,9 @@ function holdBehindAnswer(closing: readonly SessionRecord[], choice: HeldChoice)
   }
   hold.answered = false;
   // A popup the application took away has let go of its session, and its answer may never come: nothing is left to wait for.
-  // The session hears of the close a round trip after the page shows it. A list without a popup has none to show.
+  // The session hears of the close a round trip after the page shows it. A list without a popup has none to show, nor has a popup not rendered yet.
   const underWay = (): boolean =>
-    (sessions.get(record.token) === record && choice.pending()) || closing.some((around) => sessions.get(around.token) === around && around.open && !around.inline && around.floatingElement?.matches(PART_OPEN_SELECTOR) !== true);
+    (sessions.get(record.token) === record && choice.pending()) || closing.some((around) => sessions.get(around.token) === around && around.open && !around.inline && around.popupLook?.none !== true && around.floatingElement?.matches(PART_OPEN_SELECTOR) !== true);
   hold.choices.push({ ...choice, pending: underWay });
   let frame = 0;
   const look = (): void => {
@@ -4454,7 +4523,7 @@ function awaitsFocusOf(record: SessionRecord): boolean {
     return record.openTakenBack;
   }
   const isSubmenu = record.parentToken !== null && !isBarMenu(record);
-  return record.initialFocusToCome?.() ?? (!isSubmenu && !record.keepsFocus && isClickLikeOpenEvent(openEventOf(record)?.type, false));
+  return (record.initialFocusToCome !== null || (!isSubmenu && isClickLikeOpenEvent(openEventOf(record)?.type, false))) && awaitsPopupFocus(record, trigger);
 }
 
 // Whether a session's close has ended on the page: C# canceled it, or the popup is gone or hidden, after its exit animation,
