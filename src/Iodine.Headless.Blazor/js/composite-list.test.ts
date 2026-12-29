@@ -5604,6 +5604,21 @@ describe('list navigation rows without a Base UI title (port)', () => {
     });
   });
 
+  // Behind a submenu's trigger comes the guard of its menu, which closes the menus. The Tab was prevented first, and nothing moved the focus on.
+  it('port: a Tab in the frame before a submenu takes the focus is the browser\'s, on from the submenu\'s trigger', async () => {
+    const tree = menuTree({ label: 'File', items: [{ label: 'Share', list: { focusItemOnOpen: true, parentOrientation: 'vertical' }, items: [{ label: 'Mail' }] }, { label: 'Print' }] });
+    await userClick(tree.root.trigger!);
+    const share = tree.byText('Share');
+    share.focus();
+    const runFrames = holdFrames();
+    keyDown(share, 'ArrowRight');
+    await settle();
+    expect([tree.menu('Share').popup.open, document.activeElement]).toEqual([true, share]);
+    const tab = keyDown(share, 'Tab');
+    runFrames();
+    expect([tab.defaultPrevented, document.activeElement]).toEqual([false, share]);
+  });
+
   // A list opened by a pointer gets its highlight from C#, in the update that applies its order: the focus follows a frame
   // later, and an arrow key on a list without a focused item starts at the top.
   it('port: a key held for a list starts at the highlight C# sent with its order, before the focus reached it', async () => {

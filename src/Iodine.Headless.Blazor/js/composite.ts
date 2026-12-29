@@ -5182,15 +5182,17 @@ function followsFocusIntoList(state: ListState, handle: ListHandle, event: Keybo
   if (!leaves && !activates && heldKindOf(state, handle, event, true) === null) {
     return false;
   }
+  if (leaves && !event.shiftKey) {
+    // Without a next control on the page the key stays the browser's, on from the trigger.
+    settleHighlight(state, handle);
+    return leaveOpeningList(state, handle, event);
+  }
   event.preventDefault();
   event.stopImmediatePropagation();
   if (event.key === ' ') {
     preventSpaceClick(element);
   }
   settleHighlight(state, handle);
-  if (leaves && !event.shiftKey) {
-    return leaveOpeningList(state, handle, event);
-  }
   replayOnHighlight(state, event);
   return true;
 }
