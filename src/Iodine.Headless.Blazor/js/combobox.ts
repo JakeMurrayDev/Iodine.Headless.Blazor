@@ -217,6 +217,9 @@ interface WaitingKey extends KeptKey {
   readonly kept?: number;
 }
 
+// The browser's autofill fires a `keydown` that is a plain `Event`, without a `key`: no key was pressed.
+const isKeyless = (event: KeyboardEvent): boolean => typeof event.key !== 'string';
+
 /** How far, in pixels, a click can be from the start of its press and still be on the same point: a finger is never quite still. */
 const SAME_POINT = 10;
 
@@ -1549,7 +1552,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
   // a popup the session has opened, or counts as opening, is mounted meanwhile, and its Escape is not the closed one's.
   const opensForEscape = (): boolean => !options.inline && isOpenForEscapeAt(element);
   const onKeyDownCapture = (event: KeyboardEvent): void => {
-    if (keepWaiting(event)) {
+    if (isKeyless(event) || keepWaiting(event)) {
       return;
     }
     actedSince ||= getTarget(event) === element;
@@ -1909,7 +1912,7 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       event.stopPropagation();
       return;
     }
-    if (options.decidesKeyDown && isStopVerdict(channel.decide(NAVIGATE_POINT, event, 'run'))) {
+    if ((options.decidesKeyDown && isStopVerdict(channel.decide(NAVIGATE_POINT, event, 'run'))) || isKeyless(event)) {
       return;
     }
     const stoppedBefore = event.cancelBubble;
@@ -2727,7 +2730,7 @@ function attachTrigger(element: HTMLElement, initial: ComboboxOptions, channel: 
   }
 
   const onKeyDownCapture = (event: KeyboardEvent): void => {
-    if (releasing) {
+    if (releasing || isKeyless(event)) {
       return;
     }
     if (!event.repeat) {
@@ -2946,7 +2949,7 @@ function attachChips(element: ComboboxElement, initial: ComboboxOptions, channel
     renders.disconnect();
   };
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (options.disabled || options.readOnly || baseHandlerPrevented.has(event)) {
+    if (options.disabled || options.readOnly || baseHandlerPrevented.has(event) || isKeyless(event)) {
       return;
     }
     const ids = chipIdsOf(element);

@@ -1099,6 +1099,63 @@ describe('the input', () => {
   });
 });
 
+// The review of 2026-12-29: Chrome's autofill fires a `keydown` and a `keyup` that are plain events, without a `key`.
+describe("the keys without a name of the browser's autofill (port)", () => {
+  // The errors the page would show in its console.
+  const errorsOf = (target: Element): string[] => {
+    const errors: string[] = [];
+    const onError = (event: ErrorEvent): void => {
+      errors.push(event.message);
+      event.preventDefault();
+    };
+    window.addEventListener('error', onError);
+    for (const type of ['keydown', 'keyup']) {
+      target.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+    }
+    window.removeEventListener('error', onError);
+    return errors;
+  };
+  const part = (html: string, own: Partial<ComboboxOptions>, synchronous: boolean): { element: HTMLElement; fake: FakeTwin } => {
+    document.body.insertAdjacentHTML('beforeend', html);
+    const element = document.body.lastElementChild as HTMLElement;
+    const fake = createFakeTwin({ synchronous });
+    handles.push(createAttach(desktop)(element, options(own), fake.twin));
+    return { element, fake };
+  };
+
+  describe.each([['WebAssembly', true], ['Server', false]] as const)('on %s', (_, synchronous) => {
+    it('port: they throw nothing in an input, and none of its keys waits or runs', () => {
+      const { input, fake } = setupInput('', { open: false }, synchronous);
+      input.focus();
+      const alone = errorsOf(input);
+      typeInto(input, 'l');
+      const reports = fake.reports.length;
+
+      expect([alone, errorsOf(input), fake.reports.length - reports]).toEqual([[], [], 0]);
+    });
+
+    it('port: they throw nothing on a Trigger that keeps keys, nor on a chip', () => {
+      const { element: trigger } = part('<button aria-expanded="false"></button>', { part: 'trigger', insidePopup: true }, synchronous);
+      const chips = part('<div><span id="chip-a" tabindex="-1">Bern</span></div>', { part: 'chips', chipIds: ['chip-a'] }, synchronous);
+      const before = errorsOf(trigger);
+      trigger.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+
+      expect([before, errorsOf(trigger), errorsOf(chips.element.firstElementChild!), chips.fake.reports]).toEqual([[], [], [], []]);
+    });
+  });
+
+  it('port: on Server the keys that wait stay as they are behind them', () => {
+    const several = { multiple: true, hasValue: true, chipsId: 'none', selection: 'none' } as const;
+    const { input, fake, handle } = setupInput('', several);
+    input.focus();
+    ['Backspace', 'x', 'y'].forEach((key) => input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, composed: true })));
+    const errors = errorsOf(input);
+    answerAll(handle, fake, several);
+
+    expect([errors, input.value]).toEqual([[], 'xy']);
+  });
+});
+
 describe('the list and the press defaults', () => {
   function setupList(): { list: HTMLElement; item: HTMLElement; handle: TwinHandle } {
     const list = document.createElement('div');
