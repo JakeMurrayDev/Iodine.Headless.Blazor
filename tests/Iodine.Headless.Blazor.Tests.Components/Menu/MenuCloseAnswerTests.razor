@@ -301,9 +301,12 @@
         await AssertAnsweredWithTheMenuGoneAsync(cut, () => twin.OnListOpenRequest($$"""{"open":false,"reason":"focus-out","event":{{ShiftTabJson}},"triggerId":null}"""));
     }
 
-    [Fact(DisplayName = "port: a Shift+Tab out of a menu's filter is answered where the application took the menu away for it")]
+    // Without a list nothing has asked for the input's renders by then.
+    [Theory(DisplayName = "port: a Shift+Tab out of a menu's filter is answered where the application took the menu away for it, with a list and without")]
+    [InlineData(true)]
+    [InlineData(false)]
     [Trait("Requirement", "MNU-KEY-26")]
-    public async Task A_shift_tab_out_of_a_menus_filter_is_answered_where_the_application_took_the_menu_away()
+    public async Task A_shift_tab_out_of_a_menus_filter_is_answered_where_the_application_took_the_menu_away(bool list)
     {
         BunitJSModuleInterop filter = JSInterop.SetupModule("./_content/Iodine.Headless.Blazor/js/menu-filter.js");
         filter.SetupModule("attach", _ => true);
@@ -311,7 +314,7 @@
         RenderFragment menu =
             @<MenuFilterProvider>
                 <MenuRoot TPayload="NoPayload" DefaultOpen="true" OnOpenChange="@(_ => cut.Instance.Empty())">
-                    <MenuPortal><MenuPositioner><MenuPopup><MenuInput /><MenuList><MenuItem>Copy</MenuItem></MenuList></MenuPopup></MenuPositioner></MenuPortal>
+                    <MenuPortal><MenuPositioner><MenuPopup><MenuInput />@if (list) { <MenuList><MenuItem>Copy</MenuItem></MenuList> }</MenuPopup></MenuPositioner></MenuPortal>
                 </MenuRoot>
             </MenuFilterProvider>;
         cut = Render<BusyScreen<string>>(@<BusyScreen TValue="string">@menu</BusyScreen>);
