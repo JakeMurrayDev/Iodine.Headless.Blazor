@@ -19,7 +19,7 @@
 // Presses and keys run in the order they were made, one press at a time, and a press behind keys that close a popup, or on a list that is
 // closing, waits until the page shows it closed (ADR 04 Amendments 2026-12-24, "what waits runs in the order it was made").
 // WebAssembly commits the choice inside the key, and holds nothing.
-import { activeElement, backdropCutoutId, contains, getTarget, isElement, isHTMLElement, isInConnectionDialog, ownerDocument, ownerWindow } from './dom';
+import { activeElement, backdropCutoutId, closest, contains, getTarget, isElement, isHTMLElement, isInConnectionDialog, isShadowRoot, ownerDocument, ownerWindow } from './dom';
 import { behindEscapeKindOf, isClosingIn, isHeldKeyRun, isInClosingPopup, isTypeableElement, keepBehindEscape, keptKeyOf, keysBehindChoice, madeAgain, runKeyBehindEscape, setWaitsBehindChoice, swallowKeyUps, type HeldKeptKey } from './interactions';
 import { platform } from './platform';
 
@@ -274,9 +274,27 @@ function heldPressOf(event: MouseEvent, down: PointerEvent): HeldPress {
 // popup. Both have that role.
 function aimedAt(top: Element | null, x: number, y: number): Element | null {
   const covered = top?.getAttribute('role') === 'presentation';
-  const seen = covered ? (ownerDocument(top).elementsFromPoint(x, y).find((other) => other.getAttribute('role') !== 'presentation') ?? null) : top;
+  const seen = covered ? intoShadow(ownerDocument(top).elementsFromPoint(x, y).find((other) => other.getAttribute('role') !== 'presentation') ?? null, x, y) : top;
   return seen && (controlOf(seen) ?? seen);
 }
+
+// ADR 04 Amendments 2026-12-29, "a held press inside a shadow root": what lies at a point, where the document answers with a shadow tree's host.
+const elementAt = (doc: Document, x: number, y: number): Element | null => intoShadow(doc.elementFromPoint(x, y), x, y);
+
+function intoShadow(element: Element | null, x: number, y: number): Element | null {
+  let inner = element;
+  for (let root = inner?.shadowRoot; root; root = inner?.shadowRoot) {
+    // The browser gives what is around the root as well.
+    const found = root.elementsFromPoint(x, y).find((other) => root!.contains(other));
+    if (found === undefined) {
+      break;
+    }
+    inner = found;
+  }
+  return inner;
+}
+
+const parentOf = (element: Element): Element | null => element.assignedSlot ?? element.parentElement ?? (isShadowRoot(element.parentNode) ? element.parentNode.host : null);
 
 // ADR 04 Amendments 2026-12-29, "a held press the person takes back": whether the pointer went up off what the press was aimed at. The browser
 // tells by its click, but a render during the press can bring another element under a pointer that has not moved, or take the pressed one away.
@@ -286,7 +304,7 @@ function isTakenBack({ aim, init }: HeldPress, release: HeldPress): boolean {
     return false;
   }
   const doc = ownerDocument(aim.element);
-  if (aimedAt(doc.elementFromPoint(init.clientX!, init.clientY!), init.clientX!, init.clientY!) === aim.element) {
+  if (aimedAt(elementAt(doc, init.clientX!, init.clientY!), init.clientX!, init.clientY!) === aim.element) {
     return true;
   }
   const { left, right, top, bottom } = aim.bounds;
@@ -699,7 +717,7 @@ function movedInit({ init, aim }: HeldPress): PointerEventInit {
   return x === 0 && y === 0 ? init : { ...init, clientX: init.clientX! + x, clientY: init.clientY! + y, screenX: init.screenX! + x, screenY: init.screenY! + y };
 }
 
-const controlOf = (element: Element): Element | null => element.closest('a[href], button, input, select, textarea, summary, label, [tabindex], [role="option"], [role="gridcell"]');
+const controlOf = (element: Element): Element | null => closest(element, 'a[href], button, input, select, textarea, summary, label, [tabindex], [role="option"], [role="gridcell"]');
 
 // ADR 04 Amendments 2026-12-24, "a held press goes to what it was aimed at". Whether a press would meet a control the person did not aim at: one
 // that has moved to the point, or lay under the list the person still saw. In Base UI they saw it there. A part's own elements
@@ -725,12 +743,12 @@ const isClosingPart = (win: Window, element: Element): boolean => isInClosingPop
 // What a held press, or its release, meets at its point now: nothing the person did not aim at.
 function placeOf(doc: Document, press: HeldPress): { readonly init: PointerEventInit; readonly target: Element; readonly meets: boolean } {
   const init = movedInit(press);
-  const target = doc.elementFromPoint(init.clientX!, init.clientY!) ?? doc.body;
+  const target = elementAt(doc, init.clientX!, init.clientY!) ?? doc.body;
   return { init, target, meets: !meetsAnother(ownerWindow(target), target, press) };
 }
 
 // A trigger that opens its popup on the mousedown, which a release elsewhere closes again (SelectTrigger.tsx:179-201, MenuTrigger.tsx).
-const isPopupTrigger = (element: Element): boolean => element.closest('[aria-haspopup]') !== null && !isTypeableElement(element);
+const isPopupTrigger = (element: Element): boolean => closest(element, '[aria-haspopup]') !== null && !isTypeableElement(element);
 
 // A held press made again at its point: on what is there now, with the focus a press gives (its nearest focusable ancestor,
 // or none) when no listener prevented its `mousedown`, and a click. A tap's pointer events have gone out as they came.
@@ -768,7 +786,7 @@ function runPress(doc: Document, press: HeldPress): void {
       // As the browser does: on the nearest element around both.
       let clicked: Element | null = target;
       while (clicked !== null && !contains(clicked, endsOn)) {
-        clicked = clicked.parentElement;
+        clicked = parentOf(clicked);
       }
       (clicked ?? doc.body).dispatchEvent(madeAgain(new PointerEventOf('click', { ...endBase, buttons: 0 })));
     }
@@ -778,7 +796,7 @@ function runPress(doc: Document, press: HeldPress): void {
 }
 
 function focusByPress(doc: Document, target: Element): void {
-  for (let node: Element | null = target; node !== null && node !== doc.body; node = node.parentElement) {
+  for (let node: Element | null = target; node !== null && node !== doc.body; node = parentOf(node)) {
     if (isHTMLElement(node) && (node.tabIndex >= 0 || node.hasAttribute('tabindex') || node.isContentEditable) && !node.matches(':disabled')) {
       if (activeElement(doc) !== node) {
         node.focus({ preventScroll: true });

@@ -249,6 +249,59 @@ describe('held-press: a key that waits, and its release', () => {
   });
 });
 
+// ADR 04 Amendments 2026-12-29, "a held press inside a shadow root": a document answers with the host for a point in its shadow tree.
+describe('held-press: a press inside a shadow root', () => {
+  /** A host at the other place, with a control in its open shadow root. */
+  function hostWith(html: string): { host: HTMLElement; inner: HTMLElement; root: ShadowRoot } {
+    const host = show(document.createElement('div'), 300);
+    const root = host.attachShadow({ mode: 'open' });
+    root.innerHTML = html;
+    const inner = root.firstElementChild as HTMLElement;
+    inner.getBoundingClientRect = () => new DOMRect(lefts.get(host)!, 0, 50, 20);
+    // The browser gives what lies around the root as well.
+    root.elementsFromPoint = (x) => (x >= lefts.get(host)! && x <= lefts.get(host)! + 50 ? [host, inner.querySelector('span') ?? inner, inner, host, document.body] : [document.body]);
+    return { host, inner, root };
+  }
+
+  it('port: on Server a held press on a control inside a shadow root presses it, and gives it the focus', async () => {
+    const { host, inner, root } = (setUp(), hostWith('<button>Buy</button>'));
+    const heard: string[] = [];
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+      inner.addEventListener(type, () => heard.push(`inner ${type}`));
+    }
+    heldChoice.value = true;
+    down(inner, { clientX: 320 });
+    up(inner, inner, { clientX: 320 });
+    // The choice moves it.
+    lefts.set(host, 400);
+    heldChoice.value = false;
+    await frames();
+
+    expect(heard).toEqual(events('inner'));
+    expect(root.activeElement).toBe(inner);
+  });
+
+  it('port: on Server a held press on a text inside a shadow root gives the focus to what is around its host', async () => {
+    const { button } = setUp();
+    const { host, inner } = hostWith('<p><span>Read this</span></p>');
+    const panel = Object.assign(document.createElement('div'), { tabIndex: -1 });
+    document.body.append(panel);
+    panel.append(host);
+    const clicked = vi.fn();
+    panel.addEventListener('click', clicked);
+    heldChoice.value = true;
+    down(button);
+    up(button, button);
+    down(inner.firstElementChild!, { clientX: 320 });
+    up(inner.firstElementChild!, inner.firstElementChild!, { clientX: 320 });
+    heldChoice.value = false;
+    await frames(6);
+
+    expect(clicked).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(panel);
+  });
+});
+
 // ADR 04 Amendments 2026-12-29, "a held press while the connection is away". The hold ended only once C# answered again: until then every click of
 // the page was lost, on the buttons of Blazor's own dialog too.
 describe('held-press: while the connection is away', () => {
