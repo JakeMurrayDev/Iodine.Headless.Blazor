@@ -204,6 +204,11 @@ internal sealed class DialogTriggerBehavior<TPayload> : IAsyncDisposable
     private Task<bool> RequestAsync(OpenChangeRequest request)
     {
         DialogStore<TPayload> store = trigger.Store;
+        if (trigger.DeclineIfRemoved(request) is { } declined)
+        {
+            return declined;
+        }
+
         if (request.InteractionType is { } type)
         {
             store.SetOpenInteractionType(type);

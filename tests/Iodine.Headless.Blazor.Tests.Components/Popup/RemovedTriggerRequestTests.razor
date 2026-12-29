@@ -44,11 +44,14 @@
 
     private PopoverHandle<int> Popover { get; } = new();
 
+    private DialogHandle<int> Dialog { get; } = new();
+
     private bool IsOpen(string family) => family switch
     {
         "Menu" => Menu.IsOpen,
         "Tooltip" => Tooltip.IsOpen,
         "PreviewCard" => Card.IsOpen,
+        "Dialog" => Dialog.IsOpen,
         _ => Popover.IsOpen,
     };
 
@@ -57,6 +60,7 @@
         "Menu" => @<MenuTrigger Handle="Menu" id="@(id ?? row)" @key="row">Actions</MenuTrigger>,
         "Tooltip" => @<TooltipTrigger Handle="Tooltip" id="@(id ?? row)" @key="row">Bold</TooltipTrigger>,
         "PreviewCard" => @<PreviewCardTrigger Handle="Card" id="@(id ?? row)" @key="row">Typography</PreviewCardTrigger>,
+        "Dialog" => @<DialogTrigger Handle="Dialog" id="@(id ?? row)" @key="row">Edit</DialogTrigger>,
         _ => @<PopoverTrigger Handle="Popover" id="@(id ?? row)" @key="row">Details</PopoverTrigger>,
     };
 
@@ -65,6 +69,7 @@
         "Menu" => @<MenuRoot Handle="Menu"><MenuPortal><MenuPositioner><MenuPopup><MenuItem>Rename</MenuItem></MenuPopup></MenuPositioner></MenuPortal></MenuRoot>,
         "Tooltip" => @<TooltipRoot Handle="Tooltip"><TooltipPortal><TooltipPositioner><TooltipPopup>Bold</TooltipPopup></TooltipPositioner></TooltipPortal></TooltipRoot>,
         "PreviewCard" => @<PreviewCardRoot Handle="Card"><PreviewCardPortal><PreviewCardPositioner><PreviewCardPopup>Fonts</PreviewCardPopup></PreviewCardPositioner></PreviewCardPortal></PreviewCardRoot>,
+        "Dialog" => @<DialogRoot Handle="Dialog"><DialogPortal><DialogPopup>Edit</DialogPopup></DialogPortal></DialogRoot>,
         _ => @<PopoverRoot Handle="Popover"><PopoverPortal><PopoverPositioner><PopoverPopup>Details</PopoverPopup></PopoverPositioner></PopoverPortal></PopoverRoot>,
     };
 
@@ -236,6 +241,10 @@
     [InlineData("Tooltip", Hover, "renamed", "first")]
     [InlineData("Tooltip", Hover, "moved", "first")]
     [InlineData("PreviewCard", Hover, "renamed", "first")]
+    [InlineData("Popover", Press, "renamed", "first")]
+    [InlineData("Popover", Press, "moved", "first")]
+    [InlineData("Dialog", Press, "renamed", "first")]
+    [InlineData("Dialog", Press, "moved", "first")]
     public async Task A_popup_opens_on_the_trigger_whose_id_has_changed_meanwhile(string family, string reason, string first, string sent)
     {
         IRenderedComponent<BusyScreen<string>> cut = Rows(family);

@@ -389,6 +389,11 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
     private Task<bool> RouteAsync(OpenChangeRequest request)
     {
         PopoverStore<TPayload> store = behavior.Store;
+        if (behavior.DeclineIfRemoved(request) is { } declined)
+        {
+            return declined;
+        }
+
         if (request.InteractionType is { } type)
         {
             store.SetOpenInteractionType(type);
