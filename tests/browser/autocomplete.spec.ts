@@ -910,8 +910,7 @@ test.describe('<Autocomplete.Root /> attach order', () => {
 // Combobox ports at L4 (combobox.root-a.spec.ts), each the same engine path under the Autocomplete parts. The other five of
 // Base UI's twelve are L2 titles (AutocompleteLifecycleTests).
 test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
-  // ADR 01 relaxation (CMB-STA-29, Server, adopted): a popup held mounted by `preventUnmountOnClose` carries the convergent
-  // `hidden`, so Base UI's `queryByRole('listbox')` is a presence check that includes hidden elements.
+  // A popup that has gone is looked for among the hidden elements too: one that is only hidden is still mounted.
   const mountedListbox = (target: Page) => target.getByRole('listbox', { includeHidden: true });
   const completedClosings = async (fixture: Locator) => (await openChangeCompletes(fixture)).filter((open) => open === 'false');
   const unmountFixture = (page: Page, mode: RenderMode, options: Record<string, string | boolean> = {}) =>
@@ -943,7 +942,7 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
 
     await pressOption(page.getByRole('option'));
     await settle(fixture);
-    await expect(mountedListbox(page)).toHaveCount(1);
+    await expect(page.getByRole('listbox')).toHaveCount(1);
     expect(await openChangeCompletes(fixture)).not.toContain('false');
     await pressControl(fixture.locator('[data-unmount]'));
     await expect(mountedListbox(page)).toHaveCount(0);
@@ -963,7 +962,7 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
 
     await pressOption(page.getByRole('option'));
     await settle(fixture);
-    await expect(mountedListbox(page)).toHaveCount(1);
+    await expect(page.getByRole('listbox')).toHaveCount(1);
     expect(await openChangeCompletes(fixture)).not.toContain('false');
     await pressControl(fixture.locator('[data-set-open="true"]'));
     await expect(page.getByRole('combobox')).toHaveAttribute('aria-expanded', 'true');
@@ -979,7 +978,7 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
     await pressOption(page.getByRole('option'));
     await settle(fixture);
     await expect(page.getByRole('combobox')).toHaveAttribute('aria-expanded', 'true');
-    await expect(mountedListbox(page)).toHaveCount(1);
+    await expect(page.getByRole('listbox')).toHaveCount(1);
 
     await pressControl(fixture.locator('[data-set-cancel="false"]'));
     await pressOption(page.getByRole('option'));
@@ -994,7 +993,7 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
     await pressOption(page.getByRole('option'));
     await expect(page.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false');
     await settle(fixture);
-    await expect(mountedListbox(page)).toHaveCount(1);
+    await expect(page.getByRole('listbox')).toHaveCount(1);
     expect(await openChangeCompletes(fixture)).not.toContain('false');
 
     await pressControl(fixture.locator('[data-unmount]'));
@@ -1011,7 +1010,7 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
     await expect(page.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false');
     await settle(fixture);
     expect(await openChanges(fixture)).toEqual(['false:imperative-action']);
-    await expect(mountedListbox(page)).toHaveCount(1);
+    await expect(page.getByRole('listbox')).toHaveCount(1);
 
     await pressControl(fixture.locator('[data-unmount]'));
     await expect(mountedListbox(page)).toHaveCount(0);
@@ -1022,7 +1021,7 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
 
     await pressOption(page.getByRole('option'));
     await settle(fixture);
-    await expect(mountedListbox(page)).toHaveCount(1);
+    await expect(page.getByRole('listbox')).toHaveCount(1);
 
     await pressControl(fixture.locator('[data-unmount-twice]'));
     await expect(mountedListbox(page)).toHaveCount(0);

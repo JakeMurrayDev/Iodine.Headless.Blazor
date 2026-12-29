@@ -179,7 +179,7 @@ for (const family of ['dialog', 'drawer']) {
   });
 }
 
-for (const family of ['select']) {
+for (const family of ['select', 'combobox']) {
   const tag = family === 'select' ? ['@coverage-wasm'] : [];
   test(`port: a close of a ${family} the application keeps leaves its popup and its backdrop until Unmount()`, { tag }, async ({ page, mode }) => {
     const fixture = await gotoPopupFixture(page, mode, 'popup-unseen-open', { case: family, retainEveryClose: true });

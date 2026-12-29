@@ -139,6 +139,12 @@ internal sealed class ComboboxBackdropBehavior : IAsyncDisposable
 
     private TransitionStatus? mirrored;
 
+    private ElementReference? shown;
+
+    private IDisposable? retainRegistration;
+
+    private bool announcedRetain;
+
     private bool disposed;
 
     /// <summary>Initializes a new instance of the <see cref="ComboboxBackdropBehavior"/> class.</summary>
@@ -158,6 +164,7 @@ internal sealed class ComboboxBackdropBehavior : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         disposed = true;
+        retainRegistration?.Dispose();
         if (transitions is not null)
         {
             await transitions.DisposeAsync();
@@ -176,6 +183,9 @@ internal sealed class ComboboxBackdropBehavior : IAsyncDisposable
         subscription.Select(ComboboxStoreState.Open);
         subscription.Select(ComboboxStoreState.Mounted);
         subscription.Select(ComboboxStoreState.Status);
+
+        // ADR 04 Amendments 2026-12-30, "the parts beside the popup hear of a close the application keeps".
+        retainRegistration = store.OnUnmountPreventionChanging(AnnounceRetainExit);
     }
 
     /// <summary>Adds the backdrop's attributes.</summary>
@@ -210,8 +220,17 @@ internal sealed class ComboboxBackdropBehavior : IAsyncDisposable
             return;
         }
 
+        shown = target;
         PopupLifecycleState lifecycle = Store.Lifecycle;
-        TransitionsOptions options = new() { Open = lifecycle.EffectiveOpen, Mounted = lifecycle.Mounted, Status = lifecycle.DerivedTransitionStatus, OpenSelector = TransitionsOpenMarker.DataOpenSelector };
+        TransitionsOptions options = new()
+        {
+            Open = lifecycle.EffectiveOpen,
+            Mounted = lifecycle.Mounted,
+            Status = lifecycle.DerivedTransitionStatus,
+            UnmountRequests = lifecycle.UnmountRequests,
+            OpenSelector = TransitionsOpenMarker.DataOpenSelector,
+            RetainExit = lifecycle.PreventUnmountingOnClose,
+        };
         if (transitions is null)
         {
             transitions = new TransitionsTwin(services.JSRuntime);
@@ -223,6 +242,18 @@ internal sealed class ComboboxBackdropBehavior : IAsyncDisposable
         }
 
         await sync.SyncAsync(transitions, target, options);
+    }
+
+    // As the popup's: a twin not created yet sends the store's value with its options.
+    private void AnnounceRetainExit(bool retain)
+    {
+        if (transitions is null || shown is not { } target || announcedRetain == retain)
+        {
+            return;
+        }
+
+        announcedRetain = retain;
+        _ = transitions.RetainExitAsync(target, retain).AsTask();
     }
 }
 
@@ -483,6 +514,12 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
     // ADR 04 Amendments 2026-12-04: the store's open count at the first render that showed the element; -1 before it.
     private int shownRevision = -1;
 
+    private ElementReference? shown;
+
+    private IDisposable? retainRegistration;
+
+    private bool announcedRetain;
+
     private ComboboxTwin? twin;
 
     private IDisposable? boundaryPart;
@@ -551,6 +588,7 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
             positioner?.RemoveListener(positionerChanged);
         }
 
+        retainRegistration?.Dispose();
         boundaryPart?.Dispose();
         popupRegistration?.Dispose();
         store?.SetElementIds(static ids => ids with { Popup = null, EndDismiss = null });
@@ -588,6 +626,7 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
         subscription.Select(static state => state.ElementIds.Trigger);
         subscription.Select(static state => state.ElementIds.StartDismiss);
         boundaryPart = store.RegisterBoundaryPart();
+        retainRegistration = store.OnUnmountPreventionChanging(AnnounceRetainExit);
     }
 
     /// <summary>Applies the part's focus parameters and its rendered id.</summary>
@@ -797,6 +836,7 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
 
     private async Task SyncTransitionsAsync(ElementReference element)
     {
+        shown = element;
         if (transitions is null)
         {
             transitions = new TransitionsTwin(services.JSRuntime);
@@ -856,9 +896,23 @@ internal sealed class ComboboxPopupBehavior : IAsyncDisposable
             ReportOpenComplete = true,
             OpenSelector = TransitionsOpenMarker.DataOpenSelector,
             UnmountRequests = lifecycle.UnmountRequests,
+            RetainExit = lifecycle.PreventUnmountingOnClose,
             OpenRevision = Store.OpenRevision,
             DisableTransitionWhileStarting = true,
         };
+    }
+
+    // ADR 04 Amendments 2026-12-30, "the parts beside the popup hear of a close the application keeps": ahead of any render of the close. A twin not
+    // created yet sends the store's value with its options.
+    private void AnnounceRetainExit(bool retain)
+    {
+        if (transitions is null || shown is not { } target || announcedRetain == retain)
+        {
+            return;
+        }
+
+        announcedRetain = retain;
+        _ = transitions.RetainExitAsync(target, retain).AsTask();
     }
 
     private async Task SyncTwinAsync(ElementReference element)

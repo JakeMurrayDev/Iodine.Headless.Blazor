@@ -11,7 +11,7 @@
     - `[data-twice]` opens and closes the bound open state in two renders of one step (`bound=true`), or closes and opens it on an open part;
     - `[data-set="true|false"]` opens and closes it in a step of its own, by the bound state or by the handle;
     - with `kept=false` a Dialog, AlertDialog or Drawer is in the page only while it is mounted;
-    - with `retainEveryClose=true` a Dialog, Drawer or Select keeps every close it asks for until `[data-unmount]` ends it.
+    - with `retainEveryClose=true` a Dialog, Drawer, Select or Combobox keeps every close it asks for until `[data-unmount]` ends it.
 *@
 <FixtureContainer Name="popup-unseen-open" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync" data-open-change-completes="@OpenChangeCompletes">
     <style>
@@ -93,9 +93,10 @@
             </SelectRoot>
             break;
         case "combobox":
-            <ComboboxRoot TValue="string" @attributes="BoundOpen" OnOpenChangeComplete="RecordOpenChangeComplete">
-                <ComboboxInput aria-label="Combobox" />
+            <ComboboxRoot TValue="string" @ref="comboboxRoot" @attributes="BoundOpen" OnOpenChange="RecordOpenChange" OnOpenChangeComplete="RecordOpenChangeComplete">
+                <ComboboxInput @ref="comboboxInput" aria-label="Combobox" />
                 <ComboboxPortal KeepMounted="true">
+                    <ComboboxBackdrop data-testid="backdrop" />
                     <ComboboxPositioner><ComboboxPopup ClassValue="state => Look(state.TransitionStatus)"><ComboboxList><ComboboxItem TValue="string" Value="@("a")" data-testid="content">Content</ComboboxItem></ComboboxList></ComboboxPopup></ComboboxPositioner>
                 </ComboboxPortal>
             </ComboboxRoot>
@@ -151,13 +152,17 @@
     private DrawerRoot<NoPayload>? drawerRoot;
     private SelectRoot<string>? selectRoot;
     private SelectTrigger<string>? selectTrigger;
+    private ComboboxRoot<string>? comboboxRoot;
+    private ComboboxInput? comboboxInput;
 
-    // The rows that press a key on the Select itself.
+    // The rows that press a key on the Select or the Combobox itself.
     /// <inheritdoc />
     protected override IEnumerable<Task> Attachments =>
     [
         selectRoot?.SessionAttached ?? Task.CompletedTask,
         selectTrigger?.TwinsAttached ?? Task.CompletedTask,
+        comboboxRoot?.SessionAttached ?? Task.CompletedTask,
+        comboboxInput?.TwinAttached ?? Task.CompletedTask,
     ];
 
     private bool Kept => QueryFlag("kept") != false;
@@ -183,6 +188,7 @@
         dialogRoot?.Unmount();
         drawerRoot?.Unmount();
         selectRoot?.Unmount();
+        comboboxRoot?.Unmount();
     }
 
     private async Task OnceAsync()

@@ -17,6 +17,8 @@ public sealed class RetainedClosePartsTests
     [Theory(DisplayName = "port: every part of a popup with a transition of its own hears of a close the application keeps, and of its end")]
     [Trait("Requirement", "TRN-ANI-23")]
     [InlineData("AlertDialog", 3)]
+    [InlineData("Autocomplete", 2)]
+    [InlineData("Combobox", 2)]
     [InlineData("ContextMenu", 2)]
     [InlineData("Dialog", 3)]
     [InlineData("Drawer", 3)]
