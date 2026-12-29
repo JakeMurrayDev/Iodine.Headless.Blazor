@@ -355,6 +355,31 @@ const LAST_KEPT: typeof REOPENED = [
   ['Select', { case: 'select' }, 'Enter ~ Shift+Tab ArrowUp ~ Enter', { open: false, ran: 'Elis:item-press', focus: 'trigger' }],
 ];
 
+// ADR 04 Amendments 2026-12-29, "a Close that takes the popup away": the page renders the dialog only while it is open. On Server the question behind
+// the click on Close found the popup gone and had no answer, so the keys waited for 5 s, and were dropped.
+const REMOVED_BY_CLOSE: typeof REOPENED = [
+  ['Dialog the page removes', { case: 'dialog-if' }, '@trigger ~ @close Tab Space', { open: false, changes: 1, focus: 'check', checked: true }],
+  ['Dialog the page removes', { case: 'dialog-if' }, '@trigger ~ @close Enter ~ x', { open: true, changes: 1, text: 'x', focus: 'inside' }],
+];
+
+// ADR 04 Amendments 2026-12-29, "a popup that takes no focus": the page keeps the menu open. On Server the key behind the Escape waited for a focus
+// that a NavigationMenu never takes.
+const KEPT_OPEN: typeof REOPENED = [
+  ['NavigationMenu the page keeps open', { case: 'navigation' }, '@trigger ~ Escape Tab', { open: true, focus: 'link' }],
+];
+
+// ADR 04 Amendments 2026-12-29, "text behind two Shift+Tab": on Server the letters waited for the menu's close, and the arrow dropped them.
+const TYPED_BEFORE: typeof REOPENED = [
+  ['Menu', { case: 'menu', near: 'true' }, 'Enter ~ Shift+Tab Shift+Tab a b ArrowLeft c', { open: false, changes: 2, other: 'acb', focus: 'other' }],
+];
+
+// ADR 04 Amendments 2026-12-29, "the keys behind a press that shows no popup yet": the page waits for its data. The Tab waited for the popup's focus,
+// or behind the Escape for its end.
+const NOT_RENDERED: typeof REOPENED = [
+  ['Popover without its popup yet', { case: 'popover', loading: 'true' }, 'Enter Tab Space', { open: false, focus: 'check', checked: true }],
+  ['Popover without its popup yet', { case: 'popover', loading: 'true' }, 'Enter ~ Escape Tab Space', { open: false, focus: 'check', checked: true }],
+];
+
 // ADR 04 Amendments 2026-12-26, "a Tab in the frame before a list's first focus": the list took the focus back from the page's next control.
 const IN_FOCUS_FRAME: typeof REOPENED = [
   ['Menu', { case: 'menu' }, 'Enter Tab Space', { open: false, changes: 2, focus: 'check', checked: true }],
@@ -365,12 +390,15 @@ const IN_FOCUS_FRAME: typeof REOPENED = [
 const RIGHT_BEFORE = new Set([
   'Menu: Enter ~ Shift+Tab Shift+Tab Tab Enter',
   'Menubar: Enter ~ Shift+Tab ArrowUp Enter',
+  'Menu: Enter ~ Shift+Tab Shift+Tab a b ArrowLeft c',
   'Menu: Enter ~ @text Enter',
   'Menu: Enter ~ @text Tab Space',
   'Menubar: Enter Escape Tab Space',
   'Menubar: Enter Escape Shift+Tab',
   'Menubar: Enter ~ Escape Tab Space',
+  'NavigationMenu the page keeps open: @trigger ~ Escape Tab',
   'Popover without FinalFocus: Enter ~ @text Shift+Tab',
+  'Popover without its popup yet: Enter ~ Escape Tab Space',
   'Popover: Enter Escape @trigger @plain',
   'Popover: Enter Escape @trigger @text',
   'Popover: Enter Escape @trigger Escape',
@@ -389,6 +417,8 @@ const ROWS = [
   ...[...BEHIND_SHIFT_TAB, ...BACK_TO_BAR, ...BACK_AT_ONCE].map((row) => [row, [[75, 50], [110, 100], [100, 60]]] as const),
   ...[...FILTERED_AGAIN, ...PRESSED_TWICE, ...NEW_GUARDS].map((row) => [row, [[40, 50], [75, 50], [110, 100]]] as const),
   ...LAST_KEPT.map((row) => [row, [[60, 40], [75, 50], [110, 100]]] as const),
+  ...[...REMOVED_BY_CLOSE, ...KEPT_OPEN, ...NOT_RENDERED].map((row) => [row, [[30, 75], [75, 100], [110, 100]]] as const),
+  ...TYPED_BEFORE.map((row) => [row, [[30, 75], [75, 100], [110, 150]]] as const),
   ...IN_FOCUS_FRAME.map((row) => [row, [[330, 40], [350, 40]]] as const),
   ...TABBED_BEHIND_CLOSE.map((row) => [row, [[40, 50], [75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),
   ...KEYS_BEHIND_OUTSIDE.map((row) => [row, [[75, 50], [90, 50], [110, 100], [150, 100], [180, 100]]] as const),
@@ -537,6 +567,28 @@ const BEFORE_FILTER: typeof REOPENED = [
 ];
 for (const row of BEFORE_FILTER) {
   define(row, [[30, 50], [75, 50], [150, 50]], click, 'menu-filter', row[2] === 'Enter l Escape' ? '@coverage' : []);
+}
+// ADR 04 Amendments 2026-12-29, "an open for a trigger that has gone": the page shows the trigger until C#'s render reaches it, on Server alone.
+for (const [pace, delay] of [[30, 75], [75, 100], [110, 100]] as const) {
+  test(`port: a press on a menu's trigger that C# has removed opens nothing: ${pace} ms a step, ${delay} ms each way`, async ({ page, mode }) => {
+    test.skip(mode !== 'server', 'a press on WebAssembly finds the trigger gone');
+    const circuit = await delayCircuit(page, 0);
+    await page.goto(`/${mode}/form-comparison?case=menu-row`);
+    const fixture = page.locator('[data-fixture="form-comparison"][data-interactive="true"][data-trigger-attached="true"]');
+    await expect(fixture).toBeAttached();
+    await page.waitForTimeout(300);
+    circuit.oneWayMs = delay;
+    const trigger = await pointOf(page.getByTestId('trigger'));
+
+    await click(page, await pointOf(page.getByTestId('remove')));
+    await page.waitForTimeout(pace);
+    await expect(page.getByTestId('trigger')).toBeAttached();
+    await click(page, trigger);
+    await expect(page.getByTestId('trigger')).toHaveCount(0);
+    await page.waitForTimeout(1_500);
+
+    expect([await page.getByTestId('menu').count(), await fixture.getAttribute('data-open-changes')]).toEqual([0, '']);
+  });
 }
 test.describe('with a finger', () => {
   test.use({ hasTouch: true });
