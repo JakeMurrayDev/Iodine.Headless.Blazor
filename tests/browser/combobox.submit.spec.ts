@@ -105,3 +105,37 @@ for (const [query, steps, sent, heard, inRc2, frameMs] of rows) {
     });
   }
 }
+
+// ADR 04 Amendments 2026-12-29, "a form waits for an item in a row": an item in a `ComboboxRow` is a grid's cell. A press on the submit button waits for
+// the Enter before it. A click without a press, as assistive technology makes it, and an Enter in another field of the form don't.
+for (const pace of [15, 60]) {
+  for (const by of ['a click without a press on the submit button', 'an Enter in another field']) {
+    test(`port: Combobox with rows: l ArrowDown Enter and ${by}: the form sends the item: ${pace} ms a step, 100 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+      await page.goto(`/${mode}/combobox-root-b?${new URLSearchParams({ items: CITIES, form: 'true', name: 'city', case: 'grid', rows: 'Bern,Oslo|Lima,Lisbon', behind: 'true' })}`);
+      const fixture = page.locator('[data-fixture="combobox-root-b"][data-interactive="true"][data-attached="true"]');
+      await expect(fixture).toBeAttached();
+      const submits = await watchSubmits(page);
+      await page.getByTestId('input').focus();
+      if (circuit !== null) {
+        circuit.oneWayMs = 100;
+      }
+      for (const key of ['l', 'ArrowDown', 'Enter']) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(pace);
+      }
+      if (by.startsWith('a click')) {
+        await page.getByTestId('submit').evaluate((button: HTMLButtonElement) => button.click());
+      } else {
+        await page.keyboard.press('Tab');
+        await page.getByTestId('other').focus();
+        await page.keyboard.press('Enter');
+      }
+
+      await expect.poll(submits).toEqual(['city=Bern']);
+      await expect.poll(() => recorded(fixture, 'data-saved')).toEqual(['Bern:item-press']);
+      await page.waitForTimeout(300);
+      expect(await submits()).toEqual(['city=Bern']);
+    });
+  }
+}

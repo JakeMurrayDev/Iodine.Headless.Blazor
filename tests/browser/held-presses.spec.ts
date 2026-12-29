@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test';
+import { gotoAccessibility } from './accessibility.helpers';
 import { delayCircuit } from './helpers';
 import { recorded } from './combobox.helpers';
 import { expect, test, type RenderMode } from './helpers/test';
@@ -67,4 +68,80 @@ for (const row of rows) {
   test(`port: ${part}: ${presses} on a page that renders all the time asks for ${asked}`, { tag }, async ({ page, mode }) => {
     await run(page, mode, row, 200);
   });
+}
+
+// A press or a key right behind an Enter that chooses in a Combobox waits on Server until C# has answered, and is then made again (ADR 04 Amendments
+// 2026-12-29, "a held press the person takes back" and "a held key released behind its run").
+for (const [pace, delay] of [[15, 100], [40, 150]] as const) {
+  const speed = `${pace} ms a key, ${delay} ms each way`;
+
+  test(`port: a press behind a choice that the person takes back by sliding off a button does not press it: ${speed}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+    await page.goto(`/${mode}/combobox-root-b?items=Bern|Oslo|Lima&form=true&behind=true`);
+    const fixture = page.locator('[data-fixture="combobox-root-b"][data-interactive="true"][data-attached="true"]');
+    await expect(fixture).toBeAttached();
+    await page.waitForTimeout(300);
+    const box = (await page.getByTestId('empty').boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.getByTestId('input').focus();
+    if (circuit !== null) {
+      circuit.oneWayMs = delay;
+    }
+    for (const key of ['l', 'ArrowDown', 'Enter']) {
+      await page.keyboard.press(key);
+      await page.waitForTimeout(pace);
+    }
+
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + 200, { steps: 3 });
+    await page.mouse.up();
+
+    await expect.poll(() => recorded(fixture, 'data-value-changes')).toEqual(['Oslo:item-press']);
+    await page.waitForTimeout(6 * delay);
+    expect(await recorded(fixture, 'data-value-changes')).toEqual(['Oslo:item-press']);
+    // The button works still, and empties the value.
+    await page.mouse.click(x, y);
+    await expect.poll(() => recorded(fixture, 'data-value-changes')).toEqual(['Oslo:item-press', 'null:empty']);
+  });
+
+  // C# answers all of it within two seconds, so the longer one is let go once it has run.
+  for (const held of pace === 15 ? [0, 2500] : [2500]) {
+    test(`port: a click and a Space on a Checkbox behind a choice toggle it twice, the Space held for ${held} ms: ${speed}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+      // Tall enough for all of it: typing scrolls nothing away.
+      await page.setViewportSize({ width: 1280, height: 3000 });
+      await gotoAccessibility(page, mode, 'accessibility-fields');
+      const region = page.getByRole('combobox', { name: 'Region' });
+      await page.waitForTimeout(300);
+      const terms = page.getByRole('checkbox').first();
+      await terms.evaluate((box) => {
+        const states: (string | null)[] = [];
+        (window as unknown as { states: (string | null)[] }).states = states;
+        // Each change, by the state before it: two can come in one task.
+        new MutationObserver((records) => states.push(...records.map(({ oldValue }) => oldValue))).observe(box, { attributeFilter: ['aria-checked'], attributeOldValue: true });
+      });
+      const states = (): Promise<string[]> => page.evaluate(() => (window as unknown as { states: string[] }).states);
+      const box = (await terms.boundingBox())!;
+      await region.focus();
+      if (circuit !== null) {
+        circuit.oneWayMs = delay;
+      }
+      for (const key of ['e', 'ArrowDown', 'Enter']) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(pace);
+      }
+
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await page.waitForTimeout(pace);
+      await page.keyboard.down('Space');
+      await page.waitForTimeout(held);
+      await page.keyboard.up('Space');
+
+      await expect.poll(states).toEqual(['false', 'true']);
+      await page.waitForTimeout(6 * delay);
+      expect(await states()).toEqual(['false', 'true']);
+      await expect(terms).toHaveAttribute('aria-checked', 'false');
+    });
+  }
 }
