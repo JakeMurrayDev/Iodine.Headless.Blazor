@@ -9025,6 +9025,37 @@ describe('a key that waited, run on a control that takes no text', () => {
     expect([document.activeElement!.id, [...document.querySelectorAll('input:checked')].map(({ id }) => id), heard]).toEqual([to, [to], ['focus', 'click', 'input', 'change']]);
   });
 
+  /** Runs a key in another engine's page: the platform is read as the module loads. */
+  const runIn = async (flags: Partial<Record<'webkit' | 'gecko' | 'blink', boolean>>, id: string, name: string): Promise<void> => {
+    vi.resetModules();
+    vi.doMock('./platform', async (importOriginal) => {
+      const actual = await importOriginal<typeof import('./platform')>();
+      return { ...actual, platform: { ...actual.platform, engine: { webkit: false, gecko: false, blink: false, ...flags } } };
+    });
+    const { runKeysAtFocus: runThere } = await import('./interactions');
+    vi.doUnmock('./platform');
+    document.getElementById(id)!.focus();
+    runThere(document, [new KeyboardEvent('keydown', { key: name })]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  // Measured with real keys on 2026-12-30.
+  it.each([
+    ['Chromium', { blink: true }, 'ArrowLeft', 'three'],
+    ['Chromium', { blink: true }, 'ArrowRight', 'one'],
+    ['Chromium', { blink: true }, 'ArrowDown', 'three'],
+    ['Firefox', { gecko: true }, 'ArrowLeft', 'three'],
+    ['Firefox', { gecko: true }, 'ArrowRight', 'one'],
+    ['Safari', { webkit: true }, 'ArrowLeft', 'one'],
+    ['Safari', { webkit: true }, 'ArrowRight', 'three'],
+  ])('port: right to left in %s (%o), %s chooses the radio %s, from the second one of three', async (_, flags, name, to) => {
+    document.body.innerHTML = '<div style="direction: rtl"><input type="radio" name="a" id="one"><input type="radio" name="a" id="two" checked><input type="radio" name="a" id="three"></div>';
+
+    await runIn(flags, 'two', name);
+
+    expect([document.activeElement!.id, document.querySelector('input:checked')!.id]).toEqual([to, to]);
+  });
+
   it('port: an arrow leaves the only radio of a group as it is', { tags: ['coverage'] }, async () => {
     document.body.innerHTML = '<input type="radio" name="a" id="one"><input type="radio" name="b" id="two">';
 

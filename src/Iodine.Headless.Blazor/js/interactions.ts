@@ -10175,7 +10175,7 @@ export function runKeyDefault(target: HTMLElement, key: KeptKey): void {
       insertText(target, '\n');
     }
   } else if (target instanceof HTMLInputElement && target.type === 'radio' && ARROWS.has(key.key)) {
-    chooseRadio(target, key.key === 'ArrowDown' || key.key === 'ArrowRight');
+    chooseRadio(target, key.key === 'ArrowDown' || key.key === forwardArrow(target));
   } else if (target instanceof HTMLInputElement && (target.type === 'range' ? RANGE_KEYS : target.type === 'number' ? NUMBER_KEYS : null)?.has(key.key) === true) {
     stepValue(target, key.key);
   } else if (!takesText(target)) {
@@ -10212,6 +10212,11 @@ const ARROWS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft'
 const NUMBER_KEYS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp']);
 const RANGE_KEYS: ReadonlySet<string> = new Set([...ARROWS, 'PageUp', 'PageDown', 'Home', 'End']);
 
+// Safari leaves the arrows of a radio group and a slider as they are in a right-to-left page.
+function forwardArrow(input: HTMLInputElement): string {
+  return !platform.engine.webkit && ownerWindow(input).getComputedStyle(input).direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight';
+}
+
 // The next radio of the group that takes the focus, from the last one on to the first, except in Safari.
 function chooseRadio(radio: HTMLInputElement, forward: boolean): void {
   const group = Array.from((radio.getRootNode() as ParentNode).querySelectorAll<HTMLInputElement>('input[type="radio"]')).filter(
@@ -10246,8 +10251,7 @@ function stepValue(input: HTMLInputElement, key: string): void {
     const step = Math.max((max - min) / 10, numberOf(input.step, 1));
     input.value = String(input.valueAsNumber + (key === 'PageUp' ? step : -step));
   } else if (input.step.toLowerCase() !== 'any') {
-    const flips = !platform.engine.webkit && ownerWindow(input).getComputedStyle(input).direction === 'rtl';
-    if (key === 'ArrowUp' || key === (flips ? 'ArrowLeft' : 'ArrowRight')) {
+    if (key === 'ArrowUp' || key === forwardArrow(input)) {
       input.stepUp();
     } else {
       input.stepDown();
