@@ -6300,6 +6300,7 @@ function attachList(
       }
       if (registry && state.floating === floatingPart) {
         state.stopWaitForShow?.();
+        state.stopReopenWatch?.();
         state.floating = null;
         // The unmount's effects (CMP-STA-33's reset, CMP-FOC-08), with the options of the handle that unmounted.
         syncOpenAndMount(state, handle);

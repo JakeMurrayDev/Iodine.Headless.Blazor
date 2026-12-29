@@ -4294,6 +4294,41 @@ describe('list navigation rows without a Base UI title (port)', () => {
       expect(focused).toEqual([harness.reference, harness.reference, harness.item(1)]);
     });
 
+    // Blazor disposes the Root ahead of the list, and an observer on the page lives as long as the page does.
+    it.each([
+      ['the list', false],
+      ['the Root first', true],
+    ])('port: a list opened again while it closes watches the page no longer once %s is disposed', async (_, rootFirst) => {
+      const watching = new Set<MutationObserver>();
+      const { observe, disconnect } = MutationObserver.prototype;
+      vi.spyOn(MutationObserver.prototype, 'observe').mockImplementation(function (this: MutationObserver, target, options) {
+        if (target === document.body) {
+          watching.add(this);
+        }
+        observe.call(this, target, options);
+      });
+      vi.spyOn(MutationObserver.prototype, 'disconnect').mockImplementation(function (this: MutationObserver) {
+        watching.delete(this);
+        disconnect.call(this);
+      });
+      const harness = app({ items: ['one', 'two', 'three'], keepMounted: true, list: { focusItemOnOpen: true, selectedIndex: 1 } });
+      menu(harness).toggleAttribute('data-open', true);
+      harness.reference.focus();
+      harness.setOpen(true);
+      await settle();
+      harness.reference.focus();
+      harness.popup.updateSession({ session: { ending: true } });
+      harness.popup.setOpen(false, 'none');
+      harness.popup.setOpen(true, 'trigger-press');
+      await settle();
+      expect(watching.size).toBe(1);
+      if (rootFirst) {
+        harness.popup.dispose();
+      }
+      harness.dispose();
+      expect(watching.size).toBe(0);
+    });
+
     // `checkVisibility` is false for an element without a box of its own.
     it('port: a list styled `display: contents` counts as shown, so its keys run at once', { tags: ['coverage'] }, async () => {
       const harness = app({ items: ['one', 'two', 'three'], list: { focusItemOnOpen: true, selectedIndex: 0 } });
