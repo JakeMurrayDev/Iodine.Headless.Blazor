@@ -10245,16 +10245,24 @@ function stepValue(input: HTMLInputElement, key: string): void {
   const numberOf = (text: string, otherwise: number): number => (Number.isFinite(parseFloat(text)) ? parseFloat(text) : otherwise);
   const min = numberOf(input.min, 0);
   const max = numberOf(input.max, 100);
+  // `step="any"`, measured on 2026-12-30: 1 in Firefox. Elsewhere an arrow goes a hundredth of the range, and a page has no least step.
+  const free = input.step.toLowerCase() === 'any';
+  const stepless = free && !platform.engine.gecko;
+  const moveBy = (step: number): void => {
+    input.value = String(Number((input.valueAsNumber + step).toPrecision(15)));
+  };
   if (key === 'Home' || key === 'End') {
     input.value = String(key === 'Home' ? min : max);
   } else if (key === 'PageUp' || key === 'PageDown') {
-    const step = Math.max((max - min) / 10, numberOf(input.step, 1));
-    input.value = String(input.valueAsNumber + (key === 'PageUp' ? step : -step));
-  } else if (input.step.toLowerCase() !== 'any') {
-    if (key === 'ArrowUp' || key === forwardArrow(input)) {
-      input.stepUp();
-    } else {
-      input.stepDown();
+    const step = Math.max((max - min) / 10, stepless ? 0 : numberOf(input.step, 1));
+    moveBy(key === 'PageUp' ? step : -step);
+  } else {
+    const forward = key === 'ArrowUp' || key === forwardArrow(input);
+    if (!free) {
+      input[forward ? 'stepUp' : 'stepDown']();
+    } else if (slides) {
+      const step = stepless ? (max - min) / 100 : 1;
+      moveBy(forward ? step : -step);
     }
   }
   if (input.value !== before) {

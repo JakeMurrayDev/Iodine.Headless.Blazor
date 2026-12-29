@@ -9056,6 +9056,28 @@ describe('a key that waited, run on a control that takes no text', () => {
     expect([document.activeElement!.id, document.querySelector('input:checked')!.id]).toEqual([to, to]);
   });
 
+  // A slider with `step="any"` has no step of its own, except in Firefox, where it is 1. Measured with real keys on 2026-12-30.
+  it.each([
+    ['Chromium', { blink: true }, 'PageUp', 'ltr', '0.3'],
+    ['Chromium', { blink: true }, 'PageDown', 'ltr', '0.1'],
+    ['Chromium', { blink: true }, 'ArrowUp', 'ltr', '0.21'],
+    ['Chromium', { blink: true }, 'ArrowLeft', 'ltr', '0.19'],
+    ['Chromium', { blink: true }, 'ArrowRight', 'rtl', '0.19'],
+    ['Firefox', { gecko: true }, 'PageUp', 'ltr', '1'],
+    ['Firefox', { gecko: true }, 'PageDown', 'ltr', '0'],
+    ['Firefox', { gecko: true }, 'ArrowUp', 'ltr', '1'],
+    ['Firefox', { gecko: true }, 'ArrowRight', 'rtl', '0'],
+    ['Safari', { webkit: true }, 'PageUp', 'ltr', '0.3'],
+    ['Safari', { webkit: true }, 'ArrowDown', 'ltr', '0.19'],
+    ['Safari', { webkit: true }, 'ArrowRight', 'rtl', '0.21'],
+  ])('port: on a slider without a step in %s (%o), %s in a page %s takes 0.2 of 0 to 1 to %s', async (_, flags, name, direction, expected) => {
+    document.body.innerHTML = `<input id="field" type="range" min="0" max="1" step="any" value="0.2" style="direction: ${direction}">`;
+
+    await runIn(flags, 'field', name);
+
+    expect((document.getElementById('field') as HTMLInputElement).value).toBe(expected);
+  });
+
   it('port: an arrow leaves the only radio of a group as it is', { tags: ['coverage'] }, async () => {
     document.body.innerHTML = '<input type="radio" name="a" id="one"><input type="radio" name="b" id="two">';
 
