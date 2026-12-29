@@ -20,7 +20,7 @@
 // closing, waits until the page shows it closed (ADR 04 Amendments 2026-12-24, "what waits runs in the order it was made").
 // WebAssembly commits the choice inside the key, and holds nothing.
 import { activeElement, backdropCutoutId, closest, contains, forPerson, getTarget, isElement, isHTMLElement, isInConnectionDialog, isShadowRoot, ownerDocument, ownerWindow } from './dom';
-import { behindEscapeKindOf, isClosingIn, isHeldKeyRun, isInClosingPopup, isTypeableElement, keepBehindEscape, keptKeyOf, keysBehindChoice, madeAgain, runKeyBehindEscape, setWaitsBehindChoice, swallowKeyUps, type HeldKeptKey } from './interactions';
+import { behindEscapeKindOf, isClosingIn, isHeldKeyRun, isInClosingPopup, isTypeableElement, isVirtualClick, keepBehindEscape, keptKeyOf, keysBehindChoice, madeAgain, runKeyBehindEscape, setWaitsBehindChoice, swallowKeyUps, type HeldKeptKey } from './interactions';
 import { platform } from './platform';
 
 /** A part whose presses wait behind a choice: a Select's Positioner and a Menu's list, and their triggers before those attach. */
@@ -386,6 +386,14 @@ function hearPresses(win: Window): () => void {
       startPressHold(win, owner, press, after, [], after !== null || inClosing);
       return press;
     };
+    // Whether a pointer event came in this task: the mouse events it brings come with it.
+    let pointed = false;
+    let stopPointed: ReturnType<typeof setTimeout> | undefined;
+    const notePointer = (): void => {
+      pointed = true;
+      clearTimeout(stopPointed);
+      stopPointed = setTimeout(() => (pointed = false), 0);
+    };
     // A click comes in the same task as its `pointerup`, or as a tap's `mousedown`, when it comes at all.
     const settleSoon = (press: HeldPress): void => {
       setTimeout(() => {
@@ -402,6 +410,7 @@ function hearPresses(win: Window): () => void {
       if (replaying || !isPersons(event)) {
         return;
       }
+      notePointer();
       forgetOverdue();
       const target = getTarget(event);
       if (event.pointerType === 'touch' && event.isPrimary !== false) {
@@ -427,9 +436,13 @@ function hearPresses(win: Window): () => void {
       if (event.type === 'pointercancel' && event.pointerId === finger?.event.pointerId) {
         finger = null;
       }
+      if (replaying || !isPersons(event)) {
+        return;
+      }
+      notePointer();
       const hold = pressHolds.get(win);
       const press = hold && pressesOf(hold).find((held) => !held.ended && held.init.pointerId === event.pointerId);
-      if (replaying || !isPersons(event) || hold === undefined || press === undefined) {
+      if (hold === undefined || press === undefined) {
         return;
       }
       stopEvent(event);
@@ -454,8 +467,13 @@ function hearPresses(win: Window): () => void {
       }
       const presses = pressesOf(hold);
       const press = presses.find((held) => held.ended && !held.settled);
-      if (event.type === 'click' && event.detail === 0 && press === undefined) {
-        // It has no press before it, as from assistive technology, and goes to the page as it does where only a choice waits.
+      if (press === undefined && event.type !== 'dblclick' && (!pointed || (event.type === 'click' && isVirtualClick(event)))) {
+        // No press the page heard begin makes it: an access key's click has none, and Firefox makes a press of assistive technology without
+        // pointer events. It goes to the page as it does where only a choice waits, with the focus it brought.
+        const target = getTarget(event);
+        if (event.type === 'click' && isElement(target) && contains(target, activeElement(win.document))) {
+          presses.forEach((held) => (held.overtaken = true));
+        }
         return;
       }
       stopEvent(event);

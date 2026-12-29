@@ -268,6 +268,52 @@ describe('held-press: what goes on at once, and what comes twice', () => {
     expect(heard).toEqual(['other click', ...events('button')]);
   });
 
+  // Firefox makes a press of assistive technology from mouse events alone; Chromium and WebKit begin it with a `pointerdown`.
+  it('port: on Server a mouse press that no pointer event begins goes to the page at once behind a held press', async () => {
+    const { button, heard } = setUp();
+    const other = show(document.createElement('button'), 300);
+    for (const type of ['mousedown', 'mouseup', 'click']) {
+      other.addEventListener(type, () => heard.push(`other ${type}`));
+    }
+    heldChoice.value = true;
+    down(button);
+    up(button, button);
+    await frames();
+
+    for (const type of ['mousedown', 'mouseup', 'click']) {
+      other.dispatchEvent(new MouseEvent(type, { ...POINTER, clientX: 320, detail: 1 }));
+      other.focus();
+    }
+    expect(heard).toEqual(['other mousedown', 'other mouseup', 'other click']);
+    heldChoice.value = false;
+    await frames();
+
+    expect(heard).toEqual(['other mousedown', 'other mouseup', 'other click', ...events('button')]);
+    expect(document.activeElement).toBe(other);
+  });
+
+  // The browser focuses the control of an access key and clicks it.
+  it.each([
+    ['keeps the focus it brought', true],
+    ['leaves the focus to the held press where it brought none', false],
+  ])('port: on Server a click without a press behind a held press %s', async (_, brings) => {
+    const { button } = setUp();
+    const other = show(document.createElement('button'), 300);
+    heldChoice.value = true;
+    down(button);
+    up(button, button);
+    await frames();
+
+    if (brings) {
+      other.focus();
+    }
+    other.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, detail: 0 }));
+    heldChoice.value = false;
+    await frames();
+
+    expect(document.activeElement).toBe(brings ? other : button);
+  });
+
   it('port: on Server a double click behind a choice is one still, with the count of its clicks', async () => {
     const { button, heard } = setUp();
     const counts: number[] = [];
@@ -322,7 +368,9 @@ describe('held-press: what goes on at once, and what comes twice', () => {
     down(button);
     up(button, button);
 
+    range.dispatchEvent(new PointerEvent('pointerdown', { ...POINTER, clientX: 320 }));
     expect(range.dispatchEvent(new MouseEvent('mousedown', { ...POINTER, clientX: 320, detail: 1 }))).toBe(false);
+    up(range, range, { clientX: 320 });
   });
 
   it.each([
