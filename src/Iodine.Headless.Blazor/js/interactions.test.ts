@@ -4280,13 +4280,45 @@ describe('useDismiss', () => {
       floating.focus();
 
       keyDown(floating);
-      keyDown(floating, { key: 'PageDown' });
+      keyDown(floating, { key: 'End' });
       floating.remove();
       popup.dispose();
       await vi.advanceTimersByTimeAsync(50);
       const later = keyDown(document.body, { key: 'ArrowDown' });
 
-      expect([seen, later.defaultPrevented]).toEqual([['Escape@popup', 'PageDown@body', 'ArrowDown@body'], false]);
+      expect([seen, later.defaultPrevented]).toEqual([['Escape@popup', 'End@body', 'ArrowDown@body'], false]);
+    });
+
+    // No script can make the browser scroll for a key as the key does: it takes the key itself, and no listener of the closing popup hears it.
+    it.each([
+      ['PageDown', 'button', [], false, []],
+      ['PageUp', 'button', [], false, []],
+      ['PageDown', 'button', ['Enter'], true, ['Enter', 'PageDown']],
+      ['PageDown', 'input', [], true, ['PageDown']],
+      ['ArrowDown', 'button', [], true, ['ArrowDown']],
+    ])('port: on Server %s behind an Escape, pressed in a %s of the popup behind %j, waits: %s', async (name, tag, before, waits, expected) => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      const floating = element('div');
+      const inside = document.createElement(tag);
+      floating.append(inside);
+      popup.attachFloating(floating);
+      const seen: string[] = [];
+      document.body.addEventListener('keydown', ({ key }) => seen.push(key));
+      inside.focus();
+
+      keyDown(inside);
+      seen.length = 0;
+      before.forEach((key) => keyDown(inside, { key }));
+      expect([keyDown(inside, { key: name }).defaultPrevented, seen]).toEqual([waits, []]);
+
+      popup.runRequests();
+      await vi.advanceTimersByTimeAsync(0);
+      floating.remove();
+      trigger.focus();
+      await vi.advanceTimersByTimeAsync(50);
+      expect(seen).toEqual(expected);
     });
 
     // Finding 4: the hold runs a key's keydown and keyup together; the key's own keyup, still to come, then reached the page and
@@ -8573,7 +8605,7 @@ describe("the keys behind a click in a popup, on Server", () => {
     await vi.advanceTimersByTimeAsync(100);
 
     expect(heard).toEqual(behind === null ? [] : ['Enter on body']);
-    expect(keyOn(document.body, 'PageDown')).toBe(false);
+    expect(keyOn(document.body, 'End')).toBe(false);
   });
 });
 
@@ -8630,6 +8662,88 @@ describe('a key that waited, run on a control that takes no text', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect([heard.mock.calls.length, edits]).toEqual([clicks, []]);
+  });
+
+  const run = async (from: string, ...names: string[]): Promise<void> => {
+    document.getElementById(from)!.focus();
+    runKeysAtFocus(document, keys(...names));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  it.each(['Enter', ' '])('port: %o opens a summary\'s details, once', async (name) => {
+    document.body.innerHTML = '<details><summary id="more" tabindex="0">More</summary>x</details>';
+    const clicked = vi.fn();
+    document.getElementById('more')!.addEventListener('click', clicked);
+
+    await run('more', name);
+
+    expect([clicked.mock.calls.length, document.querySelector('details')!.open]).toEqual([1, true]);
+  });
+
+  it('port: Enter and Space do nothing on a summary that opens no details', { tags: ['coverage'] }, async () => {
+    document.body.innerHTML = '<details><summary>More</summary><summary id="second" tabindex="0">x</summary></details>';
+    const clicked = vi.fn();
+    document.getElementById('second')!.addEventListener('click', clicked);
+
+    await run('second', 'Enter', ' ');
+
+    expect(clicked).not.toHaveBeenCalled();
+  });
+
+  // What Chromium does with these keys, measured on 2026-12-29: the focus, a click, then `input` and `change`.
+  it.each([
+    ['one', 'ArrowDown', 'three'],
+    ['one', 'ArrowRight', 'three'],
+    ['three', 'ArrowDown', 'one'],
+    ['one', 'ArrowUp', 'three'],
+    ['three', 'ArrowLeft', 'one'],
+  ])('port: from the radio %s of a group %s chooses %s, past a disabled one, another group and another form', async (from, name, to) => {
+    document.body.innerHTML = `<input type="radio" name="a" id="one"><input type="radio" name="a" id="two" disabled><input type="radio" name="b" id="other">
+      <form><input type="radio" name="a" id="inForm"></form><input type="radio" name="a" id="three">`;
+    const heard: string[] = [];
+    for (const type of ['focus', 'click', 'input', 'change']) {
+      document.getElementById(to)!.addEventListener(type, () => heard.push(type));
+    }
+
+    await run(from, name);
+
+    expect([document.activeElement!.id, [...document.querySelectorAll('input:checked')].map(({ id }) => id), heard]).toEqual([to, [to], ['focus', 'click', 'input', 'change']]);
+  });
+
+  it('port: an arrow leaves the only radio of a group as it is', { tags: ['coverage'] }, async () => {
+    document.body.innerHTML = '<input type="radio" name="a" id="one"><input type="radio" name="b" id="two">';
+
+    await run('one', 'ArrowDown', 'ArrowUp');
+
+    expect([document.activeElement!.id, document.querySelector('input:checked')]).toEqual(['one', null]);
+  });
+
+  it.each([
+    ['number', '', '1', 'ArrowUp', '2'],
+    ['number', '', '1', 'ArrowDown', '0'],
+    ['number', 'max="1"', '1', 'ArrowUp', null],
+    ['number', 'readonly', '1', 'ArrowUp', null],
+    ['range', '', '50', 'ArrowUp', '51'],
+    ['range', '', '50', 'ArrowRight', '51'],
+    ['range', 'step="7"', '49', 'ArrowLeft', '42'],
+    ['range', '', '50', 'Home', '0'],
+    ['range', '', '50', 'End', '100'],
+    ['range', '', '100', 'End', null],
+    ['range', '', '50', 'PageUp', '60'],
+    ['range', 'max="5"', '2', 'PageDown', '1'],
+    // The arrow is the month's there, which no script can tell the field.
+    ['date', '', '2026-05-10', 'ArrowUp', null],
+  ])('port: in a %s input (%s) at %s, %s gives %s', async (type, attributes, value, name, expected) => {
+    document.body.innerHTML = `<input id="field" type="${type}" ${attributes} value="${value}">`;
+    const field = document.getElementById('field') as HTMLInputElement;
+    const heard: string[] = [];
+    for (const event of ['input', 'change']) {
+      field.addEventListener(event, () => heard.push(`${event} ${field.value}`));
+    }
+
+    await run('field', name);
+
+    expect([field.value, heard]).toEqual(expected === null ? [value, []] : [expected, [`input ${expected}`, `change ${expected}`]]);
   });
 });
 

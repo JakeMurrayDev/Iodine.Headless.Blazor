@@ -3777,6 +3777,12 @@ function isTypedLetter(event: KeyboardEvent): boolean {
   return Array.from(event.key).length === 1 && isTypeableElement(getTarget(event));
 }
 
+// A key that scrolls from any element but a field or a `select`. The arrows and Space do too, but open a trigger's popup.
+function scrollsPage(event: KeyboardEvent): boolean {
+  const target = getTarget(event);
+  return (event.key === 'PageUp' || event.key === 'PageDown') && !isTypeableElement(target) && !(target instanceof HTMLSelectElement);
+}
+
 // ADR 04 Amendments 2026-12-24, "a letter behind the Escape that closes the popup around its input": a Combobox's input in its own popup,
 // whose text opens that popup again. A key meets the popup in Base UI only while it fades out, which the page knows once C# has
 // answered the Escape. A popup that does not is still there for a moment after the answer.
@@ -3899,8 +3905,13 @@ function escapeHoldAt(doc: Document, win: Window): EscapeHold {
       endEscapeHold(current);
       return;
     }
-    keyEvent.preventDefault();
     keyEvent.stopImmediatePropagation();
+    // No script can scroll as the key does, so the browser has it, and nothing in the closing popup hears it. What an opening popup has to
+    // scroll is not there yet.
+    if (current.keys.length === 0 && !opens && scrollsPage(keyEvent)) {
+      return;
+    }
+    keyEvent.preventDefault();
     // The key that pressed the trigger, still down: its repeats would press what the popup focuses.
     if (opens && keyEvent.repeat) {
       return;
@@ -4716,7 +4727,7 @@ export function runKeyBehindEscape(doc: Document, key: KeptKey, pressed: Element
   const runs = target.dispatchEvent(down);
   if (runs && key.key === 'Tab') {
     moveByTab(target === doc.body && isHTMLElement(pressed) ? pressed : target, key.shiftKey);
-  } else if (runs && key.key === 'Enter' && (isNativeButton(target) || isButtonElement(target) || isValidLinkElement(target))) {
+  } else if (runs && key.key === 'Enter' && (isNativeButton(target) || isDetailsSummary(target) || isButtonElement(target) || isValidLinkElement(target))) {
     target.click();
   } else if (runs && isTypeableElement(target)) {
     runKeyDefault(target, key);
@@ -4724,9 +4735,13 @@ export function runKeyBehindEscape(doc: Document, key: KeptKey, pressed: Element
   const up = new (ownerWindow(target).KeyboardEvent)('keyup', init);
   runBehindEscape.add(up);
   const clicks = target.dispatchEvent(up) && runs;
-  if (clicks && key.key === ' ' && (isNativeButton(target) || (target instanceof HTMLInputElement && ['checkbox', 'radio'].includes(target.type)))) {
+  if (clicks && key.key === ' ' && (isNativeButton(target) || isDetailsSummary(target) || (target instanceof HTMLInputElement && ['checkbox', 'radio'].includes(target.type)))) {
     target.click();
   }
+}
+
+function isDetailsSummary(element: Element): boolean {
+  return element.parentElement instanceof HTMLDetailsElement && element.parentElement.querySelector(':scope > summary') === element;
 }
 
 function isNativeButton(element: Element): boolean {
@@ -9972,6 +9987,10 @@ export function runKeyDefault(target: HTMLElement, key: KeptKey): void {
     } else if (target instanceof HTMLTextAreaElement) {
       insertText(target, '\n');
     }
+  } else if (target instanceof HTMLInputElement && target.type === 'radio' && ARROWS.has(key.key)) {
+    chooseRadio(target, key.key === 'ArrowDown' || key.key === 'ArrowRight');
+  } else if (target instanceof HTMLInputElement && (target.type === 'range' ? RANGE_KEYS : target.type === 'number' ? NUMBER_KEYS : null)?.has(key.key) === true) {
+    stepValue(target, key.key);
   } else if (!takesText(target)) {
     return;
   } else if (key.key === 'Backspace') {
@@ -9995,6 +10014,59 @@ export function runKeyDefault(target: HTMLElement, key: KeptKey): void {
     moveCaret(target, key.key === 'ArrowLeft');
   } else if (Array.from(key.key).length === 1) {
     editText(target, 'insertText', key.key);
+  }
+}
+
+// ADR 04 Amendments 2026-12-29, "the keys the browser acts on itself": what Chromium does with them, measured that day. A date's arrows step the
+// part of it that has the caret, which no script can tell.
+const ARROWS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight']);
+const NUMBER_KEYS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp']);
+const RANGE_KEYS: ReadonlySet<string> = new Set([...ARROWS, 'PageUp', 'PageDown', 'Home', 'End']);
+
+// The next radio of the group that takes the focus, from the last one on to the first, except in Safari.
+function chooseRadio(radio: HTMLInputElement, forward: boolean): void {
+  const group = Array.from((radio.getRootNode() as ParentNode).querySelectorAll<HTMLInputElement>('input[type="radio"]')).filter(
+    ({ name, form }) => name === radio.name && form === radio.form,
+  );
+  if (!forward) {
+    group.reverse();
+  }
+  const at = group.indexOf(radio);
+  for (const next of [...group.slice(at + 1), ...(platform.engine.webkit ? [] : group.slice(0, at))]) {
+    next.focus();
+    if (activeElement(ownerDocument(radio)) === next) {
+      next.click();
+      return;
+    }
+  }
+}
+
+// The keys of a number field and of the browser's own slider. The input itself keeps to its limits and its steps.
+function stepValue(input: HTMLInputElement, key: string): void {
+  const slides = input.type === 'range';
+  if (input.readOnly && !slides) {
+    return;
+  }
+  const before = input.value;
+  const numberOf = (text: string, otherwise: number): number => (Number.isFinite(parseFloat(text)) ? parseFloat(text) : otherwise);
+  const min = numberOf(input.min, 0);
+  const max = numberOf(input.max, 100);
+  if (key === 'Home' || key === 'End') {
+    input.value = String(key === 'Home' ? min : max);
+  } else if (key === 'PageUp' || key === 'PageDown') {
+    const step = Math.max((max - min) / 10, numberOf(input.step, 1));
+    input.value = String(input.valueAsNumber + (key === 'PageUp' ? step : -step));
+  } else if (input.step.toLowerCase() !== 'any') {
+    const flips = !platform.engine.webkit && ownerWindow(input).getComputedStyle(input).direction === 'rtl';
+    if (key === 'ArrowUp' || key === (flips ? 'ArrowLeft' : 'ArrowRight')) {
+      input.stepUp();
+    } else {
+      input.stepDown();
+    }
+  }
+  if (input.value !== before) {
+    input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
   }
 }
 
