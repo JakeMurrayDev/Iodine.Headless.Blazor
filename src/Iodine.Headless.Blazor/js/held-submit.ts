@@ -437,14 +437,16 @@ function watch(root: EventTarget, win: Window): FieldTree {
       run();
     }
   };
+  // Past the bound the rest of the line runs, but a submission still comes behind the one of its form that waits.
+  const nextStep = () => line.findIndex(({ submission }) => submission === undefined || !held.has(submission.form));
   const runLine = () => {
     if (running) {
       return;
     }
     running = true;
     try {
-      while (line.length > 0 && !holds() && !waitsForFrame(line[0]!.type)) {
-        const step = line.shift()!;
+      for (let at = nextStep(); at !== -1 && !holds() && !waitsForFrame(line[at]!.type); at = nextStep()) {
+        const [step] = line.splice(at, 1) as [HeldStep];
         step.run();
         if (step.type === 'mousedown' && frameOfPress === 0 && !stopped) {
           frameOfPress = win.requestAnimationFrame(() => {
@@ -613,8 +615,9 @@ function watch(root: EventTarget, win: Window): FieldTree {
     }
     const submit: HeldSubmit = { submitter: (event as SubmitEvent).submitter ?? null, by: null };
     // ADR 04 Amendments 2026-12-29, "another submit button behind a submission": the application hears of both, in their order.
-    const first = held.get(form)?.submitter;
-    if (isLineWaiting() && (line.length > 0 || (first != null && submit.submitter !== null && submit.submitter !== first))) {
+    const first = held.get(form);
+    const isAnother = (first !== undefined && first.submitter !== submit.submitter) || line.some(({ submission }) => submission?.form === form);
+    if (isAnother || (isLineWaiting() && line.length > 0)) {
       event.preventDefault();
       event.stopImmediatePropagation();
       if (submitsAgain(submit.submitter)) {

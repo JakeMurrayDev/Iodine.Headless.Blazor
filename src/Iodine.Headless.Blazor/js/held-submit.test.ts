@@ -1141,6 +1141,60 @@ describe('held-submit: what comes behind a held submit', () => {
       expect(asked).not.toHaveBeenCalled();
       expect(document.activeElement).toBe(other);
     });
+
+    it.each([
+      ['pressed right behind the first', 0],
+      ['pressed after the bound', BEHIND_SUBMIT_BOUND_MS + 500],
+    ])('port: both go where C# answers after the bound, the second %s', async (_, at) => {
+      vi.useFakeTimers();
+      const { number, heard, draft } = twoButtons();
+      await vi.advanceTimersByTimeAsync(at);
+      draft.click();
+      await vi.advanceTimersByTimeAsync(BEHIND_SUBMIT_BOUND_MS + 1_000);
+      expect(heard).toEqual([]);
+
+      number.answer();
+      await vi.advanceTimersByTimeAsync(100);
+
+      expect(heard).toEqual(['form a=7 action=save', 'form a=7 action=draft']);
+    });
+
+    it('port: what comes behind the second submission waits no longer than the bound for the first', async () => {
+      vi.useFakeTimers();
+      const { number, heard, draft } = twoButtons();
+      const own = control(button(), heard);
+      draft.click();
+      pressOn(own);
+      await vi.advanceTimersByTimeAsync(BEHIND_SUBMIT_BOUND_MS + 100);
+      expect(heard).toEqual(pointer);
+
+      number.answer();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(heard).toEqual([...pointer, 'form a=7 action=save', 'form a=7 action=draft']);
+    });
+
+    it("port: a submission the application asks for behind a button's, without one, is one of its own, and so is a button's behind that", async () => {
+      const { number, heard, draft } = twoButtons();
+      formOf('form').requestSubmit();
+      draft.click();
+      number.answer();
+      await settled();
+
+      expect(heard).toEqual(['form a=7 action=save', 'form a=7', 'form a=7 action=draft']);
+    });
+
+    it("port: a button's submission behind one the application asked for without a button is one of its own", async () => {
+      const number = add('number', 'a');
+      const heard = recordPosts();
+      number.type('7');
+      formOf('form').requestSubmit();
+      formOf('form').requestSubmit();
+      press();
+      number.answer();
+      await settled();
+
+      expect(heard).toEqual(['form a=7', 'form a=7 action=save']);
+    });
   });
 
   // Without a type a button submits, but only the form it is in.
