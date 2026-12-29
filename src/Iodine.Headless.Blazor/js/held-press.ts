@@ -109,8 +109,12 @@ interface HeldPress {
   readonly target: EventTarget | null;
   /** Its release, where the person took it back: the pointer went up off what it was aimed at. */
   release: HeldPress | null;
-  /** Whether it clicks: the browser made a click of it, or a render between its start and its end kept the browser from one. */
-  clicks: boolean;
+  /** The count of its click, 2 for the second of a double click: the browser's, or 1 where a render between its start and its end kept the browser from one. 0 for none. */
+  clicks: number;
+  /** Whether the browser made a `dblclick` of it. */
+  doubled: boolean;
+  /** Whether a later press went ahead of it, which has the focus. */
+  overtaken: boolean;
 }
 
 // The parts whose presses wait behind a choice: the attached Positioners, and the triggers, which hold a press before their
@@ -266,7 +270,9 @@ function heldPressOf(event: MouseEvent, down: PointerEvent): HeldPress {
     canceled: false,
     target,
     release: null,
-    clicks: tap !== null,
+    clicks: tap !== null ? 1 : 0,
+    doubled: false,
+    overtaken: false,
   };
 }
 
@@ -349,6 +355,9 @@ function hearPresses(win: Window): () => void {
     const holdBehind = (event: MouseEvent, pressOf: () => HeldPress): HeldPress | null => {
       const hold = pressHolds.get(win);
       if (hold !== undefined) {
+        if (goesAhead(win, getTarget(event), hold)) {
+          return null;
+        }
         stopEvent(event);
         const press = pressOf();
         // A pointer presses again only after its release, which the page can miss: that press is over, and makes nothing.
@@ -430,7 +439,7 @@ function hearPresses(win: Window): () => void {
       press.release = isTakenBack(press, release) ? release : null;
       // Where a render brought another element under the pointer, the browser can make no click. On the same one it makes none on purpose, as
       // for Ctrl and a click on a Mac, which opens the context menu.
-      press.clicks = press.release === null && release.target !== press.target;
+      press.clicks = press.release === null && release.target !== press.target ? 1 : 0;
       settleSoon(press);
     };
     // The compatibility mouse events and the clicks of the held presses, which no listener of the page hears either.
@@ -443,13 +452,22 @@ function hearPresses(win: Window): () => void {
       if (replaying || !isPersons(event) || hold === undefined || event.button !== 0 || passes || isInConnectionDialog(getTarget(event) as Node | null)) {
         return;
       }
+      const presses = pressesOf(hold);
+      const press = presses.find((held) => held.ended && !held.settled);
+      if (event.type === 'click' && event.detail === 0 && press === undefined) {
+        // It has no press before it, as from assistive technology, and goes to the page as it does where only a choice waits.
+        return;
+      }
       stopEvent(event);
       if (event.type === 'click') {
-        const press = pressesOf(hold).find((held) => held.ended && !held.settled);
         if (press !== undefined) {
-          press.clicks = press.settled = true;
+          press.clicks = event.detail || 1;
+          press.settled = true;
           checkHold(hold);
         }
+      } else if (event.type === 'dblclick' && presses.length > 0) {
+        // It comes in the task of the second click.
+        presses.at(-1)!.doubled = true;
       }
     };
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -538,6 +556,22 @@ function stopHearingUnused(win: Window): void {
     pressHearers.delete(win);
     entry.stop();
   }
+}
+
+// ADR 04 Amendments 2026-12-29, "what a held press cannot make again": the browser opens these for the person's own press alone. A press on one goes
+// ahead of the presses that wait, since what it changes comes later, with the person's choice in it. Not a range or a canvas, which take a
+// value from the press itself: a button pressed before it could change that again. Nor where the focus is needed first: by keys that
+// wait, which go to what has it, or by a popup that a press before it opens or closes.
+const OPENED_BY_PRESS = 'select, input[type="color"]';
+
+function goesAhead(win: Window, target: EventTarget | null, hold: PressHold): boolean {
+  const presses = pressesOf(hold);
+  const waitsForNoFocus = ({ aim }: HeldPress): boolean => aim !== null && !isPopupTrigger(aim.element) && !isOwned(win, aim.element);
+  if (!isElement(target) || !target.matches(OPENED_BY_PRESS) || keysOf(hold).length > 0 || hold.behindKeys || !presses.every(waitsForNoFocus) || isOwned(win, target)) {
+    return false;
+  }
+  presses.forEach((press) => (press.overtaken = true));
+  return true;
 }
 
 function startPressHold(win: Window, owner: PressOwner | null, press: HeldPress | HeldActivation, after: KeyRun | null, rest: PressHold['rest'] = [], behindKeys = false): void {
@@ -758,11 +792,13 @@ function runPress(doc: Document, press: HeldPress): void {
   if (!meets) {
     // It presses nothing, and the focus goes where the person put it, with the keys behind it: nowhere from the closed list.
     const { element } = press.aim!;
-    focusByPress(doc, isOwned(win, element) ? doc.body : element);
+    if (!press.overtaken) {
+      focusByPress(doc, isOwned(win, element) ? doc.body : element);
+    }
     return;
   }
   const PointerEventOf = win.PointerEvent ?? win.MouseEvent;
-  const at = (point: PointerEventInit): PointerEventInit => ({ ...point, bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 });
+  const at = (point: PointerEventInit): PointerEventInit => ({ ...point, bubbles: true, cancelable: true, composed: true, button: 0, detail: press.clicks || 1 });
   const base = at(init);
   const { release, tap } = press;
   replaying = true;
@@ -770,7 +806,7 @@ function runPress(doc: Document, press: HeldPress): void {
     const pointerRuns = tap !== null ? !tap.defaultPrevented : target.dispatchEvent(madeAgain(new PointerEventOf('pointerdown', { ...base, buttons: 1, pressure: 0.5 })));
     const opensNothing = release !== null && isPopupTrigger(target);
     const mouseRuns = pointerRuns && (opensNothing || target.dispatchEvent(madeAgain(new win.MouseEvent('mousedown', { ...base, buttons: 1 }))));
-    if (mouseRuns) {
+    if (mouseRuns && !press.overtaken) {
       focusByPress(doc, target);
     }
     const end = release === null ? { init, target, meets } : placeOf(doc, release);
@@ -782,13 +818,16 @@ function runPress(doc: Document, press: HeldPress): void {
     if (pointerRuns) {
       endsOn.dispatchEvent(new win.MouseEvent('mouseup', { ...endBase, buttons: 0 }));
     }
-    if (press.clicks) {
+    if (press.clicks > 0) {
       // As the browser does: on the nearest element around both.
       let clicked: Element | null = target;
       while (clicked !== null && !contains(clicked, endsOn)) {
         clicked = parentOf(clicked);
       }
       (clicked ?? doc.body).dispatchEvent(forPerson(madeAgain(new PointerEventOf('click', { ...endBase, buttons: 0 }))));
+      if (press.doubled) {
+        (clicked ?? doc.body).dispatchEvent(new win.MouseEvent('dblclick', { ...endBase, buttons: 0 }));
+      }
     }
   } finally {
     replaying = false;

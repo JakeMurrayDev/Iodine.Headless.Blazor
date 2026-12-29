@@ -249,6 +249,105 @@ describe('held-press: a key that waits, and its release', () => {
   });
 });
 
+// ADR 04 Amendments 2026-12-29, "what a held press cannot make again".
+describe('held-press: what goes on at once, and what comes twice', () => {
+  // Assistive technology and `label`s click without a press. The page did not get it at all.
+  it('port: on Server a click without a press before it goes to the page at once behind a held press', async () => {
+    const { button, heard } = setUp();
+    const other = show(document.createElement('button'), 300);
+    other.addEventListener('click', () => heard.push('other click'));
+    heldChoice.value = true;
+    down(button);
+    up(button, button);
+
+    other.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, detail: 0 }));
+    expect(heard).toEqual(['other click']);
+    heldChoice.value = false;
+    await frames();
+
+    expect(heard).toEqual(['other click', ...events('button')]);
+  });
+
+  it('port: on Server a double click behind a choice is one still, with the count of its clicks', async () => {
+    const { button, heard } = setUp();
+    const counts: number[] = [];
+    for (const type of ['mousedown', 'mouseup', 'click', 'dblclick']) {
+      button.addEventListener(type, (event) => counts.push((event as MouseEvent).detail));
+    }
+    heldChoice.value = true;
+    down(button);
+    up(button, button);
+    down(button, { detail: 2 });
+    up(button, button, { detail: 2 });
+    button.dispatchEvent(new MouseEvent('dblclick', { ...POINTER, clientX: POINTS.button, detail: 2 }));
+    expect(heard).toEqual([]);
+    heldChoice.value = false;
+    await frames(6);
+
+    expect(heard).toEqual([...events('button'), ...events('button'), 'button dblclick']);
+    expect(counts).toEqual([1, 1, 1, 2, 2, 2, 2]);
+  });
+
+  // The browser opens these itself, for the person's own events alone: made again the press opened nothing.
+  it.each([
+    ['select', () => document.createElement('select')],
+    ['color', () => Object.assign(document.createElement('input'), { type: 'color' })],
+  ])('port: on Server a press on a native %s goes to it at once behind a held press, which then leaves the focus alone', async (_, create) => {
+    const { button, heard } = setUp();
+    const control = show(create(), 300) as HTMLElement;
+    control.tabIndex = 0;
+    for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+      control.addEventListener(type, () => heard.push(`control ${type}`));
+    }
+    heldChoice.value = true;
+    down(button);
+    up(button, button);
+
+    down(control, { clientX: 320 });
+    control.focus();
+    up(control, control, { clientX: 330 });
+    expect(heard).toEqual(events('control'));
+    heldChoice.value = false;
+    await frames();
+
+    expect(heard).toEqual([...events('control'), ...events('button')]);
+    expect(document.activeElement).toBe(control);
+  });
+
+  // It takes its value from the press, which a button pressed before it can set.
+  it('port: on Server a press on a native range behind a held press waits, and moves nothing', async () => {
+    const { button } = setUp();
+    const range = show(Object.assign(document.createElement('input'), { type: 'range' }), 300);
+    heldChoice.value = true;
+    down(button);
+    up(button, button);
+
+    expect(range.dispatchEvent(new MouseEvent('mousedown', { ...POINTER, clientX: 320, detail: 1 }))).toBe(false);
+  });
+
+  it.each([
+    ['a key waits before it', (page: ReturnType<typeof setUp>) => page.button.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', bubbles: true, cancelable: true }))],
+    ['a press waits that opens a popup', (page: ReturnType<typeof setUp>) => (down(page.trigger, { clientX: 120 }), up(page.trigger, page.trigger, { clientX: 120 }))],
+  ])('port: on Server a press on a native select waits where %s', async (_, first) => {
+    const page = setUp();
+    const select = show(document.createElement('select'), 300);
+    const clicked = vi.fn();
+    select.addEventListener('mousedown', clicked);
+    heldChoice.value = true;
+    down(page.button);
+    up(page.button, page.button);
+    first(page);
+
+    down(select, { clientX: 320 });
+    up(select, select, { clientX: 320 });
+    expect(clicked).not.toHaveBeenCalled();
+    heldChoice.value = false;
+    await frames(8);
+
+    expect(clicked).toHaveBeenCalledOnce();
+  });
+});
+
 // ADR 04 Amendments 2026-12-29, "a held press inside a shadow root": a document answers with the host for a point in its shadow tree.
 describe('held-press: a press inside a shadow root', () => {
   /** A host at the other place, with a control in its open shadow root. */

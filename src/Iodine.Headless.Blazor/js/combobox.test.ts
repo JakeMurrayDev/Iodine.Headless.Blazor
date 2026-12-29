@@ -3343,7 +3343,8 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
         answerAll(handle, fake, { ...state, listId, multiple: true, inputAck: 1, value: '', valueRevision: 2 });
         await new Promise((resolve) => setTimeout(resolve, 60));
 
-        expect([waits, chose(fake), clicks]).toEqual([[true, false], true, expected]);
+        // The first is the Enter's, on the item it chose.
+        expect([waits, chose(fake), clicks]).toEqual([[true, false], true, ['Oslo', ...expected]]);
       });
 
       // Two items can say the same, two people with one name for example. The first of them took a press on the second.
