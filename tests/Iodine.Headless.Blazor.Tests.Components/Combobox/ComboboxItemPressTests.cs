@@ -16,6 +16,8 @@ namespace Iodine.Headless.Blazor.Tests.Components;
 /// <summary>What the click of a press on an item chooses at L2, with renders the page has not acknowledged.</summary>
 public sealed class ComboboxItemPressTests : IDisposable
 {
+    private static readonly IReadOnlyList<string> s_noTags = [];
+
     private readonly ComboboxTestContext test = new();
 
     private readonly List<string> clicked = [];
@@ -146,6 +148,94 @@ public sealed class ComboboxItemPressTests : IDisposable
         await PressAndClickAsync(screen, next, onTheWay: false, changed);
 
         Assert.Equal(expected, Chosen<Place>(screen));
+    }
+
+    // A list inside or a changed field makes the new object of a search another one, and so does another price in a value type.
+    [Theory(DisplayName = "port: on Server records and value types made anew by each render are the same item while the page shows the same text")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [InlineData("a list", false, true)]
+    [InlineData("a list", true, true)]
+    [InlineData("a field", false, true)]
+    [InlineData("a field", true, false)]
+    [InlineData("a value type", false, true)]
+    [InlineData("a value type", true, false)]
+    public async Task Records_made_anew_are_the_same_item_while_the_text_is(string kind, bool autocomplete, bool keyed)
+    {
+        if (kind == "a value type")
+        {
+            await RunAsync<Seat>([new("Ann", 1), new("Bob", 1)], [new("Ann", 2), new("Bob", 2)], static seat => seat.Name);
+        }
+        else
+        {
+            bool list = kind == "a list";
+            await RunAsync<Person>([Load("Ann", list, 1), Load("Bob", list, 1)], [Load("Ann", list, 2), Load("Bob", list, 2)], static person => person.Name);
+        }
+
+        Assert.Equal("Bob", Assert.Single(clicked));
+
+        async Task RunAsync<T>(IReadOnlyList<T> items, IReadOnlyList<T> next, Func<T, object> key)
+        {
+            IRenderedComponent<BusyScreen<IReadOnlyList<T>>> screen = Screen(items, autocomplete, template: new(keyed ? key : null));
+            await PressAndClickAsync(screen, next, onTheWay: false, changed: false);
+            Assert.Equal(autocomplete ? string.Empty : "Bob", Chosen<T>(screen));
+        }
+    }
+
+    [Theory(DisplayName = "port: on Server a record with the same text chooses nothing where the text was another one meanwhile, the pressed one is still in the list, or the page doesn't show it yet")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [InlineData("another text")]
+    [InlineData("still in the list")]
+    [InlineData("on its way")]
+    public async Task A_record_with_the_same_text_is_another_item(string where)
+    {
+        Person[] people = [Load("Ann", true, 1), Load("Bob", true, 1), Load("Bob", true, 1)];
+        IRenderedComponent<BusyScreen<IReadOnlyList<Person>>> screen = Screen<Person>(people);
+        Person[] next = where == "still in the list" ? [people[1], people[2]] : [Load("Ann", true, 2), Load("Bob", true, 2)];
+        if (where == "on its way")
+        {
+            await screen.InvokeAsync(() => Press(IdOf(screen, 1), 1));
+            AngleSharp.Dom.IElement element = screen.FindAll("[role=option]")[1];
+            Task click = Task.CompletedTask;
+            await screen.Instance.BeforeTheAcknowledgementAsync(next, () => click = element.ClickAsync(new MouseEventArgs { Detail = 1 }));
+            await click;
+        }
+        else
+        {
+            await PressAndClickAsync(screen, next, onTheWay: false, changed: where == "another text");
+        }
+
+        Assert.Equal((string.Empty, 0), (Chosen<Person>(screen), clicked.Count));
+    }
+
+    // An id is never made anew: another one is another item, whatever its text is.
+    [Fact(DisplayName = "port: on Server an item with another string, number or Guid is another item, also with the same text")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    public async Task An_item_with_another_id_is_another_item()
+    {
+        await RunAsync(["a", "b"], ["a", "c"]);
+        await RunAsync([1, 2], [1, 3]);
+        await RunAsync<int?>([1, 2], [1, 3]);
+        await RunAsync([new Guid(1, 0, 0, new byte[8]), new Guid(2, 0, 0, new byte[8])], [new Guid(1, 0, 0, new byte[8]), new Guid(3, 0, 0, new byte[8])]);
+
+        Assert.Empty(clicked);
+
+        async Task RunAsync<T>(IReadOnlyList<T> items, IReadOnlyList<T> next) => await PressAndClickAsync(Screen(items), next, onTheWay: false, changed: false);
+    }
+
+    // The items above it left the list, so the page clicks the pressed element where it is by then.
+    [Theory(DisplayName = "port: on Server the page's click chooses a record made anew in the pressed element, and none in another one")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [InlineData(true, "Bob")]
+    [InlineData(false, "")]
+    public async Task The_pages_click_chooses_a_record_made_anew_in_its_element(bool keyed, string expected)
+    {
+        IRenderedComponent<BusyScreen<IReadOnlyList<Person>>> screen = Screen<Person>([Load("Ann", true, 1), Load("Bob", true, 1)], template: new(keyed ? static person => person.Name : null));
+        await screen.InvokeAsync(() => Press(IdOf(screen, 1), 1));
+        await screen.Instance.BeforeTheAcknowledgementAsync([Load("Bob", true, 2)], static () => { });
+        await screen.InvokeAsync(() => End(IdOf(screen, 0), 1));
+        await ClickAsync(screen, 0, detail: 0);
+
+        Assert.Equal(expected, Chosen<Person>(screen));
     }
 
     // Bern leaves the list. With a `@key` an id by the position goes to the next item, without one an id by the value moves up an element.
@@ -372,6 +462,8 @@ public sealed class ComboboxItemPressTests : IDisposable
         await ClickAsync(screen, 1);
     }
 
+    private static Person Load(string name, bool list, int time) => new(name, list ? [$"of {name}"] : s_noTags, list ? 0 : time);
+
     // An open list, whose template sets no `@key` unless a test gives one.
     private IRenderedComponent<BusyScreen<IReadOnlyList<T>>> Screen<T>(IReadOnlyList<T> items, bool autocomplete = false, Func<T, T, bool>? equal = null, Template<T>? template = null)
     {
@@ -440,6 +532,16 @@ public sealed class ComboboxItemPressTests : IDisposable
 
     // What the application's template gives an item beside its content.
     private sealed record Template<T>(Func<T, object>? Key = null, Func<T, int, string>? Id = null, bool HasValue = true);
+
+    private sealed record Person(string Name, IReadOnlyList<string> Tags, int Seen)
+    {
+        public override string ToString() => Name;
+    }
+
+    private readonly record struct Seat(string Name, int Price)
+    {
+        public override string ToString() => Name;
+    }
 
     private sealed record City(string Name, string Country)
     {

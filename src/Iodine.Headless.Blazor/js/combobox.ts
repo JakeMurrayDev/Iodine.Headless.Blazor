@@ -2030,7 +2030,11 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
     const chips = (button as ComboboxElement)[ownWaitKey] === true && options.chipsId ? doc.getElementById(options.chipsId) : null;
     return chips === null ? null : (chipIdsOf(chips).map((id) => doc.getElementById(id)).find((chip) => contains(chip, button)) ?? null);
   };
-  const saysOf = (control: Element): string => spokenText(chipOf(control) ?? control);
+  const saysOf = (control: Element): string => {
+    const chip = chipOf(control);
+    // An item can be a picture.
+    return chip === null ? spokenText(control) || control.innerHTML : spokenText(chip);
+  };
   // C# notes which item the page shows there as the button goes down, and refuses a click that would choose another one. Nothing waits for it.
   const reportPress = (id: string): NonNullable<PressedControl['ends']> => {
     itemPresses += 1;

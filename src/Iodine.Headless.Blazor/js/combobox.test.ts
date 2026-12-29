@@ -4024,9 +4024,10 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       // The review of 2026-12-29: an item that shows a hint while it is highlighted has another text by the click, and so has an element Blazor
       // uses again for another item. The page can't tell the two apart, so C# hears of the press ahead of its click and has the last word.
       describe('on an item whose text changes meanwhile', () => {
-        const pressed = (texts = ['Bern', 'Oslo', 'Lima'], synchronous = false) => {
+        const pressed = (texts = ['Bern', 'Oslo', 'Lima'], synchronous = false, prepare?: (items: HTMLElement[]) => void) => {
           const { harness, clicks, fake } = setupList(texts, {}, synchronous);
           const items = texts.map((_, index) => harness.item(index));
+          prepare?.(items);
           // What C# hears, in order: the reports, without their number, and the clicks.
           const heard: unknown[] = [];
           const numbers = new Set<number>();
@@ -4110,6 +4111,15 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
           end(items[1]!);
 
           expect(heard).toEqual([began]);
+        });
+
+        it.each([['has changed where its picture has', 'fr', true], ['has not changed with the same picture', 'de', false]])('port: on Server an item without a text %s', (_, flag, changed) => {
+          const show = (item: Element, name: string): string => (item.innerHTML = `<img src="data:,${name}">`);
+          const { items, heard, end, began } = pressed(undefined, false, (all) => all.forEach((item, index) => show(item, ['ch', 'de', 'pe'][index]!)));
+          show(items[1]!, flag);
+          end(items[1]!);
+
+          expect(heard).toEqual([began, ['OnItemPressEnd', { id: null, changed }], 'click 1']);
         });
 
         it('port: on Server an item without an id, of which C# can be told nothing, gets no click once its text has changed', { tags: ['coverage'] }, () => {

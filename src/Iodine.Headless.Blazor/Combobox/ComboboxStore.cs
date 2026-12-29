@@ -1114,7 +1114,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
             return item.ShowsOwnValue && (pages || !string.Equals(press.Id, item.Registration.Id, StringComparison.Ordinal));
         }
 
-        return IsSameItem(RenderedValueOf(item), press.Shown) || (!press.Changed && item.ShowsOwnValue && IsMadeAnew(press.Shown));
+        return IsSameItem(RenderedValueOf(item), press.Shown) || (!press.Changed && item.ShowsOwnValue && IsMadeAnew(press.Shown, pressed));
     }
 
     /// <summary>Selects or toggles an item, as an item press does.</summary>
@@ -2179,9 +2179,15 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
         item.Present == pressed.Present
         && (!item.Present || ItemEquality.Compare(item.Value, pressed.Value, inputs.IsItemEqualToValue) || EqualityComparer<TValue>.Default.Equals(item.Value, pressed.Value));
 
-    // Whether the value is an object that nothing but its reference tells from another one, and no item has it any more: only the text can tell.
-    private bool IsMadeAnew(ItemSlot<TValue> pressed) =>
-        inputs.IsItemEqualToValue is null && !typeof(TValue).IsValueType && pressed.Value is not null and not IEquatable<TValue> && !itemValues.ContainsValue(pressed.Value);
+    // Whether the value is an object no item has any more, so that only the text can tell the one made in its place. A record or a value type that holds
+    // something else is another item where it is in another element than the pressed one, and another string, number or Guid always is.
+    private bool IsMadeAnew(ItemSlot<TValue> pressed, bool isInItsElement) =>
+        inputs.IsItemEqualToValue is null
+        && pressed.Value is { } value
+        && Type.GetTypeCode(value.GetType()) == TypeCode.Object
+        && value is not Guid
+        && (isInItsElement || (!typeof(TValue).IsValueType && value is not IEquatable<TValue>))
+        && !itemValues.ContainsValue(pressed.Value);
 
     // The item the page shows under an id, which a render on its way can have given to another one.
     private ComboboxCompositeItem<TValue>? ShownItem(string? id, out ItemSlot<TValue> shown)
