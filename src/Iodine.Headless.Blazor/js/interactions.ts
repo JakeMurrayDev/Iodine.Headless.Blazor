@@ -4159,7 +4159,7 @@ function awaitsPopupFocus(record: SessionRecord, trigger: Element): boolean {
 // what comes in it. With neither the portal nor the popup, C# is asked as often as the popup's own round trips take, once a key waits.
 function hasNoPopup(record: SessionRecord, trigger: Element): boolean {
   const doc = ownerDocument(trigger);
-  if (record.floatingElement !== null || [doc, trigger.getRootNode() as ParentNode].some((root) => showsPopupToCome(root, record.floatingId))) {
+  if ((record.floatingElement !== null && showsPopup(record.floatingElement)) || [doc, trigger.getRootNode() as ParentNode].some((root) => showsPopupToCome(root, record.floatingId))) {
     endPopupLook(record);
     return false;
   }
@@ -4168,6 +4168,12 @@ function hasNoPopup(record: SessionRecord, trigger: Element): boolean {
     record.popupLook = look;
   }
   return record.popupLook?.none === true;
+}
+
+// Whether the element of a popup's floating handle shows the popup: a Positioner is there without its Popup where the application has not rendered
+// that yet. A Dialog's element is the popup itself, with something in it or not.
+function showsPopup(floating: Element): boolean {
+  return floating.childElementCount > 0 || floating.getAttribute('role') !== 'presentation';
 }
 
 function showsPopupToCome(root: ParentNode, floatingId: string | undefined): boolean {
@@ -4594,7 +4600,7 @@ function isCloseEnded(record: SessionRecord, doc: Document, focused: Element | n
     // never rendered has no exit (ADR 04 Amendments 2026-12-29, "the keys behind a press that shows no popup yet"), and stays `mounted`.
     return (!record.mounted && !record.ending) || (!record.shown && !showsPopupToCome(doc, record.floatingId));
   }
-  return closest(floating, '[hidden]') !== null && !contains(floating, focused);
+  return !showsPopup(floating) || (closest(floating, '[hidden]') !== null && !contains(floating, focused));
 }
 
 // Whether the field a key goes to holds it itself: every Escape the hold is for closed that field's own popup.

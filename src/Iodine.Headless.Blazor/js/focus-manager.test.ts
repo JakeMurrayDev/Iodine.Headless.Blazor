@@ -4116,6 +4116,43 @@ describe('FloatingFocusManager', () => {
         expect([document.activeElement, app.type('y').defaultPrevented]).toEqual([app.next, false]);
       });
 
+      // The same with `@if` around the Popup, inside its Positioner.
+      it.each([['Server', false], ['WebAssembly', true]])('port: on %s they act on the trigger, soon, where the Positioner shows no popup yet', async (_, synchronous) => {
+        const app = opening({ synchronous });
+        app.trigger.click();
+        await settle();
+        app.portal.remove();
+        app.floating.replaceChildren();
+        app.floating.setAttribute('role', 'presentation');
+        document.body.append(app.floating);
+        app.popup.attachFloating(app.floating);
+        const tab = app.type('Tab');
+        app.type('x');
+        expect([app.popup.open, tab.defaultPrevented, app.heard]).toEqual([true, true, []]);
+
+        await vi.waitFor(() => expect(app.heard).toEqual(['trigger Tab', 'next x']), 500);
+        expect([document.activeElement, app.type('y').defaultPrevented]).toEqual([app.next, false]);
+      });
+
+      it.each([['Server', false], ['WebAssembly', true]])('port: on %s they wait for the focus of a dialog with nothing in it', async (_, synchronous) => {
+        const app = opening({ synchronous });
+        app.trigger.click();
+        await settle();
+        app.portal.remove();
+        app.floating.replaceChildren();
+        app.floating.tabIndex = -1;
+        app.floating.setAttribute('role', 'dialog');
+        app.floating.setAttribute('data-base-ui-focusable', '');
+        document.body.append(app.floating);
+        app.popup.attachFloating(app.floating);
+        app.type('x');
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect([app.popup.open, app.heard]).toEqual([true, []]);
+
+        attachManager(app.floating, { modal: false, sessionToken: app.popup.token });
+        await vi.waitFor(() => expect([document.activeElement, app.heard]).toEqual([app.floating, ['page x']]));
+      });
+
       it.each([['Server', false], ['WebAssembly', true]])('port: on %s they wait on while the popup\'s portal is there without its script, and then its content', { tags: ['coverage'] }, async (_, synchronous) => {
         const app = opening({ synchronous });
         app.trigger.click();

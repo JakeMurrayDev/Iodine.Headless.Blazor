@@ -10,7 +10,7 @@
     - `menu`: a Menu with items, a checkbox item and a submenu; `menu-filter`: a Menu with a filter (`clicks`: the items run, in order);
     - `menu-row`: a Menu whose trigger the button `remove` takes off the page, as a row that goes;
     - `menubar`: a Menubar whose first menu has two items and whose second has one (`clicks`);
-    - `popover` (`final`: false leaves the focus where it is on a close; `loading`: its popup isn't rendered yet), `dialog`: with a field (`inside`) and a Close in the popup; `dialog-select`: a Select at the end of a Dialog;
+    - `popover` (`final`: false leaves the focus where it is on a close; `loading`: its popup isn't rendered yet, with `popup` in its Positioner), `dialog`: with a field (`inside`) and a Close in the popup; `dialog-select`: a Select at the end of a Dialog;
       `dialog-if`: a Dialog the page renders only while it is open, behind a button of its own; `dialog-row`: a Dialog with a menu, whose trigger (`row`)
       the button `remove` takes away;
     - `navigation`: a NavigationMenu with one trigger and a `link`, which the page keeps open;
@@ -133,10 +133,13 @@
                     {
                         <PopoverPortal>
                             <PopoverPositioner>
-                                <PopoverPopup data-testid="popup" aria-label="Popover" FinalFocus="@(QueryFlag("final") == false ? false : null)">
-                                    <input data-testid="inside" />
-                                    <PopoverClose data-testid="close">Close</PopoverClose>
-                                </PopoverPopup>
+                                @if (Query("loading") != "popup")
+                                {
+                                    <PopoverPopup data-testid="popup" aria-label="Popover" FinalFocus="@(QueryFlag("final") == false ? false : null)">
+                                        <input data-testid="inside" />
+                                        <PopoverClose data-testid="close">Close</PopoverClose>
+                                    </PopoverPopup>
+                                }
                             </PopoverPositioner>
                         </PopoverPortal>
                     }

@@ -378,6 +378,9 @@ const TYPED_BEFORE: typeof REOPENED = [
 const NOT_RENDERED: typeof REOPENED = [
   ['Popover without its popup yet', { case: 'popover', loading: 'true' }, 'Enter Tab Space', { open: false, focus: 'check', checked: true }],
   ['Popover without its popup yet', { case: 'popover', loading: 'true' }, 'Enter ~ Escape Tab Space', { open: false, focus: 'check', checked: true }],
+  // ADR 04 Amendments 2026-12-30, "a Positioner that shows no popup yet".
+  ['Popover whose Positioner has no popup yet', { case: 'popover', loading: 'popup' }, 'Enter Tab Space', { open: false, focus: 'check', checked: true }],
+  ['Popover whose Positioner has no popup yet', { case: 'popover', loading: 'popup' }, 'Enter ~ Escape Tab Space', { open: false, focus: 'check', checked: true }],
 ];
 
 // ADR 04 Amendments 2026-12-26, "a Tab in the frame before a list's first focus": the list took the focus back from the page's next control.
