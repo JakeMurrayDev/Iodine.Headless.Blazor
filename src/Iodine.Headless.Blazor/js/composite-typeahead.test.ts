@@ -563,14 +563,16 @@ describe('typeahead before the list attaches (port)', () => {
   // The review of 2026-12-01: an order report that is lost, or answered late, does not leave the closed typeahead dead: after
   // the bound the held keys run as they would without waiting.
   it('port: the keys a closed list holds for its order run once the bound of five seconds has passed', async () => {
+    // This file's clock also runs by itself, 20 ms at a time: one such step during the first wait below took it past the bound.
+    vi.useFakeTimers({ shouldAdvanceTime: false });
     const harness = menu({ items: ['car', 'cat', 'dog'], reportItems: true, list: { typeahead: { resetMs: 750, skip: 'attribute' }, mountsWhileClosed: true } });
     harness.reference.focus();
     keyDown(harness.reference, 'c');
     harness.forceMount();
-    await vi.advanceTimersByTimeAsync(4_900);
+    await vi.advanceTimersByTimeAsync(4_999);
     expect(harness.matches).toEqual([]);
 
-    await vi.advanceTimersByTimeAsync(100);
+    await vi.advanceTimersByTimeAsync(1);
 
     expect(harness.matches.map((match) => match.index)).toEqual([0]);
   });
