@@ -42,6 +42,7 @@ import {
   awaitsFieldHandle,
   barMenuFocus,
   endCloseTask,
+  endListOpen,
   holdKeysBehindChoice,
   holdKeysBehindReturn,
   holdTabBackBehindLeave,
@@ -6299,6 +6300,7 @@ function attachList(
       state.handles.delete(handle);
       if (referencePart) {
         state.references.delete(referencePart);
+        endListOpen(session, element);
       }
       if (registry) {
         noteListFloating(session, element, false);

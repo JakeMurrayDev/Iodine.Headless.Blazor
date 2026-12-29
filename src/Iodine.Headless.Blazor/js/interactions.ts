@@ -3017,6 +3017,25 @@ export function requestListOpen(session: InteractionSession, trigger: Element, c
   }
 }
 
+// ADR 04 Amendments 2026-12-30, "an arrow on a trigger that has gone": C# hears nothing more of a trigger it has removed, so it answers none
+// of its requests. As with a press on it, the popup is not opened.
+/**
+ * Ends the wait for the open a list's trigger asked for, as the trigger goes: C# neither opens nor answers.
+ * @param session The session.
+ * @param trigger The trigger, whose list handle is disposed.
+ */
+export function endListOpen(session: InteractionSession, trigger: Element): void {
+  const record = session as SessionRecord;
+  if (record.listOpen !== trigger) {
+    return;
+  }
+  setListOpen(record, null);
+  if (!awaitsAnswer(record)) {
+    stopAwaitingAnswer(record);
+  }
+  record.events.emit(OPEN_DECLINED_EVENT);
+}
+
 // The review of the fixes, 2026-12-16: Base UI opens a Combobox in its typed change's handler. On Server C# decides that open,
 // so nothing here has asked for it. The input handles its own Escape meanwhile, so the dismissal does not count it as open.
 /**

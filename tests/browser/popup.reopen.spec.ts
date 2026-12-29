@@ -606,6 +606,32 @@ for (const [pace, delay] of [[30, 75], [75, 100], [110, 100]] as const) {
     expect([await page.getByTestId('menu').count(), await fixture.getAttribute('data-open-changes')]).toEqual([0, '']);
   });
 }
+// ADR 04 Amendments 2026-12-30, "an arrow on a trigger that has gone": the menu counted as open for some 15 s, and took the dialog's Escape.
+for (const [pace, delay] of [[30, 75], [75, 100], [110, 150]] as const) {
+  test(`port: an arrow on a menu's trigger that C# has removed leaves the next Escape to the dialog around: ${pace} ms a step, ${delay} ms each way`, async ({ page, mode }) => {
+    test.skip(mode !== 'server', 'a key on WebAssembly finds the trigger gone');
+    const circuit = await delayCircuit(page, 0);
+    await page.goto(`/${mode}/form-comparison?case=dialog-row`);
+    await expect(page.locator('[data-fixture="form-comparison"][data-interactive="true"][data-trigger-attached="true"]')).toBeAttached();
+    await click(page, await pointOf(page.getByTestId('trigger')));
+    await expect(page.getByTestId('remove')).toBeFocused();
+    await page.waitForTimeout(500);
+    circuit.oneWayMs = delay;
+    const row = page.getByTestId('row');
+
+    await click(page, await pointOf(page.getByTestId('remove')));
+    await row.focus();
+    await page.waitForTimeout(pace);
+    await page.keyboard.press('ArrowDown');
+    await expect(row).toBeAttached();
+    await expect(row).toHaveCount(0);
+    await page.waitForTimeout(500);
+    await page.keyboard.press('Escape');
+
+    await expect(page.getByTestId('popup')).toHaveCount(0, { timeout: 2_000 });
+    expect(await page.getByTestId('menu').count()).toBe(0);
+  });
+}
 // ADR 04 Amendments 2026-12-29, "a Tab in the frame before a submenu takes the focus": on Server the submenu closed alone, and its trigger kept the
 // focus. That frame is too short to meet at a pace, so the page's frames wait for the Tab.
 test('port: Menu: a Tab in the frame before a submenu takes the focus leaves the menus', async ({ page, mode }) => {

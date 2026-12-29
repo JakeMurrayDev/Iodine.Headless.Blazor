@@ -5333,6 +5333,43 @@ describe('list navigation rows without a Base UI title (port)', () => {
       }
     });
 
+    // The second review of 2026-12-29: C# has removed the trigger, and an arrow pressed on it before the page showed that is answered by nobody.
+    // The menu counted as open for some 15 s, and an Escape meant for the dialog around it was lost. The menu's Root and its other trigger stay.
+    it.each([
+      ['menu', { openOnArrowKeyDown: true }],
+      ['select', { openOnArrowKeyDown: true, selectedIndex: 0 }],
+    ])('port: an arrow on a trigger of a %s that has gone leaves the next Escape to the popup around it, and the keys behind the arrow open nothing', async (_, list) => {
+      const outer = createPopupHarness({ open: true });
+      outer.attachSession({ session: { dismiss: {} } });
+      const dialog = document.createElement('div');
+      document.body.append(dialog);
+      outer.attachFloating(dialog);
+      const harness = app({ list, container: dialog, session: { onOpenChange: (open, details) => (open ? details.cancel() : undefined) } });
+      harness.popup.answering = false;
+      harness.popup.updateSession({ session: { dismiss: {}, parentToken: outer.token } });
+      const gone = document.createElement('button');
+      gone.id = 'gone';
+      dialog.append(gone);
+      const { twin, reported } = createFakeTwin();
+      const press = harness.popup.attachTrigger(gone, { trigger: { click: {} } });
+      const keys = attach(gone, JSON.stringify({ sessionToken: harness.popup.token, reference: {}, items: [], modifierKeys: [], list }), twin);
+      gone.focus();
+      keyDown(gone, 'ArrowDown');
+      keyDown(gone, 'ArrowDown');
+      const requests = reported('OnListOpenRequest').length;
+
+      keys.dispose();
+      press.dispose();
+      gone.remove();
+      harness.reference.focus();
+      await settle();
+      keyDown(harness.reference, 'Escape');
+      await settle();
+
+      expect([requests, reported('OnListOpenRequest').length, harness.popup.requests.map(({ payload }) => payload.reason), outer.open]).toEqual([1, 1, [], false]);
+      outer.dispose();
+    });
+
     // The browser makes the click of a Space from its keyup, which the hold prevents, and makes one however long the Space is held down.
     it.each(open)('port: after %s a Space asks the closed trigger for the open once C# declined that open, as an Enter does', async (_, request) => {
       const { harness, chosen, commit } = pending({ selectedIndex: 0 });

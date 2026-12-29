@@ -11,7 +11,8 @@
     - `menu-row`: a Menu whose trigger the button `remove` takes off the page, as a row that goes;
     - `menubar`: a Menubar whose first menu has two items and whose second has one (`clicks`);
     - `popover` (`final`: false leaves the focus where it is on a close; `loading`: its popup isn't rendered yet), `dialog`: with a field (`inside`) and a Close in the popup; `dialog-select`: a Select at the end of a Dialog;
-      `dialog-if`: a Dialog the page renders only while it is open, behind a button of its own;
+      `dialog-if`: a Dialog the page renders only while it is open, behind a button of its own; `dialog-row`: a Dialog with a menu, whose trigger (`row`)
+      the button `remove` takes away;
     - `navigation`: a NavigationMenu with one trigger and a `link`, which the page keeps open;
     - `number` (`max`): a NumberField named `amount` that starts at 5, with its step buttons (`value-changes`); `number-select`: with the Select behind it;
     - `boxes` (`cancel`: the page refuses each change; `keep`: it doesn't apply it; `off`: the boxes send "no" while unchecked): a Checkbox, a Switch and
@@ -169,6 +170,27 @@
                         </DialogPortal>
                     </DialogRoot>
                 }
+                break;
+            case "dialog-row":
+                <DialogRoot TPayload="NoPayload" @ref="dialog" OnOpenChange="RecordOpenChange">
+                    <DialogTrigger @ref="dialogTrigger" data-testid="trigger">Dialog</DialogTrigger>
+                    <DialogPortal>
+                        <DialogPopup data-testid="popup" aria-label="Dialog" style="position: relative; z-index: 1">
+                            <button type="button" data-testid="remove" @onclick="@(() => rowGone = true)">Remove</button>
+                            @if (!rowGone)
+                            {
+                                <MenuTrigger TPayload="NoPayload" Handle="rowMenu" @ref="menuTrigger" data-testid="row">Menu</MenuTrigger>
+                            }
+                            <MenuRoot TPayload="NoPayload" Handle="rowMenu">
+                                <MenuPortal>
+                                    <MenuPositioner>
+                                        <MenuPopup data-testid="menu"><MenuItem>New</MenuItem></MenuPopup>
+                                    </MenuPositioner>
+                                </MenuPortal>
+                            </MenuRoot>
+                        </DialogPopup>
+                    </DialogPortal>
+                </DialogRoot>
                 break;
             case "navigation":
                 <NavigationMenuRoot TValue="string" OnValueChange="@(args => { if (args.Value is null) { args.Details.Cancel(); } })">
