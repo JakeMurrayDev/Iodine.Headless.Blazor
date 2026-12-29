@@ -310,6 +310,18 @@ describe('the Input handle', () => {
       expect(texts(app.fake)).toEqual([['n', app.seq]]);
     });
 
+    // `KeepMounted`: the input and its handle outlive the close.
+    it('port: leaves nothing waiting for it once the menu has closed: a value the application sets in the next opening is written', async () => {
+      const { input, fake, update } = lose();
+      update({ open: false, value: '', valueRevision: 1 });
+      fake.line.set('up');
+      expect(input.value).toBe('');
+
+      update({ value: '', valueRevision: 1 });
+      update({ value: 'preset', valueRevision: 2 });
+      expect(input.value).toBe('preset');
+    });
+
     it('port: is not sent again when C# took it and only its answer is missing, and a text C# writes later is written', async () => {
       const { input, fake, update } = renderInput();
       type(input, 'n');
@@ -1085,6 +1097,20 @@ describe('the key router', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    // `KeepMounted`: the input and its handle outlive the close.
+    it('port: on Server an Enter in the next opening waits for no edit the connection lost in this one', async () => {
+      const app = await typing();
+      app.fake.line.set('down');
+      app.type('t');
+      app.fake.line.set('up');
+      app.update({ open: false });
+      app.update({});
+      app.press('ArrowDown');
+      app.press('Enter');
+      await frames();
+      expect(app.clicked).toEqual(['one']);
     });
 
     // ADR 04 Amendments 2026-12-25, "a text behind a key that waits for the list".

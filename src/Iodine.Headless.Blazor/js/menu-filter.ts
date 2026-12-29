@@ -928,6 +928,8 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
       syncHighlighted();
       if (options.open !== true) {
         dropKeys();
+        // The close has reset the text and the items. A kept popup's next opening waits for no edit of this one.
+        answered = lostSeq = seq;
       } else if (!awaitsItems()) {
         stopBound();
         if (awaitedClear) {
