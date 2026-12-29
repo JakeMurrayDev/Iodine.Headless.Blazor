@@ -4243,6 +4243,51 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
       });
     });
 
+    // The review of 2026-12-29: in an Autocomplete such a key wrote the letters at once, which drops the Enter before them.
+    describe('behind an Enter and a letter that wait in an Autocomplete', () => {
+      const highlights = { selection: 'none', autoHighlight: 'input-change' } as const;
+      // `l`, Enter, `x` and then the key, as a browser runs them: what the Enter chose, and the text in the end.
+      const ends = (key: string, init: KeyboardEventInit, types: string | null): [string[], string] => {
+        const { harness, handle, listId, clicks, fake } = setupList(['Lima', 'Oslo'], highlights);
+        const input = harness.reference as HTMLInputElement;
+        typeInto(input, 'l');
+        ['Enter', 'x'].forEach((name) => keyDown(input, name));
+        const runs = input.dispatchEvent(new KeyboardEvent('keydown', { key, ...init, bubbles: true, cancelable: true, composed: true }));
+        if (runs && types !== null && input.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertText', data: types, bubbles: true, cancelable: true }))) {
+          input.setRangeText(types, input.selectionStart!, input.selectionEnd!, 'end');
+          input.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: types }));
+        }
+        harness.update({ highlight: { index: 0, revision: 1 } });
+        answer(handle, fake, { ...highlights, ...state, listId, inputAck: 1, value: 'l', valueRevision: 1 });
+        const chosen = [...clicks];
+        if (chosen.length > 0) {
+          harness.setOpen(false);
+          answerAll(handle, fake, { ...highlights, open: false, mounted: false, listId, inputAck: 1, value: 'Lima', valueRevision: 2 });
+        }
+        return [chosen, input.value];
+      };
+
+      it.each([
+        ['a character typed with Option', '@', { altKey: true, code: 'KeyL' }, '@'],
+        ['a character of a key without a name', 'Unidentified', {}, '@'],
+      ])('port: on Server %s comes behind the choice', (_, key, init, types) => {
+        expect(ends(key, init, types)).toEqual([['Lima'], 'Limax@']);
+      });
+
+      it.each(['F8', 'PageDown', 'NumLock', 'AudioVolumeUp'])('port: on Server %s, which does nothing to the text, leaves the Enter its choice', (key) => {
+        expect(ends(key, {}, null)).toEqual([['Lima'], 'Limax']);
+      });
+
+      // A shortcut the page cannot run again meets the text at once, so what was typed before it has to be there.
+      it.each([
+        ['Control+q', 'q', { ctrlKey: true }],
+        ['Meta+b', 'b', { metaKey: true }],
+        ['Alt+ArrowUp', 'ArrowUp', { altKey: true }],
+      ])('port: on Server %s, a shortcut of the browser\'s, still has the letters written before it', { tags: ['coverage'] }, (_, key, init) => {
+        expect(ends(key, init, null)).toEqual([[], 'lx']);
+      });
+    });
+
     it('port: on Server a caret key that waited passes a whole character', () => {
       const { input, fake, handle } = setupInput('', { multiple: true, hasValue: true, chipsId: 'none' });
       input.focus();

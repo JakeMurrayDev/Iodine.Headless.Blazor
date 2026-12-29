@@ -1068,7 +1068,9 @@ function attachInput(element: HTMLInputElement, initial: ComboboxOptions, channe
       const pastes = event.key.toLowerCase() === 'v' && (event.ctrlKey || event.metaKey);
       // Nor does the key an input method takes: its text waits as well, but on Android (`onCompositionStart`).
       const composes = event.isComposing || event.which === 229;
-      if (kind === 'pass' && !pastes && (composes ? platform.os.android : !PASSING_KEYS.has(event.key))) {
+      // A character typed with Option or by a key without a name waits itself (`onBeforeInput`), and a key like F8 does nothing to the text.
+      const isShortcut = event.ctrlKey || event.metaKey || (event.altKey && Array.from(event.key).length > 1);
+      if (kind === 'pass' && !pastes && (composes ? platform.os.android : isShortcut && !PASSING_KEYS.has(event.key))) {
         writeWaitingText();
       }
       return false;
