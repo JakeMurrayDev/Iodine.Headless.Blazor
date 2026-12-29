@@ -106,7 +106,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
         this.onKeyDown = onKeyDown;
         button = new ButtonBehavior(jsRuntime, logger, developmentLog, idGenerator, requestRender, dispatchException, onKeyDown, onKeyUp);
         interactions = new InteractionsTriggerBehavior(jsRuntime, RouteAsync, dispatchException, onClick, onMouseDown);
-        reference = new CompositeRootBehavior(jsRuntime, idGenerator, requestRender, dispatchException, onKeyDown);
+        reference = new CompositeRootBehavior(jsRuntime, idGenerator, requestRender, dispatchException, onKeyDown) { CloseSettler = turn.ReachAsync };
     }
 
     private int CloseDelayMilliseconds => (int)(parameters.CloseDelay?.ToMilliseconds() ?? 0);
@@ -153,6 +153,11 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
     /// <returns>A task that completes when the handles have their options.</returns>
     public async Task OnAfterRenderAsync(bool enabled, ElementReference? element, string? id)
     {
+        if (!enabled)
+        {
+            turn.Rendered();
+        }
+
         filterSlot?.Flush();
         await trigger!.OnAfterRenderAsync(element);
         if (trigger.IsMountedByTrigger)
@@ -479,7 +484,7 @@ internal sealed class MenuSubmenuTriggerBehavior : IAsyncDisposable
         if (submenuModule is null)
         {
             submenuModule = new MenuFilterModuleAttachment(jsRuntime);
-            submenuModule.Twin.SubmenuKeySettler = turn.ReachAsync;
+            submenuModule.Twin.KeySettler = turn.ReachAsync;
             // The request names this trigger, as Base UI's passes `event.currentTarget`, so the trigger becomes the
             // submenu's active trigger and renders open.
             submenuModule.Twin.SubmenuKey += report => ConsumerTasks.Observe(

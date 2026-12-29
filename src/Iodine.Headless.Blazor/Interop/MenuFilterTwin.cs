@@ -58,8 +58,8 @@ internal sealed class MenuFilterTwin(IJSRuntime jsRuntime)
     /// <summary>Gets or sets the chain the <c>navigate</c> decision runs on WebAssembly: the consumer's key handler.</summary>
     public Func<EventSnapshot, DecisionPolicy>? NavigationDecider { get; set; }
 
-    /// <summary>Gets or sets what answers a key that opens or closes a submenu: a task that completes once the renders asked for so far have run.</summary>
-    public Func<Task>? SubmenuKeySettler { get; set; }
+    /// <summary>Gets or sets what answers a key that opens or closes a menu: a task that completes once the renders asked for so far have run.</summary>
+    public Func<Task>? KeySettler { get; set; }
 
     /// <summary>Receives a change of the query.</summary>
     /// <param name="payloadJson">The <see cref="MenuFilterValueChange"/> JSON.</param>
@@ -78,8 +78,13 @@ internal sealed class MenuFilterTwin(IJSRuntime jsRuntime)
 
     /// <summary>Receives a focus-out close.</summary>
     /// <param name="payloadJson">The <see cref="MenuFilterFocusOut"/> JSON.</param>
+    /// <returns>A task that completes once the renders the close made are on their way to the page.</returns>
     [JSInvokable]
-    public void OnFocusOut(string payloadJson) => FocusedOut?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.MenuFilterFocusOut));
+    public Task OnFocusOut(string payloadJson)
+    {
+        FocusedOut?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.MenuFilterFocusOut));
+        return KeySettler?.Invoke() ?? Task.CompletedTask;
+    }
 
     /// <summary>Receives a filterable submenu's open or close key.</summary>
     /// <param name="payloadJson">The <see cref="MenuFilterSubmenuKey"/> JSON.</param>
@@ -88,7 +93,7 @@ internal sealed class MenuFilterTwin(IJSRuntime jsRuntime)
     public Task OnSubmenuKey(string payloadJson)
     {
         SubmenuKey?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.MenuFilterSubmenuKey));
-        return SubmenuKeySettler?.Invoke() ?? Task.CompletedTask;
+        return KeySettler?.Invoke() ?? Task.CompletedTask;
     }
 
     /// <summary>Receives the Input's report of a keydown it kept for its caret.</summary>

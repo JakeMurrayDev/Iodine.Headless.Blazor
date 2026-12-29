@@ -126,6 +126,7 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
 
         // MNU-KEY-26 (useMenuFilterKeyDown.ts:179-192): Shift+Tab in the input closes the menu with focus-out; the focus
         // manager returns focus on the close.
+        module.Twin.KeySettler = ReachRendersAsync;
         module.Twin.FocusedOut += report => InvokeObserved(() => RootContext.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.FocusOut, report.Event)));
         base.OnInitialized();
     }
@@ -221,7 +222,9 @@ public sealed partial class MenuInput : PartBase<MenuInputState>
 
     // The render the input makes for a query, which the filter asks for behind those of the items it shows and hides, and behind
     // the consumer's: once it has run, theirs have too, also on a circuit that held them back (RenderTurn).
-    private void OnFilterChanged() => _ = InvokeAsync(() => filtered = (turn ??= new RenderTurn(StateHasChanged)).ReachAsync());
+    private void OnFilterChanged() => _ = InvokeAsync(() => filtered = ReachRendersAsync());
+
+    private Task ReachRendersAsync() => (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
 
     // MNU-ANI-09's and FOC-14's notes of 2026-12-17: the menu's session sends its open state with the commit, ahead of the
     // render's batch. The Input sends its own then too; sent after the render, it reached a Server page one round trip after

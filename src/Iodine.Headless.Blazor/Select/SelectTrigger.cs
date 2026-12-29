@@ -126,6 +126,7 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
     private ButtonBehavior? button;
     private InteractionsTriggerBehavior? interactions;
     private CompositeRootBehavior? reference;
+    private RenderTurn? turn;
     private SelectModuleAttachment? module;
     private StoreSelection<SelectStoreState, bool>? open;
     private StoreSelection<SelectStoreState, bool>? disabledRoot;
@@ -274,7 +275,7 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
         store = (SelectStore<TValue>)SelectStore.Require(RootStore);
         button = new ButtonBehavior(JSRuntime, Logger, DevelopmentLog, IdGenerator, StateHasChanged, DispatchExceptionAsync, onKeyDown, onKeyUp);
         interactions = new InteractionsTriggerBehavior(JSRuntime, RouteAsync, DispatchExceptionAsync, onClick, onMouseDown);
-        reference = new CompositeRootBehavior(JSRuntime, IdGenerator, StateHasChanged, DispatchExceptionAsync, onKeyDown);
+        reference = new CompositeRootBehavior(JSRuntime, IdGenerator, StateHasChanged, DispatchExceptionAsync, onKeyDown) { CloseSettler = ReachRendersAsync };
         module = new SelectModuleAttachment(JSRuntime);
         SelectStore<TValue> current = store;
         // The sweep of 2026-12-02: a report's failure, the consumer's OnOpenChange or Validate among it, reaches the part.
@@ -303,6 +304,11 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
     /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!Enabled)
+        {
+            turn?.Rendered();
+        }
+
         SelectStore<TValue> current = store!;
         current.SetTriggerId(Enabled ? TriggerId : null);
         current.TriggerElement = Enabled ? Element : null;
@@ -338,6 +344,7 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
                 store.Field?.HandleBlurAsync(intoPopup: true, value: null);
             }
 
+            turn?.Rendered();
             button?.Dispose();
             reference?.Dispose();
             if (module is not null)
@@ -375,6 +382,7 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        turn?.Rendered();
         SelectStore<TValue> current = store!;
         SelectField? field = current.Field;
         bool disabled = EffectiveDisabled;
@@ -485,6 +493,9 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
         forceMountTimer = null;
         store?.ForceMount();
     });
+
+    // ADR 04 Amendments 2026-12-29, "the answer to a list's close comes behind its renders".
+    private Task ReachRendersAsync() => (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
 
     private Task<bool> RouteAsync(OpenChangeRequest request)
     {

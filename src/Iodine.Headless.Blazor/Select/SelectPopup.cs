@@ -74,6 +74,7 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
     private readonly Action positionerChanged;
     private SelectStore? store;
     private CompositeRootBehavior? list;
+    private RenderTurn? turn;
     private FocusManagerBehavior? focus;
     private PopupModuleAttachment? popupModule;
     private TransitionsTwin? transitions;
@@ -207,7 +208,7 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
     {
         store = SelectStore.Require(RootStore);
         SelectPositionerContext.Require(PositionerContext);
-        list = new CompositeRootBehavior(JSRuntime, IdGenerator, StateHasChanged, DispatchExceptionAsync, onKeyDown) { ReportItems = true };
+        list = new CompositeRootBehavior(JSRuntime, IdGenerator, StateHasChanged, DispatchExceptionAsync, onKeyDown) { ReportItems = true, CloseSettler = ReachRendersAsync };
         list.ItemsChanged += OnItemsChanged;
         store.PopupList = list;
         focus = new FocusManagerBehavior(JSRuntime, InvokeAsync, CloseOnFocusOutAsync, DispatchExceptionAsync);
@@ -245,6 +246,11 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
     /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!Enabled)
+        {
+            turn?.Rendered();
+        }
+
         SelectStore current = store!;
         if (Element is { } element)
         {
@@ -285,6 +291,7 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
         if (disposing)
         {
             disposed = true;
+            turn?.Rendered();
             store?.SetListboxConsumerId(list: false, null);
             if (store is not null)
             {
@@ -368,6 +375,8 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        turn?.Rendered();
+
         // ADR 04 Amendments 2026-12-04: every open from this render to the transitions attach is one the module never sees.
         if (shownRevision < 0)
         {
@@ -537,6 +546,9 @@ public sealed partial class SelectPopup : PartBase<SelectPopupState>
 
     // SEL-STA-04..06, 12..14: the floating handle's order report reaches the store, which joins the item values to it.
     // The sweep of 2026-12-02: a reconciliation's value request (its OnValueChange) that fails reaches the part.
+    // ADR 04 Amendments 2026-12-29, "the answer to a list's close comes behind its renders".
+    private Task ReachRendersAsync() => (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
+
     private void OnItemsChanged() => InvokeObserved(() => store!.PublishOrderAsync(OrderedIds()));
 
     private Task<bool> CloseOnFocusOutAsync(EventSnapshot snapshot) =>

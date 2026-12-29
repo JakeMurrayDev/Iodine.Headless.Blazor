@@ -100,6 +100,41 @@
         Assert.DoesNotContain(1, Answers().Skip(before));
     }
 
+    // ADR 04 Amendments 2026-12-29, "the answer to a list's close comes behind its renders": the page takes a close whose answer comes ahead of the
+    // render that shows it for a canceled one, and lets the keys behind it go on in the open list. The trigger's handle asks while the list opens.
+    [Theory(DisplayName = "port: a Shift+Tab out of the list is answered behind the application's render that closes the popup")]
+    [InlineData("\"floating\":")]
+    [InlineData("\"reference\":")]
+    [Trait("Requirement", "SEL-KEY-11")]
+    [Trait("Requirement", "CMP-KEY-24")]
+    public async Task A_Shift_Tab_out_of_the_list_is_answered_behind_the_applications_render(string asks)
+    {
+        RenderFragment<BusyScreen<bool>> select = screen => @<SelectRoot TValue="string" Open="screen.Value" OpenChanged="screen.ValueChanged">
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectPortal>
+                <SelectPositioner>
+                    <SelectPopup>
+                        <SelectItem Value="@("a")">a</SelectItem>
+                    </SelectPopup>
+                </SelectPositioner>
+            </SelectPortal>
+        </SelectRoot>;
+        IRenderedComponent<BusyScreen<bool>> cut = Render<BusyScreen<bool>>(parameters => parameters.Add(screen => screen.Value, true).Add(screen => screen.ChildContent, select));
+        CompositeTwin list = CompositeTwinOf(asks)!;
+        Task? answer = null;
+        bool? answeredWhileHeldBack = null;
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            answer = list.OnListOpenRequest($$"""{"open":false,"reason":"focus-out","event":{{Key("Tab")}},"triggerId":null}""");
+            answeredWhileHeldBack = answer.IsCompleted;
+        });
+
+        Assert.False(answeredWhileHeldBack);
+        await answer!.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+        Assert.Equal("false", cut.Find("[role=\"combobox\"]").GetAttribute("aria-expanded"));
+    }
+
     // The scenario suite, 2026-12-15: the index C# works out from the order the list reports carries the last of the user's moves
     // C# had heard of, so the module drops one that a newer move overtook on its way (decision 6's revision rule).
     [Fact(DisplayName = "port: the selected index says which of the user's moves C# had heard of")]
