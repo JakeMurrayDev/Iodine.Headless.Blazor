@@ -1316,6 +1316,24 @@ describe('the key router', () => {
         await vi.waitFor(() => expect([app.clicked, app.texts()]).toEqual([['one'], ['t', 'to', 'toxy']]));
       });
 
+      // A press waits behind the keys (`held-press`). A click without one, as a script or assistive technology makes it, does not.
+      it.each([
+        ['a letter', ['b'], []],
+        ['a pasted text', [], ['xy']],
+        ['an arrow and an Enter', ['ArrowDown', 'Enter'], []],
+      ])('port: on Server a second click on it, without a press, takes %s along that waited', async (_, keys, pasted) => {
+        const app = await clearing();
+        app.clear.click();
+        app.press(...keys);
+        pasted.forEach((text) => write(app, text));
+        app.clear.click();
+        await app.answered(emptied);
+        await frames();
+        expect([app.input.value, app.texts(), app.clicked]).toEqual(['', ['t'], []]);
+
+        expect(app.press('d')).toEqual([false]);
+      });
+
       // A pasted text is the person's clipboard: no keyboard event carries it, and no one hears of a key that nobody pressed.
       describe('the keyboard events of a text no key typed', () => {
         const listen = (): string[] => {

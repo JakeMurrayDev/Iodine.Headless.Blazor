@@ -4067,8 +4067,8 @@ function holdKeysBehindClose(record: SessionRecord, pressedIn: Element | null, o
 export interface ChoiceHold {
   /** Whether C# has still to answer the choice, or the popups' sessions to hear of the close it made. */
   pending(): boolean;
-  /** Drops the keys: the choice was lost with the connection. */
-  drop(): void;
+  /** Drops the keys: the choice was lost with the connection. A field keeps the text among them, but where `text` is `false`. */
+  drop(text?: boolean): void;
 }
 
 /** What a choice is still waiting for, and which keys start to wait behind it. */
@@ -4418,7 +4418,7 @@ function holdBehindAnswer(closing: readonly SessionRecord[], choice: HeldChoice)
   if (record.channel !== null) {
     hold.stops.push(record.channel.whenAnswering(() => endEscapeHold(hold)));
   }
-  return { pending: underWay, drop: () => endEscapeHold(hold) };
+  return { pending: underWay, drop: (text) => endEscapeHold(hold, false, text) };
 }
 
 /**
@@ -4696,12 +4696,12 @@ function releaseEscapeHold(record: SessionRecord): void {
 
 // Ends the hold and drops what it holds. The keyup of a held key still pressed is swallowed when it comes: the key ran with
 // its keyup, or never reached the page.
-function endEscapeHold(hold: EscapeHold, runs = false): void {
+function endEscapeHold(hold: EscapeHold, runs = false, text = true): void {
   if (escapeHolds.get(hold.doc) === hold) {
     escapeHolds.delete(hold.doc);
   }
   const pressed = hold.keys.filter(({ up }) => !up).map(({ key }) => key);
-  const typed = runs ? [] : typedInField(hold);
+  const typed = runs || !text ? [] : typedInField(hold);
   hold.fate.dropped = hold.keys.length > 0 && !runs;
   hold.keys.length = 0;
   for (const stop of hold.stops.splice(0)) {

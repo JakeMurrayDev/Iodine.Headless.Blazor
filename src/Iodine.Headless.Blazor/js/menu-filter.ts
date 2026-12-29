@@ -441,10 +441,10 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     stopWaitBound?.();
     stopWaitBound = null;
   };
-  const dropKeys = (): void => {
+  const dropKeys = (text = true): void => {
     stopBound();
     pendingKeys.length = 0;
-    keyHold?.drop();
+    keyHold?.drop(text);
     keyHold = null;
   };
   // The connection can have taken the edit or the press: its items never come then, the keys are dropped, and the next ones do not wait.
@@ -528,9 +528,10 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     if (!awaitsClear()) {
       clearedRevision = options.valueRevision ?? null;
     }
+    // A press waits behind the keys that wait. A click without one, such as a script's, does not: it empties the text they would type into.
+    dropKeys(false);
     const press = (clearSeq = seq = ++inputSeqs);
     actsAtEdit = listHighlightActs(input);
-    pendingKeys.length = 0;
     boundWait();
     // An application that stops the click keeps it from both.
     const asked: Delivery = { received: false };
