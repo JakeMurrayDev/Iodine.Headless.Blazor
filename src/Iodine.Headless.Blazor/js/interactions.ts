@@ -3875,15 +3875,23 @@ function hasFocusGuard(doc: Document): boolean {
 }
 
 function isElementOf(hold: EscapeHold, target: Element): boolean {
-  if (target === hold.doc.body || target === hold.doc.documentElement || target === hold.guard || hold.choices.some((choice) => choice.from === target)) {
-    return true;
-  }
+  return target === hold.doc.body || target === hold.doc.documentElement || target === hold.guard || hold.choices.some((choice) => choice.from === target) || isInPopupsOf(hold, target);
+}
+
+function isInPopupsOf(hold: EscapeHold, target: Element): boolean {
   for (const [record, pressedOn] of hold.sessions) {
     if (target === pressedOn || contains(record.floatingElement, target) || record.triggerElements.hasElement(target) || target === record.domReferenceElement) {
       return true;
     }
   }
   return false;
+}
+
+// The choices that say which keys pressed on an element start to wait. A control outside the popups waits for those alone that name it: the way
+// back into a menu, not what waits on the menu's trigger.
+function choicesFor(hold: EscapeHold, target: Element): readonly HeldChoice[] {
+  const own = hold.choices.filter((choice) => choice.from === target);
+  return own.length > 0 && !isInPopupsOf(hold, target) ? own : hold.choices;
 }
 
 /**
@@ -3913,7 +3921,7 @@ function escapeHoldAt(doc: Document, win: Window): EscapeHold {
     // meets the closing popup. Behind other keys each waits with them, and behind a choice, which is no close the page asked for.
     const starts =
       current.choices.length > 0
-        ? current.choices.some((choice) => choice.holds(keyEvent))
+        ? choicesFor(current, getTarget(keyEvent) as Element).some((choice) => choice.holds(keyEvent))
         : !(
             keyEvent.key === 'Escape' ||
             (current.beforeFocus && keyEvent.key !== 'Tab' && getTarget(keyEvent) === doc.body) ||

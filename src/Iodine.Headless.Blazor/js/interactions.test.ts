@@ -18,6 +18,7 @@ import {
   LIST_KEPT_KEYS_KEY,
   madeAgain,
   holdKeysBehindChoice,
+  holdKeysBehindReturn,
   holdKeysFrom,
   setOwnKeyHold,
   setOutsidePressGate,
@@ -4332,6 +4333,37 @@ describe('useDismiss', () => {
       trigger.focus();
       await vi.advanceTimersByTimeAsync(50);
       expect(seen).toEqual(expected);
+    });
+
+    // Shift+Tab out of a menu to its trigger, and on to the field before it: the first one's hold takes the keys on the trigger, the second one's a
+    // Tab on the field back into the menu. The first one's took the field's text too, and a caret key or a press behind it dropped that.
+    it('port: on Server the text behind two Shift+Tab out of a menu types at once in the field before it, and a Tab back waits', async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const field = element('input');
+      const trigger = element('button');
+      popup.attachTrigger(trigger);
+      popup.attachFloating(element('div'));
+      const session = getSession(popup.token)!;
+      claimSessionClose(session, 'focus-out');
+      holdKeysBehindReturn(session, () => true, ({ key }) => key !== 'Tab');
+      holdTabBackBehindLeave(session, field, false);
+      const waits = (target: Element, ...keys: string[]) => keys.map((key) => keyDown(target, { key }).defaultPrevented);
+
+      field.focus();
+      expect([waits(field, 'a', 'b', 'Enter'), waits(field, 'Tab', 'c')]).toEqual([[false, false, false], [true, true]]);
+    });
+
+    it('port: on Server a key on the trigger behind a Shift+Tab out of a menu waits for its close', { tags: ['coverage'] }, async () => {
+      const popup = harness({ open: true, deferred: true });
+      popup.attachSession({ session: { dismiss: {} } });
+      const trigger = element('button');
+      popup.attachTrigger(trigger);
+      popup.attachFloating(element('div'));
+      holdKeysBehindReturn(getSession(popup.token)!, () => true, ({ key }) => key !== 'Tab');
+      trigger.focus();
+
+      expect(keyDown(trigger, { key: 'Enter' }).defaultPrevented).toBe(true);
     });
 
     // A NavigationMenu, a Tooltip and a PreviewCard have no focus manager, so no focus of theirs is to come.
