@@ -218,6 +218,62 @@ describe('held-press: a press that waits, and its release', () => {
 
     expect(heard).toEqual([...events('button', ['pointerdown', 'mousedown', 'pointerup', 'mouseup']), ...late]);
   });
+
+  // Ctrl and a click on a Mac open the context menu, and the browser's own menu takes the `pointerup`.
+  const contextMenu = (target: Element, init: MouseEventInit = {}): boolean => target.dispatchEvent(new MouseEvent('contextmenu', { ...POINTER, clientX: POINTS.other, ctrlKey: true, ...init }));
+  it.each([['never hears'], ['hears after all']])('port: on Server a held press that opens the context menu ends with it, without a click, where the page %s its release', async (release) => {
+    const { button, text, heard } = setUp();
+    const notes = show(document.createElement('input'), 300);
+    button.focus();
+    heldChoice.value = true;
+    down(button);
+    up(button, button);
+    down(text, { clientX: POINTS.other, ctrlKey: true });
+    contextMenu(text);
+    if (release === 'hears after all') {
+      up(text, null, { clientX: POINTS.other, ctrlKey: true });
+    }
+    heldChoice.value = false;
+    await frames(6);
+    heard.length = 0;
+
+    // The keys typed next, and the next press, are the page's own.
+    notes.focus();
+    expect(notes.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true }))).toBe(true);
+    down(button);
+    up(button, button);
+    expect(heard).toEqual(events('button'));
+  });
+
+  it.each([
+    ["the browser's own", false, null],
+    ["the page's own, which the press would close again", true, 'button'],
+  ])('port: on Server a held press that opens the context menu gives up the focus, but presses nothing where the menu is %s', async (_, prevented, focused) => {
+    const { button, text, heard } = setUp();
+    heldChoice.value = true;
+    down(button);
+    up(button, button);
+    down(text, { clientX: POINTS.other, ctrlKey: true });
+    text.addEventListener('contextmenu', (event) => prevented && event.preventDefault());
+    contextMenu(text);
+    heldChoice.value = false;
+    await frames(6);
+
+    expect(heard).toEqual([...events('button'), ...(prevented ? [] : events('text', ['pointerdown', 'mousedown', 'pointerup', 'mouseup']))]);
+    expect(document.activeElement).toBe(focused === null ? document.body : button);
+  });
+
+  it('port: on Server the other button of the mouse ends no held press', async () => {
+    const { button, heard } = setUp();
+    heldChoice.value = true;
+    down(button);
+    contextMenu(button, { button: 2, ctrlKey: false, clientX: POINTS.button });
+    up(button, button);
+    heldChoice.value = false;
+    await frames();
+
+    expect(heard).toEqual(events('button'));
+  });
 });
 
 describe('held-press: a key that waits, and its release', () => {

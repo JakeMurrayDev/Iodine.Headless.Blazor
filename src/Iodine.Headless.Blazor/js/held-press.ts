@@ -111,6 +111,8 @@ interface HeldPress {
   settled: boolean;
   /** Whether it was canceled, and so makes no click. */
   canceled: boolean;
+  /** The `contextmenu` it brought, which ended it: the browser makes no click of it, and its menu can take the release. */
+  menu: Event | null;
   /** What its first event was on. */
   readonly target: EventTarget | null;
   /** Its release, where the pointer went up on another element than it went down on. */
@@ -276,6 +278,7 @@ function heldPressOf(event: MouseEvent, down: PointerEvent): HeldPress {
     ended: tap !== null,
     settled: false,
     canceled: false,
+    menu: null,
     target,
     release: null,
     takenBack: false,
@@ -370,7 +373,7 @@ function hearPresses(win: Window): () => void {
         stopEvent(event);
         const press = pressOf();
         // A pointer presses again only after its release, which the page can miss: that press is over, and makes nothing.
-        for (const missed of pressesOf(hold).filter(({ ended, init }) => !ended && init.pointerId === press.init.pointerId)) {
+        for (const missed of pressesOf(hold).filter(({ ended, menu, init }) => !ended && menu === null && init.pointerId === press.init.pointerId)) {
           missed.ended = missed.settled = missed.canceled = true;
         }
         hold.rest.push(press);
@@ -456,6 +459,9 @@ function hearPresses(win: Window): () => void {
       }
       stopEvent(event);
       press.ended = true;
+      if (press.menu !== null) {
+        return;
+      }
       press.canceled = event.type === 'pointercancel';
       const release = heldPressOf(event, event);
       const isElsewhere = release.target !== press.target;
@@ -466,6 +472,15 @@ function hearPresses(win: Window): () => void {
       // for Ctrl and a click on a Mac, which opens the context menu.
       press.clicks = !press.takenBack && isElsewhere ? 1 : 0;
       settleSoon(press, event.pointerType === 'pen' && !press.takenBack && !press.canceled ? PEN_CLICK_MS : 0);
+    };
+    // Ctrl and a click on a Mac, or a pen that stays down: the press is over, and what the person does next waits for its release no more.
+    const onContextMenu = (event: MouseEvent): void => {
+      const hold = pressHolds.get(win);
+      const press = hold && pressesOf(hold).find(({ ended, menu }) => !ended && menu === null);
+      if (!replaying && isPersons(event) && press !== undefined && event.button !== 2) {
+        press.menu = event;
+        settleSoon(press);
+      }
     };
     // The compatibility mouse events and the clicks of the held presses, which no listener of the page hears either.
     const onMouse = (event: MouseEvent): void => {
@@ -549,6 +564,7 @@ function hearPresses(win: Window): () => void {
       ['mouseup', onMouse as EventListener],
       ['click', onMouse as EventListener],
       ['dblclick', onMouse as EventListener],
+      ['contextmenu', onContextMenu as EventListener],
       ['keydown', onKeyDown as EventListener],
       ['keyup', onKeyUp as EventListener],
     ];
@@ -714,7 +730,8 @@ function checkHold(hold: PressHold): void {
   if (isActivation(press)) {
     runHeldKey(hold.win, press.held);
     hold.owner?.pressed?.();
-  } else if (!press.canceled) {
+  } else if (!press.canceled && press.menu?.defaultPrevented !== true) {
+    // A context menu of the page's own has the focus, and a press outside would close it.
     runPress(hold.win.document, press);
     hold.owner?.pressed?.();
   }
