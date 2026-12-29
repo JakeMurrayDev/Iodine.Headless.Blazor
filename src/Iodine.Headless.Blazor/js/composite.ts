@@ -3682,9 +3682,10 @@ function syncOpenAndMount(state: ListState, handle: ListHandle): void {
   handle.session.dataRef.current.orientation = orientationOf(list);
   // :378-387, CMP-STA-38: Base UI's effect runs when `open` or `focusItemOnOpen` changes, so a sync while the list stays
   // closed (a close's unmount that lands after the next opening key) keeps the key and the trigger's focus-on-open value.
+  // The value a menu's earlier open had can go with that unmount: the key belongs to the open that awaits C#.
   const focusItemOnOpen = focusItemOnOpenOf(list);
   if (open !== state.previousOpen || focusItemOnOpen !== state.previousFocusItemOnOpen) {
-    if (!open) {
+    if (!open && (open !== state.previousOpen || openingTriggerOf(handle.session) === null)) {
       state.key = null;
     }
     if (!open || focusItemOnOpen !== 'auto') {

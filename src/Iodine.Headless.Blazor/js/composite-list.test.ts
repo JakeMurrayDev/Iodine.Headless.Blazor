@@ -533,6 +533,34 @@ describe('useListNavigation', () => {
     });
   });
 
+  // A menu with a filter says whether the keyboard opened it, and takes that back once it has closed: the list that unmounts then has another
+  // `focusItemOnOpen` than the one that opened.
+  it('port: a close that takes the focus-on-open value back before its unmount keeps the next opening key', async () => {
+    let hold = false;
+    const harness = app({ list: { focusItemOnOpen: true }, session: { onOpenChange: (open, details) => (hold && open ? details.cancel() : undefined) } });
+    harness.popup.answering = false;
+    harness.setOpen(true);
+    await waitFor(() => {
+      expect(harness.floating).not.toBeNull();
+    });
+
+    harness.popup.setOpen(false);
+    harness.update({ focusItemOnOpen: false });
+    hold = true;
+    keyDown(harness.reference, 'ArrowUp');
+    expect(harness.openRequests.at(-1)?.open).toBe(true);
+    await waitFor(() => {
+      expect(harness.floating).toBeNull();
+    });
+
+    hold = false;
+    harness.update({ focusItemOnOpen: true });
+    harness.popup.setOpen(true, 'list-navigation', harness.openRequests.at(-1)?.triggerId ?? null);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(harness.item(2));
+    });
+  });
+
   // The same effect's other dependency: a virtual click's focus-on-open value (CMP-STA-39) stays through a sync while the
   // list stays closed, here a close's unmount that lands after the click, before C# commits the click's open.
   it('port: a close whose unmount lands after a virtual click keeps the click\'s focus-on-open value for that open', async () => {

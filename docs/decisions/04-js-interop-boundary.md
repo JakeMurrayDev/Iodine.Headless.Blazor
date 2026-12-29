@@ -2154,6 +2154,12 @@ Tests: [L3] `focus-manager.test.ts` "a bar menu whose trigger the focus only pas
 
 Tests: [L3] `focus-manager.test.ts` "a Tab behind an Escape, both ahead of the popup", four titles, three red before; [L4] `refused-escape.spec.ts`, twelve titles on both render modes: 72 of 72 runs on Server, before 42 of 72 wrong, and 69 of 72 on rc.2.
 
+**2026-12-26, the key that asked for the next open (CMP-STA-38; Menu with a filter; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** Base UI's list forgets the key that opened it as `open` or `focusItemOnOpen` changes. On Server the unmount of the popup of before comes behind the key that asks for the next open, and takes a menu's earlier `focusItemOnOpen` back with it. The list forgot the ArrowUp then, and opened on its first item: 9 of 768 runs of <kbd>Shift</kbd>+<kbd>Tab</kbd> ArrowUp `Enter`.
+
+- *A key belongs to the open that awaits C#,* and that open's own commit ends it.
+
+Tests: [L3] `composite-list.test.ts` "port: a close that takes the focus-on-open value back before its unmount keeps the next opening key", red before.
+
 **2026-12-29, the guards of a popup that is open again (PSH-FOC-07, PSH-KEY-01, PSH-KEY-02; Menu, Menu with a filter, Popover; Server; also in rc.2; settled by the fix, not by the owner, who may overturn it).** C# renders the focus guards beside the trigger with the open popup and names them to the `popup` module, which listens on them. A popup closed and opened again within a round trip, by two presses on its trigger for example, renders new guards. The trigger's options read as before, so C# sent nothing, and nobody listened to the new guards: no <kbd>Tab</kbd> left the popup any more, however late it came. It went round in the popup until an <kbd>Escape</kbd> or a press closed it.
 
 - *The options count the renders of the guards* (`PopupTriggerOptions.GuardRenders`). A new pair of guards is an update of its own, and the module looks them up again. The field is left out while it is 0.
