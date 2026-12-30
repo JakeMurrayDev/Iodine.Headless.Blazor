@@ -10353,9 +10353,11 @@ function stepFreely(input: HTMLInputElement, up: boolean): void {
   const min = numberOf(input.min, -Infinity);
   const max = numberOf(input.max, Infinity);
   const start = Number.isFinite(min) ? min : numberOf(input.defaultValue, 0);
-  const last = Number.isFinite(max) ? start + Math.floor(max - start) : max;
+  // 2.01 - 0.01 is a little less than 2 in binary fractions.
+  const from = (value: number): number => Number((value - start).toFixed(12));
+  const last = Number.isFinite(max) ? start + Math.floor(from(max)) : max;
   const at = numberOf(input.value, 0);
-  const past = gecko ? at - start - Math.floor(at - start) : 0;
+  const past = gecko ? from(at) - Math.floor(from(at)) : 0;
   let next = Number(Math.max(min, Math.min(last, up ? at + 1 - past : at - (past || 1))).toFixed(12));
   if (!gecko && (up ? at < min : at > max)) {
     next = up ? min : max;

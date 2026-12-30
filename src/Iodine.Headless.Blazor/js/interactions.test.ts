@@ -9128,6 +9128,12 @@ describe('a key that waited, run on a control that takes no text', () => {
     ['Chromium', { blink: true }, 'max="5.5"', '8', 'ArrowDown', '5.5'],
     ['Firefox', { gecko: true }, 'max="5.5"', '8', 'ArrowDown', '5'],
     ['Safari', { webkit: true }, 'min="1"', '0.1', 'ArrowUp', '1'],
+    // 2.01 - 0.01 and 4.1 - 0.1 are a little less than 2 and 4 in binary fractions.
+    ['Chromium', { blink: true }, 'min="0.01" max="2.01"', '1.01', 'ArrowUp', '2.01'],
+    ['Firefox', { gecko: true }, 'min="0.01" max="2.01"', '1.01', 'ArrowUp', '2.01'],
+    ['Safari', { webkit: true }, 'min="0.1" max="4.1"', '3.1', 'ArrowUp', '4.1'],
+    ['Firefox', { gecko: true }, 'min="0.01"', '2.01', 'ArrowUp', '3.01'],
+    ['Firefox', { gecko: true }, 'min="0.01"', '2.01', 'ArrowDown', '1.01'],
   ])('port: a number without a step in %s (%o, %s) goes from %s, with %s, to %s', async (_, flags, attributes, value, name, expected) => {
     document.body.innerHTML = `<input id="field" type="number" step="any" ${attributes} value="${value}">`;
 
