@@ -1294,6 +1294,29 @@ describe('the key router', () => {
         await vi.waitFor(() => expect([app.input.value, app.texts()]).toEqual(['한글', ['t', '한', '한글']]));
       });
 
+      it.each(['Backspace', 'Delete', 'Home', 'ArrowLeft'])('port: on Server a %s that waits first stays out of the syllable begun behind it', async (key) => {
+        const app = await clearing();
+        const compose = (type: string, data = ''): void => void app.input.dispatchEvent(new CompositionEvent(type, { bubbles: true, data }));
+        const show = (text: string): void => {
+          app.input.value = text;
+          app.input.dispatchEvent(new InputEvent('input', { inputType: 'insertCompositionText', isComposing: true, bubbles: true }));
+        };
+        app.clear.click();
+        expect(app.press(key)).toEqual([true]);
+        await frames();
+        keyDown(app.input, 'Process', { keyCode: 229 });
+        compose('compositionstart');
+        show('t그');
+        await app.answered(emptied);
+        keyDown(app.input, 'Process', { keyCode: 229, isComposing: true });
+        await frames();
+        expect([app.input.value, app.input.selectionStart]).toEqual(['t그', 2]);
+        show('t글');
+        compose('compositionend', '글');
+
+        await vi.waitFor(() => expect([app.input.value, app.texts()]).toEqual(['글', ['t', '글']]));
+      });
+
       // What waited runs in the frame behind the answer.
       it('port: on Server a text no key typed comes behind what still waits right after the answer', async () => {
         const app = await clearing();

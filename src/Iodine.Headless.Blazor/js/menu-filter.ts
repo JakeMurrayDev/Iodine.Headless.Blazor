@@ -551,9 +551,10 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     };
     (input.ownerDocument.defaultView ?? window).addEventListener('click', ask, { once: true });
   };
-  // Behind the Clear every key waits that types, edits, moves the caret or acts on the list; an Escape and a Tab leave the menu.
+  // Behind the Clear every key waits that types, edits, moves the caret or acts on the list; an Escape and a Tab leave the menu. One that runs again
+  // while a text is being composed behind it waits on, as a text does.
   const waitsForClear = (event: KeyboardEvent): boolean =>
-    awaitsClear() &&
+    (awaitsClear() || isComposingBehind()) &&
     event.key !== 'Escape' &&
     event.key !== 'Tab' &&
     (behindEscapeKindOf(event) === 'keep' || ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !(event.shiftKey || event.ctrlKey || event.altKey || event.metaKey)));
@@ -721,7 +722,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     }
     // A replayed key is the router's and the list navigation's again, not the consumer's (it had the original).
     const replay = replays.has(event);
-    if (!replay && (waitsForClear(event) || actsOnItem(event)) && holdFrom((session) => holdKeysFrom(session, event, holdsKeys))) {
+    if (!replay && (waitsForClear(event) || actsOnItem(event)) && holdFrom((session) => holdKeysFrom(session, event, holdsKeys), holdsKeys)) {
       return;
     }
     // Design point 6 (a): while C# holds the consumer's onKeyDown, it runs first and may veto the router and the list
