@@ -414,11 +414,12 @@ async function holdBack(page: Page, script: string): Promise<void> {
 
 for (const [title, root, sequences] of [
   ['Combobox', 'one', { l: { text: 'l', value: '', open: true }, 'l ArrowDown Enter': { text: 'Oslo', value: 'Oslo:item-press' }, 'l Escape': { text: '', value: '' }, 'ArrowDown ArrowDown Enter': { text: 'Oslo', value: 'Oslo:item-press' } }],
-  ['Autocomplete', 'auto', { l: { text: 'l', value: '', open: true }, 'l ArrowDown Enter': { text: 'Oslo', value: '' }, 'l Escape': { text: 'l', value: '' }, 'ArrowDown ArrowDown Enter': { text: 'Bern', value: '' } }],
+  // The Escape leaves the text and the list as they were before the script came, so its ending is what C# has heard.
+  ['Autocomplete', 'auto', { l: { text: 'l', value: '', open: true }, 'l ArrowDown Enter': { text: 'Oslo', value: '' }, 'l Escape': { text: 'l', value: '', opens: ['true:input-change', 'false:escape-key'] }, 'ArrowDown ArrowDown Enter': { text: 'Bern', value: '' } }],
 ] as const) {
   for (const [keys, ending] of Object.entries(sequences)) {
     for (const [pace, delay] of [[30, 50], [75, 100]] as const) {
-      test(`port: ${title}: ${keys}: ${pace} ms a key, ${delay} ms each way, the combobox script late`, { tag: title === 'Autocomplete' && keys === 'l Escape' ? '@coverage' : [] }, async ({ page, mode }) => {
+      test(`port: ${title}: ${keys}: ${pace} ms a key, ${delay} ms each way, the combobox script late`, { tag: [] }, async ({ page, mode }) => {
         await holdBack(page, 'combobox');
         const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
         const fixture = await open(page, mode, { fixture: 'combobox-comparison', query: { case: root } }, 'composite');

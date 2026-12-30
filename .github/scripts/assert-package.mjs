@@ -88,8 +88,11 @@ const symbolFiles = [
   `lib/${targetFramework}/${packageId}.pdb`,
 ];
 
-/** A shared chunk, by the name js/build.mjs gives it (`js/chunks/[name]-[hash]`). Which ones must exist is `checkJavaScript`'s. */
-const chunk = /^staticwebassets\/js\/chunks\/chunk-[0-9A-Z]{8}\.js$/;
+/**
+ * A shared chunk, by the name js/build.mjs gives it (`js/chunks/[name]-[hash]`): `chunk`, or the name of a module another one loads on demand,
+ * which is `held-submit` alone (js/button.ts). Which ones must exist is `checkJavaScript`'s.
+ */
+const chunk = /^staticwebassets\/js\/chunks\/(?:chunk|held-submit)-[0-9A-Z]{8}\.js$/;
 
 /**
  * The JavaScript modules the project builds: the `Out` of each `IodineJsEntry` item.

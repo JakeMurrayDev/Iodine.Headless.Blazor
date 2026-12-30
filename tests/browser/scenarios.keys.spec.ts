@@ -119,7 +119,7 @@ const rows: [List, string, Ending, string[]][] = [
   ['select', 'Enter ArrowDown Enter Enter ArrowDown Enter', { ran: /^Lima( Lisbon| Lima)?$/ }, LATE],
   ['menu', 'Enter Escape ArrowDown ArrowUp ArrowUp Enter', { ran: 'two', twice: true }, LATE],
   ['file', 'Enter ArrowRight Escape ArrowLeft Enter Enter', { ran: 'new' }, LATE],
-  ['chips', 'l Enter l Escape ArrowUp Enter', { ran: 'Paris', open: 'reopened' }, EVERY_ON_SERVER],
+  ['chips', 'l Enter l Escape ArrowUp Enter', { ran: 'Paris', open: 'reopened', twice: true }, EVERY_ON_SERVER],
   ['combobox', 'b Enter b ArrowDown Enter', { ran: /^(Berlin)?$/ }, LATEST],
   // The closing list gives the input back the text of its value, which has none.
   ['combobox', 'b ArrowDown Escape Enter', { text: '' }, []],
@@ -332,7 +332,9 @@ test.describe('an Escape on the list opened again', () => {
         ['ArrowDown shown Escape Escape', kept],
         ['ArrowDown shown Escape closed Escape', cleared],
       ] as const) {
-        test(`${list}: b ArrowDown Enter closed, then ${keys}, ${delay} ms one way`, { tag: delay === 0 ? '@coverage' : [] }, async ({ page, mode }) => {
+        // An Escape on the closed list clears an Autocomplete in rc.2 too.
+        const right = delay === 0 || (list === 'autocomplete' && (keys === 'Escape' || keys.endsWith('closed Escape')));
+        test(`${list}: b ArrowDown Enter closed, then ${keys}, ${delay} ms one way`, { tag: right ? '@coverage' : [] }, async ({ page, mode }) => {
           test.skip(mode === 'wasm' && delay > 0, 'no circuit');
           const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay });
           await popupScripts(page);

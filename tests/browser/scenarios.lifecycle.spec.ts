@@ -8,7 +8,7 @@ import { expectNoLeftovers, expectNoProblems, globalListeners, openScenario, par
 // What a page goes through around the components: parts that come and go, renders that never stop, navigation, a slow start
 // and a lost circuit.
 
-test('200 mounts and removals leave nothing behind', async ({ page, mode }) => {
+test('200 mounts and removals leave nothing behind', { tag: '@coverage-server' }, async ({ page, mode }) => {
   const scenario = await openScenario(page, mode, 'scenario-churn', { query: '?animations=1&cycles=200' });
   await expect(page.getByRole('region', { name: 'Widget 1' })).toBeVisible();
   // One full use first, so what a module sets up once for the page is there before the count.
@@ -183,7 +183,7 @@ for (const delay of scenarioDelays) {
       await expectNoProblems(page, scenario);
     });
 
-    test('navigation between interactive pages with a popup open', sameOnRc2(delay === 0 && 'wasm'), async ({ page, mode }) => {
+    test('navigation between interactive pages with a popup open', sameOnRc2(delay === 0), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-app', { path: `/scenario-app/${mode}/projects`, query: '?animations=1', delay });
       await page.getByRole('button', { name: 'Leave…' }).click();
       await page.getByRole('link', { name: 'Go to the settings' }).click();

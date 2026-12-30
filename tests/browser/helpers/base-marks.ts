@@ -26,6 +26,7 @@ const RIGHT_ON_BASE = new Set([
   'port: mode="list" with autoHighlight: l Enter x ControlOrMeta+Backspace y: 130 ms a key, 50 ms each way',
   'port: mode="list" with autoHighlight, with an exit animation: l Escape l Enter chooses the first match: 75 ms a key, 100 ms each way',
   'port: Combobox with its input in a popup that fades out: l ArrowDown Enter Backspace b ArrowDown Enter: 50 ms a key, 50 ms each way',
+  'port: Combobox with its input in a popup that fades out: l ArrowDown Enter Backspace b ArrowDown Enter: 110 ms a key, 100 ms each way',
   'port: Combobox with its input in a popup that fades out: l ArrowDown Enter i ArrowDown Enter: 110 ms a key, 100 ms each way',
   'port: Combobox with its input in a popup that fades out: l ArrowDown Enter i ArrowDown Enter: 90 ms a key, 50 ms each way',
   'port: Combobox with its input in a popup that fades out: l Escape i ArrowDown Enter: 110 ms a key, 100 ms each way',
@@ -59,6 +60,7 @@ const RIGHT_ON_BASE = new Set([
   'port: Combobox with autoHighlight: l Enter Tab Shift+Tab b Enter: 220 ms a step, 100 ms each way',
   'port: Combobox: ArrowDown Tab: 150 ms a step, 50 ms each way',
   'port: Combobox: ArrowDown Tab: 220 ms a step, 100 ms each way',
+  'port: Combobox: l =Lima ArrowDown ArrowDown Enter: 150 ms a step, 50 ms each way',
   'port: Combobox: l =Lima ControlOrMeta+a l ArrowDown Enter: 90 ms a step, 100 ms each way',
   'port: Combobox: l ArrowDown Enter ControlOrMeta+a Backspace Tab: 220 ms a step, 100 ms each way',
   'port: Combobox: l ArrowDown Enter ControlOrMeta+a Backspace Tab: 75 ms a step, 50 ms each way',
@@ -69,6 +71,7 @@ const RIGHT_ON_BASE = new Set([
   'port: the arrow behind a text that empties the open list of a Combobox with Bern chosen moves on from Bern: 30 ms a key, 50 ms each way',
   'port: the arrow behind a text that empties the open list of a Combobox with Bern chosen moves on from Bern: 75 ms a key, 50 ms each way',
   'port: the arrow behind a text that empties the open list of a Combobox with Bern chosen moves on from Bern: 90 ms a key, 100 ms each way',
+  'port: the arrow behind a text that empties the open list of a Combobox with Bern chosen moves on from Bern: 90 ms a key, 50 ms each way',
   'Combobox of several values with Bern selected: l Backspace ArrowDown Enter =Lima: 150 ms a step, 50 ms each way',
   'Combobox of several values with Bern selected: l Backspace ArrowDown Enter =Lima: 220 ms a step, 100 ms each way',
   'Combobox of several values with Bern selected: l Backspace ArrowDown Enter =Lima: 75 ms a step, 50 ms each way',
@@ -86,6 +89,10 @@ const RIGHT_ON_BASE = new Set([
   'port: the menu works after the connection dropped 150 ms into its opening',
   'port: the select works after the connection dropped 150 ms into its opening',
   // popup.reopen.spec.ts
+  'port: Menu: Enter @plain @trigger ArrowDown Enter: 220 ms a step, 100 ms each way',
+  'port: Menu: Enter Escape Shift+Tab: 40 ms a step, 50 ms each way',
+  'port: Menubar: Enter @plain @trigger ArrowDown Enter: 208 ms a step, 100 ms each way',
+  'port: Select: Enter Escape @trigger Escape: 110 ms a step, 100 ms each way',
   'port: Dialog: Enter Escape @trigger @text: 110 ms a step, 100 ms each way',
   'port: Dialog: Enter Escape @trigger @text: 220 ms a step, 100 ms each way',
   'port: Dialog: Enter Escape @trigger: 30 ms a step, 100 ms each way',
@@ -123,10 +130,26 @@ const RIGHT_ON_BASE = new Set([
   'with a finger › port: Popover: Enter Escape @trigger: 220 ms a step, 100 ms each way',
 ]);
 
-/** The tag of a title that runs at several speeds: `tag`, and coverage on Server too where the base has it right at this one. */
+// The other way round, on WebAssembly, which has these right on a fast machine: on CI's runners the base fails them in seven or more of eleven runs.
+const WRONG_ON_BASE_ON_WASM = new Set([
+  // popup.reopen.spec.ts
+  'port: Dialog with a Select: Enter Tab Tab ArrowDown ArrowDown Enter: 30 ms a step, 50 ms each way',
+  'port: Dialog: @trigger x y: 30 ms a step, 50 ms each way',
+  'port: Dialog: Enter Tab Enter Tab: 30 ms a step, 50 ms each way',
+  'port: Dialog: Enter Tab Enter: 30 ms a step, 50 ms each way',
+  'port: Dialog: Enter x y: 30 ms a step, 50 ms each way',
+  'port: Menu with a filter: Enter @plain @trigger l ArrowDown Enter: 30 ms a step, 50 ms each way',
+  'port: Popover: Enter Tab Enter Tab: 30 ms a step, 50 ms each way',
+  'port: Popover: Enter Tab Enter: 30 ms a step, 50 ms each way',
+  'port: Popover: Enter x y: 30 ms a step, 50 ms each way',
+]);
+
+/** The tag of a title that runs at several speeds: `tag`, and what the base does with it at this one, on Server and on WebAssembly. */
 export function markOf(title: string, tag: string | string[]): string | string[] {
-  if (!RIGHT_ON_BASE.has(title) || tag === '@coverage') {
-    return tag;
+  const onWasm = (tag === '@coverage' || tag === '@coverage-wasm') && !WRONG_ON_BASE_ON_WASM.has(title);
+  const onServer = tag === '@coverage' || tag === '@coverage-server' || RIGHT_ON_BASE.has(title);
+  if (onServer) {
+    return onWasm ? '@coverage' : '@coverage-server';
   }
-  return tag === '@coverage-wasm' ? '@coverage' : '@coverage-server';
+  return onWasm ? '@coverage-wasm' : [];
 }

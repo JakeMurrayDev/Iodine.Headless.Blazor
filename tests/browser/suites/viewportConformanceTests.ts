@@ -167,12 +167,12 @@ export function viewportConformanceTests(config: ViewportConformanceConfig): voi
   }
 
   /** Declares a title; one listed open is skipped with its reason. */
-  function it(title: string, body: (args: { page: Page; mode: RenderMode }) => Promise<void>): void {
+  function it(title: string, body: (args: { page: Page; mode: RenderMode }) => Promise<void>, details: { tag?: string } = {}): void {
     if (only && !only.includes(title)) {
       return;
     }
 
-    test(title, async ({ page, mode }) => {
+    test(title, details, async ({ page, mode }) => {
       test.skip(title in listedOpen, listedOpen[title]);
       await body({ page, mode });
     });
@@ -516,7 +516,8 @@ export function viewportConformanceTests(config: ViewportConformanceConfig): voi
           test.skip(mode !== 'server', 'No circuit to delay on WebAssembly');
           await delayCircuit(page, 150);
           await body({ page, mode });
-        });
+          // The base has this one right in eight of ten runs (ADR 11 Amendments 2026-12-30).
+        }, config.fixture === 'tooltip-viewport' && title.includes('kept-mounted') ? { tag: '@coverage' } : {});
       }
 
       // Issue 176 (PSH-ANI-05; audit F3, 2026-12-01): Base UI starts the morph in the commit of any trigger change while

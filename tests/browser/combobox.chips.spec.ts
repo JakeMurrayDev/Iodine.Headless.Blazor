@@ -799,8 +799,8 @@ test.describe('port: the keys and presses on chips with and without a @key', () 
       test(`port: the remove buttons of three chips ${withKey} a @key, pressed one after the other, remove those chips: ${pace} ms a press, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
         await open(page, mode, delay, keyed);
         for (const name of ['Bern', 'Oslo', 'Lima']) {
-          // At once: between a mouse's aim and its press the chips may move.
-          await page.getByLabel(`Remove ${name}`).evaluate((button: HTMLButtonElement) => button.click());
+          // In one step: between a mouse's aim and its press the chips may move, and without a @key a button found before can be the next chip's.
+          await page.evaluate((label) => document.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click(), `Remove ${name}`);
           await page.waitForTimeout(pace);
         }
 
@@ -811,22 +811,34 @@ test.describe('port: the keys and presses on chips with and without a @key', () 
     }
 
     // Two changes of the application's on their way: the page shows the first one, and C# is two renders ahead of what it has heard of.
-    // The page shows the second 150 ms after the first, so a press right behind the first, or 40 ms later, is between them.
+    // The page shows the second 550 ms after the first, so a press right behind the first, or 40 ms later, is between them.
     for (const by of ['remove button', 'Delete'] as const) {
       for (const wait of [0, 40]) {
         test(`port: a chip's ${by} ${wait} ms after the page shows the first of two new orders removes that chip ${withKey} a @key`, { tag: keyed ? '@coverage' : '@coverage-wasm' }, async ({ page, mode }) => {
-          await open(page, mode, 100, keyed, { turns: 'true' });
+          await open(page, mode, 300, keyed, { turns: 'true' });
 
           const pressed = await page.evaluate(async ([way, ms, awaits]) => {
             const pause = (time: number): Promise<void> => new Promise((done) => setTimeout(done, time));
             const turn = document.querySelector<HTMLButtonElement>('[data-testid=turn]')!;
+            // The page's own change, not a timer: on a busy machine both orders can come between two looks.
+            const turned = new Promise<void>((done) => {
+              const observer = new MutationObserver(() => {
+                if (document.querySelector('[aria-label="Remove Bern"], [aria-label="Remove Elis"]')?.getAttribute('aria-label') === 'Remove Elis') {
+                  observer.disconnect();
+                  done();
+                }
+              });
+              observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['aria-label'] });
+            });
             turn.click();
-            await pause(150);
+            await pause(550);
             turn.click();
-            while (awaits && document.querySelector('[aria-label="Remove Bern"], [aria-label="Remove Elis"]')!.getAttribute('aria-label') === 'Remove Bern') {
-              await pause(1);
+            if (awaits) {
+              await turned;
             }
-            await pause(ms);
+            if (!awaits || ms > 0) {
+              await pause(ms);
+            }
             const button = document.querySelector<HTMLButtonElement>('[aria-label^="Remove "]')!;
             const name = button.getAttribute('aria-label')!.slice('Remove '.length);
             if (way === 'Delete') {
@@ -842,7 +854,7 @@ test.describe('port: the keys and presses on chips with and without a @key', () 
           expect(pressed).toBe(mode === 'server' ? 'Elis' : 'Bern');
           const left = ['Bern', 'Oslo', 'Lima', 'Elis'].filter((name) => name !== pressed);
           await expect.poll(() => names(page)).toEqual(left);
-          await page.waitForTimeout(200);
+          await page.waitForTimeout(600);
           expect(await names(page)).toEqual(left);
         });
       }
