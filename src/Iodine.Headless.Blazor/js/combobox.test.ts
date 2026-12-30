@@ -4186,6 +4186,9 @@ describe('arrows and Enter typed while a query is on its way (port)', () => {
           ['the same text', (item: HTMLElement) => item.setAttribute('data-highlighted', ''), 'yes'],
           ['another text', (item: HTMLElement) => (item.textContent = 'Lima'), null],
           ['the same text, but has left the page', (item: HTMLElement) => item.remove(), null],
+          // What the documents advise for a hint in the highlighted command.
+          ['the same text and a hint', (item: HTMLElement) => item.insertAdjacentHTML('beforeend', '<kbd>Enter</kbd>'), null],
+          ['the same text and a hint with aria-hidden', (item: HTMLElement) => item.insertAdjacentHTML('beforeend', '<kbd aria-hidden="true">Enter</kbd>'), 'yes'],
         ])('port: on Server the page tells C# whether the item a click went to still shows what it did: %s', (_, render, answer) => {
           const { items, numbers, end, handle } = pressed();
           end(items[1]!);

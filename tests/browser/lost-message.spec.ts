@@ -767,6 +767,31 @@ for (const keys of ['ArrowLeft Delete', 'Backspace'] as const) {
   });
 }
 
+// ADR 04 Amendments 2026-12-30, "C# asks the page about a command": the letter's render is on its way as the press comes.
+test('port: a press on a command whose question the connection took runs nothing, and the next press runs its command', async ({ page }) => {
+  const circuit = await droppingCircuit(page, DELAY);
+  await page.goto('/server/combobox-comparison?commands=true');
+  const fixture = page.locator('[data-fixture="combobox-comparison"][data-interactive="true"]');
+  await expect(fixture).toBeAttached();
+  await page.waitForTimeout(1_000);
+  await page.getByTestId('input').focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('option', { name: 'Oslo' })).toBeVisible();
+  await page.waitForTimeout(1_000);
+
+  await page.keyboard.press('l');
+  await page.getByRole('option', { name: 'Oslo' }).click();
+  circuit.lose('answer');
+  await page.waitForTimeout(600);
+  await circuit.drop();
+  await expect(page.getByRole('option', { name: 'Bern' })).toHaveCount(0);
+  await page.waitForTimeout(PAST_QUESTION);
+  expect(await fixture.getAttribute('data-app') ?? '').toBe('');
+
+  await page.getByRole('option', { name: 'Lima' }).click();
+  await expect(fixture).toHaveAttribute('data-app', 'run=Lima');
+});
+
 // ADR 04 Amendments 2026-12-29, "a held press while the connection is away". A press right behind an Enter that chooses, or behind a submission,
 // waits for C#. With the connection gone it waited for good, and the presses on Blazor's own dialog with it.
 for (const behind of ['a choice', 'a submission'] as const) {
