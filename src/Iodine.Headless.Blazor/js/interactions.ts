@@ -9129,7 +9129,13 @@ function createFocusController(context: HandleContext): Controller {
     const relatedTarget = event.relatedTarget;
     const movedToFocusGuard =
       isElement(relatedTarget) && relatedTarget.hasAttribute(FOCUS_GUARD_ATTRIBUTE) && relatedTarget.getAttribute('data-type') === 'outside';
+    // ADR 04 Amendments 2026-12-31, "a press right behind the focus of a bar's menu": what takes the focus from the menu before the task below
+    // is the menu's to judge, by its focus manager or its outside press.
+    const movedIntoMenu = isBarMenu(record) && isElement(relatedTarget) && contains(popupOf(record, ownerDocument(element)), relatedTarget);
     timeout.start(0, () => {
+      if (movedIntoMenu) {
+        return;
+      }
       // An open this focus requested may still await its commit (Server); Base UI's `setOpen` has set the reference by now.
       const domReference = effectiveReference(record);
       const activeEl = activeElement(ownerDocument(domReference ?? element));
