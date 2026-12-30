@@ -380,7 +380,7 @@ function warnOnce(message: string): void {
  */
 export const HELD_SUBMIT_BOUND_MS = 2000;
 
-/** The longest text a paste makes on Server. No number has as many characters, and Blazor closes the connection at a message over 32 KB. */
+/** The longest text a paste or another edit makes on Server. No number has as many characters, and Blazor closes the connection at a message over 32 KB. */
 const LONGEST_NUMBER = 1_000;
 
 // The input handle's line of reports, on the input element, so a scrub step takes the next revision of it.
@@ -820,6 +820,10 @@ function attachHandle(
       // reverted edit, so the next step parses the text shown instead of stepping from the numeric value.
       revision = ++inputRevisions;
       send('OnInputChange', { text, revision, rejected: true, event: eventInfo(event) } satisfies NumberFieldChangeReport);
+      return;
+    }
+    if (!twin.synchronous && next.length > LONGEST_NUMBER) {
+      writeTextValue(input, text);
       return;
     }
     // Without a `beforeinput` the text is a script's or the browser's autofill's: it is the whole new text, whatever C# holds.

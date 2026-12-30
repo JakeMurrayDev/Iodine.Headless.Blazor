@@ -797,6 +797,21 @@ describe('number-field module: the input role', () => {
       expect(fake.reported<{ text: string; revision: number }>('OnInputPaste')).toEqual([expect.objectContaining({ text: '123', revision: 1 })]);
     });
 
+    // 2026-12-30: with the mouse the text went to C# all the same, the connection closed, and an Enter behind it sent nothing.
+    it('port: on Server a text longer than any number dropped into the field changes nothing either (NUM-EVT-15)', () => {
+      const { input, fake } = mount(EN_US, {}, '12');
+      const drop = (text: string): void => {
+        input.dispatchEvent(new Event('beforeinput', { bubbles: true }));
+        type(input, text);
+      };
+
+      drop(`12${'9'.repeat(40_000)}`);
+      expect([input.value, fake.reports]).toEqual(['12', []]);
+
+      drop('123');
+      expect(fake.reported<{ text: string; revision: number }>('OnInputChange')).toEqual([expect.objectContaining({ text: '123', revision: 1 })]);
+    });
+
     it('port: a clipboard that throws warns once, with the development checks on, and lets the browser paste (NUM-EDGE-03)', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       try {
