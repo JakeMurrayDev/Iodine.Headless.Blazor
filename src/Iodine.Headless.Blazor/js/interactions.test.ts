@@ -10063,6 +10063,22 @@ describe('a bar trigger\'s blur before its menu\'s initial focus (issue 367)', (
     expect(closes(inside.file.popup)).toEqual([]);
   });
 
+  // ADR 04 Amendments 2026-12-31, "a press right behind the focus of a bar's menu": the blur is judged a task later, and on a busy page a press comes
+  // before that task.
+  it.each([
+    ['a press takes', () => (document.activeElement as HTMLElement).blur()],
+    ['another control takes', () => element('button', 'elsewhere').focus()],
+  ])('port: a bar trigger\'s blur into its menu closes nothing when %s the focus from the menu in the same moment', async (_, leave) => {
+    const { file } = bar();
+    noteInitialFocusArmed(file.session());
+    file.item.focus();
+    leave();
+    await vi.advanceTimersByTimeAsync(20);
+
+    expect(closes(file.popup)).toEqual([]);
+    expect(file.popup.open).toBe(true);
+  });
+
   it('port: a held bar trigger blur that a press outside caused is replayed as an outside press once the floating handle attaches', async () => {
     const { file, backdrop } = bar({ floating: false });
     pointerDown(backdrop);

@@ -516,8 +516,8 @@ export function viewportConformanceTests(config: ViewportConformanceConfig): voi
           test.skip(mode !== 'server', 'No circuit to delay on WebAssembly');
           await delayCircuit(page, 150);
           await body({ page, mode });
-          // The base has this one right in eight of ten runs (ADR 11 Amendments 2026-12-30).
-        }, config.fixture === 'tooltip-viewport' && title.includes('kept-mounted') ? { tag: '@coverage' } : {});
+          // The base has this one right in eight or more of ten runs (ADR 11 Amendments 2026-12-30).
+        }, title.includes('kept-mounted') ? { tag: '@coverage' } : {});
       }
 
       // Issue 176 (PSH-ANI-05; audit F3, 2026-12-01): Base UI starts the morph in the commit of any trigger change while

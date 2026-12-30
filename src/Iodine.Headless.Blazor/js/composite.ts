@@ -2951,6 +2951,9 @@ interface ListState {
   openFocusActs: number | null;
   readonly focusFrame: FrameSlot;
   readonly waitFrame: FrameSlot;
+  /** The highlight whose item the list has not registered yet, and what ends the wait for it (`awaitItem`). */
+  awaitedIndex: number | null;
+  stopAwaitingItem: (() => void) | null;
   // CMP-ALG-24's dated note.
   /** Stops the wait for a hidden list to show; `null` while none runs. */
   stopWaitForShow: (() => void) | null;
@@ -3593,6 +3596,7 @@ function waitForShow(state: ListState, handle: ListHandle, element: Element, sho
 // useListNavigation.ts:407-477 for one value of `activeIndex`: the item focus while open, and the initial sync.
 function syncActiveIndex(state: ListState, handle: ListHandle, activeIndex: number | null): void {
   const list = handle.list();
+  endAwaitingItem(state);
   if (!enabledOf(list)) {
     return;
   }
@@ -3680,7 +3684,32 @@ function syncActiveIndex(state: ListState, handle: ListHandle, activeIndex: numb
     state.index = activeIndex;
     focusItem(state, handle);
     state.forceScrollIntoView = false;
+  } else {
+    awaitItem(state, handle, activeIndex);
   }
+}
+
+/** How long the items of the render a highlight came with take to register on WebAssembly, at most. */
+const ITEM_WAIT_MS = 200;
+
+// ADR 04 Amendments 2026-12-31, "a highlight that comes before its item": Base UI's highlight and the items of its render are one commit. Here
+// the highlight can reach the list before those items have registered, on Server a round trip before. An index past the end of the items that
+// C# rendered stays unfollowed, whatever is added later.
+function awaitItem(state: ListState, handle: ListHandle, index: number): void {
+  state.awaitedIndex = index;
+  const end = (): void => endAwaitingItem(state);
+  if (handle.channel.synchronous) {
+    const timer = setTimeout(end, ITEM_WAIT_MS);
+    state.stopAwaitingItem = () => clearTimeout(timer);
+  } else {
+    state.stopAwaitingItem = handle.channel.whenAnswering(end, true);
+  }
+}
+
+function endAwaitingItem(state: ListState): void {
+  state.stopAwaitingItem?.();
+  state.stopAwaitingItem = null;
+  state.awaitedIndex = null;
 }
 
 // The effects that follow an open change or the floating element's mount or unmount (useListNavigation.ts:374-547).
@@ -3817,6 +3846,8 @@ function createListState(session: InteractionSession, list: CompositeListOptions
     openFocusActs: null,
     focusFrame: createFrameSlot(),
     waitFrame: createFrameSlot(),
+    awaitedIndex: null,
+    stopAwaitingItem: null,
     stopWaitForShow: null,
     stopReopenWatch: null,
     focusBehindReopen: null,
@@ -3908,6 +3939,7 @@ function releaseListState(state: ListState, session: InteractionSession): void {
   session.events.off(OPEN_DECLINED_EVENT, state.onOpenDeclined);
   state.focusFrame.cancel();
   state.waitFrame.cancel();
+  endAwaitingItem(state);
   state.movedOnBound?.();
   dropHeldKeys(state);
   dropStaleMoves(state);
@@ -6008,6 +6040,9 @@ function attachList(
           moves = null;
         }
         navigateTo(state, handle, undefined);
+      }
+      if (state.awaitedIndex !== null && state.awaitedIndex === state.activeIndex && registry.elements[state.activeIndex] != null) {
+        syncActiveIndex(state, handle, state.activeIndex);
       }
       writeHighlight(state, handle);
       if (!state.staleHighlight) {

@@ -514,6 +514,35 @@ test.describe('<Combobox.Root />', () => {
         await expect.poll(async () => (await scrollCalls(page)).map((call) => call.options)).toContainEqual(NEAREST);
       });
 
+      // ADR 04 Amendments 2026-12-31, "a highlight that comes before its item": on Server the highlight reached the list a round trip before the items
+      // of its render, and the list never scrolled to it.
+      for (const delay of [75, 150]) {
+        test(`port: restores the highlight and scrolls to the selected item when the query is cleared, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+          const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+          await spyScrollIntoView(page);
+          const fixture = await gotoRoot(page, mode, { case: 'popup-input', items: 'apple|banana|cherry', defaultValue: 'banana' });
+          if (circuit !== null) {
+            circuit.oneWayMs = delay;
+          }
+          await page.getByTestId('trigger').click();
+          const field = input(page);
+          await expect(field).toBeFocused();
+          await settle(fixture);
+          await clearScrollCalls(page);
+
+          // The query is gone again before C# has answered it.
+          await field.pressSequentially('cherry');
+          await clearInput(field);
+
+          await expect.poll(async () => (await scrollCalls(page)).map((call) => call.options)).toContainEqual(NEAREST);
+          // The item of the list that came back, which has an id of its own.
+          const selectedItem = page.getByRole('option', { name: 'banana' });
+          await expect(selectedItem).toHaveAttribute('data-highlighted', '');
+          expect((await scrollCalls(page)).at(-1)!.id).toBe(await selectedItem.getAttribute('id'));
+          await expect(field).toHaveAttribute('aria-activedescendant', (await selectedItem.getAttribute('id'))!);
+        });
+      }
+
       test('does not navigate kept-mounted items while controlled closed', async ({ page, mode }) => {
         const fixture = await gotoRoot(page, mode, { items: 'apple|banana', open: false, keepMounted: true, autoHighlight: true });
 

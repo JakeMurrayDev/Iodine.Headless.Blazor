@@ -5892,6 +5892,64 @@ describe('list navigation rows without a Base UI title (port)', () => {
     expect(document.activeElement).toBe(harness.item(3));
   });
 
+  // ADR 04 Amendments 2026-12-31, "a highlight that comes before its item": C# names an item of the render it is in, and the page hears of the
+  // highlight before the list has registered that render's items. In Base UI both are one commit.
+  it.each([
+    ['scrolls to', 'on Server, a round trip', true, false],
+    ['focuses', 'on Server, a round trip', false, false],
+    ['scrolls to', 'on WebAssembly, a task', true, true],
+    ['focuses', 'on WebAssembly, a task', false, true],
+  ])('port: a list %s the item of a C# highlight request that comes %s before the items of its render', async (_, __, virtual, synchronous) => {
+    const scrolled: Element[] = [];
+    const original = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this);
+    };
+    try {
+      const harness = app({ synchronous, items: ['cherry'], list: { virtual } });
+      keyDown(harness.reference, 'ArrowDown');
+      await waitFor(() => {
+        expect(highlighted(harness.item(0))).toBe(true);
+      });
+      harness.update({ highlight: { index: null, revision: 1 } });
+      await nextTask();
+      scrolled.length = 0;
+
+      harness.popup.line.set('slow');
+      harness.update({ highlight: { index: 1, revision: 2 } });
+      await new Promise((resolve) => setTimeout(resolve, synchronous ? 0 : 300));
+      harness.setItems(['apple', 'banana', 'cherry']);
+      harness.popup.line.set('up');
+
+      await waitFor(() => {
+        expect(scrolled).toEqual([harness.item(1)]);
+      });
+      expect(highlighted(harness.item(1))).toBe(true);
+      if (!virtual) {
+        expect(document.activeElement).toBe(harness.item(1));
+      }
+    } finally {
+      HTMLElement.prototype.scrollIntoView = original;
+    }
+  });
+
+  it.each([false, true])('port: a C# highlight request past the end moves nothing when an item comes there long after it (WebAssembly: %s)', async (synchronous) => {
+    const harness = app({ synchronous });
+    keyDown(harness.reference, 'ArrowDown');
+    await waitFor(() => {
+      expect(document.activeElement).toBe(harness.item(0));
+    });
+    harness.update({ highlight: { index: 4, revision: 1 } });
+    await new Promise((resolve) => setTimeout(resolve, 400));
+
+    harness.setItems(['one', 'two', 'three', 'four', 'five']);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(highlighted(harness.item(4))).toBe(true);
+    // The new items replace the focused one.
+    expect(document.activeElement).toBe(document.body);
+  });
+
   // MenuRoot.tsx:574-592 (MNU-EVT-11, EVT-13): an index can come to point at a different element while its value stays the
   // same, so the highlight is reported again when the registry settles, with no event (Base UI's `none`).
   it('port: a list change that points the highlighted index at another item reports the highlight again with no event', async () => {
