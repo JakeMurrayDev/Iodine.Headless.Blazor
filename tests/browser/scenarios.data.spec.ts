@@ -7,7 +7,8 @@ for (const delay of scenarioDelays) {
     test.beforeEach(({ mode }) => test.skip(mode === 'wasm' && delay > 0, 'no circuit'));
 
     test('async search: late answers never replace newer ones, chips persist, errors and empty results show', sameOnRc2(true), async ({ page, mode }) => {
-      const scenario = await openScenario(page, mode, 'scenario-data', { query: '?animations=1&latency=80', delay });
+      // A short text takes a multiple of it, so an early answer comes last, and "Searching…" stays long enough for a busy computer to see it.
+      const scenario = await openScenario(page, mode, 'scenario-data', { query: '?animations=1&latency=400', delay });
       const input = page.getByRole('combobox', { name: 'Reviewers' });
       // An open list hides the rest of the page from assistive technology, this output with it.
       const chosen = page.getByRole('status', { name: 'Reviewers chosen', includeHidden: true });
@@ -143,7 +144,7 @@ for (const delay of scenarioDelays) {
       await expectNoProblems(page, scenario);
     });
 
-    test('a row of another page deleted from its menu, and brought back from the toast', sameOnRc2(delay === 0 && 'server'), async ({ page, mode }) => {
+    test('a row of another page deleted from its menu, and brought back from the toast', sameOnRc2(delay === 0), async ({ page, mode }) => {
       const scenario = await openScenario(page, mode, 'scenario-data', { query: '?animations=1', delay });
       const count = page.getByRole('status', { name: 'Count' });
       const next = page.getByRole('button', { name: 'Next' });
