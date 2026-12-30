@@ -51,7 +51,7 @@ const rows: Row[] = [
   [{ case: 'number', own: 'true' }, 'input', 'ArrowUp '.repeat(12) + '@set ~ @submit', 'amount=40', '17'],
   [{ case: 'boxes', own: 'true' }, 'checkbox', 'Space '.repeat(11) + '@set ~ @submit', 'size=small', 'agree=True', '15/50 15/150', '15/50 15/150 120/50'],
   [{ case: 'slider', own: 'true' }, 'other', '@track ' + 'ArrowRight ArrowLeft '.repeat(6) + '@set ~ @submit', 'volume=1', '5', '60/50', '60/50 60/150 15/300'],
-  [{ case: 'input', own: 'true' }, 'note', 'End ' + 'b '.repeat(24) + '@set ~ @submit', 'note=set', 'a' + 'b'.repeat(24), '', '15/50 15/150 30/150'],
+  [{ case: 'input', own: 'true' }, 'note', 'End ' + 'b '.repeat(24) + '@set ~ @submit', 'note=set', 'a' + 'b'.repeat(24)],
   // A refused change (`cancel`) and one that is not applied (`keep`), the value of an unchecked box (`off`), and a group's parent box.
   [{ case: 'boxes' }, 'other', '@checkbox @submit', 'agree=on&size=small', 'agree=True', '30/50 75/100 300/100'],
   [{ case: 'boxes' }, 'other', '@all @submit', 'size=small&lima=Lima&oslo=Oslo', 'Lima,Oslo'],
@@ -180,7 +180,7 @@ for (const row of presses) {
 }
 
 for (const row of behind) {
-  define(row, '@coverage-wasm', row[0].case === 'select' ? [[110, 50], [220, 100]] : [[30, 50], [75, 100]]);
+  define(row, '@coverage-wasm', row[0].case === 'select' ? [[110, 50], [220, 100]] : [[30, 50], [75, 100], [60, 150]]);
 }
 
 for (const row of behindInRc2) {
