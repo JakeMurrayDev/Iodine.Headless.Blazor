@@ -117,10 +117,10 @@ describe('the jobs of ci.yml', () => {
 describe('the sharded browser jobs', () => {
   it.each([
     ['ci.yml', 'browser-server', 16],
-    ['ci.yml', 'browser-wasm', 10],
+    ['ci.yml', 'browser-wasm', 16],
     ['nightly.yml', 'browser-server', 32],
-    ['nightly.yml', 'browser-wasm', 24],
-    ['nightly.yml', 'browser-release', 8],
+    ['nightly.yml', 'browser-wasm', 32],
+    ['nightly.yml', 'browser-release', 12],
   ])('%s %s runs every shard it divides the suite into', (file, job, count) => {
     const workflow = readFileSync(`.github/workflows/${file}`, 'utf8');
     const start = workflow.indexOf(`\n  ${job}:\n`);
