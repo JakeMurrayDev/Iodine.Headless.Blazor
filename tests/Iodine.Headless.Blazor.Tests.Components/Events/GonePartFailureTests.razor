@@ -24,6 +24,8 @@
         throw new InvalidOperationException(Failure);
     }
 
+    private static Task ThrowAsync() => throw new InvalidOperationException(Failure);
+
     private static async Task FailLaterAsync(Task answer)
     {
         await answer;
@@ -374,9 +376,11 @@
         MenuItemClick,
         MenuItemThrows,
         DialogCloseChange,
+        DialogCloseThrows,
         ComboboxItemChange,
         ComboboxItemClick,
         ToggleChange,
+        ToggleThrows,
     }
 
     // The fourth review of 2026-12-29, E5: the event waited for all of its callbacks before it told of any failure, so a
@@ -386,9 +390,11 @@
     [InlineData(Handlers.MenuItemClick)]
     [InlineData(Handlers.MenuItemThrows)]
     [InlineData(Handlers.DialogCloseChange)]
+    [InlineData(Handlers.DialogCloseThrows)]
     [InlineData(Handlers.ComboboxItemChange)]
     [InlineData(Handlers.ComboboxItemClick)]
     [InlineData(Handlers.ToggleChange)]
+    [InlineData(Handlers.ToggleThrows)]
     [Trait("Requirement", "RND-EVT-02")]
     [Trait("Requirement", "ADR16-8")]
     public async Task A_failure_reaches_the_boundary_while_another_callback_still_runs(Handlers handlers)
@@ -626,14 +632,13 @@
                     @MenuItem(failing, working)
                     break;
                 case Handlers.MenuItemThrows:
-                    @MenuItem(working, static () => throw new InvalidOperationException(Failure))
+                    @MenuItem(working, ThrowAsync)
                     break;
                 case Handlers.DialogCloseChange:
-                    <DialogRoot TPayload="int" DefaultOpen="true" OnOpenChange="@((ValueChangeEventArgs<bool> _) => failing())">
-                        <DialogPortal><DialogPopup>
-                            <DialogClose data-testid="press" @onclick="working">Save</DialogClose>
-                        </DialogPopup></DialogPortal>
-                    </DialogRoot>
+                    @DialogClose(working, failing)
+                    break;
+                case Handlers.DialogCloseThrows:
+                    @DialogClose(working, ThrowAsync)
                     break;
                 case Handlers.ComboboxItemChange:
                     @ComboboxItem(working, failing)
@@ -642,7 +647,7 @@
                     @ComboboxItem(failing, working)
                     break;
                 default:
-                    <Toggle data-testid="press" OnPressedChange="@((ValueChangeEventArgs<bool> _) => failing())" @onclick="working">Bold</Toggle>
+                    <Toggle data-testid="press" OnPressedChange="@((ValueChangeEventArgs<bool> _) => handlers == Handlers.ToggleThrows ? ThrowAsync() : failing())" @onclick="working">Bold</Toggle>
                     break;
             }
         }
@@ -653,6 +658,12 @@
             <MenuItem data-testid="press" @onclick="onClick">Delete</MenuItem>
         </MenuPopup></MenuPositioner></MenuPortal>
     </MenuRoot>;
+
+    private RenderFragment DialogClose(Func<Task> onClick, Func<Task> onOpenChange) => @<DialogRoot TPayload="int" DefaultOpen="true" OnOpenChange="@((ValueChangeEventArgs<bool> _) => onOpenChange())">
+        <DialogPortal><DialogPopup>
+            <DialogClose data-testid="press" @onclick="onClick">Save</DialogClose>
+        </DialogPopup></DialogPortal>
+    </DialogRoot>;
 
     private RenderFragment ComboboxItem(Func<Task> onClick, Func<Task> onValueChange) => @<ComboboxRoot TValue="string" DefaultOpen="true" OnValueChange="@((ValueChangeEventArgs<string> _) => onValueChange())">
         <ComboboxInput />

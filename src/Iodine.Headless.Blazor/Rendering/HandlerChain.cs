@@ -174,7 +174,8 @@ internal static class HandlerChain
 
     // Every task is awaited in chain order, so none is left unobserved, and every failure surfaces: one as itself, several
     // as one ConsumerFailures that PartBase dispatches once (review item 4; an error boundary disposes the part at the first
-    // exception it receives, so a second dispatch would find it gone). The awaits keep the caller's
+    // exception it receives, so a second dispatch would find it gone). In a part's event a failure waits for no handler that
+    // still runs (ADR 05 Amendments 2026-12-30). The awaits keep the caller's
     // context (audit F2): on Server that is the renderer's, which the handlers' state writes need.
-    private static Task JoinAsync(Task first, Task second, Task third) => ConsumerTasks.JoinAsync(new[] { first, second, third });
+    private static Task JoinAsync(Task first, Task second, Task third) => ConsumerTasks.JoinAsync([first, second, third], ConsumerTasks.ScopeOwner);
 }

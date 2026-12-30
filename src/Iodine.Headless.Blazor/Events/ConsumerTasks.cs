@@ -56,6 +56,10 @@ internal static partial class ConsumerTasks
     /// <value><see langword="true"/> while such a scope is open; otherwise, <see langword="false"/>.</value>
     public static bool InScope => s_depth > 0 && ReferenceEquals(s_scopeContext, SynchronizationContext.Current);
 
+    /// <summary>Gets the part whose event the innermost open scope belongs to, for the current synchronization context.</summary>
+    /// <value>The owner <see cref="Open"/> was given, or <see langword="null"/> outside a scope.</value>
+    public static IConsumerTaskOwner? ScopeOwner => InScope ? s_scopeOwner : null;
+
     /// <summary>Gets the part whose parameters are being set on this thread, for the current synchronization context.</summary>
     /// <value>The owner a <see cref="Controlled{T}"/> created now routes its rests' failures to, or <see langword="null"/>.</value>
     public static IConsumerTaskOwner? CurrentOwner =>
