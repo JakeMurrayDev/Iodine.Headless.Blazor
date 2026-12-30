@@ -107,6 +107,7 @@ const RIGHT_ON_BASE = new Set([
   'port: Menu: Enter Escape @trigger @text: 110 ms a step, 100 ms each way',
   'port: Menu: Enter Escape @trigger @text: 220 ms a step, 100 ms each way',
   'port: Menu: Enter Escape @trigger: 30 ms a step, 100 ms each way',
+  'port: Menu: Enter Escape @trigger: 30 ms a step, 50 ms each way',
   'port: Menu: Enter Escape @trigger: 60 ms a step, 100 ms each way',
   'port: Menu: Enter Escape Tab Space: 40 ms a step, 50 ms each way',
   'port: Menu: Enter Tab @trigger ArrowDown Enter: 220 ms a step, 100 ms each way',

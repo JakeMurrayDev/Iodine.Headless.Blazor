@@ -3621,8 +3621,13 @@ export function awaitsCloseAt(element: Element): boolean {
  */
 export function awaitsJudgement(session: InteractionSession): boolean {
   const record = session as SessionRecord;
-  return (record.slots.get('dismiss') as DismissState | undefined)?.pendingPresses.some(({ event }) => isPressOutside(record, event)) === true;
+  return (record.slots.get('dismiss') as DismissState | undefined)?.pendingPresses.some(({ event }) => !isTouchOfFinger(event) && isPressOutside(record, event)) === true;
 }
+
+// ADR 04 Amendments 2026-12-30, "a finger's touch is no press elsewhere yet": it can scroll, and its press comes with the mouse events of the
+// tap, which `held-press` can keep behind the keys. A finger that moves closes a popup by itself.
+const isTouchOfFinger = (event: Event): boolean =>
+  event.type === 'touchstart' || event.type === 'touchend' || (event.type.startsWith('pointer') && (event as PointerEvent).pointerType === 'touch');
 
 // ADR 04 Amendments 2026-12-24, "a press on the trigger behind one on the page": in Base UI the press on the page has closed the popup, and the
 // one on the trigger opens it again. On Server the popup had still to judge the first, so the second closed it. It waits, with its keys.

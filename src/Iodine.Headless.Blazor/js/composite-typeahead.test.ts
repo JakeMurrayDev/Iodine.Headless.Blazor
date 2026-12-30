@@ -1014,8 +1014,35 @@ describe('typeahead before the list attaches (port)', () => {
   // A menu's popup goes from the page, and where its focus manager is not there yet the focus is back on the trigger some tasks later. A key
   // between the two would be the page's, and the next ones would go on in a menu it never opened.
   describe('on WebAssembly the keys a menu held, with one among them that closes it', () => {
-    /** Runs the keys on a menu whose popup comes late, and tells what each met. An Enter on an item chooses it; `answers` runs what C# makes of that. With `leaves` a press on the page's text follows them. */
-    async function run(keys: string[], returned: number | null, { latePopup = false, leaves = false, answers = (close: () => void): void => close() } = {}): Promise<{ met: string[]; open: boolean }> {
+    // What a finger makes before its mouse events, which `held-press` can keep, and as it scrolls.
+    const TOUCH = ['pointerdown', 'touchstart', 'pointerup', 'touchend'];
+    const FINGER = { touch: TOUCH, tap: [...TOUCH, 'mousedown', 'mouseup', 'click'], scroll: ['pointerdown', 'touchstart', 'touchmove', 'pointercancel', 'touchend'] };
+
+    function fingerOn(target: Element, types: string[]): void {
+      const touches = types.includes('touchmove') ? [{ clientX: 0, clientY: 40, target }] : [{ clientX: 0, clientY: 0, target }];
+      const start = [{ clientX: 0, clientY: 0, target }];
+      for (const type of types) {
+        const init = { bubbles: true, cancelable: true, composed: true };
+        const changedTouches = type === 'touchstart' ? start : touches;
+        target.dispatchEvent(
+          type.startsWith('touch')
+            ? Object.assign(new Event(type, init), { touches: type === 'touchend' ? [] : changedTouches, changedTouches })
+            : type.startsWith('mouse')
+              ? new MouseEvent(type, { ...init, detail: 1 })
+              : new PointerEvent(type, { ...init, pointerType: 'touch', detail: type === 'click' ? 1 : 0 }),
+        );
+      }
+    }
+
+    /**
+     * Runs the keys on a menu whose popup comes late, and tells what each met. An Enter on an item chooses it; `answers` runs what C# makes of that. With
+     * `leaves` a press on the page's text follows them, or what a finger does there.
+     */
+    async function run(
+      keys: string[],
+      returned: number | null,
+      { latePopup = false, leaves = false as boolean | keyof typeof FINGER, answers = (close: () => void): void => close() } = {},
+    ): Promise<{ met: string[]; open: boolean }> {
       vi.useFakeTimers({ shouldAdvanceTime: false });
       let attaches = false;
       const harness = menu({
@@ -1041,9 +1068,16 @@ describe('typeahead before the list attaches (port)', () => {
       if (leaves) {
         const text = document.createElement('p');
         document.body.append(text);
-        ['pointerdown', 'mousedown'].forEach((type) => text.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 })));
-        harness.reference.blur();
-        ['pointerup', 'mouseup', 'click'].forEach((type) => text.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 })));
+        if (leaves === true) {
+          ['pointerdown', 'mousedown'].forEach((type) => text.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 })));
+          harness.reference.blur();
+          ['pointerup', 'mouseup', 'click'].forEach((type) => text.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 })));
+        } else {
+          fingerOn(text, FINGER[leaves]);
+          if (leaves === 'tap') {
+            harness.reference.blur();
+          }
+        }
       }
       const met: string[] = [];
       const onKey = ({ key, target }: KeyboardEvent): void => {
@@ -1106,6 +1140,23 @@ describe('typeahead before the list attaches (port)', () => {
       ['an Enter that chooses', 'list', ['ArrowDown', 'Enter', 'Enter'], ['ArrowDown Apple', 'Enter Banana']],
     ])('port: the keys behind %s do not run where a press on the page came behind them, before the menu: its %s attaches first', async (_, first, keys, met) => {
       expect(await run(keys, 20, { leaves: true, latePopup: first === 'list' })).toEqual({ met, open: false });
+    });
+
+    // A tap can wait behind the keys (`held-press`), and the finger's own events have gone out by then. They are no press elsewhere yet.
+    it.each(['popup', 'list'])('port: the keys behind an Enter that chooses run where a finger touched the page behind them, and its tap has still to come: its %s attaches first', async (first) => {
+      expect(await run(['ArrowDown', 'Enter', 'Enter'], 20, { leaves: 'touch', latePopup: first === 'list' })).toEqual({
+        met: ['ArrowDown Apple', 'Enter Banana', 'Enter trigger'],
+        open: true,
+      });
+    });
+
+    it.each([
+      ['tap', 'popup'],
+      ['tap', 'list'],
+      ['scroll', 'popup'],
+      ['scroll', 'list'],
+    ] as const)('port: the keys behind an Enter that chooses do not run where a finger\'s %s on the page came behind them: its %s attaches first', async (leaves, first) => {
+      expect(await run(['ArrowDown', 'Enter', 'Enter'], 20, { leaves, latePopup: first === 'list' })).toEqual({ met: ['ArrowDown Apple', 'Enter Banana'], open: false });
     });
 
     it.each(['popup', 'list'])('port: a press on the page before the menu closes it, where the application keeps it open behind an Enter: its %s attaches first', async (first) => {
