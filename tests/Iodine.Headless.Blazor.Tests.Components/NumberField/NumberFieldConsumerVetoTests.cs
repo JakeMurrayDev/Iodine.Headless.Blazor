@@ -242,6 +242,51 @@ public sealed class NumberFieldConsumerVetoTests : IDisposable
         Assert.Empty(changes);
     }
 
+    // There was room for one word: each event C# left behind the lost one replaced the word on the one before it. As they came again the
+    // application was asked about those a second time, or its word on one was taken for another (2026-12-30).
+    [Theory(DisplayName = "port: on Server the application hears once of each event behind one the connection took, and its word on each holds for that one")]
+    [InlineData("onkeydown", 2)]
+    [InlineData("onkeydown", 8)]
+    [InlineData("onblur", 2)]
+    [Trait("Requirement", "NUM-KEY-11")]
+    [Trait("Requirement", "NUM-EVT-14")]
+    public async Task On_Server_the_word_on_each_event_behind_a_lost_one_holds_for_that_one(string eventName, int events)
+    {
+        List<double?> changes = [];
+        bool isKey = eventName == "onkeydown";
+        IRenderedComponent<NumberFieldRoot> cut = Render(eventName, veto: true, changes, vetoOnlyFirst: true);
+        Func<int, int, bool, Task> report = (revision, after, again) => isKey
+            ? test.KeyAsync(cut, "ArrowUp", again: again, revision: revision, after: after)
+            : test.BlurAsync(cut, "5", again: again, revision: revision, after: after);
+
+        for (int revision = 2; revision < 2 + events; revision++)
+        {
+            await cut.InvokeAsync(() =>
+            {
+                IElement input = cut.Find("input[type=text]");
+                if (isKey)
+                {
+                    input.KeyDown(new KeyboardEventArgs { Key = "ArrowUp" });
+                }
+                else
+                {
+                    input.Blur();
+                }
+            });
+            await report(revision, revision - 1, false);
+        }
+
+        Assert.Empty(changes);
+        for (int revision = 1; revision < 2 + events; revision++)
+        {
+            await report(revision, 0, true);
+        }
+
+        // The application prevents the first one it hears of, which is not the lost one.
+        Assert.Equal(1 + events, calls);
+        Assert.Equal(isKey ? Enumerable.Range(6, events).Select(value => (double?)value) : [], changes);
+    }
+
     // The decision answers the browser at the handler's first await; what fails behind it has no dispatch of Blazor's to go to.
     [Theory(DisplayName = "port: a handler the decision ran that fails behind its first await reaches the error boundary")]
     [InlineData("onkeydown", "input-key", KeyJson)]

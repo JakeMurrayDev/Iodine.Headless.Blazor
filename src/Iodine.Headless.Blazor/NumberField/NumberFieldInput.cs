@@ -82,8 +82,8 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         onBlur = CreateHandler<FocusEventArgs>("onblur", e => RunConsumerAsync(e, consumerBlur, blurMarker));
         // Audit findings F5 and F6: every report runs through the root's queue, one at a time, its exception to the renderer;
         // a report with a revision has it echoed whatever path its handler takes (F4). Audit finding F9: the consumer's
-        // verdict on the focus, the blur and the key is taken when the report arrives, before the queue. A report C# has had, or
-        // leaves for now, takes none: a verdict there is belongs to a report that is still to come (ADR 21 Amendments 2026-12-30).
+        // verdict on the focus, the blur and the key is taken when the report arrives, before the queue. A report C# has had takes
+        // none: a verdict there is belongs to a report that is still to come (ADR 21 Amendments 2026-12-30).
         focused = snapshot =>
         {
             bool vetoed = TakeVerdict(focusMarker, consumerFocus, null);
@@ -99,13 +99,13 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         };
         blurred = report =>
         {
-            bool vetoed = context!.Root.IsNext(report) && IsVetoed(blurMarker, consumerBlur, report.Event, null, report.Again);
-            context.Root.Report(report, () => vetoed ? Task.CompletedTask : context.Root.HandleInputBlurAsync(report.Revision, report.Event));
+            bool vetoed = IsVetoed(report, blurMarker, consumerBlur, report.Event, null, report.Again);
+            context!.Root.Report(report, () => vetoed ? Task.CompletedTask : context.Root.HandleInputBlurAsync(report.Revision, report.Event));
         };
         keyStepped = report =>
         {
-            bool vetoed = context!.Root.IsNext(report) && IsVetoed(keyMarker, consumerKeyDown, report.Event, report.Key, report.Again);
-            context.Root.Report(report, () => vetoed ? Task.CompletedTask : context.Root.HandleKeyStepAsync(report.Key, report.Revision, report.Event));
+            bool vetoed = IsVetoed(report, keyMarker, consumerKeyDown, report.Event, report.Key, report.Again);
+            context!.Root.Report(report, () => vetoed ? Task.CompletedTask : context.Root.HandleKeyStepAsync(report.Key, report.Revision, report.Event));
         };
         stepperPressed = report => context!.Root.Report(report, () => Task.CompletedTask);
         changed = report => context!.Root.Report(report, () => context.Root.HandleInputChangeAsync(report));
@@ -625,8 +625,31 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
 
     // ADR 21 Amendments 2026-12-30, "a key the connection took is the application's too". A connection that drops takes Blazor's event along with
     // the report, and only the report is sent again. Without a verdict behind it the consumer never heard of the event, and hears of it now.
-    private bool IsVetoed(ConsumerMarker marker, AttributeValue consumer, EventSnapshot snapshot, string? key, bool again) =>
-        again && !marker.Asked && consumer.IsHandler && !marker.HasVerdict(key) ? AskConsumer(snapshot, consumer) : TakeVerdict(marker, consumer, key);
+    private bool IsVetoed(NumberFieldLineReport report, ConsumerMarker marker, AttributeValue consumer, EventSnapshot snapshot, string? key, bool again)
+    {
+        if (context!.Root.Leaves(report))
+        {
+            // The report comes again, behind events that leave verdicts of their own.
+            if (marker.HasVerdict(key))
+            {
+                (marker.Left ??= [])[report.Revision] = TakeVerdict(marker, consumer, key);
+            }
+
+            return false;
+        }
+
+        if (!context.Root.IsNext(report))
+        {
+            return false;
+        }
+
+        if (marker.Left?.Remove(report.Revision, out bool vetoed) == true)
+        {
+            return vetoed;
+        }
+
+        return again && !marker.Asked && consumer.IsHandler && !marker.HasVerdict(key) ? AskConsumer(snapshot, consumer) : TakeVerdict(marker, consumer, key);
+    }
 
     // Whether the decision or Blazor's dispatch ran a declined consumer handler for the event in flight.
     private sealed class ConsumerMarker(bool blazorFirst)
@@ -644,6 +667,9 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
 
         // The key of the keydown Blazor's dispatch ran the consumer for; null for the other events.
         public string? RanKey { get; set; }
+
+        // The verdicts on the events whose reports C# left for now, by the report's revision.
+        public Dictionary<int, bool>? Left { get; set; }
 
         /// <summary>Tells whether Blazor's dispatch left a verdict on an event: a key's holds for the same key alone.</summary>
         /// <param name="key">The key, or <see langword="null"/> for another event.</param>

@@ -226,11 +226,11 @@ public sealed class NumberFieldTestContext : IDisposable
     }
 
     /// <summary>Reports a blur of the visible input with the text it shows and the next revision, as the module does.</summary>
-    internal Task BlurAsync<TComponent>(IRenderedComponent<TComponent> cut, string text, bool again = false)
+    internal Task BlurAsync<TComponent>(IRenderedComponent<TComponent> cut, string text, bool again = false, int? revision = null, int after = 0)
         where TComponent : IComponent
     {
         NumberFieldTwin twin = NumberFieldTwin();
-        string json = JsonSerializer.Serialize(new { text, revision = ++inputRevision, @event = new { kind = "FocusEvent", type = "blur" }, again });
+        string json = JsonSerializer.Serialize(new { text, revision = revision ?? ++inputRevision, after, @event = new { kind = "FocusEvent", type = "blur" }, again });
         return ReportAsync(() => cut.InvokeAsync(() => twin.OnInputBlur(json)));
     }
 

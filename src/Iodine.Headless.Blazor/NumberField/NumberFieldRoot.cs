@@ -1140,16 +1140,21 @@ public sealed partial class NumberFieldRoot : PartBase<NumberFieldRootState>
     {
         // ADR 21 Amendments 2026-12-30, "no report ahead of one the connection took": taken now, this one would pass for the ones that are
         // missing. The module sends them all again, in their order.
-        if (report.After <= receivedRevision)
+        if (!Leaves(report))
         {
             Report(report.Revision, handler);
         }
     }
 
+    /// <summary>Tells whether C# leaves a report for now, as it came ahead of one the connection took.</summary>
+    /// <param name="report">The report.</param>
+    /// <returns><see langword="true"/> for one that comes again.</returns>
+    internal bool Leaves(NumberFieldLineReport report) => report.After > receivedRevision;
+
     /// <summary>Tells whether C# does what a report says now.</summary>
     /// <param name="report">The report.</param>
-    /// <returns><see langword="false"/> for one C# has had already, and for one that came ahead of a report the connection took.</returns>
-    internal bool IsNext(NumberFieldLineReport report) => (report.Revision == 0 || report.Revision > receivedRevision) && report.After <= receivedRevision;
+    /// <returns><see langword="false"/> for one C# has had already, and for one it leaves.</returns>
+    internal bool IsNext(NumberFieldLineReport report) => (report.Revision == 0 || report.Revision > receivedRevision) && !Leaves(report);
 
     // ADR 04 Amendments 2026-12-25, "the application's event behind edits that wait for a render": Blazor calls the application's handler for a
     // press or a key right after this, and in Base UI every edit before that event has been made by then.

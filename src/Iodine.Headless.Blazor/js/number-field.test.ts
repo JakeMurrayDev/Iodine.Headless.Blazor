@@ -631,6 +631,29 @@ describe('number-field module: the input role', () => {
       }
     });
 
+    // Blazor tells C# of the key first. A lost one that went again before the key's own report took the application's word on that key (2026-12-30).
+    it('port: a lost one does not go again between a key and the report of its step (NUM-KEY-11)', () => {
+      vi.stubGlobal('MessageChannel', undefined);
+      vi.useFakeTimers();
+      try {
+        const { input, fake } = mount(EN_US);
+        const sent = () => fake.reported<{ revision: number }>('OnKeyStep').map(({ revision }) => revision);
+        key(input, { key: 'ArrowUp' });
+        vi.advanceTimersByTime(490);
+        key(input, { key: 'ArrowUp' });
+        vi.setSystemTime(Date.now() + 20);
+        vi.advanceTimersByTime(10);
+        expect(sent()).toEqual([1, 2]);
+
+        key(input, { key: 'ArrowUp' });
+        vi.advanceTimersByTime(10);
+        expect(sent()).toEqual([1, 2, 1, 2, 3]);
+      } finally {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+      }
+    });
+
     // C# takes each number once, so a step that came first passed for the lost ones ahead of it (2026-12-30).
     it('port: names the report before it while that one has no answer, and a digit does not where its text has every edit before it', () => {
       const { input, fake, handle } = mount(EN_US);

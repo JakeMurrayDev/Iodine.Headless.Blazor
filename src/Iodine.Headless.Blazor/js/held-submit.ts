@@ -26,8 +26,12 @@ const RESEND_BEFORE_ACT_MS = 500;
  * page showed the code without it for good); C# takes each revision once and answers it each time.
  */
 export interface OpenReports {
-  /** Sends a report, behind the ones that were lost. */
-  send(revision: number, deliver: Deliver): void;
+  /**
+   * Sends a report, behind the ones that were lost.
+   * @param isAnnounced Whether Blazor has told C# of its event: those went again ahead of that, and one that did now would take the application's
+   * word on it.
+   */
+  send(revision: number, deliver: Deliver, isAnnounced?: boolean): void;
   /**
    * Takes the reports C# answered off the list.
    * @returns `'late'` where one was sent again after `RESEND_AFTER_MS`, so what C# wrote besides its answer can be lost too; `'early'` where one
@@ -193,8 +197,10 @@ export function openReports(watch: EventWatch | null): OpenReports {
     timer = undefined;
   };
   return {
-    send(revision, deliver) {
-      resend(RESEND_BEFORE_ACT_MS);
+    send(revision, deliver, isAnnounced = false) {
+      if (!isAnnounced) {
+        resend(RESEND_BEFORE_ACT_MS);
+      }
       if (open.length === 0) {
         heardAt = Date.now();
       }

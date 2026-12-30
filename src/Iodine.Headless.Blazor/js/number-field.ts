@@ -559,7 +559,7 @@ function attachHandle(
   const flushStep = (questions = true) => {
     while (deferred.length > 0 && (questions || !deferred[0]!.asks)) {
       const { revision: at, deliver } = deferred.shift()!;
-      reports.send(at, deliver);
+      reports.send(at, deliver, true);
     }
   };
   const stepChannel = typeof MessageChannel === 'function' ? new MessageChannel() : null;
