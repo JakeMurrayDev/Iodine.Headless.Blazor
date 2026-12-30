@@ -1359,6 +1359,24 @@ describe('held-submit: what comes behind a held submit', () => {
       expect(heard).toEqual([...pointer, 'form a=7 action=save', 'form a=7 action=draft', 'form a=7']);
     });
 
+    // 2026-12-30: past the bound the line runs while the first still waits. The third passed for the first, and the form ended as a draft.
+    it.each([
+      ['pressed', pressOn],
+      ['made with an Enter, which clicks the button', (save: HTMLElement) => save.click()],
+    ])('port: a third submission with the button of the first stays the last one where C# answers after the bound, %s', async (_, submit) => {
+      vi.useFakeTimers();
+      const { number, heard, draft } = twoButtons();
+      pressOn(draft);
+      await vi.advanceTimersByTimeAsync(3_000);
+      submit(document.getElementById('go')!);
+      await vi.advanceTimersByTimeAsync(BEHIND_SUBMIT_BOUND_MS);
+      expect(heard).toEqual([]);
+
+      number.answer();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(heard).toEqual(['form a=7 action=save', 'form a=7 action=draft', 'form a=7 action=save']);
+    });
+
     it("port: a button's submission behind one the application asked for without a button is one of its own", async () => {
       const number = add('number', 'a');
       const heard = recordPosts();

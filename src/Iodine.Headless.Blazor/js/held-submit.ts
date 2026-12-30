@@ -653,9 +653,11 @@ function watch(root: EventTarget, win: Window): FieldTree {
       return;
     }
     const submit: HeldSubmit = { submitter: (event as SubmitEvent).submitter ?? null, by: null };
-    // ADR 04 Amendments 2026-12-29, "another submit button behind a submission": the application hears of both, in their order.
+    // ADR 04 Amendments 2026-12-29, "another submit button behind a submission": the application hears of both, in their order. Of the line, a
+    // press that is made again there comes behind what is ahead of it alone: past the bound, a submission that still waits.
     const first = held.get(form);
-    const isAnother = (first !== undefined && first.submitter !== submit.submitter) || (!running && line.some(({ submission }) => submission?.form === form));
+    const ahead = running ? line.slice(0, place) : line;
+    const isAnother = (first !== undefined && first.submitter !== submit.submitter) || ahead.some(({ submission }) => submission?.form === form);
     if (isAnother || (isLineWaiting() && line.length > 0)) {
       event.preventDefault();
       event.stopImmediatePropagation();
