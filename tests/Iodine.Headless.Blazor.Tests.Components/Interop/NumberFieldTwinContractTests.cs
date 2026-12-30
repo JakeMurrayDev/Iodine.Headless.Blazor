@@ -47,7 +47,7 @@ public sealed class NumberFieldTwinContractTests
         using BunitContext context = new();
         NumberFieldTwin twin = new(context.JSInterop.JSRuntime);
         List<string> log = [];
-        twin.InputFocused += e => log.Add($"focus:{e.Type}");
+        twin.InputFocused += e => log.Add($"focus:{e.Event.Type}");
         twin.InputBlurred += r => log.Add($"blur:{r.Revision}:{r.Event.Type}");
 
         twin.OnInputFocus("""{"event":{"kind":"FocusEvent","type":"focus"}}""");

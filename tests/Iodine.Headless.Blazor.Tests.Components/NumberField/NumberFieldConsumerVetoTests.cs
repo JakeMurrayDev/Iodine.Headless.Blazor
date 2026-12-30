@@ -288,6 +288,55 @@ public sealed class NumberFieldConsumerVetoTests : IDisposable
     }
 
     // The decision answers the browser at the handler's first await; what fails behind it has no dispatch of Blazor's to go to.
+    // While a submission waits, Blazor tells C# of each key at once, and the reports of their steps wait behind the submission (2026-12-30).
+    [Theory(DisplayName = "port: on Server the application's word on each of several keys holds for that one where their reports come behind all of them")]
+    [Trait("Requirement", "NUM-KEY-11")]
+    [InlineData("ArrowUp ArrowUp", 5, "ArrowUp")]
+    [InlineData("ArrowUp ArrowUp ArrowUp", 5, "ArrowUp")]
+    [InlineData("ArrowUp ArrowDown ArrowUp", 4, "ArrowUp")]
+    [InlineData("ArrowUp ArrowDown", 6, "ArrowDown")]
+    [InlineData("ArrowUp 1 ArrowUp", 5, "ArrowUp")]
+    [InlineData("ArrowUp ArrowUp", 7, "none")]
+    public async Task On_Server_the_word_on_each_of_several_keys_holds_for_that_one(string keys, int value, string prevented)
+    {
+        IRenderedComponent<NumberFieldRoot> cut = Render("onkeydown", veto: true, vetoed: e => e is KeyboardEventArgs { Key: var key } && key == prevented);
+        string[] pressed = keys.Split(' ');
+        foreach (string key in pressed)
+        {
+            await cut.InvokeAsync(() => cut.Find("input[type=text]").KeyDown(new KeyboardEventArgs { Key = key }));
+        }
+
+        for (int i = 0, revision = 0; i < pressed.Length; i++)
+        {
+            // A digit sends no report of a key.
+            if (pressed[i].Length > 1)
+            {
+                revision++;
+                await test.KeyAsync(cut, pressed[i], revision: revision, after: revision - 1, behind: pressed.Length - 1 - i);
+            }
+        }
+
+        Assert.Equal((value, pressed.Length), (cut.Instance.CurrentValue, calls));
+    }
+
+    [Fact(DisplayName = "port: on Server the application's word on each of two blurs holds for that one where their reports come behind both")]
+    [Trait("Requirement", "NUM-EVT-14")]
+    public async Task On_Server_the_word_on_each_of_two_blurs_holds_for_that_one()
+    {
+        List<double?> commits = [];
+        IRenderedComponent<NumberFieldRoot> cut = Render("onblur", veto: true, commits: commits);
+        await test.ChangeAsync(cut, "7");
+        for (int i = 0; i < 2; i++)
+        {
+            await cut.InvokeAsync(() => cut.Find("input[type=text]").Blur());
+        }
+
+        await test.BlurAsync(cut, "7", revision: 2, behind: 1);
+        await test.BlurAsync(cut, "7", revision: 3, after: 2);
+
+        Assert.Equal((0, 2), (commits.Count, calls));
+    }
+
     [Theory(DisplayName = "port: a handler the decision ran that fails behind its first await reaches the error boundary")]
     [InlineData("onkeydown", "input-key", KeyJson)]
     [InlineData("onblur", "input-blur", BlurJson)]
@@ -331,12 +380,12 @@ public sealed class NumberFieldConsumerVetoTests : IDisposable
         }
     }
 
-    private IRenderedComponent<NumberFieldRoot> Render(string eventName, bool veto, List<double?>? changes = null, bool vetoOnlyFirst = false, List<double?>? commits = null)
+    private IRenderedComponent<NumberFieldRoot> Render(string eventName, bool veto, List<double?>? changes = null, bool vetoOnlyFirst = false, List<double?>? commits = null, Func<EventArgs, bool>? vetoed = null)
     {
         Action<EventArgs> handler = e =>
         {
             calls++;
-            if (veto && (!vetoOnlyFirst || calls == 1))
+            if (veto && (!vetoOnlyFirst || calls == 1) && vetoed?.Invoke(e) != false)
             {
                 e.PreventPartHandler();
             }

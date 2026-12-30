@@ -91,6 +91,8 @@ export interface NumberFieldLineReport {
 export interface NumberFieldKeyStepReport extends NumberFieldLineReport {
   key: 'ArrowUp' | 'ArrowDown' | 'Home' | 'End';
   event: EventInfo;
+  /** How many keys Blazor has told C# of since. */
+  behind?: number;
   /** Present on a report sent before that got no answer. */
   again?: true;
 }
@@ -163,11 +165,15 @@ export interface NumberFieldAutofillReport {
 /** The payload of `OnInputFocus`. */
 export interface NumberFieldFocusReport {
   event: EventInfo;
+  /** How many times the input has got the focus since, as Blazor told C#. */
+  behind?: number;
 }
 
 /** The payload of `OnInputBlur`: the revision of this report; C# commits its own text. */
 export interface NumberFieldBlurReport extends NumberFieldLineReport {
   event: EventInfo;
+  /** How many blurs Blazor has told C# of since. */
+  behind?: number;
   /** Present on a report sent before that got no answer. */
   again?: true;
 }
@@ -585,9 +591,17 @@ function attachHandle(
   // ADR 21 Amendments 2026-12-30, "a key the connection took is the application's too": Blazor's event of a key or a blur went with the report, and
   // C# asks the application itself about one that is sent again.
   const tell = (method: string, payload: object, again: boolean, after?: number) => twin.report(method, { ...payload, after, again: again || undefined }, again);
-  const send = <T extends object>(method: string, payload: T & { revision?: number }, isWhole = false) => {
+  // ADR 21 Amendments 2026-12-30, "the application's word on each key behind a submission": Blazor tells C# of each event at once, and the report
+  // can wait, so C# counts back from the newest event it was told of. Asked for as the report goes.
+  const told: Partial<Record<string, number>> = {};
+  const countBehind = ({ type }: Event) => {
+    const at = (told[type] ?? 0) + 1;
+    told[type] = at;
+    return () => told[type]! - at || undefined;
+  };
+  const send = <T extends object>(method: string, payload: T & { revision?: number }, isWhole = false, behind?: () => number | undefined) => {
     flushStep(payload.revision !== undefined);
-    const deliver: Deliver = (again, after) => tell(method, payload, again, isWhole ? undefined : after);
+    const deliver: Deliver = (again, after) => tell(method, behind === undefined ? payload : { ...payload, behind: behind() }, again, isWhole ? undefined : after);
     if (payload.revision === undefined) {
       submits.after(() => !disposed && deliver(false));
     } else {
@@ -658,18 +672,20 @@ function attachHandle(
 
   // NumberFieldInput.tsx:131-136: a focus whose default a consumer prevented is not the field's.
   const onFocus = (event: FocusEvent) => {
+    const behind = countBehind(event);
     if (event.defaultPrevented || decide(twin, INPUT_FOCUS_POINT, event, 'run') !== 'run') {
       return;
     }
-    send('OnInputFocus', { event: eventInfo(event) } satisfies NumberFieldFocusReport);
+    send('OnInputFocus', { event: eventInfo(event) } satisfies NumberFieldFocusReport, false, behind);
   };
 
   // NumberFieldInput.tsx:137-150: C# commits its text and answers it formatted.
   const onBlur = (event: FocusEvent) => {
+    const behind = countBehind(event);
     if (event.defaultPrevented || decide(twin, INPUT_BLUR_POINT, event, 'run') !== 'run') {
       return;
     }
-    send('OnInputBlur', { revision: nextRevision(), event: eventInfo(event) } satisfies NumberFieldBlurReport);
+    send('OnInputBlur', { revision: nextRevision(), event: eventInfo(event) } satisfies NumberFieldBlurReport, false, behind);
   };
 
   // The step and bound keys the gate below prevents and reports (NUM-KEY-01/02), whatever the decision point answers.
@@ -687,6 +703,8 @@ function attachHandle(
   // keys the gate will take in the target phase, and a composite leaves a claimed key that no listener on the input
   // prevented (TLB-KEY-13's disabled toolbar input does, so the toolbar navigates as Base UI's does).
   const onKeyDownClaim = (event: KeyboardEvent) => {
+    // The step of the key before goes ahead of what Blazor's listener on the document tells C# of this one.
+    flushStep();
     if (!event.defaultPrevented && !inactive() && isSteppingKey(event)) {
       claimKey(event);
     }
@@ -731,7 +749,11 @@ function attachHandle(
   // Under an unanswered step the text to judge NUM-KEY-08/09 on is C#'s: the symbol goes in, and C# refuses a second one.
   let unjudged = false;
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.target !== input || event.defaultPrevented || inactive() || isKeyless(event)) {
+    if (event.target !== input) {
+      return;
+    }
+    const behind = countBehind(event);
+    if (event.defaultPrevented || inactive() || isKeyless(event)) {
       return;
     }
 
@@ -778,11 +800,10 @@ function attachHandle(
         revision: nextRevision(),
         event: eventInfo(event),
       };
-      flushStep();
       if (twin.synchronous) {
         send('OnKeyStep', step);
       } else {
-        defer(step.revision, (...how) => tell('OnKeyStep', step, ...how), false);
+        defer(step.revision, (...how) => tell('OnKeyStep', { ...step, behind: behind() }, ...how), false);
       }
     }
   };

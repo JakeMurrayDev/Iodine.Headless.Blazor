@@ -36,7 +36,7 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
     private readonly Action stateChanged;
     private readonly EventCallback onFocus;
     private readonly EventCallback onBlur;
-    private readonly Action<EventSnapshot> focused;
+    private readonly Action<NumberFieldFocusReport> focused;
     private readonly Action<NumberFieldBlurReport> blurred;
     private readonly Action<NumberFieldKeyStepReport> keyStepped;
     private readonly Action<NumberFieldStepperReport> stepperPressed;
@@ -84,9 +84,9 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         // a report with a revision has it echoed whatever path its handler takes (F4). Audit finding F9: the consumer's
         // verdict on the focus, the blur and the key is taken when the report arrives, before the queue. A report C# has had takes
         // none: a verdict there is belongs to a report that is still to come (ADR 21 Amendments 2026-12-30).
-        focused = snapshot =>
+        focused = report =>
         {
-            bool vetoed = TakeVerdict(focusMarker, consumerFocus, null);
+            bool vetoed = TakeVerdict(focusMarker, consumerFocus, null, report.Behind);
             context!.Root.Report(() =>
             {
                 if (!vetoed)
@@ -99,12 +99,12 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         };
         blurred = report =>
         {
-            bool vetoed = IsVetoed(report, blurMarker, consumerBlur, report.Event, null, report.Again);
+            bool vetoed = IsVetoed(report, blurMarker, consumerBlur, report.Event, null, report.Behind, report.Again);
             context!.Root.Report(report, () => vetoed ? Task.CompletedTask : context.Root.HandleInputBlurAsync(report.Revision, report.Event));
         };
         keyStepped = report =>
         {
-            bool vetoed = IsVetoed(report, keyMarker, consumerKeyDown, report.Event, report.Key, report.Again);
+            bool vetoed = IsVetoed(report, keyMarker, consumerKeyDown, report.Event, report.Key, report.Behind, report.Again);
             context!.Root.Report(report, () => vetoed ? Task.CompletedTask : context.Root.HandleKeyStepAsync(report.Key, report.Revision, report.Event));
         };
         stepperPressed = report => context!.Root.Report(report, () => Task.CompletedTask);
@@ -512,13 +512,9 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
             return DecisionPolicy.Run;
         }
 
-        if (marker.Ran)
+        if (marker.Take(string.Equals(snapshot.Type, "keydown", StringComparison.Ordinal) ? snapshot.Key : null, 0) is { } prevented)
         {
-            marker.Ran = false;
-            if (!string.Equals(snapshot.Type, "keydown", StringComparison.Ordinal) || string.Equals(marker.RanKey, snapshot.Key, StringComparison.Ordinal))
-            {
-                return marker.RanPrevented ? DecisionPolicy.Stop : DecisionPolicy.Run;
-            }
+            return prevented ? DecisionPolicy.Stop : DecisionPolicy.Run;
         }
 
         marker.Decided = true;
@@ -595,9 +591,7 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         Task task = consumer.InvokeAsync(e);
         if (marker.BlazorFirst)
         {
-            marker.Ran = true;
-            marker.RanPrevented = e.PartHandlerPrevented();
-            marker.RanKey = (e as KeyboardEventArgs)?.Key;
+            marker.Hear((e as KeyboardEventArgs)?.Key, e.PartHandlerPrevented());
         }
 
         return task;
@@ -608,9 +602,10 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
     // dispatch of the same event reaches C# first on the one circuit (ADR 04's first verification item): onfocus and onblur
     // from the document in the capture phase, before the module's listener on the input; and the module sends a step report
     // after the keydown's dispatch has ended (js/number-field.ts), so after Blazor's listener whenever it was added. A verdict
-    // left by an event that sent no report (a digit, a key a listener prevented) is replaced by the next event's dispatch,
-    // which comes before its report, and a keydown's is taken only for the same key.
-    private static bool TakeVerdict(ConsumerMarker marker, AttributeValue consumer, string? key)
+    // left by an event that sent no report (a digit, a key a listener prevented) stays behind, and a keydown's is taken only for the same key.
+    // ADR 21 Amendments 2026-12-30, "the application's word on each key behind a submission": reports can come behind several such events, so each
+    // says how many of its kind Blazor has told C# of since.
+    private static bool TakeVerdict(ConsumerMarker marker, AttributeValue consumer, string? key, int behind)
     {
         if (marker.Asked)
         {
@@ -618,21 +613,19 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
             return false;
         }
 
-        bool vetoed = consumer.IsHandler && marker.HasVerdict(key) && marker.RanPrevented;
-        marker.Ran = false;
-        return vetoed;
+        return marker.Take(key, behind) == true && consumer.IsHandler;
     }
 
     // ADR 21 Amendments 2026-12-30, "a key the connection took is the application's too". A connection that drops takes Blazor's event along with
     // the report, and only the report is sent again. Without a verdict behind it the consumer never heard of the event, and hears of it now.
-    private bool IsVetoed(NumberFieldLineReport report, ConsumerMarker marker, AttributeValue consumer, EventSnapshot snapshot, string? key, bool again)
+    private bool IsVetoed(NumberFieldLineReport report, ConsumerMarker marker, AttributeValue consumer, EventSnapshot snapshot, string? key, int behind, bool again)
     {
         if (context!.Root.Leaves(report))
         {
-            // The report comes again, behind events that leave verdicts of their own.
-            if (marker.HasVerdict(key))
+            // The report comes again, maybe behind events the connection took, which C# can't count.
+            if (marker.HasVerdict(key, behind))
             {
-                (marker.Left ??= [])[report.Revision] = TakeVerdict(marker, consumer, key);
+                (marker.Left ??= [])[report.Revision] = TakeVerdict(marker, consumer, key, behind);
             }
 
             return false;
@@ -648,12 +641,18 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
             return vetoed;
         }
 
-        return again && !marker.Asked && consumer.IsHandler && !marker.HasVerdict(key) ? AskConsumer(snapshot, consumer) : TakeVerdict(marker, consumer, key);
+        return again && !marker.Asked && consumer.IsHandler && !marker.HasVerdict(key, behind) ? AskConsumer(snapshot, consumer) : TakeVerdict(marker, consumer, key, behind);
     }
 
     // Whether the decision or Blazor's dispatch ran a declined consumer handler for the event in flight.
     private sealed class ConsumerMarker(bool blazorFirst)
     {
+        // A held key repeats some 60 times a second, and what it does waits for a submission for 5 s at most.
+        private const int MostVerdicts = 1024;
+
+        // The verdicts of Blazor's dispatch, the newest last. Those that no report asked for go by the bound.
+        private List<Verdict>? verdicts;
+
         public bool BlazorFirst { get; } = blazorFirst;
 
         public bool Decided { get; set; }
@@ -661,19 +660,55 @@ public sealed partial class NumberFieldInput : PartBase<NumberFieldInputState>
         // The decision was asked for the event in flight (WebAssembly): it took the verdict, so its report carries none.
         public bool Asked { get; set; }
 
-        public bool Ran { get; set; }
-
-        public bool RanPrevented { get; set; }
-
-        // The key of the keydown Blazor's dispatch ran the consumer for; null for the other events.
-        public string? RanKey { get; set; }
-
         // The verdicts on the events whose reports C# left for now, by the report's revision.
         public Dictionary<int, bool>? Left { get; set; }
 
+        /// <summary>Keeps the verdict of a run Blazor's dispatch made.</summary>
+        /// <param name="key">The key of a keydown, or <see langword="null"/> for another event.</param>
+        /// <param name="prevented">Whether the consumer vetoed the part's own handling.</param>
+        public void Hear(string? key, bool prevented)
+        {
+            verdicts ??= [];
+            if (verdicts.Count == MostVerdicts)
+            {
+                verdicts.RemoveRange(0, MostVerdicts / 2);
+            }
+
+            verdicts.Add(new Verdict(key, prevented));
+        }
+
         /// <summary>Tells whether Blazor's dispatch left a verdict on an event: a key's holds for the same key alone.</summary>
         /// <param name="key">The key, or <see langword="null"/> for another event.</param>
+        /// <param name="behind">How many events Blazor has told C# of since.</param>
         /// <returns><see langword="true"/> when the consumer has heard of it.</returns>
-        public bool HasVerdict(string? key) => Ran && (key is null || string.Equals(RanKey, key, StringComparison.Ordinal));
+        public bool HasVerdict(string? key, int behind) => Find(key, behind) >= 0;
+
+        /// <summary>Takes the verdict Blazor's dispatch left on an event, once.</summary>
+        /// <param name="key">The key, or <see langword="null"/> for another event.</param>
+        /// <param name="behind">How many events Blazor has told C# of since.</param>
+        /// <returns>Whether the consumer vetoed the part's own handling; <see langword="null"/> where it has not heard of the event.</returns>
+        public bool? Take(string? key, int behind)
+        {
+            int index = Find(key, behind);
+            if (index < 0)
+            {
+                return null;
+            }
+
+            Verdict verdict = verdicts![index];
+            verdicts[index] = verdict with { Taken = true };
+            return verdict.Prevented;
+        }
+
+        private int Find(string? key, int behind)
+        {
+            int count = verdicts?.Count ?? 0;
+            int index = count - 1 - behind;
+            return index >= 0 && index < count && verdicts![index] is { Taken: false } verdict && (key is null || string.Equals(verdict.Key, key, StringComparison.Ordinal))
+                ? index
+                : -1;
+        }
+
+        private readonly record struct Verdict(string? Key, bool Prevented, bool Taken = false);
     }
 }

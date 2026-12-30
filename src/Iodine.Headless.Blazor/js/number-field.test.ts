@@ -520,6 +520,43 @@ describe('number-field module: the input role', () => {
       });
     });
 
+    // Blazor tells C# of a key at once, and the report of its step waits behind the submission. C# kept the application's word on the last key alone,
+    // so a step the application had prevented was made (2026-12-30).
+    it('port: a step that waited behind a submission says how many keys came behind it (NUM-KEY-11)', async () => {
+      const { input, hidden, handle, fake } = mount({ ...EN_US, hidden: '' });
+      const { button, submits } = form(input, hidden);
+      type(input, '5');
+      button.click();
+      for (const pressed of ['ArrowUp', '1', 'ArrowUp', 'ArrowDown']) {
+        key(input, { key: pressed });
+      }
+      const sent = () => fake.reported<{ key: string; behind?: number }>('OnKeyStep').map((step) => [step.key, step.behind]);
+      expect([submits, sent()]).toEqual([[], []]);
+
+      hidden.value = '5';
+      handle.update(optionsJson({ value: '5', revision: 1, hidden: '5' }));
+      await vi.waitFor(() => expect(sent()).toEqual([['ArrowUp', 3], ['ArrowUp', 1], ['ArrowDown', undefined]]));
+      expect(submits).toHaveLength(1);
+    });
+
+    // On a busy page the second key can come before the task that sends the first one's step. Blazor's listener is on the document.
+    it('port: the step of a key goes ahead of Blazor\'s event of the next one (NUM-KEY-11)', () => {
+      const order: string[] = [];
+      let steps = () => 0;
+      const blazor = () => order.push(`key behind ${steps()} steps`);
+      document.addEventListener('keydown', blazor);
+      try {
+        const { input, fake } = mount(EN_US);
+        steps = () => fake.reported('OnKeyStep').length;
+        key(input, { key: 'ArrowUp' });
+        key(input, { key: 'ArrowUp' });
+        key(input, { key: '1' });
+        expect(order).toEqual(['key behind 0 steps', 'key behind 1 steps', 'key behind 2 steps']);
+      } finally {
+        document.removeEventListener('keydown', blazor);
+      }
+    });
+
     it('port: a held submit goes ahead when the field is disposed (F7)', () => {
       const { input, hidden, handle } = mount(EN_US);
       const { button, submits } = form(input, hidden);

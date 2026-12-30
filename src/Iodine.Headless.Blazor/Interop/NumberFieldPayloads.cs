@@ -9,7 +9,8 @@ internal abstract record NumberFieldLineReport(int Revision, int After);
 // NUM-FOC-05, NUM-FRM-07 (NumberFieldInput.tsx:131-136)
 /// <summary>The payload of the <c>number-field</c> module's focus report.</summary>
 /// <param name="Event">The snapshot of the <c>focus</c> event.</param>
-internal sealed record NumberFieldFocusReport(EventSnapshot Event);
+/// <param name="Behind">How many events of its kind Blazor has told C# of since, whose reports are still to come.</param>
+internal sealed record NumberFieldFocusReport(EventSnapshot Event, int Behind = 0);
 
 // NUM-EVT-06..08 (NumberFieldInput.tsx:137-230)
 /// <summary>The payload of the <c>number-field</c> module's blur report.</summary>
@@ -17,7 +18,8 @@ internal sealed record NumberFieldFocusReport(EventSnapshot Event);
 /// <param name="Event">The snapshot of the <c>blur</c> event.</param>
 /// <param name="Again">Whether the module sent the report before and heard no answer.</param>
 /// <param name="After">The revision of the report before it, where that one had no answer yet; otherwise 0.</param>
-internal sealed record NumberFieldBlurReport(int Revision, EventSnapshot Event, bool Again = false, int After = 0) : NumberFieldLineReport(Revision, After);
+/// <param name="Behind">How many events of its kind Blazor has told C# of since, whose reports are still to come.</param>
+internal sealed record NumberFieldBlurReport(int Revision, EventSnapshot Event, bool Again = false, int After = 0, int Behind = 0) : NumberFieldLineReport(Revision, After);
 
 // NUM-FRM-01, note of 2026-12-24: a stepper's own reports carry no revision, so a submission had nothing to wait for.
 /// <summary>The payload of the <c>number-field</c> module's question behind the reports of a stepper.</summary>
@@ -32,7 +34,8 @@ internal sealed record NumberFieldStepperReport(int Revision, int After = 0) : N
 /// <param name="Event">The snapshot of the <c>keydown</c>, whose modifiers pick the amount.</param>
 /// <param name="Again">Whether the module sent the report before and heard no answer.</param>
 /// <param name="After">The revision of the report before it, where that one had no answer yet; otherwise 0.</param>
-internal sealed record NumberFieldKeyStepReport(string Key, int Revision, EventSnapshot Event, bool Again = false, int After = 0) : NumberFieldLineReport(Revision, After);
+/// <param name="Behind">How many events of its kind Blazor has told C# of since, whose reports are still to come.</param>
+internal sealed record NumberFieldKeyStepReport(string Key, int Revision, EventSnapshot Event, bool Again = false, int After = 0, int Behind = 0) : NumberFieldLineReport(Revision, After);
 
 // NUM-EVT-15, note of 2026-12-16: on Server a step, a press of a stepper or the app can change the text while the edit of the
 // text before it is on its way, so what the person did travels with the text it left.
