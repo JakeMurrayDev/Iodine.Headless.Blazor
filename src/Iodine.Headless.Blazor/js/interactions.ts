@@ -2527,7 +2527,12 @@ function awaitsList(record: SessionRecord, trigger: Element): boolean {
 // The triggers and inputs whose list's handle is still to come.
 const awaitingLists = new WeakSet<Element>();
 
-function isBeforeList(trigger: Element): boolean {
+/**
+ * Whether the arrows pressed on a trigger or an input wait for its list's handle, and come again once it has attached.
+ * @param trigger The trigger or the input.
+ * @returns Whether they do.
+ */
+export function isBeforeList(trigger: Element): boolean {
   return awaitingLists.has(trigger) && (!listTriggers.has(trigger) || awaitsField(trigger));
 }
 

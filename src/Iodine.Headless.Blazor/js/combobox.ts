@@ -35,6 +35,7 @@ import {
   holdKeysBehindChoice,
   insertText,
   type InteractionSession,
+  isBeforeList,
   isCloseAroundInFlight,
   isClosingAt,
   isExitingAt,
@@ -2846,8 +2847,9 @@ function attachTrigger(element: HTMLElement, initial: ComboboxOptions, channel: 
       lastKeyDown = event.key;
     }
     if (!keeping) {
-      // ComboboxTrigger.tsx:247-256: the key asks for the open (onKeyDown below); the keys after it are the input's.
-      if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && opensInputInside()) {
+      // ComboboxTrigger.tsx:247-256: the key asks for the open (onKeyDown below); the keys after it are the input's. One that waits for the
+      // list's script asks for it when it comes again.
+      if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && opensInputInside() && !isBeforeList(element)) {
         startKeeping(null);
       }
       return;

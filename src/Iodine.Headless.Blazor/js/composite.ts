@@ -4903,16 +4903,21 @@ function awaitsPositioner(state: ListState, handle: ListHandle): boolean {
   return handle.list().mountsWhileClosed === true && state.floating !== null && placementAround(state) === null;
 }
 
-// Highlights the first item for a placement that did so. It can come before the session's open, and after the open's initial highlight
-// began to wait for the items.
+// Highlights the first item for a placement that did so. It can come before the session's open, after the open's initial highlight
+// began to wait for the items, and before the list knows its items and which one is chosen.
 function takePlacement(state: ListState, handle: ListHandle): void {
-  if (!isOpen(state, handle.session) || state.initialSync !== null) {
+  const { floating } = state;
+  if (floating === null || !isOpen(state, handle.session) || state.initialSync !== null || floating.awaitsOrder()) {
     return;
   }
-  const placement = placementOf(state, handle);
-  if (placement?.highlightsFirst === true) {
+  const placement = placementAround(state);
+  if (placement?.highlightsFirst !== true) {
+    return;
+  }
+  const settled = state.activeIndex !== null || selectedIndexOf(handle.list()) !== null;
+  // Base UI looks for the first item at the placement (SelectPopup.tsx:396-403): one that comes to an empty list later is not highlighted.
+  if (settled || highlightListEdge(floating.element, 'first', undefined) || floating.element.querySelector(LIST_ITEMS) === null) {
     placement.highlightsFirst = false;
-    highlightListEdge(state.floating!.element, 'first', undefined);
   }
 }
 
@@ -6299,6 +6304,7 @@ function attachList(
       writeHighlight(state, handle);
       // The family's first order applied: the closed keys held for it replay.
       if (registry) {
+        takePlacement(state, handle);
         replayHeldKeys(state, session);
       }
     },

@@ -20,7 +20,7 @@ import {
 } from './combobox';
 import { listHighlightActs, listShownHighlight } from './composite';
 import { FOCUS_OUT_CLOSE_REPORT, attach as attachFocusManager, resetFocusManagerState } from './focus-manager';
-import { awaitsCloseAt, claimSessionClose, type CloseBehindKeptKeys, getSession, LIST_KEPT_KEYS_KEY, resetInteractionsForTest, submitImplicitly, takeReferenceFocusOut } from './interactions';
+import { awaitsCloseAt, claimSessionClose, type CloseBehindKeptKeys, getSession, LIST_KEPT_KEYS_KEY, noteListTrigger, resetInteractionsForTest, submitImplicitly, takeReferenceFocusOut } from './interactions';
 import { recordEarlyInputs } from './early-press';
 import { isScriptsClick, platform } from './dom';
 import { detectPlatform, type Platform } from './platform';
@@ -2471,6 +2471,48 @@ describe('keys typed before the popup input takes the focus (port)', () => {
       ['b', 'bx', 'b', 'ba', 'a'],
       ['input:b', 'input:x', 'input:Backspace', 'input:q', 'input:a', 'input:Delete', 'input:ArrowDown'],
     ]);
+  });
+
+  // The complete run of 2026-12-30: with the trigger's own handle attached first, it began to keep keys at the arrow that waits for the list's script,
+  // and kept that same arrow when it came again: the popup opened after the bound's 5 s.
+  it.each([
+    ['the trigger\'s own handle', true],
+    ['its `interactions` handle', false],
+  ])('port: an arrow that waits for the list\'s script opens the popup once the script has come, and the letter behind it goes into the input (%s attached first)', async (_title, ownFirst) => {
+    const trigger = document.createElement('button');
+    trigger.id = 'trigger';
+    trigger.setAttribute('aria-expanded', 'false');
+    document.body.append(trigger);
+    const session = createPopupHarness({ commit: false });
+    cleanups.push(() => session.dispose());
+    session.attachSession();
+    const fake = createFakeTwin();
+    const attachOwn = (): void => void handles.push(attach(trigger, options({ part: 'trigger', insidePopup: true }), fake.twin));
+    if (ownFirst) {
+      attachOwn();
+    }
+    session.attachTrigger(trigger, { trigger: { click: { event: 'mousedown' }, list: true, field: true } });
+    if (!ownFirst) {
+      attachOwn();
+    }
+    trigger.focus();
+    expect([key(trigger, 'ArrowUp').defaultPrevented, key(trigger, 'a').defaultPrevented, fake.reported('OnOpenRequest')]).toEqual([true, true, []]);
+
+    noteListTrigger(trigger, () => false);
+    await vi.waitFor(() => {
+      expect(fake.reported('OnOpenRequest')).toHaveLength(1);
+    });
+    const popup = document.createElement('div');
+    popup.id = 'popup';
+    const input = document.createElement('input');
+    popup.append(input);
+    document.body.append(popup);
+    trigger.setAttribute('aria-expanded', 'true');
+    trigger.setAttribute('aria-controls', 'popup');
+    input.focus();
+    await vi.waitFor(() => {
+      expect(input.value).toBe('a');
+    });
   });
 
   // A root with no Input renders the popup alone, and its initial focus lands on the popup element (CMB-API-51's default

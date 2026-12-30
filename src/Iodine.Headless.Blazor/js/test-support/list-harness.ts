@@ -89,6 +89,8 @@ export interface ListHarnessOptions {
   beforeAttach?: (reference: HTMLElement) => void;
   /** Whether the list's script comes after the trigger's: no list handle attaches before `loadScript`. */
   lateScript?: boolean;
+  /** Whether C# registers the items behind the list's attach: the next update sends them. */
+  lateItems?: boolean;
   /** Whether the own handle of a Combobox's input or trigger comes after the `interactions` one: the test names its key hold itself. */
   lateField?: boolean;
   /** Whether the list shows without a popup, as an `Inline` Combobox's: its session is open and has no floating element. */
@@ -222,7 +224,9 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
       ...(orderApplied ? { orderApplied: true } : {}),
     };
     delete json['items'];
-    if (withItems && (attaching || sent !== sentRegistrations)) {
+    if (attaching && options.lateItems) {
+      json['items'] = [];
+    } else if (withItems && (attaching || sent !== sentRegistrations)) {
       json['items'] = items;
       sentRegistrations = sent;
     }

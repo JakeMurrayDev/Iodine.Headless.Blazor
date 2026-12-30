@@ -3571,9 +3571,9 @@ describe('list navigation rows without a Base UI title (port)', () => {
   // The review of the scenario suite, 2026-12-16: the first keys after the one that opens the list come inside the request's
   // round trip, while the session is still closed. An arrow key asked for the open again and Enter took it back.
   describe('the keys pressed on a trigger whose open awaits C#', () => {
-    const pending = (list: ListHarnessOptions['list'] = {}, container?: HTMLElement, reference?: HTMLElement): { harness: ListHarness; chosen: string[]; commit: (then?: () => void) => void } => {
+    const pending = (list: ListHarnessOptions['list'] = {}, container?: HTMLElement, reference?: HTMLElement, more: Partial<ListHarnessOptions> = {}): { harness: ListHarness; chosen: string[]; commit: (then?: () => void) => void } => {
       let hold = true;
-      const harness = app({ list, ...(container ? { container } : {}), ...(reference ? { reference } : {}), session: { onOpenChange: (open, details) => (hold && open ? details.cancel() : undefined) } });
+      const harness = app({ list, ...(container ? { container } : {}), ...(reference ? { reference } : {}), ...more, session: { onOpenChange: (open, details) => (hold && open ? details.cancel() : undefined) } });
       // The request's commit has not arrived yet, so C# has not answered it either.
       harness.popup.answering = false;
       const chosen: string[] = [];
@@ -3762,6 +3762,80 @@ describe('list navigation rows without a Base UI title (port)', () => {
         expect(chosen).toEqual(['item-1']);
       });
       expect(placement.highlightsFirst).toBe(false);
+    });
+
+    // The complete run of 2026-12-30: the bound of a Select's placement ran out before the list's script had come. The list took the placement's
+    // highlight as it attached, with no item registered yet, so none was highlighted, and the arrows chose the item before WebAssembly's.
+    describe('behind a placement that did not wait for the list', () => {
+      const placedFirst = (list: ListHarnessOptions['list'] = {}): ReturnType<typeof pending> & { placement: { awaited: () => boolean; highlightsFirst: boolean } } => {
+        const positioner = document.createElement('div');
+        document.body.append(positioner);
+        const all = pending({ mountsWhileClosed: true, focusItemOnOpen: false, ...list }, positioner, undefined, { lateItems: true, reportItems: true, itemAttributes: () => ({ role: 'option' }) });
+        const placement = { awaited: () => false, highlightsFirst: true };
+        setListPlacement(positioner, placement);
+        return { ...all, placement };
+      };
+
+      it('port: start at the first item once C# has registered the items', async () => {
+        const { harness, chosen, commit } = placedFirst();
+        fireClick(harness.reference);
+        keyDown(harness.reference, 'ArrowDown');
+        keyDown(harness.reference, 'Enter');
+        commit();
+        await settle();
+        harness.update({});
+        await settle();
+        expect(chosen).toEqual([]);
+
+        harness.applyOrder();
+        await waitFor(() => {
+          expect(chosen).toEqual(['item-1']);
+        });
+      });
+
+      it('port: without a key the first item is highlighted once the list has its order', async () => {
+        const { harness, commit, placement } = placedFirst();
+        fireClick(harness.reference);
+        commit();
+        await settle();
+        harness.update({});
+        await settle();
+        expect([harness.activeIndex, placement.highlightsFirst]).toEqual([null, true]);
+
+        harness.applyOrder();
+        await waitFor(() => {
+          expect([harness.activeIndex, placement.highlightsFirst]).toEqual([0, false]);
+        });
+      });
+
+      it('port: an item that turns out to be chosen keeps the place, and nothing is highlighted later', async () => {
+        const { harness, commit, placement } = placedFirst();
+        fireClick(harness.reference);
+        commit();
+        await settle();
+        harness.update({ selectedIndex: 2 });
+        harness.applyOrder();
+        await settle();
+        expect([harness.highlights.filter(({ index }) => index === 0), placement.highlightsFirst]).toEqual([[], false]);
+
+        harness.update({ selectedIndex: undefined });
+        await settle();
+        expect(harness.highlights.filter(({ index }) => index === 0)).toEqual([]);
+      });
+
+      it('port: an item that comes to a list that was empty when it was placed is not highlighted', async () => {
+        const { harness, commit, placement } = placedFirst();
+        harness.setItems([]);
+        fireClick(harness.reference);
+        commit();
+        await settle();
+        expect(placement.highlightsFirst).toBe(false);
+
+        harness.setItems(['one', 'two']);
+        harness.applyOrder();
+        await settle();
+        expect(harness.activeIndex).toBeNull();
+      });
     });
 
     it('port: after a press run on an open list that takes no placement, or already has a highlight', async () => {
