@@ -242,6 +242,8 @@ test.describe('what comes behind a choice made with Enter', () => {
   const press = (page: Page, place: Place): Promise<void> => page.mouse.click(middles[place], 520);
   /** What the page's controls heard, in order: the id, the event and its count. */
   const heard = (page: Page): Promise<string[]> => page.evaluate(() => (window as unknown as { heard: string[] }).heard);
+  /** The clicks on the native select left out: one is the press, and Chromium on Linux makes another for the Enter in its list. */
+  const besidesSizeClicks = (event: string): boolean => !event.startsWith('size click ');
 
   /** A page with controls of its own, on which an Enter has just chosen in a Combobox: on Server the page waits for C#. */
   async function choose(page: Page, mode: RenderMode, html: string, { delay = 100, shadow = '' } = {}): Promise<() => Promise<string[]>> {
@@ -310,10 +312,11 @@ test.describe('what comes behind a choice made with Enter', () => {
       // Firefox says nothing of its list.
       expect(await size.evaluate((select) => select.matches(':open'))).toBe(true);
     }
-    // The list finds the option by its letter in every engine.
+    // The list finds the option by its letter in every engine. The Enter closes it: Chromium on Linux tells of the choice only then.
     await page.keyboard.press('b');
+    await page.keyboard.press('Enter');
 
-    await expect.poll(async () => (await heard(page)).filter((event) => event !== 'size click 1')).toEqual(['reset click 1', 'size change']);
+    await expect.poll(async () => (await heard(page)).filter(besidesSizeClicks)).toEqual(['reset click 1', 'size change']);
     expect((await heard(page))[0]).toBe(mode === 'server' ? 'size click 1' : 'reset click 1');
     await expect(size).toHaveValue('b');
     await expect(size).toBeFocused();
@@ -339,7 +342,7 @@ test.describe('what comes behind a choice made with Enter', () => {
     await page.keyboard.press('Enter');
     await expect(size).toHaveValue('c');
 
-    await expect.poll(async () => (await heard(page)).filter((event) => event !== 'size click 1'), { timeout: 10_000 }).toEqual(['apply click 1', 'size change', 'reset click 1', 'size change']);
+    await expect.poll(async () => (await heard(page)).filter(besidesSizeClicks), { timeout: 10_000 }).toEqual(['apply click 1', 'size change', 'reset click 1', 'size change']);
     await expect(size).toHaveValue('c');
     await expect.poll(chosen).toEqual(['Oslo:item-press']);
   });
