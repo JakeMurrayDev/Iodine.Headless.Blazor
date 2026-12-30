@@ -516,6 +516,53 @@ public sealed class ComboboxItemPressTests : IDisposable
         int KeyAck() => test.Snap(test.ComboboxHandle, "update").Select(static call => JsonDocument.Parse((string)call.Arguments[0]!).RootElement).Select(static options => options.TryGetProperty("keyAck", out JsonElement ack) ? ack.GetInt32() : 0).DefaultIfEmpty().Max();
     }
 
+    [Theory(DisplayName = "port: on Server a press behind one that waits for the page's answer goes by its own answer, and each runs its command once")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [InlineData("yes", "yes", 0, "Save, Send")]
+    [InlineData(null, "yes", 0, "Send")]
+    [InlineData("yes", null, 0, "Save")]
+    [InlineData("yes", "yes", 1, "Save, Save")]
+    public async Task Each_press_goes_by_its_own_answer(string? first, string? second, int index, string expected)
+    {
+        await PressTwiceAsync(new(HasValue: false), first, second, index);
+
+        Assert.Equal(expected, string.Join(", ", clicked));
+    }
+
+    // The page shows the list until C# has closed it, so a double click is two presses there.
+    [Theory(DisplayName = "port: on Server a press behind a command that waited for the page's answer runs nothing where that command closed the list, as in WebAssembly")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [InlineData("yes", 1, "Save")]
+    [InlineData("yes", 0, "Save")]
+    [InlineData(null, 1, "Save")]
+    [InlineData(null, 0, "Send")]
+    public async Task A_press_behind_a_command_that_closes_the_list_runs_nothing(string? first, int index, string expected)
+    {
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = await PressTwiceAsync(new(HasValue: false, Popup: true), first, "yes", index);
+
+        Assert.Equal(expected, string.Join(", ", clicked));
+        Assert.False(screen.FindComponent<ComboboxRoot<string>>().Instance.Store.IsOpen);
+    }
+
+    [Theory(DisplayName = "port: on Server a press that waits for the page's answer runs its command once where the list has closed by then, and none where the page says no")]
+    [Trait("Requirement", "CMB-PTR-04")]
+    [InlineData("yes", "Save")]
+    [InlineData(null, "")]
+    public async Task A_press_waits_behind_a_list_that_closes(string? page, string expected)
+    {
+        JSRuntimeInvocationHandler<string?> answer = Question();
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = Screen<string>(["Send", "Save"], template: new(HasValue: false, Popup: true));
+        ComboboxStore<string> store = screen.FindComponent<ComboboxRoot<string>>().Instance.Store;
+        await screen.InvokeAsync(() => Press(IdOf(screen, 1), 1));
+        Task click = await ClickAheadAsync(screen, 1, ["Send", "Save"]);
+        await screen.InvokeAsync(() => store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.None, null)));
+        Assert.Equal((false, 0), (store.IsOpen, clicked.Count));
+        answer.SetResult(page);
+        await click;
+
+        Assert.Equal((expected, false), (string.Join(", ", clicked), store.IsOpen));
+    }
+
     [Fact(DisplayName = "port: on Server a click behind a command that waited for the page's answer doesn't wait until the application has saved the change")]
     [Trait("Requirement", "CMB-PTR-04")]
     [Trait("Coverage", "release-readiness")]
@@ -795,6 +842,24 @@ public sealed class ComboboxItemPressTests : IDisposable
         return click;
     }
 
+    // Two presses ahead of the page's answers, the first one on "Save". The page answers the second one first.
+    private async Task<IRenderedComponent<BusyScreen<IReadOnlyList<string>>>> PressTwiceAsync(Template<string> template, string? first, string? second, int index)
+    {
+        JSRuntimeInvocationHandler<string?>[] answers = [.. new[] { 1, 2 }.Select(number => test.ComboboxHandle.Setup<string?>("showsClicked", call => call.Arguments[0] is int asked && asked == number))];
+        IRenderedComponent<BusyScreen<IReadOnlyList<string>>> screen = Screen<string>(["Send", "Save"], template: template);
+        await screen.InvokeAsync(() => Press(IdOf(screen, 1), 1));
+        Task click = await ClickAheadAsync(screen, 1, ["Send", "Save"]);
+        await screen.InvokeAsync(() => Press(IdOf(screen, index), 2));
+        Task next = await ClickAheadAsync(screen, index, ["Send", "Save"], detail: 2);
+        Assert.Equal((1, 1, 0), (answers[0].Invocations.Count, answers[1].Invocations.Count, clicked.Count));
+        answers[1].SetResult(second);
+        await screen.InvokeAsync(static () => { });
+        Assert.Empty(clicked);
+        answers[0].SetResult(first);
+        await Task.WhenAll(click, next);
+        return screen;
+    }
+
     // Whether the item a press's click went to still shows what it did, which the test answers for the page.
     private JSRuntimeInvocationHandler<string?> Question() => test.ComboboxHandle.Setup<string?>("showsClicked", static _ => true);
 
@@ -821,7 +886,7 @@ public sealed class ComboboxItemPressTests : IDisposable
     {
         builder.OpenComponent<ComboboxRoot<T>>(0);
         builder.AddComponentParameter(1, nameof(ComboboxRoot<T>.DefaultOpen), true);
-        builder.AddComponentParameter(2, nameof(ComboboxRoot<T>.Inline), true);
+        builder.AddComponentParameter(2, nameof(ComboboxRoot<T>.Inline), template is not { Popup: true });
         builder.AddComponentParameter(3, nameof(ComboboxRoot<T>.IsItemEqualToValue), equal);
         builder.AddComponentParameter(4, nameof(ComboboxRoot<T>.Multiple), template?.Multiple ?? false);
         builder.AddComponentParameter(5, nameof(ComboboxRoot<T>.Grid), template?.Around == typeof(ComboboxRow));
@@ -840,9 +905,13 @@ public sealed class ComboboxItemPressTests : IDisposable
         {
             root.OpenComponent<ComboboxInput>(0);
             root.CloseComponent();
-            root.OpenComponent<ComboboxList<T>>(1);
-            root.AddComponentParameter(2, "ChildContent", Around(Items(items, typeof(ComboboxItem<T>), template), template?.Around));
-            root.CloseComponent();
+            RenderFragment list = content =>
+            {
+                content.OpenComponent<ComboboxList<T>>(0);
+                content.AddComponentParameter(1, "ChildContent", Around(Items(items, typeof(ComboboxItem<T>), template), template?.Around));
+                content.CloseComponent();
+            };
+            root.AddContent(1, template is { Popup: true } ? Around(Around(Around(list, typeof(ComboboxPopup)), typeof(ComboboxPositioner)), typeof(ComboboxPortal)) : list);
         }));
         builder.CloseComponent();
     };
@@ -906,7 +975,8 @@ public sealed class ComboboxItemPressTests : IDisposable
         Func<T, Task>? Run = null,
         bool ReadOnly = false,
         object? Chosen = null,
-        Func<Task>? Save = null);
+        Func<Task>? Save = null,
+        bool Popup = false);
 
     private sealed record Person(string Name, IReadOnlyList<string> Tags, int Seen)
     {

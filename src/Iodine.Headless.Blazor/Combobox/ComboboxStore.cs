@@ -1153,6 +1153,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
     public async Task RunItemClickAsync(int question, Func<Task> run)
     {
         Task<bool>? answer = question == 0 ? null : AskItemPress?.Invoke(question) ?? Task.FromResult(false);
+        bool open = IsOpen;
         Task before = ItemPressSettled;
         TaskCompletionSource settled = new();
         ItemPressSettled = settled.Task;
@@ -1160,7 +1161,9 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
         try
         {
             await before;
-            if (answer is null || await answer)
+
+            // Where the command ahead of this one has closed the popup, WebAssembly has no item left to press.
+            if ((!open || IsOpen || inputs.Inline) && (answer is null || await answer))
             {
                 running = run();
             }
