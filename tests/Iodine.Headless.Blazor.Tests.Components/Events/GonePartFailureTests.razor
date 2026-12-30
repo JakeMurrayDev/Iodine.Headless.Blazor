@@ -11,6 +11,7 @@
 
 @code {
     private const string Failure = "The save failed.";
+    private const string LaterFailure = "The confirmation failed.";
 
     private readonly RecordingLoggerFactory logs = new();
     private readonly TaskCompletionSource save = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -21,6 +22,12 @@
     {
         await save.Task;
         throw new InvalidOperationException(Failure);
+    }
+
+    private static async Task FailLaterAsync(Task answer)
+    {
+        await answer;
+        throw new InvalidOperationException(LaterFailure);
     }
 
     // The measure: Blazor climbs from the component that is gone to the boundary that was around it.
@@ -361,6 +368,169 @@
         await AssertReachesTheBoundaryOnceAsync(cut);
     }
 
+    public enum Handlers
+    {
+        MenuItemChange,
+        MenuItemClick,
+        MenuItemThrows,
+        DialogCloseChange,
+        ComboboxItemChange,
+        ComboboxItemClick,
+        ToggleChange,
+    }
+
+    // The fourth review of 2026-12-29, E5: the event waited for all of its callbacks before it told of any failure, so a
+    // confirmation nobody answers kept the failure of the save beside it from everybody.
+    [Theory(DisplayName = "port: a callback's failure reaches the error boundary while another callback of the same click still runs")]
+    [InlineData(Handlers.MenuItemChange)]
+    [InlineData(Handlers.MenuItemClick)]
+    [InlineData(Handlers.MenuItemThrows)]
+    [InlineData(Handlers.DialogCloseChange)]
+    [InlineData(Handlers.ComboboxItemChange)]
+    [InlineData(Handlers.ComboboxItemClick)]
+    [InlineData(Handlers.ToggleChange)]
+    [Trait("Requirement", "RND-EVT-02")]
+    [Trait("Requirement", "ADR16-8")]
+    public async Task A_failure_reaches_the_boundary_while_another_callback_still_runs(Handlers handlers)
+    {
+        TaskCompletionSource answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        ReportFailureProbes.RecordTransitions(JSInterop);
+        IRenderedComponent<SelectHost> cut = RenderLogged(TwoCallbacks(handlers, SaveAsync, () => answer.Task));
+
+        Task press = PressAsync(cut);
+        await AssertReachesTheBoundaryOnceAsync(cut);
+
+        await cut.InvokeAsync(answer.SetResult);
+        await press;
+        await AssertReachesTheBoundaryOnceAsync(cut);
+    }
+
+    public enum Left
+    {
+        Nothing,
+        Popup,
+        Menu,
+    }
+
+    // The first failure takes everything inside the boundary off the page, the part included.
+    [Theory(DisplayName = "port: a callback that fails after the first failure of its click is logged once, the boundary having taken the part off the page")]
+    [InlineData(Left.Nothing)]
+    [InlineData(Left.Popup)]
+    [Trait("Requirement", "RND-EVT-02")]
+    [Trait("Requirement", "ADR16-8")]
+    public async Task A_callback_that_fails_after_the_first_failure_is_logged_once(Left left)
+    {
+        TaskCompletionSource answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        BunitJSModuleInterop transitions = ReportFailureProbes.RecordTransitions(JSInterop);
+        IRenderedComponent<SelectHost> cut = RenderLogged(TwoCallbacks(Handlers.MenuItemChange, SaveAsync, () => FailLaterAsync(answer.Task)));
+
+        Task press = PressAsync(cut);
+        if (left == Left.Popup)
+        {
+            await CloseAsync(cut, transitions, "[data-testid=press]");
+        }
+
+        await AssertReachesTheBoundaryOnceAsync(cut);
+        await cut.InvokeAsync(answer.SetResult);
+        cut.WaitForAssertion(() => Assert.NotEmpty(LoggedFailures()), TimeSpan.FromSeconds(5));
+        await DrainAsync(cut);
+        await press;
+
+        Assert.Equal(LaterFailure, Assert.Single(LoggedFailures()));
+        Assert.Equal(Failure, Assert.Single(boundary.Errors).Message);
+        Assert.False(Renderer.UnhandledException.IsCompleted);
+    }
+
+    [Fact(DisplayName = "port: a callback that fails after the first failure of its click reaches the root's boundary once, the first having reached the one around the item")]
+    [Trait("Requirement", "RND-EVT-02")]
+    [Trait("Requirement", "ADR16-8")]
+    public async Task A_callback_that_fails_after_the_first_failure_reaches_the_roots_boundary()
+    {
+        TaskCompletionSource answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        RecordingErrorBoundary inner = null!;
+        ReportFailureProbes.RecordTransitions(JSInterop);
+        IRenderedComponent<SelectHost> cut = RenderLogged(@<RecordingErrorBoundary @ref="boundary">
+            <MenuRoot TPayload="int" DefaultOpen="true" OnOpenChange="@((ValueChangeEventArgs<bool> _) => FailLaterAsync(answer.Task))">
+                <MenuPortal><MenuPositioner><MenuPopup>
+                    <RecordingErrorBoundary @ref="inner">
+                        <MenuItem data-testid="press" @onclick="SaveAsync">Delete</MenuItem>
+                    </RecordingErrorBoundary>
+                </MenuPopup></MenuPositioner></MenuPortal>
+            </MenuRoot>
+        </RecordingErrorBoundary>);
+        RecordingErrorBoundary around = inner;
+
+        Task press = PressAsync(cut);
+        await cut.InvokeAsync(save.SetResult);
+        cut.WaitForAssertion(() => Assert.Equal(Failure, Assert.Single(around.Errors).Message), TimeSpan.FromSeconds(5));
+        Assert.Empty(boundary.Errors);
+
+        await cut.InvokeAsync(answer.SetResult);
+        cut.WaitForAssertion(() => Assert.NotEmpty(boundary.Errors), TimeSpan.FromSeconds(5));
+        await DrainAsync(cut);
+        await press;
+
+        Assert.Equal(LaterFailure, Assert.Single(boundary.Errors).Message);
+        Assert.Single(around.Errors);
+        Assert.Empty(LoggedFailures());
+        Assert.False(Renderer.UnhandledException.IsCompleted);
+    }
+
+    [Theory(DisplayName = "port: two callbacks of one click that fail in the same turn reach the error boundary as one failure that carries both")]
+    [InlineData(Left.Nothing)]
+    [InlineData(Left.Popup)]
+    [InlineData(Left.Menu)]
+    [Trait("Requirement", "RND-EVT-02")]
+    [Trait("Requirement", "ADR16-8")]
+    [Trait("Coverage", "release-readiness")]
+    public async Task Two_callbacks_that_fail_in_the_same_turn_reach_the_boundary_as_one(Left left)
+    {
+        BunitJSModuleInterop transitions = ReportFailureProbes.RecordTransitions(JSInterop);
+        IRenderedComponent<SelectHost> cut = RenderLogged(TwoCallbacks(Handlers.MenuItemChange, SaveAsync, SaveAsync));
+
+        Task press = PressAsync(cut);
+        if (left == Left.Popup)
+        {
+            await CloseAsync(cut, transitions, "[data-testid=press]");
+        }
+        else if (left == Left.Menu)
+        {
+            await HideAsync(cut, "[data-testid=press]");
+        }
+
+        await cut.InvokeAsync(save.SetResult);
+        cut.WaitForAssertion(() => Assert.NotEmpty(boundary.Errors), TimeSpan.FromSeconds(5));
+        await DrainAsync(cut);
+        await press;
+
+        AggregateException both = Assert.IsAssignableFrom<AggregateException>(Assert.Single(boundary.Errors));
+        Assert.Equal([Failure, Failure], both.InnerExceptions.Select(error => error.Message));
+        Assert.Empty(LoggedFailures());
+        Assert.False(Renderer.UnhandledException.IsCompleted);
+    }
+
+    [Theory(DisplayName = "port: a click whose callbacks all succeed ends with the last of them, and the page shows what each wrote after its wait")]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait("Requirement", "RND-EVT-02")]
+    [Trait("Coverage", "release-readiness")]
+    public async Task A_click_ends_with_the_last_of_its_callbacks(bool clickFirst)
+    {
+        ReportFailureProbes.RecordTransitions(JSInterop);
+        IRenderedComponent<TwoCallbacksPage> cut = Render<TwoCallbacksPage>();
+        (TaskCompletionSource first, string firstText) = clickFirst ? (cut.Instance.Click, "clicked") : (cut.Instance.Change, "changed");
+        (TaskCompletionSource second, string secondText) = clickFirst ? (cut.Instance.Change, "changed") : (cut.Instance.Click, "clicked");
+
+        Task press = cut.InvokeAsync(() => cut.Find("[data-testid=press]").ClickAsync(new MouseEventArgs()));
+        await cut.InvokeAsync(first.SetResult);
+        cut.WaitForAssertion(() => Assert.Equal(firstText, cut.Find("output").TextContent), TimeSpan.FromSeconds(5));
+        Assert.False(press.IsCompleted);
+
+        await cut.InvokeAsync(second.SetResult);
+        await press.WaitAsync(TimeSpan.FromSeconds(5), Xunit.TestContext.Current.CancellationToken);
+        cut.WaitForAssertion(() => Assert.Equal($"{firstText} {secondText}", cut.Find("output").TextContent), TimeSpan.FromSeconds(5));
+    }
+
     private IRenderedComponent<SelectHost> RenderLogged(RenderFragment fragment)
     {
         Services.AddSingleton<ILoggerFactory>(logs);
@@ -442,6 +612,54 @@
             </SelectRoot>
         }
     </RecordingErrorBoundary>;
+
+    // A part whose press runs two callbacks: one fails, the other is still at work.
+    private RenderFragment TwoCallbacks(Handlers handlers, Func<Task> failing, Func<Task> working) => @<RecordingErrorBoundary @ref="boundary">
+        @if (shown)
+        {
+            @switch (handlers)
+            {
+                case Handlers.MenuItemChange:
+                    @MenuItem(working, failing)
+                    break;
+                case Handlers.MenuItemClick:
+                    @MenuItem(failing, working)
+                    break;
+                case Handlers.MenuItemThrows:
+                    @MenuItem(working, static () => throw new InvalidOperationException(Failure))
+                    break;
+                case Handlers.DialogCloseChange:
+                    <DialogRoot TPayload="int" DefaultOpen="true" OnOpenChange="@((ValueChangeEventArgs<bool> _) => failing())">
+                        <DialogPortal><DialogPopup>
+                            <DialogClose data-testid="press" @onclick="working">Save</DialogClose>
+                        </DialogPopup></DialogPortal>
+                    </DialogRoot>
+                    break;
+                case Handlers.ComboboxItemChange:
+                    @ComboboxItem(working, failing)
+                    break;
+                case Handlers.ComboboxItemClick:
+                    @ComboboxItem(failing, working)
+                    break;
+                default:
+                    <Toggle data-testid="press" OnPressedChange="@((ValueChangeEventArgs<bool> _) => failing())" @onclick="working">Bold</Toggle>
+                    break;
+            }
+        }
+    </RecordingErrorBoundary>;
+
+    private RenderFragment MenuItem(Func<Task> onClick, Func<Task> onOpenChange) => @<MenuRoot TPayload="int" DefaultOpen="true" OnOpenChange="@((ValueChangeEventArgs<bool> _) => onOpenChange())">
+        <MenuPortal><MenuPositioner><MenuPopup>
+            <MenuItem data-testid="press" @onclick="onClick">Delete</MenuItem>
+        </MenuPopup></MenuPositioner></MenuPortal>
+    </MenuRoot>;
+
+    private RenderFragment ComboboxItem(Func<Task> onClick, Func<Task> onValueChange) => @<ComboboxRoot TValue="string" DefaultOpen="true" OnValueChange="@((ValueChangeEventArgs<string> _) => onValueChange())">
+        <ComboboxInput />
+        <ComboboxPortal><ComboboxPositioner><ComboboxPopup><ComboboxList TValue="string">
+            <ComboboxItem TValue="string" Value="@("a")" data-testid="press" @onclick="onClick">a</ComboboxItem>
+        </ComboboxList></ComboboxPopup></ComboboxPositioner></ComboboxPortal>
+    </ComboboxRoot>;
 
     private RenderFragment MenuWithItem(Func<Task> onClick) => @<RecordingErrorBoundary @ref="boundary">
         @if (shown)

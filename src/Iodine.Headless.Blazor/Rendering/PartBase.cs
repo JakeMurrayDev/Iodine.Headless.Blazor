@@ -467,7 +467,7 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IHandleAfter
     /// <remarks>The part re-renders only when it calls <see cref="ComponentBase.StateHasChanged"/> itself, so a canceled request or a handler on a disabled part renders nothing; an exception, synchronous or from the returned task, routes through <see cref="ComponentBase.DispatchExceptionAsync"/> so error boundaries keep working, and so does a failure of the rest of a consumer change callback that the handler's requests did not wait for.</remarks>
     Task IHandleEvent.HandleEventAsync(EventCallbackWorkItem item, object? arg)
     {
-        ConsumerTasks.ScopeMark mark = ConsumerTasks.Open();
+        ConsumerTasks.ScopeMark mark = ConsumerTasks.Open(this);
         Task task;
         Task? rests;
         try
@@ -486,8 +486,9 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IHandleAfter
         if (rests is not null)
         {
             // Re-review item 2: the handler's failure and the rests' join first and are dispatched once, as one
-            // ConsumerFailures when both fail, because an error boundary disposes this part at the first exception.
-            return AwaitAndDispatchAsync(ConsumerTasks.JoinAsync(new[] { task, rests }));
+            // ConsumerFailures when both fail, because an error boundary disposes this part at the first exception. What still
+            // runs at the first failure is observed for this part, so a handler that runs long holds no failure back.
+            return AwaitAndDispatchAsync(ConsumerTasks.JoinAsync([task, rests], this));
         }
 
         return task.IsCompletedSuccessfully ? Task.CompletedTask : AwaitAndDispatchAsync(task);

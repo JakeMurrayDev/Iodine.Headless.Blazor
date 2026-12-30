@@ -44,6 +44,9 @@ internal static partial class ConsumerTasks
     private static SynchronizationContext? s_scopeContext;
 
     [ThreadStatic]
+    private static IConsumerTaskOwner? s_scopeOwner;
+
+    [ThreadStatic]
     private static IConsumerTaskOwner? s_owner;
 
     [ThreadStatic]
@@ -59,13 +62,15 @@ internal static partial class ConsumerTasks
         s_owner is { } owner && ReferenceEquals(s_ownerContext, SynchronizationContext.Current) ? owner : null;
 
     /// <summary>Opens a scope that belongs to the current synchronization context.</summary>
+    /// <param name="owner">The part whose event it is, which is told what fails after the first failure, or <see langword="null"/> to wait for every task.</param>
     /// <returns>The mark to pass to <see cref="Close"/>.</returns>
-    public static ScopeMark Open()
+    public static ScopeMark Open(IConsumerTaskOwner? owner = null)
     {
         SynchronizationContext? context = SynchronizationContext.Current;
-        ScopeMark mark = new(s_deferred?.Count ?? 0, s_depth, s_scopeContext);
+        ScopeMark mark = new(s_deferred?.Count ?? 0, s_depth, s_scopeContext, s_scopeOwner);
         s_depth = s_depth > 0 && ReferenceEquals(s_scopeContext, context) ? s_depth + 1 : 1;
         s_scopeContext = context;
+        s_scopeOwner = owner;
         return mark;
     }
 
@@ -73,12 +78,15 @@ internal static partial class ConsumerTasks
     /// <param name="mark">The mark <see cref="Open"/> returned.</param>
     /// <returns>
     /// <see langword="null"/> when no task was deferred in the scope; otherwise, a task that completes when every deferred
-    /// task has, surfacing their failures (several as one <see cref="ConsumerFailures"/>).
+    /// task has, or, in a scope with an owner, at the first failure, surfacing their failures (several as one
+    /// <see cref="ConsumerFailures"/>).
     /// </returns>
     public static Task? Close(ScopeMark mark)
     {
+        IConsumerTaskOwner? owner = s_scopeOwner;
         s_depth = mark.Depth;
         s_scopeContext = mark.Context;
+        s_scopeOwner = mark.Owner;
         List<Task>? deferred = s_deferred;
         if (deferred is null || deferred.Count <= mark.Count)
         {
@@ -86,7 +94,7 @@ internal static partial class ConsumerTasks
         }
 
         int count = deferred.Count - mark.Count;
-        Task joined = count == 1 ? deferred[mark.Count] : JoinAsync(deferred.GetRange(mark.Count, count));
+        Task joined = count == 1 ? deferred[mark.Count] : JoinAsync(deferred.GetRange(mark.Count, count), owner);
         deferred.RemoveRange(mark.Count, count);
         return joined;
     }
@@ -375,6 +383,34 @@ internal static partial class ConsumerTasks
         cancellation?.Throw();
     }
 
+    // The fourth review of 2026-12-29, E5: a handler that awaits an answer runs for as long as nobody gives it, so the failure of
+    // the callback beside it does not wait for it (ADR 05 Amendments 2026-12-30).
+    /// <summary>Awaits <paramref name="tasks"/> until every one has completed or one has failed, and surfaces their failures.</summary>
+    /// <param name="tasks">The tasks.</param>
+    /// <param name="late">The owner that is told what fails after the first failure, or <see langword="null"/> to wait for every task.</param>
+    /// <returns>A task that ends as that of <see cref="JoinAsync(IReadOnlyList{Task})"/>, for the tasks that have completed by then.</returns>
+    internal static async Task JoinAsync(List<Task> tasks, IConsumerTaskOwner? late)
+    {
+        if (late is not null)
+        {
+            while (!tasks.Exists(static task => task.IsFaulted) && tasks.FindAll(static task => !task.IsCompleted) is { Count: > 0 } pending)
+            {
+                await Task.WhenAny(pending);
+            }
+
+            if (tasks.Exists(static task => !task.IsCompleted))
+            {
+                // What fails in the same turn joins this failure: an error boundary disposes the part at the first exception.
+                await Task.Yield();
+                List<Task> running = tasks.FindAll(static task => !task.IsCompleted);
+                tasks.RemoveAll(running.Contains);
+                running.ForEach(task => Observe(task, late));
+            }
+        }
+
+        await JoinAsync(tasks);
+    }
+
     private static Task Start(Func<Func<Task>, Task> invokeAsync, Func<Task> work)
     {
         try
@@ -438,7 +474,8 @@ internal static partial class ConsumerTasks
     /// <param name="Count">The number of deferred tasks when the scope opened.</param>
     /// <param name="Depth">The depth of the scope it was opened inside.</param>
     /// <param name="Context">The synchronization context of the scope it was opened inside.</param>
-    internal readonly record struct ScopeMark(int Count, int Depth, SynchronizationContext? Context);
+    /// <param name="Owner">The owner of the scope it was opened inside.</param>
+    internal readonly record struct ScopeMark(int Count, int Depth, SynchronizationContext? Context, IConsumerTaskOwner? Owner);
 
     /// <summary>The owner and its context that <see cref="EnterOwner"/> replaced.</summary>
     /// <param name="Owner">The previous owner.</param>
