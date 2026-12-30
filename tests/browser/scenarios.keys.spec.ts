@@ -120,7 +120,7 @@ const rows: [List, string, Ending, string[]][] = [
   ['menu', 'Enter Escape ArrowDown ArrowUp ArrowUp Enter', { ran: 'two', twice: true }, LATE],
   ['file', 'Enter ArrowRight Escape ArrowLeft Enter Enter', { ran: 'new' }, LATE],
   ['chips', 'l Enter l Escape ArrowUp Enter', { ran: 'Paris', open: 'reopened' }, EVERY_ON_SERVER],
-  ['combobox', 'b Enter b ArrowDown Enter', { ran: /^(Berlin)?$/ }, LATE],
+  ['combobox', 'b Enter b ArrowDown Enter', { ran: /^(Berlin)?$/ }, LATEST],
   // The closing list gives the input back the text of its value, which has none.
   ['combobox', 'b ArrowDown Escape Enter', { text: '' }, []],
   ['autocomplete', 'b ArrowDown Escape Enter', { text: 'b' }, []],
@@ -198,7 +198,7 @@ test.describe('behind an Escape, after the exit', () => {
       ['combobox', /^(Bergen|Berlin)$/, OPENS.closed],
       ['chips', /^Bergen$/, OPENS.again],
     ] as const) {
-      test(`${list}: b ArrowDown Escape ArrowDown ArrowDown Enter, ${pace} ms a key, ${delay} ms one way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      test(`${list}: b ArrowDown Escape ArrowDown ArrowDown Enter, ${pace} ms a key, ${delay} ms one way`, { tag: list === 'chips' && delay === 0 ? '@coverage' : '@coverage-wasm' }, async ({ page, mode }) => {
         test.skip(mode === 'wasm' && delay > 0, 'no circuit');
         const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay });
         await popupScripts(page);
@@ -332,7 +332,7 @@ test.describe('an Escape on the list opened again', () => {
         ['ArrowDown shown Escape Escape', kept],
         ['ArrowDown shown Escape closed Escape', cleared],
       ] as const) {
-        test(`${list}: b ArrowDown Enter closed, then ${keys}, ${delay} ms one way`, { tag: '@coverage' }, async ({ page, mode }) => {
+        test(`${list}: b ArrowDown Enter closed, then ${keys}, ${delay} ms one way`, { tag: delay === 0 ? '@coverage' : [] }, async ({ page, mode }) => {
           test.skip(mode === 'wasm' && delay > 0, 'no circuit');
           const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay });
           await popupScripts(page);

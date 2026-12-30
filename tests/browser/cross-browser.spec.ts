@@ -306,7 +306,8 @@ test.describe('text composition', () => {
 });
 
 // Each engine acts on a key itself in its own way: which events make a click, and whether one a script made does (ADR 04 Amendments 2026-12-29, "a key
-// released once the submission has gone" and "an arrow key on a plain radio behind a submission").
+// released once the submission has gone" and "an arrow key on a plain radio behind a submission"). 1.0.0-rc.2 holds no submission and has these right; the
+// base holds one since pull request 559, and they came with it.
 test.describe("the browser's own keys behind a submission that waits", () => {
   /** A form whose number was edited and submitted, with C#'s answer still to come on Server. */
   async function submitted(page: Page, mode: RenderMode): Promise<void> {
@@ -328,7 +329,7 @@ test.describe("the browser's own keys behind a submission that waits", () => {
   }
 
   for (const [released, ms] of [['before', 50], ['after', 900]] as const) {
-    test(`port: a Space clicks a button once, released ${released} the submission has gone`, { tag: '@coverage' }, async ({ page, mode }) => {
+    test(`port: a Space clicks a button once, released ${released} the submission has gone`, { tag: released === 'before' ? '@coverage' : '@coverage-wasm' }, async ({ page, mode }) => {
       await submitted(page, mode);
       const own = page.getByTestId('set');
       // Safari's Tab passes buttons by.
@@ -343,7 +344,7 @@ test.describe("the browser's own keys behind a submission that waits", () => {
     });
   }
 
-  test('port: an arrow key moves the choice of plain radios', { tag: '@coverage' }, async ({ page, mode }) => {
+  test('port: an arrow key moves the choice of plain radios', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
     await submitted(page, mode);
     await page.locator('#one').focus();
 
@@ -355,7 +356,7 @@ test.describe("the browser's own keys behind a submission that waits", () => {
 
   // ADR 04 Amendments 2026-12-29, "a script's own click behind a submission". The link is gone before the submission is.
   for (const address of ['data', 'blob']) {
-    test(`port: a script saves a file with a link it adds, clicks and removes: a ${address} address`, { tag: '@coverage' }, async ({ page, mode }) => {
+    test(`port: a script saves a file with a link it adds, clicks and removes: a ${address} address`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
       await submitted(page, mode);
 
       const saved = page.waitForEvent('download', { timeout: 3_000 });

@@ -261,7 +261,7 @@ test('port: number: End 7, the submit button and a submission the application as
 });
 
 // ADR 04 Amendments 2026-12-30, "a submission a waiting press makes": the draft waited as a press behind the plain button, and then went last.
-test("port: number: End 7, the submit button, a plain button, the draft's and a submission the application asks for: the form sends them in this order", { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+test("port: number: End 7, the submit button, a plain button, the draft's and a submission the application asks for: the form sends them in this order", { tag: '@coverage' }, async ({ page, mode }) => {
   const sent = await editNumber(page, mode, 'case=number', 400);
 
   for (const id of ['submit', 'plain', 'draft']) {
@@ -321,7 +321,7 @@ test("port: number: End 7 Enter and a press a script makes as a whole on a Selec
 
 // ADR 04 Amendments 2026-12-29, "a submission asked for inside itself": a press the page holds and makes again comes before the timer of the first
 // one on a busy computer. The page's clock stands still here instead.
-test('port: number: a press on the submit button behind one that something stopped sends the number', { tag: '@coverage' }, async ({ page, mode }) => {
+test('port: number: a press on the submit button behind one that something stopped sends the number', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
   const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
   await page.clock.install();
   await page.goto(`/${mode}/form-comparison?case=number`);

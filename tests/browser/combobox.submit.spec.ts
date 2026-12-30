@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { delayCircuit, delayCircuitMessages } from './helpers';
+import { delayCircuit, delayCircuitMessages, markOf } from './helpers';
 import { recorded } from './combobox.helpers';
 import { expect, test } from './helpers/test';
 
@@ -73,7 +73,8 @@ for (const [query, steps, sent, heard, inRc2, frameMs, only] of rows) {
       continue;
     }
     const root = Object.entries(query).map(([name, value]) => `${name}=${value}`).join(' ') || 'one value';
-    test(`port: ${root}: ${steps}: the form sends "${sent}": ${pace} ms a step, ${delay} ms each way${frameMs === undefined ? '' : ', messages joined'}`, { tag: pace === inRc2 ? '@coverage' : '@coverage-wasm' }, async ({ page, mode }) => {
+    const title = `port: ${root}: ${steps}: the form sends "${sent}": ${pace} ms a step, ${delay} ms each way${frameMs === undefined ? '' : ', messages joined'}`;
+    test(title, { tag: markOf(title, pace === inRc2 ? '@coverage' : '@coverage-wasm') }, async ({ page, mode }) => {
       if (mode === 'server') {
         await (frameMs === undefined ? delayCircuit(page, delay) : delayCircuitMessages(page, delay, 'no message has this text', 0, frameMs));
       }

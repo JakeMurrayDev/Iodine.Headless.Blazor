@@ -165,7 +165,7 @@ function recordShown(element: Element): string[] {
 // ADR 04 Amendments 2026-12-30, "the parts beside the popup hear of a close the application keeps". The popup stayed, and its backdrop, or the
 // Drawer's viewport with the popup in it, was hidden.
 for (const family of ['dialog', 'drawer']) {
-  test(`port: a kept ${family} opened and closed in one render, and kept by the application, stays with all its parts until Unmount()`, async ({ page, mode }) => {
+  test(`port: a kept ${family} opened and closed in one render, and kept by the application, stays with all its parts until Unmount()`, { tag: '@coverage' }, async ({ page, mode }) => {
     const fixture = await gotoPopupFixture(page, mode, 'popup-unseen-open', { case: family, retainEveryClose: true });
     await pressControl(page.locator('[data-once]'));
     await staysUntilUnmount(page, fixture);

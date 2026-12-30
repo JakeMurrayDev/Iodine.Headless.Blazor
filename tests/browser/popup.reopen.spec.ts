@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { delayCircuit } from './helpers';
+import { delayCircuit, markOf } from './helpers';
 import { expect, test } from './helpers/test';
 import { pointOf, tapAt } from './helpers/touch';
 
@@ -410,8 +410,13 @@ const TO_THE_EDGE: typeof REOPENED = [
   ['Select', { case: 'select' }, 'l ArrowDown Home Enter', { open: false, ran: 'Lima:none Bern:item-press' }],
 ];
 
-// These 1.0.0-rc.2 has right on Server too (ADR 11 Amendments 2026-12-01); every other row on WebAssembly alone.
+// These the base has right on Server at every speed (ADR 11 Amendments 2026-12-01); every other row on WebAssembly, and at the speeds `markOf` lists.
 const RIGHT_BEFORE = new Set([
+  'Dialog: Enter Escape Shift+Tab',
+  'Dialog: Enter Escape Tab Space',
+  'Menu: Enter ~ @trigger Tab Space',
+  'Menu: Enter ~ Escape Tab Space',
+  'Menubar: Enter ~ @trigger Tab Space',
   'Menu: Enter ~ Shift+Tab Shift+Tab Tab Enter',
   'Menubar: Enter ~ Shift+Tab ArrowUp Enter',
   'Menu: Enter ~ Shift+Tab Shift+Tab a b ArrowLeft c',
@@ -492,7 +497,7 @@ type Press = (page: Page, at: { x: number; y: number }) => Promise<void>;
 function define([name, query, steps, ending]: (typeof REOPENED)[number], speeds: readonly (readonly [number, number])[], press: Press, late?: string, tag: string | string[] = '@coverage-wasm', lateMs = 600): void {
   for (const [pace, delay] of speeds) {
     const title = `port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way${late === undefined ? '' : `, the ${late.replace('+', ' and then the ')} script late`}`;
-    test(title, { tag }, async ({ page, mode, browserName }) => {
+    test(title, { tag: markOf(press === tapAt ? `with a finger › ${title}` : title, tag) }, async ({ page, mode, browserName }) => {
       test.skip(press === tapAt && browserName !== 'chromium', 'the DevTools protocol makes the touches');
       for (const [index, script] of (late?.split('+') ?? []).entries()) {
         await page.route(new RegExp(`/js/${script}[.][^/]*js$`), async (route) => {
@@ -690,7 +695,7 @@ const BEFORE_LIST: typeof REOPENED = [
   ['Menu with a filter', { case: 'menu-filter' }, '@trigger l Enter', { open: true, text: 'l' }],
 ];
 for (const row of BEFORE_LIST) {
-  define(row, [[30, 50], [75, 50]], click, 'composite', []);
+  define(row, [[30, 50], [75, 50]], click, 'composite', [], 1_200);
 }
 // The same with the script of the Select's Positioner, which hears the clicks on the items and places the list.
 for (const row of BEFORE_LIST.filter(([title]) => title === 'Select')) {

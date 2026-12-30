@@ -1,5 +1,5 @@
 import { type Locator, type Route } from '@playwright/test';
-import { delayCircuit, expect, fixtureUrl, gotoFixture, holdCircuit, test, type Page, type RenderMode } from './helpers';
+import { delayCircuit, expect, fixtureUrl, gotoFixture, holdCircuit, markOf, test, type Page, type RenderMode } from './helpers';
 import { center, gotoCombobox, recorded } from './combobox.helpers';
 import { openChangeCompletes, openChanges, pressControl, settle } from './suites/popupFixture';
 
@@ -175,7 +175,8 @@ test.describe('<Autocomplete.Root />', () => {
     { listMode: 'both', paces: [15, 40, 75, 130], chosen: 'Bergen' },
   ]) {
     for (const pace of paces) {
-      test(`port: mode="${listMode}" with autoHighlight: b, Backspace, ArrowDown and Enter ${pace} ms apart choose ${chosen} and submit nothing, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      const title = `port: mode="${listMode}" with autoHighlight: b, Backspace, ArrowDown and Enter ${pace} ms apart choose ${chosen} and submit nothing, 50 ms each way`;
+      test(title, { tag: markOf(title, '@coverage-wasm') }, async ({ page, mode }) => {
         if (mode === 'server') {
           await delayCircuit(page, 50);
         }
@@ -204,7 +205,8 @@ test.describe('<Autocomplete.Root />', () => {
   // the completion is on the page before the Escape, nothing waits behind the letter, and the letter typed right after the
   // Escape still types at once (ADR 04 Amendments 2026-12-20, issue 540): a gap that predates this fix, not a title here.
   for (const pace of [35, 75]) {
-    test(`port: mode="both" with autoHighlight: l, Escape, l and Enter ${pace} ms apart choose Lille and submit nothing, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const title = `port: mode="both" with autoHighlight: l, Escape, l and Enter ${pace} ms apart choose Lille and submit nothing, 50 ms each way`;
+    test(title, { tag: markOf(title, '@coverage-wasm') }, async ({ page, mode }) => {
       if (mode === 'server') {
         await delayCircuit(page, 50);
       }

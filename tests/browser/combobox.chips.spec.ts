@@ -1,5 +1,5 @@
 import { type Locator } from '@playwright/test';
-import { delayCircuit, expect, test, type Page, type RenderMode } from './helpers';
+import { delayCircuit, expect, markOf, test, type Page, type RenderMode } from './helpers';
 import { settle } from './suites/popupFixture';
 import { fire, gotoCombobox, moveTo, recorded, type FixtureOptions } from './combobox.helpers';
 
@@ -778,7 +778,8 @@ test.describe('port: the keys and presses on chips with and without a @key', () 
     const withKey = keyed ? 'with' : 'without';
     for (const [pace, delay] of [[20, 50], [120, 50], [400, 50]] as const) {
       for (const [lefts, left, focused] of [[2, ['Bern', 'Oslo'], 'Oslo'], [4, ['Lima', 'Elis'], 'Lima']] as const) {
-        test(`port: two Deletes behind ${lefts} ArrowLefts remove that chip and the next one ${withKey} a @key: ${pace} ms a key, ${delay} ms each way`, { tag: keyed || lefts === 2 ? '@coverage-wasm' : [] }, async ({ page, mode }) => {
+        const title = `port: two Deletes behind ${lefts} ArrowLefts remove that chip and the next one ${withKey} a @key: ${pace} ms a key, ${delay} ms each way`;
+        test(title, { tag: markOf(title, keyed || lefts === 2 ? '@coverage-wasm' : []) }, async ({ page, mode }) => {
           await open(page, mode, delay, keyed);
           await page.getByTestId('input').focus();
           for (const key of [...Array.from({ length: lefts }, () => 'ArrowLeft'), 'Delete', 'Delete']) {

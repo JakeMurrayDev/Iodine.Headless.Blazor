@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { busyCircuit, droppingCircuit, expect, stallingCircuit, test, waitForSwipeArea, type DroppingCircuit, type StallingCircuit } from './helpers';
+import { busyCircuit, droppingCircuit, expect, markOf, stallingCircuit, test, waitForSwipeArea, type DroppingCircuit, type StallingCircuit } from './helpers';
 import { openScenario, popupScripts } from './scenarios.helpers';
 import { gotoPopupFixture } from './suites/popupFixture';
 
@@ -478,7 +478,8 @@ for (const [name, opening] of [
   ['a dialog', 'dialog'],
 ] as const) {
   for (const after of [150, 350, 500, 800]) {
-    test(`port: ${name} works after the connection dropped ${after} ms into its opening`, async ({ page }) => {
+    const title = `port: ${name} works after the connection dropped ${after} ms into its opening`;
+    test(title, { tag: markOf(title, []) }, async ({ page }) => {
       const circuit = await open(page, opening === 'dialog' ? 'scenario-overlays' : 'scenario-keys');
       const popup = opening === 'dialog' ? page.getByRole('dialog', { name: 'New project' }) : shown(page);
       const openIt = async (): Promise<void> => {
@@ -507,7 +508,7 @@ for (const [name, opening] of [
 }
 
 // Issue 550: an edit the connection took is sent again, and the app takes it once.
-test('port: the text typed into an Input reaches the app after the connection took it', async ({ page }) => {
+test('port: the text typed into an Input reaches the app after the connection took it', { tag: '@coverage' }, async ({ page }) => {
   const circuit = await droppingCircuit(page, DELAY);
   await page.goto('/server/input-showcase', { waitUntil: 'commit' });
   await expect(page.locator('[data-fixture="input-showcase"][data-interactive="true"]')).toBeVisible();
@@ -867,6 +868,22 @@ for (const behind of ['a choice', 'a submission'] as const) {
   });
 }
 
+/** Cuts the connection for longer, until the page has just sent its lost report in vain: it does so again two seconds later. */
+async function cutUntilSentInVain(page: Page, circuit: DroppingCircuit): Promise<void> {
+  await circuit.cut();
+  await expect(page.locator('#components-reconnect-modal')).toBeVisible();
+  // Blazor's next attempt waits here until the page has just sent the digit in vain once more.
+  let letThrough: (() => void) | undefined;
+  await page.route(/_blazor\/negotiate/, async (route) => {
+    await new Promise<void>((resolve) => (letThrough = resolve));
+    await route.continue();
+  });
+  await expect.poll(() => letThrough !== undefined, { timeout: 10_000 }).toBe(true);
+  await page.waitForEvent('pageerror', (error) => error.message.includes('Cannot send data'));
+  letThrough!();
+  await page.waitForFunction(() => document.querySelector('#components-reconnect-modal')?.checkVisibility() !== true);
+}
+
 // ADR 21 Amendments 2026-12-30, "a lost edit comes ahead of what the person does next". The page sends a report without an answer again every two
 // seconds, and each time in vain while the connection is away; the press comes right behind one of those. The person has left the field before: a
 // later report of the field, as of a focus that leaves, settles the lost one.
@@ -886,18 +903,7 @@ for (const away of ['shortly', 'for longer'] as const) {
     if (away === 'shortly') {
       await circuit.drop();
     } else {
-      await circuit.cut();
-      await expect(page.locator('#components-reconnect-modal')).toBeVisible();
-      // Blazor's next attempt waits here until the page has just sent the digit in vain once more.
-      let letThrough: (() => void) | undefined;
-      await page.route(/_blazor\/negotiate/, async (route) => {
-        await new Promise<void>((resolve) => (letThrough = resolve));
-        await route.continue();
-      });
-      await expect.poll(() => letThrough !== undefined, { timeout: 10_000 }).toBe(true);
-      await page.waitForEvent('pageerror', (error) => error.message.includes('Cannot send data'));
-      letThrough!();
-      await page.waitForFunction(() => document.querySelector('#components-reconnect-modal')?.checkVisibility() !== true);
+      await cutUntilSentInVain(page, circuit);
     }
     await page.getByTestId('set').click();
 
@@ -924,7 +930,7 @@ test("port: number: a digit the connection took, and a press on the field's own 
   circuit.lose('report');
   await page.keyboard.press('7');
   await page.waitForTimeout(600);
-  await circuit.drop();
+  await cutUntilSentInVain(page, circuit);
   await page.getByTestId('increment').click();
 
   await expect(input).toHaveValue('48');

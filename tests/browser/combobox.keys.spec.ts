@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { delayCircuit, stallingCircuit, waitForPositioned, writeClipboard } from './helpers';
+import { delayCircuit, markOf, stallingCircuit, waitForPositioned, writeClipboard } from './helpers';
 import { recorded } from './combobox.helpers';
 import { expect, test, type RenderMode } from './helpers/test';
 import { pointOf, tapAt } from './helpers/touch';
@@ -167,7 +167,8 @@ async function endsAs(page: Page, fixture: Locator, ending: Ending, quietMs: num
 
 for (const [root, keys, ending] of rows) {
   for (const [pace, delay] of [[15, 50], [130, 50], [75, 100]] as const) {
-    test(`port: ${root}: ${keys}: ${pace} ms a key, ${delay} ms each way`, { tag: tagOf(`${root}: ${keys}`) }, async ({ page, mode }) => {
+    const title = `port: ${root}: ${keys}: ${pace} ms a key, ${delay} ms each way`;
+    test(title, { tag: markOf(title, tagOf(`${root}: ${keys}`)) }, async ({ page, mode }) => {
       if (mode === 'server') {
         await delayCircuit(page, delay);
       }
@@ -181,7 +182,8 @@ for (const [root, keys, ending] of rows) {
 // During its exit animation a letter meets the closing popup, as in Base UI, and opens it again; the Enter behind it waits for the
 // first match of the new text, which C# highlights a round trip after the list is there.
 for (const [pace, delay] of [[15, 50], [75, 100]] as const) {
-  test(`port: mode="list" with autoHighlight, with an exit animation: l Escape l Enter chooses the first match: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+  const title = `port: mode="list" with autoHighlight, with an exit animation: l Escape l Enter chooses the first match: ${pace} ms a key, ${delay} ms each way`;
+  test(title, { tag: markOf(title, '@coverage-wasm') }, async ({ page, mode }) => {
     if (mode === 'server') {
       await delayCircuit(page, delay);
     }
@@ -210,7 +212,8 @@ const EXITS: [boolean, string, string[], string | null][] = [
 ];
 for (const [fades, steps, values, text] of EXITS) {
   for (const [pace, delay] of [[50, 50], [90, 50], [90, 100], [110, 100]] as const) {
-    test(`port: Combobox with its input in a popup ${fades ? 'that fades out' : 'without an exit animation'}: ${steps}: ${pace} ms a key, ${delay} ms each way`, { tag: fades && steps === 'l Escape b' ? '@coverage' : '@coverage-wasm' }, async ({ page, mode }) => {
+    const title = `port: Combobox with its input in a popup ${fades ? 'that fades out' : 'without an exit animation'}: ${steps}: ${pace} ms a key, ${delay} ms each way`;
+    test(title, { tag: markOf(title, fades && steps === 'l Escape b' ? '@coverage' : '@coverage-wasm') }, async ({ page, mode }) => {
       if (mode === 'server') {
         await delayCircuit(page, delay);
       }
@@ -235,7 +238,8 @@ for (const [fades, steps, values, text] of EXITS) {
 // left; without a `@key` Blazor then gives the button the next chip.
 for (const keyed of [true, false]) {
   for (const [pace, delay] of [[30, 100], [150, 100], [400, 50]] as const) {
-    test(`port: the remove buttons of two chips ${keyed ? 'with' : 'without'} a @key, pressed one after the other, remove those chips: ${pace} ms a press, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const title = `port: the remove buttons of two chips ${keyed ? 'with' : 'without'} a @key, pressed one after the other, remove those chips: ${pace} ms a press, ${delay} ms each way`;
+    test(title, { tag: markOf(title, '@coverage-wasm') }, async ({ page, mode }) => {
       if (mode === 'server') {
         await delayCircuit(page, delay);
       }
@@ -684,7 +688,8 @@ for (const [pace, delay] of [[15, 50], [130, 50], [75, 100]] as const) {
     ['Combobox with autoHighlight', { autoHighlight: 'true' }, 'Oslo'],
     ['Combobox of several values with autoHighlight', { case: 'chips', autoHighlight: 'true' }, 'Oslo'],
   ] as const) {
-    test(`port: ${root}: l Backspace ArrowDown Enter Tab chooses and moves on: ${speed}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const title = `port: ${root}: l Backspace ArrowDown Enter Tab chooses and moves on: ${speed}`;
+    test(title, { tag: markOf(title, '@coverage-wasm') }, async ({ page, mode }) => {
       await slow(page, mode);
       const fixture = await open(page, mode, combobox({ ...query, ...(root.includes('several') ? {} : BEHIND) }));
       await type(page, 'l Backspace ArrowDown Enter Tab', pace);
@@ -724,7 +729,8 @@ for (const [pace, delay] of [[15, 50], [130, 50], [75, 100]] as const) {
 
     // The form's reset is the last word, by the mouse and by the keyboard.
     for (const by of ['a click on', 'Tab to and Space on'] as const) {
-      test(`port: ${keys}, then ${by} the form's reset leaves no value: ${speed}`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      const title = `port: ${keys}, then ${by} the form's reset leaves no value: ${speed}`;
+      test(title, { tag: markOf(title, '@coverage-wasm') }, async ({ page, mode }) => {
         await slow(page, mode);
         const fixture = await open(page, mode, combobox(BEHIND));
         const box = (await page.getByTestId('reset').boundingBox())!;
@@ -779,7 +785,8 @@ for (const [pace, delay] of [[90, 50], [150, 50], [90, 100], [150, 100]] as cons
     // The press can open the list again before C# has given the text back, and the list is then the text's, as during an exit animation.
     ['l Escape, a press on the Trigger, ArrowDown Enter', ['l Escape', 'press', 'ArrowDown Enter'], ['Bern', 'Oslo']],
   ] as const) {
-    test(`port: ${name} chooses from the list that opens: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const title = `port: ${name} chooses from the list that opens: ${pace} ms a key, ${delay} ms each way`;
+    test(title, { tag: markOf(title, '@coverage-wasm') }, async ({ page, mode }) => {
       if (mode === 'server') {
         await delayCircuit(page, delay);
       }
@@ -963,7 +970,8 @@ async function compose(page: Page, text: string): Promise<void> {
 
 for (const [name, root, steps, ending] of [...REOPENED, ...SELECTED, ...LEFT, ...CLEARED, ...REMOVED, ...EMPTIED, ...PRESSED, ...ESCAPED, ...SHORTCUTS, ...INSIDE, ...COMPOSED]) {
   for (const [pace, delay] of [[75, 50], [150, 50], [90, 100], [220, 100]] as const) {
-    test(`port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: tagOf(`${name}: ${steps}`) }, async ({ page, mode, browserName }) => {
+    const title = `port: ${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`;
+    test(title, { tag: markOf(title, tagOf(`${name}: ${steps}`)) }, async ({ page, mode, browserName }) => {
       test.skip(/[\^+](?=[^\x00-\x7f])/.test(steps) && browserName !== 'chromium', 'the DevTools protocol makes the text');
       if (mode === 'server') {
         await delayCircuit(page, delay);
@@ -1043,7 +1051,8 @@ test('port: Combobox with a Clear: the click behind a cleared choice highlights 
 // The same comparison (ADR 04 Amendments 2026-12-24, "the keys behind an emptied text start from the chosen item"): C# answered the text before
 // it had highlighted the chosen item again, so the arrow started from no item, and the Enter took the chosen one out.
 for (const [pace, delay] of [[30, 50], [75, 50], [90, 50], [105, 50], [90, 100], [180, 100]] as const) {
-  test(`port: the arrow behind a text that empties the open list of a Combobox with Bern chosen moves on from Bern: ${pace} ms a key, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+  const title = `port: the arrow behind a text that empties the open list of a Combobox with Bern chosen moves on from Bern: ${pace} ms a key, ${delay} ms each way`;
+  test(title, { tag: markOf(title, '@coverage-wasm') }, async ({ page, mode }) => {
     if (mode === 'server') {
       await delayCircuit(page, delay);
     }
@@ -1093,7 +1102,8 @@ test.describe('port: a tap behind keys that wait', () => {
   test.use({ hasTouch: true });
   for (const [name, root, steps, ending] of TAPPED) {
     for (const [pace, delay] of [[75, 50], [150, 50], [90, 100], [220, 100]] as const) {
-      test(`${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode, browserName }) => {
+      const title = `${name}: ${steps}: ${pace} ms a step, ${delay} ms each way`;
+      test(title, { tag: markOf(title, '@coverage-wasm') }, async ({ page, mode, browserName }) => {
         test.skip(browserName !== 'chromium', 'the DevTools protocol makes the touches');
         if (mode === 'server') {
           await delayCircuit(page, delay);
