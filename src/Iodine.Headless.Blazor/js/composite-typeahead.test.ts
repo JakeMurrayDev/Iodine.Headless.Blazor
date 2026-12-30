@@ -8,7 +8,7 @@
 // does not activate while typing (design point 2 (c)).
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { attach as attachButton } from './button';
-import { listHoldsChoice } from './composite';
+import { endListPlacement, listHoldsChoice, setListPlacement } from './composite';
 import { resetFocusManagerState } from './focus-manager';
 import { awaitsTypeahead, resetInteractionsForTest } from './interactions';
 import { resetFrameScheduler } from './transitions';
@@ -889,11 +889,133 @@ describe('typeahead before the list attaches (port)', () => {
     });
   });
 
+  // ADR 04 Amendments 2026-12-30, "a press elsewhere while keys wait behind a close": the keys the list held run in order, and one of them closes it. Those
+  // behind it wait for that close, and ran where the focus was by then, on what the person had pressed: an Enter sent its form.
+  describe.each(MODES)('a press elsewhere while a list still holds keys, on %s', (_, synchronous) => {
+    /** Presses the keys on a closed Select whose list opens for them, then an element elsewhere or the list's own, and types there, before the list is placed. */
+    async function pressElsewhere(keys: string[], on: 'input' | 'button' | 'div' | 'trigger' | 'item', typed: string[] = [], cancels = false): Promise<{ heard: string[]; open: boolean[]; focus: string }> {
+      vi.useFakeTimers({ shouldAdvanceTime: false });
+      let attaches = false;
+      const reference = document.createElement('button');
+      reference.id = 'trigger';
+      const form = document.createElement('form');
+      const elsewhere = document.createElement(on === 'trigger' || on === 'item' ? 'div' : on);
+      elsewhere.id = 'elsewhere';
+      if (elsewhere instanceof HTMLButtonElement) {
+        elsewhere.type = 'button';
+      }
+      form.append(elsewhere, document.createElement('button'));
+      // With a container of its own the list waits for the test to place it.
+      const container = document.createElement('div');
+      container.append(reference);
+      document.body.append(container, form);
+      const heard: string[] = [];
+      elsewhere.addEventListener('keydown', (event) => heard.push((event as KeyboardEvent).key));
+      elsewhere.addEventListener('click', () => heard.push('click'));
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        heard.push('submit');
+      });
+      const harness = menu({
+        reference,
+        container,
+        synchronous,
+        items: SELECT_ITEMS,
+        list: { typeahead: { resetMs: 750, skip: 'attribute' }, mountsWhileClosed: true },
+        attaches: () => attaches,
+        session: {
+          onOpenChange: (open, details) => {
+            if (cancels && details.reason === 'escape-key') {
+              details.cancel();
+              return;
+            }
+            queueMicrotask(render);
+            if (!open) {
+              setTimeout(() => {
+                if (document.activeElement === document.body || harness.floating?.contains(document.activeElement) === true) {
+                  reference.focus();
+                }
+              }, 10);
+            }
+          },
+        },
+      });
+      const render = (): void => {
+        harness.floating?.toggleAttribute('data-open', harness.popup.open);
+        harness.floating?.toggleAttribute('data-closed', !harness.popup.open);
+        harness.floating?.toggleAttribute('hidden', !harness.popup.open);
+      };
+      harness.popup.updateSession({ session: { dismiss: {} } });
+      attachButton(reference, JSON.stringify({ native: true, disabled: false, composite: false }), createFakeTwin({ synchronous }).twin);
+      reference.focus();
+      for (const key of keys) {
+        const down = keyDown(reference, key);
+        if (key === 'Enter' && !down.defaultPrevented) {
+          reference.click();
+        }
+        await vi.advanceTimersByTimeAsync(50);
+      }
+      // The list comes, and opens for the first of the keys; the rest wait for its placement.
+      attaches = true;
+      harness.forceMount();
+      render();
+      await vi.advanceTimersByTimeAsync(50);
+      expect([harness.popup.open, listHoldsChoice(reference)]).toEqual([true, true]);
+
+      const pressed = on === 'trigger' ? reference : on === 'item' ? harness.item(1) : elsewhere;
+      const press = (type: string): boolean =>
+        pressed.dispatchEvent(new (type.startsWith('pointer') ? PointerEvent : MouseEvent)(type, { bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 }));
+      press('pointerdown');
+      press('mousedown');
+      if (on === 'div') {
+        (document.activeElement as HTMLElement).blur();
+      } else {
+        pressed.focus();
+      }
+      ['pointerup', 'mouseup', 'click'].forEach(press);
+      for (const key of typed) {
+        keyDown(document.activeElement!, key);
+      }
+      setListPlacement(harness.floating!, { awaited: () => false, highlightsFirst: false });
+      endListPlacement(harness.floating!);
+      await vi.advanceTimersByTimeAsync(10_000);
+      return { heard, open: harness.popup.changes.map(({ open }) => open), focus: document.activeElement === harness.item(0) ? 'first item' : document.activeElement!.id };
+    }
+
+    it.each([
+      ['a text field in a form', 'input', 'elsewhere'],
+      ['a button', 'button', 'elsewhere'],
+      ['the page', 'div', 'trigger'],
+    ] as const)('port: on %s: the keys behind an Escape among them do not run there, and the list ends closed', async (_name, on, focus) => {
+      expect(await pressElsewhere(['b', 'Enter', 'Escape', 'Enter'], on)).toEqual({ heard: ['click'], open: [true, false], focus });
+    });
+
+    it('port: on a text field: what is typed there runs there, in order, and nothing of the keys before the press', async () => {
+      expect(await pressElsewhere(['b', 'Enter', 'Escape', 'Enter'], 'input', ['x', 'y'])).toEqual({ heard: ['click', 'x', 'y'], open: [true, false], focus: 'elsewhere' });
+    });
+
+    it('port: on a text field: a Tab among the keys takes the focus from it no more', async () => {
+      expect(await pressElsewhere(['b', 'Enter', 'Tab', 'Enter'], 'input')).toEqual({ heard: ['click'], open: [true, false], focus: 'elsewhere' });
+    });
+
+    it('port: on a text field: the list is asked to close again where the application refuses the close of the Escape', async () => {
+      expect(await pressElsewhere(['b', 'Enter', 'Escape', 'Enter'], 'input', [], true)).toEqual({ heard: ['click'], open: [true, false, false], focus: 'elsewhere' });
+    });
+
+    it('port: not elsewhere but on an item: the Enter behind the Escape opens the list again', async () => {
+      expect(await pressElsewhere(['b', 'Enter', 'Escape', 'Enter'], 'item')).toEqual({ heard: [], open: [true, false, true], focus: 'first item' });
+    });
+
+    it('port: not elsewhere but on the trigger: the press closes the list, and no key opens it again', async () => {
+      expect(await pressElsewhere(['b', 'Enter', 'Escape', 'Enter'], 'trigger')).toEqual({ heard: [], open: [true, false], focus: 'trigger' });
+    });
+  });
+
   // A menu's popup goes from the page, and where its focus manager is not there yet the focus is back on the trigger some tasks later. A key
   // between the two would be the page's, and the next ones would go on in a menu it never opened.
   describe('on WebAssembly the keys a menu held, with one among them that closes it', () => {
-    /** Runs the keys on a menu whose popup comes late, and tells what each met. An Enter on an item chooses it; `answers` runs what C# makes of that. */
-    async function run(keys: string[], returned: number | null, { latePopup = false, answers = (close: () => void): void => close() } = {}): Promise<{ met: string[]; open: boolean }> {
+    /** Runs the keys on a menu whose popup comes late, and tells what each met. An Enter on an item chooses it; `answers` runs what C# makes of that. With `leaves` a press on the page's text follows them. */
+    async function run(keys: string[], returned: number | null, { latePopup = false, leaves = false, answers = (close: () => void): void => close() } = {}): Promise<{ met: string[]; open: boolean }> {
       vi.useFakeTimers({ shouldAdvanceTime: false });
       let attaches = false;
       const harness = menu({
@@ -916,6 +1038,13 @@ describe('typeahead before the list attaches (port)', () => {
       for (const key of keys) {
         keyDown(harness.reference, key);
       }
+      if (leaves) {
+        const text = document.createElement('p');
+        document.body.append(text);
+        ['pointerdown', 'mousedown'].forEach((type) => text.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 })));
+        harness.reference.blur();
+        ['pointerup', 'mouseup', 'click'].forEach((type) => text.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, composed: true, button: 0, detail: 1 })));
+      }
       const met: string[] = [];
       const onKey = ({ key, target }: KeyboardEvent): void => {
         met.push(`${key} ${target === harness.reference ? 'trigger' : target === document.body ? 'page' : (target as Element).textContent!}`);
@@ -930,6 +1059,9 @@ describe('typeahead before the list attaches (port)', () => {
       document.addEventListener('keydown', onKey, true);
       attaches = true;
       harness.setOpen(true);
+      if (leaves && latePopup && harness.floating !== null) {
+        harness.popup.attachFloating(harness.floating);
+      }
       await vi.advanceTimersByTimeAsync(1_000);
       document.removeEventListener('keydown', onKey, true);
       return { met, open: harness.popup.open };
@@ -963,6 +1095,23 @@ describe('typeahead before the list attaches (port)', () => {
       expect(await run(['ArrowDown', 'Enter', 'ArrowDown', 'Enter'], 20, { answers: () => {} })).toEqual({
         met: ['ArrowDown Apple', 'Enter Banana', 'ArrowDown Banana', 'Enter Cherry'],
         open: true,
+      });
+    });
+
+    // The popup judges the press once it is there, and the list can run its keys before that.
+    it.each([
+      ['an Escape', 'popup', ['ArrowDown', 'Escape', 'Enter'], ['ArrowDown Apple', 'Escape Banana']],
+      ['an Escape', 'list', ['ArrowDown', 'Escape', 'Enter'], ['ArrowDown Apple', 'Escape Banana']],
+      ['an Enter that chooses', 'popup', ['ArrowDown', 'Enter', 'Enter'], ['ArrowDown Apple', 'Enter Banana']],
+      ['an Enter that chooses', 'list', ['ArrowDown', 'Enter', 'Enter'], ['ArrowDown Apple', 'Enter Banana']],
+    ])('port: the keys behind %s do not run where a press on the page came behind them, before the menu: its %s attaches first', async (_, first, keys, met) => {
+      expect(await run(keys, 20, { leaves: true, latePopup: first === 'list' })).toEqual({ met, open: false });
+    });
+
+    it.each(['popup', 'list'])('port: a press on the page before the menu closes it, where the application keeps it open behind an Enter: its %s attaches first', async (first) => {
+      expect(await run(['ArrowDown', 'Enter', 'ArrowDown', 'Enter'], 20, { leaves: true, latePopup: first === 'list', answers: () => {} })).toEqual({
+        met: ['ArrowDown Apple', 'Enter Banana'],
+        open: false,
       });
     });
 

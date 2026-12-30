@@ -32,6 +32,7 @@ import {
   acquireSession,
   awaitsFocusManager,
   awaitsInitialFocus,
+  awaitsJudgement,
   expectTypedOpen,
   getSession,
   isDialogSession,
@@ -5352,9 +5353,17 @@ function runHeldKeys(state: ListState, session: InteractionSession, expired: boo
 }
 
 function runKeys(state: ListState, session: InteractionSession, held: readonly HeldKey[], expired: boolean): void {
+  // ADR 04 Amendments 2026-12-30, "a press elsewhere while keys wait behind a close": what the person did last, behind all of the keys. The ones
+  // that wait for a close would run on what was pressed, and a Tab would take the focus from it. A press from before the popup was there closes
+  // the list once the popup judges it.
+  const leave = held.at(-1)?.closes ?? (awaitsJudgement(session) ? () => {} : undefined);
   for (const [position, key] of held.entries()) {
     if (!state.handles.has(key.handle)) {
       continue;
+    }
+    if (leave !== undefined && key.event.key === TAB) {
+      leave();
+      return;
     }
     const trigger = expired ? null : silentSubmenuTrigger(state, key.event);
     if (trigger !== null) {
@@ -5396,7 +5405,10 @@ function runKeys(state: ListState, session: InteractionSession, held: readonly H
       endTypeaheadSearch(state);
     }
     const rest = held.slice(position + 1);
-    if ((isAnsweredLater(key.event) || key.event.key === TAB) && holdBehindEscape(doc, rest.map(({ event }) => event))) {
+    if ((isAnsweredLater(key.event) || key.event.key === TAB) && holdBehindEscape(doc, leave === undefined ? rest.map(({ event }) => event) : [])) {
+      if (rest.length > 0) {
+        leave?.();
+      }
       return;
     }
     if (key.event.key === TAB && isOutside(state, activeElement(doc))) {

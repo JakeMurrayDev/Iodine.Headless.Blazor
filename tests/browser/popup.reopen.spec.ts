@@ -580,6 +580,55 @@ for (const row of BEFORE_FOCUS_MANAGER) {
   define(row, [[30, 50], [75, 50]], click, 'focus-manager', [], 1_200);
   define(row, [[150, 50]], click, 'focus-manager', row[2].includes('Escape') ? '@coverage-server' : [], 1_200);
 }
+// ADR 04 Amendments 2026-12-30, "a press elsewhere while keys wait behind a close": the list holds the keys until its scripts are there, and one of them
+// closes it. The Enter behind that one met what the person had pressed meanwhile: it sent the form, or opened the list again.
+for (const [name, list, steps, late, shown, ran] of [
+  ['Select', 'select', 'l Enter Escape Enter', 'select', true, 'Lima:none'],
+  ['Select', 'select', 'ArrowDown ArrowDown Enter Enter', 'select', false, 'Oslo:item-press'],
+  ['Menu', 'menu', 'Enter ArrowDown Enter Enter', 'focus-manager', false, 'Open'],
+] as const) {
+  for (const target of ['other', 'plain', 'text'] as const) {
+    const title = `port: ${name}: ${steps}, then a press on "${target}" ${shown ? `in the open list, before the ${late} script` : 'before the list is there'}: no key runs there, the list ends closed`;
+    test(title, async ({ page, mode }) => {
+      const releases = new Map<string, () => void>();
+      for (const script of ['portal', late]) {
+        const released = new Promise<void>((resolve) => releases.set(script, resolve));
+        await page.route(new RegExp(`/js/${script}[.][^/]*js$`), async (route) => {
+          await released;
+          await route.continue();
+        });
+      }
+      await page.goto(`/${mode}/form-comparison?case=${list}`);
+      const fixture = page.locator('[data-fixture="form-comparison"][data-interactive="true"][data-attached="true"]');
+      await expect(fixture).toBeAttached();
+      await page.evaluate(() => {
+        document.addEventListener('keydown', ({ key, target: on }) => {
+          if (/^(other|plain)$/.test((on as Element).getAttribute('data-testid') ?? '')) {
+            document.body.dataset['heard'] = `${document.body.dataset['heard'] ?? ''}${key}`;
+          }
+        }, true);
+      });
+      await page.waitForTimeout(300);
+      const trigger = page.getByTestId('trigger');
+      await trigger.focus();
+      for (const step of steps.split(' ')) {
+        await page.keyboard.press(step);
+      }
+      if (shown) {
+        releases.get('portal')!();
+        await expect(page.getByRole('listbox')).toBeVisible();
+      }
+      const { x, y } = await pointOf(page.getByTestId(target));
+      await page.mouse.click(x, y);
+      await page.waitForTimeout(300);
+      releases.forEach((release) => release());
+      await page.waitForTimeout(2_000);
+
+      await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+      expect([await fixture.getAttribute(list === 'menu' ? 'data-clicks' : 'data-value-changes'), await fixture.getAttribute('data-saved'), await page.evaluate(() => document.body.dataset['heard'])]).toEqual([ran, null, undefined]);
+    });
+  }
+}
 // The same, where the script comes in the list's next open: the close before it turned the focus manager off, and the focus left the list.
 test('port: Select: a list open again as its focus manager\'s script comes keeps the focus and its keys', async ({ page, mode }) => {
   let release = (): void => {};

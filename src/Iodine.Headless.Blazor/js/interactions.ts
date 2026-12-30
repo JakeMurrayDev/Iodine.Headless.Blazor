@@ -3609,8 +3609,13 @@ export function awaitsCloseAt(element: Element): boolean {
   return false;
 }
 
-// Whether a press on the page, made before the popup attached, has still to be judged by it, which can close it.
-function awaitsJudgement(record: SessionRecord): boolean {
+/**
+ * Whether a press on the page, made before the popup attached, has still to be judged by it, which can close it.
+ * @param session The session.
+ * @returns `true` until then.
+ */
+export function awaitsJudgement(session: InteractionSession): boolean {
+  const record = session as SessionRecord;
   return (record.slots.get('dismiss') as DismissState | undefined)?.pendingPresses.some(({ event }) => isPressOutside(record, event)) === true;
 }
 
