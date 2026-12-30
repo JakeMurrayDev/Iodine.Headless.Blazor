@@ -194,7 +194,7 @@ public sealed partial class TabsRoot<TValue> : PartBase<TabsRootState>, IControl
     {
         base.OnInitialized();
         panelList = new CompositeListBehavior(JSRuntime, IdGenerator, StateHasChanged);
-        context = new TabsRootContext<TValue>(valueState!.IsControlled, RequestAsync, ValidateAsync) { PanelList = panelList.Context, ValueState = valueState };
+        context = new TabsRootContext<TValue>(valueState!.IsControlled, RequestAsync, ValidateAsync) { PanelList = panelList.Context, ValueState = valueState, FailureOwner = this };
         context.AddListener(contextChanged);
     }
 

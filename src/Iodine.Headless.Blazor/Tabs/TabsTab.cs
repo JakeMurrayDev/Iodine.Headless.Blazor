@@ -156,6 +156,9 @@ public sealed partial class TabsTab<TValue> : PartBase<TabsTabState>
     /// <inheritdoc />
     protected override bool UsesGeneratedId => true;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => root?.FailureOwner;
+
     // For the fixtures (tests/Iodine.Headless.Blazor.Fixtures.Client): a browser test waits for the button module's listeners.
     /// <summary>Gets a task that completes when the tab's button behavior is attached to its element.</summary>
     /// <value>A task that completes after the first interactive render has attached it.</value>

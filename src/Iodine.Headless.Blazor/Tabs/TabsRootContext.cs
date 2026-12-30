@@ -29,6 +29,10 @@ internal abstract class TabsRootContext
     /// <value>Fixed at the root's first parameter set.</value>
     public bool Controlled { get; }
 
+    // ADR 05 Amendments 2026-12-30.
+    /// <summary>Gets the root, which takes the failure of a tab that has left the page.</summary>
+    public IConsumerTaskOwner? FailureOwner { get; init; }
+
     /// <summary>Gets the axis along which the tabs are laid out.</summary>
     /// <value>The root's orientation.</value>
     public Orientation Orientation { get; private set; }
