@@ -566,6 +566,54 @@ define(['Menu', { case: 'menu' }, 'Enter ArrowDown Escape Enter', { open: true, 
 // Without its focus manager C# asks for the return of the focus once the popup has gone.
 define(['Menu', { case: 'menu' }, 'ArrowDown ArrowDown Escape ArrowDown ArrowDown Enter', { open: false, ran: 'Open' }], [[30, 50], [75, 50]], click, 'portal+focus-manager', [], 1_200);
 define(['Menu with a filter', { case: 'menu-filter' }, 'ArrowDown Enter', { open: false, ran: 'Bern', focus: 'trigger' }], [[30, 50], [75, 50], [150, 50]], click, 'focus-manager', []);
+// ADR 04 Amendments 2026-12-30, "the focus a popup gives back before its focus manager's script has come": the focus was on the page's body until then,
+// and the first keys behind the close were lost. The rest opened the menu again and ran another item.
+const BEFORE_FOCUS_MANAGER: typeof REOPENED = [
+  ['Menu', { case: 'menu' }, 'Enter ArrowDown Enter Enter ArrowDown Enter', { open: false, ran: 'Open Open' }],
+  ['Menu', { case: 'menu' }, 'ArrowDown ArrowDown Escape ArrowDown ArrowDown Enter', { open: false, ran: 'Open' }],
+  ['Menu', { case: 'menu' }, 'ArrowDown ArrowDown Enter Tab', { open: false, ran: 'Open', focus: 'check' }],
+  ['Menubar', { case: 'menubar' }, 'ArrowDown ArrowDown Enter ArrowDown ArrowDown Enter', { open: false, ran: 'Open Open' }],
+  ['Select', { case: 'select' }, 'l Enter ArrowDown Enter Enter ArrowDown Enter', { open: false, ran: 'Lima:none Lisbon:item-press Bergen:item-press' }],
+  ['Select', { case: 'select' }, 'Enter ArrowDown Enter Tab', { open: false, ran: 'Oslo:item-press', focus: 'check' }],
+];
+for (const row of BEFORE_FOCUS_MANAGER) {
+  define(row, [[30, 50], [75, 50]], click, 'focus-manager', [], 1_200);
+  define(row, [[150, 50]], click, 'focus-manager', row[2].includes('Escape') ? '@coverage-server' : [], 1_200);
+}
+// The same, where the script comes in the list's next open: the close before it turned the focus manager off, and the focus left the list.
+test('port: Select: a list open again as its focus manager\'s script comes keeps the focus and its keys', async ({ page, mode }) => {
+  let release = (): void => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route(/\/js\/focus-manager[.][^/]*js$/, async (route) => {
+    await released;
+    await route.continue();
+  });
+  await page.goto(`/${mode}/form-comparison?case=select`);
+  const fixture = page.locator('[data-fixture="form-comparison"][data-interactive="true"][data-attached="true"]');
+  await expect(fixture).toBeAttached();
+  const trigger = page.getByTestId('trigger');
+  await trigger.focus();
+  const first = page.getByRole('option', { name: 'Bern' });
+  await page.keyboard.press('Enter');
+  await expect(first).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(first).toBeFocused();
+
+  const came = page.waitForResponse(/\/js\/focus-manager[.][^/]*js$/);
+  release();
+  await came;
+  await page.waitForTimeout(500);
+
+  await expect(first).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(trigger).toBeFocused();
+  await expect(fixture).toHaveAttribute('data-value-changes', 'Oslo:item-press');
+});
 // ADR 04 Amendments 2026-12-25, "the keys behind the click that opens a menu, before its focus manager attaches": the trigger has the focus until
 // then. It lost some of the menu's keys, its bar acted on Home and End, and an Enter closed the menu.
 const BEHIND_CLICK: typeof REOPENED = [

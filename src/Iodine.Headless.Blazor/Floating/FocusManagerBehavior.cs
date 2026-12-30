@@ -89,6 +89,10 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
 
     private bool IsUntrappedTypeableCombobox => inputs.TypeableComboboxAnchor && inputs.InitialFocus is { } focus && focus.TryGetValue(out bool move) && !move;
 
+    private bool PortalIsThere => portal is not null && PopupPortalContext.WhenMoveSent(portal).IsCompleted;
+
+    private bool ReturnsBeforeImport => PortalIsThere && twin is { IsImported: false };
+
     /// <summary>Gets or sets the context of the portal the popup is rendered inside.</summary>
     /// <value>The cascaded context, or <see langword="null"/> outside any portal. Set it before <see cref="SetInputs"/>.</value>
     public PopupPortalContext? Portal
@@ -158,7 +162,7 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
             closedUnattached = false;
             shownUnattached = false;
             (FocusManagerOptions options, TwinReferences? references, _) = Build();
-            _ = ReturnFocusThenDisposeAsync(new FocusManagerTwin(jsRuntime), shownElement, options, references);
+            _ = ReturnFocusThenDisposeAsync(CreateReturnTwin(), shownElement, options, references);
         }
 
         if (current is not null)
@@ -202,14 +206,16 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
         inputs = next;
         changed = true;
         Publish();
+        ReturnFocusBeforeImport();
         if (handle is not null)
         {
             _ = PushAsync();
         }
-        else if (attachSent && !next.Open && twin is { SendsByElement: true })
+        else if (attachSent && !next.Open && twin is { SendsByElement: true } && !ReturnsBeforeImport)
         {
             // Only a close needs it: its removal can overtake the attach's answer. A change while the popup stays open
-            // follows the answer, as before (the Select list's open focus relies on that order).
+            // follows the answer, as before (the Select list's open focus relies on that order). Where the focus is back already, the
+            // close would reach the handle in the popup's next open.
             _ = PushByElementAsync();
         }
     }
@@ -482,6 +488,22 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
             // The module could not load: the attach failed with it, and nothing in the page manages the focus.
         }
     }
+
+    // ADR 04 Amendments 2026-12-30, "the focus a popup gives back before its focus manager's script has come": Base UI returns the focus in the close's
+    // commit. A popup that stays mounted has no other moment for it.
+    private void ReturnFocusBeforeImport()
+    {
+        if (closedUnattached && ReturnsBeforeImport)
+        {
+            closedUnattached = false;
+            (FocusManagerOptions options, TwinReferences? references, _) = Build();
+            _ = ReturnFocusThenDisposeAsync(CreateReturnTwin(), shownElement, options, references);
+        }
+    }
+
+    // The portal's script brings the focus manager's code along, and a popup is seen only once it has moved the portal. The module of its own name can
+    // come later, and the keys pressed until then went to the page's body.
+    private FocusManagerTwin CreateReturnTwin() => PortalIsThere ? new(jsRuntime, FocusManagerTwin.PortalModule) : new(jsRuntime);
 
     private static async Task ReturnFocusThenDisposeAsync(FocusManagerTwin owner, ElementReference? popup, FocusManagerOptions options, TwinReferences? references)
     {

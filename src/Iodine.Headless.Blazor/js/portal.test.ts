@@ -29,7 +29,7 @@ vi.mock('./platform', async (importOriginal) => {
   };
 });
 
-const { attach, getPortalState } = await import('./portal');
+const { attach, getPortalState, returnFocus } = await import('./portal');
 const { attachTarget } = await import('./twin');
 
 interface RenderedPortal {
@@ -524,5 +524,17 @@ describe('the outside guards and the focus inside a non-modal portal', () => {
 
     expect(app.content.hasAttribute('tabindex')).toBe(false);
     expect(app.content.hasAttribute('data-tabindex')).toBe(false);
+  });
+});
+
+// ADR 04 Amendments 2026-12-30, "the focus a popup gives back before its focus manager's script has come".
+describe('returnFocus', () => {
+  it('port: gives the focus back to the trigger of a closed popup, as the focus manager\'s module does', async () => {
+    document.body.innerHTML = '<button id="trigger">Open</button>';
+
+    returnFocus(JSON.stringify({ domReferenceId: 'trigger' }));
+    await Promise.resolve();
+
+    expect(document.activeElement?.id).toBe('trigger');
   });
 });

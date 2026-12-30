@@ -15,9 +15,13 @@ namespace Iodine.Headless.Blazor.Interop;
 /// of the page while it is open.
 /// </summary>
 /// <param name="jsRuntime">The runtime of the part's circuit or WebAssembly application.</param>
-internal sealed class FocusManagerTwin(IJSRuntime jsRuntime)
-    : TwinBase<FocusManagerTwin, FocusManagerOptions>(jsRuntime, LibraryModule("focus-manager"), IodineJsonContext.Default.FocusManagerOptions)
+/// <param name="module">The module's name; <see cref="PortalModule"/> for a twin that only returns the focus.</param>
+internal sealed class FocusManagerTwin(IJSRuntime jsRuntime, string module = "focus-manager")
+    : TwinBase<FocusManagerTwin, FocusManagerOptions>(jsRuntime, LibraryModule(module), IodineJsonContext.Default.FocusManagerOptions)
 {
+    /// <summary>Represents the module that exports <see cref="ReturnFocusAsync"/>'s function too, and is there once a portal has moved.</summary>
+    public const string PortalModule = "portal";
+
     /// <summary>Represents the restoration literal that restores no focus.</summary>
     public const string RestoreNone = "none";
 

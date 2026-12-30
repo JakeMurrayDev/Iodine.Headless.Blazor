@@ -45,6 +45,9 @@ import {
   keyedAttach,
 } from './twin';
 
+// ADR 04 Amendments 2026-12-30, "the focus a popup gives back before its focus manager's script has come": C# calls it here, as this module is there.
+export { returnFocus } from './focus-manager';
+
 /** The options of a `portal` handle; mirrors `PortalOptions` in C#. */
 export interface PortalOptions extends TwinOptions {
   /** The index of the container in the references: an element or a node a script holds. */

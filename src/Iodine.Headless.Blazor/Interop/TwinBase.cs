@@ -55,6 +55,10 @@ internal abstract class TwinBase<[DynamicallyAccessedMembers(DynamicallyAccessed
     /// <value><see langword="false"/> by default: the part moves the handles on its old element to its new one.</value>
     internal bool FollowsElement { get; init; }
 
+    /// <summary>Gets a value indicating whether the module is imported.</summary>
+    /// <value><see langword="true"/> once the import has answered.</value>
+    internal bool IsImported => module is { IsCompletedSuccessfully: true };
+
     /// <inheritdoc />
     /// <remarks>
     /// Disposes every live handle, the .NET object reference and, where the twin imported the module for itself, the module
