@@ -312,6 +312,8 @@ export const EXCLUSIONS: readonly Exclusion[] = [
       'dialog.spec.ts': [
         'allows controlling the open state and active trigger programmatically',
         'port: returns focus to the panel toggle when a detached dialog trigger in the closed panel unmounted',
+        'port: returns the focus to the button that opened the popup, though it was pressed closed as soon as it showed, under a 60 ms one-way circuit delay on Server',
+        "port: returns the focus to the button that opened the popup, though it was pressed closed before the focus manager's script had come",
       ],
       'focus-manager.spec.ts': [
         'port: a disabled manager has no inside guards and moves no focus',
@@ -326,6 +328,8 @@ export const EXCLUSIONS: readonly Exclusion[] = [
         'allows controlling the open state and active trigger programmatically',
         'closes as soon as focus leaves the popup on pointer down outside',
         'port: a real press on a focusable outside element closes once, with focus-out',
+        'port: returns the focus to the button that opened the popup, though it was pressed closed as soon as it showed, under a 60 ms one-way circuit delay on Server',
+        "port: returns the focus to the button that opened the popup, though it was pressed closed before the focus manager's script had come",
         'returns focus to the previous element when the trigger unmounts while open',
       ],
     },
@@ -543,10 +547,9 @@ export const EXCLUSIONS: readonly Exclusion[] = [
   },
   {
     on: ['webkit'],
-    mode: 'wasm',
     kind: 'harness',
     reason:
-      "A dispatched touch is no press to WebKit, so a script's focus after it stays `:focus-visible`: the bar opens the tapped trigger's menu by focus, as after a key, and such a menu locks the page whatever its width.",
+      "A dispatched touch is no press to WebKit, so a script's focus after it stays `:focus-visible`: the bar opens the tapped trigger's menu by focus, as after a key, and such a menu locks the page whatever its width. On Server the title passed only where it read the page before that lock came. With Playwright's own taps, whose focus is not `:focus-visible`, the menu opens by the press and the page is not locked, in both render modes (probed 2026-12-30).",
     titles: {
       'menubar.spec.ts': ['updates scroll lock when handing off between top-level touch-opened menus'],
     },

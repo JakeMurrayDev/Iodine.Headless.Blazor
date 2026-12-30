@@ -59,7 +59,8 @@ jobs:
         # Twelve shards (ADR 11 Amendments 2026-12-05): at eight the shards had grown to 35-56 min, and on 2026-12-04
         # one was cancelled at the 60-minute timeout while still passing.
         # Twenty-four (ADR 11 Amendments 2026-12-25): twice the titles, about 47 min for the longest.
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+        # Thirty-two (ADR 11 Amendments 2026-12-30): the longest of twenty-four would take about 57 of the 60 minutes.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -72,7 +73,7 @@ jobs:
         with:
           project: wasm
           shard: ${{ matrix.shard }}
-          shards: 24
+          shards: 32
           repeat-each: 3
       - uses: ./.github/actions/disk-sampler
         if: always()
@@ -89,7 +90,7 @@ jobs:
       fail-fast: false
       matrix:
         project: [server, wasm]
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -98,7 +99,7 @@ jobs:
         with:
           project: ${{ matrix.project }}
           shard: ${{ matrix.shard }}
-          shards: 8
+          shards: 12
           release: "true"
 
   # ADR 05's trim and AOT rule at run time (ADR 11 Amendments 2026-12-16): the standalone application of tests/consumers,
