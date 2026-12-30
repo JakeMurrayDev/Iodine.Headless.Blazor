@@ -190,6 +190,31 @@ public sealed class AutocompleteInlineCompletionTests : IDisposable
         Assert.DoesNotContain("\"highlighted\"", test.LastInputOptions(), StringComparison.Ordinal);
     }
 
+    // The refused text is taken back in "port: a typed text the application refuses is taken back on the page" (ComboboxHeldBackValueTests).
+    [Theory(DisplayName = "port: a text the application refuses behind an inline completion goes back to the application's text, not to the completion")]
+    [Trait("Requirement", "AUT-STA-06")]
+    [InlineData(true, "bananas")]
+    [InlineData(false, "bananas")]
+    [InlineData(false, "b")]
+    public async Task A_refused_text_behind_a_completion_goes_back_to_the_applications_text(bool looks, string typed)
+    {
+        IRenderedComponent<AutocompleteHarness>? cut = null;
+        Dictionary<string, object?> parameters = Parameters(AutocompleteMode.Both);
+        parameters["Value"] = "b";
+        parameters["OnValueChange"] = looks ? EventCallback.Factory.Create<ValueChangeEventArgs<string>>(new object(), _ => Supply()) : default;
+        parameters["ValueChanged"] = EventCallback.Factory.Create<string>(new object(), static _ => { });
+        cut = test.Context.Render<AutocompleteHarness>(p => p.Add(x => x.RootParameters, parameters));
+        await HighlightAsync(cut, 0, "banana", ComboboxTestContext.Key("ArrowDown"));
+        Assert.Equal("banana", Text(cut));
+
+        await cut.InvokeAsync(() => test.TwinOf(ComboboxTwin.InputPart).OnInputChange($$"""{"text":"{{typed}}","typed":true,"composing":false,"seq":50,"event":{{ComboboxTestContext.InputEvent}}}"""));
+
+        Assert.True(await test.InputSentAsync(static options => options.Contains("\"inputAck\":50", StringComparison.Ordinal)));
+        Assert.Contains("\"value\":\"b\"", test.LastInputOptions(), StringComparison.Ordinal);
+
+        void Supply() => cut!.Render(p => p.Add(x => x.RootParameters, parameters));
+    }
+
     private static Dictionary<string, object?> Parameters(AutocompleteMode mode) =>
         new() { ["Items"] = s_items, ["DefaultOpen"] = true, ["Mode"] = mode };
 

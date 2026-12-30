@@ -222,6 +222,58 @@ public sealed class ComboboxHeldBackValueTests : IDisposable
         };
     }
 
+    // A component round the root that hands its text on is not rendered behind a refusal, as its own parameters are the same: no parameters reach the
+    // root, and the refused letter stayed. One with a change callback of its own renders ahead of the application's answer.
+    [Theory(DisplayName = "port: a typed text the application refuses is taken back on the page, also where the root gets no parameters behind it")]
+    [Trait("Requirement", "CMB-API-09")]
+    [InlineData(true, true, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, false, true)]
+    public async Task A_refused_text_is_taken_back(bool autocomplete, bool looks, bool heldBack)
+    {
+        using ComboboxTestContext context = AutocompleteTesting.CreateContext();
+        Action supply = static () => { };
+        string name = autocomplete ? "Value" : "InputValue";
+        Dictionary<string, object?> parameters = new()
+        {
+            ["Items"] = s_cities,
+            [name] = "abc",
+            [$"On{name}Change"] = looks ? EventCallback.Factory.Create<ValueChangeEventArgs<string>>(new object(), _ => supply()) : default,
+            [$"{name}Changed"] = EventCallback.Factory.Create<string>(new object(), static _ => { }),
+        };
+        ComboboxStore store;
+        if (autocomplete)
+        {
+            IRenderedComponent<AutocompleteHarness> cut = context.Context.Render<AutocompleteHarness>(p => p.Add(x => x.RootParameters, parameters));
+            supply = () => cut.Render(p => p.Add(x => x.RootParameters, parameters));
+            store = cut.Instance.Root!.Store;
+        }
+        else
+        {
+            IRenderedComponent<ComboboxHarness> cut = context.Context.Render<ComboboxHarness>(p => p.Add(x => x.RootParameters, parameters));
+            supply = () => cut.Render(p => p.Add(x => x.RootParameters, parameters));
+            store = cut.Instance.Root!.Store;
+        }
+
+        if (heldBack)
+        {
+            store.ReachRenders = static async () => await Task.Yield();
+        }
+
+        string page = "abc";
+        List<string> shown = [];
+        for (int number = 50; number < 53; number++)
+        {
+            page = await TypedAsync(context, page + "d", number);
+            shown.Add(page);
+        }
+
+        Assert.Equal(["abc", "abc", "abc"], shown);
+    }
+
     /// <summary>Types while the renders are held back, with a key that waits behind it, and names what the page is sent for them, in order.</summary>
     private async Task<IEnumerable<string>> SentWhileEmptiedAsync(IRenderedComponent<BusyScreen<string?>> screen, params string[] texts)
     {
@@ -259,6 +311,19 @@ public sealed class ComboboxHeldBackValueTests : IDisposable
 
     private void Type(string text, int number) => test.TwinOf(ComboboxTwin.InputPart).OnInputChange(
         $$"""{"text":"{{text}}","typed":true,"composing":false,"seq":{{number}},"event":{{ComboboxTestContext.InputEvent}}}""");
+
+    /// <summary>Types a text and returns what the page shows behind C#'s answer: it writes a text that comes with a new revision (`writeValue`).</summary>
+    private static async Task<string> TypedAsync(ComboboxTestContext context, string text, int number)
+    {
+        string before = Revision(context.LastInputOptions());
+        await context.Context.Renderer.Dispatcher.InvokeAsync(() => context.TwinOf(ComboboxTwin.InputPart).OnInputChange(
+            $$"""{"text":"{{text}}","typed":true,"composing":false,"seq":{{number}},"event":{{ComboboxTestContext.InputEvent}}}"""));
+        Assert.True(await context.InputSentAsync(options => options.Contains($"\"inputAck\":{number}", StringComparison.Ordinal)));
+        string options = context.LastInputOptions();
+        return Revision(options) == before ? text : Regex.Match(options, "\"value\":\"([^\"]*)\"").Groups[1].Value;
+
+        static string Revision(string options) => Regex.Match(options, "\"valueRevision\":([0-9]+)").Value;
+    }
 
     /// <summary>Lists the text the page was sent with each new acknowledgement of a typed text.</summary>
     private List<string> Acknowledged(int before) => Acknowledged(test, before);

@@ -80,6 +80,8 @@ public sealed class AutocompleteRoot<TValue> : ComponentBase, IAsyncDisposable, 
 
     private Func<TValue?, HighlightEventDetails, Task>? highlighted;
 
+    private Action? giveText;
+
     private bool filterSupplied;
 
     private bool cultureSeeded;
@@ -441,6 +443,9 @@ public sealed class AutocompleteRoot<TValue> : ComponentBase, IAsyncDisposable, 
         inputs.OpenChanged = OpenChanged;
         inputs.OnOpenChangeComplete = OnOpenChangeComplete;
         inputs.InputText = DisplayedText;
+
+        // A typed text drops the completion, which the engine still has where no parameters follow.
+        inputs.GiveInputText = InlineEnabled ? giveText ??= ApplyEngine : null;
         inputs.FilterQuery = Mode == AutocompleteMode.Both ? text!.Value.Trim() : null;
         inputs.DefaultInputValue = DefaultValue;
         inputs.OnInputValueChange = textChanged;

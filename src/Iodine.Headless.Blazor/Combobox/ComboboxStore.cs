@@ -3126,7 +3126,27 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
         }
 
         inputAck = report;
+        WriteKeptText();
         NotifyInputValueCommitted();
+    }
+
+    // ADR 04 Amendments 2026-12-30, "a refused text is taken back without parameters": none reached the root behind the change, so the
+    // application kept its text, which is written over the edit, as React re-asserts it.
+    private void WriteKeptText()
+    {
+        if (keptTypedText is null)
+        {
+            return;
+        }
+
+        if (inputs.GiveInputText is { } give)
+        {
+            give();
+            return;
+        }
+
+        keptTypedText = null;
+        Write(State with { InputRevision = State.InputRevision + 1 });
     }
 
     // The render acknowledges a text it changes (ApplyInputs); this is for a consumer that renders nothing for it.
@@ -3136,6 +3156,7 @@ internal sealed class ComboboxStore<TValue> : ComboboxStore, IControlledValueOwn
         if (report == inputSeq && inputAck < report)
         {
             inputAck = report;
+            WriteKeptText();
             NotifyInputValueCommitted();
         }
     }

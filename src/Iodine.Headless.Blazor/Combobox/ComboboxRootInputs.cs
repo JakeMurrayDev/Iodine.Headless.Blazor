@@ -39,6 +39,9 @@ internal sealed class ComboboxRootInputs<TValue>
     /// <value>When it is not <see langword="null"/>, the input value is controlled by it and its changes are reported to <see cref="OnInputValueChange"/>.</value>
     public string? InputText { get; set; }
 
+    /// <summary>Gets or sets what applies the inputs again with the root's text of now, or <see langword="null"/> when only a parameter set changes <see cref="InputText"/>.</summary>
+    public Action? GiveInputText { get; set; }
+
     /// <summary>Gets or sets a value indicating whether an uncontrolled popup is open initially.</summary>
     public bool DefaultOpen { get; set; }
 
