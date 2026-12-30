@@ -3909,7 +3909,13 @@ function holdsBehindClose(hold: EscapeHold): boolean {
 
 function isBehindEscape(hold: EscapeHold, event: KeyboardEvent): boolean {
   const target = getTarget(event);
-  return isElement(target) && (isElementOf(hold, target) || (hold.outside !== null && (hold.keys.length > 0 || (event.key === 'Tab' && hasFocusGuard(hold.doc)))));
+  return isElement(target) && (isElementOf(hold, target) || isBehindLastKeys(hold) || (hold.outside !== null && (hold.keys.length > 0 || (event.key === 'Tab' && hasFocusGuard(hold.doc)))));
+}
+
+// ADR 04 Amendments 2026-12-30, "a key as the popup goes": the keys that wait run within some frames of the close's answer, or once the
+// application has taken the popup away. The focus can be back by then on a button of the application, which the popup knows nothing of.
+function isBehindLastKeys(hold: EscapeHold): boolean {
+  return hold.keys.length > 0 && (hold.answered || [...hold.sessions.keys()].some((record) => sessions.get(record.token) !== record));
 }
 
 function hasFocusGuard(doc: Document): boolean {
