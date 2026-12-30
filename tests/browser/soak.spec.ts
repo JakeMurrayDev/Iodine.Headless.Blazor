@@ -1,7 +1,7 @@
 // L4 (ADR 06 §2): what the families leave in the page after hundreds of lives. The component tests pin the C# half
 // (RemovedTreeTests); here the browser counts what only it can: the DOM nodes and event listeners it still holds after a
 // garbage collection, and the marks the popup layer puts on the page outside its own elements.
-import { expect, gotoFixture, readDiagnostics, stallModule, test, type Page } from './helpers';
+import { expect, gotoFixture, readDiagnostics, splitMessages, stallModule, test, type Page } from './helpers';
 
 const FAMILIES = ['dialog', 'alert', 'drawer', 'popover', 'menu', 'menubar', 'navigation', 'select', 'combobox', 'tooltip'] as const;
 
@@ -72,8 +72,7 @@ async function live(page: Page, life: number) {
 async function gateAnswers(page: Page) {
   let allowed = Infinity;
   let passed = 0;
-  // Every call C# sends the page, and every answer the page gives, passed on or held. A message of the page can carry
-  // several answers.
+  // Every call C# sends the page, and every answer the page gives, passed on or held.
   let calls = 0;
   let answered = 0;
   const count = (message: string | Buffer, name: string) => message.toString('latin1').split(name).length - 1;
@@ -82,16 +81,20 @@ async function gateAnswers(page: Page) {
   await page.routeWebSocket(/_blazor/, (socket) => {
     const server = socket.connectToServer();
     send = (message) => server.send(message);
-    socket.onMessage((message) => {
-      if (message.toString('latin1').includes('EndInvokeJSFromDotNet')) {
-        answered += count(message, 'EndInvokeJSFromDotNet');
-        if (passed >= allowed) {
-          waiting.push(message);
-          return;
+    socket.onMessage((frame) => {
+      // A busy page puts several answers in one frame, and the title acts after each of them.
+      const isAnswer = (message: string | Buffer): boolean => message.toString('latin1').includes('EndInvokeJSFromDotNet');
+      for (const message of typeof frame === 'string' || !isAnswer(frame) ? [frame] : splitMessages(frame)) {
+        if (isAnswer(message)) {
+          answered += 1;
+          if (passed >= allowed) {
+            waiting.push(message);
+            continue;
+          }
+          passed += 1;
         }
-        passed += 1;
+        server.send(message);
       }
-      server.send(message);
     });
     server.onMessage((message) => {
       calls += count(message, 'BeginInvokeJS');
@@ -201,6 +204,7 @@ test('port: controls removed after any one answer of the browser leave a working
   while (!(await hideAfter(page, gate, 'race', answers))) {
     answers += 1;
   }
+  test.info().annotations.push({ type: 'answers', description: String(answers) });
   expect(answers).toBeGreaterThan(10);
   expect((await readDiagnostics(page, mode, container)).filter((entry) => entry.level === 'Error' || entry.level === 'Critical')).toEqual([]);
 });
