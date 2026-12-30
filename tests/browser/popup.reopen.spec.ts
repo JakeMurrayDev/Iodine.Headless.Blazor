@@ -440,6 +440,8 @@ const RIGHT_BEFORE = new Set([
 const OWN_SPEEDS = new Map<string, readonly (readonly [number, number])[]>([
   ['Menu: Enter ~ @trigger @trigger ArrowDown Enter', [[75, 75], [75, 100], [100, 100]]],
   ['Menu: Enter ~ @trigger @trigger Tab Space', [[75, 50], [110, 100]]],
+  // The Enter has to come before the close's answer: behind it the trigger has the focus on Server, and opens the menu.
+  ['Menu: Enter ~ @text Enter', [[75, 100], [90, 100], [110, 150], [150, 150], [180, 200]]],
   ['Select: Enter ~ Shift+Tab @trigger', [[60, 75], [75, 75], [90, 100]]],
   ['Select: ~ l b l', [[30, 50], [30, 100], [60, 100], [75, 100]]],
 ]);
