@@ -150,6 +150,29 @@ internal sealed class PopupTriggerBehavior<TStore, TState, TPayload> : IDisposab
         Forward();
     }
 
+    // PSH-STA-23, MNU-DIS-13; ADR 04 Amendments 2026-12-29, "an open for a trigger that has gone": the page names the trigger by the id it last heard
+    // of, which can be an older one, or another trigger's by now; a press in a field inside the trigger names the field. The part knows itself.
+    /// <summary>
+    /// Gives an open the page asks for on this trigger the id the trigger has now, or declines it where the trigger has gone and its family's popup
+    /// closes with it.
+    /// </summary>
+    /// <param name="request">The request that came on the trigger's own handle.</param>
+    /// <returns>The task of a declined request, or <see langword="null"/> for a request to run.</returns>
+    public Task<bool>? DeclineIfRemoved(OpenChangeRequest request)
+    {
+        if (registeredId is not { } current)
+        {
+            return Store.DeclineForRemovedTrigger(request);
+        }
+
+        if (request is { Open: true, Details.Trigger: { Id: not null } named } && !string.Equals(named.Id, current, StringComparison.Ordinal))
+        {
+            request.Details.Trigger = named with { Id = current };
+        }
+
+        return null;
+    }
+
     // PSH-ARIA-01..04.
     /// <summary>Adds the trigger's <c>aria-expanded</c>, <c>aria-controls</c> and <c>aria-haspopup</c>.</summary>
     /// <param name="attributes">The part's attributes.</param>

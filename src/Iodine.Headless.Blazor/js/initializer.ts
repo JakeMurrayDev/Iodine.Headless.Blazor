@@ -1,8 +1,8 @@
 // The JS initializer, built to wwwroot/Iodine.Headless.Blazor.lib.module.js. Importing `platform` computes the
 // flags once per page; the modules share the same chunk, so no module recomputes them. Custom event
 // types are registered here as they appear (none yet). It also guards the forms the form module has not attached yet, keeps
-// the press made on a popup trigger before its module attached, and disposes a closed Server circuit's handles.
-import { recordEarlyPresses } from './early-press';
+// the press made on a popup trigger and the text typed into a field before its module attached, and disposes a closed Server circuit's handles.
+import { recordEarlyInputs, recordEarlyPresses } from './early-press';
 import { platform } from './platform';
 import { disposeCircuitHandles } from './twin';
 
@@ -60,6 +60,7 @@ function registerCustomEventTypes(_blazor: BlazorLike): void {
 function watchDocument(): void {
   guardFormSubmissions();
   recordEarlyPresses();
+  recordEarlyInputs();
 }
 
 /** Blazor Web App hook, called before blazor.web.js starts: the document is watched before any runtime starts. */

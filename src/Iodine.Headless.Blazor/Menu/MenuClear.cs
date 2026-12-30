@@ -94,6 +94,9 @@ public sealed partial class MenuClear : PartBase<MenuClearState>
     protected override bool UsesGeneratedId => RenderFunction is not null;
 
     /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootContext?.FailureOwner;
+
+    /// <inheritdoc />
     protected override void OnInitialized()
     {
         // MNU-EDGE-04, STR-15.

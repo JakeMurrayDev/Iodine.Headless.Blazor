@@ -150,12 +150,11 @@ internal sealed class SliderField : IDisposable
     /// <param name="owner">The thumb's owner token.</param>
     /// <param name="ownerDisabled">Whether the thumb is disabled.</param>
     /// <param name="value">The value an onBlur commit validates, boxed.</param>
-    /// <returns>A task that completes when an onBlur commit has run.</returns>
-    public Task HandleBlurOutsideAsync(object owner, bool ownerDisabled, object? value)
+    public void HandleBlurOutside(object owner, bool ownerDisabled, object? value)
     {
         if (fieldScope is null)
         {
-            return Task.CompletedTask;
+            return;
         }
 
         using (fieldScope.Batch())
@@ -164,7 +163,11 @@ internal sealed class SliderField : IDisposable
             fieldScope.SetFocused(owner, false, ownerDisabled);
         }
 
-        return fieldScope.ValidationMode == ValidationMode.OnBlur ? fieldScope.Validation.CommitAsync(value) : Task.CompletedTask;
+        if (fieldScope.ValidationMode == ValidationMode.OnBlur)
+        {
+            // Observed, not awaited, as Base UI's commit is: the next request waits for this blur, not for the validator.
+            fieldScope.Observe(fieldScope.Validation.CommitAsync(value));
+        }
     }
 
     // A thumb that becomes disabled or unmounts while it owns the flag releases it (SLD-FOC-04; FFI-ALG-13).

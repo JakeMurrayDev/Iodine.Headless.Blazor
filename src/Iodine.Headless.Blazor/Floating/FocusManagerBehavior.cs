@@ -58,8 +58,13 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
     // the PopupPortalBehavior precedent): a render that changed nothing builds and sends nothing.
     private bool changed = true;
     private bool answeredClose;
+    // Whether a render of the part has reached a page, which a prerender's never does.
+    private bool rendered;
     private bool shownUnattached;
     private bool closedUnattached;
+    // The trigger of that close: a part names it only while its popup is mounted, and the request can go out after that.
+    private string? closedReferenceId;
+    private ElementReference? shownElement;
     private bool disposed;
 
     /// <summary>Initializes a new instance of the <see cref="FocusManagerBehavior"/> class.</summary>
@@ -83,6 +88,10 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
     }
 
     private bool IsUntrappedTypeableCombobox => inputs.TypeableComboboxAnchor && inputs.InitialFocus is { } focus && focus.TryGetValue(out bool move) && !move;
+
+    private bool PortalIsThere => portal is not null && PopupPortalContext.WhenMoveSent(portal).IsCompleted;
+
+    private bool ReturnsBeforeImport => PortalIsThere && twin is { IsImported: false };
 
     /// <summary>Gets or sets the context of the portal the popup is rendered inside.</summary>
     /// <value>The cascaded context, or <see langword="null"/> outside any portal. Set it before <see cref="SetInputs"/>.</value>
@@ -141,9 +150,10 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
         }
 
         // Issue 552 (ADR 04 Amendments 2026-12-20): the popup was shown, closed and leaves with no handle attached. The
-        // request waits for the module, so it runs apart from this disposal and disposes its twin after. A popup removed
-        // while open, its tree with it, asks nothing: its anchor has gone too.
-        bool returns = handle is null && closedUnattached;
+        // request waits for the module, so it runs apart from this disposal, on a twin of its own: the part's would send its
+        // attach first, for an element that has gone. A popup the application removes while it is open returns the focus too,
+        // as Base UI's effect does when it is cleaned up (2026-12-30). In a prerender no page has shown it, and a script call fails.
+        bool returns = handle is null && rendered && (closedUnattached || (shownUnattached && inputs is { Open: true, Disabled: false }));
         handle = null;
         FocusManagerTwin? current = twin;
         twin = null;
@@ -152,8 +162,7 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
             closedUnattached = false;
             shownUnattached = false;
             (FocusManagerOptions options, TwinReferences? references, _) = Build();
-            _ = ReturnFocusThenDisposeAsync(current ?? new FocusManagerTwin(jsRuntime), options, references);
-            return;
+            _ = ReturnFocusThenDisposeAsync(CreateReturnTwin(), shownElement, options, references);
         }
 
         if (current is not null)
@@ -186,23 +195,27 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
         {
             shownUnattached |= handle is null;
             closedUnattached = false;
+            closedReferenceId = null;
         }
         else if (inputs.Open && shownUnattached && handle is null)
         {
             closedUnattached = ReturnsFocusAfter(next.CloseEvent);
+            closedReferenceId = next.DomReferenceId ?? inputs.DomReferenceId;
         }
 
         inputs = next;
         changed = true;
         Publish();
+        ReturnFocusBeforeImport();
         if (handle is not null)
         {
             _ = PushAsync();
         }
-        else if (attachSent && !next.Open && twin is { SendsByElement: true })
+        else if (attachSent && !next.Open && twin is { SendsByElement: true } && !ReturnsBeforeImport)
         {
             // Only a close needs it: its removal can overtake the attach's answer. A change while the popup stays open
-            // follows the answer, as before (the Select list's open focus relies on that order).
+            // follows the answer, as before (the Select list's open focus relies on that order). Where the focus is back already, the
+            // close would reach the handle in the popup's next open.
             _ = PushByElementAsync();
         }
     }
@@ -226,6 +239,23 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
         if (RendersInsideGuards)
         {
             RenderGuard(builder);
+        }
+    }
+
+    // ADR 04 Amendments 2026-12-30, "a Close pressed before the popup's focus manager came": asked for only once the portal had moved, the module of a
+    // page's first popup came a round trip after the page showed the popup.
+    /// <summary>Imports the module ahead of the first attach, so that it follows the portal's move at once.</summary>
+    /// <param name="element">The popup's element, or <see langword="null"/> under a substitute callback.</param>
+    /// <param name="id">The id the part attaches by under a substitute callback, or <see langword="null"/> when it does not attach then.</param>
+    /// <remarks>Call it from every <c>OnAfterRenderAsync</c> of the part, before it waits for the portal.</remarks>
+    public void Prepare(ElementReference? element, string? id)
+    {
+        rendered = true;
+        shownElement = element;
+        if (!disposed && twin is null && (element is not null || id is not null))
+        {
+            twin = CreateTwin();
+            _ = ImportAsync(twin);
         }
     }
 
@@ -354,6 +384,18 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
         return true;
     }
 
+    private static async Task ImportAsync(FocusManagerTwin owner)
+    {
+        try
+        {
+            await owner.PrepareAsync();
+        }
+        catch (JSException)
+        {
+            // The attach imports it again, and handles its failure.
+        }
+    }
+
     private FocusManagerTwin CreateTwin()
     {
         FocusManagerTwin created = new(jsRuntime);
@@ -439,7 +481,7 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
         (FocusManagerOptions options, TwinReferences? references, _) = Build();
         try
         {
-            await twin.ReturnFocusAsync(options, references);
+            await twin.ReturnFocusAsync(shownElement, options, references);
         }
         catch (JSException)
         {
@@ -447,11 +489,27 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
         }
     }
 
-    private static async Task ReturnFocusThenDisposeAsync(FocusManagerTwin owner, FocusManagerOptions options, TwinReferences? references)
+    // ADR 04 Amendments 2026-12-30, "the focus a popup gives back before its focus manager's script has come": Base UI returns the focus in the close's
+    // commit. A popup that stays mounted has no other moment for it.
+    private void ReturnFocusBeforeImport()
+    {
+        if (closedUnattached && ReturnsBeforeImport)
+        {
+            closedUnattached = false;
+            (FocusManagerOptions options, TwinReferences? references, _) = Build();
+            _ = ReturnFocusThenDisposeAsync(CreateReturnTwin(), shownElement, options, references);
+        }
+    }
+
+    // The portal's script brings the focus manager's code along, and a popup is seen only once it has moved the portal. The module of its own name can
+    // come later, and the keys pressed until then went to the page's body.
+    private FocusManagerTwin CreateReturnTwin() => PortalIsThere ? new(jsRuntime, FocusManagerTwin.PortalModule) : new(jsRuntime);
+
+    private static async Task ReturnFocusThenDisposeAsync(FocusManagerTwin owner, ElementReference? popup, FocusManagerOptions options, TwinReferences? references)
     {
         try
         {
-            await owner.ReturnFocusAsync(options, references);
+            await owner.ReturnFocusAsync(popup, options, references);
         }
         catch (JSException)
         {
@@ -553,7 +611,7 @@ internal sealed class FocusManagerBehavior : IAsyncDisposable
             OpenInteractionType = inputs.OpenInteractionType is { } type ? InteractionTypeLiterals.ToLiteral(type) : null,
             OpenSelector = inputs.OpenSelector,
             TreatPopupAsFloatingElement = inputs.TreatPopupAsFloatingElement,
-            DomReferenceId = inputs.DomReferenceId,
+            DomReferenceId = inputs.DomReferenceId ?? closedReferenceId,
             TriggerFocusGuards = inputs.TriggerFocusGuards,
             PreviousFocusableElement = previous,
             NextFocusableElement = next,

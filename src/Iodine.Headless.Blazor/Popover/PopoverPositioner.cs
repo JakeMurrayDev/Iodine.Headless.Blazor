@@ -90,6 +90,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
 
     private PositionerBehavior? positioner;
     private InteractionsFloatingBehavior? floating;
+    private RenderTurn? turn;
     private PopupModuleAttachment? module;
     private PopoverSubscription? subscription;
     private PopoverSelection<bool>? open;
@@ -104,6 +105,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
     private PopoverSelection<PopoverModalKind>? modal;
     private PopoverSelection<bool>? hoverOpened;
     private PopoverSelection<InteractionType?>? openMethod;
+    private PopupTriggerMove triggerMove;
     private PopoverPositionerState? state;
     private RenderFragment? cascadedContent;
     private RenderFragment? cascade;
@@ -239,7 +241,11 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
         PopoverRootContext root = PopoverRootContext.Require(RootContext);
         PopoverPortalContext.Require(PortalContext);
         positioner = new PositionerBehavior(JSRuntime, OnMirrorChanged, InvokeAsync);
-        floating = new InteractionsFloatingBehavior(JSRuntime, request => root.RequestOpenAsync(request.Open, request.Details), DispatchExceptionAsync);
+        turn = new RenderTurn(StateHasChanged);
+        floating = new InteractionsFloatingBehavior(JSRuntime, request => root.RequestOpenAsync(request.Open, request.Details), DispatchExceptionAsync, turn.ReachAsync)
+        {
+            CloseParts = root.CloseParts,
+        };
         subscription = root.Subscribe(StateHasChanged);
         open = subscription.Select(PopoverSelectors.Open);
         mounted = subscription.Select(PopoverSelectors.Mounted);
@@ -280,6 +286,11 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
     {
         PopoverRootContext root = RootContext!;
         root.SetPositionerElement(Enabled ? Element : null);
+        if (!Enabled)
+        {
+            turn!.Rendered();
+        }
+
         if (!open!.Value)
         {
             root.ClearTriggerChangeWhenClosed();
@@ -299,6 +310,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
     {
         if (disposing)
         {
+            turn?.End();
             subscription?.Dispose();
             subscription = null;
             positioner?.Dispose();
@@ -324,6 +336,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        turn!.Rendered();
         SetInputs();
         positioner!.AddAttributes(attributes);
     }
@@ -346,6 +359,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
 
     private void SetInputs()
     {
+        triggerMove.Follow(open!.Value, activeTriggerId!.Value);
         positioner!.SetInputs(new PositionerInputs
         {
             Anchor = Anchor,
@@ -406,7 +420,7 @@ public sealed partial class PopoverPositioner : PartBase<PopoverPositionerState>
                 TouchOpen = openMethod!.Value == InteractionType.Touch,
                 ActiveTriggerId = activeTriggerId!.Value,
             },
-        });
+        }, triggerMove.From);
     }
 
     // A part renders on a mirror change only when its state record changed (track 2's rule): the Arrow and the Popup listen

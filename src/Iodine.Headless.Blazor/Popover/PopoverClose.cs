@@ -18,7 +18,7 @@ namespace Iodine.Headless.Blazor;
 /// <remarks>
 /// A close button inside the popup also lets a modal popover trap focus; one outside the popup still closes it.
 /// </remarks>
-public sealed partial class PopoverClose : PartBase<EmptyState>
+public sealed partial class PopoverClose : PartBase<EmptyState>, IClosePart
 {
     private readonly EventCallback onClick;
     private readonly EventCallback onKeyDown;
@@ -69,6 +69,9 @@ public sealed partial class PopoverClose : PartBase<EmptyState>
     public bool Disabled { get; set; }
 
     /// <inheritdoc />
+    string? IClosePart.ElementName => CloseParts.NameOf(Enabled, Element, Id);
+
+    /// <inheritdoc />
     protected override string DefaultTagName => "button";
 
     /// <inheritdoc />
@@ -76,6 +79,9 @@ public sealed partial class PopoverClose : PartBase<EmptyState>
 
     /// <inheritdoc />
     protected override bool UsesGeneratedId => RenderFunction is not null;
+
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootContext?.FailureOwner;
 
     /// <summary>Gets a task that completes when the button's behavior is attached.</summary>
     internal Task TwinAttached => button!.TwinAttached;
@@ -90,6 +96,7 @@ public sealed partial class PopoverClose : PartBase<EmptyState>
             FocusableWhenDisabled = false,
         };
         closePart = ClosePartCount?.Register();
+        RootContext!.CloseParts.Add(this);
         base.OnInitialized();
     }
 
@@ -102,7 +109,12 @@ public sealed partial class PopoverClose : PartBase<EmptyState>
     }
 
     /// <inheritdoc />
-    protected override Task OnAfterRenderAsync(bool firstRender) => button!.AfterRenderAsync(Enabled, Element, Id, composite: false);
+    protected override Task OnAfterRenderAsync(bool firstRender)
+    {
+        Task attached = button!.AfterRenderAsync(Enabled, Element, Id, composite: false);
+        Task named = RootContext!.CloseParts.SyncAsync();
+        return named.IsCompletedSuccessfully ? attached : Task.WhenAll(named, attached);
+    }
 
     /// <inheritdoc />
     protected override void Dispose(bool disposing)
@@ -111,6 +123,7 @@ public sealed partial class PopoverClose : PartBase<EmptyState>
         {
             closePart?.Dispose();
             closePart = null;
+            RootContext?.CloseParts.Remove(this);
             button?.Dispose();
         }
 

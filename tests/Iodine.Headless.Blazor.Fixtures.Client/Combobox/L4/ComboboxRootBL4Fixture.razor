@@ -9,17 +9,26 @@
     (`value:reason:index`), plus here `input-item-presses` (the `IsItemPress` of each input change), `outer-escapes` (an Escape keydown that reached the
     wrapping div), `submits` (the form's submit). The query, for every case:
     - `items` (`|`-separated; absent for none; `emptyItems` for an empty list), `multiple` with `defaultValues` (`,`-separated), `defaultValue`, `defaultOpen`,
-      `autoHighlight`, `modal`, `readOnly`, `disabled`, `openOnInputClick` (`false`), `cancelItemPress` (the input handler cancels an item press's change);
+      `autoHighlight`, `modal`, `readOnly`, `disabled`, `openOnInputClick` (`false`), `cancelItemPress` (the input handler cancels an item press's change),
+      `refuse` (`open`: the page cancels an open a text asks for; `escape`: a close an Escape asks for);
     - `basic` (the default case): the Input (outside the popup, or in it with `popupInput`), a Trigger with `trigger` (its text is the root's ComboboxValue with
-      `triggerValue`), a Portal > Positioner > Popup > List (the `items` as the root's, or `static` children), `empty` (a ComboboxEmpty), `animated` (the popup's
+      `triggerValue`), a Clear with `clear`, a Portal > Positioner > Popup > List (the `items` as the root's, or `static` children), `empty` (a ComboboxEmpty), `animated` (the popup's
       class), `inline` (no popup), `outer` (a wrapping div that records Escape), `form` (a form around the root with a submit button), `listStyle`,
       `itemStyle`, `positionerWidth` (`full` or a length), `viewport` (`scroll`, `clip`: the wrappers of the scroll-reset titles);
     - `grid`: `rows` (rows `|`-separated, items `,`-separated, an item `value~label`), `groups`, `rtl`;
-    - `chips`: a Chips with a chip per selected value (a ChipRemove each) and the Input in it, then the popup;
+    - `chips`: a Chips with a chip per selected value (a ChipRemove each) and the Input in it, then the popup; `keyed` (`false`) leaves out the
+      chips' `@key`, so Blazor gives a chip that stays the next one's value; `reload` (`same`, `reversed`) makes the values records the page
+      loads again after every change and on its Reload button (`Bern/1` becomes `Bern/2`), the button in that order, shown by a chip component of
+      the page's own that takes only the text; `turns`: the page holds the values, and its Turn button puts them in the opposite order;
     - `manual`, `reorder`, `dialog-inline`, `dialog-portal`: the scroll-reset titles' own renderings; `manual` with `uncontrolledText`
       leaves the text to the root;
     - `filtered`: `basic` with the `items` as `FilteredItems` and no `Items`; the input handler filters them by the text (contains, ignoring
-      case), at once or `filterDelay` milliseconds later (an awaited search).
+      case), at once or `filterDelay` milliseconds later (an awaited search);
+    - `name`: the root's name in the form, where a submit also records the last value change the page has heard of (`saved`); `required`;
+    - `behind`: in the form, behind the root, a checkbox, a button that does nothing, a button of type `reset`, whose form the page answers by
+      emptying the value it holds itself (`defaultValue` to begin with), a button of its own that does the same (`empty`), and a second Combobox of the same items (`other-changes`); with
+      `onChoice` the page answers a choice by moving the focus to the button that does nothing (`focus`) or by disabling the root for 800 ms
+      (`disable`).
     Controls carry `data-key-control` (they are never an outside press).
 *@
 <FixtureContainer Name="combobox-root-b" data-attached="@(Attached ? "true" : "false")" data-sync="@Sync"
@@ -30,10 +39,19 @@
     </style>
     @Wrapped(Body)
     @SyncButton
+    @if (Query("reload") is not null)
+    {
+        <button type="button" data-testid="reload" data-key-control data-loads="@loads" @onclick="Reload">Reload</button>
+    }
+    @if (QueryFlag("turns") == true)
+    {
+        <button type="button" data-testid="turn" data-key-control @onclick="@(() => HoldValues(((IReadOnlyList<string>)rootParameters["Values"]!).Reverse()))">Turn</button>
+    }
 </FixtureContainer>
 
 @code {
     private readonly Dictionary<string, object?> rootParameters = [];
+    private ElementReference plain;
     private IReadOnlyList<string> allItems = [];
     private ComboboxRoot<string>? root;
     private ComboboxInput? input;
@@ -41,9 +59,12 @@
     private string inputValue = "";
     private string[][] rows = [];
     private bool multiple;
+    private int loads;
 
     protected override IEnumerable<Task> Attachments =>
         [root?.SessionAttached ?? Task.CompletedTask, input?.TwinAttached ?? Task.CompletedTask, trigger?.TwinAttached ?? Task.CompletedTask];
+
+    private static string NameOf(string record) => record.Split('/')[0];
 
     // URLSearchParams writes a space as `+`, which the base class's query parser leaves alone.
     private static string? Plus(string? text) => text?.Replace('+', ' ');
@@ -54,6 +75,26 @@
         "full" => "position: relative; z-index: 1; width: calc(100vw - 10px)",
         { } width => $"position: relative; z-index: 1; width: {width}",
     };
+
+    private IReadOnlyList<string> Loaded(IEnumerable<string> values)
+    {
+        loads++;
+        return [.. values.Select(value => $"{NameOf(value)}/{loads}")];
+    }
+
+    private void ReloadValues(ValueChangeEventArgs<IReadOnlyList<string>> args)
+    {
+        RecordValuesChange(args);
+        rootParameters["Values"] = Loaded(args.Value ?? []);
+    }
+
+    private void HoldValues(IEnumerable<string> values) => rootParameters["Values"] = (IReadOnlyList<string>)[.. values];
+
+    private void Reload()
+    {
+        var values = (IReadOnlyList<string>)rootParameters["Values"]!;
+        rootParameters["Values"] = Loaded(Query("reload") == "reversed" ? values.Reverse() : values);
+    }
 
     protected override void OnInitialized()
     {
@@ -71,7 +112,7 @@
             }
         }
 
-        rootParameters["OnOpenChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<bool>>(this, RecordOpenChange);
+        rootParameters["OnOpenChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<bool>>(this, HandleOpenChange);
         rootParameters["OnOpenChangeComplete"] = EventCallback.Factory.Create<bool>(this, RecordOpenChangeComplete);
         rootParameters["OnInputValueChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<string>>(this, HandleInputChange);
         rootParameters["OnItemHighlighted"] = EventCallback.Factory.Create<ComboboxItemHighlightedEventArgs<string>>(this, RecordHighlight);
@@ -81,19 +122,48 @@
             rootParameters["OnValuesChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<IReadOnlyList<string>>>(this, RecordValuesChange);
             if (Query("defaultValues") is { } defaults)
             {
-                rootParameters["DefaultValues"] = (IReadOnlyList<string>)defaults.Split(',').Select(item => item.Replace('+', ' ')).ToArray();
+                string[] values = defaults.Split(',').Select(item => item.Replace('+', ' ')).ToArray();
+                if (Query("reload") is not null)
+                {
+                    rootParameters["OnValuesChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<IReadOnlyList<string>>>(this, ReloadValues);
+                    rootParameters["Values"] = Loaded(values);
+                }
+                else if (QueryFlag("turns") == true)
+                {
+                    rootParameters["OnValuesChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<IReadOnlyList<string>>>(this, args =>
+                    {
+                        RecordValuesChange(args);
+                        HoldValues(args.Value ?? []);
+                    });
+                    HoldValues(values);
+                }
+                else
+                {
+                    rootParameters["DefaultValues"] = (IReadOnlyList<string>)values;
+                }
             }
         }
         else
         {
             rootParameters["OnValueChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<string>>(this, RecordValueChange);
-            if (Query("defaultValue") is { } value)
+            if (QueryFlag("behind") == true)
+            {
+                rootParameters["OnValueChange"] = EventCallback.Factory.Create<ValueChangeEventArgs<string>>(this, HoldValue);
+                rootParameters["Value"] = Query("defaultValue");
+            }
+            else if (Query("defaultValue") is { } value)
             {
                 rootParameters["DefaultValue"] = value;
             }
         }
 
+        if (Query("name") is { } name)
+        {
+            rootParameters["Name"] = name;
+        }
+
         Flag("autoHighlight", "AutoHighlight");
+        Flag("required", "Required");
         Flag("modal", "Modal");
         Flag("readOnly", "ReadOnly");
         Flag("disabled", "Disabled");
@@ -150,12 +220,48 @@
         }
     }
 
+    private async Task HoldValue(ValueChangeEventArgs<string> args)
+    {
+        rootParameters["Value"] = args.Value;
+        RecordValueChange(args);
+        if (Query("onChoice") == "focus")
+        {
+            await plain.FocusAsync();
+        }
+        else if (Query("onChoice") == "disable")
+        {
+            rootParameters["Disabled"] = true;
+            await Task.Delay(800);
+            rootParameters["Disabled"] = false;
+        }
+    }
+
+    private void RecordOtherChange(ValueChangeEventArgs<string> args) => Record("other-changes", Entry(args.Value, args.Details.Reason));
+
+    private void OnReset() => Empty("reset");
+
+    private void Empty(string by)
+    {
+        rootParameters["Value"] = null;
+        Record("value-changes", $"null:{by}");
+    }
+
     private void Flag(string query, string parameter)
     {
         if (QueryFlag(query) == true)
         {
             rootParameters[parameter] = true;
         }
+    }
+
+    private void HandleOpenChange(ValueChangeEventArgs<bool> args)
+    {
+        if (args.Details.Reason == Query("refuse") switch { "open" => EventReason.InputChange, "escape" => EventReason.EscapeKey, _ => null })
+        {
+            args.Details.Cancel();
+        }
+
+        RecordOpenChange(args);
     }
 
     // The consumer's cancel and write come before the records, which render the fixture: a render inside the handler that still
@@ -219,7 +325,15 @@
         }
     }
 
-    private void OnSubmit() => Record("submits", "x");
+    // What an application that saves in its handler has been told by then.
+    private void OnSubmit()
+    {
+        Record("submits", "x");
+        if (Query("name") is not null)
+        {
+            Record("saved", (Records.GetValueOrDefault("data-value-changes") as string)?.Split(' ')[^1] ?? "nothing");
+        }
+    }
 
     private RenderFragment Wrapped(RenderFragment content) => builder =>
     {
@@ -228,26 +342,58 @@
             builder.OpenElement(0, "form");
             builder.AddAttribute(1, "onsubmit", EventCallback.Factory.Create(this, OnSubmit));
             builder.AddEventPreventDefaultAttribute(2, "onsubmit", true);
-            builder.AddContent(3, content);
-            builder.OpenElement(4, "button");
-            builder.AddAttribute(5, "type", "submit");
-            builder.AddContent(6, "Submit");
+            if (QueryFlag("behind") == true)
+            {
+                builder.AddAttribute(3, "onreset", EventCallback.Factory.Create(this, OnReset));
+            }
+
+            builder.AddContent(4, content);
+            if (QueryFlag("behind") == true)
+            {
+                builder.AddContent(5, Behind);
+            }
+
+            builder.OpenElement(6, "button");
+            builder.AddAttribute(7, "type", "submit");
+            builder.AddAttribute(8, "data-testid", "submit");
+            builder.AddContent(9, "Submit");
             builder.CloseElement();
             builder.CloseElement();
         }
         else if (QueryFlag("outer") == true)
         {
-            builder.OpenElement(7, "div");
-            builder.AddAttribute(8, "data-testid", "outer");
-            builder.AddAttribute(9, "onkeydown", EventCallback.Factory.Create<KeyboardEventArgs>(this, OnOuterKeyDown));
-            builder.AddContent(10, content);
+            builder.OpenElement(10, "div");
+            builder.AddAttribute(11, "data-testid", "outer");
+            builder.AddAttribute(12, "onkeydown", EventCallback.Factory.Create<KeyboardEventArgs>(this, OnOuterKeyDown));
+            builder.AddContent(13, content);
             builder.CloseElement();
         }
         else
         {
-            builder.AddContent(11, content);
+            builder.AddContent(14, content);
         }
     };
+
+    private RenderFragment Behind => @<text>
+        <input type="checkbox" data-testid="check" />
+        <button type="button" data-testid="plain" @ref="plain">Plain</button>
+        <button type="reset" data-testid="reset">Reset</button>
+        <button type="button" data-testid="empty" @onclick="@(() => Empty("empty"))">Empty</button>
+        <ComboboxRoot TValue="string" Items="@allItems" OnValueChange="RecordOtherChange">
+            <ComboboxInput data-testid="other" />
+            <ComboboxPortal>
+                <ComboboxPositioner>
+                    <ComboboxPopup>
+                        <ComboboxList TValue="string">
+                            <ItemContent Context="item">
+                                <ComboboxItem TValue="string" Value="@item.Value">@item.Value</ComboboxItem>
+                            </ItemContent>
+                        </ComboboxList>
+                    </ComboboxPopup>
+                </ComboboxPositioner>
+            </ComboboxPortal>
+        </ComboboxRoot>
+    </text>;
 
     private RenderFragment TriggerContent => builder =>
     {
@@ -284,6 +430,10 @@
         @if (QueryFlag("popupInput") != true)
         {
             @InputFragment
+        }
+        @if (QueryFlag("clear") == true)
+        {
+            <ComboboxClear data-testid="clear" />
         }
         @if (QueryFlag("trigger") == true)
         {
@@ -441,12 +591,16 @@
         <ComboboxChips>
             <ComboboxValue TValue="string">
                 <ValuesContent Context="selected">
-                    @foreach (string value in selected)
+                    @foreach (string value in Query("reload") is null ? selected : [])
                     {
-                        <ComboboxChip @key="value" aria-label="@value">
+                        <ComboboxChip @key="@(QueryFlag("keyed") == false ? null : value)" aria-label="@value">
                             @value
                             <ComboboxChipRemove aria-label="@($"Remove {value}")" />
                         </ComboboxChip>
+                    }
+                    @foreach (string name in Query("reload") is null ? [] : selected.Select(NameOf))
+                    {
+                        <ComboboxNamedChip @key="name" Name="@name" />
                     }
                     @InputFragment
                 </ValuesContent>

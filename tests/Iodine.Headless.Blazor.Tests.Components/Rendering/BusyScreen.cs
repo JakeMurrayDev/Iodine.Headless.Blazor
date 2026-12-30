@@ -8,9 +8,10 @@ namespace Iodine.Headless.Blazor.Tests.Components;
 /// wait for the client's acknowledgement: the held work runs inside a render batch, where the renderer queues every render.
 /// </summary>
 /// <typeparam name="TValue">The type of the value.</typeparam>
-internal sealed class BusyScreen<TValue> : ComponentBase
+public sealed class BusyScreen<TValue> : ComponentBase
 {
     private Queue queue = null!;
+    private bool emptied;
 
     /// <summary>Gets or sets the value the consumer holds.</summary>
     [Parameter]
@@ -39,10 +40,41 @@ internal sealed class BusyScreen<TValue> : ComponentBase
         }
     }
 
+    /// <summary>
+    /// Gives the consumer another value and runs work once the content has rendered for it, before the page has acknowledged that
+    /// render: the parts' <c>OnAfterRenderAsync</c> has still to run, as on Blazor Server for a round trip.
+    /// </summary>
+    /// <param name="value">The value.</param>
+    /// <param name="work">The work.</param>
+    /// <returns>A task that completes after the acknowledgement and what it left to do.</returns>
+    public async Task BeforeTheAcknowledgementAsync(TValue value, Action work)
+    {
+        await InvokeAsync(() => queue.Run(() =>
+        {
+            Value = value;
+            StateHasChanged();
+            RunBehind(60);
+        }));
+        for (int i = 0; i < 4; i++)
+        {
+            await InvokeAsync(() => { });
+        }
+
+        // The renderer takes the renders of a batch in turn, a level of the content at a time.
+        void RunBehind(int levels) => queue.Run(levels == 0 ? work : () => RunBehind(levels - 1));
+    }
+
+    /// <summary>Takes the content off the screen.</summary>
+    public void Empty()
+    {
+        emptied = true;
+        StateHasChanged();
+    }
+
     /// <inheritdoc />
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
-        builder.AddContent(0, ChildContent?.Invoke(this));
+        builder.AddContent(0, emptied ? null : ChildContent?.Invoke(this));
         builder.OpenComponent<Queue>(1);
         builder.AddComponentReferenceCapture(2, captured => queue = (Queue)captured);
         builder.CloseComponent();

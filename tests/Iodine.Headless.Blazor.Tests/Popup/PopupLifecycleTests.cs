@@ -137,6 +137,71 @@ public sealed class PopupLifecycleTests
         Assert.Equal(1, store.Lifecycle.OpenChange?.Revision);
     }
 
+    // ADR 04 Amendments 2026-12-25, "one close is told once": on Server the page's dismissal can cross a close C# has made.
+    [Theory(DisplayName = "port: a dismissal that meets a popup closed already raises no second close")]
+    [InlineData(EventReason.FocusOut)]
+    [InlineData(EventReason.OutsidePress)]
+    [InlineData(EventReason.EscapeKey)]
+    [Trait("Requirement", "PSH-EVT-01")]
+    public async Task A_dismissal_that_meets_a_popup_closed_already_raises_no_second_close(EventReason reason)
+    {
+        List<(bool Open, EventReason Reason)> changes = [];
+        TestLifecycleStore store = new() { OnOpenChange = new EventCallback<ValueChangeEventArgs<bool>>(null, (Action<ValueChangeEventArgs<bool>>)(args => changes.Add((args.Value, args.Details.Reason)))) };
+        store.ApplyOpenParameters(openProp: null, defaultOpen: false);
+
+        await store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.TriggerPress));
+        await store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.ClosePress));
+        Assert.True(await store.RequestOpenAsync(false, new OpenChangeEventDetails(reason)));
+        Assert.Equal(2, store.OpenChangeRevision);
+        await store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.TriggerPress));
+        Assert.True(await store.RequestOpenAsync(false, new OpenChangeEventDetails(reason)));
+
+        Assert.Equal([(true, EventReason.TriggerPress), (false, EventReason.ClosePress), (true, EventReason.TriggerPress), (false, reason)], changes);
+    }
+
+    // The same where the application closed the popup by its own Open, which raises no OnOpenChange at all. An open it has yet to apply is
+    // no closed popup, also behind such a close.
+    [Theory(DisplayName = "port: a dismissal that meets a popup the application closed by its own Open raises no close")]
+    [InlineData(EventReason.FocusOut)]
+    [InlineData(EventReason.OutsidePress)]
+    [InlineData(EventReason.EscapeKey)]
+    [Trait("Requirement", "PSH-EVT-01")]
+    public async Task A_dismissal_that_meets_a_popup_the_application_closed_raises_no_close(EventReason reason)
+    {
+        List<(bool Open, EventReason Reason)> changes = [];
+        TestLifecycleStore store = new() { OnOpenChange = new EventCallback<ValueChangeEventArgs<bool>>(null, (Action<ValueChangeEventArgs<bool>>)(args => changes.Add((args.Value, args.Details.Reason)))) };
+        void Apply(bool open)
+        {
+            store.OpenState.Update(true, open, false, false);
+            store.ApplyOpenParameters(openProp: open, defaultOpen: false);
+        }
+
+        Apply(false);
+        await store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.TriggerPress));
+        Apply(true);
+        Apply(false);
+        Assert.True(await store.RequestOpenAsync(false, new OpenChangeEventDetails(reason)));
+        Assert.Equal([(true, EventReason.TriggerPress)], changes);
+
+        await store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.TriggerPress));
+        await store.RequestOpenAsync(false, new OpenChangeEventDetails(reason));
+        Assert.Equal([(true, EventReason.TriggerPress), (true, EventReason.TriggerPress), (false, reason)], changes);
+    }
+
+    [Fact(DisplayName = "port: a dismissal that meets a popup the application disabled raises no close, and the popup is open again once it is enabled")]
+    [Trait("Requirement", "PSH-EVT-01")]
+    public async Task A_dismissal_that_meets_a_popup_the_application_disabled_raises_no_close()
+    {
+        int changes = 0;
+        TestLifecycleStore store = new() { OnOpenChange = new EventCallback<ValueChangeEventArgs<bool>>(null, (Action<ValueChangeEventArgs<bool>>)(_ => changes++)) };
+        store.ApplyOpenParameters(openProp: null, defaultOpen: true);
+        store.WriteLifecycle(store.State.Lifecycle with { Disabled = true });
+        Assert.True(await store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.FocusOut)));
+
+        store.WriteLifecycle(store.State.Lifecycle with { Disabled = false });
+        Assert.Equal((0, true), (changes, store.IsOpen));
+    }
+
     // NavigationMenu's constraint (ADR 05 Amendments 2026-11-03; ADR 08 Amendments 2026-11-03 (2)): a family whose open state
     // is derived from its own value runs its own consumer step, with cancel, and the lifecycle commits after it in ADR 05
     // §2's order (consumer, cancel, the family step, relay, one write) without its Controlled<bool>.
@@ -212,6 +277,100 @@ public sealed class PopupLifecycleTests
 
         await store.CompleteTransitionAsync(false);
         Assert.Equal([false], completions);
+    }
+
+    // ADR 04 Amendments 2026-12-30: no render has carried the close out yet, so the reopen takes it back whole, as React does within one
+    // batch. The page never shows it and has no status to report for it.
+    [Fact(DisplayName = "port: a reopen in the step of the close takes back the ending status")]
+    [Trait("Requirement", "TRN-STA-09")]
+    public async Task A_reopen_in_the_step_of_the_close_takes_back_the_ending_status()
+    {
+        TestLifecycleStore store = new();
+        store.ApplyOpenParameters(openProp: null, defaultOpen: true);
+
+        await store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.ImperativeAction));
+        Assert.Equal(TransitionStatus.Ending, store.Lifecycle.TransitionStatus);
+        await store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.ImperativeAction));
+
+        Assert.True(store.Lifecycle.Mounted);
+        Assert.Null(store.Lifecycle.TransitionStatus);
+    }
+
+    [Fact(DisplayName = "port: a popup closed and reopened while it still starts is starting again")]
+    [Trait("Requirement", "TRN-STA-09")]
+    public void A_popup_closed_and_reopened_while_it_still_starts_is_starting_again()
+    {
+        TestLifecycleStore store = new();
+        store.ApplyOpenParameters(openProp: false, defaultOpen: false);
+        store.ApplyOpenParameters(openProp: true, defaultOpen: false);
+        Assert.Equal(TransitionStatus.Starting, store.Lifecycle.TransitionStatus);
+
+        store.ApplyOpenParameters(openProp: false, defaultOpen: false);
+        store.ApplyOpenParameters(openProp: true, defaultOpen: false);
+
+        Assert.Equal(TransitionStatus.Starting, store.Lifecycle.TransitionStatus);
+    }
+
+    // The page has shown that close: its machine clears the status a frame after the reopen, and reports it.
+    [Fact(DisplayName = "port: a reopen behind the render of the close keeps the ending status until the page reports it cleared")]
+    [Trait("Requirement", "TRN-STA-09")]
+    [Trait("Coverage", "release-readiness")]
+    public async Task A_reopen_behind_the_render_of_the_close_keeps_the_ending_status_until_the_page_reports_it_cleared()
+    {
+        TestLifecycleStore store = new();
+        store.ApplyOpenParameters(openProp: null, defaultOpen: true);
+        await store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.ImperativeAction));
+        await store.AtBatchBoundaryAsync();
+
+        await store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.ImperativeAction));
+
+        Assert.Equal(TransitionStatus.Ending, store.Lifecycle.TransitionStatus);
+        store.MirrorStatus(null);
+        Assert.Null(store.Lifecycle.TransitionStatus);
+    }
+
+    // ADR 05 Amendments 2026-12-29: what a part does behind the boundary (its module's options, a Combobox's query) waited for the whole callback.
+    [Theory(DisplayName = "port: a completion waits only for the synchronous part of OnOpenChangeComplete, and the failure of its rest reaches the root")]
+    [Trait("Requirement", "TRN-EVT-01")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_completion_waits_only_for_the_synchronous_part_of_OnOpenChangeComplete(bool opened)
+    {
+        TaskCompletionSource rest = new();
+        TaskCompletionSource<Exception> dispatched = new();
+        TestLifecycleStore store = new();
+        store.RootDispatch = failure =>
+        {
+            dispatched.SetResult(failure);
+            return Task.CompletedTask;
+        };
+        store.ApplyOpenParameters(openProp: null, defaultOpen: false);
+        List<bool> completions = [];
+        store.OnOpenChangeComplete = new EventCallback<bool>(null, (Func<bool, Task>)(value =>
+        {
+            completions.Add(value);
+            return rest.Task;
+        }));
+        await store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.TriggerPress));
+
+        Task completion;
+        if (opened)
+        {
+            completion = store.CompleteTransitionAsync(true);
+        }
+        else
+        {
+            await store.UnmountAsync();
+            await store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.TriggerPress));
+            completion = store.AtBatchBoundaryAsync();
+        }
+
+        Assert.True(completion.IsCompletedSuccessfully);
+        Assert.Equal([opened], completions);
+
+        InvalidOperationException failure = new("the rest");
+        rest.SetException(failure);
+        Assert.Same(failure, await dispatched.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
     }
 
     // PSH-PTR-02 and PSH-PTR-03's Root-level variant: the interaction type is written only while closed, and the close's

@@ -209,6 +209,31 @@ internal sealed class TwinHandle<TOptions> : IAsyncDisposable, IElementHandle
         }
     }
 
+    // ADR 04 Amendments 2026-12-30, "C# asks the page about a command": sent once. By a second question the page could show another state.
+    /// <summary>Asks a method of the module's handle a question about a number.</summary>
+    /// <param name="identifier">The name of the handle's method, which answers a string for yes and <see langword="null"/> for no.</param>
+    /// <param name="argument">The number to pass.</param>
+    /// <returns><see langword="false"/> also where no answer can come: the handle or the circuit is gone, or the connection lost the question.</returns>
+    public async Task<bool> AskAsync(string identifier, int argument)
+    {
+        if (disposed || await reference is not { } handle)
+        {
+            return false;
+        }
+
+        try
+        {
+#pragma warning disable IOD2005 // An argument of a JS interop call, which takes objects.
+            Task<string?> answer = watch is null ? handle.InvokeAsync<string?>(identifier, argument).AsTask() : watch.Send<string?>(handle, identifier, [argument]).Call;
+#pragma warning restore IOD2005
+            return await answer is not null;
+        }
+        catch (Exception exception) when (exception is JSDisconnectedException or OperationCanceledException || (disposed && exception is JSException or ObjectDisposedException))
+        {
+            return false;
+        }
+    }
+
     /// <summary>Sends new options to the module's <c>update</c>. A no-op once disposed, once the circuit is gone, or when a dispose overtakes it.</summary>
     /// <param name="options">The options record to serialize and send.</param>
     /// <param name="references">

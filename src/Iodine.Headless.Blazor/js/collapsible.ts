@@ -31,7 +31,9 @@ import {
   createRevealController,
   createTransitionAttributes,
   createTransitionMachine,
+  namesOpen,
   observeOpenInput,
+  type OpenInputChange,
   REVEAL_POINT,
   statusFromLiteral,
   statusToLiteral,
@@ -287,6 +289,12 @@ interface SessionHost {
    * counted across the sessions of the handle (ADR 04 Amendments 2026-12-03).
    */
   input(open: boolean): void;
+  /**
+   * Hears of the element's attributes after a render.
+   * @param changedBack Whether its open one changed there and back in one task.
+   * @param unseen Whether C# rendered an open and a close the element never showed.
+   */
+  rendered(changedBack: boolean, unseen: boolean): void;
   /** Reports the forced idle when it changes. */
   reportForcedIdle(forcedIdle: boolean): void;
   /** Reports the detected type when it changes. */
@@ -603,10 +611,21 @@ function createElementSession(element: HTMLElement, initialOptions: CollapsibleO
   ready = true;
   pass({ open: machine.open, mounted: machine.mounted, status: machine.status });
 
+  // ADR 04 Amendments 2026-12-29, "an open and a close the page never showed": such a panel has nothing to animate, so it is hidden again at once.
+  const hideUnseen = ({ twice, shown }: OpenInputChange): boolean => {
+    const unseen = !machine.open && !machine.mounted && !openInput() && (twice || (shown && !options.hiddenUntilFound));
+    if (unseen) {
+      hiddenController.restore();
+    }
+    return unseen;
+  };
   const stopObserving = options.openSelector
-    ? observeOpenInput(element, options.openSelector, (open) => {
+    ? observeOpenInput(element, options.openSelector, (open, change) => {
         if (!disposed) {
+          const back = change.twice && open === machine.open;
+          const unseen = hideUnseen(change);
           setOpenInput(open);
+          host.rendered(back, unseen);
         }
       })
     : null;
@@ -623,6 +642,10 @@ function createElementSession(element: HTMLElement, initialOptions: CollapsibleO
       }
       const hiddenChanged = next.hiddenUntilFound !== options.hiddenUntilFound || next.keepMounted !== options.keepMounted;
       options = next;
+      // The options' count is C#'s after every batch applied so far, the changes of this task included.
+      if (stopObserving !== null) {
+        hideUnseen(stopObserving.take());
+      }
       style.setConsumer(options.style);
       if (hiddenChanged) {
         render(machine);
@@ -734,6 +757,14 @@ function attachHandle(
   let inputOpen = options.open;
   const revision = createCompletionRevision(options.openRevision ?? 0, () => inputOpen);
 
+  // A report C# dropped stands when no open change was applied since and the panel is still closed: C# counted a change the page never showed.
+  const reportAgain = (unseen = false) => {
+    const count = revision.settled() ?? (unseen ? revision.unseen() : null);
+    if (count !== null && session.exited && revision.restamp(false, count)) {
+      twin.report('OnTransitionComplete', { open: false, revision: count });
+    }
+  };
+
   const host: SessionHost = {
     twin,
     twinReference,
@@ -745,6 +776,12 @@ function attachHandle(
         inputOpen = open;
         revision.openChanged();
       }
+    },
+    rendered(changedBack, unseen) {
+      if (changedBack) {
+        revision.changedBack();
+      }
+      reportAgain(unseen);
     },
     reportForcedIdle(forcedIdle) {
       if (forcedIdle !== reportedForcedIdle) {
@@ -802,21 +839,22 @@ function attachHandle(
         return;
       }
       options = parseOptions<CollapsibleOptions>(nextOptionsJson);
-      revision.takeAt(options.openRevision ?? 0, apply);
+      const count = options.openRevision ?? 0;
+      // C# waits for the end of a close, which the panel may have ended, or never have started.
+      if (options.mounted && !namesOpen(count)) {
+        revision.resyncAt(count, apply);
+      } else {
+        revision.takeAt(count, apply);
+      }
+      reportAgain();
     },
     resync(count: number) {
       queueMicrotask(() => {
         if (disposed) {
           return;
         }
-        if (!revision.takeAt(count, apply)) {
-          return;
-        }
-        // A report C# dropped stands when no open change was applied since and the panel is still closed: C# counted a
-        // change the page never showed.
-        if (session.exited && revision.restamp(false, count)) {
-          twin.report('OnTransitionComplete', { open: false, revision: count });
-        }
+        revision.resyncAt(count, apply);
+        reportAgain();
       });
     },
     dispose() {

@@ -128,6 +128,7 @@ public sealed partial class PopoverPopup : PartBase<PopoverPopupState>
     private bool initialResolved;
     // Whether the popup has rendered once, and so its children's element references are captured (the Dialog audit's F2).
     private bool rendered;
+    private bool renderedOpen;
     private bool warnedUncaptured;
     private FocusTargetValue? resolvedInitial;
     private FinalFocusAnswer finalAnswer;
@@ -227,6 +228,9 @@ public sealed partial class PopoverPopup : PartBase<PopoverPopupState>
     /// <inheritdoc />
     protected override StateAttributesMapping<PopoverPopupState>? StateAttributesMapping => s_mapping;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootContext?.FailureOwner;
+
     /// <summary>Gets a task that completes once the popup's transitions handle has attached the first time.</summary>
     internal Task TwinAttached => attached.Task;
 
@@ -298,6 +302,7 @@ public sealed partial class PopoverPopup : PartBase<PopoverPopupState>
         // POP-STA-10: written every render, so the Trigger's guards and the trap agree.
         bool trapped = modal!.Value != PopoverModalKind.NonModal && closeParts.HasClosePart;
         RootContext!.SetFocusManagerModal(trapped);
+        renderedOpen = open!.Value;
         focus!.SetInputs(FocusInputs(trapped));
         base.BuildRenderTree(builder);
     }
@@ -311,6 +316,7 @@ public sealed partial class PopoverPopup : PartBase<PopoverPopupState>
             rendered = true;
         }
 
+        focus!.Prepare(Element, null);
         if (Element is { } element)
         {
             root.SetPopupElement(element, RenderedId);
@@ -327,8 +333,13 @@ public sealed partial class PopoverPopup : PartBase<PopoverPopupState>
 
             // The inputs again after the render, for a target it created (the popup itself after a touch open, an element
             // InitialFocusResolver returns from the popup's children).
-            focus!.SetInputs(FocusInputs(modal!.Value != PopoverModalKind.NonModal && closeParts.HasClosePart));
-            await focus.AfterRenderAsync(element, Id);
+            // ADR 04 Amendments 2026-12-30, "a FinalFocusResolver that renders the page": a close this popup has not rendered yet waits for its render.
+            if (open!.Value || !renderedOpen)
+            {
+                focus!.SetInputs(FocusInputs(modal!.Value != PopoverModalKind.NonModal && closeParts.HasClosePart));
+            }
+
+            await focus!.AfterRenderAsync(element, Id);
             await moduleSync;
             await transitionsSync;
         }

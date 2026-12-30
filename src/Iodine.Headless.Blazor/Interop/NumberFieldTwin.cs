@@ -30,13 +30,16 @@ internal sealed class NumberFieldTwin(IJSRuntime jsRuntime)
     public const string InputChangePoint = "input-change";
 
     /// <summary>Occurs when the visible input gains focus and neither a listener nor a decision vetoed it.</summary>
-    public event Action<EventSnapshot>? InputFocused;
+    public event Action<NumberFieldFocusReport>? InputFocused;
 
     /// <summary>Occurs when the visible input loses focus and neither a listener nor a decision vetoed it.</summary>
     public event Action<NumberFieldBlurReport>? InputBlurred;
 
     /// <summary>Occurs when a step key (ArrowUp, ArrowDown, or Home or End with its bound) was pressed in the input.</summary>
     public event Action<NumberFieldKeyStepReport>? KeyStepped;
+
+    /// <summary>Occurs behind every report of one of the field's steppers, on Server.</summary>
+    public event Action<NumberFieldStepperReport>? StepperPressed;
 
     /// <summary>Occurs when an edit left the input with a text whose characters are all allowed.</summary>
     public event Action<NumberFieldChangeReport>? InputChanged;
@@ -49,6 +52,9 @@ internal sealed class NumberFieldTwin(IJSRuntime jsRuntime)
 
     /// <summary>Occurs when the browser autofilled the hidden input.</summary>
     public event Action<NumberFieldAutofillReport>? Autofilled;
+
+    /// <summary>Occurs when an event the application can have a handler for comes behind the reports sent so far, on Server.</summary>
+    public event Action? EventBehind;
 
     /// <summary>Gets or sets the C# handler chain of the <c>input-focus</c> point.</summary>
     /// <value>A function that returns <see cref="DecisionPolicy.Stop"/> when a consumer vetoed the focus; <see langword="null"/> runs.</value>
@@ -80,11 +86,7 @@ internal sealed class NumberFieldTwin(IJSRuntime jsRuntime)
     /// <param name="payloadJson">The JSON of a <see cref="NumberFieldFocusReport"/>.</param>
     /// <exception cref="System.Text.Json.JsonException">The payload is not valid.</exception>
     [JSInvokable]
-    public void OnInputFocus(string payloadJson)
-    {
-        NumberFieldFocusReport report = Deserialize(payloadJson, IodineJsonContext.Default.NumberFieldFocusReport);
-        InputFocused?.Invoke(report.Event);
-    }
+    public void OnInputFocus(string payloadJson) => InputFocused?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.NumberFieldFocusReport));
 
     /// <summary>Receives a blur of the visible input.</summary>
     /// <param name="payloadJson">The JSON of a <see cref="NumberFieldBlurReport"/>.</param>
@@ -101,6 +103,12 @@ internal sealed class NumberFieldTwin(IJSRuntime jsRuntime)
     /// <exception cref="System.Text.Json.JsonException">The payload is not valid.</exception>
     [JSInvokable]
     public void OnKeyStep(string payloadJson) => KeyStepped?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.NumberFieldKeyStepReport));
+
+    /// <summary>Receives the question behind a report of a stepper, whose answer says that the step was made.</summary>
+    /// <param name="payloadJson">The JSON of a <see cref="NumberFieldStepperReport"/>.</param>
+    /// <exception cref="System.Text.Json.JsonException">The payload is not valid.</exception>
+    [JSInvokable]
+    public void OnStepperPress(string payloadJson) => StepperPressed?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.NumberFieldStepperReport));
 
     /// <summary>Receives an allowed edit of the visible input.</summary>
     /// <param name="payloadJson">The JSON of a <see cref="NumberFieldChangeReport"/>.</param>
@@ -125,6 +133,11 @@ internal sealed class NumberFieldTwin(IJSRuntime jsRuntime)
     /// <exception cref="System.Text.Json.JsonException">The payload is not valid.</exception>
     [JSInvokable]
     public void OnAutofill(string payloadJson) => Autofilled?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.NumberFieldAutofillReport));
+
+    /// <summary>Hears that the page's next event comes behind the reports sent so far, and that the application can have a handler for it.</summary>
+    /// <param name="payloadJson">Not used.</param>
+    [JSInvokable]
+    public void OnEventBehind(string payloadJson) => EventBehind?.Invoke();
 
     /// <inheritdoc />
     protected override DecisionPolicy OnDecide(string point, EventSnapshot snapshot)

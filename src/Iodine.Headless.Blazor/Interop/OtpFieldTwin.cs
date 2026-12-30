@@ -41,6 +41,9 @@ internal sealed class OtpFieldTwin(IJSRuntime jsRuntime)
     /// <summary>Occurs when reading a paste's clipboard text threw.</summary>
     public event Action<OtpFieldPasteUnreadableReport>? PasteUnreadable;
 
+    /// <summary>Occurs when an event the application can have a handler for comes behind the reports sent so far, on Server.</summary>
+    public event Action? EventBehind;
+
     /// <summary>Gets the edit the module handed over for the <c>edit</c> decision in flight, or <see langword="null"/>.</summary>
     public OtpFieldEditReport? PendingEdit { get; private set; }
 
@@ -94,6 +97,11 @@ internal sealed class OtpFieldTwin(IJSRuntime jsRuntime)
     /// <exception cref="System.Text.Json.JsonException">The payload is not valid.</exception>
     [JSInvokable]
     public void OnPasteUnreadable(string payloadJson) => PasteUnreadable?.Invoke(Deserialize(payloadJson, IodineJsonContext.Default.OtpFieldPasteUnreadableReport));
+
+    /// <summary>Hears that the page's next event comes behind the reports sent so far, and that the application can have a handler for it.</summary>
+    /// <param name="payloadJson">Not used.</param>
+    [JSInvokable]
+    public void OnEventBehind(string payloadJson) => EventBehind?.Invoke();
 
     /// <inheritdoc />
     protected override DecisionPolicy OnDecide(string point, EventSnapshot snapshot)

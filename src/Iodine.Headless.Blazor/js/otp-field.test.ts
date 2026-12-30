@@ -16,6 +16,7 @@ import {
 import { detectPlatform, type Platform } from './platform';
 import type { TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
+import { errorsOfKeylessEvents } from './test-support/keyless-events';
 
 const handles: TwinHandle[] = [];
 
@@ -215,6 +216,13 @@ describe('otp-field: keyboard navigation (OTP-STA-12, OTP-KEY-02..08)', () => {
 });
 
 describe('otp-field: editing keys (OTP-KEY-10..12, OTP-KEY-14..16)', () => {
+  it("port: the browser's autofill, whose keydown has no key, throws nothing", () => {
+    const { slots, fake } = mount({ value: '12' });
+    slots[0].select();
+
+    expect([errorsOfKeylessEvents(slots[0]), fake.reports]).toEqual([[], []]);
+  });
+
   it('port: Backspace, Delete and Ctrl+Backspace each report one edit of their kind and are stopped', () => {
     const { slots, fake } = mount({ value: '123' });
     slots[2].focus();
@@ -343,6 +351,14 @@ describe('otp-field: typing and the revision rule (variant (ii), decision 6 (a);
     key(slots[5], 'Backspace');
     attached.update({ value: '12345', revision: 1 });
     expect(slots.map((slot) => slot.value).join('')).toBe('12345');
+  });
+
+  // 2026-12-30: Blazor Server closed the connection at a longer message, and again each time the module sent it again.
+  it('port: on Server C# hears of the first 4,000 characters of a pasted text (OTP-KEY-18)', () => {
+    const { slots, fake } = mount({ value: '' });
+    slots[0].focus();
+    paste(slots[0], () => '12'.repeat(20_000));
+    expect(edits(fake).map(({ kind, raw }) => [kind, raw])).toEqual([['paste', '12'.repeat(2_000)]]);
   });
 
   // Audit F3: a focus request answers one edit; a later edit the module reported makes it stale (C# answers that one).

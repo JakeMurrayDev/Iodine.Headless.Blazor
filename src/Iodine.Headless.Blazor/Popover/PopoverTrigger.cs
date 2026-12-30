@@ -75,6 +75,7 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
     private InteractionsTriggerBehavior? interactions;
     private OptionInputs? builtInputs;
     private PopupModuleAttachment? guards;
+    private int guardRenders;
     private int guardAnswered;
     private bool guardAnsweredClose;
     private StoreSelectionHolder selections;
@@ -91,7 +92,11 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
         onClick = CreateHandler<MouseEventArgs>("onclick", e => interactions!.HandleClickAsync(e));
         onKeyDown = CreateHandler<KeyboardEventArgs>("onkeydown", e => button!.HandleKeyDownAsync(e));
         onKeyUp = CreateHandler<KeyboardEventArgs>("onkeyup", e => button!.HandleKeyUpAsync(e));
-        capturePreGuard = element => preGuard = element;
+        capturePreGuard = element =>
+        {
+            preGuard = element;
+            guardRenders++;
+        };
         captureFocusTarget = element => focusTarget = element;
     }
 
@@ -384,6 +389,11 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
     private Task<bool> RouteAsync(OpenChangeRequest request)
     {
         PopoverStore<TPayload> store = behavior.Store;
+        if (behavior.DeclineIfRemoved(request) is { } declined)
+        {
+            return declined;
+        }
+
         if (request.InteractionType is { } type)
         {
             store.SetOpenInteractionType(type);
@@ -411,6 +421,7 @@ public sealed partial class PopoverTrigger<TPayload> : PartBase<PopoverTriggerSt
             Trigger = new PopupTriggerOptions
             {
                 Guards = selections.HasFocusGuards,
+                GuardRenders = guardRenders,
                 PopupId = ((IPopoverState)store.State).PopupId,
                 Answered = guardAnswered,
                 AnsweredClose = guardAnsweredClose,

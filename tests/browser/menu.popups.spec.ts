@@ -626,11 +626,16 @@ test.describe('<Menu.Root /> multiple detached triggers', () => {
       pending.length = 0;
     });
 
-  async function handOff(page: Page, mode: RenderMode, settleTriggerChange: boolean, beforeSwitch?: () => Promise<void>, durations: { switch?: number; exit?: number } = {}): Promise<void> {
+  async function handOff(page: Page, mode: RenderMode, settleTriggerChange: boolean, beforeSwitch?: () => Promise<void>, { whileLoading = false, ...durations }: { switch?: number; exit?: number; whileLoading?: boolean } = {}): Promise<void> {
     await parkPointer(page);
     await gotoPopupFixture(page, mode, 'menu-transition', { case: 'hover-triggers', animations: 1, ...durations });
     await moveTo(page, page.getByTestId('trigger-1'));
     await expect(page.getByTestId('content')).toHaveText('1');
+    // A popup that closes in its starting style has no exit to run and unmounts at once, in Base UI too. The second trigger
+    // then opens a new popup, which is no move.
+    if (!whileLoading) {
+      await expect(page.getByTestId('popup')).not.toHaveAttribute('data-starting-style', /.*/);
+    }
 
     await beforeSwitch?.();
     await moveTo(page, page.getByTestId('trigger-2'));
@@ -644,6 +649,25 @@ test.describe('<Menu.Root /> multiple detached triggers', () => {
     // that follows matters.
     await clearInstants(page);
   }
+
+  // ADR 04 Amendments 2026-12-24, "a move between triggers before the module attaches": the positioner's handle waits for the portal's
+  // move, so a move between triggers made meanwhile reached the page as the first trigger, and the instant never came.
+  test('port: a move to another trigger while the portal\'s script loads ends with the trigger-change instant', { tag: '@coverage' }, async ({ page, mode }) => {
+    await recordInstants(page);
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(/\/js\/portal(\.[0-9a-z]+)?\.js/, async (route) => {
+      await released;
+      await route.continue();
+    });
+
+    await handOff(page, mode, false, undefined, { whileLoading: true });
+    release();
+
+    await expect(page.getByTestId('popup')).toHaveAttribute('data-instant', 'trigger-change');
+  });
 
   test('does not apply the trigger-change instant to a hover close after switching triggers', async ({ page, mode }) => {
     await recordInstants(page);

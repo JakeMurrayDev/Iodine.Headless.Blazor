@@ -11,6 +11,7 @@ import {
   LIST_HIGHLIGHT_REPORT,
   LIST_MATCH_REPORT,
   LIST_OPEN_REQUEST_REPORT,
+  setListPlacement,
   type CompositeItemRegistration,
   type CompositeListHighlightReport,
   type CompositeListMatchReport,
@@ -19,6 +20,7 @@ import {
   type CompositeOptions,
 } from '../composite';
 import type { EventInfo } from '../event-info';
+import { setOwnKeyHold } from '../interactions';
 import type { DecisionPolicy, DotNetTwin, TwinHandle } from '../twin';
 import { createPopupHarness, type HarnessOptions, type PopupHarness } from './interactions-harness';
 
@@ -85,6 +87,18 @@ export interface ListHarnessOptions {
   attaches?: () => boolean;
   /** Runs while the reference is on the page and no handle has attached yet, as on Server before the first answer. */
   beforeAttach?: (reference: HTMLElement) => void;
+  /** Whether the list's script comes after the trigger's: no list handle attaches before `loadScript`. */
+  lateScript?: boolean;
+  /** Whether C# registers the items behind the list's attach: the next update sends them. */
+  lateItems?: boolean;
+  /** Whether the own handle of a Combobox's input or trigger comes after the `interactions` one: the test names its key hold itself. */
+  lateField?: boolean;
+  /** Whether the list shows without a popup, as an `Inline` Combobox's: its session is open and has no floating element. */
+  inline?: boolean;
+  /** Whether the popup's `interactions` handle has still to attach: the session knows the popup by its id alone. */
+  latePopup?: boolean;
+  /** `false` for an input in the popup, whose keys no trigger's `interactions` handle hears first. */
+  listTrigger?: boolean;
 }
 
 export interface ListHarness {
@@ -123,6 +137,8 @@ export interface ListHarness {
   showList(): HTMLElement;
   /** Re-renders the items with new labels, sending the floating handle's registrations. */
   setItems(items: string[]): void;
+  /** Attaches the list handles that a late script held back. */
+  loadScript(): void;
   /** Disposes the handles and removes the elements. */
   dispose(): void;
 }
@@ -208,7 +224,9 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
       ...(orderApplied ? { orderApplied: true } : {}),
     };
     delete json['items'];
-    if (withItems && (attaching || sent !== sentRegistrations)) {
+    if (attaching && options.lateItems) {
+      json['items'] = [];
+    } else if (withItems && (attaching || sent !== sentRegistrations)) {
       json['items'] = items;
       sentRegistrations = sent;
     }
@@ -315,12 +333,18 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
     element.setAttribute('tabindex', '-1');
     renderItems(element);
     container.appendChild(element);
+    // A Select's Positioner, whose handle attaches as the page loads.
+    if (options.list?.mountsWhileClosed === true && options.container === undefined) {
+      setListPlacement(element, { awaited: () => false, highlightsFirst: false });
+    }
     return element;
   };
 
+  let scriptLoaded = options.lateScript !== true;
   // C#'s render after a commit: the popup mounts with the open, unmounts with the close (unless kept mounted).
+  let attaching = false;
   const render = (): void => {
-    if (options.attaches?.() === false) {
+    if (options.attaches?.() === false || attaching) {
       return;
     }
     const shouldMount = popup.open || options.keepMounted === true || forceMounted;
@@ -328,8 +352,16 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
       mounted = true;
       floating = shown ?? createList();
       shown = null;
-      popup.attachFloating(floating);
-      floatingHandle = attach(floating, floatingOptions(true), twin, options.references);
+      if (options.inline !== true && options.latePopup !== true) {
+        popup.attachFloating(floating);
+      }
+      if (scriptLoaded) {
+        // The keys the list held run inside this call, and one can close it: C# renders that once the call is over.
+        attaching = true;
+        floatingHandle = attach(floating, floatingOptions(true), twin, options.references);
+        attaching = false;
+        render();
+      }
     } else if (!shouldMount && mounted) {
       mounted = false;
       floatingHandle?.dispose();
@@ -340,10 +372,13 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
   };
 
   renderAfterCommit = render;
-  popup.attachSession();
-  popup.attachTrigger(reference, { trigger: { click: {} } });
+  popup.attachSession(options.inline === true || options.latePopup === true ? { session: { inline: options.inline === true, floatingId: `${popup.token}-floating` } } : {});
+  popup.attachTrigger(reference, { trigger: { click: {}, list: options.listTrigger !== false, ...(options.lateField === true ? { field: true } : {}) } });
+  if (options.reference === 'input' && options.lateField !== true) {
+    setOwnKeyHold(reference, () => false);
+  }
   popup.setReference(reference);
-  const referenceHandle = attach(reference, referenceOptions(), twin);
+  let referenceHandle = scriptLoaded ? attach(reference, referenceOptions(), twin) : null;
   render();
 
   return {
@@ -375,12 +410,12 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
     },
     update(next) {
       list = { ...list, ...next };
-      referenceHandle.update(referenceOptions());
+      referenceHandle?.update(referenceOptions());
       floatingHandle?.update(floatingOptions());
     },
     updateBeforeItems(next) {
       list = { ...list, ...next };
-      referenceHandle.update(referenceOptions());
+      referenceHandle?.update(referenceOptions());
       floatingHandle?.update(floatingOptions(false, false));
     },
     setOpen(open, reason = 'none') {
@@ -406,10 +441,17 @@ export function createListHarness(options: ListHarnessOptions = {}): ListHarness
         floatingHandle?.update(floatingOptions());
       }
     },
+    loadScript() {
+      scriptLoaded = true;
+      referenceHandle ??= attach(reference, referenceOptions(), twin);
+      if (floating !== null) {
+        floatingHandle ??= attach(floating, floatingOptions(true), twin, options.references);
+      }
+    },
     dispose() {
       shown?.remove();
       floatingHandle?.dispose();
-      referenceHandle.dispose();
+      referenceHandle?.dispose();
       popup.dispose();
       floating?.remove();
       reference.remove();

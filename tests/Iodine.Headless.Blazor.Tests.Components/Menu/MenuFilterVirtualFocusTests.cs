@@ -64,7 +64,7 @@ public sealed class MenuFilterVirtualFocusTests : BunitContext
         IRenderedComponent<MenuFilterInputHost> cut = Render<MenuFilterInputHost>();
 
         cut.WaitForAssertion(() =>
-            Assert.Contains("\"reference\":{}", LastOptionsOf(cut.FindComponent<MenuInput>().Instance.Element?.Id), StringComparison.Ordinal));
+            Assert.Contains("\"reference\":{\"field\":true}", LastOptionsOf(cut.FindComponent<MenuInput>().Instance.Element?.Id), StringComparison.Ordinal));
     }
 
     // The options the part's composite handle was attached with.

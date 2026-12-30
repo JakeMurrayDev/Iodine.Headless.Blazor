@@ -558,7 +558,7 @@ describe('drawer module: the swipe area (DrawerSwipeArea.test.tsx)', () => {
       expect(opens(lost)).toEqual([true, true]);
     });
 
-    it('port: a swipe takes over the open a slow server has not taken yet, however long it takes, and its answer judges the release', { tags: ['coverage'] }, async () => {
+    it('port: a swipe takes over the open a slow server has not taken yet, however long it takes, and its answer judges the release', async () => {
       const slow = swipeArea();
       slow.fake.line.set('slow');
       swipe(slow);
@@ -622,7 +622,7 @@ describe('drawer module: the swipe area (DrawerSwipeArea.test.tsx)', () => {
       expect(lost.popup.style.getPropertyValue('--drawer-swipe-movement-x')).toBe('');
     });
 
-    it('port: an open C# answered, and an area that left, are asked about no more', { tags: ['coverage'] }, () => {
+    it('port: an open C# answered, and an area that left, are asked about no more', () => {
       const answered = swipeArea();
       swipe(answered, 100);
       answered.opened({ answeredOpen: 1 });

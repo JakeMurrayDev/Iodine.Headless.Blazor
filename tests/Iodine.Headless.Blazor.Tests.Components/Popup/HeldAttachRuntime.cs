@@ -11,14 +11,16 @@ namespace Iodine.Headless.Blazor.Tests.Components;
 /// An <see cref="IJSRuntime"/> over bUnit's that holds one module's <c>attach</c> (or, with <paramref name="holdImport"/>, its
 /// import) until <see cref="Release"/>, as a Server round trip holds it (the portal's move, issue 149; the transitions
 /// module's import, issue 147), and records every module the parts import; every other call goes to bUnit's runtime and its
-/// modules. A held import's module runs its calls on <paramref name="dispatcher"/>'s renderer, and so does the handle a held
+/// modules. With <paramref name="holdAnswer"/> the module attaches at once and only its answer is held. A held import's module runs its calls on <paramref name="dispatcher"/>'s renderer, and so does the handle a held
 /// attach returns.
 /// </summary>
-internal sealed class HeldAttachRuntime(IJSRuntime inner, string module, bool holdImport = false, Func<Dispatcher>? dispatcher = null) : IJSRuntime
+internal sealed class HeldAttachRuntime(IJSRuntime inner, string module, bool holdImport = false, Func<Dispatcher>? dispatcher = null, bool holdAnswer = false) : IJSRuntime
 {
     private readonly TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly List<string> heldOptions = [];
     private readonly List<(Func<string, bool> Match, TaskCompletionSource Held)> heldWaiters = [];
+
+    private bool HoldsAnswer { get; } = holdAnswer;
 
     /// <summary>Gets the path of every module imported, in order.</summary>
     public List<string> Imports { get; } = [];
@@ -131,9 +133,10 @@ internal sealed class HeldAttachRuntime(IJSRuntime inner, string module, bool ho
 
         private async Task<TValue> HoldAsync<TValue>(string identifier, CancellationToken cancellationToken, object?[]? args)
         {
+            ValueTask<TValue>? sent = runtime.HoldsAnswer ? inner.InvokeAsync<TValue>(identifier, cancellationToken, args) : null;
             runtime.RecordHeld(args);
             await runtime.released.Task;
-            TValue attached = await inner.InvokeAsync<TValue>(identifier, cancellationToken, args);
+            TValue attached = await (sent ?? inner.InvokeAsync<TValue>(identifier, cancellationToken, args));
 
             // Issue 389: a twin handle sent its updates after a ConfigureAwait(false) on the attach, off the renderer, so two
             // handles' updates reached bUnit's records at once and one was lost. Their calls run on the renderer instead, as in

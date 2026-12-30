@@ -4686,23 +4686,16 @@ Iodine.Headless.Blazor.Rendering.PartBase<TState>.ChildContent.get -> Microsoft.
 Iodine.Headless.Blazor.Rendering.PartBase<TState>.ChildContent.set -> void
 Iodine.Headless.Blazor.Rendering.PartBase<TState>.ClassValue.get -> System.Func<TState!, string?>?
 Iodine.Headless.Blazor.Rendering.PartBase<TState>.ClassValue.set -> void
-Iodine.Headless.Blazor.Rendering.PartBase<TState>.CreateHandler<TArgs>(string! eventName, System.Action<TArgs!>! handler) -> Microsoft.AspNetCore.Components.EventCallback
-Iodine.Headless.Blazor.Rendering.PartBase<TState>.CreateHandler<TArgs>(string! eventName, System.Func<TArgs!, System.Threading.Tasks.Task!>! handler) -> Microsoft.AspNetCore.Components.EventCallback
 Iodine.Headless.Blazor.Rendering.PartBase<TState>.Dispose() -> void
 Iodine.Headless.Blazor.Rendering.PartBase<TState>.Element.get -> Microsoft.AspNetCore.Components.ElementReference?
 Iodine.Headless.Blazor.Rendering.PartBase<TState>.Enabled.get -> bool
 Iodine.Headless.Blazor.Rendering.PartBase<TState>.Enabled.set -> void
-Iodine.Headless.Blazor.Rendering.PartBase<TState>.GeneratedId.get -> string?
-Iodine.Headless.Blazor.Rendering.PartBase<TState>.Id.get -> string?
-Iodine.Headless.Blazor.Rendering.PartBase<TState>.LandedId.get -> string?
-Iodine.Headless.Blazor.Rendering.PartBase<TState>.PartBase() -> void
 Iodine.Headless.Blazor.Rendering.PartBase<TState>.Render.get -> Microsoft.AspNetCore.Components.RenderFragment?
 Iodine.Headless.Blazor.Rendering.PartBase<TState>.Render.set -> void
 Iodine.Headless.Blazor.Rendering.PartBase<TState>.RenderFunction.get -> Microsoft.AspNetCore.Components.RenderFragment<Iodine.Headless.Blazor.Rendering.RenderProps<TState!>!>?
 Iodine.Headless.Blazor.Rendering.PartBase<TState>.RenderFunction.set -> void
 Iodine.Headless.Blazor.Rendering.PartBase<TState>.StyleValue.get -> System.Func<TState!, string?>?
 Iodine.Headless.Blazor.Rendering.PartBase<TState>.StyleValue.set -> void
-Iodine.Headless.Blazor.Rendering.PartBase<TState>.SubscribeTo<TStoreState>(Iodine.Headless.Blazor.Store.Store<TStoreState!>! store) -> Iodine.Headless.Blazor.Store.SelectorSubscription<TStoreState!>!
 Iodine.Headless.Blazor.Rendering.PartIdGenerator
 Iodine.Headless.Blazor.Rendering.PartIdGenerator.Next() -> string!
 Iodine.Headless.Blazor.Rendering.PartIdGenerator.PartIdGenerator() -> void
@@ -6510,8 +6503,6 @@ Iodine.Headless.Blazor.VirtualAnchor.X.init -> void
 Iodine.Headless.Blazor.VirtualAnchor.Y.get -> double
 Iodine.Headless.Blazor.VirtualAnchor.Y.init -> void
 Microsoft.Extensions.DependencyInjection.IodineHeadlessBlazorServiceCollectionExtensions
-abstract Iodine.Headless.Blazor.Rendering.PartBase<TState>.DefaultTagName.get -> string!
-abstract Iodine.Headless.Blazor.Rendering.PartBase<TState>.State.get -> TState!
 const Iodine.Headless.Blazor.AccordionHeaderDataAttributes.Disabled = "data-disabled" -> string!
 const Iodine.Headless.Blazor.AccordionHeaderDataAttributes.Index = "data-index" -> string!
 const Iodine.Headless.Blazor.AccordionHeaderDataAttributes.Open = "data-open" -> string!
@@ -8096,10 +8087,7 @@ override Iodine.Headless.Blazor.Rendering.AttributeValue.ToString() -> string!
 override Iodine.Headless.Blazor.Rendering.EmptyState.Equals(object? obj) -> bool
 override Iodine.Headless.Blazor.Rendering.EmptyState.GetHashCode() -> int
 override Iodine.Headless.Blazor.Rendering.EmptyState.ToString() -> string!
-override Iodine.Headless.Blazor.Rendering.PartBase<TState>.BuildRenderTree(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder! builder) -> void
-override Iodine.Headless.Blazor.Rendering.PartBase<TState>.OnInitialized() -> void
 override Iodine.Headless.Blazor.Rendering.PartBase<TState>.SetParametersAsync(Microsoft.AspNetCore.Components.ParameterView parameters) -> System.Threading.Tasks.Task!
-override Iodine.Headless.Blazor.Rendering.PartBase<TState>.ShouldRender() -> bool
 override Iodine.Headless.Blazor.Rendering.RenderProps<TState>.Equals(object? obj) -> bool
 override Iodine.Headless.Blazor.Rendering.RenderProps<TState>.GetHashCode() -> int
 override Iodine.Headless.Blazor.Rendering.RenderProps<TState>.ToString() -> string!
@@ -8884,18 +8872,6 @@ static Iodine.Headless.Blazor.VirtualAnchor.operator !=(Iodine.Headless.Blazor.V
 static Iodine.Headless.Blazor.VirtualAnchor.operator ==(Iodine.Headless.Blazor.VirtualAnchor? left, Iodine.Headless.Blazor.VirtualAnchor? right) -> bool
 static Microsoft.Extensions.DependencyInjection.IodineHeadlessBlazorServiceCollectionExtensions.AddIodineHeadlessBlazor(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 virtual Iodine.Headless.Blazor.Rendering.AttributeGetter.Invoke(Iodine.Headless.Blazor.Rendering.AttributeList! accumulated) -> Iodine.Headless.Blazor.Rendering.AttributeList!
-virtual Iodine.Headless.Blazor.Rendering.PartBase<TState>.AddHostWrapperAttributes(Iodine.Headless.Blazor.Rendering.AttributeList! attributes) -> void
-virtual Iodine.Headless.Blazor.Rendering.PartBase<TState>.AddPartAttributes(Iodine.Headless.Blazor.Rendering.AttributeList! attributes) -> void
-virtual Iodine.Headless.Blazor.Rendering.PartBase<TState>.BuildAfterElement(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder! builder) -> void
-virtual Iodine.Headless.Blazor.Rendering.PartBase<TState>.BuildBeforeElement(Microsoft.AspNetCore.Components.Rendering.RenderTreeBuilder! builder) -> void
-virtual Iodine.Headless.Blazor.Rendering.PartBase<TState>.Dispose(bool disposing) -> void
-virtual Iodine.Headless.Blazor.Rendering.PartBase<TState>.FinishAttributes(Iodine.Headless.Blazor.Rendering.AttributeList! attributes) -> void
-virtual Iodine.Headless.Blazor.Rendering.PartBase<TState>.ForwardsConsumerHandler(string! eventName) -> bool
-virtual Iodine.Headless.Blazor.Rendering.PartBase<TState>.HostWrapperTagName.get -> string?
-virtual Iodine.Headless.Blazor.Rendering.PartBase<TState>.RequiresContent.get -> bool
-virtual Iodine.Headless.Blazor.Rendering.PartBase<TState>.StateAttributesMapping.get -> Iodine.Headless.Blazor.Rendering.StateAttributesMapping<TState!>?
-virtual Iodine.Headless.Blazor.Rendering.PartBase<TState>.SubscribeSelectors() -> void
-virtual Iodine.Headless.Blazor.Rendering.PartBase<TState>.UsesGeneratedId.get -> bool
 virtual Iodine.Headless.Blazor.Rendering.StateFieldProjection<TValue>.Invoke(TValue value) -> Iodine.Headless.Blazor.Rendering.StateDataAttribute[]?
 virtual Iodine.Headless.Blazor.ToastObject<TData>.<Clone>$() -> Iodine.Headless.Blazor.ToastObject<TData>!
 virtual Iodine.Headless.Blazor.ToastObject<TData>.EqualityContract.get -> System.Type!

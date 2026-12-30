@@ -448,7 +448,8 @@ export function popupListConformanceTests(config: PopupListConformanceConfig): v
         await openWithMouse(rendered);
 
         await expectNoHighlight(page);
-        expect(await focusOwner(page)).toBe(focusModel === 'virtual' ? 'trigger' : 'popup');
+        // The focus follows once the script that moves it has loaded, which on a page's first popup can be after the list shows.
+        await expect.poll(() => focusOwner(page)).toBe(focusModel === 'virtual' ? 'trigger' : 'popup');
 
         await page.keyboard.press('ArrowDown');
         await expectHighlight(page, 0);

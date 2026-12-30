@@ -1,0 +1,22 @@
+@namespace Iodine.Headless.Blazor.Tests.Components
+@* A page whose one press runs two callbacks that write to the page after a wait (GonePartFailureTests). *@
+<MenuRoot TPayload="int" DefaultOpen="true" OnOpenChange="@((ValueChangeEventArgs<bool> _) => WriteAsync(Change.Task, "changed"))">
+    <MenuPortal><MenuPositioner><MenuPopup>
+        <MenuItem data-testid="press" @onclick="@(() => WriteAsync(Click.Task, "clicked"))">Save</MenuItem>
+    </MenuPopup></MenuPositioner></MenuPortal>
+</MenuRoot>
+<output>@string.Join(' ', written)</output>
+
+@code {
+    private readonly List<string> written = [];
+
+    public TaskCompletionSource Click { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public TaskCompletionSource Change { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private async Task WriteAsync(Task wait, string text)
+    {
+        await wait;
+        written.Add(text);
+    }
+}

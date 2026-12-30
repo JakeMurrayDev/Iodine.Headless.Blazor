@@ -21,6 +21,10 @@ internal abstract class TooltipRootContext
     /// <summary>Gets the popup's generated id.</summary>
     public abstract string? FloatingId { get; }
 
+    // ADR 05 Amendments 2026-12-30.
+    /// <summary>Gets the root's store, which takes the failure of a part that has left the page with the popup.</summary>
+    public abstract IConsumerTaskOwner FailureOwner { get; }
+
     /// <summary>Returns <paramref name="context"/>, or throws when a part is placed outside a tooltip root.</summary>
     /// <param name="context">The cascaded context.</param>
     /// <returns>The context.</returns>
@@ -168,6 +172,9 @@ internal sealed class TooltipRootContext<TPayload>(TooltipStore<TPayload> store)
 {
     /// <summary>Gets the store.</summary>
     public TooltipStore<TPayload> Store => store;
+
+    /// <inheritdoc />
+    public override IConsumerTaskOwner FailureOwner => store;
 
     /// <inheritdoc />
     public override string SessionToken => store.SessionToken!;

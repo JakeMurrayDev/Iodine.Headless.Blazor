@@ -18,6 +18,7 @@ internal sealed class DialogBackdropBehavior : IAsyncDisposable
     private readonly Action requestRender;
     private IDialogRootContext? context;
     private IDisposable? subscription;
+    private IDisposable? retainRegistration;
     private string? registeredId;
     private bool disposed;
 
@@ -62,6 +63,7 @@ internal sealed class DialogBackdropBehavior : IAsyncDisposable
 
         disposed = true;
         subscription?.Dispose();
+        retainRegistration?.Dispose();
         Register(null);
         return transitions.DisposeAsync();
     }
@@ -72,6 +74,8 @@ internal sealed class DialogBackdropBehavior : IAsyncDisposable
     {
         context = rootContext;
         subscription = rootContext.Subscribe(DialogFields.Open | DialogFields.Mounted | DialogFields.TransitionStatus | DialogFields.UnmountRequests | DialogFields.Nested, requestRender);
+        // ADR 04 Amendments 2026-12-30, "the parts beside the popup hear of a close the application keeps".
+        retainRegistration = rootContext.OnUnmountPreventionChanging(transitions.AnnounceRetainExit);
     }
 
     /// <summary>Determines whether the backdrop renders.</summary>
@@ -88,14 +92,11 @@ internal sealed class DialogBackdropBehavior : IAsyncDisposable
     /// <param name="attributes">The part's attributes.</param>
     public void AddAttributes(AttributeList attributes)
     {
+        IDialogRootContext root = context!;
         attributes.Set("role", "presentation");
-        if (!context!.Mounted)
-        {
-            attributes.Set("hidden", true);
-        }
-
+        transitions.AddHidden(attributes, root);
         attributes.Set("style", Style);
-        transitions.AddStatusAttributes(attributes, context.TransitionStatus);
+        transitions.AddStatusAttributes(attributes, root.TransitionStatus);
     }
 
     private void Register(string? id)

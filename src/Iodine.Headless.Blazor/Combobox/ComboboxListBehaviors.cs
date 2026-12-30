@@ -621,7 +621,7 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
 
     private readonly ComboboxItemContext context;
 
-    private CompositeItemBehavior? item;
+    private ComboboxCompositeItem<TValue>? item;
 
     // Null while the list's composite handle does the item's button work (issue 554).
     private ButtonBehavior? button;
@@ -674,6 +674,8 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
     // Base UI's `null` item: no value, or a null one.
     private bool NullItem => !valueSupplied || ValueNull.IsNull(value);
 
+    private bool Present => valueSupplied || ComboboxStore<TValue>.ValueAcceptsNull;
+
     /// <summary>Gets the item context the indicator reads.</summary>
     public ComboboxItemContext Context => context;
 
@@ -717,7 +719,7 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
     {
         store = ComboboxParts.RequireRoot<TValue>(cascaded, services.Family, "Item");
         isRow = row;
-        item = new CompositeItemBehavior(composite, services.Family + "Item", onKeyDown, services.RequestRender);
+        item = new ComboboxCompositeItem<TValue>(composite, services.Family + "Item", onKeyDown, services.RequestRender);
         SelectorSubscription<ComboboxStoreState> subscription = subscribe(store);
         subscription.Select(static state => state.Disabled);
 
@@ -753,6 +755,11 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         }
 
         bool valueChanged = !Equality.Is(value, itemValue) || this.valueSupplied != valueSupplied;
+        if ((valueChanged || !string.Equals(partId, itemId, StringComparison.Ordinal)) && TwinModuleCache.IsShared(services.JSRuntime))
+        {
+            item!.Change(new ItemSlot<TValue>(value, Present), partId, valueChanged);
+        }
+
         value = itemValue;
         this.valueSupplied = valueSupplied;
         disabledParameter = disabled;
@@ -779,6 +786,7 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         }
 
         clickHandlers.Set(consumerAttributes);
+        item!.TakeParameters();
         partId = itemId;
         explicitIndex = index;
         this.consumerAttributes = consumerAttributes;
@@ -854,12 +862,26 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         }
 
         ComboboxClickContext context = root.TakeClickContext();
-        if (await clickHandlers.RunAsync(ClickEvent, args) || root.State.ReadOnly)
+        if (!root.TakeItemPress(item!, args, context, out int question))
         {
             return;
         }
 
-        await SelectAsync(root, EventSnapshot.FromEventArgs(args), context);
+        // Base UI closes inside the item's click, and the closed Positioner is inert (ComboboxPositioner.tsx:127), so the second click of a double
+        // click reaches no item. On Server the page shows the list for a round trip longer. The click of an Enter, which has no count, may choose
+        // behind the close (CMB-KEY-04).
+        if (args.Detail > 0 && root.PopupMounted && !root.IsOpen && !root.Inputs.Inline)
+        {
+            return;
+        }
+
+        if (question != 0 || !root.ItemPressSettled.IsCompleted)
+        {
+            await RunBehindAsync(root, question, args, context);
+            return;
+        }
+
+        await RunClickAsync(root, clickHandlers, value, !NullItem, args, context);
     }
 
     /// <summary>Forwards a key to the button behavior.</summary>
@@ -895,6 +917,9 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         return cascade;
     }
 
+    /// <summary>Records a render, which goes to the page.</summary>
+    public void BeforeRender() => item!.StartRender();
+
     /// <summary>Attaches the button handle and sends the registration.</summary>
     /// <param name="element">The item's element.</param>
     /// <returns>A task that completes when the handle has its options.</returns>
@@ -905,6 +930,7 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
             return;
         }
 
+        item!.EndRender();
         store?.ReassertStaleSelectedIndex();
         context.Set(Selected, context.Index);
         if (button is not null)
@@ -934,15 +960,29 @@ internal sealed class ComboboxItemBehavior<TValue> : IAsyncDisposable
         // itself (ComboboxStore.TriggerTypeahead). Audit F2, 2026-12-01.
         id = index == -1 ? RenderedId.ConsumerId(consumerAttributes) : partId;
         item!.SetRegistration(id, consumerAttributes, Disabled, focusableWhenDisabled: true, omitTabIndex: true, index: index, delegateButton: button is null, buttonNative: nativeButton);
-        root.RegisterRenderedValue(item, value, valueSupplied || ComboboxStore<TValue>.ValueAcceptsNull);
+        root.RegisterRenderedValue(item, value, Present);
         context.Set(Selected, index ?? -1);
+    }
+
+    // By the page's answer a render can have given this item another command, so what the click runs is taken now.
+    private Task RunBehindAsync(ComboboxStore<TValue> root, int question, MouseEventArgs args, ComboboxClickContext context)
+    {
+        FieldConsumerHandlers handlers = new(ClickEvent);
+        handlers.Set(consumerAttributes);
+        (TValue own, bool present) = (value, !NullItem);
+        return root.RunItemClickAsync(question, () => RunClickAsync(root, handlers, own, present, args, context));
     }
 
     // ComboboxItem.tsx:150-161 (commitSelection): with submitOnItemClick the selection is flushed, then the form submitted,
     // whatever the selection did.
-    private async Task SelectAsync(ComboboxStore<TValue> root, EventSnapshot @event, ComboboxClickContext context)
+    private async Task RunClickAsync(ComboboxStore<TValue> root, FieldConsumerHandlers handlers, TValue own, bool present, MouseEventArgs args, ComboboxClickContext context)
     {
-        await root.SelectAsync(value, @event, present: !NullItem, context);
+        if (handlers.RunSynchronousPart(ClickEvent, args, services.DispatchException) || root.State.ReadOnly)
+        {
+            return;
+        }
+
+        await root.SelectAsync(own, EventSnapshot.FromEventArgs(args), present, context);
         if (root.Inputs.SubmitOnItemClick)
         {
             root.RequestSubmit();

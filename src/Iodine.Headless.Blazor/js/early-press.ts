@@ -65,6 +65,79 @@ export function recordEarlyPresses(doc: Document = document): void {
   );
 }
 
+// ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script": a text typed into an input whose handle has not attached is in the
+// field, and nobody has told C# of it. The initializer notes the `input` events of each field, and the handle takes them as it attaches. A
+// Combobox's are all kept: a text can open its list, or clear its value, that the last one alone would not.
+const inputsKey = Symbol.for('iodine.earlyInputs');
+
+/** The texts one field keeps at most; a field no handle ever takes them from stays small. */
+const EARLY_TEXTS = 50;
+
+/** A text a field had before its handle listened, with the event that brought it. */
+export interface EarlyText {
+  readonly text: string;
+  readonly event: Event;
+}
+
+type InputHost = Record<symbol, WeakMap<EventTarget, EarlyText[]> | undefined>;
+
+const earlyInputs = (): WeakMap<EventTarget, EarlyText[]> | undefined => (globalThis as unknown as InputHost)[inputsKey];
+
+/** Notes the document's `input` events, each until a handle takes it; idempotent. */
+export function recordEarlyInputs(doc: Document = document): void {
+  const inputs = globalThis as unknown as InputHost;
+  if (inputs[inputsKey] !== undefined) {
+    return;
+  }
+  const noted = (inputs[inputsKey] = new WeakMap());
+  doc.addEventListener(
+    'input',
+    (event) => {
+      const field = (event.composedPath()[0] ?? event.target!) as HTMLInputElement;
+      const texts = noted.get(field) ?? [];
+      const text = field.value ?? '';
+      const last = texts.at(-1);
+      // The steps of a composition are no texts of their own, and Firefox repeats the last one behind its end.
+      const continues = last !== undefined && (last.text === text || ((last.event as InputEvent).isComposing && (event as InputEvent).isComposing));
+      if (field.getAttribute?.('role') !== 'combobox' || texts.length === EARLY_TEXTS || continues) {
+        texts.pop();
+      }
+      texts.push({ text, event });
+      noted.set(field, texts);
+    },
+    { capture: true, passive: true },
+  );
+}
+
+/**
+ * Whether a field's text changed without its handle.
+ * @param element The field.
+ * @returns Whether it did.
+ */
+export function hasEarlyInput(element: Element): boolean {
+  return earlyInputs()?.has(element) === true;
+}
+
+/**
+ * Takes the texts of a field its handle has not heard of.
+ * @param element The field.
+ * @returns The texts in their order, each with its `input` event, whose dispatch is over: a Combobox's all, another field's last one.
+ */
+export function takeEarlyTexts(element: Element): EarlyText[] {
+  const texts = earlyInputs()?.get(element) ?? [];
+  earlyInputs()?.delete(element);
+  return texts;
+}
+
+/**
+ * Takes the last change of a field's text its handle has not heard.
+ * @param element The field.
+ * @returns The `input` event, whose dispatch is over; `null` when there is none.
+ */
+export function takeEarlyInput(element: Element): Event | null {
+  return takeEarlyTexts(element).at(-1)?.event ?? null;
+}
+
 /**
  * Takes the press the user made on a trigger before anything listened to it.
  * @param element The trigger.

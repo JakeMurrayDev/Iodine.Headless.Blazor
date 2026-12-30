@@ -40,6 +40,10 @@ internal sealed class InteractionsTwin(IJSRuntime jsRuntime)
     /// </value>
     public Func<InteractionsRequest, ValueTask<bool>>? RequestHandler { get; set; }
 
+    /// <summary>Gets or sets what answers a click on a close part of the popup.</summary>
+    /// <value>A function whose task completes once the renders asked for before it have run; <see langword="null"/> answers at once.</value>
+    public Func<Task>? CloseSettler { get; set; }
+
     /// <summary>Gets or sets the C# chain of the press decision point.</summary>
     /// <value>
     /// A function that receives the click about to request the state named by <see cref="PendingPress"/>, runs the
@@ -102,6 +106,12 @@ internal sealed class InteractionsTwin(IJSRuntime jsRuntime)
         InteractionsPress press = Deserialize(payloadJson, IodineJsonContext.Default.InteractionsPress);
         PressReported?.Invoke(press);
     }
+
+    /// <summary>Receives the question behind a click on a close part, which C# hears of from Blazor.</summary>
+    /// <param name="payloadJson">An empty JSON object.</param>
+    /// <returns>A task that completes once the renders the click made are on their way to the page.</returns>
+    [JSInvokable]
+    public Task OnClosePress(string payloadJson) => TwinAnswer.BehindRendersAsync(CloseSettler);
 
     /// <summary>Receives the press the next press decision is about, inside the dispatch, on WebAssembly only.</summary>
     /// <param name="payloadJson">The JSON of an <see cref="InteractionsPressing"/>.</param>

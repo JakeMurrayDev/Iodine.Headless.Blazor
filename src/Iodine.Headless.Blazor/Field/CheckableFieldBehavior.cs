@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Iodine.Headless.Blazor.Interop;
+using Iodine.Headless.Blazor.Rendering;
 using Iodine.Headless.Blazor.Utilities;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Forms;
@@ -83,6 +84,7 @@ internal sealed class CheckableFieldBehavior : IDisposable, IFieldControlSource,
     private bool initialized;
     private bool disposed;
     private int groupMemberSlot = -1;
+    private RenderTurn? turn;
 
     /// <summary>Initializes a new instance of the <see cref="CheckableFieldBehavior"/> class.</summary>
     /// <param name="ownId">The id the control's labelable element renders when neither its field nor the consumer gives one.</param>
@@ -183,6 +185,10 @@ internal sealed class CheckableFieldBehavior : IDisposable, IFieldControlSource,
     /// <value>The part's work, or <see langword="null"/>.</value>
     public Action? SyncInput { get; set; }
 
+    /// <summary>Gets or sets the group's sending of its members' hidden inputs' states, when the control is a member of one.</summary>
+    /// <value>The group's work, or <see langword="null"/>.</value>
+    public Action? GroupInputSync { get; set; }
+
     /// <summary>Gets or sets the identity the control registered with its checkbox group, which the group's form projection lists.</summary>
     /// <value>The identity, or <see langword="null"/> for a member without one, which the projection never lists.</value>
     public string? GroupIdentity { get; set; }
@@ -216,6 +222,7 @@ internal sealed class CheckableFieldBehavior : IDisposable, IFieldControlSource,
         }
 
         disposed = true;
+        turn?.Rendered();
         refreshes.Release();
         Unmount();
         participation.Dispose();
@@ -298,6 +305,33 @@ internal sealed class CheckableFieldBehavior : IDisposable, IFieldControlSource,
     {
         rendered = true;
         renderedKey = CurrentKey();
+    }
+
+    /// <summary>Records a render of the control, in a field or outside one.</summary>
+    public void InputRendered() => turn?.Rendered();
+
+    /// <summary>Renders the control, behind every render asked for before it.</summary>
+    /// <returns>A completed task when the renderer ran the render at once; otherwise a task that completes after it.</returns>
+    public Task ReachRenderAsync() => disposed ? Task.CompletedTask : (turn ??= new RenderTurn(stateHasChanged)).ReachAsync();
+
+    // ADR 04 Amendments 2026-12-24, "a submission waits for a box C# has yet to answer". The control's render follows every other one the
+    // toggle asked for (the application's, which brings a controlled value back, and the group's), also where Blazor Server holds renders
+    // back. The states go at once then: the after-renders that send them otherwise come once the page has acknowledged the renders.
+    /// <summary>Sends the page the hidden inputs a toggle leaves, the group's as well.</summary>
+    /// <returns>A task that completes once they are on their way: what C# sends next comes behind them.</returns>
+    public async Task SettleInputsAsync()
+    {
+        if (disposed)
+        {
+            return;
+        }
+
+        await ReachRenderAsync().ConfigureAwait(true);
+        if (!disposed)
+        {
+            SyncInput?.Invoke();
+            GroupInputSync?.Invoke();
+        }
     }
 
     // CHK-ARIA-10, FFI-ALG-09: the consumer's ids, then the scopes' message ids; outside a field the consumer's as given.

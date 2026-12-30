@@ -283,6 +283,9 @@ public sealed partial class SelectPositioner : PartBase<SelectPositionerState>
     /// <inheritdoc />
     protected override bool UsesGeneratedId => RenderFunction is not null;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootStore;
+
     /// <summary>Gets the positioner's placement context.</summary>
     internal PositionerContext Positioning => positioner!.Context;
 
@@ -331,7 +334,6 @@ public sealed partial class SelectPositioner : PartBase<SelectPositionerState>
             current.SetScrollArrowVisible(up: true, visibility.Up);
             current.SetScrollArrowVisible(up: false, visibility.Down);
         });
-        twin.Placed += () => _ = InvokeAsync(current.HighlightFirstItemAfterPlacementAsync);
         // The sweep of 2026-12-02 (ADR 05 Amendments 2026-12-02): a report's failure, the consumer's OnOpenChange,
         // onclick or OnValueChange among it, reaches the part instead of a discarded task.
         twin.WindowResized += snapshot => InvokeObserved(() => current.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.WindowResize, snapshot)));
@@ -363,10 +365,14 @@ public sealed partial class SelectPositioner : PartBase<SelectPositionerState>
         store.PositionerElement = Element;
         Task floatingSync = floating!.AfterRenderAsync(Enabled, Element, Id);
         Task moduleSync = SyncPopupModuleAsync();
-        await positioner.AfterRenderAsync(Element, Id);
+        Task positionerSync = positioner.AfterRenderAsync(Element, Id);
+
+        // The element shows the open state from this render on. The scripts of a page's first popup can still be on their way, and an open
+        // the session hears of only then loses the keys pressed before.
+        store.PositionerRendered?.Invoke();
+        await positionerSync;
         await floatingSync;
         await moduleSync;
-        store.PositionerRendered?.Invoke();
 
         // The `select` handle calls the `positioning` handle of the same element, so it attaches after it.
         if (Element is { } element)

@@ -36,6 +36,9 @@ internal sealed class SliderTwin(IJSRuntime jsRuntime)
     /// <summary>Occurs when a key reaches a thumb input and no C# chain ran inside the dispatch.</summary>
     public event Action<SliderKeyReport>? KeyReported;
 
+    /// <summary>Occurs when an event the application can have a handler for comes behind the reports sent so far, on Server.</summary>
+    public event Action? EventBehind;
+
     /// <summary>Gets or sets the C# chain of the key decision point.</summary>
     /// <value>
     /// A function that receives the <c>keydown</c>, runs the consumer's handler of the thumb whose input the event's target
@@ -112,6 +115,11 @@ internal sealed class SliderTwin(IJSRuntime jsRuntime)
         SliderKeyReport report = Deserialize(payloadJson, IodineJsonContext.Default.SliderKeyReport);
         KeyReported?.Invoke(report);
     }
+
+    /// <summary>Hears that the page's next event comes behind the reports sent so far, and that the application can have a handler for it.</summary>
+    /// <param name="payloadJson">Not used.</param>
+    [JSInvokable]
+    public void OnEventBehind(string payloadJson) => EventBehind?.Invoke();
 
     /// <inheritdoc />
     /// <remarks>

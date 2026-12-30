@@ -69,7 +69,8 @@ export interface TwinChannel {
    * rejects because the twin is gone (its circuit no longer available, its reference disposed) marks the channel lost:
    * later reports send nothing, `decide` returns the fallback, and the `onLost` callbacks run once. Only Blazor's own
    * sentences count. Any other rejection (a failure of the twin's handler) is reported as an uncaught error
-   * (`reportError`) and leaves the channel live, unless the delivery is sent `again`: the first one reported it.
+   * (`reportError`) and leaves the channel live, unless the delivery is sent `again`: the first one reported it. One too long
+   * for Blazor Server, which closes the connection at it, goes once.
    * @returns What is known of the payload's arrival, for `whenUnanswered`.
    */
   report(methodName: string, payload: unknown, again?: boolean): Delivery;
@@ -91,9 +92,10 @@ export interface TwinChannel {
    * such as the one for a list no render shows. A server that is seconds behind does not end it. The answer of one that has
    * just caught up comes ahead of what its renders still send, so `QUESTIONS_IN_A_ROW` are asked, each after the last answer.
    * @param callback Called at most once.
+   * @param now Asks at once, for a wait that ends by itself within those round trips.
    * @returns Ends the wait.
    */
-  whenAnswering(callback: () => void): () => void;
+  whenAnswering(callback: () => void, now?: boolean): () => void;
   /**
    * Calls `callback` once, if C# never took a message: the connection lost it, or the answer that would have settled its call.
    * From `ASK_AFTER_MS` on, while the call has not settled, the channel asks C# a question every `ASK_AGAIN_MS`; an answer
@@ -152,6 +154,8 @@ function answersSynchronously(twin: DotNetTwin): boolean {
 export interface Delivery {
   /** Whether C# took the message: its call settled, with a result or an error. */
   received: boolean;
+  /** Runs as C# has taken it, ahead of a later message of the same packet. */
+  onReceived?: () => void;
 }
 
 /**
@@ -164,6 +168,7 @@ export function deliveryOf(call: Promise<unknown>): Delivery {
   const delivery: Delivery = { received: false };
   const receive = () => {
     delivery.received = true;
+    delivery.onReceived?.();
   };
   call.then(receive, receive);
   return delivery;
@@ -186,6 +191,15 @@ const ANSWERED_QUESTIONS = 6;
 
 /** The round trips that show a server is not behind (`TwinChannel.whenAnswering`): a render, its acknowledgement and an attach. */
 const QUESTIONS_IN_A_ROW = 4;
+
+/** What fits into one message to Blazor Server, in bytes: 32 KB, unless the application raises the limit, less what Blazor puts around it. */
+const LONGEST_MESSAGE = 32_000;
+
+// At a longer message the hub closes the connection, which is how that message was lost, and it would close it each time. A character takes three
+// bytes at most.
+function isTooLong(message: string): boolean {
+  return message.length > LONGEST_MESSAGE / 3 && new TextEncoder().encode(JSON.stringify([message])).length > LONGEST_MESSAGE;
+}
 
 /**
  * Creates a module's channel to its twin.
@@ -265,10 +279,11 @@ export function createTwinChannel(twin: DotNetTwin): TwinChannel {
       return lastSynchronous;
     },
     report(methodName, payload, again = false) {
-      if (lost) {
+      const message = JSON.stringify(payload);
+      if (lost || (again && isTooLong(message))) {
         return { received: true };
       }
-      const call = twin.invokeMethodAsync<void>(methodName, JSON.stringify(payload));
+      const call = twin.invokeMethodAsync<void>(methodName, message);
       const delivery = deliveryOf(call);
       call.catch((error: unknown) => {
         if (isLostTwin(error)) {
@@ -298,7 +313,7 @@ export function createTwinChannel(twin: DotNetTwin): TwinChannel {
         };
       });
     },
-    whenAnswering(callback) {
+    whenAnswering(callback, now = false) {
       if (supportsSynchronousInvoke()) {
         const timer = setTimeout(callback, ASK_AFTER_MS);
         return () => clearTimeout(timer);
@@ -313,7 +328,7 @@ export function createTwinChannel(twin: DotNetTwin): TwinChannel {
           answers += 1;
           return answers >= QUESTIONS_IN_A_ROW || 'ask again';
         };
-      });
+      }, now ? 0 : ASK_AFTER_MS);
     },
     whenLost(delivery, callback) {
       if (lost || supportsSynchronousInvoke()) {
@@ -602,7 +617,7 @@ function isRealmHTMLElement(element: unknown): element is HTMLElement {
   return view != null && element instanceof view.HTMLElement;
 }
 
-function findCaptured(captureId: string | null | undefined): Element | null {
+export function findCaptured(captureId: string | null | undefined): Element | null {
   return captureId ? findInShadowRoots((root) => root.querySelector(`[_bl_${captureId}]`)) : null;
 }
 

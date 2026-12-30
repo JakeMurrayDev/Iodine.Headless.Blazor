@@ -111,7 +111,7 @@ public sealed class ComboboxTypedAfterSelectionTests : IDisposable
         ComboboxTwin twin = test.TwinOf(ComboboxTwin.InputPart);
         return decided
             ? cut.InvokeAsync(() => { _ = twin.Decide(ComboboxTwin.ClearPoint, ComboboxTestContext.Key("Escape")); })
-            : cut.InvokeAsync(() => twin.OnClear($$"""{"index":-1,"event":{{ComboboxTestContext.Key("Escape")}}}"""));
+            : cut.InvokeAsync(() => twin.OnClear($$"""{"event":{{ComboboxTestContext.Key("Escape")}}}"""));
     }
 
     private IRenderedComponent<ComboboxHarness> Render(Dictionary<string, object?> root)

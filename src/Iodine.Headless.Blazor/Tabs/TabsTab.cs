@@ -156,6 +156,9 @@ public sealed partial class TabsTab<TValue> : PartBase<TabsTabState>
     /// <inheritdoc />
     protected override bool UsesGeneratedId => true;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => root?.FailureOwner;
+
     // For the fixtures (tests/Iodine.Headless.Blazor.Fixtures.Client): a browser test waits for the button module's listeners.
     /// <summary>Gets a task that completes when the tab's button behavior is attached to its element.</summary>
     /// <value>A task that completes after the first interactive render has attached it.</value>
@@ -440,12 +443,12 @@ public sealed partial class TabsTab<TValue> : PartBase<TabsTabState>
     // active or disabled tab (TAB-PTR-02/03).
     private Task<bool> Request(EventSnapshot snapshot, TabsActivationDirection direction)
     {
-        if (Disabled || IsActive)
+        if (Disabled || root!.IsLatest(Value))
         {
             return Task.FromResult(false);
         }
 
-        return root!.Request(Value, new TabsChangeEventDetails(EventReason.None, direction, snapshot));
+        return root.Request(Value, new TabsChangeEventDetails(EventReason.None, direction, snapshot));
     }
 
     private DecisionPolicy DecideActivation(EventSnapshot snapshot, TabsActivationDirection direction)
@@ -483,8 +486,9 @@ public sealed partial class TabsTab<TValue> : PartBase<TabsTabState>
 
     private async Task ActivateAsync(EventSnapshot snapshot, TabsActivationDirection direction)
     {
+        // ADR 05 Amendments 2026-12-01: only the synchronous part can veto, and the activation waits for no more.
         EventArgs? args = RunConsumerHandler(snapshot, out Task consumer);
-        await consumer;
+        await ConsumerTasks.SynchronousPart(consumer, this);
         if (args is not null && args.PartHandlerPrevented())
         {
             return;

@@ -1,0 +1,72 @@
+@namespace Iodine.Headless.Blazor.Tests.Components
+@inherits BunitContext
+@attribute [Collection(DevelopmentWarningsOffCollection.Name)]
+@using System.Text.Json
+@using Bunit
+@using Microsoft.Extensions.DependencyInjection
+@using Microsoft.JSInterop
+@*
+    ADR 04 Amendments 2026-12-25, "an Enter on a menu's item before the item's script", at L2: an item with a `button` handle of its own says so
+    to its list, which holds the item's Enter and Space until that handle is there. In production that is an item with a key handler of the
+    application's, and a submenu's trigger; in development every item has one. Its rows are in popup.reopen.spec.ts.
+*@
+
+@code {
+    private const string Switch = "Iodine.Headless.Blazor.DevelopmentWarnings";
+
+    [Theory(DisplayName = "port: a menu and a select name the items with a button handle of their own, and no other, to their list")]
+    [Trait("Requirement", "MNU-KEY-08")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Items_with_a_button_handle_of_their_own_say_so(bool development)
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        Services.AddIodineHeadlessBlazor();
+        BunitJSModuleInterop composite = JSInterop.SetupModule("./_content/Iodine.Headless.Blazor/js/composite.js");
+        composite.SetupModule("attach", _ => true);
+        BunitJSModuleInterop button = JSInterop.SetupModule("./_content/Iodine.Headless.Blazor/js/button.js");
+        button.SetupModule("attach", _ => true);
+
+        AppContext.SetSwitch(Switch, development);
+        try
+        {
+            Render(
+                @<text>
+                    <MenuRoot TPayload="NoPayload" DefaultOpen="true">
+                        <MenuTrigger TPayload="NoPayload">Actions</MenuTrigger>
+                        <MenuPortal>
+                            <MenuPositioner>
+                                <MenuPopup>
+                                    <MenuItem id="copy">Copy</MenuItem>
+                                    <MenuItem id="keys" @onkeydown="() => { }">Keys</MenuItem>
+                                    <MenuSubmenuRoot><MenuSubmenuTrigger id="more">More</MenuSubmenuTrigger></MenuSubmenuRoot>
+                                </MenuPopup>
+                            </MenuPositioner>
+                        </MenuPortal>
+                    </MenuRoot>
+                    <SelectRoot TValue="string" DefaultOpen="true">
+                        <SelectTrigger />
+                        <SelectPortal>
+                            <SelectPositioner>
+                                <SelectPopup>
+                                    <SelectItem TValue="string" id="one" Value="@("one")">One</SelectItem>
+                                    <SelectItem TValue="string" id="two" Value="@("two")" @onkeydown="() => { }">Two</SelectItem>
+                                </SelectPopup>
+                            </SelectPositioner>
+                        </SelectPortal>
+                    </SelectRoot>
+                </text>);
+        }
+        finally
+        {
+            AppContext.SetSwitch(Switch, true);
+        }
+
+        string[] expected = development ? ["copy", "keys", "more", "one", "two"] : ["keys", "more", "two"];
+        Assert.Equal(expected, ItemsOf(composite).Where(item => item.TryGetProperty("ownButton", out JsonElement own) && own.GetBoolean()).Select(item => item.GetProperty("id").GetString()!).Order(StringComparer.Ordinal));
+        Assert.Equal(expected.Length, button.Invocations["attach"].Count(attach => ((string)attach.Arguments[1]!).Contains("\"composite\":true", StringComparison.Ordinal)));
+    }
+
+    private static IEnumerable<JsonElement> ItemsOf(BunitJSModuleInterop composite) =>
+        composite.Invocations["attach"].Select(attach => JsonDocument.Parse((string)attach.Arguments[1]!).RootElement).Where(options => options.TryGetProperty("floating", out _)).SelectMany(options => options.GetProperty("items").EnumerateArray());
+}

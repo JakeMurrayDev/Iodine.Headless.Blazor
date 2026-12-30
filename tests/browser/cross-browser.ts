@@ -47,8 +47,10 @@ export const SUITE: readonly string[] = [
   'context-menu.spec.ts',
   'dialog.spec.ts',
   'drawer.spec.ts',
+  'field.own-event.spec.ts',
   'focus-manager.spec.ts',
   'form.spec.ts',
+  'held-presses.spec.ts',
   'interactions.spec.ts',
   'menu.filter.spec.ts',
   'menu.filter-webkit.spec.ts',
@@ -197,6 +199,21 @@ export const OMITTED: readonly { reason: string; files: readonly string[] }[] = 
     reason:
       'Typing against a slow circuit, each sequence at several delays: about ten worker minutes for each engine, eight of them on Server. They guard the order of C#\'s answers, which no engine changes, and passed on Firefox and WebKit on 2026-12-16.',
     files: ['number-field.latency.spec.ts', 'otp-field.latency.spec.ts'],
+  },
+  {
+    reason:
+      'Keys typed against a slow circuit in every form of a Combobox and an Autocomplete, each sequence at several speeds. They guard the order of the keys and of C#\'s answers, which no engine changes, and passed on Firefox and WebKit on 2026-12-23. The submissions behind them and behind the other fields, held by the code that the suite drives through NumberField and OtpField, passed there on 2026-12-24.',
+    files: ['combobox.keys.spec.ts', 'combobox.submit.spec.ts', 'form.submit.spec.ts'],
+  },
+  {
+    reason:
+      'Presses on a trigger, and keys, right behind the key that closes its popup or that the application refuses, against a slow circuit and at several speeds. They guard the order of the requests and of C#\'s answers, which no engine changes.',
+    files: ['popup.reopen.spec.ts', 'refused-escape.spec.ts'],
+  },
+  {
+    reason:
+      'Popups and panels that the application opens and closes in one step, before the page has shown the first of the two. It guards the order of C#\'s renders and of the page\'s reports, which no engine changes, and passed on Firefox and WebKit on 2026-12-30.',
+    files: ['popup.unseen-open.spec.ts'],
   },
   {
     reason:

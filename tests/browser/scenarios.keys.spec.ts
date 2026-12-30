@@ -1,4 +1,4 @@
-import { holdCircuit, type Page } from './helpers';
+import { delayCircuitMessages, holdCircuit, type Page } from './helpers';
 import { expect, test } from './helpers/test';
 import { expectNoProblems, openScenario, popupScripts, sameOnRc2 } from './scenarios.helpers';
 
@@ -17,6 +17,8 @@ type Ending = {
   wasm?: RegExp;
   /** The keys end on an open list: the first one still, one they opened again, or one they opened again more than once. */
   open?: 'still' | 'again' | 'reopened';
+  /** The last key runs in a list they opened again: at 300 ms one way that takes more round trips than one assertion waits. */
+  twice?: true;
   /** That list has no items, and the page hides it. */
   hidden?: true;
   /** What the input shows. */
@@ -37,9 +39,12 @@ type Ending = {
 const LATE = ['15/100', '120/100', '120/300'];
 // With a delay of 100 ms the open had come by the second key.
 const LATEST = ['15/100', '120/300'];
-// And the cell without a delay, on both render modes.
+// And the cell without a delay, on both render modes, or on Server alone.
 const EVERY = ['120/0', ...LATE];
+const EVERY_ON_SERVER = ['120/0 server', ...LATE];
 const OPENS = { still: /^\+[a-z]+$/, again: /^\+[a-z]+ -[a-z]+ \+[a-z]+$/, reopened: /^\+[a-z]+( -[a-z]+ \+[a-z]+){2,}$/, closed: /^\+[a-z]+ (.* )?-[a-z]+$/ };
+// The list opened, closed and opened again, whatever came after.
+const OPENED_TWICE = /^\+[a-z]+ -[a-z]+ \+[a-z]+/;
 const rows: [List, string, Ending, string[]][] = [
   ['menu', 'Space Space', { ran: 'one' }, LATE],
   ['menu', 'Enter t Enter', { ran: 'two' }, LATE],
@@ -86,7 +91,7 @@ const rows: [List, string, Ending, string[]][] = [
   ['file', 'Enter ArrowDown Enter', { ran: 'open' }, LATE],
   ['file', 'Enter ArrowRight ArrowDown Enter', { ran: 'undo', focus: 'edit' }, LATE],
   ['edit', 'Enter ArrowLeft ArrowDown Enter', { ran: 'new', focus: 'file' }, LATE],
-  ['file', 'Enter Escape ArrowRight Enter Enter', { ran: 'undo', focus: null }, LATE],
+  ['file', 'Enter Escape ArrowRight Enter Enter', { ran: 'undo', focus: null, twice: true }, LATE],
   ['select-several', 'Enter p Enter', { ran: 'Bern+Paris', open: 'still' }, LATE],
   // The arrow asks the closed list for an open the application allows.
   ['combobox-refuses', 'b ArrowDown ArrowDown Enter', { ran: 'Berlin', text: 'Berlin' }, LATE],
@@ -105,20 +110,20 @@ const rows: [List, string, Ending, string[]][] = [
   // Issues 540 and 542: the keys after an Escape meet the closed list, which opens again from its selected item. Base UI 1.9.0
   // gives the first arrow to the closing list at 120 ms a key and ends on Bern (12 of 12 runs, 2026-12-20,
   // artifacts/release-readiness/probes/baseui-select-1.9.0); WebAssembly does either, by when the key comes.
-  ['select', 'Enter ArrowDown Escape ArrowDown ArrowDown Enter', { ran: 'Lima', wasm: /^(Lima|Bern)$/ }, LATE],
+  ['select', 'Enter ArrowDown Escape ArrowDown ArrowDown Enter', { ran: 'Lima', wasm: /^(Lima|Bern)$/ }, EVERY_ON_SERVER],
   // A key during the exit of the list a choice closed meets that list in Base UI too: the Enter that opens the list again, and
   // the letter that a closed Combobox types after the text its value gives back. The Enter is lost then: the arrow behind it
   // opens the list on Lima, and the last Enter chooses Lima again. Base UI 1.9.0 ends so in 11 of 12 runs at 120 ms a key,
   // its focus on the closing list until the exit ends (SelectPopup.tsx:482); there the Enter in the exit chooses Lima once
   // more as well (2026-12-20, artifacts/release-readiness/probes/baseui-select-1.9.0).
   ['select', 'Enter ArrowDown Enter Enter ArrowDown Enter', { ran: /^Lima( Lisbon| Lima)?$/ }, LATE],
-  ['menu', 'Enter Escape ArrowDown ArrowUp ArrowUp Enter', { ran: 'two' }, LATE],
+  ['menu', 'Enter Escape ArrowDown ArrowUp ArrowUp Enter', { ran: 'two', twice: true }, LATE],
   ['file', 'Enter ArrowRight Escape ArrowLeft Enter Enter', { ran: 'new' }, LATE],
-  ['chips', 'l Enter l Escape ArrowUp Enter', { ran: 'Paris', open: 'reopened' }, LATE],
-  ['combobox', 'b Enter b ArrowDown Enter', { ran: /^(Berlin)?$/ }, LATE],
+  ['chips', 'l Enter l Escape ArrowUp Enter', { ran: 'Paris', open: 'reopened' }, EVERY_ON_SERVER],
+  ['combobox', 'b Enter b ArrowDown Enter', { ran: /^(Berlin)?$/ }, LATEST],
   // The closing list gives the input back the text of its value, which has none.
-  ['combobox', 'b ArrowDown Escape Enter', { text: '' }, LATE],
-  ['autocomplete', 'b ArrowDown Escape Enter', { text: 'b' }, LATE],
+  ['combobox', 'b ArrowDown Escape Enter', { text: '' }, []],
+  ['autocomplete', 'b ArrowDown Escape Enter', { text: 'b' }, []],
   // The owner's list of 2026-12-19: Shift+Home behind an Enter selects the text, and the letter after it replaces it.
   ['autocomplete', 'b e Enter Shift+Home x', { open: 'again', hidden: true, text: 'x' }, LATE],
   // Issue 546: a trigger connected through a Handle, rendered before its Root, takes the keys as one inside its Root does.
@@ -142,8 +147,8 @@ for (const { delay, pace } of [
   test.describe(`${pace} ms a key, ${delay} ms one way`, () => {
     test.beforeEach(({ mode }) => test.skip(mode === 'wasm' && delay > 0, 'no circuit'));
 
-    for (const [list, keys, { ran: ranOnServer = '', wasm, open, hidden = false, text, focus = list }, changed] of rows) {
-      test(`${list}: ${keys}`, sameOnRc2(!changed.includes(`${pace}/${delay}`)), async ({ page, mode }) => {
+    for (const [list, keys, { ran: ranOnServer = '', wasm, open, twice = false, hidden = false, text, focus = list }, changed] of rows) {
+      test(`${list}: ${keys}`, sameOnRc2(changed.includes(`${pace}/${delay} server`) ? 'wasm' : !changed.includes(`${pace}/${delay}`)), async ({ page, mode }) => {
         const ran = mode === 'wasm' && wasm !== undefined ? wasm : ranOnServer;
         const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay });
         const trigger = page.locator(`#${list}`);
@@ -152,6 +157,9 @@ for (const { delay, pace } of [
         for (const key of keys.split(' ')) {
           await page.keyboard.press(key);
           await page.waitForTimeout(pace);
+        }
+        if (twice) {
+          await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENED_TWICE);
         }
         // The root's log is written as C# runs the close, so nothing is on its way to open the list afterwards.
         await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS[open ?? 'closed']);
@@ -190,7 +198,7 @@ test.describe('behind an Escape, after the exit', () => {
       ['combobox', /^(Bergen|Berlin)$/, OPENS.closed],
       ['chips', /^Bergen$/, OPENS.again],
     ] as const) {
-      test(`${list}: b ArrowDown Escape ArrowDown ArrowDown Enter, ${pace} ms a key, ${delay} ms one way`, async ({ page, mode }) => {
+      test(`${list}: b ArrowDown Escape ArrowDown ArrowDown Enter, ${pace} ms a key, ${delay} ms one way`, { tag: list === 'chips' && delay === 0 ? '@coverage' : '@coverage-wasm' }, async ({ page, mode }) => {
         test.skip(mode === 'wasm' && delay > 0, 'no circuit');
         const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay });
         await popupScripts(page);
@@ -244,6 +252,27 @@ async function expectRan(page: Page, ran: string, delay: number): Promise<void> 
   await expect.poll(() => log.textContent()).toBe(ran);
   await page.waitForTimeout(2 * delay + 100);
   expect(await log.textContent()).toBe(ran);
+}
+
+// ADR 04 Amendments 2026-12-30, "a Space that waits on a trigger that is no native button": its click comes as the Space comes up, also of one that
+// goes on with a search. Behind a letter that waited for the list the Space opened nothing, or opened the list ahead of the letter.
+for (const { pace, delay } of [
+  { pace: 30, delay: 100 },
+  { pace: 120, delay: 100 },
+  { pace: 120, delay: 300 },
+  // The Space comes later than the reset time of the search.
+  { pace: 800, delay: 300 },
+]) {
+  test(`port: select-div: m Space ArrowDown Enter, ${pace} ms a key, ${delay} ms one way`, async ({ page, mode }) => {
+    test.skip(mode === 'wasm', 'no circuit');
+    const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay });
+    await popupScripts(page);
+    await page.locator('#select-div').focus();
+    await pressKeys(page, 'select-div', 'm Space ArrowDown Enter', pace, delay);
+    await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS.closed);
+    await expectRan(page, 'Manila Paris', delay);
+    await expectNoProblems(page, scenario);
+  });
 }
 
 // The review's finding 1 (ADR 04 Amendments 2026-12-21): an Escape on a list that an arrow or a press opened again closes it,
@@ -303,7 +332,7 @@ test.describe('an Escape on the list opened again', () => {
         ['ArrowDown shown Escape Escape', kept],
         ['ArrowDown shown Escape closed Escape', cleared],
       ] as const) {
-        test(`${list}: b ArrowDown Enter closed, then ${keys}, ${delay} ms one way`, { tag: '@coverage' }, async ({ page, mode }) => {
+        test(`${list}: b ArrowDown Enter closed, then ${keys}, ${delay} ms one way`, { tag: delay === 0 ? '@coverage' : [] }, async ({ page, mode }) => {
           test.skip(mode === 'wasm' && delay > 0, 'no circuit');
           const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay });
           await popupScripts(page);
@@ -560,10 +589,78 @@ test.describe('a press behind an Enter', () => {
     });
   }
 
+  // The complete run of 2026-12-23, on a busy machine: C#'s answer to the choice and its acknowledgement came together, or the
+  // acknowledgement came before the popup's session knew of the close, or in one packet with the close. The press was lost, or
+  // it asked for a close or met the closing list, and the letters chose another item on the closed button ("Lima Paris
+  // Paris"). A busy server, or a proxy, sends its messages so.
+  for (const [start, target, pace] of [['closed', 'select', 15], ['closed', 'select', 120], ['closed', 'notes', 60], ['closed', 'notes', 120], ['open', 'select', 15], ['open', 'select', 40]] as const) {
+    const keys = start === 'closed' ? 'Enter ArrowDown Enter' : 'ArrowDown Enter';
+    const where = target === 'notes' ? 'elsewhere' : 'on its button';
+    test(`port: a press ${where} right behind the Enter that chooses keeps the choice, and the letters after it go where it went, when the server's messages come together: ${start}: ${keys}: ${pace} ms a key`, async ({ page, mode }) => {
+      test.skip(mode === 'wasm', 'no circuit');
+      await delayCircuitMessages(page, 10, 'no message has this text', 0, 40);
+      const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1' });
+      await popupScripts(page);
+      const trigger = page.locator('#select');
+      const box = (await page.locator(`#${target}`).boundingBox())!;
+      await trigger.focus();
+      if (start === 'open') {
+        await page.keyboard.press('Enter');
+        await expect(page.locator('.sc-popup:visible [role="option"]:focus')).toHaveText('Bern');
+      }
+      for (const key of [...keys.split(' '), 'press', 'p', 'a']) {
+        await (key === 'press' ? page.mouse.click(box.x + box.width / 2, box.y + box.height / 2) : page.keyboard.press(key));
+        await page.waitForTimeout(pace);
+      }
+      if (target === 'notes') {
+        await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS.closed);
+        await expect(page.locator('#notes')).toBeFocused();
+        await expect(page.locator('#notes')).toHaveValue('pa');
+      } else {
+        await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS.again);
+        await expect(page.locator('.sc-popup:visible [role="option"]:focus')).toHaveText('Paris');
+      }
+      await expect(page.getByLabel('Ran', { exact: true })).toHaveText('Lima');
+      await expect(trigger).toHaveText('Lima');
+      await expectNoProblems(page, scenario);
+    });
+  }
+
+  // The review of the grouped messages' fix, 2026-12-23: the press made again opens the list a frame later, and a letter that
+  // came within that frame, the first behind the press, met the closed button and chose Paris (7 runs of 18 at 110 to 130 ms a
+  // key and 50 ms one way). Here the page's frames come late from that press on, so the letter always comes first.
+  test('port: a letter that comes as a held press on the button is made again meets the list the press opens: 120 ms a key, 50 ms one way', async ({ page, mode }) => {
+    test.skip(mode === 'wasm', 'no circuit');
+    const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay: 50 });
+    await popupScripts(page);
+    const trigger = page.locator('#select');
+    const box = (await trigger.boundingBox())!;
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.sc-popup:visible [role="option"]:focus')).toHaveText('Bern');
+    await page.evaluate(() => {
+      const nextFrame = window.requestAnimationFrame.bind(window);
+      window.addEventListener('pointerdown', (event) => {
+        if (!event.isTrusted) {
+          window.requestAnimationFrame = (callback) => window.setTimeout(() => nextFrame(callback), 150);
+        }
+      }, true);
+    });
+    for (const key of ['ArrowDown', 'Enter', 'press', 'p', 'a']) {
+      await (key === 'press' ? page.mouse.click(box.x + box.width / 2, box.y + box.height / 2) : page.keyboard.press(key));
+      await page.waitForTimeout(120);
+    }
+    await expect(page.locator('.sc-popup:visible [role="option"]:focus')).toHaveText('Paris');
+    await expect(page.getByLabel('Opens', { exact: true })).toHaveText(OPENS.again);
+    await expect(page.getByLabel('Ran', { exact: true })).toHaveText('Lima');
+    await expect(trigger).toHaveText('Lima');
+    await expectNoProblems(page, scenario);
+  });
+
   // The review of the fix, 2026-12-21 (F4): on Server every open shows the list a round trip before the Positioner's update
   // says it is open, and a press on the list then was held as if behind a choice, and made again later as an untrusted event.
   // No key chose anything here: the press goes to the item at once, as a trusted event.
-  test('port: a click on an item of a list opened by mouse, as it shows, goes to the item at once: 100 ms one way', async ({ page, mode }) => {
+  test('port: a click on an item of a list opened by mouse, as it shows, goes to the item at once: 100 ms one way', { tag: '@coverage' }, async ({ page, mode }) => {
     test.skip(mode === 'wasm', 'no circuit');
     const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1', delay: 100 });
     await popupScripts(page);
@@ -592,7 +689,7 @@ test.describe('a press behind an Enter', () => {
   // Positioner's attach on, so the press always comes in that window.
   for (const target of ['notes', 'select'] as const) {
     const where = target === 'notes' ? 'elsewhere' : 'on its button';
-    test(`port: a press ${where} right behind the Enter that chooses, before the list's Positioner has attached, keeps the choice, and the letters after it go where it went`, target === 'select' ? { tag: '@coverage' } : {}, async ({ page, mode }) => {
+    test(`port: a press ${where} right behind the Enter that chooses, before the list's Positioner has attached, keeps the choice, and the letters after it go where it went`, async ({ page, mode }) => {
       test.skip(mode === 'wasm', 'no circuit');
       const hold = await holdCircuit(page, { from: (text) => text.includes('BeginInvokeJS') && text.includes('\\u0022part\\u0022:\\u0022positioner\\u0022') });
       const scenario = await openScenario(page, mode, 'scenario-keys', { query: '?animations=1' });

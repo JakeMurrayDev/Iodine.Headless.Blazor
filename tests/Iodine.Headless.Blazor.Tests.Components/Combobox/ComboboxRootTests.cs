@@ -255,6 +255,28 @@ public sealed class ComboboxRootTests : IDisposable
         Assert.Equal("false", cut.Find("[data-testid=item-apple]").GetAttribute("aria-selected"));
     }
 
+    // ADR 04 Amendments 2026-12-25, "an Escape behind a text that matches nothing": the page holds that Escape until C# has said what the text matches.
+    [Theory(DisplayName = "port: the input's handle hears whether an Escape on a list that matches nothing goes on to the popup around")]
+    [Trait("Requirement", "CMB-DIS-02")]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    public void The_input_hears_whether_an_escape_on_an_unmatched_list_passes(bool items, bool empty, bool passes)
+    {
+        Dictionary<string, object?> root = new() { ["DefaultOpen"] = true };
+        if (items)
+        {
+            root["Items"] = (IReadOnlyList<string>)s_fruits;
+        }
+
+        IRenderedComponent<ComboboxHarness> cut = test.Context.Render<ComboboxHarness>(parameters => parameters
+            .Add(x => x.RootParameters, root)
+            .Add(x => x.StaticItems, items ? null : s_fruits)
+            .Add(x => x.WithEmpty, empty));
+
+        cut.WaitForAssertion(() => Assert.Equal(passes, test.LastInputOptions().Contains("\"unmatched\":\"passes\"", StringComparison.Ordinal)));
+    }
+
     [Fact(DisplayName = "port: the first render with items exposes the filtered list, not an empty one")]
     [Trait("Requirement", "CMB-STA-21")]
     [Trait("Requirement", "CMB-DOM-02")]

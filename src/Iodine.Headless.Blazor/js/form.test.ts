@@ -453,7 +453,7 @@ describe('control', () => {
 
   // The second review of the lost answers, 2026-12-17: a server that is seconds behind answers an early letter long after the last
   // one. No wait, however long, makes that answer newer than what the person typed.
-  it('port: a controlled value older than the last input is not written however late it comes', { tags: ['coverage'] }, () => {
+  it('port: a controlled value older than the last input is not written however late it comes', () => {
     vi.useFakeTimers();
     const element = input('<input id="control" value="" />');
     const { handle } = attachControl(element, { controlled: true, value: '' });
@@ -1713,6 +1713,21 @@ describe('an edit the connection took', () => {
     ]);
     await vi.advanceTimersByTimeAsync(60_000);
     expect(fake.reported('OnControlReport')).toHaveLength(3);
+  });
+
+  // 2026-12-30: the connection was closed by the text itself, and again each time.
+  it('port: is sent once when it is longer than a message to Blazor Server can be', async () => {
+    const element = input();
+    const { fake } = attachControl(element, { controlled: true, value: '' });
+    fake.line.set('down');
+    type(element, 'x'.repeat(40_000));
+    await vi.advanceTimersByTimeAsync(1_000);
+    fake.line.set('up');
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fake.reported('OnControlReport')).toHaveLength(1);
+
+    type(element, 'short');
+    expect(fake.reported<{ value: string }>('OnControlReport').map(({ value }) => value.length)).toEqual([40_000, 5]);
   });
 
   it('port: is sent once when C# took it', async () => {

@@ -24,7 +24,7 @@ public static class DrawerCloseDataAttributes
 // docs/components/drawer.md (§3.15; DRW-STR-03 over dialog.md §3.9, §5.6). A sealed part over
 // DialogCloseBehavior, which DialogClose shares (ADR 08 Amendments 2026-10-27; decision 20 (a) of the M6 plan, chosen by the user 2026-11-18).
 /// <summary>Represents a button that closes the drawer, Base UI's <c>Drawer.Close</c>, rendered as a <c>button</c>.</summary>
-public sealed partial class DrawerClose : PartBase<DrawerCloseState>
+public sealed partial class DrawerClose : PartBase<DrawerCloseState>, IClosePart
 {
     private readonly EventCallback onClick;
     private readonly EventCallback onKeyDown;
@@ -68,6 +68,9 @@ public sealed partial class DrawerClose : PartBase<DrawerCloseState>
     public bool Disabled { get; set; }
 
     /// <inheritdoc />
+    string? IClosePart.ElementName => CloseParts.NameOf(Enabled, Element, Id);
+
+    /// <inheritdoc />
     protected override string DefaultTagName => "button";
 
     /// <inheritdoc />
@@ -88,6 +91,9 @@ public sealed partial class DrawerClose : PartBase<DrawerCloseState>
     /// <inheritdoc />
     protected override bool UsesGeneratedId => RenderFunction is not null;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => Context as IConsumerTaskOwner;
+
     // For the fixtures: completes once the button's handle is attached.
     internal Task TwinAttached => behavior?.TwinAttached ?? Task.CompletedTask;
 
@@ -104,7 +110,7 @@ public sealed partial class DrawerClose : PartBase<DrawerCloseState>
     }
 
     /// <inheritdoc />
-    protected override void OnParametersSet() => behavior!.Apply(Context!, NativeButton, Disabled, AdditionalAttributes);
+    protected override void OnParametersSet() => behavior!.Apply(this, Context!, NativeButton, Disabled, AdditionalAttributes);
 
     /// <inheritdoc />
     protected override Task OnAfterRenderAsync(bool firstRender) => behavior!.OnAfterRenderAsync(Enabled, Element, Id, Disabled);

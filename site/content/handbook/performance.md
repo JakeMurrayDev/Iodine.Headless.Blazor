@@ -58,7 +58,9 @@ Each item is a component, and its cost adds up. In our measurements, rendering a
 
 A table with a menu or a dialog in each row doesn't need one root per row. Place one root outside the table, give it a handle, and let each row render only a trigger with its own `Payload`. See [Detached triggers](/components/popover#detached-triggers).
 
-Popups are removed from the page when they close. `KeepMounted="true"` on the portal keeps them, which makes the next opening faster and costs the render of the closed popup. It is worth it for one dialog that opens often on Blazor Server, not for a popup in every row.
+Most popups are removed from the page when they close. A `Select`, and a `Combobox` without `Items`, are the exception: they render their items, hidden, when their button first gets the focus, and keep them, as in Base UI. For long lists, use a `Combobox` with `Items`.
+
+`KeepMounted="true"` on the portal keeps them, which makes the next opening faster and costs the render of the closed popup. It is worth it for one dialog that opens often on Blazor Server, not for a popup in every row.
 
 ## Blazor Server
 

@@ -57,6 +57,7 @@ public sealed partial class PreviewCardBackdrop : PartBase<PreviewCardBackdropSt
     private Task? attaching;
     private IDisposable? retainRegistration;
     private bool announcedRetain;
+    private UnseenOpen unseenOpen;
     private bool disposed;
 
     [Inject]
@@ -184,7 +185,7 @@ public sealed partial class PreviewCardBackdrop : PartBase<PreviewCardBackdropSt
         transitionAttributes.Add(attributes, view!.TransitionStatus);
 
         attributes.Set("role", "presentation");
-        if (!view!.Mounted)
+        if (unseenOpen.Hides(view!.Open, view.Mounted, view.PreventUnmountingOnClose))
         {
             attributes.Set("hidden", true);
         }
@@ -192,10 +193,10 @@ public sealed partial class PreviewCardBackdrop : PartBase<PreviewCardBackdropSt
         attributes.Set(MergeProps.StyleAttribute, InertStyle);
     }
 
-    private static TransitionsOptions TransitionsOptions(PreviewCardStoreView current) => new()
+    private TransitionsOptions TransitionsOptions(PreviewCardStoreView current) => new()
     {
         Open = current.Open,
-        Mounted = current.Mounted,
+        Mounted = current.Mounted && !unseenOpen.IsCurrent,
         Status = current.TransitionStatus,
         UnmountRequests = current.UnmountRequests,
         OpenSelector = OpenSelector,

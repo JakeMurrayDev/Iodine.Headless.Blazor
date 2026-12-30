@@ -1,0 +1,14 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ComboboxFixtures
+@using Iodine.Headless.Blazor
+
+@* An application's own chip, given only a text: Blazor renders it again only when the text changes. *@
+<ComboboxChip aria-label="@Name">
+    @Name
+    <ComboboxChipRemove aria-label="@($"Remove {Name}")" />
+</ComboboxChip>
+
+@code {
+    /// <summary>Gets or sets the chip's text.</summary>
+    [Parameter, EditorRequired]
+    public required string Name { get; set; }
+}

@@ -137,6 +137,47 @@ public sealed class AutocompleteInlineCompletionTests : IDisposable
         Assert.Contains("\"value\":\"banana\"", test.LastInputOptions(), StringComparison.Ordinal);
     }
 
+    // Base UI writes each label in its own highlight's event (AutocompleteRoot.tsx:90-105), so the last highlight's, or the text typed
+    // after it, stays. Here a label waits for the application's handler, and an earlier handler can end last.
+    [Theory(DisplayName = "port: a highlight whose asynchronous OnItemHighlighted ends late writes no label over a newer highlight's, or over a newer text")]
+    [Trait("Requirement", "AUT-STA-05")]
+    [Trait("Requirement", "AUT-API-15")]
+    [InlineData("highlight", "banana")]
+    [InlineData("text", "an")]
+    public async Task A_highlight_whose_handler_ends_late_writes_no_label_over_what_came_since(string next, string expected)
+    {
+        TaskCompletionSource first = new();
+        int calls = 0;
+        IRenderedComponent<AutocompleteHarness> cut = RenderWith(_ => ++calls == 1 ? first.Task : Task.CompletedTask);
+        await TypeAsync(cut, "a");
+        await HighlightAsync(cut, 0, "apple", ComboboxTestContext.Key("ArrowDown"));
+
+        await (next == "highlight" ? HighlightAsync(cut, 1, "banana", ComboboxTestContext.Key("ArrowDown")) : TypeAsync(cut, "an"));
+        Assert.Equal(expected, Text(cut));
+        await cut.InvokeAsync(first.SetResult);
+
+        Assert.Equal(expected, Text(cut));
+        Assert.True(await test.InputSentAsync(options => options.Contains($"\"value\":\"{expected}\"", StringComparison.Ordinal)));
+    }
+
+    // AUT-STA-05: the pointer's highlight leaves the label the keyboard's one writes.
+    [Fact(DisplayName = "port: a pointer highlight behind a keyboard one leaves the label that waits for OnItemHighlighted")]
+    [Trait("Requirement", "AUT-STA-05")]
+    [Trait("Coverage", "release-readiness")]
+    public async Task A_pointer_highlight_leaves_the_label_that_waits_for_the_handler()
+    {
+        TaskCompletionSource first = new();
+        int calls = 0;
+        IRenderedComponent<AutocompleteHarness> cut = RenderWith(_ => ++calls == 1 ? first.Task : Task.CompletedTask);
+        await TypeAsync(cut, "a");
+        await HighlightAsync(cut, 0, "apple", ComboboxTestContext.Key("ArrowDown"));
+
+        await HighlightAsync(cut, 1, "banana", ComboboxTestContext.Event(ComboboxTestContext.Click, "pointermove", 5));
+        await cut.InvokeAsync(first.SetResult);
+
+        Assert.Equal("apple", Text(cut));
+    }
+
     [Fact(DisplayName = "port: the input of a root whose highlight does not fill it sends no highlighted index")]
     [Trait("Requirement", "AUT-STA-05")]
     public async Task The_input_of_a_root_whose_highlight_does_not_fill_it_sends_no_highlighted_index()
@@ -149,6 +190,31 @@ public sealed class AutocompleteInlineCompletionTests : IDisposable
         Assert.DoesNotContain("\"highlighted\"", test.LastInputOptions(), StringComparison.Ordinal);
     }
 
+    // The refused text is taken back in "port: a typed text the application refuses is taken back on the page" (ComboboxHeldBackValueTests).
+    [Theory(DisplayName = "port: a text the application refuses behind an inline completion goes back to the application's text, not to the completion")]
+    [Trait("Requirement", "AUT-STA-06")]
+    [InlineData(true, "bananas")]
+    [InlineData(false, "bananas")]
+    [InlineData(false, "b")]
+    public async Task A_refused_text_behind_a_completion_goes_back_to_the_applications_text(bool looks, string typed)
+    {
+        IRenderedComponent<AutocompleteHarness>? cut = null;
+        Dictionary<string, object?> parameters = Parameters(AutocompleteMode.Both);
+        parameters["Value"] = "b";
+        parameters["OnValueChange"] = looks ? EventCallback.Factory.Create<ValueChangeEventArgs<string>>(new object(), _ => Supply()) : default;
+        parameters["ValueChanged"] = EventCallback.Factory.Create<string>(new object(), static _ => { });
+        cut = test.Context.Render<AutocompleteHarness>(p => p.Add(x => x.RootParameters, parameters));
+        await HighlightAsync(cut, 0, "banana", ComboboxTestContext.Key("ArrowDown"));
+        Assert.Equal("banana", Text(cut));
+
+        await cut.InvokeAsync(() => test.TwinOf(ComboboxTwin.InputPart).OnInputChange($$"""{"text":"{{typed}}","typed":true,"composing":false,"seq":50,"event":{{ComboboxTestContext.InputEvent}}}"""));
+
+        Assert.True(await test.InputSentAsync(static options => options.Contains("\"inputAck\":50", StringComparison.Ordinal)));
+        Assert.Contains("\"value\":\"b\"", test.LastInputOptions(), StringComparison.Ordinal);
+
+        void Supply() => cut!.Render(p => p.Add(x => x.RootParameters, parameters));
+    }
+
     private static Dictionary<string, object?> Parameters(AutocompleteMode mode) =>
         new() { ["Items"] = s_items, ["DefaultOpen"] = true, ["Mode"] = mode };
 
@@ -156,6 +222,13 @@ public sealed class AutocompleteInlineCompletionTests : IDisposable
 
     private IRenderedComponent<AutocompleteHarness> Render(AutocompleteMode mode) =>
         test.Context.Render<AutocompleteHarness>(p => p.Add(x => x.RootParameters, Parameters(mode)));
+
+    private IRenderedComponent<AutocompleteHarness> RenderWith(Func<AutocompleteItemHighlightedEventArgs<string>, Task> highlighted)
+    {
+        Dictionary<string, object?> parameters = Parameters(AutocompleteMode.Both);
+        parameters["OnItemHighlighted"] = EventCallback.Factory.Create(this, highlighted);
+        return test.Context.Render<AutocompleteHarness>(p => p.Add(x => x.RootParameters, parameters));
+    }
 
     private Task TypeAsync(IRenderedComponent<AutocompleteHarness> cut, string text) => TypeAsync(test, cut, text);
 

@@ -381,6 +381,43 @@ describe('the scrub role', () => {
     expect(input.value).toBe('8');
   });
 
+  // 2026-12-30: the start is an event of the application's too, and a step takes its place behind the reports the input still waits for.
+  it('port: a digit without an answer goes again ahead of a scrub, and ahead of a step where the press came too early', () => {
+    stubLock();
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const input = document.createElement('input');
+    input.value = '4';
+    const area = document.createElement('span');
+    document.body.append(input, area);
+    const { twin, reports } = createFakeTwin();
+    handles.push(attach(input, JSON.stringify({ value: '4', revision: 0 } satisfies NumberFieldOptions), twin));
+    handles.push(attach(area, JSON.stringify({ part: 'scrub' } satisfies NumberFieldScrubOptions), twin, [input]));
+    const sent = (): string[] => {
+      const all = reports.filter(({ method }) => ['OnInputChange', 'OnScrubStart', 'OnScrubStep', 'OnScrubEnd'].includes(method)).map(({ method }) => method.slice(2));
+      reports.length = 0;
+      return all;
+    };
+    const type = (text: string): void => {
+      input.value = text;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    type('47');
+    vi.advanceTimersByTime(600);
+    pointerDown(area);
+    pointerMove(area, { movementX: 4 });
+    pointerUp();
+    expect(sent()).toEqual(['InputChange', 'InputChange', 'ScrubStart', 'ScrubStep', 'ScrubEnd']);
+
+    handles[0]!.update(JSON.stringify({ value: '51', revision: 99 } satisfies NumberFieldOptions));
+    type('517');
+    vi.advanceTimersByTime(400);
+    pointerDown(area);
+    vi.advanceTimersByTime(200);
+    pointerMove(area, { movementX: 4 });
+    expect(sent()).toEqual(['InputChange', 'ScrubStart', 'InputChange', 'ScrubStep']);
+  });
+
   it('port: the window listeners exist only while the pointer is down, in the capture phase (NUM-PTR-18)', () => {
     stubLock();
     const add = vi.spyOn(window, 'addEventListener');

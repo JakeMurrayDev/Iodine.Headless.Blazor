@@ -24,6 +24,10 @@ internal abstract class MenuRootContext
     /// <summary>Gets the name of the family whose root created the context, such as <c>Menu</c> or <c>ContextMenu</c>.</summary>
     public abstract string FamilyName { get; }
 
+    // ADR 05 Amendments 2026-12-30.
+    /// <summary>Gets the root's store, which takes the failure of a part that has left the page with the popup.</summary>
+    public abstract IConsumerTaskOwner FailureOwner { get; }
+
     /// <summary>Gets the menu's resolved parent.</summary>
     public abstract MenuParent Parent { get; }
 
@@ -106,8 +110,9 @@ internal abstract class MenuRootContext
 
     /// <summary>Asks the menu's list to highlight an item, or nothing.</summary>
     /// <param name="index">The item's index, or <see langword="null"/> for no highlight.</param>
+    /// <param name="yields">Whether a later highlight of the user counts, although its report comes before the list has the request.</param>
     /// <returns>A task that completes when the list has the request.</returns>
-    public abstract Task RequestHighlightAsync(int? index);
+    public abstract Task RequestHighlightAsync(int? index, bool yields = false);
 
     /// <summary>Registers a part that selects the open or mounted state and brings the render-batch boundary.</summary>
     /// <returns>The registration; disposing it unregisters the part.</returns>
@@ -299,6 +304,9 @@ internal sealed class MenuRootContext<TPayload> : MenuRootContext
     public MenuStore<TPayload> Store => store;
 
     /// <inheritdoc />
+    public override IConsumerTaskOwner FailureOwner => store;
+
+    /// <inheritdoc />
     public override IMenuState State => store.State;
 
     /// <inheritdoc />
@@ -353,7 +361,7 @@ internal sealed class MenuRootContext<TPayload> : MenuRootContext
     public override MenuSubscription Subscribe(Action changed) => new Subscription(store, changed);
 
     /// <inheritdoc />
-    public override Task RequestHighlightAsync(int? index) => ListNavigation?.RequestHighlightAsync(index) ?? Task.CompletedTask;
+    public override Task RequestHighlightAsync(int? index, bool yields = false) => ListNavigation?.RequestHighlightAsync(index, yields) ?? Task.CompletedTask;
 
     /// <inheritdoc />
     public override IDisposable RegisterBoundaryPart() => store.RegisterBoundaryPart();

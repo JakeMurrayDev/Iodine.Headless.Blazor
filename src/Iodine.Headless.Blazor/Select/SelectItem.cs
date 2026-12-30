@@ -270,6 +270,9 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
     /// <inheritdoc />
     protected override bool UsesGeneratedId => true;
 
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootStore;
+
     /// <summary>Gets a task that completes when the item's behaviors are attached.</summary>
     internal Task TwinsAttached => button?.TwinAttached ?? Task.CompletedTask;
 
@@ -352,7 +355,7 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
             }
         }
 
-        item?.SetRegistration(id, AdditionalAttributes, disabled, focusableWhenDisabled: true, label: Label, textId: textId, delegateButton: button is null, buttonNative: NativeButton);
+        item?.SetRegistration(id, AdditionalAttributes, disabled, focusableWhenDisabled: true, label: Label, textId: textId, delegateButton: button is null, buttonNative: NativeButton, ownButton: button is not null);
         item?.SetConsumerAttributes(disabled ? null : AdditionalAttributes);
         itemContext.SetSelected(IsSelected(current.State));
         consumerContent = ChildContent;
@@ -445,7 +448,8 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
         if (consumerClick.HasDelegate)
         {
             MouseEventArgs args = FieldConsumerHandlers.ToMouseEventArgs(snapshot);
-            await consumerClick.InvokeAsync(args);
+            // ADR 05 Amendments 2026-12-01: only the synchronous part can veto, and the choice waits for no more.
+            await ConsumerTasks.SynchronousPart(consumerClick.InvokeAsync(args), this);
             if (args.PartHandlerPrevented())
             {
                 return true;
@@ -497,7 +501,7 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
             button.Disabled = disabled;
         }
 
-        item?.SetRegistration(Id, AdditionalAttributes, disabled, focusableWhenDisabled: true, label: Label, textId: textId, delegateButton: button is null, buttonNative: NativeButton);
+        item?.SetRegistration(Id, AdditionalAttributes, disabled, focusableWhenDisabled: true, label: Label, textId: textId, delegateButton: button is null, buttonNative: NativeButton, ownButton: button is not null);
         item?.SetConsumerAttributes(disabled ? null : AdditionalAttributes);
     }
 
@@ -514,7 +518,7 @@ public sealed partial class SelectItem<TValue> : PartBase<SelectItemState>, ISel
             store!.SetItemText(registration.Id, next);
         }
 
-        item?.SetRegistration(Id, AdditionalAttributes, EffectiveDisabled, focusableWhenDisabled: true, label: Label, textId: textId, delegateButton: button is null, buttonNative: NativeButton);
+        item?.SetRegistration(Id, AdditionalAttributes, EffectiveDisabled, focusableWhenDisabled: true, label: Label, textId: textId, delegateButton: button is null, buttonNative: NativeButton, ownButton: button is not null);
     }
 
     private void OnHighlightChanged()

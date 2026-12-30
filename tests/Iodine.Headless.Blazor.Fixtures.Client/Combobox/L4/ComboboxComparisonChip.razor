@@ -1,0 +1,11 @@
+@namespace Iodine.Headless.Blazor.Fixtures.Client.ComboboxFixtures
+@using Iodine.Headless.Blazor
+@* An application's own chip with only a string parameter: Blazor doesn't render it again while the string stays. *@
+<ComboboxChip aria-label="@Name">
+    @Name
+    <ComboboxChipRemove aria-label="@($"Remove {Name}")" />
+</ComboboxChip>
+@code {
+    [Parameter, EditorRequired]
+    public string Name { get; set; } = "";
+}

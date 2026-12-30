@@ -27,7 +27,7 @@
 //   focus leaves it for the outside and restore them when focus comes back from the outside (FLT-FOC-17, DOM-18); an
 //   open publication restores them too, before the focus manager's initial focus runs.
 import { isHTMLElement, ownerDocument } from './dom';
-import { disableFocusInside, enableFocusInside, getNextTabbable, getPreviousTabbable, isOutsideEvent } from './focus-manager';
+import { disableFocusInside, enableFocusInside, focusFromGuard, getNextTabbable, getPreviousTabbable, isOutsideEvent } from './focus-manager';
 import { platform } from './platform';
 import {
   applyConsumerStyle,
@@ -44,6 +44,9 @@ import {
   type TwinReferences,
   keyedAttach,
 } from './twin';
+
+// ADR 04 Amendments 2026-12-30, "the focus a popup gives back before its focus manager's script has come": C# calls it here, as this module is there.
+export { returnFocus } from './focus-manager';
 
 /** The options of a `portal` handle; mirrors `PortalOptions` in C#. */
 export interface PortalOptions extends TwinOptions {
@@ -251,7 +254,7 @@ function attachHandle(
       return;
     }
     const guards = findOutsideGuards(wrapper);
-    const target = event.target;
+    const target = event.target as Element | null;
     if (target !== guards.before && target !== guards.after) {
       return;
     }
@@ -260,7 +263,7 @@ function attachHandle(
       if (fromOutside) {
         publication.insideGuards?.before?.focus();
       } else {
-        getPreviousTabbable(publication.domReference)?.focus();
+        focusFromGuard(getPreviousTabbable(publication.domReference), target);
       }
       return;
     }
@@ -268,7 +271,7 @@ function attachHandle(
       publication.insideGuards?.after?.focus();
       return;
     }
-    getNextTabbable(publication.domReference)?.focus();
+    focusFromGuard(getNextTabbable(publication.domReference), target);
     if (publication.closeOnFocusOut) {
       publication.close?.(event);
     }

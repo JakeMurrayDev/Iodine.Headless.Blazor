@@ -1408,4 +1408,37 @@ test.describe('<Field.Control /> with a text longer than a hub message', () => {
     await settle(fixture);
     expect(connections()).toBe(2);
   });
+
+  // ADR 21 Amendments 2026-12-30, "a message too long to be sent again": a lost edit goes again after five seconds.
+  test('port: a text over the limit is not sent again', async ({ page, mode }) => {
+    test.skip(mode !== 'server', 'the message limit exists on Server only');
+    const connections = countConnections(page);
+    const fixture = await gotoField(page, mode, 'field-long-text');
+
+    await fixture.getByTestId('empty').fill('x'.repeat(40_000));
+    await expect.poll(connections).toBe(2);
+    await page.waitForTimeout(8_000);
+
+    expect(connections()).toBe(2);
+  });
+
+  for (const [name, path, slot] of [['NumberField', 'number-field-input?case=basic', 'input'], ['OtpField', 'otp-field-basic', 'slot-0']] as const) {
+    test(`port: a text of 40,000 characters pasted into a ${name} leaves the connection open`, async ({ page, mode }) => {
+      test.skip(mode !== 'server', 'the message limit exists on Server only');
+      const connections = countConnections(page);
+      await page.goto(`/server/${path}`);
+      await expect(page.locator('[data-interactive="true"][data-attached="true"]')).toBeAttached();
+
+      await page.getByTestId(slot).evaluate((input: HTMLInputElement) => {
+        input.focus();
+        const event = new Event('paste', { bubbles: true, cancelable: true });
+        Object.defineProperty(event, 'clipboardData', { value: { getData: () => '7'.repeat(40_000) } });
+        input.dispatchEvent(event);
+      });
+      await page.waitForTimeout(3_000);
+
+      expect(connections()).toBe(1);
+      await expect(page.getByTestId(slot)).toHaveValue(name === 'OtpField' ? '7' : '0');
+    });
+  }
 });

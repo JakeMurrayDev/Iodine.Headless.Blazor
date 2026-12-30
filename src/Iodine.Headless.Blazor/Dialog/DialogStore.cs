@@ -43,6 +43,9 @@ internal sealed class DialogStore<TPayload> : PopupStore<DialogStoreState<TPaylo
     public DialogMode Mode { get; }
 
     /// <inheritdoc />
+    public CloseParts CloseParts { get; } = new();
+
+    /// <inheritdoc />
     public string InternalBackdropId { get; }
 
     /// <inheritdoc />

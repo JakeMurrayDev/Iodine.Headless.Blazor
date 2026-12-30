@@ -42,8 +42,9 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IHandleAfter
     // Two bytes: they fill the flags' padding, so a part is not larger.
     private ushort configuration;
 
+    // Only the library derives from it: every protected member below would otherwise be a promise to consumers for 1.x.
     /// <summary>Initializes a new instance of the <see cref="PartBase{TState}"/> class.</summary>
-    protected PartBase()
+    private protected PartBase()
     {
     }
 
@@ -223,6 +224,12 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IHandleAfter
     /// <summary>Gets a value indicating whether the part renders <c>data-validating</c> in this render.</summary>
     /// <value><see langword="false"/>, the default, for a part that never renders it.</value>
     private protected virtual bool Validating => false;
+
+    // ADR 05 Amendments 2026-12-30: a press that closes a popup takes the pressed part off the page while the application's
+    // handler still runs. Overridden by the parts that leave that way.
+    /// <summary>Gets the component that takes the part's failures once the part is gone: the store of its root.</summary>
+    /// <value><see langword="null"/>, the default, to log such a failure as an unhandled error.</value>
+    private protected virtual IConsumerTaskOwner? OutlivingOwner => null;
 
     // An after-render continues past the part's disposal when the browser answers late.
     /// <summary>Gets a value indicating whether the part is disposed.</summary>
@@ -460,7 +467,7 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IHandleAfter
     /// <remarks>The part re-renders only when it calls <see cref="ComponentBase.StateHasChanged"/> itself, so a canceled request or a handler on a disabled part renders nothing; an exception, synchronous or from the returned task, routes through <see cref="ComponentBase.DispatchExceptionAsync"/> so error boundaries keep working, and so does a failure of the rest of a consumer change callback that the handler's requests did not wait for.</remarks>
     Task IHandleEvent.HandleEventAsync(EventCallbackWorkItem item, object? arg)
     {
-        ConsumerTasks.ScopeMark mark = ConsumerTasks.Open();
+        ConsumerTasks.ScopeMark mark = ConsumerTasks.Open(this);
         Task task;
         Task? rests;
         try
@@ -479,8 +486,9 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IHandleAfter
         if (rests is not null)
         {
             // Re-review item 2: the handler's failure and the rests' join first and are dispatched once, as one
-            // ConsumerFailures when both fail, because an error boundary disposes this part at the first exception.
-            return AwaitAndDispatchAsync(ConsumerTasks.JoinAsync(new[] { task, rests }));
+            // ConsumerFailures when both fail, because an error boundary disposes this part at the first exception. What still
+            // runs at the first failure is observed for this part, so a handler that runs long holds no failure back.
+            return AwaitAndDispatchAsync(ConsumerTasks.JoinAsync([task, rests], this));
         }
 
         return task.IsCompletedSuccessfully ? Task.CompletedTask : AwaitAndDispatchAsync(task);
@@ -1046,13 +1054,45 @@ public abstract class PartBase<TState> : ComponentBase, IComponent, IHandleAfter
         ConsumerTasks.Observe(task, this);
     }
 
+    // Every observer of the part and of its behaviors dispatches through this method, most of them in a task nothing awaits: the
+    // renderer refuses a part it no longer has with an ArgumentException, which lost the failure there (ADR 05 Amendments
+    // 2026-12-30).
+    /// <summary>Hands a failure to the part's error boundary or the renderer and, once the part is gone, to its <see cref="OutlivingOwner"/> or the log.</summary>
+    /// <param name="exception">The failure.</param>
+    /// <returns>A task that completes when the failure was dispatched or logged.</returns>
+    private protected new async Task DispatchExceptionAsync(Exception exception)
+    {
+        if (!IsDisposed)
+        {
+            try
+            {
+                await base.DispatchExceptionAsync(exception);
+                return;
+            }
+            catch (Exception refusal) when (IsDisposed && !ReferenceEquals(refusal, exception))
+            {
+                // The part left while the failure was on its way to the renderer's dispatcher.
+            }
+        }
+
+        if (OutlivingOwner is { } owner)
+        {
+            await ConsumerTasks.DispatchOrLogAsync(owner, exception);
+            return;
+        }
+
+        ConsumerTasks.Log(IdGenerator.ConsumerFailureLogger, exception);
+    }
+
+    // Once the part is gone the failure stays in the task: the renderer awaits it, and climbs from the part's place to the
+    // error boundary around it, as for the handler of a plain element (ADR 05 Amendments 2026-12-30).
     private async Task AwaitAndDispatchAsync(Task task)
     {
         try
         {
             await task;
         }
-        catch (Exception exception) when (!task.IsCanceled)
+        catch (Exception exception) when (!task.IsCanceled && !IsDisposed)
         {
             // Review item 4: several failures of one dispatch arrive as one ConsumerFailures, dispatched once, because an
             // error boundary disposes its subtree, this part included, at the first exception it receives.

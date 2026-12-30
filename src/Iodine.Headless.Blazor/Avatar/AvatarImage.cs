@@ -435,7 +435,8 @@ public sealed partial class AvatarImage : PartBase<AvatarImageState>
         state = null;
         StateHasChanged();
 
-        await OnLoadingStatusChange.InvokeAsync(next);
+        // ADR 05 Amendments 2026-12-01: the fallback goes by the root's status, which waits for no more than the synchronous part.
+        await ConsumerTasks.SynchronousPart(OnLoadingStatusChange.InvokeAsync(next), this);
         if (!disposed)
         {
             Context.SetStatus(next);

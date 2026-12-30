@@ -1,0 +1,104 @@
+{
+  "about": "An application that answers a text or a choice: it moves the focus, disables the field, writes another text or value, or saves for a while.",
+  "speeds": [[20, 50], [90, 100], [90, 100, 80]],
+  "roots": {
+    "upper": {"page": "combobox-comparison", "query": {"upper": "true"}},
+    "own=Elis value=Bern": {"page": "combobox-comparison", "query": {"own": "Elis", "value": "Bern"}},
+    "cancelValue value=Bern": {"page": "combobox-comparison", "query": {"cancelValue": "true", "value": "Bern"}},
+    "upper autoHighlight": {"page": "combobox-comparison", "query": {"upper": "true", "autoHighlight": "true"}},
+    "moveFocus=value": {"page": "combobox-comparison", "query": {"moveFocus": "value"}},
+    "moveFocus=text": {"page": "combobox-comparison", "query": {"moveFocus": "text"}},
+    "busy=disabled": {"page": "combobox-comparison", "query": {"busy": "disabled"}},
+    "busy=disabled busyMs=150": {"page": "combobox-comparison", "query": {"busy": "disabled", "busyMs": "150"}},
+    "busy=readonly": {"page": "combobox-comparison", "query": {"busy": "readonly"}},
+    "beside": {"page": "combobox-comparison", "query": {"beside": "true"}},
+    "beside autoHighlight": {"page": "combobox-comparison", "query": {"beside": "true", "autoHighlight": "true"}},
+    "chips beside values=Bern,Elis": {"page": "combobox-comparison", "query": {"beside": "true", "case": "chips", "values": "Bern,Elis"}},
+    "auto beside": {"page": "combobox-comparison", "query": {"beside": "true", "case": "auto"}},
+    "hop=app": {"page": "combobox-comparison", "query": {"hop": "app"}},
+    "hop=js": {"page": "combobox-comparison", "query": {"hop": "js"}},
+    "hop=app autoHighlight": {"page": "combobox-comparison", "query": {"hop": "app", "autoHighlight": "true"}},
+    "one value": {"page": "combobox-comparison", "query": {}},
+    "second": {"page": "combobox-comparison", "query": {"second": "true"}},
+    "second moveFocus=value": {"page": "combobox-comparison", "query": {"second": "true", "moveFocus": "value"}},
+    "inside beside focus=trigger": {"page": "combobox-comparison", "query": {"case": "inside", "beside": "true"}, "focus": "trigger"},
+    "inside moveFocus=value focus=trigger": {"page": "combobox-comparison", "query": {"case": "inside", "moveFocus": "value"}, "focus": "trigger"},
+    "dialog": {"page": "combobox-comparison", "query": {"case": "dialog"}},
+    "dialog moveFocus=value": {"page": "combobox-comparison", "query": {"case": "dialog", "moveFocus": "value"}}
+  },
+  "cells": {
+    "upper": [
+      "l D N x", "l D N B B", "l D N b D N", "l B D N x", "l E x", "l D N N", "A l D N L x"
+    ],
+    "own=Elis value=Bern": [
+      "l D N x", "l D N B B", "l D N b D N", "l B D N x", "l E x", "l D N N", "A l D N L x"
+    ],
+    "cancelValue value=Bern": [
+      "l D N x", "l D N B B", "l D N b D N", "l B D N x", "l E x", "l D N N", "A l D N L x"
+    ],
+    "upper autoHighlight": [
+      "l D N x", "l D N B B", "l D N b D N", "l B D N x", "l E x", "l D N N", "A l D N L x"
+    ],
+    "moveFocus=value": [
+      "l D N D N", "l D N b D N", "l D N T", "l D N D N T", "l D N N", "l D N B", "l D N x", "l D N @click:plain", "l D N T T Space"
+    ],
+    "moveFocus=text": [
+      "l D N", "l i D N", "l T", "l D N @click:plain"
+    ],
+    "busy=disabled": [
+      "l D N D N", "l D N b D N", "l D N T", "l D N D N T", "l D N N", "l D N B", "l D N x", "l D N @click:plain", "l D N T T Space", "l D N E"
+    ],
+    "busy=disabled busyMs=150": [
+      "l D N D N", "l D N b D N", "l D N T", "l D N @click:plain", "l D N N"
+    ],
+    "busy=readonly": [
+      "l D N D N", "l D N b D N", "l D N T", "l D N N", "l D N B"
+    ],
+    "beside": [
+      "l D N @click:goother", "l D N @click:jsother", "l D N @click:db", "l D N @click:mb", "l D N @click:pb", "A o D N @click:goother",
+      "l D N T T N", "l D N T T T Space", "l D N @tap:plain", "l D N @tap:other", "l D N @tap:check", "l D N @tap:trigger", "l D N @tap:clear",
+      "l D N @tap:label", "l D N @tap:goother", "l D N @tap:submit"
+    ],
+    "beside autoHighlight": [
+      "l N @click:goother", "l N @click:jsother", "l N @click:db", "l N @click:mb", "l N @click:pb"
+    ],
+    "chips beside values=Bern,Elis": [
+      "l D N @click:goother", "l D N @click:jsother", "l D N @click:db"
+    ],
+    "auto beside": [
+      "l D N @click:goother", "l D N @click:jsother", "l D N @click:db"
+    ],
+    "hop=app": [
+      "l D N T", "l D N T a", "l N T"
+    ],
+    "hop=js": [
+      "l D N T", "l D N T a"
+    ],
+    "hop=app autoHighlight": [
+      "l N T"
+    ],
+    "one value": [
+      "l D N T Shift+Tab", "l D N T Shift+Tab D N", "l D N @click:plain @click:input", "l D N @click:other @click:input b D N", "l D N T Shift+Tab T",
+      "l D N T Shift+Tab E", "l D N @click:label", "l D N @click:label D N", "l D N @click:label b D N", "l D N @click:label T"
+    ],
+    "second": [
+      "l D N @click:input2 l D N", "l D N @tap:input2 b D N", "l D N T T b D N T", "l D N @click:input2 T"
+    ],
+    "second moveFocus=value": [
+      "l D N T T b D N", "l D N @click:input2 b D N"
+    ],
+    "inside beside focus=trigger": [
+      "N @wait:700 l D N T", "N @wait:700 l D N @click:plain", "N @wait:700 l D N @click:other a", "N @wait:700 l D N @click:goother",
+      "N @wait:700 l D N @tap:plain", "N @wait:700 l D N T a"
+    ],
+    "inside moveFocus=value focus=trigger": [
+      "N @wait:700 l D N D N", "N @wait:700 l D N b D N", "N @wait:700 l D N T"
+    ],
+    "dialog": [
+      "l D N T", "l D N T T", "l D N Shift+Tab"
+    ],
+    "dialog moveFocus=value": [
+      "l D N D N", "l D N T"
+    ]
+  }
+}

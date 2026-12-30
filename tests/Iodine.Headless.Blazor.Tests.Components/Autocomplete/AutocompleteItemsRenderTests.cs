@@ -246,6 +246,31 @@ public sealed class AutocompleteItemsRenderTests : IDisposable
         Assert.Empty(whileHeld);
         Assert.Equal(["2 items", "ack 1"], Sent(held));
     }
+
+    // ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script": the input reports the text typed before its script as it attaches,
+    // ahead of the attach's answer. The text committed meanwhile was never acknowledged, so an Enter behind it waited for good.
+    [Fact(DisplayName = "port: a text the input reports as it attaches is acknowledged once it has, behind the items the text filters")]
+    [Trait("Requirement", "CMB-KEY-02")]
+    [Trait("Requirement", "ADR04-attach-after-render")]
+    public async Task A_text_reported_during_the_attach_is_acknowledged()
+    {
+        using ComboboxTestContext held = new();
+        HeldAttachRuntime runtime = new(held.Context.JSInterop.JSRuntime, "combobox.js", dispatcher: () => held.Context.Renderer.Dispatcher, holdAnswer: true);
+        held.Context.Services.AddSingleton<IJSRuntime>(runtime);
+        held.Context.Renderer.SetRendererInfo(new RendererInfo("Server", isInteractive: true));
+        IRenderedComponent<ComboboxHarness> cut = RenderOpen(held);
+        await runtime.WaitForHeldAttachAsync(options => options.Contains("\"part\":\"input\"", StringComparison.Ordinal));
+        await TypeAsync(cut, "lis", seq: 1);
+
+        runtime.Release();
+        bool acknowledged = await HeldAttachRuntime.SentUpdateAsync(
+            held.Context.Renderer.Dispatcher,
+            held.ComboboxHandle,
+            options => options.Contains("\"inputAck\":1", StringComparison.Ordinal) && options.Contains("\"value\":\"lis\"", StringComparison.Ordinal));
+
+        Assert.True(acknowledged);
+        Assert.Equal(["2 items", "ack 1"], Sent(held));
+    }
 #pragma warning restore BL0016
 
     private static IRenderedComponent<ComboboxHarness> RenderOpen(ComboboxTestContext context) => Render(context, open: true);

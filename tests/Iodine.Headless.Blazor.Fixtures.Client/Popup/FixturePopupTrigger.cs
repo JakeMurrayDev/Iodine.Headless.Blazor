@@ -108,3 +108,22 @@ public sealed class FixturePopupTrigger<TPayload> : PartBase<FixturePopupTrigger
         return store.RequestOpenAsync(open, new OpenChangeEventDetails(EventReason.TriggerPress, EventSnapshot.FromEventArgs(e), new EventTrigger(Id, Element)));
     }
 }
+
+/// <summary>
+/// Lets this host build against the source of <c>1.0.0-rc.2</c> too, as the red check builds it (decision record 11, section 3): the
+/// behavior's <c>Apply</c> took no logger there. Where the behavior has one that does, C# prefers it and nothing calls this.
+/// </summary>
+internal static class BaseBranchPopupTrigger
+{
+    public static void Apply<TPayload>(
+        this PopupTriggerBehavior<FixturePopupStore<TPayload>, FixturePopupStoreState<TPayload>, TPayload> behavior,
+        FixturePopupStore<TPayload>? cascadedStore,
+        PopupHandle<TPayload>? handle,
+        string? triggerId,
+        ElementReference? element,
+        bool payloadSupplied,
+        TPayload? triggerPayload,
+        string missingRootMessage,
+        ILogger? _) =>
+        behavior.Apply(cascadedStore, handle, triggerId, element, payloadSupplied, triggerPayload, missingRootMessage);
+}

@@ -30,7 +30,7 @@ namespace Iodine.Headless.Blazor;
 //   root runs it: inside the navigate decision on WebAssembly, from the module's handled-key report on Server. Any other
 //   key reaches the part's own handler, which skips a key a decision already ran (the one-shot marker).
 /// <summary>The composite item mechanism of one part: its registration with the nearest composite root and its initial <c>tabindex</c>.</summary>
-internal sealed class CompositeItemBehavior : IDisposable, IRegistrationSlot
+internal class CompositeItemBehavior : IDisposable, IRegistrationSlot
 {
     private static readonly CompositeItemRegistration s_emptyRegistration = new(string.Empty, null);
 
@@ -113,6 +113,8 @@ internal sealed class CompositeItemBehavior : IDisposable, IRegistrationSlot
     /// <param name="delegateButton">Whether the composite root handles the item's button activation and disabled-press suppression.</param>
     /// <param name="buttonNative">Whether a delegated button item is declared a native <c>button</c>.</param>
     /// <param name="submenuTrigger">Whether the item opens a submenu, with a list of its own.</param>
+    /// <param name="closesOnClick">Whether a click on the item closes the popup the list is in.</param>
+    /// <param name="ownButton">Whether the item attaches a <c>button</c> handle of its own, which acts on its keys.</param>
     public void SetRegistration(
         string? id,
         IReadOnlyDictionary<string, object>? additionalAttributes,
@@ -124,13 +126,15 @@ internal sealed class CompositeItemBehavior : IDisposable, IRegistrationSlot
         int? index = null,
         bool delegateButton = false,
         bool buttonNative = false,
-        bool submenuTrigger = false)
+        bool submenuTrigger = false,
+        bool closesOnClick = false,
+        bool ownButton = false)
     {
         string elementIdValue = id ?? string.Empty;
         string? tabIndex = ConsumerTabIndex(additionalAttributes);
         if (!registered)
         {
-            Registration = Create(elementIdValue, tabIndex, disabled, focusableWhenDisabled, omitTabIndex, label, textId, index, delegateButton, buttonNative, submenuTrigger);
+            Registration = Create(elementIdValue, tabIndex, disabled, focusableWhenDisabled, omitTabIndex, label, textId, index, delegateButton, buttonNative, submenuTrigger, closesOnClick, ownButton);
             registered = true;
             root.Register(this);
             return;
@@ -144,12 +148,14 @@ internal sealed class CompositeItemBehavior : IDisposable, IRegistrationSlot
             || Registration.DelegateButton != delegateButton
             || Registration.ButtonNative != buttonNative
             || Registration.SubmenuTrigger != submenuTrigger
+            || Registration.ClosesOnClick != closesOnClick
+            || Registration.OwnButton != ownButton
             || !string.Equals(Registration.Label, label, StringComparison.Ordinal)
             || !string.Equals(Registration.TextId, textId, StringComparison.Ordinal)
             || Registration.Index != index)
         {
             string previousId = Registration.Id;
-            Registration = Create(elementIdValue, tabIndex, disabled, focusableWhenDisabled, omitTabIndex, label, textId, index, delegateButton, buttonNative, submenuTrigger);
+            Registration = Create(elementIdValue, tabIndex, disabled, focusableWhenDisabled, omitTabIndex, label, textId, index, delegateButton, buttonNative, submenuTrigger, closesOnClick, ownButton);
             root.RegistrationChanged(this, previousId);
         }
     }
@@ -272,7 +278,9 @@ internal sealed class CompositeItemBehavior : IDisposable, IRegistrationSlot
         int? index,
         bool delegateButton,
         bool buttonNative,
-        bool submenuTrigger)
+        bool submenuTrigger,
+        bool closesOnClick,
+        bool ownButton)
     {
         return new CompositeItemRegistration(id, tabIndex, disabled, focusableWhenDisabled)
         {
@@ -280,6 +288,8 @@ internal sealed class CompositeItemBehavior : IDisposable, IRegistrationSlot
             DelegateButton = delegateButton,
             ButtonNative = buttonNative,
             SubmenuTrigger = submenuTrigger,
+            ClosesOnClick = closesOnClick,
+            OwnButton = ownButton,
             Label = label,
             TextId = textId,
             Index = index,

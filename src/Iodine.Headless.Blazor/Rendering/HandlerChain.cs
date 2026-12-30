@@ -15,7 +15,7 @@ namespace Iodine.Headless.Blazor.Rendering;
 /// failed when the call returns, stops the chain the same way: the port reads a task faulted inside the call as a
 /// synchronous throw (an <see langword="async"/> handler that throws before its first <see langword="await"/>), where
 /// Base UI's handler would return a rejected promise and the next handler would still run. The
-/// chain's task completes when every handler's task has, and surfaces every failure, so the renderer receives each.
+/// chain's task completes when every handler's task has, or, in a part's event, at the first failure; no failure is lost.
 /// </para>
 /// <para>
 /// When the argument is the shared <see cref="EventArgs.Empty"/> instance, which Blazor delivers for every handler typed
@@ -32,7 +32,7 @@ internal static class HandlerChain
     /// <param name="first">The handler that runs first, or a value that is not a handler.</param>
     /// <param name="second">The handler that runs second, or a value that is not a handler.</param>
     /// <param name="third">The handler that runs third, or a value that is not a handler.</param>
-    /// <returns>A task that completes when every handler that ran has completed.</returns>
+    /// <returns>A task that completes when every handler that ran has completed, or, in a part's event, at the first failure.</returns>
     public static Task InvokeAsync(object? arg, AttributeValue first, AttributeValue second, AttributeValue third = default)
     {
         if (ReferenceEquals(arg, EventArgs.Empty))
@@ -86,7 +86,7 @@ internal static class HandlerChain
     /// <param name="substitute">The substitute element's handler, or a value that is not a handler.</param>
     /// <param name="consumer">The consumer's handler, or a value that is not a handler.</param>
     /// <param name="part">The part's typed handler, which runs last.</param>
-    /// <returns>A task that completes when every handler that ran has completed.</returns>
+    /// <returns>A task that completes when every handler that ran has completed, or, in a part's event, at the first failure.</returns>
     /// <remarks>
     /// The part's handler runs as soon as the consumer's handler returns, before the rest of an asynchronous consumer
     /// handler, as Base UI's own handler does; a veto called after the consumer's first <see langword="await"/> is too late.
@@ -172,9 +172,10 @@ internal static class HandlerChain
         return JoinAsync(first, second, third);
     }
 
-    // Every task is awaited in chain order, so none is left unobserved, and every failure surfaces: one as itself, several
+    // Every task is awaited in chain order or observed, and every failure surfaces: one as itself, several
     // as one ConsumerFailures that PartBase dispatches once (review item 4; an error boundary disposes the part at the first
-    // exception it receives, so a second dispatch would find it gone). The awaits keep the caller's
-    // context (audit F2): on Server that is the renderer's, which the handlers' state writes need.
-    private static Task JoinAsync(Task first, Task second, Task third) => ConsumerTasks.JoinAsync(new[] { first, second, third });
+    // exception it receives, so a second dispatch would find it gone). In a part's event a failure waits for no handler that
+    // still runs (ADR 05 Amendments 2026-12-30). The awaits keep the caller's context (audit F2): on Server that is the
+    // renderer's, which the handlers' state writes need.
+    private static Task JoinAsync(Task first, Task second, Task third) => ConsumerTasks.JoinAsync([first, second, third], ConsumerTasks.ScopeOwner);
 }

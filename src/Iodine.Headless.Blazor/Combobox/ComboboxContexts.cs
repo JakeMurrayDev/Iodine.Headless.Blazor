@@ -68,12 +68,25 @@ internal sealed class ComboboxGroupContext<TValue> : IComboboxGroupContext
     public IReadOnlyList<TValue>? Items { get; set; }
 }
 
+// ADR 04 Amendments 2026-12-25, "chips without a key": C# hears which render the page has through the chips' own renders, so each of them
+// keeps the list it was for. The numbers tell an older list from a newer one.
+/// <summary>The selected values the chips render for.</summary>
+/// <param name="Number">The number of the list, higher than that of the one before.</param>
+/// <param name="Values">The store's copy of the values, which nothing changes.</param>
+internal sealed record ComboboxChipValues(int Number, object Values);
+
 /// <summary>The state a chips container shares with its chips: the registry.</summary>
 internal sealed class ComboboxChipsContext
 {
     private readonly RegistrationOrder<ComboboxChipContext> chips = new();
 
     private readonly Action changed;
+
+    // The chips by position, with each chip's position set; dropped when a chip joins, leaves or changes its index.
+    private ComboboxChipContext[]? order;
+
+    // The number of the values the page can show without a chip's render telling so, 0 for none.
+    private int unheard;
 
     /// <summary>Initializes a new instance of the <see cref="ComboboxChipsContext"/> class.</summary>
     /// <param name="list">The composite list the chips register in.</param>
@@ -87,6 +100,23 @@ internal sealed class ComboboxChipsContext
     /// <summary>Gets the composite list the chips register in.</summary>
     public CompositeListContext List { get; }
 
+    /// <summary>Gets or sets the action that asks the chips behind their values to render, once the values' own renders have run.</summary>
+    public Action? RenderBehind { get; set; }
+
+    /// <summary>Gets the number of chips that are rendered.</summary>
+    public int Count => chips.Count;
+
+    /// <summary>Gets a value indicating whether a chip has another value at its place and hasn't rendered since.</summary>
+    public bool HasChipBehind => Array.Exists(InOrder, static chip => chip.Behind);
+
+    /// <summary>Gets the selected values the page shows in the chips, by the last of their renders it has acknowledged.</summary>
+    /// <value>The values, or <see langword="null"/> while they aren't known.</value>
+    public ComboboxChipValues? PageValues { get; private set; }
+
+    /// <summary>Gets the chips in order: by the index the composite list reported, then those it has not reported yet, as they joined.</summary>
+    /// <value>The chips; the same array until a chip joins, leaves or changes its index.</value>
+    public ComboboxChipContext[] InOrder => order ??= Order();
+
     // A deterministic measure of the registry's bookkeeping, which ComboboxChipsRegistryScalingTests reads instead of a wall
     // time (the StoreScalingTests precedent, ADR 05 Amendments 2026-12-01).
     /// <summary>Gets the number of list slots the chip registry's bookkeeping has touched since the context was created.</summary>
@@ -98,6 +128,7 @@ internal sealed class ComboboxChipsContext
     public void Add(ComboboxChipContext chip)
     {
         chips.Add(chip);
+        order = null;
         changed();
     }
 
@@ -107,64 +138,175 @@ internal sealed class ComboboxChipsContext
     {
         if (chips.Remove(chip))
         {
+            order = null;
+            foreach (int number in chip.NumbersOnTheWay)
+            {
+                if (!WillHearOf(number))
+                {
+                    MissRender(number);
+                }
+            }
+
             changed();
         }
     }
 
-    /// <summary>Records that a chip's id or index changed.</summary>
-    public void Changed() => changed();
-
-    /// <summary>Gets the ids of the chips the composite list has indexed, in index order.</summary>
-    /// <returns>The ids; an unindexed chip is left out.</returns>
-    public string[] OrderedIds()
+    /// <summary>Records that the page has acknowledged the oldest of a chip's renders it had not.</summary>
+    /// <param name="chip">The chip.</param>
+    public void AcknowledgeRender(ComboboxChipContext chip)
     {
-        List<ComboboxChipContext> indexed = [];
+        (ComboboxChipValues values, bool passedOver) = chip.EndRender();
+        if (values.Number > unheard || (values.Number == unheard && passedOver))
+        {
+            unheard = 0;
+            PageValues = values;
+        }
+    }
+
+    /// <summary>Asks the chips Blazor passed over in the renders of a change of the values for a render of their own.</summary>
+    /// <param name="values">The changed values.</param>
+    public void RenderPassedOver(ComboboxChipValues values)
+    {
+        ComboboxChipContext[] passedOver = Array.FindAll(InOrder, static chip => chip.Behind);
+        if (passedOver.Length == 0)
+        {
+            return;
+        }
+
+        // The page moves these chips with the change, before it has their own renders.
+        MissRender(values.Number);
+        foreach (ComboboxChipContext chip in passedOver)
+        {
+            chip.Render?.Invoke();
+        }
+    }
+
+    /// <summary>Records that a chip's id or index changed.</summary>
+    public void Changed()
+    {
+        order = null;
+        changed();
+    }
+
+    /// <summary>Finds a chip by its id.</summary>
+    /// <param name="id">The id the chip renders.</param>
+    /// <returns>The chip, or <see langword="null"/> when it is no longer rendered.</returns>
+    public ComboboxChipContext? Find(string? id) => Array.Find(InOrder, chip => string.Equals(chip.Id, id, StringComparison.Ordinal));
+
+    /// <summary>Gets the ids of the chips in order.</summary>
+    /// <returns>The ids; a chip without one is left out.</returns>
+    public string[] OrderedIds() => [.. InOrder.Where(static chip => chip.Id is not null).Select(static chip => chip.Id!)];
+
+    // Whether the page's acknowledgement of a chip's render tells when it shows those values.
+    private bool WillHearOf(int number)
+    {
         foreach (ComboboxChipContext chip in chips)
         {
-            if (chip.Index >= 0 && chip.Id is not null)
+            if (chip.NumbersOnTheWay.Contains(number))
             {
-                indexed.Add(chip);
+                return true;
             }
         }
 
-        indexed.Sort(static (left, right) => left.Index.CompareTo(right.Index));
-        string[] ids = new string[indexed.Count];
-        for (int i = 0; i < ids.Length; i++)
+        return false;
+    }
+
+    private void MissRender(int number)
+    {
+        unheard = Math.Max(unheard, number);
+        PageValues = null;
+    }
+
+    private ComboboxChipContext[] Order()
+    {
+        List<ComboboxChipContext> indexed = new(chips.Count);
+        List<ComboboxChipContext> others = [];
+        foreach (ComboboxChipContext chip in chips)
         {
-            ids[i] = indexed[i].Id!;
+            (chip.Index >= 0 ? indexed : others).Add(chip);
         }
 
-        return ids;
+        indexed.Sort(static (left, right) => left.Index.CompareTo(right.Index));
+        ComboboxChipContext[] ordered = [.. indexed, .. others];
+        for (int i = 0; i < ordered.Length; i++)
+        {
+            ordered[i].Position = i;
+        }
+
+        return ordered;
     }
 }
 
 /// <summary>The state a chip shares with its remove button.</summary>
 internal sealed class ComboboxChipContext : IRegistrationSlot
 {
-    /// <summary>Occurs when the chip's index changes.</summary>
-    public event Action? IndexChanged;
+    // The renders before the last one that the page has not acknowledged, the oldest first; mostly there is none.
+    private Queue<(ComboboxChipValues Values, bool PassedOver)>? earlier;
+
+    private (ComboboxChipValues Values, bool PassedOver) last;
+
+    // Of the renders on the way, those the chip asked for itself: they show the value it had already.
+    private int ownRendersOnTheWay;
 
     /// <summary>Gets or sets the id the chip renders.</summary>
     public string? Id { get; set; }
 
-    /// <summary>Gets the chip's index among the chips, or -1 before the list indexed it.</summary>
-    public int Index { get; private set; } = -1;
+    /// <summary>Gets or sets the index the composite list reported, or -1 before it did; behind the render after a removal.</summary>
+    public int Index { get; set; } = -1;
+
+    /// <summary>Gets or sets the chip's position among the chips that are rendered.</summary>
+    public int Position { get; set; }
+
+    /// <summary>Gets the number of the chip's renders the page has not acknowledged.</summary>
+    public int RendersOnTheWay { get; private set; }
+
+    /// <summary>Gets a value indicating whether a render on its way can bring the chip another value, so the page may show one that <see cref="ShownValue"/> isn't.</summary>
+    public bool IsChanging => RendersOnTheWay > ownRendersOnTheWay;
+
+    /// <summary>Gets the numbers of the selected values the renders on the way are for.</summary>
+    public IEnumerable<int> NumbersOnTheWay =>
+        RendersOnTheWay == 0 ? [] : earlier is { Count: > 0 } ? earlier.Append(last).Select(static render => render.Values.Number) : [last.Values.Number];
+
+    /// <summary>Gets or sets a value indicating whether another value came to the chip's place and no render of the chip has followed.</summary>
+    public bool Behind { get; set; }
+
+    /// <summary>Gets or sets the action that renders the chip.</summary>
+    public Action? Render { get; set; }
+
+    /// <summary>Gets or sets a value indicating whether the value the page shows in the chip is known.</summary>
+    public bool ShowsValue { get; set; }
+
+    /// <summary>Gets or sets the value the page shows in the chip, while <see cref="ShowsValue"/>.</summary>
+    public object? ShownValue { get; set; }
 
     /// <inheritdoc />
     public int RegistrationSlot { get; set; } = -1;
 
-    /// <summary>Records the chip's index and notifies the listeners when it changed.</summary>
-    /// <param name="index">The index the composite list reported.</param>
-    public void SetIndex(int index)
+    /// <summary>Records a render that goes to the page.</summary>
+    /// <param name="values">The selected values it is for.</param>
+    public void StartRender(ComboboxChipValues values)
     {
-        if (index == Index)
+        if (RendersOnTheWay++ > 0)
         {
-            return;
+            (earlier ??= new()).Enqueue(last);
         }
 
-        Index = index;
-        IndexChanged?.Invoke();
+        // A chip that is still behind renders because it asked to.
+        last = (values, Behind);
+        ownRendersOnTheWay += Behind ? 1 : 0;
+        Behind = false;
     }
+
+    /// <summary>Records that the page has the oldest render on its way.</summary>
+    /// <returns>The selected values it is for, and whether the chip had asked for it itself.</returns>
+    public (ComboboxChipValues Values, bool PassedOver) EndRender()
+    {
+        RendersOnTheWay--;
+        (ComboboxChipValues Values, bool PassedOver) render = earlier is { Count: > 0 } ? earlier.Dequeue() : last;
+        ownRendersOnTheWay -= render.PassedOver ? 1 : 0;
+        return render;
+    }
+
 }
 
 // combobox/positioner/ComboboxPositionerContext.tsx: the family's own positioner context. The shared PositionerContext is

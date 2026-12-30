@@ -1,5 +1,5 @@
 import { type Locator, type Route } from '@playwright/test';
-import { delayCircuit, expect, fixtureUrl, gotoFixture, holdCircuit, test, type Page, type RenderMode } from './helpers';
+import { delayCircuit, expect, fixtureUrl, gotoFixture, holdCircuit, markOf, test, type Page, type RenderMode } from './helpers';
 import { center, gotoCombobox, recorded } from './combobox.helpers';
 import { openChangeCompletes, openChanges, pressControl, settle } from './suites/popupFixture';
 
@@ -175,7 +175,8 @@ test.describe('<Autocomplete.Root />', () => {
     { listMode: 'both', paces: [15, 40, 75, 130], chosen: 'Bergen' },
   ]) {
     for (const pace of paces) {
-      test(`port: mode="${listMode}" with autoHighlight: b, Backspace, ArrowDown and Enter ${pace} ms apart choose ${chosen} and submit nothing, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+      const title = `port: mode="${listMode}" with autoHighlight: b, Backspace, ArrowDown and Enter ${pace} ms apart choose ${chosen} and submit nothing, 50 ms each way`;
+      test(title, { tag: markOf(title, '@coverage-wasm') }, async ({ page, mode }) => {
         if (mode === 'server') {
           await delayCircuit(page, 50);
         }
@@ -204,7 +205,8 @@ test.describe('<Autocomplete.Root />', () => {
   // the completion is on the page before the Escape, nothing waits behind the letter, and the letter typed right after the
   // Escape still types at once (ADR 04 Amendments 2026-12-20, issue 540): a gap that predates this fix, not a title here.
   for (const pace of [35, 75]) {
-    test(`port: mode="both" with autoHighlight: l, Escape, l and Enter ${pace} ms apart choose Lille and submit nothing, 50 ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+    const title = `port: mode="both" with autoHighlight: l, Escape, l and Enter ${pace} ms apart choose Lille and submit nothing, 50 ms each way`;
+    test(title, { tag: markOf(title, '@coverage-wasm') }, async ({ page, mode }) => {
       if (mode === 'server') {
         await delayCircuit(page, 50);
       }
@@ -273,6 +275,37 @@ test.describe('<Autocomplete.Root />', () => {
       await expect(page.getByRole('listbox')).toBeHidden();
       await expect(input(page)).toHaveValue('Lisbon');
     });
+  }
+
+  // ADR 04 Amendments 2026-12-25, "an arrow's label before the page's first list": the same keys on WebAssembly while the page's first popup
+  // loads its scripts, which the label waits for. They edited the text without it, and Enter chose Bern or Oslo.
+  for (const pace of [35, 75, 130]) {
+    for (const [keys, change, value, submits] of [
+      ['ArrowDown n Enter', 'Bernn:input-change', 'Bernn', ['Bernn']],
+      ['ArrowDown Backspace l ArrowDown Backspace ArrowDown Enter', 'Bergen:item-press', 'Bergen', []],
+      ['l ArrowDown ArrowDown Backspace Enter Enter', 'Lisbon:item-press', 'Lisbon', ['Lisbon']],
+    ] as const) {
+      test(`port: mode="both" with autoHighlight: ${keys} ${pace} ms apart end in ${value}, the portal script late`, async ({ page, mode }) => {
+        await page.route(/\/js\/portal[.][^/]*js$/, async (route) => {
+          await new Promise((done) => setTimeout(done, 600));
+          await route.continue();
+        });
+        const fixture = await goto(page, mode, { autoHighlight: 'true', items: 'cities', mode: 'both' });
+        await watchSubmits(page);
+        await input(page).focus();
+        for (const [index, key] of keys.split(' ').entries()) {
+          if (index > 0) {
+            await page.waitForTimeout(pace);
+          }
+          await page.keyboard.press(key);
+        }
+
+        await expect.poll(async () => (await recorded(fixture, 'data-value-changes')).at(-1)).toBe(change);
+        await expect(page.getByRole('listbox')).toBeHidden();
+        await expect(input(page)).toHaveValue(value);
+        await expect.poll(() => submitted(page)).toEqual(submits);
+      });
+    }
   }
 
   // Issue 543: Base UI gives the typed text back as the list closes, which without an exit animation is the Escape's commit.
@@ -863,6 +896,8 @@ test.describe('<Autocomplete.Root /> attach order', () => {
 
       await release();
       await expect(fixture).toHaveAttribute('data-attached', 'true');
+      // The first letter comes once the input has its handle: typed before it, both letters are one edit.
+      await expect.poll(() => input(page).evaluate((element) => Object.getOwnPropertySymbols(element).some((symbol) => symbol.description === 'iodine.combobox.handle'))).toBe(true);
 
       await typeText(page, 'ch');
       await expect(options(page)).toHaveCount(1);
@@ -877,8 +912,7 @@ test.describe('<Autocomplete.Root /> attach order', () => {
 // Combobox ports at L4 (combobox.root-a.spec.ts), each the same engine path under the Autocomplete parts. The other five of
 // Base UI's twelve are L2 titles (AutocompleteLifecycleTests).
 test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
-  // ADR 01 relaxation (CMB-STA-29, Server, adopted): a popup held mounted by `preventUnmountOnClose` carries the convergent
-  // `hidden`, so Base UI's `queryByRole('listbox')` is a presence check that includes hidden elements.
+  // A popup that has gone is looked for among the hidden elements too: one that is only hidden is still mounted.
   const mountedListbox = (target: Page) => target.getByRole('listbox', { includeHidden: true });
   const completedClosings = async (fixture: Locator) => (await openChangeCompletes(fixture)).filter((open) => open === 'false');
   const unmountFixture = (page: Page, mode: RenderMode, options: Record<string, string | boolean> = {}) =>
@@ -910,7 +944,7 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
 
     await pressOption(page.getByRole('option'));
     await settle(fixture);
-    await expect(mountedListbox(page)).toHaveCount(1);
+    await expect(page.getByRole('listbox')).toHaveCount(1);
     expect(await openChangeCompletes(fixture)).not.toContain('false');
     await pressControl(fixture.locator('[data-unmount]'));
     await expect(mountedListbox(page)).toHaveCount(0);
@@ -930,7 +964,7 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
 
     await pressOption(page.getByRole('option'));
     await settle(fixture);
-    await expect(mountedListbox(page)).toHaveCount(1);
+    await expect(page.getByRole('listbox')).toHaveCount(1);
     expect(await openChangeCompletes(fixture)).not.toContain('false');
     await pressControl(fixture.locator('[data-set-open="true"]'));
     await expect(page.getByRole('combobox')).toHaveAttribute('aria-expanded', 'true');
@@ -946,7 +980,7 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
     await pressOption(page.getByRole('option'));
     await settle(fixture);
     await expect(page.getByRole('combobox')).toHaveAttribute('aria-expanded', 'true');
-    await expect(mountedListbox(page)).toHaveCount(1);
+    await expect(page.getByRole('listbox')).toHaveCount(1);
 
     await pressControl(fixture.locator('[data-set-cancel="false"]'));
     await pressOption(page.getByRole('option'));
@@ -961,7 +995,7 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
     await pressOption(page.getByRole('option'));
     await expect(page.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false');
     await settle(fixture);
-    await expect(mountedListbox(page)).toHaveCount(1);
+    await expect(page.getByRole('listbox')).toHaveCount(1);
     expect(await openChangeCompletes(fixture)).not.toContain('false');
 
     await pressControl(fixture.locator('[data-unmount]'));
@@ -978,7 +1012,7 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
     await expect(page.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false');
     await settle(fixture);
     expect(await openChanges(fixture)).toEqual(['false:imperative-action']);
-    await expect(mountedListbox(page)).toHaveCount(1);
+    await expect(page.getByRole('listbox')).toHaveCount(1);
 
     await pressControl(fixture.locator('[data-unmount]'));
     await expect(mountedListbox(page)).toHaveCount(0);
@@ -989,7 +1023,7 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
 
     await pressOption(page.getByRole('option'));
     await settle(fixture);
-    await expect(mountedListbox(page)).toHaveCount(1);
+    await expect(page.getByRole('listbox')).toHaveCount(1);
 
     await pressControl(fixture.locator('[data-unmount-twice]'));
     await expect(mountedListbox(page)).toHaveCount(0);
@@ -997,6 +1031,30 @@ test.describe('<Autocomplete.Root /> manual unmount lifecycle', () => {
     expect(await completedClosings(fixture)).toHaveLength(1);
   });
 });
+
+// An application that searches in OnValueChange, beside `@bind-Value` (ADR 05 Amendments 2026-12-29): its page renders at the search's first
+// await, and the text the binding gave back was the one from before the key.
+for (const delay of [0, 100]) {
+  test(`port: a text bound with @bind-Value stays while the page's OnValueChange still runs, ${delay} ms each way`, async ({ page, mode }) => {
+    test.skip(mode === 'wasm' && delay > 0, 'WebAssembly has no circuit to delay.');
+    if (delay > 0) {
+      await delayCircuit(page, delay);
+    }
+    const fixture = await goto(page, mode, { items: 'cities', search: 'pending' });
+    await input(page).focus();
+    for (const key of ['l', 'i', 's']) {
+      await page.keyboard.press(key);
+      // The person's time, not the page's.
+      await page.waitForTimeout(130);
+    }
+
+    const state = async (): Promise<unknown> => [await input(page).inputValue(), await fixture.getAttribute('data-text'), await options(page).allTextContents()];
+    await expect.poll(state).toEqual(['lis', 'lis', ['Lisbon', 'Elis']]);
+    // Nothing late undoes it.
+    await page.waitForTimeout(300 + 4 * delay);
+    expect(await state()).toEqual(['lis', 'lis', ['Lisbon', 'Elis']]);
+  });
+}
 
 // AutocompleteItem.test.tsx at L4 (M6 track 11, issue 248; AUT-KEY-04), on the `autocomplete-root` fixture: the Items' consumer
 // onclick is recorded as `item-clicks`.

@@ -98,8 +98,11 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
     // The review of the issue 541, 544 and 545 fixes (2026-12-21): the highlighted index the sent value follows (ComboboxOptions.Highlighted).
     private int sentHighlighted = -1;
 
-    // The number of the last Enter, or Escape before a typed open, that ran (ComboboxOptions.KeyAck).
+    // The number of the last numbered report that has run (ComboboxOptions.KeyAck).
     private int keyAck;
+
+    // The number that is acknowledged once the typed text's first match is highlighted (the store's QueryHighlightPending); 0 without one.
+    private int keyAckAfterHighlight;
 
     // Issue 545: whether the acknowledgement of a typed report waits for a render of the input, after the page's items.
     private bool ackAfterRender;
@@ -173,6 +176,11 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             store.ItemsRendered -= OnItemsRendered;
             store.HighlightAnswered -= OnHighlightAnswered;
             store.UnmountCleanupEnded -= OnUnmountCleanupEnded;
+            if (store.AskItemPress == AskItemPressAsync)
+            {
+                store.AskItemPress = null;
+            }
+
             itemsRenderBound?.Dispose();
             itemsRenderBound = null;
         }
@@ -218,10 +226,13 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         subscription.Select(static state => state.SelectionMode == ComboboxSelectionMode.None ? state.SelectionRevision : 0);
         store.SetInputInsidePopup(insidePopup);
         twin = new ComboboxTwin(services.JSRuntime);
-        twin.InputChanged += change => ConsumerTasks.Observe(services.InvokeAsync, () => Store.HandleInputChangeAsync(change.Text, change.Typed, change.Composing, change.Event, change.Seq, change.CompositionEnd), services.DispatchException);
+        twin.InputChanged += change => ConsumerTasks.Observe(services.InvokeAsync, () => Store.HandleInputChangeAsync(change.Text, change.Typed, change.Composing, change.Event, change.Seq, change.CompositionEnd, change.Acted, change.Closed), services.DispatchException);
         twin.ClearRequested += request => ConsumerTasks.Observe(services.InvokeAsync, () => EscapeAsync(request), services.DispatchException);
-        twin.RemoveRequested += request => ConsumerTasks.Observe(services.InvokeAsync, () => Store.RemoveLastAsync(request.Index, request.Event), services.DispatchException);
-        twin.SelectionEventReported += snapshot => Store.SetSelectionEvent(snapshot);
+        twin.RemoveRequested += request => ConsumerTasks.Observe(services.InvokeAsync, () => RemoveAsync(request), services.DispatchException);
+        twin.SelectionEventReported += (snapshot, kept) => Store.SetSelectionEvent(snapshot, kept);
+        twin.EnterKept += number => Store.KeepEnter(number);
+        twin.ItemPressed += (id, number) => Store.StartItemPress(id, number);
+        twin.ItemPressEnded += (id, number, changed) => Store.EndItemPress(id, number, changed);
         twin.Decider = Decide;
         twin.KeyHandled += snapshot => ConsumerTasks.Observe(services.InvokeAsync, () => RunHandledKeyAsync(snapshot), services.DispatchException);
 
@@ -230,8 +241,10 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         store.ItemsRendered += OnItemsRendered;
         store.HighlightAnswered += OnHighlightAnswered;
         store.UnmountCleanupEnded += OnUnmountCleanupEnded;
+        store.AskItemPress = AskItemPressAsync;
         twin.EnterCloseRequested += (snapshot, number) => ConsumerTasks.Observe(services.InvokeAsync, () => CloseByEnterAsync(snapshot, number), services.DispatchException);
-        twin.EnterRan += AcknowledgeEnter;
+        twin.EnterRan += AcknowledgeKey;
+        twin.KeysWaiting += (number, text) => ConsumerTasks.Observe(services.InvokeAsync, () => AnswerWaitingKeysAsync(number, text), services.DispatchException);
         twin.DismissPressed += snapshot => ConsumerTasks.Observe(
             services.InvokeAsync,
             () => Store.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.ClosePress, snapshot, new EventTrigger(Store.State.ElementIds.StartDismiss, null))),
@@ -494,11 +507,17 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
 
         ComboboxStore root = Store;
         ComboboxStoreState state = root.State;
+        if (keyAckAfterHighlight != 0 && !root.QueryHighlightPending)
+        {
+            // The popup closed meanwhile, so no highlight comes.
+            keyAck = Math.Max(keyAck, keyAckAfterHighlight);
+            keyAckAfterHighlight = 0;
+        }
 
         // The F6 follow-up: while a list has not rendered the filtered items, the module keeps the text, the revision and the
         // acknowledgement it has, and the newer ones go once the list has rendered them; an Autocomplete's, also until the
         // completion of the typed text is written (the store's CompletionPending, 2026-12-21).
-        bool holdAck = sync.Handle is not null && (root.ItemsRenderPending || root.CompletionPending);
+        bool holdAck = sync.IsStarted && (root.ItemsRenderPending || root.CompletionPending);
         if (holdAck)
         {
             syncAfterItems = true;
@@ -540,6 +559,8 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
                 _ => null,
             },
             Emptied = root.OpenOnInputClick ? null : "close",
+            // Only the page of a Server circuit asks. On WebAssembly it would cost each key 136 bytes (ADR 16 rule 7).
+            Unmatched = !OperatingSystem.IsBrowser() && state.HasItems && !state.EmptyMounted ? "passes" : null,
             Completion = root.HighlightFillsInput && root.AutoHighlight != ComboboxAutoHighlightMode.Off ? "label" : null,
             Highlighted = root.HighlightFillsInput ? sentHighlighted : null,
             Open = state.Lifecycle.EffectiveOpen,
@@ -548,11 +569,12 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
             InputId = id,
             DismissId = state.ElementIds.StartDismiss,
             SubmitRevision = state.SubmitRevision == 0 ? null : state.SubmitRevision,
-            SubmitFormElement = state.SubmitRevision != 0 && root.HiddenInput is not null ? 0 : null,
+            SubmitFormElement = (state.SubmitRevision != 0 || insidePopup || root.Form is not null) && root.HiddenInput is not null ? 0 : null,
             DecidesKeyDown = consumerKeyDown.IsHandler,
-            FocusOnAttach = sync.Handle is null && root.TakeInputFocus(),
+            FocusOnAttach = !sync.IsStarted && root.TakeInputFocus(),
         };
-        // The hidden input travels with the update that moves the submit revision (AriaCombobox.tsx:945-948).
+        // The hidden input travels with the update that moves the submit revision (AriaCombobox.tsx:945-948), and with each one where
+        // the form it posts in need not be the input's own.
         TwinReferences? references = null;
         if (options.SubmitFormElement is not null && root.HiddenInput is { } hidden)
         {
@@ -589,7 +611,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         InteractionsClickOptions? click = clickEnabled ? insidePopup ? s_clickInside : s_clickOutside : null;
         if (!string.Equals(interactions.Options.TriggerId, id, StringComparison.Ordinal) || !ReferenceEquals(interactions.Options.Click, click))
         {
-            interactions.Options = new InteractionsTriggerOptions { TriggerId = id, Click = click };
+            interactions.Options = new InteractionsTriggerOptions { TriggerId = id, Click = click, List = true };
         }
     }
 
@@ -727,13 +749,27 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
                 return;
             }
 
+            // ADR 21 Amendments 2026-12-23: C# never received the text whose popup this Escape closes in Base UI. There is nothing to
+            // close, and the closed input's clear would take the value the person had chosen before the text.
+            if (request.Text > root.ReceivedText)
+            {
+                return;
+            }
+
             await root.ClearByEscapeAsync(request.Event);
         }
         finally
         {
-            AcknowledgeEnter(request.Number);
+            AcknowledgeKey(request.Number);
         }
     }
+
+    // A held press asks its own remove button whether it still acts. Backspace: ComboboxInput.tsx:323, asked again here, as on Server the page
+    // learns of a change of either later than a key can come.
+    private Task RemoveAsync(ComboboxRequest request) =>
+        request.Number > 0 ? Store.RunHeldRemovalAsync(request.Number)
+        : Disabled || Store.State.ReadOnly ? Task.CompletedTask
+        : Store.RemoveLastAsync(request.Event);
 
     private async Task CloseByEnterAsync(EventSnapshot snapshot, int number)
     {
@@ -743,13 +779,39 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
         }
         finally
         {
-            AcknowledgeEnter(number);
+            AcknowledgeKey(number);
         }
     }
 
+    // ADR 04 Amendments 2026-12-23: the key that waits at the input meets what the reports before it left, a text's own handler,
+    // its open or close and the highlight of its first match included. A letter behind a press needs no more than the text the press
+    // leaves, so that goes ahead of the renders.
+    private async Task AnswerWaitingKeysAsync(int number, int text)
+    {
+        // The press before them has not run while the page is asked about it.
+        await Store.ItemPressSettled;
+        if (text > keyAck && !disposed && !ackAfterRender && !Store.ItemsRenderPending && !Store.CompletionPending)
+        {
+            keyAck = text;
+            _ = Observe(SyncTwinAsync(lastElement));
+        }
+
+        await Task.WhenAny(Store.InputChangeSettled);
+        if (Store.QueryHighlightPending && !disposed)
+        {
+            keyAckAfterHighlight = number;
+            itemsRenderBound ??= (services.Clock ?? TimeProvider.System).CreateTimer(OnItemsRenderBound, null, s_itemsRenderBoundTime, Timeout.InfiniteTimeSpan);
+            return;
+        }
+
+        AcknowledgeKey(number);
+    }
+
+    private Task<bool> AskItemPressAsync(int number) => sync.Handle?.AskAsync(ComboboxTwin.ShowsClicked, number) ?? Task.FromResult(false);
+
     // The acknowledgement follows a render of its own, so the module has the updates of the renders the Enter caused before it:
     // the keys pressed after the Enter run then, on the state it left.
-    private void AcknowledgeEnter(int number)
+    private void AcknowledgeKey(int number)
     {
         if (number > keyAck && !disposed)
         {
@@ -760,7 +822,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
 
     private void OnInputValueCommitted()
     {
-        if (!disposed && sync.Handle is not null)
+        if (!disposed && sync.IsStarted)
         {
             // Issue 545: Base UI renders the items a page filters itself in the change's commit, so a key after the text meets them.
             // C# cannot know whether the text changes them; the page renders them from its handler, before this commit, and the
@@ -785,7 +847,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
     private void OnHighlightAnswered()
     {
         ComboboxStore root = Store;
-        if (!disposed && sync.Handle is not null && root.HighlightFillsInput && !syncAfterItems && !ackAfterRender && !root.ItemsRenderPending && !root.CompletionPending)
+        if (!disposed && sync.IsStarted && root.HighlightFillsInput && !syncAfterItems && !ackAfterRender && !root.ItemsRenderPending && !root.CompletionPending)
         {
             _ = Observe(SyncTwinAsync(lastElement));
         }
@@ -795,7 +857,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
     // 2026-12-21).
     private void OnUnmountCleanupEnded()
     {
-        if (!disposed && sync.Handle is not null)
+        if (!disposed && sync.IsStarted)
         {
             _ = Observe(SyncTwinAsync(lastElement));
         }
@@ -804,9 +866,20 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
     // The F6 follow-up: the list rendered the filtered items a commit's acknowledgement waited for.
     private void OnItemsRendered()
     {
-        itemsRenderBound?.Dispose();
-        itemsRenderBound = null;
-        if (!disposed && syncAfterItems && sync.Handle is not null)
+        if (keyAckAfterHighlight != 0 && !Store.QueryHighlightPending)
+        {
+            int number = keyAckAfterHighlight;
+            keyAckAfterHighlight = 0;
+            AcknowledgeKey(number);
+        }
+
+        if (keyAckAfterHighlight == 0)
+        {
+            itemsRenderBound?.Dispose();
+            itemsRenderBound = null;
+        }
+
+        if (!disposed && syncAfterItems && sync.IsStarted)
         {
             syncAfterItems = false;
             _ = Observe(SyncTwinAsync(lastElement));
@@ -818,7 +891,7 @@ internal sealed class ComboboxInputBehavior : IAsyncDisposable
     {
         itemsRenderBound?.Dispose();
         itemsRenderBound = null;
-        if (!disposed && syncAfterItems)
+        if (!disposed && (syncAfterItems || keyAckAfterHighlight != 0))
         {
             Store.AbandonItemsRender();
         }

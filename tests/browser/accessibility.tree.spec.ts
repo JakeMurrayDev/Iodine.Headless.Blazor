@@ -162,6 +162,8 @@ test.describe('names, descriptions and states', { tag: '@coverage' }, () => {
     // By pointer: a keyboard open leaves `aria-expanded` out on a Mac (MenuSubmenuTrigger.tsx:27, MNU-A11Y-01).
     await page.getByRole('menuitem', { name: 'Share' }).click();
     await expect(page.getByRole('menuitem', { name: 'Copy link' })).toBeVisible();
+    // The submenu's owner comes with a render after the submenu's own; the tree below is read once.
+    await expect(page.getByRole('menu', { name: 'More actions' }).locator('span[aria-owns]')).toHaveCount(1);
 
     expect(describeNodes(await accessibilityTree(page, 'button', 'group', 'menu', 'menubar', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'separator'))).toEqual([
       'menubar "Editor"',

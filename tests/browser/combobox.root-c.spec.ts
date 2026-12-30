@@ -411,6 +411,8 @@ test.describe('<Combobox.Root />', () => {
       // No navigation, so nothing highlighted
       await page.keyboard.press('Enter');
 
+      // On Server the key can wait for the list's handle.
+      await expect.poll(() => recorded(fixture, 'data-submits')).toHaveLength(1);
       await settle(fixture);
       expect(await recorded(fixture, 'data-submits')).toHaveLength(1);
     });

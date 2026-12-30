@@ -96,6 +96,9 @@ public sealed partial class ContextMenuLinkItem : PartBase<ContextMenuLinkItemSt
     protected override bool UsesGeneratedId => true;
 
     /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootContext?.FailureOwner;
+
+    /// <inheritdoc />
     protected override void OnInitialized()
     {
         behavior = new MenuItemBehavior("ContextMenu", MenuItemKind.LinkItem, JSRuntime, Logger, DevelopmentLog, IdGenerator, StateHasChanged, DispatchExceptionAsync, onClick, onKeyDown, onKeyUp);

@@ -83,6 +83,36 @@
         Assert.True(await LastPositionerOptionsAsync(options => options.Contains("\"open\":true", StringComparison.Ordinal)));
     }
 
+    // ADR 04 Amendments 2026-12-25, "a page's first popup opens before its scripts": the session heard of the open once the Positioner's scripts were
+    // there, and the keys pressed before met a list that counted as closed.
+    [Fact(DisplayName = "port: the page hears of an open with the render that shows it, also while the Positioner still waits for the popup script")]
+    [Trait("Requirement", "CMP-STA-37")]
+    public async Task The_page_hears_of_an_open_while_the_positioner_waits_for_the_popup_script()
+    {
+        HeldAttachRuntime runtime = new(JSInterop.JSRuntime, "popup.js", dispatcher: () => Renderer.Dispatcher);
+        Services.AddSingleton<IJSRuntime>(runtime);
+        IRenderedComponent<SelectHost> cut = RenderSelect(@<SelectRoot TValue="string">
+            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectPortal>
+                <SelectPositioner>
+                    <SelectPopup>
+                        <SelectItem Value="@("a")">a</SelectItem>
+                    </SelectPopup>
+                </SelectPositioner>
+            </SelectPortal>
+        </SelectRoot>);
+        await cut.InvokeAsync(() => Trigger(cut).Focus());
+        clock.Advance(TimeSpan.FromMilliseconds(1));
+        await runtime.WaitForHeldAttachAsync(_ => true);
+        SelectStore<string> store = StoreOf<string>(cut);
+        cut.WaitForAssertion(() => Assert.True(store.PopupListAttached));
+
+        await cut.InvokeAsync(() => store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.TriggerPress)));
+
+        // The script is still held.
+        Assert.True(await HeldAttachRuntime.SentUpdateAsync(Renderer.Dispatcher, InteractionsHandle, options => options.Contains("\"open\":true", StringComparison.Ordinal)));
+    }
+
     private static bool IsPositioner(string options) => options.Contains("\"part\":\"positioner\"", StringComparison.Ordinal);
 
     private static bool HasReference(string options, string name)

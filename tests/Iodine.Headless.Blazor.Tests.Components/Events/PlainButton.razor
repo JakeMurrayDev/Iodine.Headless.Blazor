@@ -1,0 +1,11 @@
+@namespace Iodine.Headless.Blazor.Tests.Components
+@* A plain Blazor button in a component of its own: the measure of GonePartFailureTests, what Blazor itself does with the
+   failure of a handler whose component has left the page. *@
+<button type="button" data-testid="press" @onclick="PressAsync">Save</button>
+
+@code {
+    [Parameter]
+    public Func<Task> OnPress { get; set; } = null!;
+
+    private Task PressAsync() => OnPress();
+}

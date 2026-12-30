@@ -77,6 +77,15 @@ export async function restartTracing(context: BrowserContext, trace: TraceOption
   });
 }
 
+/**
+ * Lets the clock of a worker's shared context run again after a title. Playwright repeats on every new page what earlier titles did to the
+ * clock, so one that a title left paused stood still on each later page of the worker: no timer and no animation frame ran, and a WebAssembly
+ * page never started. The next title that needed either failed, a different one in each run (the QA notes, 2026-12-30).
+ */
+export async function resumeClock(page: Page): Promise<void> {
+  await page.clock.resume();
+}
+
 export const test = base.extend<TestOptions & TestFixtures, WorkerFixtures>({
   mode: ['server', { option: true }],
 
@@ -127,6 +136,7 @@ export const test = base.extend<TestOptions & TestFixtures, WorkerFixtures>({
     await page.clock.install();
     void mode;
     await use(page);
+    await resumeClock(page);
     await page.close();
   },
 });

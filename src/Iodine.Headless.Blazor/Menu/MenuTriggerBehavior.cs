@@ -50,6 +50,7 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
     private readonly InteractionsTriggerBehavior interactions;
     private readonly CompositeRootBehavior reference;
     private readonly PopupModuleAttachment guards;
+    private int guardRenders;
     private int guardAnswered;
     private bool guardAnsweredClose;
     private readonly IJSRuntime jsRuntime;
@@ -62,6 +63,7 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
     private readonly Func<Exception, Task> dispatchException;
     private readonly Action<ElementReference> capturePreGuard;
     private readonly Action<ElementReference> captureFocusTarget;
+    private RenderTurn? turn;
     private CompositeItemBehavior? barItem;
     private IReadOnlyDictionary<string, object>? consumerAttributes;
     private IMenuParentContext? parent;
@@ -121,10 +123,14 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
         trigger = new(this, familyName + "Trigger", RenderForStore, AddSelections);
         button = new ButtonBehavior(jsRuntime, logger, developmentLog, idGenerator, requestRender, dispatchException, onKeyDown, onKeyUp);
         interactions = new InteractionsTriggerBehavior(jsRuntime, RouteAsync, dispatchException, onClick, onMouseDown);
-        reference = new CompositeRootBehavior(jsRuntime, idGenerator, requestRender, dispatchException, onKeyDown);
+        reference = new CompositeRootBehavior(jsRuntime, idGenerator, requestRender, dispatchException, onKeyDown) { CloseSettler = ReachRendersAsync };
         guards = new PopupModuleAttachment(jsRuntime);
         guards.Twin.GuardFocused += OnGuardFocused;
-        capturePreGuard = element => preGuard = element;
+        capturePreGuard = element =>
+        {
+            preGuard = element;
+            guardRenders++;
+        };
         captureFocusTarget = element => focusTarget = element;
     }
 
@@ -168,6 +174,11 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
     /// <returns>A task that completes when the handles have their options.</returns>
     public async Task OnAfterRenderAsync(bool enabled, ElementReference? element, string? id)
     {
+        if (!enabled)
+        {
+            turn?.Rendered();
+        }
+
         rendered = true;
         renderedEnabled = enabled;
         renderedElement = element;
@@ -240,6 +251,7 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
         }
 
         disposed = true;
+        turn?.End();
         trigger.Dispose();
         button.Dispose();
         reference.Dispose();
@@ -328,6 +340,7 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
     public void AddAttributes(AttributeList attributes, string? id)
     {
         renders++;
+        turn?.Rendered();
 
         // The bar's and the root's disabled state can reach the trigger by its subscriptions alone, with no parameter set.
         bool disabled = Disabled;
@@ -487,11 +500,12 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
         // keeps the arm when its menu closes (MenuTrigger.tsx:120-124, 240-256; MBR §16 Q9).
         InteractionsMenuTriggerOptions menu = new() { RootId = state.RootId, Release = topLevel || InBar, TrackMouseEnter = true, KeepArmedWhenClosed = InBar };
         InteractionsFocusOptions? focus = !disabled && barMenuOpen ? s_focus : null;
+        bool list = store.Context?.List is not null;
         InteractionsTriggerOptions current = interactions.Options;
         if (!string.Equals(current.TriggerId, id, StringComparison.Ordinal) || !Equals(current.Click, click) || !Equals(current.Hover, hoverOptions)
-            || !Equals(current.Focus, focus) || !Equals(current.Menu, menu))
+            || !Equals(current.Focus, focus) || !Equals(current.Menu, menu) || current.List != list)
         {
-            interactions.Options = new InteractionsTriggerOptions { TriggerId = id, Click = click, Hover = hoverOptions, Focus = focus, Menu = menu };
+            interactions.Options = new InteractionsTriggerOptions { TriggerId = id, Click = click, Hover = hoverOptions, Focus = focus, Menu = menu, List = list };
         }
     }
 
@@ -506,10 +520,18 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
         reference.SetList(store.Context?.List, role);
     }
 
+    // ADR 04 Amendments 2026-12-29, "the answer to a list's close comes behind its renders".
+    private Task ReachRendersAsync() => disposed ? Task.CompletedTask : (turn ??= new RenderTurn(requestRender)).ReachAsync();
+
     // A press or a hover of this trigger reaches its store; a press's interaction type is the open method (PSH-PTR-01/02).
     private Task<bool> RouteAsync(OpenChangeRequest request)
     {
         MenuStore<TPayload> store = trigger.Store;
+        if (trigger.DeclineIfRemoved(request) is { } declined)
+        {
+            return declined;
+        }
+
         if (request.InteractionType is { } type)
         {
             store.SetOpenInteractionType(type);
@@ -536,6 +558,7 @@ internal sealed class MenuTriggerBehavior<TPayload> : IAsyncDisposable, IMenuTri
             Trigger = new PopupTriggerOptions
             {
                 Guards = HasFocusGuards,
+                GuardRenders = guardRenders,
                 PopupId = ((IMenuState)store.State).PopupId,
                 Answered = guardAnswered,
                 AnsweredClose = guardAnsweredClose,

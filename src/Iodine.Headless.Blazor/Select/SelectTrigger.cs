@@ -126,6 +126,7 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
     private ButtonBehavior? button;
     private InteractionsTriggerBehavior? interactions;
     private CompositeRootBehavior? reference;
+    private RenderTurn? turn;
     private SelectModuleAttachment? module;
     private StoreSelection<SelectStoreState, bool>? open;
     private StoreSelection<SelectStoreState, bool>? disabledRoot;
@@ -274,14 +275,16 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
         store = (SelectStore<TValue>)SelectStore.Require(RootStore);
         button = new ButtonBehavior(JSRuntime, Logger, DevelopmentLog, IdGenerator, StateHasChanged, DispatchExceptionAsync, onKeyDown, onKeyUp);
         interactions = new InteractionsTriggerBehavior(JSRuntime, RouteAsync, DispatchExceptionAsync, onClick, onMouseDown);
-        reference = new CompositeRootBehavior(JSRuntime, IdGenerator, StateHasChanged, DispatchExceptionAsync, onKeyDown);
+        reference = new CompositeRootBehavior(JSRuntime, IdGenerator, StateHasChanged, DispatchExceptionAsync, onKeyDown) { CloseSettler = ReachRendersAsync };
         module = new SelectModuleAttachment(JSRuntime);
         SelectStore<TValue> current = store;
         // The sweep of 2026-12-02: a report's failure, the consumer's OnOpenChange or Validate among it, reaches the part.
         module.Twin.OpenCanceled += snapshot => InvokeObserved(() => current.RequestOpenAsync(false, new OpenChangeEventDetails(EventReason.CancelOpen, snapshot)));
         module.Twin.TriggerBlurred += intoPopup => InvokeObserved(() => current.Field?.HandleBlurAsync(intoPopup, current.BoxedValue?.Invoke()) ?? Task.CompletedTask);
         store.FieldStateChanged += fieldChanged;
+        module.Twin.ValueAwaited += current.AwaitValue;
         store.PositionerChanged = () => InvokeObserved(SyncModuleAsync);
+        store.FormAnswered = store.PositionerChanged;
         base.OnInitialized();
     }
 
@@ -301,6 +304,11 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
     /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (!Enabled)
+        {
+            turn?.Rendered();
+        }
+
         SelectStore<TValue> current = store!;
         current.SetTriggerId(Enabled ? TriggerId : null);
         current.TriggerElement = Enabled ? Element : null;
@@ -336,6 +344,7 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
                 store.Field?.HandleBlurAsync(intoPopup: true, value: null);
             }
 
+            turn?.End();
             button?.Dispose();
             reference?.Dispose();
             if (module is not null)
@@ -373,6 +382,7 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        turn?.Rendered();
         SelectStore<TValue> current = store!;
         SelectField? field = current.Field;
         bool disabled = EffectiveDisabled;
@@ -453,7 +463,7 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
         InteractionsTriggerOptions current = interactions.Options;
         if (!string.Equals(current.TriggerId, TriggerId, StringComparison.Ordinal) || !ReferenceEquals(current.Click, click))
         {
-            interactions.Options = new InteractionsTriggerOptions { TriggerId = TriggerId, Click = click };
+            interactions.Options = new InteractionsTriggerOptions { TriggerId = TriggerId, Click = click, List = true };
         }
     }
 
@@ -484,6 +494,10 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
         store?.ForceMount();
     });
 
+    // ADR 04 Amendments 2026-12-29, "the answer to a list's close comes behind its renders", and "a new search behind a choice on a closed list":
+    // a letter that chooses is answered behind the selected index its choice sends.
+    private Task ReachRendersAsync() => IsDisposed ? Task.CompletedTask : (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
+
     private Task<bool> RouteAsync(OpenChangeRequest request)
     {
         SelectStore<TValue> current = store!;
@@ -512,6 +526,6 @@ public sealed partial class SelectTrigger<TValue> : PartBase<SelectTriggerState<
     private static EventSnapshot FocusSnapshot(string type) => new() { Kind = EventKind.FocusEvent, Type = type };
 
     private Task SyncModuleAsync() => Element is { } element
-        ? module!.SyncAsync(element, new SelectOptions { Part = SelectTwin.TriggerPart, Open = open!.Value }, positioner: store!.PositionerElement)
+        ? module!.SyncAsync(element, new SelectOptions { Part = SelectTwin.TriggerPart, Open = open!.Value, ActivationAck = store!.ValueAnswered }, value: store.FormInput, positioner: store.PositionerElement)
         : Task.CompletedTask;
 }

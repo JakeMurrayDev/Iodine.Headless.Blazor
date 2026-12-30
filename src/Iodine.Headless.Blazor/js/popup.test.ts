@@ -3,7 +3,7 @@
 // with stubbed sizes (the Tabs `layout()` precedent), the internal backdrop's cut-out, the anchored lock's width test, the
 // trigger-change report and the composite keys' stop (a mark for the composites around the popup since 2026-12-01). Each
 // case builds the DOM C# renders and attaches as the twin would.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createFakeTwin, type FakeTwin } from './test-support/fake-twin';
 
 // `positioning`'s reader stands in for an attached Positioner: the rendered physical side is the attribute the test sets.
@@ -16,7 +16,10 @@ const watched = vi.hoisted(() => [] as { token: string; delivery: { received: bo
 // The interactions session the Viewport reads its active trigger from (design point 13.13): one stub for every token.
 const session = vi.hoisted(() => ({
   token: 'session',
+  open: true,
+  floatingElement: null as HTMLElement | null,
   domReferenceElement: null as Element | null,
+  triggerElements: { elements: () => document.querySelectorAll('button') },
   references: 0,
   listeners: new Set<() => void>(),
   subscribePositionReference(listener: () => void) {
@@ -43,7 +46,16 @@ const session = vi.hoisted(() => ({
     },
   },
 }));
+const opens = vi.hoisted(() => new Set<(opened: typeof session) => void>());
 vi.mock('./interactions', () => ({
+  setNextTabStop: () => {},
+  holdTabBackBehindLeave: () => {},
+  onSessionOpened: (listener: (opened: typeof session) => void) => {
+    opens.add(listener);
+    return () => {
+      opens.delete(listener);
+    };
+  },
   getSession: (token: string) => (token === session.token ? session : { token }),
   acquireSession: () => {
     session.references += 1;
@@ -80,6 +92,7 @@ const {
 } = await import('./popup');
 import type { Offset, PopupGuardFocus, PopupOptions, PopupViewportReport } from './popup';
 import { compositeKeyBoundaryOf } from './dom';
+import { focusFromGuard } from './focus-manager';
 import { resetScrollLockForTest, scrollLockCount } from './scroll-lock';
 import { resetFrameScheduler } from './transitions';
 import { registerShadowRoot, type TwinHandle } from './twin';
@@ -215,6 +228,12 @@ function remount(rendered: RenderedViewport, text: string): HTMLElement {
 }
 
 const openViewport = { sessionToken: 'session', viewport: { open: true, popupId: 'popup' } };
+
+/** C#'s close or reopen of a kept popup, with the update that follows its batch. */
+function setOpen(rendered: RenderedViewport, handle: TwinHandle, open: boolean): void {
+  rendered.popup.toggleAttribute('data-open', open);
+  handle.update(JSON.stringify({ ...openViewport, viewport: { ...openViewport.viewport, open } }));
+}
 
 describe('getActivationDirection', () => {
   it('returns undefined without an offset', () => {
@@ -574,10 +593,10 @@ describe.each([false, true])('the viewport (synchronous: %s)', (synchronous) => 
     moveReference(rendered.triggers[0]!);
     await settle();
     // A move while closed.
-    handle.update(JSON.stringify({ ...openViewport, viewport: { ...openViewport.viewport, open: false } }));
+    setOpen(rendered, handle, false);
     moveReference(rendered.triggers[1]!);
     moveReference(rendered.triggers[0]!);
-    handle.update(JSON.stringify(openViewport));
+    setOpen(rendered, handle, true);
     await settle();
     expect(rendered.viewport.querySelector('[data-previous]')).toBe(null);
 
@@ -591,18 +610,50 @@ describe.each([false, true])('the viewport (synchronous: %s)', (synchronous) => 
     expect(rendered.viewport.getAttribute('data-activation-direction')).toBe('right down');
   });
 
+  // ADR 04 Amendments 2026-12-24, "a kept popup that opens again". On Server C#'s update with the open state comes a round trip after the batch
+  // that opened the popup again, and the next trigger was active by then: the morph had no trigger to start from.
+  it('port: a trigger change right behind a reopen of a kept popup morphs before the update that reports the reopen', async () => {
+    const rendered = renderViewport();
+    activate(rendered, 1);
+    const twin = createFakeTwin({ synchronous });
+    const handle = attachTo(rendered.viewport, openViewport, twin);
+    rendered.triggers[1]!.removeAttribute('data-popup-open');
+    setOpen(rendered, handle, false);
+    await settle();
+
+    // The reopen's batch; the session's reference has already moved on to the trigger after it.
+    session.domReferenceElement = rendered.triggers[1]!;
+    rendered.popup.setAttribute('data-open', '');
+    activateAttributes(rendered, 0);
+    remount(rendered, 'One');
+    await settle();
+    expect(rendered.viewport.querySelector('[data-previous]')).toBe(null);
+    activateAttributes(rendered, 1);
+    remount(rendered, 'Two');
+    await settle();
+
+    const previous = rendered.viewport.querySelector<HTMLElement>('[data-previous]');
+    expect([previous?.textContent, previous?.style.getPropertyValue('--popup-width')]).toEqual(['One', '120px']);
+    expect(rendered.viewport.getAttribute('data-activation-direction')).toBe('right down');
+
+    // The updates that follow start nothing more.
+    handle.update(JSON.stringify(openViewport));
+    await settle();
+    expect(rendered.viewport.querySelector('[data-previous]')).toBe(previous);
+  });
+
   it('port: a reopen on another trigger starts no transition and becomes the trigger the next move starts from', async () => {
     const rendered = renderViewport();
     activate(rendered, 0);
     const twin = createFakeTwin({ synchronous });
     const handle = attachTo(rendered.viewport, openViewport, twin);
 
-    handle.update(JSON.stringify({ ...openViewport, viewport: { ...openViewport.viewport, open: false } }));
+    setOpen(rendered, handle, false);
     activate(rendered, 1);
     rendered.triggers[1]!.setAttribute('aria-expanded', 'false');
     remount(rendered, 'Two');
     await settle();
-    handle.update(JSON.stringify(openViewport));
+    setOpen(rendered, handle, true);
     activate(rendered, 1);
     remount(rendered, 'Two again');
     await settle();
@@ -732,6 +783,61 @@ describe('the viewport attached before the portal\'s move', () => {
     handles.push(module.attach(rendered.viewport, JSON.stringify(openViewport), twin.twin));
     expect(rendered.viewport.querySelectorAll('[data-previous]')).toHaveLength(1);
     expect(twin.reported<PopupViewportReport>(module.VIEWPORT_REPORT)).toEqual([{ activationDirection: 'right down', transitioning: true }]);
+  });
+
+  // ADR 04 Amendments 2026-12-25, "a page's first popup finds its scripts loaded": the page fetched the module before the popup opened, so
+  // its load finds no Viewport, and C#'s first attach still comes a round trip after the Viewport.
+  it('port: a viewport that comes after the module morphs a trigger change rendered before C#\'s first attach, which adopts it', async () => {
+    opens.clear();
+    const module = await loadModule();
+    const rendered = renderInsertedViewport(false);
+    activate(rendered, 0);
+    // On Server C#'s commit of the open comes ahead of its render.
+    opens.forEach((opened) => opened(session));
+    document.body.appendChild(rendered.node);
+    flushFrames();
+    expect(rendered.positioner.style.getPropertyValue('--positioner-width')).toBe('120px');
+
+    activate(rendered, 1);
+    remount(rendered, 'Two');
+    await settle();
+    expect(rendered.viewport.firstElementChild!.hasAttribute('data-previous')).toBe(true);
+    expect(rendered.viewport.getAttribute('data-activation-direction')).toBe('right down');
+
+    const twin = createFakeTwin();
+    handles.push(module.attach(rendered.viewport, JSON.stringify(openViewport), twin.twin));
+    expect(twin.reported<PopupViewportReport>(module.VIEWPORT_REPORT)).toEqual([{ activationDirection: 'right down', transitioning: true }]);
+    // C# has the module from here on, and its attaches come before any later change.
+    expect(opens.size).toBe(0);
+  });
+
+  it('port: a module that comes before the page\'s first popup looks for a viewport for a bounded time', { tags: ['coverage'] }, async () => {
+    opens.clear();
+    await loadModule();
+    opens.forEach((opened) => opened(session));
+    let looks = 0;
+    for (; frames.length > 0 && looks < 1_000; looks += 1) {
+      flushFrames();
+    }
+    expect(looks).toBeLessThanOrEqual(60);
+  });
+
+  it.each(['has closed again', 'is there without one'])('port: a look for a viewport ends once the popup %s', async (end) => {
+    opens.clear();
+    await loadModule();
+    opens.forEach((opened) => opened(session));
+    flushFrames();
+    expect(frames).toHaveLength(1);
+
+    try {
+      session.open = end !== 'has closed again';
+      session.floatingElement = session.open ? document.createElement('div') : null;
+      flushFrames();
+      expect(frames).toHaveLength(0);
+    } finally {
+      session.open = true;
+      session.floatingElement = null;
+    }
   });
 
   it('port: a role the module attached at its load ends when C# attaches the element in another role, when the session closes, or after its bound', async () => {
@@ -1241,6 +1347,23 @@ describe('the trigger guards', () => {
     expect(claims).toEqual({ claimed: 1, released: 0 });
   });
 
+  // The guard of a popup that closed a moment ago, which C#'s next render takes off the page: C# finds the popup closed, and relays nothing.
+  it('port: on Server, a guard close that found the popup closed already releases the session\'s close with its answer', () => {
+    const rendered = renderGuards();
+    const twin = createFakeTwin();
+    const handle = attachTo(rendered.trigger, triggerOptions, twin);
+    onTestFinished(() => {
+      session.open = true;
+    });
+    session.open = false;
+
+    rendered.preGuard.focus();
+    expect(claims).toEqual({ claimed: 1, released: 0 });
+    handle.update(JSON.stringify({ ...triggerOptions, trigger: { ...triggerOptions.trigger, answered: 1, answeredClose: true } }));
+
+    expect(claims).toEqual({ claimed: 1, released: 1 });
+  });
+
   it('port: on Server, focusing the pre-guard names it, focuses the tabbable before the trigger and reports the guard', () => {
     const rendered = renderGuards();
     const twin = createFakeTwin();
@@ -1253,6 +1376,64 @@ describe('the trigger guards', () => {
     const report = twin.reported<PopupGuardFocus>('OnGuardFocus').at(-1);
     expect(report?.guard).toBe('before');
     expect(report?.event.type).toBe('focusin');
+  });
+
+  // Issue 552 (ADR 04 Amendments 2026-12-23): C# renders the guards with the open popup, before this module has loaded on a
+  // page's first popup. A Tab in that time stands on a guard no listener has heard.
+  it.each(['attach', 'update'] as const)('port: a guard that took the focus before its listeners came runs with the %s that brings them', async (call) => {
+    const run = async (name: 'preGuard' | 'focusTarget') => {
+      document.body.replaceChildren();
+      const rendered = renderGuards();
+      const twin = createFakeTwin();
+      const handle = call === 'update' ? attachTo(rendered.trigger, { ...triggerOptions, trigger: { guards: false, popupId: 'popup' } }, twin) : null;
+      rendered.trigger.focus();
+      rendered[name].focus();
+      expect(document.activeElement).toBe(rendered[name]);
+      if (handle !== null) {
+        handle.update(JSON.stringify(triggerOptions));
+      } else {
+        attachTo(rendered.trigger, triggerOptions, twin);
+      }
+      await Promise.resolve();
+      return { rendered, reports: twin.reported<PopupGuardFocus>('OnGuardFocus').map((report) => report.guard) };
+    };
+
+    const before = await run('preGuard');
+    expect(document.activeElement).toBe(before.rendered.before);
+    expect(before.reports).toEqual(['before']);
+
+    // From the trigger, the focus target leads into the popup, whose own guard decides.
+    const after = await run('focusTarget');
+    expect(document.activeElement).toBe(after.rendered.contentGuard);
+    expect(after.reports).toEqual([]);
+  });
+
+  // The popup's own guard moves a Tab out of the popup onto the focus target, which then closes.
+  it('port: a focus target that took the focus out of the popup before its listeners came closes the popup and moves on', async () => {
+    const rendered = renderGuards();
+    const twin = createFakeTwin();
+    rendered.inside.focus();
+    rendered.contentGuard.focus();
+    focusFromGuard(rendered.focusTarget, rendered.contentGuard);
+    expect(document.activeElement).toBe(rendered.focusTarget);
+
+    attachTo(rendered.trigger, triggerOptions, twin);
+    await Promise.resolve();
+
+    expect(document.activeElement).toBe(rendered.after);
+    expect(twin.reported<PopupGuardFocus>('OnGuardFocus').map((report) => report.guard)).toEqual(['after']);
+  });
+
+  it('port: a focus target reached again from the trigger forgets the Tab out of the popup', async () => {
+    const rendered = renderGuards();
+    focusFromGuard(rendered.focusTarget, rendered.contentGuard);
+    rendered.trigger.focus();
+    rendered.focusTarget.focus();
+
+    attachTo(rendered.trigger, triggerOptions, createFakeTwin());
+    await Promise.resolve();
+
+    expect(document.activeElement).toBe(rendered.contentGuard);
   });
 
   it('port: the session watches over a guard\'s close in case the connection loses it', async () => {

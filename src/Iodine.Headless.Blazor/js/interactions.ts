@@ -19,8 +19,8 @@
 // useHoverInteractionSharedState.ts; safePolygon.ts; utils/createEventEmitter.ts, event.ts, element.ts, nodes.ts.
 import { classifyClick, dispatchClickWithModifiers, isButtonElement, isValidLinkElement, type InteractionType } from './button';
 import { decide } from './decide';
-import { activeElement, closest, contains, getTarget, isElement, isHTMLElement, isMouseWithinBounds, observeBackdropInsertions, ownerDocument, ownerWindow, platform } from './dom';
-import { takeEarlyPress } from './early-press';
+import { activeElement, closest, contains, getElementAtPoint, getTarget, isElement, isHTMLElement, isIdleRepeat, isInConnectionDialog, isKeyless, isMouseWithinBounds, observeBackdropInsertions, ownerDocument, ownerWindow, PART_OPEN_SELECTOR, platform } from './dom';
+import { hasEarlyInput, takeEarlyPress } from './early-press';
 import { eventInfo, type EventInfo } from './event-info';
 import { cancelFrame, requestFrame } from './transitions';
 import {
@@ -58,6 +58,9 @@ const TYPEABLE_SELECTOR = "input:not([type='hidden']):not([disabled]),[contented
 // tooltip/trigger/TooltipTriggerDataAttributes.ts:10, read by isTargetInsideEnabledTrigger.
 const TRIGGER_DISABLED_ATTRIBUTE = 'data-trigger-disabled';
 
+/** Marks a trigger whose press opens a popup that takes the focus: a Dialog's, a Popover's, a Menu's and a Select's (PSH-DOM-16). */
+export const CLICK_TRIGGER_ATTRIBUTE = 'data-base-ui-click-trigger';
+
 // ---------------------------------------------------------------------------------------------------------------
 // The options (mirrors InteractionsOptions in C#)
 // ---------------------------------------------------------------------------------------------------------------
@@ -74,6 +77,8 @@ export interface OpenChangeRelay {
   eventType?: string | null;
   pointerType?: string | null;
   triggerId?: string | null;
+  /** Whether the change is a close; absent for an open, also for one a controlled `Open` left closed. */
+  closes?: boolean;
   /** The revision of a close C# committed before the open this relay carries, in the same batch; else absent. */
   coalescedCloseRevision?: number | null;
   /** The reason of that close. */
@@ -137,6 +142,10 @@ export interface SessionRoleOptions {
   parentToken?: string | null;
   /** The popup element's id (Base UI's `floatingId`). */
   floatingId?: string | null;
+  /** Whether the list shows without a popup (Combobox's `Inline`): the session is open, and no popup ever shows it. */
+  inline?: boolean | null;
+  /** Whether the popup has no focus manager, so an open moves no focus into it (NavigationMenu, Tooltip, PreviewCard). */
+  keepsFocus?: boolean | null;
   // FLT-PTR-13
   /** Whether the popup is in its closing transition (`transitionStatus === 'ending'`). */
   ending?: boolean | null;
@@ -279,6 +288,10 @@ export interface TriggerRoleOptions {
   // MenuTrigger.tsx:121-171, 240-256; MenuRoot.tsx:640-648; M5 track 6.
   /** A menu trigger's press-drag-release arm and the pointer move it records. */
   menu?: MenuTriggerOptions | null;
+  /** Whether the keys on the trigger are a list's, whose script (`composite`) attaches a handle of its own. */
+  list?: boolean | null;
+  /** Whether the trigger is a Combobox's, whose own handle keeps the keys pressed on it (`setOwnKeyHold`). */
+  field?: boolean | null;
 }
 
 // M5 track 6 (ADR 04 Amendments 2026-11-03 (4)): Menu's trigger additions.
@@ -368,6 +381,8 @@ export interface InteractionsOptions extends TwinOptions {
   trigger?: TriggerRoleOptions | null;
   floating?: FloatingRoleOptions | null;
   provider?: ProviderRoleOptions | null;
+  /** The names of the popup's Close parts, separated by spaces: a capture id, or an id behind a `#`; read by the floating handle. */
+  closeParts?: string | null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -673,6 +688,8 @@ export const LIST_MOVED_ON_KEY = 'iodine.composite.movedOn';
 /** The mark of {@link LIST_MOVED_ON_KEY}: the element that has the focus. */
 export interface ListMovedOn {
   readonly to: Element;
+  /** Whether the list only opens to run an item chosen before the focus left: it takes the focus from no other control either. */
+  readonly follows?: boolean;
   /** Whether that open has closed: the next one takes the focus again. */
   closed?: boolean;
 }
@@ -684,7 +701,15 @@ export interface ListMovedOn {
  */
 export function hasMovedOn(session: InteractionSession): boolean {
   const mark = session.dataRef.current[LIST_MOVED_ON_KEY] as ListMovedOn | undefined;
-  return mark !== undefined && activeElement(ownerDocument(mark.to)) === mark.to;
+  if (mark === undefined) {
+    return false;
+  }
+  const doc = ownerDocument(mark.to);
+  const active = activeElement(doc);
+  if (active === mark.to || mark.follows !== true) {
+    return active === mark.to;
+  }
+  return active !== null && active !== doc.body && !contains(session.floatingElement, active) && !contains(session.domReferenceElement, active);
 }
 
 /** The key of the session data slot where the `composite` module takes a close that has to wait for keys (2026-12-16). */
@@ -698,6 +723,29 @@ export const LIST_KEPT_KEYS_KEY = 'iodine.composite.keptKeys';
  * @returns Whether the close waits; otherwise the caller asks for it.
  */
 export type CloseBehindKeptKeys = (to: Element | null, close: () => void) => boolean;
+
+// An Enter that still waits, in the list or at its input, came before what closes the popup: its item runs first (2026-12-23).
+function closeBehindKeptKeys(record: SessionRecord, close: () => void): void {
+  const waits = record.dataRef.current[LIST_KEPT_KEYS_KEY] as CloseBehindKeptKeys | undefined;
+  if (waits?.(null, close) !== true) {
+    close();
+  }
+}
+
+/**
+ * Closes the popup of a trigger, behind the keys its list still holds.
+ * @param trigger The trigger.
+ * @param close Asks for the close.
+ */
+export function closeBehindKeysAt(trigger: Element, close: () => void): void {
+  for (const record of sessions.values()) {
+    if (record.domReferenceElement === trigger || record.triggerElements.hasElement(trigger)) {
+      closeBehindKeptKeys(record, close);
+      return;
+    }
+  }
+  close();
+}
 
 /**
  * The key of the session data slot where this module marks a collapsed reopen: an open requested in the same task as a
@@ -713,6 +761,8 @@ export interface CollapsedReopen {
   readonly event: Event;
   /** The reason of the reopen's request. */
   readonly reason: string;
+  /** Whether the reopen has yet to commit: a focus manager that comes meanwhile is for the open before it, and leaves the mark. */
+  readonly awaited?: true;
 }
 
 /** The `composite` module's open-focus mark. */
@@ -731,6 +781,8 @@ export interface SessionOpenChangeDetails {
   nativeEvent: Event | undefined;
   nested: boolean;
   triggerElement: Element | undefined;
+  /** Whether C# closed the popup; not set with `open: false` when a controlled `Open` refused an open. */
+  closes?: boolean;
 }
 
 // PSH-STA-33 (the trigger map)
@@ -816,6 +868,12 @@ interface SessionRecord extends InteractionSession {
   activeTriggerId: string | null;
   parentToken: string | null;
   floatingId: string | undefined;
+  inline: boolean;
+  keepsFocus: boolean;
+  /** The look for a popup C# has still to render, while a key waits for its focus, or `null`. */
+  popupLook: PopupLook | null;
+  /** Whether the popup's element has been on the page in this opening. */
+  shown: boolean;
   floatingElement: HTMLElement | null;
   hasNode: boolean;
   placement: string | undefined;
@@ -838,15 +896,30 @@ interface SessionRecord extends InteractionSession {
    * (ADR 04 Amendments 2026-12-04).
    */
   closeAwaitingAnswer: CloseClaim | null;
+  /**
+   * The close that was on its way when a trigger asked for the popup again, until C# answers it, or `null` (ADR 04 Amendments
+   * 2026-12-24): its answer comes first and says nothing about the open behind it, nor about a close behind that open.
+   */
+  closeBefore: CloseClaim | null;
+  /** The number of the press on a trigger that closes the popup, once an open was asked for behind it (`isCloseAhead`), or 0. */
+  pressCloseBefore: number;
   /** The dismissal sequence when C# committed a close this session had requested, or 0 (`nestedEscapeGateLifted`). */
   requestedCloseSequence: number;
   /** A press's open event recorded on its request, with the one it replaced, until C# commits or cancels the request. */
   optimisticOpenEvent: { request: PendingRequest; previous: Event | undefined } | null;
+  /** The event that opened the popup, where its controlled `Open` has stayed through a close since; else `undefined`. */
+  keptOpenEvent: Event | undefined;
   /**
    * The request of a press that opens the closed popup, until C# answers it (ADR 04 Amendments 2026-11-11): while it is
    * the pending request, the popup counts as open for Escape dismissal (`isOpenForDismissal`).
    */
   pressOpen: PendingRequest | null;
+  /** Whether the open popup's initial focus is still to come (`noteInitialFocus`), or `null` while no focus manager has said so. */
+  initialFocusToCome: (() => boolean) | null;
+  /** The element of the open popup the page took the focus from while no focus manager listened (`takeFocusLostBefore`), or `null`. */
+  focusLost: Element | null;
+  /** The element that had the focus as the person first pressed in the open popup while no focus manager listened (`takeFocusBeforePress`), or `null`. */
+  focusBeforePress: Element | null;
   /** The trigger whose key made the list ask for an open that awaits C# (`requestListOpen`), or `null`: the popup counts as open for Escape too. */
   listOpen: Element | null;
   /** The input whose typed text made C# open the popup, while that open is on its way (`expectTypedOpen`), or `null`. */
@@ -859,6 +932,8 @@ interface SessionRecord extends InteractionSession {
   ran: number;
   /** The number of the request the collapsed-reopen mark names while that request is unanswered, else 0. */
   collapsedReopenRequest: number;
+  /** Whether the open asked for or committed last is a collapsed reopen, whose popup takes no focus. */
+  opensInPlace: boolean;
   /** Whether an outside press may dismiss; `false` while the Drawer SwipeArea's gesture holds it closed. */
   outsidePressEnabled: boolean;
   /** The element the next relayed `focus-out` close without a trigger names (`nameRelayTrigger`). */
@@ -972,6 +1047,10 @@ function createSessionRecord(token: string): SessionRecord {
     activeTriggerId: null,
     parentToken: null,
     floatingId: undefined,
+    inline: false,
+    keepsFocus: false,
+    popupLook: null,
+    shown: false,
     floatingElement: null,
     hasNode: false,
     placement: undefined,
@@ -982,17 +1061,24 @@ function createSessionRecord(token: string): SessionRecord {
     answered: 0,
     pending: null,
     closeInFlight: null,
+    closeBefore: null,
+    pressCloseBefore: 0,
     openTakenBack: false,
     closeAwaitingAnswer: null,
     requestedCloseSequence: 0,
     optimisticOpenEvent: null,
+    keptOpenEvent: undefined,
     pressOpen: null,
+    initialFocusToCome: null,
+    focusLost: null,
+    focusBeforePress: null,
     listOpen: null,
     typedOpen: null,
     inFlight: null,
     stopWatch: null,
     ran: 0,
     collapsedReopenRequest: 0,
+    opensInPlace: false,
     outsidePressEnabled: true,
     namedTrigger: null,
     closeRequestedInTask: false,
@@ -1097,6 +1183,7 @@ function acquireRecord(token: string): SessionRecord {
   if (!record) {
     record = createSessionRecord(token);
     sessions.set(token, record);
+    notePortalPresses();
   }
   record.references += 1;
   return record;
@@ -1115,6 +1202,7 @@ export function releaseSession(session: InteractionSession): void {
     stopAwaitingAnswer(record);
     // Issue 367: a bar menu's unarmed window ends with its session.
     endUnarmedBarOpen(record);
+    endPopupLook(record);
     releaseEscapeHold(record);
   }
 }
@@ -1197,6 +1285,11 @@ function syncOpenEvent(record: SessionRecord, newOpen: boolean, event: Event | u
   }
 }
 
+// The event that opened the popup, also behind a close the application did not follow.
+function openEventOf(record: SessionRecord): Event | undefined {
+  return record.dataRef.current.openEvent ?? record.keptOpenEvent;
+}
+
 // A committed change C# did not start from this session's last request carries no browser event: a stand-in with the
 // relayed type and pointer type takes its place (design point 3's interface).
 function relayedEvent(record: SessionRecord, open: boolean, relay: OpenChangeRelay): Event | undefined {
@@ -1219,11 +1312,17 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   const reference = record.domReferenceElement;
   const answered = role.answered ?? 0;
   let declined = false;
-  const answeredRequest = (relay !== null && relay.revision !== record.lastRevision) || answered !== record.answered;
-  const claim = record.closeInFlight;
-  const closeWasInFlight = claim !== null;
+  const relayed = relay !== null && relay.revision !== record.lastRevision;
+  const answeredRequest = relayed || answered !== record.answered;
+  const before = record.closeBefore;
+  const behindClose = isCloseAhead(record);
+  const claim = behindClose ? null : record.closeInFlight;
+  const closeWasInFlight = claim !== null || before !== null;
+  const tookOver = isBarMenu(record) && isBarMenuTakingOver(record);
   record.parentToken = role.parentToken ?? null;
   record.floatingId = role.floatingId ?? undefined;
+  record.inline = role.inline === true;
+  record.keepsFocus = role.keepsFocus === true;
   record.ending = role.ending === true;
   // ADR 04 Amendments 2026-10-29 (design point 11.2 of M4 track 7): PreviewCardStore.ts resets the hovered-line record when
   // the card unmounts, so a controlled reopen of the same trigger positions against the side-aligned line.
@@ -1239,8 +1338,10 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   record.mounted = mounted;
   // G4 of M5 track 5 (settled by the orchestrator 2026-11-04): a press still pending when the open it raced commits.
   let laterPress: PendingRequest | null = null;
-  if (relay !== null && relay.revision !== record.lastRevision) {
-    record.closeInFlight = null;
+  if (relayed) {
+    if (!behindClose) {
+      record.closeInFlight = null;
+    }
     const first = record.lastRevision === undefined;
     const previousRevision = record.lastRevision ?? 0;
     record.lastRevision = relay.revision;
@@ -1256,12 +1357,25 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
       if (open && !record.open && optimistic !== null && record.pending === optimistic.request && event !== optimistic.request.event) {
         laterPress = optimistic.request;
       }
-      record.pending = null;
+      // A close that commits while an open asked for after it is on its way (a press on the trigger behind an Escape) leaves that
+      // open pending, so the keys behind the press still wait for its list. So does the open before that close, when it commits last.
+      const asked = record.inFlight;
+      const later = (!open || before !== null) && asked !== null && asked.open && asked.number > (role.ran ?? 0);
+      const press = later && asked.reason.endsWith('-press') && record.pending?.event === asked.event ? record.pending : null;
+      if (press !== null || record.closeInFlight === null) {
+        record.pending = press;
+      }
+      record.pressOpen = press;
+      if (!later) {
+        record.listOpen = null;
+      }
       record.optimisticOpenEvent = null;
-      record.pressOpen = null;
-      record.listOpen = null;
-      record.openTakenBack &&= open;
-      syncOpenEvent(record, open, event);
+      // The close of an open that is still to come is not this one.
+      record.openTakenBack &&= open || later;
+      // A controlled popup the application kept open: Base UI forgets the open event all the same. What still waits for the press's focus does not.
+      const kept = open && relay.closes === true;
+      record.keptOpenEvent = kept ? openEventOf(record) : undefined;
+      syncOpenEvent(record, open && !kept, event);
       if (open && !record.open) {
         reconcileCollapsedReopen(record, relay.reason, event);
       }
@@ -1271,13 +1385,20 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
         nativeEvent: event,
         nested: record.nested,
         triggerElement: relay.triggerId != null ? record.triggers.get(relay.triggerId) : namedTrigger(record, open, relay.reason),
+        closes: relay.closes === true,
       };
       record.events.emit('openchange', details);
     }
   }
-  if (open && !record.open) {
+  const opened = open && !record.open;
+  if (open !== record.open) {
+    endPopupLook(record);
+  }
+  if (opened) {
     openCounter += 1;
     record.openOrder = openCounter;
+    record.shown = record.floatingElement !== null;
+    record.focusBeforePress = null;
   } else if (!open) {
     // ADR 04 Amendments 2026-12-02: a close this session requested, now committed; an enclosing dialog's nested gate counts
     // it until C# sends that dialog's dismissal again.
@@ -1286,6 +1407,7 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
       record.requestedCloseSequence = dismissSequence;
     }
     record.openOrder = 0;
+    record.focusLost = null;
     // Issue 269: the placement belongs to an open's positioning; a reopened popup's leave waits for its own pass (until then
     // it takes the plain close, G6 of PR 168) instead of a safe polygon drawn on the previous open's side.
     record.placement = undefined;
@@ -1293,6 +1415,9 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   record.open = open;
   if (open) {
     record.typedOpen = null;
+  } else if (relayed && before?.reason === relay.reason) {
+    // An update that commits nothing can be from before the open that close is for, and C# can close the popup itself ahead of it.
+    record.closeBefore = null;
   }
   // Design point 13.4 (1): C#'s answer replaces a hand-off's pending anchor with the active trigger it committed, or
   // reverts it when the hand-off was canceled.
@@ -1304,16 +1429,21 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   // Design point 10 (settled by the orchestrator 2026-10-27): a canceled request moves no revision, so the answered
   // counter is what re-arms a session that requested a close.
   if (answered !== record.answered) {
-    record.closeInFlight = null;
     record.answered = answered;
     // A canceled close moves no revision: the name it was given does not wait for a later close.
     record.namedTrigger = null;
-    // ADR 04 Amendments 2026-11-11: C# answers a press it declined (canceled or vetoed), which stops counting as open.
-    declined = record.pressOpen !== null || record.listOpen !== null;
-    record.pressOpen = null;
-    record.listOpen = null;
-    rollBackOptimisticOpenEvent(record);
-    rearmDismiss(record);
+    if (!behindClose) {
+      record.closeInFlight = null;
+      rearmDismiss(record);
+    }
+    // ADR 04 Amendments 2026-11-11: C# answers a press it declined (canceled or vetoed), which stops counting as open. The
+    // answer to the close before the press is none to the press, which C# has still to run (2026-12-24).
+    if (!behindClose || record.inFlight === null || record.inFlight.number <= (role.ran ?? 0)) {
+      declined = record.pressOpen !== null || record.listOpen !== null;
+      record.pressOpen = null;
+      record.listOpen = null;
+      rollBackOptimisticOpenEvent(record);
+    }
   }
   // ADR 04 Amendments 2026-12-01: C# ran the trigger requests up to `ran`, after the relay of any commit they made.
   const ran = role.ran ?? 0;
@@ -1331,11 +1461,17 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
     notifyPositionListeners(record);
   }
   notifySessionChange(record);
+  if (opened) {
+    [...openedListeners].forEach((listener) => listener(record));
+  }
   if (!record.open) {
     // A committed closed state ends any close a module dropped meanwhile, as Base UI's later close finds the popup closed.
-    if (!closeWasInFlight || record.closeInFlight !== null) {
+    if (!behindClose && (!closeWasInFlight || record.closeInFlight !== null)) {
       discardDroppedCloses(record);
     }
+  }
+  if (behindClose && !isCloseAhead(record)) {
+    notifyCloseSettledListeners(record);
   }
   if (claim !== null && record.closeInFlight === null) {
     settleEndedClaim(record, claim);
@@ -1343,6 +1479,9 @@ function applySessionOptions(record: SessionRecord, options: InteractionsOptions
   // Another request can still wait for its own answer.
   if (!awaitsAnswer(record)) {
     stopAwaitingAnswer(record);
+  }
+  if (tookOver && !isBarMenuTakingOver(record)) {
+    tellBarOfEnd(record);
   }
   // Last, as a key the list held can ask for an open of its own.
   if (declined) {
@@ -1375,12 +1514,14 @@ function reconcileCollapsedReopen(record: SessionRecord, reason: string, event: 
   const mark = record.dataRef.current[COLLAPSED_REOPEN_KEY] as CollapsedReopen | undefined;
   // An open committed: the mark's request is no longer one C# can decline.
   record.collapsedReopenRequest = 0;
-  if (mark === undefined || event === mark.event) {
+  record.opensInPlace = false;
+  if (mark === undefined) {
     return;
   }
-  if (event !== undefined && event.type === mark.event.type && reason === mark.reason) {
+  if (event !== undefined && (event === mark.event || (event.type === mark.event.type && reason === mark.reason))) {
     const settled: CollapsedReopen = { event, reason };
     record.dataRef.current[COLLAPSED_REOPEN_KEY] = settled;
+    record.opensInPlace = true;
     return;
   }
   delete record.dataRef.current[COLLAPSED_REOPEN_KEY];
@@ -1406,6 +1547,7 @@ function forgetRequest(record: SessionRecord, number: number): void {
   if (number === 0) {
     return;
   }
+  const barOpening = isBarMenuFocusOpening(record);
   if (record.inFlight !== null && record.inFlight.number === number) {
     record.inFlight = null;
   }
@@ -1413,13 +1555,16 @@ function forgetRequest(record: SessionRecord, number: number): void {
     record.collapsedReopenRequest = 0;
     delete record.dataRef.current[COLLAPSED_REOPEN_KEY];
   }
+  if (barOpening && !isBarMenuTakingOver(record)) {
+    tellBarOfEnd(record);
+  }
 }
 
 // The release-readiness work of 2026-12-17: Blazor sends nothing again after a connection that dropped and came back, and the
 // page hears of neither the request nor the answer that was lost with it. What waited for that answer waited for ever: the
 // trigger held every key for a list that never came, and the popup took no close. 1.0.0-rc.2 had the second alone.
 function awaitsAnswer(record: SessionRecord): boolean {
-  return [record.inFlight, record.pressOpen, record.listOpen, record.pendingAnchor, record.closeInFlight, record.closeAwaitingAnswer].some((waits) => waits !== null);
+  return [record.inFlight, record.pressOpen, record.listOpen, record.pendingAnchor, record.closeBefore, record.closeInFlight, record.closeAwaitingAnswer].some((waits) => waits !== null);
 }
 
 /** Watches over the session's request just sent, until C# answers it or it turns out to be lost (`TwinChannel.whenUnanswered`). */
@@ -1460,15 +1605,19 @@ function forgetUnanswered(record: SessionRecord): void {
     record.pendingAnchorMark = null;
     notifyPositionListeners(record);
   }
+  record.pressCloseBefore = 0;
   setPressOpen(record, null);
   setListOpen(record, null);
   rollBackOptimisticOpenEvent(record);
   rearmDismiss(record);
-  const claim = record.closeInFlight ?? record.closeAwaitingAnswer;
-  if (claim !== null) {
+  const claims = [record.closeBefore, record.closeInFlight ?? record.closeAwaitingAnswer].filter((claim) => claim !== null);
+  if (claims.length > 0) {
+    record.closeBefore = null;
     record.closeInFlight = null;
     record.closeAwaitingAnswer = null;
-    claim.onLost?.();
+    for (const claim of claims) {
+      claim.onLost?.();
+    }
     record.closeLost = true;
     notifyCloseSettled(record, 'canceled');
     record.closeLost = false;
@@ -1487,6 +1636,36 @@ function forgetUnanswered(record: SessionRecord): void {
  */
 function effectiveOpen(record: SessionRecord): boolean {
   return record.inFlight !== null ? record.inFlight.open : record.open;
+}
+
+// Whether the popup is open for a press on its trigger. Base UI closes it inside the event that asks for the close (an Escape, a
+// press outside, a focus that leaves), so the press behind it opens it again. On Server that press found it open, and closed
+// it once more (ADR 04 Amendments 2026-12-24).
+function openForPress(record: SessionRecord): boolean {
+  return record.closeInFlight === null && record.closeAwaitingAnswer === null && effectiveOpen(record);
+}
+
+// A trigger asks for the popup again behind a close C# has not answered: from here on that close is the earlier popup's, and
+// the closes dropped behind it with it.
+function leaveCloseBehind(record: SessionRecord): void {
+  const claim = record.closeInFlight ?? record.closeAwaitingAnswer;
+  if (claim !== null) {
+    record.closeBefore = claim;
+    record.closeInFlight = null;
+    record.closeAwaitingAnswer = null;
+    record.droppedCloses.length = 0;
+    rearmDismiss(record);
+    const dismiss = record.slots.get('dismiss') as DismissState | undefined;
+    if (dismiss !== undefined) {
+      dismiss.pendingPresses = [];
+    }
+  }
+}
+
+// Whether C# has still to close the popup of before the open that is on its way: the popup it shows is not that open's (ADR 04 Amendments
+// 2026-12-29, "the keys behind a second press on the trigger"). A press claims no close, so its number tells.
+function isCloseAhead(record: SessionRecord): boolean {
+  return record.closeBefore !== null || record.pressCloseBefore > record.ran;
 }
 
 /**
@@ -1526,6 +1705,12 @@ function beginRequest(record: SessionRecord, channel: HandleChannel, open: boole
   if (!channel.numbered) {
     record.inFlight = null;
     return 0;
+  }
+  if (open) {
+    leaveCloseBehind(record);
+    if (record.inFlight?.open === false) {
+      record.pressCloseBefore = record.inFlight.number;
+    }
   }
   requestCounter += 1;
   const number = requestCounter;
@@ -1700,12 +1885,20 @@ export function noteCloseRequest(session: InteractionSession): void {
   }, 0);
 }
 
+/** Ends the task a close was requested in, ahead of a key that is made again: the person pressed it after the one that asked for the close. */
+export function endCloseTask(): void {
+  for (const record of sessions.values()) {
+    record.closeRequestedInTask = false;
+  }
+}
+
 // Issue 372 (design point 10l-1 (a), chosen by the user 2026-11-26): every open request replaces the mark, so it names
 // only the latest open, and only one that follows a close request of the same task.
 // ADR 04 Amendments 2026-12-01: the mark remembers its request's number, which C# names if its store declines it.
 function markCollapsedReopen(record: SessionRecord, event: Event | undefined, reason: string, number: number): void {
+  record.opensInPlace = record.closeRequestedInTask && event !== undefined;
   if (record.closeRequestedInTask && event !== undefined) {
-    const mark: CollapsedReopen = { event, reason };
+    const mark: CollapsedReopen = { event, reason, awaited: true };
     record.dataRef.current[COLLAPSED_REOPEN_KEY] = mark;
     record.collapsedReopenRequest = number;
   } else {
@@ -1822,13 +2015,16 @@ interface CloseClaim {
   applied?: boolean;
   /** Called when the answer can no longer come (`awaitAnswer`). */
   readonly onLost: (() => void) | undefined;
+  /** Whether the dialog Blazor shows while the connection is away took the focus: the person closed nothing, and the dialog gives it back. */
+  readonly byConnectionDialog: boolean;
 }
 
 function claimClose(record: SessionRecord, byRequest: boolean, reason: string, onLost?: () => void): CloseClaim | null {
   if (record.closeInFlight !== null) {
     return null;
   }
-  const claim: CloseClaim = { byRequest, reason, onLost };
+  const focused = record.floatingElement === null ? null : activeElement(ownerDocument(record.floatingElement));
+  const claim: CloseClaim = { byRequest, reason, onLost, byConnectionDialog: isInConnectionDialog(focused) };
   record.closeInFlight = claim;
   return claim;
 }
@@ -1842,6 +2038,9 @@ function claimClose(record: SessionRecord, byRequest: boolean, reason: string, o
 // nothing (`unknown`).
 function answerClose(record: SessionRecord, claim: CloseClaim, applied: boolean | null | undefined): void {
   const answer = typeof applied === 'boolean' ? applied : undefined;
+  if (answerCloseBefore(record, claim)) {
+    return;
+  }
   if (record.closeInFlight === claim) {
     if (answer === true && record.open) {
       claim.applied = true;
@@ -1856,6 +2055,19 @@ function answerClose(record: SessionRecord, claim: CloseClaim, applied: boolean 
     record.closeAwaitingAnswer = null;
     notifyCloseSettled(record, answer === undefined ? 'unknown' : record.open ? 'canceled' : 'committed');
   }
+}
+
+// The answer to a close a trigger left behind it (`leaveCloseBehind`): the popup is the later request's.
+function answerCloseBefore(record: SessionRecord, claim: CloseClaim): boolean {
+  if (record.closeBefore !== claim) {
+    return false;
+  }
+  record.closeBefore = null;
+  if (!awaitsAnswer(record)) {
+    stopAwaitingAnswer(record);
+  }
+  notifyCloseSettledListeners(record);
+  return true;
 }
 
 function outcomeOf(applied: boolean | undefined): CloseOutcome {
@@ -1881,11 +2093,34 @@ export function claimSessionClose(session: InteractionSession, reason = 'focus-o
     return null;
   }
   return (committed?: boolean) => {
-    if (record.closeInFlight === claim) {
+    if (!answerCloseBefore(record, claim) && record.closeInFlight === claim) {
       record.closeInFlight = null;
       notifyCloseSettled(record, outcomeOf(committed));
     }
   };
+}
+
+// ADR 04 Amendments 2026-12-24, "a close asked for counts as closed for the trigger": the session did not hear of a list's own close, so a
+// press on the trigger behind a Tab out of the opening list read the popup as open and asked for one more close.
+/**
+ * Claims the session's close for one a list asks for on its own twin, whose call C# answers behind the renders the close made.
+ * @param session The session.
+ * @param channel The list's channel.
+ * @param reason The reason the close is asked for.
+ * @param send Sends the request.
+ * @returns The request.
+ */
+export function requestListClose(session: InteractionSession, channel: TwinChannel, reason: string, send: () => Delivery): Delivery {
+  const record = session as SessionRecord;
+  const claim = channel.synchronous ? null : claimClose(record, true, reason);
+  record.openTakenBack ||= claim !== null;
+  const delivery = send();
+  if (claim !== null) {
+    // A close that has committed has ended the claim by then.
+    delivery.onReceived = () => answerClose(record, claim, false);
+    awaitAnswer(record, channel, delivery);
+  }
+  return delivery;
 }
 
 /** A close a module dropped while another close of its session was in flight. */
@@ -1998,6 +2233,11 @@ export function hasDroppedCloseBefore(session: InteractionSession, at: number): 
   return first !== undefined && first.at < at;
 }
 
+/** Whether the popup has yet to end its closing in C#, also where C# has opened it again meanwhile. */
+export function isSessionEnding(session: InteractionSession): boolean {
+  return (session as SessionRecord).ending;
+}
+
 /**
  * Determines whether a close the session's modules asked for is in flight: claimed (`claimSessionClose`, every close
  * request of this module's handles and the focus manager's focus-out) and not yet answered by C#, or one of this module's
@@ -2007,7 +2247,7 @@ export function hasDroppedCloseBefore(session: InteractionSession, at: number): 
  */
 export function isSessionCloseInFlight(session: InteractionSession): boolean {
   const record = session as SessionRecord;
-  return record.closeInFlight !== null || record.closeAwaitingAnswer !== null;
+  return record.closeBefore !== null || record.closeInFlight !== null || record.closeAwaitingAnswer !== null;
 }
 
 /**
@@ -2018,6 +2258,16 @@ export function isSessionCloseInFlight(session: InteractionSession): boolean {
  */
 export function isSessionCloseLost(session: InteractionSession): boolean {
   return (session as SessionRecord).closeLost;
+}
+
+/**
+ * Tells whether the popup around a session's popup has a close request on its way, as behind an Escape that closes both.
+ * @param session The inner popup's session.
+ * @returns Whether it has.
+ */
+export function isCloseAroundInFlight(session: InteractionSession): boolean {
+  const { parentToken } = session as SessionRecord;
+  return parentToken !== null && (sessions.get(parentToken)?.closeInFlight ?? null) !== null;
 }
 
 /**
@@ -2103,7 +2353,8 @@ export function subscribeListFloating(session: InteractionSession, listener: () 
 // of an anchor no live focus-manager handle manages is noted here while its popup is open: by each trigger handle of a
 // session (below), and by a component module whose own element is the anchor (the combobox input). The next handle's first
 // open sync takes the note and replays the close if Base UI's would have closed (the focus is still outside, and the
-// focus-out had a related target). A focus-in of the anchor, or the open ending before any handle attached, drops it.
+// focus-out had a related target). A focus-in of the anchor, or the open ending before any handle attached, drops it; the
+// combobox input's stands although the focus returns (ADR 04 Amendments 2026-12-24), and what comes behind the return waits.
 
 /** A focus-out of an anchor no focus-manager handle observed. */
 export interface ReferenceFocusOut {
@@ -2111,10 +2362,26 @@ export interface ReferenceFocusOut {
   readonly event: EventInfo;
   /** The focus-out's related target, which the replay judges as Base UI's listener does (FLT-ALG-22); `null` closes nothing. */
   readonly relatedTarget: Element | null;
+  /** Whether the popup it closes is still to open, for the text typed before it: no word of an earlier popup drops it. */
+  readonly awaitsOpen: boolean;
+  /** Whether the close comes although the focus has returned, as in Base UI, where it came first. */
+  readonly stands: boolean;
+  /** Whether the focus has returned to the anchor of a note that stands. */
+  readonly returned: boolean;
+}
+
+/** What a component module knows of the focus-out it notes. */
+export interface ReferenceFocusOutNote {
+  /** Whether the popup it closes is still to open, whatever handle still manages the one before it. */
+  readonly awaitsOpen?: boolean;
+  /** Whether the close comes although the focus returns meanwhile. */
+  readonly stands?: boolean;
+  /** The element outside that was pressed, where the press gave the focus to nothing. */
+  readonly pressed?: Element | null;
 }
 
 const managedReferences = new Map<Element, number>();
-const pendingFocusOuts = new WeakMap<Element, ReferenceFocusOut>();
+const pendingFocusOuts = new WeakMap<Element, ReferenceFocusOut & { readonly source: FocusEvent }>();
 
 /**
  * Counts a focus-manager handle managing an anchor (its focus-out listener is live), or one letting it go.
@@ -2137,10 +2404,37 @@ export function manageReferenceFocusOut(reference: Element | null, delta: 1 | -1
  * Notes a focus-out of a popup's anchor that no live focus-manager handle observes, for the next handle to replay.
  * @param reference The anchor focus left.
  * @param event The `focusout` event.
+ * @param note What the caller knows of it.
  */
-export function noteReferenceFocusOut(reference: Element, event: FocusEvent): void {
-  if (!managedReferences.has(reference)) {
-    pendingFocusOuts.set(reference, { event: eventInfo(event), relatedTarget: event.relatedTarget instanceof Element ? event.relatedTarget : null });
+export function noteReferenceFocusOut(reference: Element, event: FocusEvent, { awaitsOpen = false, stands = false, pressed = null }: ReferenceFocusOutNote = {}): void {
+  const noted = pendingFocusOuts.get(reference);
+  if ((!awaitsOpen && managedReferences.has(reference)) || (noted?.source === event && noted.stands && !stands)) {
+    return;
+  }
+  const relatedTarget = event.relatedTarget instanceof Element ? event.relatedTarget : pressed;
+  pendingFocusOuts.set(reference, { event: eventInfo(event), relatedTarget, awaitsOpen, stands, returned: false, source: event });
+}
+
+/**
+ * Tells of the focus that returned to an anchor: the noted focus-out is dropped, unless it stands.
+ * @param reference The anchor.
+ */
+export function returnReferenceFocus(reference: Element): void {
+  const note = pendingFocusOuts.get(reference);
+  if (note?.stands) {
+    pendingFocusOuts.set(reference, { ...note, returned: true });
+  } else {
+    pendingFocusOuts.delete(reference);
+  }
+}
+
+/**
+ * Drops the noted focus-out of an anchor whose popup was still to open: C# has answered, and does not open it.
+ * @param reference The anchor.
+ */
+export function dropAwaitedFocusOut(reference: Element): void {
+  if (pendingFocusOuts.get(reference)?.awaitsOpen) {
+    pendingFocusOuts.delete(reference);
   }
 }
 
@@ -2172,21 +2466,121 @@ function createAnchorFocusOutController(context: HandleContext): Controller {
   const element = context.element as HTMLElement;
   const isOpenAnchor = (): boolean =>
     (effectiveOpen(record) && effectiveReference(record) === element) || element.getAttribute('aria-expanded') === 'true';
+  // C# answered what asked for the open before the focus left without opening, so nothing is left to close.
+  const onOpenDeclined = (): void => dropAwaitedFocusOut(element);
+  record.events.on(OPEN_DECLINED_EVENT, onOpenDeclined);
   const cleanup = mergeCleanups(
     listen(element, 'focusout', (event: FocusEvent) => {
       if (isOpenAnchor() && !unarmedBarOpens.has(record)) {
         noteReferenceFocusOut(element, event);
       }
     }),
-    listen(element, 'focusin', () => dropReferenceFocusOut(element)),
+    listen(element, 'focusin', () => returnReferenceFocus(element)),
     // The open ended (committed closed, or C# answered the press without opening) before a handle took the note.
     onSessionChange(record, () => {
-      if (!record.open && record.inFlight === null) {
+      if (!record.open && record.inFlight === null && pendingFocusOuts.get(element)?.awaitsOpen !== true) {
         dropReferenceFocusOut(element);
       }
     }),
+    () => record.events.off(OPEN_DECLINED_EVENT, onOpenDeclined),
   );
   return { dispose: cleanup };
+}
+
+// ADR 04 Amendments 2026-12-25, "a list's keys before its script": Base UI's trigger and its list come in one script. Here `composite` can
+// attach after the trigger, which opened its popup by then while nothing heard the arrows. The triggers and inputs that have its handle,
+// with what tells whether their list is still opening:
+const listTriggers = new WeakMap<Element, () => boolean>();
+
+/**
+ * Notes that the list's handle has attached to a trigger or an input, whose keys waited for it.
+ * @param element The element.
+ * @param opening Whether an open of the list is on its way, or its first highlight is.
+ */
+export function noteListTrigger(element: Element, opening: () => boolean): void {
+  listTriggers.set(element, opening);
+}
+
+// The triggers of a Combobox (`InteractionsTriggerOptions.field`).
+const fieldTriggers = new WeakSet<Element>();
+
+// ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script": the own handle of its input and of its trigger, which holds their keys,
+// has to attach as well, and the input's to report the text typed before it. Until then the list's keys would act on the items from before
+// that text.
+function awaitsField(trigger: Element): boolean {
+  return (isTypeableElement(trigger) || fieldTriggers.has(trigger)) && awaitsFieldHandle(trigger);
+}
+
+/**
+ * Whether a field's own handle, which holds its keys, is still to come, or has still to report the text typed before it.
+ * @param field The field.
+ * @returns Whether it is.
+ */
+export function awaitsFieldHandle(field: Element): boolean {
+  return !ownKeyHolds.has(field) || hasEarlyInput(field);
+}
+
+function awaitsList(record: SessionRecord, trigger: Element): boolean {
+  return sessions.get(record.token) === record && (awaitsField(trigger) || (listTriggers.get(trigger)?.() ?? true));
+}
+
+// The triggers and inputs whose list's handle is still to come.
+const awaitingLists = new WeakSet<Element>();
+
+/**
+ * Whether the arrows pressed on a trigger or an input wait for its list's handle, and come again once it has attached.
+ * @param trigger The trigger or the input.
+ * @returns Whether they do.
+ */
+export function isBeforeList(trigger: Element): boolean {
+  return awaitingLists.has(trigger) && (!listTriggers.has(trigger) || awaitsField(trigger));
+}
+
+// The first key that waits. An input's other keys edit its text; Enter and Space press a button, whose popup's keys wait behind that press
+// (`holdKeysBehindOpening`). Before the input's own handle an Escape waits too, but for one that closes the list a press opened, and so do
+// the keys that an empty field gives to its chips.
+function startsListKeys(element: HTMLElement, event: KeyboardEvent): boolean {
+  const { key } = event;
+  if (key === 'Escape') {
+    return awaitsField(element) && (hasEarlyInput(element) || element.getAttribute('aria-expanded') !== 'true');
+  }
+  if (key === 'Tab' || behindEscapeKindOf(event) !== 'keep') {
+    return false;
+  }
+  if (!isTypeableElement(element)) {
+    return key !== 'Enter' && key !== ' ';
+  }
+  return (
+    key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter' ||
+    (['Backspace', 'ArrowLeft', 'ArrowRight'].includes(key) && awaitsField(element) && (element as HTMLInputElement).value === '')
+  );
+}
+
+function createListKeysController({ record, element, options }: HandleContext): Controller {
+  const trigger = element as HTMLElement;
+  if (options.trigger?.field === true) {
+    fieldTriggers.add(trigger);
+  }
+  if (options.trigger?.list !== true || (listTriggers.has(trigger) && !awaitsField(trigger))) {
+    return { dispose() {} };
+  }
+  awaitingLists.add(trigger);
+  // A script that has not come by the bound of the first wait may never come: the next keys wait no more.
+  let stopBound: (() => void) | null = null;
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (isBeforeList(trigger) && startsListKeys(trigger, event)) {
+      stopBound ??= record.channel?.whenAnswering(() => awaitingLists.delete(trigger)) ?? null;
+      holdKeysFrom(record, event, () => awaitsList(record, trigger), true);
+    }
+  };
+  const stop = listen(trigger, 'keydown', onKeyDown, true);
+  return {
+    dispose() {
+      stop();
+      stopBound?.();
+      awaitingLists.delete(trigger);
+    },
+  };
 }
 
 /** A handle's channel to its twin, with the request path whose invocation settles once C# ran the request. */
@@ -2235,10 +2629,25 @@ function sessionSlot<T>(record: SessionRecord, key: string, create: () => T): T 
  * effects keyed on the store re-run), and the floating element or a trigger attaching or detaching.
  * @returns The unsubscribe function.
  */
-function onSessionChange(record: SessionRecord, listener: () => void): Cleanup {
+export function onSessionChange(session: InteractionSession, listener: () => void): Cleanup {
+  const record = session as SessionRecord;
   record.changeListeners.add(listener);
   return () => {
     record.changeListeners.delete(listener);
+  };
+}
+
+const openedListeners = new Set<(session: InteractionSession) => void>();
+
+/**
+ * Subscribes to the opens of every session: called after C#'s commit of an open is applied, which can be ahead of the open's render.
+ * @param listener Called with the session that opened.
+ * @returns The unsubscribe function.
+ */
+export function onSessionOpened(listener: (session: InteractionSession) => void): Cleanup {
+  openedListeners.add(listener);
+  return () => {
+    openedListeners.delete(listener);
   };
 }
 
@@ -2278,6 +2687,8 @@ interface Controller {
 const INERT_MARKER_SELECTOR = '[data-base-ui-inert]';
 // The portal node's attribute, read by Dialog's backdrop predicate (dialog/root/useDialogRoot.ts:72-76).
 const PORTAL_ATTRIBUTE = 'data-base-ui-portal';
+// What the `portal` module, which imports this one through `focus-manager`, keeps on a portal it has moved.
+const PORTAL_STATE = Symbol.for('iodine.portal');
 
 // One close per keydown (FLT §10 Q11, POP §16 Q7; the js/button.ts precedent): the tokens of the sessions that asked
 // `escape` for a keydown, so a session's document listener skips a keydown its floating or reference listener handled.
@@ -2498,6 +2909,43 @@ function isBarMenuFocusOpening(record: SessionRecord): boolean {
   return asked !== null && asked.open && asked.reason === 'trigger-focus' && barMenuOpenRequests.has(record);
 }
 
+/**
+ * Determines whether the focus has gone on to the trigger of another menu of the session's bar, which is open or whose open awaits
+ * C#. In Base UI that open closed the session's menu in the same commit; here its close, and the batch that hides it, come later
+ * (ADR 04 Amendments 2026-12-26, "the next menu of a bar has the focus").
+ * @param session A menu's session.
+ * @param focused The element that has the focus.
+ * @returns `true` until the other menu closes or C# declines its open, which `subscribeCloseSettled` tells.
+ */
+export function isNextBarMenuFocused(session: InteractionSession, focused: Element | null): boolean {
+  const record = session as SessionRecord;
+  if (!isBarMenu(record)) {
+    return false;
+  }
+  return [...sessions.values()].some((other) =>
+    other !== record && other.parentToken === record.parentToken && isBarMenuTakingOver(other) && other.triggerElements.hasMatchingElement((trigger) => trigger === focused));
+}
+
+function isBarMenuTakingOver(record: SessionRecord): boolean {
+  return record.open || isBarMenuFocusOpening(record);
+}
+
+// ADR 04 Amendments 2026-12-26, "the focus of a bar's trigger behind a close": C# says that a menu of the bar is open until it has heard of
+// the close. The task that asks for one still has it open: Base UI renders behind it.
+function hasOpenBarMenu(record: SessionRecord): boolean {
+  return [...sessions.values()].some((other) =>
+    other.parentToken === record.parentToken && isBarMenuTakingOver(other) && ((other.closeInFlight === null && !other.openTakenBack) || other.closeRequestedInTask));
+}
+
+// The other menus of the bar hear that this one closed, or never opened.
+function tellBarOfEnd(record: SessionRecord): void {
+  for (const other of [...sessions.values()]) {
+    if (other !== record && other.parentToken === record.parentToken) {
+      notifyCloseSettledListeners(other);
+    }
+  }
+}
+
 /** The session event of an open a press or a list's key asked for that C# answered without opening, or, with `true`, never answered. */
 export const OPEN_DECLINED_EVENT = 'opendeclined';
 
@@ -2510,19 +2958,31 @@ export const OPEN_DECLINED_EVENT = 'opendeclined';
  */
 export function openingTriggerOf(session: InteractionSession): Element | null {
   const record = session as SessionRecord;
-  if (record.open) {
+  // The popup a close is still to end is not the one the press behind that close asked for.
+  if (record.open && !isCloseAhead(record)) {
     return null;
   }
   if (record.typedOpen !== null) {
     return record.typedOpen;
   }
-  if (isOpenForDismissal(record)) {
-    // Not the request in flight: C# says it ran that one before a popup kept mounted tells the session of its open.
-    return record.listOpen ?? record.pressOpen?.trigger ?? null;
+  // Not the request in flight: C# says it ran that one before a popup kept mounted tells the session of its open.
+  const trigger = isOpenForDismissal(record) ? (record.listOpen ?? record.pressOpen?.trigger ?? null) : null;
+  if (trigger !== null) {
+    return trigger;
   }
   // The next menu of a bar opens as its trigger takes the focus.
   const asked = record.inFlight;
   return asked !== null && asked.open && asked.reason === 'trigger-focus' ? asked.trigger : null;
+}
+
+/**
+ * The event of the press that opened the popup, or of the one that has asked for it, which the close before it does not take back.
+ * @param session The session.
+ * @returns The event, or `undefined`.
+ */
+export function openingEventOf(session: InteractionSession): Event | undefined {
+  const record = session as SessionRecord;
+  return record.pressOpen?.event ?? record.dataRef.current.openEvent;
 }
 
 /**
@@ -2547,13 +3007,38 @@ export function isOpenTakenBack(session: InteractionSession): boolean {
 export function requestListOpen(session: InteractionSession, trigger: Element, channel: TwinChannel, send: () => Delivery): void {
   const record = session as SessionRecord;
   record.openTakenBack = false;
-  setListOpen(record, record.open ? null : trigger);
+  const opens = !record.open;
+  setListOpen(record, opens ? trigger : null);
   const delivery = send();
   if (channel.synchronous) {
     setListOpen(record, null);
+    if (opens && record.open) {
+      holdKeysBehindOpening(record, () => false, trigger);
+    }
   } else if (record.listOpen !== null) {
     awaitAnswer(record, channel, delivery);
+    // ADR 04 Amendments 2026-12-25, "the keys behind the arrow that opens a menu with a filter".
+    holdKeysBehindOpening(record, () => record.listOpen === trigger, trigger);
   }
+}
+
+// ADR 04 Amendments 2026-12-30, "an arrow on a trigger that has gone": C# hears nothing more of a trigger it has removed, so it answers none
+// of its requests. As with a press on it, the popup is not opened.
+/**
+ * Ends the wait for the open a list's trigger asked for, as the trigger goes: C# neither opens nor answers.
+ * @param session The session.
+ * @param trigger The trigger, whose list handle is disposed.
+ */
+export function endListOpen(session: InteractionSession, trigger: Element): void {
+  const record = session as SessionRecord;
+  if (record.listOpen !== trigger) {
+    return;
+  }
+  setListOpen(record, null);
+  if (!awaitsAnswer(record)) {
+    stopAwaitingAnswer(record);
+  }
+  record.events.emit(OPEN_DECLINED_EVENT);
 }
 
 // The review of the fixes, 2026-12-16: Base UI opens a Combobox in its typed change's handler. On Server C# decides that open,
@@ -2566,7 +3051,8 @@ export function requestListOpen(session: InteractionSession, trigger: Element, c
 export function expectTypedOpen(session: InteractionSession, input: Element | null): void {
   const record = session as SessionRecord;
   const ends = input === null && record.typedOpen !== null;
-  record.typedOpen = record.open ? null : input;
+  // A popup that closes is as good as closed: the text typed meanwhile opens it again.
+  record.typedOpen = record.open && !awaitsClose(record) ? null : input;
   record.openTakenBack &&= input === null;
   if (ends) {
     record.events.emit(OPEN_DECLINED_EVENT);
@@ -2576,6 +3062,8 @@ export function expectTypedOpen(session: InteractionSession, input: Element | nu
 function setListOpen(record: SessionRecord, trigger: Element | null): void {
   if (record.listOpen !== trigger) {
     record.listOpen = trigger;
+    // The list's key takes the focus into the popup.
+    record.opensInPlace &&= trigger === null;
     (record.slots.get('dismiss') as DismissState | undefined)?.resync?.();
   }
 }
@@ -2917,7 +3405,8 @@ function closeOnEscapeKeyDown(record: SessionRecord, event: KeyboardEvent): void
     state.disarmed = true;
   }
   if (!channel.synchronous && record.closeInFlight !== null) {
-    holdKeysBehindEscape(record, event);
+    const pressedIn = getTarget(event);
+    holdKeysBehindClose(record, isElement(pressedIn) ? pressedIn : null);
   }
 }
 
@@ -2929,9 +3418,9 @@ function closeOnEscapeKeyDown(record: SessionRecord, event: KeyboardEvent): void
 // pressed meanwhile met the closing list: it moved its highlight, chose its item or ran its command, and a Backspace shortened
 // the completed text. So the keys pressed behind an Escape whose close is in flight wait, in order, on the window, before any
 // listener of the page hears them, with their keyups. Once C# has answered the close and the popup has ended on the page
-// (removed, unmounted by C# after its exit animation, or hidden with the focus out of it), and a field that gets its text back
-// after that render (a Combobox's input, `setCloseWitness`) has had its own update, they run as new keydowns and keyups
-// on the element that has the focus then, each with the default action of a typed key where no listener prevented it. The
+// (removed, unmounted by C# after its exit animation, or hidden with the focus out of it), they run as new keydowns and keyups
+// on the element that has the focus then, each with the default action of a typed key where no listener prevented it. A
+// Combobox's input holds the keys behind its own popup's Escape itself (`setOwnKeyHold`). The
 // keys pressed until then wait too, also where C# answered before them: a committed close returns the focus once the popup's
 // exit animation has ended, and a key during it met the closing list. A key that opens a list again is held there as any key
 // that opens it. A key the page cannot run again in the same way (Tab, a shortcut, an input method's) and a press drop the
@@ -2950,8 +3439,18 @@ interface EscapeHold {
   /** The keys, in order; `up` once the key's own keyup was held too. */
   readonly keys: { readonly key: KeptKey; up: boolean }[];
   readonly stops: (() => void)[];
+  /** The choices, the closes of submenus and the opens of dialogs the keys wait for as well. */
+  readonly choices: HeldChoice[];
   /** Whether every close has been answered and the keys wait for the last question or for the focus. */
   answered: boolean;
+  /** What became of the keys, for a press that waits behind them. */
+  readonly fate: { dropped: boolean };
+  /** The focus guard a Tab that was run again reached, while it has still to send the focus on. */
+  guard: Element | null;
+  /** What a press outside a popup that asked for a close was made on: a Tab waits behind it wherever the focus is, and so does what is pressed behind that Tab. */
+  outside: Element | null;
+  /** Whether that was the press itself, ahead of the browser's move of the focus: the trigger doesn't get back what is pressed on the page. */
+  beforeFocus: boolean;
 }
 
 /** The lists that hold the keys after the one that opened them, asked whether they hold an Escape too (composite). */
@@ -2967,25 +3466,50 @@ export function setEscapeKeyHolder(session: InteractionSession, holder: (event: 
   escapeKeyHolders.set(session as SessionRecord, holder);
 }
 
-// Issue 543: the fields that get their text back in their own update, after the render that ends a popup they control.
-const closeWitnesses = new Set<{ readonly element: Element; readonly sawEnd: () => boolean; readonly textAtClose: () => boolean }>();
+// The fields that hold the keys behind the Escape that closes their own popup themselves (ADR 04 Amendments 2026-12-23).
+const ownKeyHolds = new Map<Element, () => boolean>();
 
 /**
- * Names a field that gets its text back in its own update after the render that ends a popup whose trigger or reference it
- * is (a Combobox's input): on Server the keys held behind an Escape wait for that update too, so they meet that text.
+ * Names a field that holds the keys pressed behind an Escape itself while the Escape closes only the field's own popup: a
+ * Combobox's input, which has one queue for every key that waits, and gets its text back in its own update after the render
+ * that ends the popup. The keys pressed in such a field, or on its trigger, before that wait for it (`awaitsField`).
  * @param element The field.
- * @param sawEnd Whether the field's last update shows the popup ended.
- * @param textAtClose Whether Base UI gives the field its text back in the close's commit (an Autocomplete's, a multiple
- * Combobox's), so a letter typed right behind the Escape waits for it too. A single Combobox's comes back at the unmount, after
- * the exit animation, and a letter typed during the close meets the typed text (ADR 04 Amendments 2026-12-21).
+ * @param holds Whether it holds them now.
  * @returns Removes it.
  */
-export function setCloseWitness(element: Element, sawEnd: () => boolean, textAtClose: () => boolean = () => true): () => void {
-  const entry = { element, sawEnd, textAtClose };
-  closeWitnesses.add(entry);
+export function setOwnKeyHold(element: Element, holds: () => boolean): () => void {
+  ownKeyHolds.set(element, holds);
   return () => {
-    closeWitnesses.delete(entry);
+    if (ownKeyHolds.get(element) === holds) {
+      ownKeyHolds.delete(element);
+    }
   };
+}
+
+// The triggers whose typeahead gets its labels from C# in a message of its own, behind the render that ends the popup (ADR 04 Amendments
+// 2026-12-24, "a letter behind the Escape that closes the popup around its input").
+const typeaheadWitnesses = new Map<Element, () => boolean>();
+
+/**
+ * Names a trigger whose typeahead can still wait for its labels as its popup ends: the keys behind the close wait on for them.
+ * @param element The trigger.
+ * @param awaits Whether the labels are still to come.
+ * @returns Removes it.
+ */
+export function setTypeaheadWitness(element: Element, awaits: () => boolean): () => void {
+  typeaheadWitnesses.set(element, awaits);
+  return () => {
+    typeaheadWitnesses.delete(element);
+  };
+}
+
+/**
+ * Tells whether an element is a trigger whose typeahead still waits for its labels.
+ * @param element The element.
+ * @returns Whether it does.
+ */
+export function awaitsTypeahead(element: Element | null): boolean {
+  return element !== null && typeaheadWitnesses.get(element)?.() === true;
 }
 
 /**
@@ -3006,6 +3530,35 @@ export function isOpenForEscapeAt(element: Element): boolean {
 }
 
 /**
+ * Finds the popup session an element is a trigger of.
+ * @param element The element.
+ * @returns The session, or `null`.
+ */
+export function sessionAt(element: Element): InteractionSession | null {
+  for (const record of sessions.values()) {
+    if (record.domReferenceElement === element || record.triggerElements.hasElement(element)) {
+      return record;
+    }
+  }
+  return null;
+}
+
+/**
+ * Finds the innermost popup session an element is in.
+ * @param element The element.
+ * @returns The session, or `null`.
+ */
+export function sessionAround(element: Element): InteractionSession | null {
+  let inner: SessionRecord | null = null;
+  for (const record of sessions.values()) {
+    if (contains(record.floatingElement, element) && (inner === null || contains(inner.floatingElement, record.floatingElement))) {
+      inner = record;
+    }
+  }
+  return inner;
+}
+
+/**
  * Tells whether C# has opened a popup whose trigger or reference is the element (Combobox's input), from the session's relay,
  * which can come ahead of the element's own update.
  * @param element The element.
@@ -3020,6 +3573,155 @@ export function isOpenAt(element: Element): boolean {
   return false;
 }
 
+// Whether a close of the open popup is on its way, asked for by a dismissal or by a press on the trigger.
+function awaitsClose(record: SessionRecord): boolean {
+  return record.closeBefore !== null || record.closeInFlight !== null || (record.inFlight !== null && !record.inFlight.open);
+}
+
+/**
+ * Tells whether an open popup whose trigger or reference is the element (Combobox's input) is about to close.
+ * @param element The element.
+ * @returns Whether C# has still to answer that close.
+ */
+export function isClosingAt(element: Element): boolean {
+  for (const record of sessions.values()) {
+    if (record.open && awaitsClose(record) && (record.domReferenceElement === element || record.triggerElements.hasElement(element))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Tells whether the popup whose trigger or reference is the element (Combobox's input) is about to close for something that came
+ * before now: a close C# has still to answer, also of a popup whose open is on its way, or a focus-out or a press outside that
+ * waits for the popup's handles.
+ * @param element The element.
+ * @returns Whether such a close is on its way.
+ */
+export function awaitsCloseAt(element: Element): boolean {
+  if (pendingFocusOuts.get(element)?.stands) {
+    return true;
+  }
+  for (const record of sessions.values()) {
+    if (record.domReferenceElement !== element && !record.triggerElements.hasElement(element)) {
+      continue;
+    }
+    if (awaitsClose(record) || awaitsJudgement(record)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether a press on the page, made before the popup attached, has still to be judged by it, which can close it.
+ * @param session The session.
+ * @returns `true` until then.
+ */
+export function awaitsJudgement(session: InteractionSession): boolean {
+  const record = session as SessionRecord;
+  return (record.slots.get('dismiss') as DismissState | undefined)?.pendingPresses.some(({ event }) => isPressOutside(record, event)) === true;
+}
+
+// ADR 04 Amendments 2026-12-24, "a press on the trigger behind one on the page": in Base UI the press on the page has closed the popup, and the
+// one on the trigger opens it again. On Server the popup had still to judge the first, so the second closed it. It waits, with its keys.
+function holdBehindRecordedPress(record: SessionRecord, channel: TwinChannel, trigger: Element, press: () => void): boolean {
+  if (!awaitsJudgement(record)) {
+    return false;
+  }
+  const win = ownerWindow(trigger);
+  let waits = true;
+  const run = (): void => {
+    if (waits) {
+      waits = false;
+      stop();
+      press();
+    }
+  };
+  const look = (): void => {
+    if (waits && awaitsJudgement(record)) {
+      win.requestAnimationFrame(look);
+    } else {
+      run();
+    }
+  };
+  const stop = channel.whenAnswering(run);
+  win.requestAnimationFrame(look);
+  if (trigger.hasAttribute(CLICK_TRIGGER_ATTRIBUTE)) {
+    holdBehindAnswer([record], { pending: () => waits, holds: () => true });
+  }
+  return true;
+}
+
+// Whether a recorded press lies outside the triggers and the reference; whether it lies in the popup is judged once that attaches.
+function isPressOutside(record: SessionRecord, event: Event): boolean {
+  const target = getTarget(event) as Element | null;
+  return !contains(record.domReferenceElement, target) && !record.triggerElements.hasMatchingElement((trigger) => contains(trigger, target));
+}
+
+/** Takes an opening press that would meet what C# has still to answer, with what makes it then, and tells whether it waits. */
+export type PressGate = (press: () => void) => boolean;
+
+const pressGates = new Map<Element, PressGate>();
+
+/**
+ * Lets a component module hold the presses that open or close the popup of its element behind the keys that wait there.
+ * @param element The element, a trigger or the reference of the popup's session.
+ * @param gate Takes a press.
+ * @returns Ends it.
+ */
+export function setPressGate(element: Element, gate: PressGate): () => void {
+  pressGates.set(element, gate);
+  return () => {
+    pressGates.delete(element);
+  };
+}
+
+function holdPress(record: SessionRecord, press: () => void): boolean {
+  for (const [element, gate] of pressGates) {
+    if (record.domReferenceElement === element || record.triggerElements.hasElement(element)) {
+      return gate(press);
+    }
+  }
+  return false;
+}
+
+/**
+ * Tells whether a closed popup whose trigger or reference is the element (Combobox's input) still runs its exit animation.
+ * @param element The element.
+ * @returns Whether an animation runs on or in such a popup.
+ */
+export function isExitingAt(element: Element): boolean {
+  for (const record of sessions.values()) {
+    if (
+      !record.open &&
+      (record.domReferenceElement === element || record.triggerElements.hasElement(element)) &&
+      record.floatingElement?.getAnimations?.({ subtree: true }).some((animation) => animation.playState === 'running') === true
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Puts keys a list held itself behind the close of a submenu, as the key would wait that is pressed now, when the first is one that can
+ * open the submenu again and the focus is on its trigger.
+ * @param doc The document.
+ * @param events The keydowns, in the order they were pressed.
+ * @returns Whether they wait there.
+ */
+export function holdBehindClose(doc: Document, events: readonly KeyboardEvent[]): boolean {
+  const hold = escapeHolds.get(doc);
+  const first = events[0];
+  const focused = activeElement(doc);
+  if (hold === undefined || first === undefined || focused === null || !hold.choices.some((choice) => choice.holds(first)) || !isElementOf(hold, focused)) {
+    return false;
+  }
+  return holdBehindEscape(doc, events);
+}
+
 /**
  * Hands the keys a list held behind an Escape it ran to the hold that Escape started, as keys pressed behind it.
  * @param doc The document.
@@ -3032,17 +3734,20 @@ export function holdBehindEscape(doc: Document, events: readonly KeyboardEvent[]
     return false;
   }
   for (const event of events) {
-    if (hold.keys.length >= MAX_KEYS_BEHIND_ESCAPE) {
-      endEscapeHold(hold);
-      return true;
-    }
-    hold.keys.push({ key: keptKeyOf(event), up: true });
+    joinHold(hold, { key: keptKeyOf(event), up: true });
   }
   return true;
 }
 
-/** The most keys an Escape holds; one more drops them all, as a list's held keys do. */
+/** The most keys that wait before the repeats of a key that types nothing no longer join them. */
 const MAX_KEYS_BEHIND_ESCAPE = 64;
+
+// What the person presses always joins. The repeats of a key held down come by themselves.
+function joinHold(hold: EscapeHold, held: HeldKeptKey): void {
+  if (hold.keys.length < MAX_KEYS_BEHIND_ESCAPE || !isIdleRepeat(held.key)) {
+    hold.keys.push(held);
+  }
+}
 
 const escapeHolds = new WeakMap<Document, EscapeHold>();
 
@@ -3051,6 +3756,30 @@ const escapeHoldOfSession = new WeakMap<SessionRecord, EscapeHold>();
 
 // The keydowns and keyups the hold runs, which it never holds again.
 const runBehindEscape = new WeakSet<Event>();
+// The events of the presses that waited behind a choice and are made again.
+const pressesMadeAgain = new WeakSet<Event>();
+
+/**
+ * Notes that an event is of a press that waited and is made again (`held-press`).
+ * @param event The event.
+ * @returns The event.
+ */
+export function madeAgain<T extends Event>(event: T): T {
+  pressesMadeAgain.add(event);
+  return event;
+}
+
+/**
+ * Tells whether an event is of a press that waited and is made again, which the person has released already.
+ * @param event The event.
+ * @returns Whether it is.
+ */
+export function isMadeAgain(event: Event): boolean {
+  return pressesMadeAgain.has(event);
+}
+
+// The keydowns and keyups of kept keys (`runKeptKeys`), which an Escape among them can hold again.
+const runKept = new WeakSet<Event>();
 
 // Named keys the hold runs again; any other named key, and a shortcut, ends it.
 const KEYS_BEHIND_ESCAPE: ReadonlySet<string> = new Set([
@@ -3073,8 +3802,8 @@ const KEYS_BEHIND_ESCAPE: ReadonlySet<string> = new Set([
 // cannot. Issue 547: the keys behind a press that waits for a Select's choice are judged the same way (`select`).
 /**
  * Tells what a hold of keys does with a keydown: `keep` it to run again later, let it `pass` (a modifier alone), or `leave`:
- * drop what is held and let the key go on, as a key the page cannot run again in the same way (Tab, a shortcut, an input
- * method's, an arrow or Shift that moves a field's caret).
+ * drop what is held and let the key go on, as a key the page cannot run again in the same way (a shortcut, an input method's, an
+ * arrow or Shift that moves a field's caret). A Tab is kept, as it comes after the keys before it.
  * @param event The keydown.
  * @returns The verdict.
  */
@@ -3082,10 +3811,15 @@ export function behindEscapeKindOf(event: KeyboardEvent): 'keep' | 'pass' | 'lea
   if (event.isComposing || event.which === 229 || event.key === 'Process') {
     return 'leave';
   }
-  if (PASSING_KEYS.has(event.key)) {
+  if (isKeyless(event) || PASSING_KEYS.has(event.key)) {
     return 'pass';
   }
   const target = getTarget(event);
+  if (event.key === 'Tab') {
+    // On a Mac, Option+Tab moves the focus too, except in Firefox. In Safari it is the key that reaches a button.
+    const moves = !event.altKey || (platform.os.mac && !platform.engine.gecko);
+    return event.ctrlKey || event.metaKey || !moves ? 'leave' : 'keep';
+  }
   if (Array.from(event.key).length === 1) {
     const altGraph = event.getModifierState('AltGraph');
     return event.metaKey || ((event.ctrlKey || event.altKey) && !altGraph) ? 'leave' : 'keep';
@@ -3105,14 +3839,83 @@ function isTypedLetter(event: KeyboardEvent): boolean {
   return Array.from(event.key).length === 1 && isTypeableElement(getTarget(event));
 }
 
-function isBehindEscape(hold: EscapeHold, event: Event): boolean {
+// A key that scrolls from any element but a field or a `select`. The arrows and Space do too, but open a trigger's popup.
+function scrollsPage(event: KeyboardEvent): boolean {
   const target = getTarget(event);
-  if (!isElement(target)) {
-    return false;
+  return (event.key === 'PageUp' || event.key === 'PageDown') && !isTypeableElement(target) && !(target instanceof HTMLSelectElement);
+}
+
+// ADR 04 Amendments 2026-12-24, "a letter behind the Escape that closes the popup around its input": a Combobox's input in its own popup,
+// whose text opens that popup again. A key meets the popup in Base UI only while it fades out, which the page knows once C# has
+// answered the Escape. A popup that does not is still there for a moment after the answer.
+function opensPopupAround(hold: EscapeHold, event: Event): boolean {
+  const target = getTarget(event) as Element;
+  return (
+    target.getAttribute('role') === 'combobox' &&
+    [...hold.sessions.keys()].some((record) => contains(record.floatingElement, target)) &&
+    !(hold.answered && isInFadingPopup(target))
+  );
+}
+
+function isInFadingPopup(field: Element): boolean {
+  const popup = closest(field, '[data-ending-style]');
+  return popup?.getAnimations?.({ subtree: true }).some((animation) => animation.playState === 'running') === true;
+}
+
+// Runs the first keys that wait in the input of a popup that fades out, as far as they edit its text. An arrow or an Enter would act on
+// the closing list: they wait until the text has opened the popup again, or it has gone.
+function editInFadingPopup(hold: EscapeHold, focused: Element | null): void {
+  const others = hold.keys.findIndex(({ key }) => !(key.key === 'Backspace' || key.key === 'Delete' || Array.from(key.key).length === 1));
+  const count = others < 0 ? hold.keys.length : others;
+  if (count === 0 || focused?.getAttribute('role') !== 'combobox' || !isInFadingPopup(focused)) {
+    return;
   }
-  if (target === hold.doc.body || target === hold.doc.documentElement) {
+  const edits = hold.keys.splice(0, count);
+  const pressed = edits.filter(({ up }) => !up).map(({ key }) => key);
+  for (const { key } of edits) {
+    runKeyBehindEscape(hold.doc, key);
+  }
+  if (pressed.length > 0) {
+    swallowKeyUps(hold.win, pressed);
+  }
+}
+
+// ADR 04 Amendments 2026-12-25, "a Tab in a popup that is about to close": from inside it the browser's Tab goes to its next control or its
+// guard, and from its trigger to the guard that leads into it. The focus came back to the trigger with the close. So it does from the page
+// itself, which has the focus after a press outside the popup (2026-12-26, "the keys behind a press outside a popup").
+function leadsIntoPopup(hold: EscapeHold, event: Event): boolean {
+  const target = getTarget(event) as Element;
+  if (target === hold.doc.body || hold.outside !== null) {
+    return hasFocusGuard(hold.doc);
+  }
+  if (hold.choices.some((choice) => choice.from === target)) {
     return true;
   }
+  const guarded = target.nextElementSibling?.hasAttribute(FOCUS_GUARD_ATTRIBUTE) === true;
+  return [...hold.sessions.keys()].some((record) => contains(record.floatingElement, target) || (guarded && record.triggerElements.hasElement(target)));
+}
+
+// Whether C# has still to answer a close the page asked for.
+function holdsBehindClose(hold: EscapeHold): boolean {
+  return [...hold.sessions.keys()].some(
+    (session) => sessions.get(session.token) === session && (session.closeInFlight !== null || session.closeAwaitingAnswer !== null),
+  );
+}
+
+function isBehindEscape(hold: EscapeHold, event: KeyboardEvent): boolean {
+  const target = getTarget(event);
+  return isElement(target) && (isElementOf(hold, target) || (hold.outside !== null && (hold.keys.length > 0 || (event.key === 'Tab' && hasFocusGuard(hold.doc)))));
+}
+
+function hasFocusGuard(doc: Document): boolean {
+  return doc.querySelector(`[${FOCUS_GUARD_ATTRIBUTE}]`) !== null;
+}
+
+function isElementOf(hold: EscapeHold, target: Element): boolean {
+  return target === hold.doc.body || target === hold.doc.documentElement || target === hold.guard || hold.choices.some((choice) => choice.from === target) || isInPopupsOf(hold, target);
+}
+
+function isInPopupsOf(hold: EscapeHold, target: Element): boolean {
   for (const [record, pressedOn] of hold.sessions) {
     if (target === pressedOn || contains(record.floatingElement, target) || record.triggerElements.hasElement(target) || target === record.domReferenceElement) {
       return true;
@@ -3121,97 +3924,697 @@ function isBehindEscape(hold: EscapeHold, event: Event): boolean {
   return false;
 }
 
+// The choices that say which keys pressed on an element start to wait. A control outside the popups waits for those alone that name it: the way
+// back into a menu, not what waits on the menu's trigger.
+function choicesFor(hold: EscapeHold, target: Element): readonly HeldChoice[] {
+  const own = hold.choices.filter((choice) => choice.from === target);
+  return own.length > 0 && !isInPopupsOf(hold, target) ? own : hold.choices;
+}
+
 /**
- * Holds the keys pressed behind an Escape whose close the session has in flight, until C# has answered it.
- * @param record The session.
- * @param event The Escape's keydown.
+ * The hold of a document's keys, a new one when none waits there.
+ * @param doc The document.
+ * @param win Its window.
+ * @returns The hold.
  */
-function holdKeysBehindEscape(record: SessionRecord, event: KeyboardEvent): void {
-  const target = getTarget(event);
-  const doc = ownerDocument(record.floatingElement ?? (isElement(target) ? target : null));
+function escapeHoldAt(doc: Document, win: Window): EscapeHold {
+  const waiting = escapeHolds.get(doc);
+  if (waiting !== undefined) {
+    return waiting;
+  }
+  const current: EscapeHold = { doc, win, sessions: new Map(), keys: [], stops: [], choices: [], answered: false, fate: { dropped: false }, guard: null, outside: null, beforeFocus: false };
+  escapeHolds.set(doc, current);
+  const onKeyDown = (keyEvent: KeyboardEvent): void => {
+    if (runBehindEscape.has(keyEvent) || !isBehindEscape(current, keyEvent)) {
+      return;
+    }
+    if (isHeldByField(current, keyEvent)) {
+      return;
+    }
+    const sideArrow = (keyEvent.key === 'ArrowLeft' || keyEvent.key === 'ArrowRight') && !hasModifier(keyEvent) && current.choices.some((choice) => choice.sideArrows === true && choice.pending());
+    const kind = sideArrow ? 'keep' : behindEscapeKindOf(keyEvent);
+    // A second Escape right behind the first is the dismissal's own, which knows the close in flight (ADR 04 Amendments
+    // 2026-12-02, 2026-12-04): it is the parent popup's, or dropped. A letter typed into a field is its text: in Base UI it
+    // meets the closing popup. Behind other keys each waits with them, and behind a choice, which is no close the page asked for.
+    const starts =
+      current.choices.length > 0
+        ? choicesFor(current, getTarget(keyEvent) as Element).some((choice) => choice.holds(keyEvent))
+        : !(
+            keyEvent.key === 'Escape' ||
+            (current.beforeFocus && keyEvent.key !== 'Tab' && getTarget(keyEvent) === doc.body) ||
+            (kind === 'keep' && isTypedLetter(keyEvent) && !opensPopupAround(current, keyEvent))
+          );
+    if (kind === 'pass' || (current.keys.length === 0 && !starts)) {
+      return;
+    }
+    const opens = opensPopup(current);
+    // A Tab with no key before it goes on at once where it leads to the control it reaches in Base UI: from a Combobox's input, or from the
+    // trigger of a popup that has no focus to take. Shift+Tab waits with every other key, and so does a Tab behind a press that opens a popup.
+    const goesOn = keyEvent.key === 'Tab' && !keyEvent.shiftKey && current.keys.length === 0 && !opens && !leadsIntoPopup(current, keyEvent) && !isBeforeFocusOf(current, keyEvent);
+    if (kind === 'leave' || goesOn) {
+      endEscapeHold(current);
+      return;
+    }
+    keyEvent.stopImmediatePropagation();
+    // No script can scroll as the key does, so the browser has it, and nothing in the closing popup hears it. What an opening popup has to
+    // scroll is not there yet.
+    if (current.keys.length === 0 && !opens && scrollsPage(keyEvent)) {
+      return;
+    }
+    keyEvent.preventDefault();
+    // The key that pressed the trigger, still down: its repeats would press what the popup focuses.
+    if (opens && keyEvent.repeat) {
+      return;
+    }
+    joinHold(current, { key: keptKeyOf(keyEvent), up: false });
+  };
+  // The keyup of a held key goes with it: a native button's Space clicks on its keyup, and a list's item would hear it.
+  const onKeyUp = (keyEvent: KeyboardEvent): void => {
+    if (runBehindEscape.has(keyEvent)) {
+      return;
+    }
+    // With its repeats, which are one press.
+    const held = current.keys.filter(({ key, up }) => !up && key.code === keyEvent.code && key.key.toLowerCase() === keyEvent.key.toLowerCase());
+    if (held.length > 0) {
+      for (const key of held) {
+        key.up = true;
+      }
+      keyEvent.preventDefault();
+      keyEvent.stopImmediatePropagation();
+    }
+  };
+  // A finger that comes down can scroll: its press begins with the first mouse event of a tap, unless `held-press` keeps that one. It is
+  // the click where a listener prevented the `pointerdown` (ADR 04 Amendments 2026-12-24, "a tap waits as a press does").
+  let finger = false;
+  const onPress = (press: PointerEvent): void => {
+    finger = press.pointerType === 'touch';
+    if (!finger) {
+      endEscapeHold(current);
+    }
+  };
+  const onTap = (): void => {
+    if (finger) {
+      endEscapeHold(current);
+    }
+  };
+  win.addEventListener('keydown', onKeyDown, true);
+  win.addEventListener('keyup', onKeyUp, true);
+  win.addEventListener('pointerdown', onPress, true);
+  win.addEventListener('mousedown', onTap, true);
+  win.addEventListener('click', onTap, true);
+  current.stops.push(() => {
+    win.removeEventListener('keydown', onKeyDown, true);
+    win.removeEventListener('keyup', onKeyUp, true);
+    win.removeEventListener('pointerdown', onPress, true);
+    win.removeEventListener('mousedown', onTap, true);
+    win.removeEventListener('click', onTap, true);
+  });
+  return current;
+}
+
+/**
+ * Holds the keys pressed behind an Escape, or a press outside the popup, whose close the session has in flight, until C# has answered it.
+ * @param record The session.
+ * @param pressedIn The element the Escape was pressed in; `null` for a press outside.
+ * @param outside The event of a press outside.
+ */
+function holdKeysBehindClose(record: SessionRecord, pressedIn: Element | null, outside?: Event): void {
+  const doc = ownerDocument(record.floatingElement ?? pressedIn);
   const win = doc.defaultView;
   if (win === null) {
     return;
   }
-  let hold = escapeHolds.get(doc);
-  if (hold === undefined) {
-    hold = { doc, win, sessions: new Map(), keys: [], stops: [], answered: false };
-    escapeHolds.set(doc, hold);
-    const current = hold;
-    const onKeyDown = (keyEvent: KeyboardEvent): void => {
-      if (runBehindEscape.has(keyEvent) || !isBehindEscape(current, keyEvent)) {
-        return;
-      }
-      const kind = behindEscapeKindOf(keyEvent);
-      // A second Escape right behind the first is the dismissal's own, which knows the close in flight (ADR 04 Amendments
-      // 2026-12-02, 2026-12-04): it is the parent popup's, or dropped. A letter typed into a field is its text: in Base UI it
-      // meets the closing popup, and a Combobox's input opens it again with the text kept. Behind other keys each waits with
-      // them. A letter typed into a field still to get its text back from the close (setCloseWitness) waits too, and is typed
-      // onto that text, which Base UI gives back before the letter comes (the review's finding 2, ADR 04 Amendments 2026-12-21).
-      if (kind === 'pass' || (current.keys.length === 0 && (keyEvent.key === 'Escape' || (kind === 'keep' && isTypedLetter(keyEvent) && !awaitsOwnText(keyEvent))))) {
-        return;
-      }
-      if (kind === 'leave' || current.keys.length >= MAX_KEYS_BEHIND_ESCAPE) {
-        endEscapeHold(current);
-        return;
-      }
-      keyEvent.preventDefault();
-      keyEvent.stopImmediatePropagation();
-      current.keys.push({ key: keptKeyOf(keyEvent), up: false });
-    };
-    // The keyup of a held key goes with it: a native button's Space clicks on its keyup, and a list's item would hear it.
-    const onKeyUp = (keyEvent: KeyboardEvent): void => {
-      if (runBehindEscape.has(keyEvent)) {
-        return;
-      }
-      const held = current.keys.find(({ key, up }) => !up && key.code === keyEvent.code && key.key.toLowerCase() === keyEvent.key.toLowerCase());
-      if (held !== undefined) {
-        held.up = true;
-        keyEvent.preventDefault();
-        keyEvent.stopImmediatePropagation();
-      }
-    };
-    const onPress = (): void => endEscapeHold(current);
-    win.addEventListener('keydown', onKeyDown, true);
-    win.addEventListener('keyup', onKeyUp, true);
-    win.addEventListener('pointerdown', onPress, true);
-    hold.stops.push(() => {
-      win.removeEventListener('keydown', onKeyDown, true);
-      win.removeEventListener('keyup', onKeyUp, true);
-      win.removeEventListener('pointerdown', onPress, true);
-    });
+  const hold = escapeHoldAt(doc, win);
+  hold.beforeFocus = outside !== undefined && outside.type !== 'click' && (hold.sessions.size === 0 || hold.beforeFocus);
+  if (outside !== undefined) {
+    const pressed = getTarget(outside);
+    hold.outside = isElement(pressed) ? pressed : doc.body;
   }
-  if (hold.sessions.has(record)) {
+  // The Escape takes the open back: the keys behind it wait for the close instead.
+  const opening = hold.choices.findIndex((choice) => choice.opens === record);
+  if (opening >= 0) {
+    hold.choices.splice(opening, 1);
+  } else if (hold.sessions.has(record)) {
     return;
   }
-  hold.sessions.set(record, isElement(target) ? target : null);
+  hold.sessions.set(record, pressedIn);
   escapeHoldOfSession.set(record, hold);
   hold.answered = false;
 
-  const current = hold;
   const unsubscribe = subscribeCloseSettled(record, () => {
     if (record.closeLost) {
-      endEscapeHold(current);
+      endEscapeHold(hold);
     } else if (record.closeInFlight === null && record.closeAwaitingAnswer === null) {
-      settleEscapeHold(current, record);
+      settleEscapeHold(hold, record);
     }
   });
   hold.stops.push(unsubscribe);
 }
 
-// One closing session has its answer; once all have, the keys wait for the popups to go, and then for one more answer.
+// ADR 04 Amendments 2026-12-24, "the keys behind a choice": Base UI's list closes inside the Enter or the click that chooses, so the next
+// key meets the trigger. On Server it met the closing list and was lost, or chose there.
+/** The hold of the keys behind a choice. */
+export interface ChoiceHold {
+  /** Whether C# has still to answer the choice, or the popups' sessions to hear of the close it made. */
+  pending(): boolean;
+  /** Drops the keys: the choice was lost with the connection. A field keeps the text among them, but where `text` is `false`. */
+  drop(text?: boolean): void;
+}
+
+/** What a choice is still waiting for, and which keys start to wait behind it. */
+interface HeldChoice {
+  readonly pending: () => boolean;
+  readonly holds: (event: KeyboardEvent) => boolean;
+  /** The session a press opens, whose popup the keys are for; not set for a close. */
+  readonly opens?: SessionRecord | undefined;
+  /** Whether ArrowLeft and ArrowRight in a field wait too, as they can act in its list. */
+  readonly sideArrows?: boolean;
+  /** The element outside the popups that has the focus, whose keys wait as well: the filter of the menu around a submenu. */
+  readonly from?: Element | null;
+  /** Whether the keys wait for the script of a list, which holds none itself before. */
+  readonly list?: boolean;
+  /** The element the first key was pressed in. A field keeps the text among the keys that are dropped. */
+  readonly field?: Element | null;
+  /** The session whose popup had the focus, and no focus manager yet, as it closed: C# asks for the focus's return some tasks after the popup has gone. */
+  readonly returning?: SessionRecord | undefined;
+}
+
+/**
+ * Holds the keys pressed behind a choice that closes its popup, as behind an Escape, until C# has answered it and the popups it closed
+ * have ended. Where the popup stays open the keys go on in it.
+ * @param session The session of the popup the choice was made in; the choice of a submenu's item closes the menus around it too.
+ * @param pending Whether C# has still to answer the choice. Asked at each frame while a key waits.
+ * @returns The hold.
+ */
+export function holdKeysBehindChoice(session: InteractionSession, pending: () => boolean): ChoiceHold {
+  const around = sessionsAround(session as SessionRecord);
+  // On Server C# answers behind the renders of the close.
+  const returning = around.find((record) => record.channel?.synchronous === true && takesFocusAlong(record, ownerDocument(record.domReferenceElement)));
+  return holdBehindAnswer(around, { pending, holds: () => true, returning });
+}
+
+/**
+ * Where the focus is while the menu of a bar opens: in its popup, or still on its trigger, for a menu that a `Shift+Tab` closed and the
+ * focus on its trigger opened again in the same task.
+ * @param session The menu's session.
+ * @returns Which of the two, or `null` for a popup outside a bar.
+ */
+export function barMenuFocus(session: InteractionSession): 'popup' | 'trigger' | null {
+  const record = session as SessionRecord;
+  return !isBarMenu(record) ? null : record.opensInPlace ? 'trigger' : 'popup';
+}
+
+/**
+ * Holds the keys pressed behind one that closed a popup and gave the focus back to its trigger, from the first that `holds` names on: the
+ * popup is open until C# has answered.
+ * @param session The popup's session.
+ * @param pending Whether C# has still to answer the close.
+ * @param holds Whether a key on the trigger would meet the open popup.
+ * @returns The hold.
+ */
+export function holdKeysBehindReturn(session: InteractionSession, pending: () => boolean, holds: (event: KeyboardEvent) => boolean): ChoiceHold {
+  return holdBehindAnswer([session as SessionRecord], { pending, holds });
+}
+
+/**
+ * Holds the Tab that goes back right behind the one that left a popup, and the keys behind it, until the popup has closed.
+ * @param session The popup's session, with its close in flight.
+ * @param from The control the first Tab went to.
+ * @param backwards Whether the way back is a Shift+Tab.
+ */
+export function holdTabBackBehindLeave(session: InteractionSession, from: Element | null, backwards: boolean): void {
+  // ADR 04 Amendments 2026-12-26, "a Tab back into a popup that is about to close": Base UI's popup is gone, and the key goes to its trigger. On
+  // Server it met the guard of the closing popup, which took the focus with it.
+  if (from !== null) {
+    holdBehindAnswer([session as SessionRecord], { pending: () => isSessionCloseInFlight(session), holds: ({ key, shiftKey }) => key === 'Tab' && shiftKey === backwards, from });
+  }
+}
+
+/** A look for the popup of an open: whether it has found that C# renders none now, and what ends it. */
+interface PopupLook {
+  none: boolean;
+  readonly stop: () => void;
+}
+
+/** The frames in which WebAssembly, on the page's own thread, renders what an open renders. */
+const FRAMES_OF_AN_OPEN = 4;
+
+function endPopupLook(record: SessionRecord): void {
+  record.popupLook?.stop();
+  record.popupLook = null;
+}
+
+// Whether the open popup has still to take the focus. Before its focus manager is there, that is while its popup is on its way.
+function awaitsPopupFocus(record: SessionRecord, trigger: Element): boolean {
+  return record.initialFocusToCome?.() ?? (!record.keepsFocus && !hasNoPopup(record, trigger));
+}
+
+// ADR 04 Amendments 2026-12-29, "the keys behind a press that shows no popup yet": the application can render the popup only once its data is
+// there, and in Base UI the next key goes to the trigger meanwhile. The page shows the popup's portal with the open, and waits for its script and
+// what comes in it. With neither the portal nor the popup, C# is asked as often as the popup's own round trips take, once a key waits.
+function hasNoPopup(record: SessionRecord, trigger: Element): boolean {
+  const doc = ownerDocument(trigger);
+  if (hasPopup(record) || showsPopupToCome(rootsAround(doc, trigger), record.floatingId)) {
+    endPopupLook(record);
+    return false;
+  }
+  if (record.popupLook === null && record.channel !== null && (escapeHolds.get(doc)?.keys.length ?? 0) > 0) {
+    const look: PopupLook = { none: false, stop: afterOpenRenders(record.channel, ownerWindow(trigger), () => (look.none = true)) };
+    record.popupLook = look;
+  }
+  return record.popupLook?.none === true;
+}
+
+function hasPopup({ floatingElement }: SessionRecord): boolean {
+  return floatingElement !== null && showsPopup(floatingElement);
+}
+
+// Whether a look has found no popup, and none has come since.
+function isWithoutPopup(record: SessionRecord): boolean {
+  return record.popupLook?.none === true && !hasPopup(record);
+}
+
+// Whether the element of a popup's floating handle shows the popup: a Positioner is there without its Popup where the application has not rendered
+// that yet. A Dialog's element is the popup itself, with something in it or not.
+function showsPopup(floating: Element): boolean {
+  return floating.childElementCount > 0 || floating.getAttribute('role') !== 'presentation';
+}
+
+// Where a popup can be: on the page, or in its trigger's shadow root.
+function rootsAround(doc: Document, trigger: Element | null): readonly ParentNode[] {
+  return trigger === null ? [doc] : [doc, trigger.getRootNode() as ParentNode];
+}
+
+function findPopup(roots: readonly ParentNode[], floatingId: string | undefined): Element | null {
+  return floatingId === undefined ? null : (roots.map((root) => root.querySelector(`[id="${CSS.escape(floatingId)}"]`)).find((popup) => popup !== null) ?? null);
+}
+
+// The popup of a session, also before its handle has attached.
+function popupOf(record: SessionRecord, doc: Document): Element | null {
+  return record.floatingElement ?? findPopup(rootsAround(doc, record.domReferenceElement), record.floatingId);
+}
+
+function showsPopupToCome(roots: readonly ParentNode[], floatingId: string | undefined): boolean {
+  return findPopup(roots, floatingId) !== null || roots.some((root) => Array.from(root.querySelectorAll(`[${PORTAL_ATTRIBUTE}]`)).some((portal) => !(PORTAL_STATE in portal)));
+}
+
+function afterOpenRenders(channel: TwinChannel, win: Window, callback: () => void): () => void {
+  if (!channel.synchronous) {
+    return channel.whenAnswering(callback, true);
+  }
+  let frames = 0;
+  let frame = 0;
+  const next = (): void => {
+    frames += 1;
+    if (frames === FRAMES_OF_AN_OPEN) {
+      callback();
+    } else {
+      frame = win.requestAnimationFrame(next);
+    }
+  };
+  frame = win.requestAnimationFrame(next);
+  return () => win.cancelAnimationFrame(frame);
+}
+
+// ADR 04 Amendments 2026-12-24, "the keys behind the press that opens a dialog": Base UI's popup is open from the press's commit and takes
+// the focus a frame later, so the next key meets it. On Server it met the trigger, and a Tab left for the page's next control, where an
+// Enter pressed it; on WebAssembly too while the page's first popup loads its scripts. A list's trigger holds such keys itself (`composite`).
+function holdKeysBehindOpening(record: SessionRecord, asked: () => boolean, trigger: Element): void {
+  // ADR 04 Amendments 2026-12-25, "a focus that is in the popup already": it stays there, as in Base UI, so no focus is waited for.
+  const isFocusInside = (): boolean => record.open && contains(record.floatingElement, activeElement(ownerDocument(trigger)));
+  const awaitsFocus = (): boolean => sessions.get(record.token) === record && record.open && !isFocusInside() && awaitsPopupFocus(record, trigger);
+  if (isBeforeList(trigger) && !isTypeableElement(trigger)) {
+    // The list can be there while its popup has still to take the focus. A Combobox's input has the focus before the trigger's own handle has
+    // come, and holds its keys itself.
+    const awaitsTrigger = (): boolean => !(fieldTriggers.has(trigger) && isFocusInside()) && awaitsList(record, trigger);
+    holdBehindAnswer([record], { pending: () => awaitsTrigger() || awaitsFocus(), holds: (event) => event.key !== 'Escape', opens: record, list: true });
+    return;
+  }
+  const opensField = fieldSubmenuTriggers.has(trigger);
+  if (!opensField && (!trigger.hasAttribute(CLICK_TRIGGER_ATTRIBUTE) || ['menu', 'listbox'].includes(trigger.getAttribute('aria-haspopup') ?? ''))) {
+    return;
+  }
+  const pending = (): boolean => (sessions.get(record.token) === record && asked()) || awaitsFocus();
+  // The dismissal counts the popup as open for an Escape (`isOpenForDismissal`).
+  holdBehindAnswer([record], { pending, holds: (event) => event.key !== 'Escape' && !isFocusInside(), opens: record, from: opensField ? activeElement(ownerDocument(trigger)) : null });
+}
+
+// ADR 04 Amendments 2026-12-25, "the keys behind the one that opens a filterable submenu": its input takes the focus, so they are its.
+const fieldSubmenuTriggers = new WeakSet<Element>();
+
+/**
+ * Notes that a submenu's trigger opens a popup whose field takes the focus.
+ * @param trigger The trigger.
+ * @returns Takes it back.
+ */
+export function noteFieldSubmenuTrigger(trigger: Element): () => void {
+  fieldSubmenuTriggers.add(trigger);
+  return () => fieldSubmenuTriggers.delete(trigger);
+}
+
+/**
+ * Holds the keys pressed behind the one that opens a submenu with a field, until the field has the focus.
+ * @param session The submenu's session.
+ * @param trigger The submenu's trigger.
+ * @param asked Whether C# has still to answer, with the renders its answer makes.
+ * @param shown Whether the page shows the submenu open, which its session can hear of later; an open the application declined it never does.
+ * @returns The hold.
+ */
+export function holdKeysBehindSubmenuOpen(session: InteractionSession, trigger: Element, asked: () => boolean, shown: () => boolean): ChoiceHold {
+  const record = session as SessionRecord;
+  const pending = (): boolean =>
+    sessions.get(record.token) === record && (asked() || (record.open ? awaitsPopupFocus(record, trigger) : shown()));
+  return holdBehindAnswer([record], { pending, holds: () => true, opens: record, sideArrows: true, from: activeElement(ownerDocument(trigger)) });
+}
+
+// ADR 04 Amendments 2026-12-24, "the keys behind a press that closes the popup": Base UI's popup is closed from the press's commit, so an
+// arrow behind it opens a list again. On Server it met the popup that was still open, or whose open had only come, and was lost with it.
+function holdKeysBehindClosing(record: SessionRecord, number: number, trigger: Element): void {
+  if (trigger.hasAttribute(CLICK_TRIGGER_ATTRIBUTE)) {
+    holdBehindAnswer([record], { pending: () => sessions.get(record.token) === record && record.inFlight?.number === number, holds: () => true });
+  }
+}
+
+// ADR 04 Amendments 2026-12-24, "the keys behind a letter in a menu's filter": they ran on the items from before the letter.
+/**
+ * Holds a key pressed in a popup's field that acts on items C# has still to render, and every key behind it, until it has.
+ * @param session The popup's session.
+ * @param event The key's keydown, which goes no further.
+ * @param pending Whether C# has still to render them.
+ * @param list Whether the keys wait for the script of a list, which holds none itself before.
+ * @returns The hold.
+ */
+export function holdKeysFrom(session: InteractionSession, event: KeyboardEvent, pending: () => boolean, list = false): ChoiceHold {
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  return holdFromField(session as SessionRecord, getTarget(event) as Element, { key: keptKeyOf(event), up: runBehindEscape.has(event) }, pending, list);
+}
+
+/**
+ * Holds a text no key typed, such as a paste, as `holdKeysFrom` holds a key.
+ * @param session The popup's session.
+ * @param field The field it goes into.
+ * @param text The text, as `keptTextOf` keeps it.
+ * @param pending Whether C# has still to render the items.
+ * @returns The hold.
+ */
+export function holdTextFrom(session: InteractionSession, field: Element, text: HeldKeptKey, pending: () => boolean): ChoiceHold {
+  return holdFromField(session as SessionRecord, field, text, pending, false);
+}
+
+function holdFromField(record: SessionRecord, field: Element, first: HeldKeptKey, pending: () => boolean, list: boolean): ChoiceHold {
+  const held = holdBehindAnswer([record], { pending, holds: () => true, sideArrows: true, list, field });
+  escapeHolds.get(ownerDocument(field))?.keys.push(first);
+  return held;
+}
+
+/**
+ * Says whether the initial focus of the session's popup is still to come, for the keys that wait for it.
+ * @param session The session.
+ * @param toCome Whether it is, asked while a key waits.
+ * @param open Whether the popup is open; a closed one has said nothing yet.
+ */
+export function noteInitialFocus(session: InteractionSession, toCome: () => boolean, open: boolean): void {
+  const record = session as SessionRecord;
+  if (open) {
+    const first = record.initialFocusToCome === null;
+    record.initialFocusToCome = toCome;
+    if (first) {
+      record.events.emit(FOCUS_MANAGED_EVENT);
+    }
+  } else if (record.initialFocusToCome === toCome) {
+    record.initialFocusToCome = null;
+  }
+}
+
+/**
+ * Takes the note of the element of the session's popup that lost the focus to the page, as a press on a backdrop makes it, before the
+ * popup's focus manager was there to see it (ADR 04 Amendments 2026-12-25).
+ * @param session The session.
+ * @returns The element, or `null`.
+ */
+export function takeFocusLostBefore(session: InteractionSession): Element | null {
+  const record = session as SessionRecord;
+  const element = record.focusLost;
+  record.focusLost = null;
+  return element;
+}
+
+/**
+ * Takes the note of the element that had the focus as the person first pressed in the session's popup, before the popup's focus manager
+ * was there to see it (ADR 04 Amendments 2026-12-25).
+ * @param session The session.
+ * @returns The element, or `null`.
+ */
+export function takeFocusBeforePress(session: InteractionSession): Element | null {
+  const record = session as SessionRecord;
+  const element = record.focusBeforePress;
+  record.focusBeforePress = null;
+  return element;
+}
+
+/** The session event of a focus manager that takes over the initial focus of the open popup. */
+export const FOCUS_MANAGED_EVENT = 'focusmanaged';
+
+/**
+ * Whether a press has opened the popup and no focus manager has attached yet to move the focus into it: the trigger still has it.
+ * @param session The session.
+ * @param isSubmenu Whether the popup belongs to another menu, or to a menu bar, whose menus take the focus.
+ * @returns `true` until the manager attaches.
+ */
+export function awaitsFocusManager(session: InteractionSession, isSubmenu: boolean): boolean {
+  const record = session as SessionRecord;
+  return record.open && (!isSubmenu || isBarMenu(record)) && record.initialFocusToCome === null && !record.keepsFocus && isClickLikeOpenEvent(openEventOf(record)?.type, false);
+}
+
+/**
+ * Whether a press has opened the popup and its focus manager is there, but has still to move the focus into it: the trigger still has it.
+ * @param session The session.
+ * @param isSubmenu Whether the popup belongs to another menu, or to a menu bar, whose menus take the focus.
+ * @returns `true` until the focus moves.
+ */
+export function awaitsInitialFocus(session: InteractionSession, isSubmenu: boolean): boolean {
+  const record = session as SessionRecord;
+  return record.open && (!isSubmenu || isBarMenu(record)) && record.initialFocusToCome?.() === true && isClickLikeOpenEvent(openEventOf(record)?.type, false);
+}
+
+function holdBehindAnswer(closing: readonly SessionRecord[], choice: HeldChoice): ChoiceHold {
+  const record = closing[0]!;
+  const doc = ownerDocument(record.floatingElement ?? record.domReferenceElement);
+  const win = doc.defaultView;
+  if (win === null) {
+    return { pending: choice.pending, drop: () => {} };
+  }
+  const hold = escapeHoldAt(doc, win);
+  for (const around of closing) {
+    if (!hold.sessions.has(around)) {
+      hold.sessions.set(around, null);
+      escapeHoldOfSession.set(around, hold);
+    }
+  }
+  hold.answered = false;
+  // A popup the application took away has let go of its session, and its answer may never come: nothing is left to wait for.
+  // The session hears of the close a round trip after the page shows it. A list without a popup has none to show, nor has a popup not rendered yet.
+  const underWay = (): boolean =>
+    (sessions.get(record.token) === record && choice.pending()) || closing.some((around) => sessions.get(around.token) === around && around.open && !around.inline && !isWithoutPopup(around) && around.floatingElement?.matches(PART_OPEN_SELECTOR) !== true);
+  hold.choices.push({ ...choice, pending: underWay });
+  let frame = 0;
+  const look = (): void => {
+    if (escapeHolds.get(doc) !== hold || hold.answered) {
+      return;
+    }
+    if (hold.keys.length > 0) {
+      settleEscapeHold(hold, record);
+    } else if (!hold.choices.some((other) => other.pending()) && !holdsBehindClose(hold) && isCloseEnded(record, doc, activeElement(doc))) {
+      // Nothing was pressed meanwhile, not even an Escape.
+      endEscapeHold(hold);
+      return;
+    }
+    frame = win.requestAnimationFrame(look);
+  };
+  frame = win.requestAnimationFrame(look);
+  hold.stops.push(() => win.cancelAnimationFrame(frame));
+  // The connection can have taken the choice or its answer.
+  if (record.channel !== null) {
+    hold.stops.push(record.channel.whenAnswering(() => endEscapeHold(hold)));
+  }
+  return { pending: underWay, drop: (text) => endEscapeHold(hold, false, text) };
+}
+
+/**
+ * A popup's session and those of the popups around it, outwards.
+ * @param session The session.
+ * @returns The sessions.
+ */
+export function popupsAround(session: InteractionSession): readonly InteractionSession[] {
+  return sessionsAround(session as SessionRecord);
+}
+
+function sessionsAround(record: SessionRecord): SessionRecord[] {
+  const around: SessionRecord[] = [];
+  for (let current: SessionRecord | undefined = record; current !== undefined && !around.includes(current); current = current.parentToken === null ? undefined : sessions.get(current.parentToken)) {
+    around.push(current);
+  }
+  return around;
+}
+
+/**
+ * Whether an element is in a popup nested in another one, at any depth: what bubbles there in Base UI's component tree reaches the outer popup.
+ * @param session The outer popup's session.
+ * @param element The element.
+ * @returns Whether it is.
+ */
+export function isInNestedPopup(session: InteractionSession, element: Element): boolean {
+  for (const nested of sessions.values()) {
+    if (nested !== session && contains(nested.floatingElement, element) && sessionsAround(nested).includes(session as SessionRecord)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether an element belongs to a popup or to one around it: it is in the portal of one, where its backdrop is too, or in its trigger,
+ * or it is another trigger of the menu bar.
+ * @param session The popup's session.
+ * @param element The element.
+ * @returns Whether it does.
+ */
+export function isInPopupTree(session: InteractionSession, element: Element): boolean {
+  return sessionsAround(session as SessionRecord).some(
+    (around) => contains(closest(around.floatingElement, `[${PORTAL_ATTRIBUTE}]`) ?? around.floatingElement, element) || contains(around.domReferenceElement, element) || around.triggerElements.hasElement(element) || (isBarMenu(around) && isOnBarTrigger(around, element)),
+  );
+}
+
+let waitsBehindChoice: (target: Element) => boolean = () => false;
+
+/**
+ * Names what tells whether a press on an element waits behind a choice (`held-press`).
+ * @param waits Tells whether it does now.
+ */
+export function setWaitsBehindChoice(waits: (target: Element) => boolean): void {
+  waitsBehindChoice = waits;
+}
+
+/** A kept key, and whether its keyup came. */
+export interface HeldKeptKey {
+  readonly key: KeptKey;
+  up: boolean;
+}
+
+/**
+ * The keys that wait behind a choice in a document, for a press that comes after them.
+ * @param doc The document.
+ * @returns `null` when none waits. Once none does any more, `dropped` tells whether they were dropped instead of run.
+ */
+export function keysBehindChoice(doc: Document): { readonly dropped: boolean } | null {
+  const hold = escapeHolds.get(doc);
+  return hold !== undefined && hold.choices.length > 0 && hold.keys.length > 0 ? hold.fate : null;
+}
+
+// ADR 04 Amendments 2026-12-24, "what waits runs in the order it was made": in Base UI a popup is closed once the key that closes it is over, and a press
+// behind that key meets what lies under the popup.
+/**
+ * Whether the keys before a press have still to act: a popup closes, and the page still shows it open, keys wait for its close, or a Tab
+ * is on its way out of it.
+ * @param doc The document.
+ * @returns Whether the press waits.
+ */
+export function isClosingIn(doc: Document): boolean {
+  // A Tab leaves a popup through its focus guard, which passes the focus on, and asks for the close, some milliseconds later.
+  if ((escapeHolds.get(doc)?.keys.length ?? 0) > 0 || activeElement(doc)?.hasAttribute(FOCUS_GUARD_ATTRIBUTE) === true) {
+    return true;
+  }
+  return [...sessions.values()].some((record) => record.floatingElement !== null && ownerDocument(record.floatingElement) === doc && isClosing(record));
+}
+
+/**
+ * Whether an element is in a popup that `isClosingIn` tells of: a press there comes behind that close.
+ * @param target The element.
+ * @returns Whether it is.
+ */
+export function isInClosingPopup(target: Element): boolean {
+  return [...sessions.values()].some((record) => contains(record.floatingElement, target) && isClosing(record));
+}
+
+// Whether the page shows a popup that is about to close, or that C# has closed: one it has not closed shows ahead of the update that opens it. A
+// close that the dialog of a lost connection brought about comes behind nothing the person did, who sees the popup again once the dialog has
+// gone, and can press an item of it.
+function isClosing(record: SessionRecord): boolean {
+  const { closeInFlight, ending, floatingElement, open } = record;
+  return floatingElement?.isConnected === true && (open ? awaitsClose(record) && closeInFlight?.byConnectionDialog !== true : ending && floatingElement.matches(PART_OPEN_SELECTOR));
+}
+
+/**
+ * Lets a key a module runs again go ahead of the keys that wait: it was pressed before them.
+ * @param event The new keydown, before it is dispatched.
+ */
+export function runAheadOfHeldKeys(event: KeyboardEvent): void {
+  runBehindEscape.add(event);
+}
+
+/**
+ * Whether an event is a held key run again.
+ * @param event The event.
+ * @returns Whether it is.
+ */
+export function isHeldKeyRun(event: Event): boolean {
+  return runBehindEscape.has(event) || runKept.has(event);
+}
+
+/**
+ * Puts kept keys behind the Escape or the choice one before them made, when it is under way.
+ * @param doc The document.
+ * @param keys The keys.
+ * @returns Whether they wait there.
+ */
+export function keepBehindEscape(doc: Document, keys: readonly HeldKeptKey[]): boolean {
+  const hold = escapeHolds.get(doc);
+  if (hold !== undefined) {
+    handOver(hold, keys);
+  }
+  return hold !== undefined;
+}
+
+// Whether a press before the keys opens a popup, which has still to take the focus.
+function opensPopup(hold: EscapeHold): boolean {
+  return hold.choices.some((choice) => choice.opens !== undefined && choice.pending());
+}
+
+// Hands a hold the keys behind the one that started it. The repeats of a key that opened a popup would press what the popup focuses.
+function handOver(hold: EscapeHold, keys: readonly HeldKeptKey[]): void {
+  hold.keys.push(...(opensPopup(hold) ? keys.filter(({ key }) => !key.repeat) : keys));
+}
+
+// One closing session has its answer; once all have, the keys wait for the popups to go.
 function settleEscapeHold(hold: EscapeHold, record: SessionRecord): void {
   if (escapeHolds.get(hold.doc) !== hold || hold.answered) {
     return;
   }
   hold.sessions.set(record, null);
-  const waiting = [...hold.sessions.keys()].some(
-    (session) => sessions.get(session.token) === session && (session.closeInFlight !== null || session.closeAwaitingAnswer !== null),
-  );
-  if (!waiting) {
+  if (!holdsBehindClose(hold) && !hold.choices.some((choice) => choice.pending())) {
     hold.answered = true;
     awaitCloseBehindEscape(hold);
   }
+}
+
+// ADR 04 Amendments 2026-12-26, "the keys behind an Escape the application refuses": Base UI's popup is there for that Escape and stays, and the
+// next key meets it. On Server the Escape can come before the popup, or before it has taken the focus: the keys behind it wait for that.
+function isBeforeFocusOf(hold: EscapeHold, tab: KeyboardEvent): boolean {
+  // From the page's last control only the browser's own Tab leaves the page.
+  return [...hold.sessions.keys()].some(awaitsFocusOf) && nextTabStop(getTarget(tab) as HTMLElement, false) !== null;
+}
+
+function awaitsFocusOf(record: SessionRecord): boolean {
+  const trigger = record.listOpen ?? record.pressOpen?.trigger ?? record.domReferenceElement;
+  if (trigger === null || isTypeableElement(trigger) || contains(record.floatingElement, activeElement(ownerDocument(trigger)))) {
+    return false;
+  }
+  if (!record.open) {
+    return record.openTakenBack;
+  }
+  const isSubmenu = record.parentToken !== null && !isBarMenu(record);
+  return (record.initialFocusToCome !== null || (!isSubmenu && isClickLikeOpenEvent(openEventOf(record)?.type, false))) && awaitsPopupFocus(record, trigger);
 }
 
 // Whether a session's close has ended on the page: C# canceled it, or the popup is gone or hidden, after its exit animation,
@@ -3223,54 +4626,36 @@ function isCloseEnded(record: SessionRecord, doc: Document, focused: Element | n
   }
   if (record.open) {
     // An Escape that took an open back closes it after it commits: the open that came is not the close canceled.
-    return !record.openTakenBack;
+    return !record.openTakenBack && !awaitsFocusOf(record);
   }
-  const floating = record.floatingElement ?? (record.floatingId ? doc.getElementById(record.floatingId) : null);
+  const roots = rootsAround(doc, record.domReferenceElement);
+  const floating = popupOf(record, doc);
   if (floating === null || !floating.isConnected) {
     // The review of 2026-12-20, finding 1: a Combobox's positioner lets go of its floating handle in the close's commit, and
-    // C# keeps the popup mounted through its exit animation, which the session's `mounted` and `ending` say.
-    return !record.mounted && !record.ending && fieldsSawEnd(record);
+    // C# keeps the popup mounted through its exit animation, which the session's `mounted` and `ending` say. One the application
+    // never rendered has no exit (ADR 04 Amendments 2026-12-29, "the keys behind a press that shows no popup yet"), and stays `mounted`.
+    return (!record.mounted && !record.ending) || (!record.shown && !showsPopupToCome(roots, record.floatingId));
   }
-  return closest(floating, '[hidden]') !== null && !contains(floating, focused) && fieldsSawEnd(record);
+  return !showsPopup(floating) || (closest(floating, '[hidden]') !== null && !contains(floating, focused));
 }
 
-/**
- * Tells what a field named by `setCloseWitness` says, for the tests.
- * @param element The field.
- * @returns Whether it saw the end, or `undefined` when it is not named.
- */
-export function closeWitnessSawEndForTest(element: Element): boolean | undefined {
-  for (const { element: named, sawEnd } of closeWitnesses) {
-    if (named === element) {
-      return sawEnd();
-    }
-  }
-  return undefined;
+// Whether a popup that closes now has the focus, and no focus manager that returns it in the task that takes the popup away.
+function takesFocusAlong(record: SessionRecord, doc: Document): boolean {
+  return record.initialFocusToCome === null && !record.keepsFocus && contains(popupOf(record, doc), activeElement(doc));
 }
 
-// Whether the field a key types into is still to get its text back from a close (the review's finding 2, 2026-12-21).
-function awaitsOwnText(event: KeyboardEvent): boolean {
-  const target = getTarget(event);
-  for (const { element, sawEnd, textAtClose } of closeWitnesses) {
-    if (element === target && textAtClose() && !sawEnd()) {
-      return true;
-    }
-  }
-  return false;
+// Whether the field a key goes to holds it itself: every Escape the hold is for closed that field's own popup.
+function isHeldByField(hold: EscapeHold, event: KeyboardEvent): boolean {
+  const target = getTarget(event) as Element | null;
+  return (
+    target !== null &&
+    !hold.choices.some(({ list }) => list === true) &&
+    ownKeyHolds.get(target)?.() === true &&
+    [...hold.sessions.keys()].every((record) => record.domReferenceElement === target || record.triggerElements.hasElement(target))
+  );
 }
 
-// Whether every field that gets its text back after the session's popup has ended (a Combobox's input) has had that update.
-function fieldsSawEnd(record: SessionRecord): boolean {
-  for (const { element, sawEnd } of closeWitnesses) {
-    if ((record.domReferenceElement === element || record.triggerElements.hasElement(element)) && !sawEnd()) {
-      return false;
-    }
-  }
-  return true;
-}
-
-// Waits for every closed popup to end on the page, then runs the keys: the render that ends it also gives a Combobox's input
-// back its text, in the same batch. A popup that has not ended by the channel's bound (its removal lost with the connection,
+// Waits for every closed popup to end on the page, then runs the keys. A popup that has not ended by the channel's bound (its removal lost with the connection,
 // or one the application keeps shown) drops them.
 function awaitCloseBehindEscape(hold: EscapeHold): void {
   if (escapeHolds.get(hold.doc) !== hold) {
@@ -3279,6 +4664,14 @@ function awaitCloseBehindEscape(hold: EscapeHold): void {
   const records = [...hold.sessions.keys()];
   const channel = records.find((record) => record.channel !== null)?.channel ?? null;
   let ended = false;
+  let framesOnPage = 0;
+  // ADR 04 Amendments 2026-12-30, "the keys behind one that closes a list, among those it held": the popup has gone, and the focus it had is on
+  // its way back to the trigger. The keys would be the page's. It may never come back (an application that wants none), so they wait as long as on
+  // a focus guard.
+  const awaitsReturn = (focused: Element | null): boolean =>
+    (focused === null || focused === hold.doc.body) &&
+    hold.choices.some(({ returning }) => returning !== undefined && sessions.get(returning.token) === returning) &&
+    (framesOnPage += 1) <= MAX_GUARD_FRAMES;
   const end = (): void => {
     if (ended || escapeHolds.get(hold.doc) !== hold) {
       return;
@@ -3288,10 +4681,11 @@ function awaitCloseBehindEscape(hold: EscapeHold): void {
   };
   const check = (): boolean => {
     const focused = activeElement(hold.doc);
-    if (records.every((record) => isCloseEnded(record, hold.doc, focused))) {
+    if (records.every((record) => isCloseEnded(record, hold.doc, focused)) && !awaitsTypeahead(focused) && !awaitsReturn(focused)) {
       end();
       return true;
     }
+    editInFadingPopup(hold, focused);
     return false;
   };
   if (check()) {
@@ -3299,6 +4693,8 @@ function awaitCloseBehindEscape(hold: EscapeHold): void {
   }
   let frame = 0;
   const next = (): void => {
+    // Another popup closes behind this one, by a second Escape for example. Its answer starts a wait for all of them.
+    ended ||= !hold.answered;
     if (!ended && escapeHolds.get(hold.doc) === hold && !check()) {
       frame = hold.win.requestAnimationFrame(next);
     }
@@ -3333,11 +4729,13 @@ function releaseEscapeHold(record: SessionRecord): void {
 
 // Ends the hold and drops what it holds. The keyup of a held key still pressed is swallowed when it comes: the key ran with
 // its keyup, or never reached the page.
-function endEscapeHold(hold: EscapeHold): void {
+function endEscapeHold(hold: EscapeHold, runs = false, text = true): void {
   if (escapeHolds.get(hold.doc) === hold) {
     escapeHolds.delete(hold.doc);
   }
   const pressed = hold.keys.filter(({ up }) => !up).map(({ key }) => key);
+  const typed = runs || !text ? [] : typedInField(hold);
+  hold.fate.dropped = hold.keys.length > 0 && !runs;
   hold.keys.length = 0;
   for (const stop of hold.stops.splice(0)) {
     stop();
@@ -3345,6 +4743,20 @@ function endEscapeHold(hold: EscapeHold): void {
   if (pressed.length > 0) {
     swallowKeyUps(hold.win, pressed);
   }
+  runInOrder(hold.doc, typed);
+}
+
+// What runs among a field's keys chooses, submits or closes: too late for that, with the rest of the keys dropped.
+const ACTS_ON_LIST: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'PageUp', 'PageDown', 'Enter', 'Escape']);
+
+// ADR 04 Amendments 2026-12-25, "a text behind a key that waits for the list": the keys that edit the field, and a Tab with the text behind it,
+// as far as the person is still there. In Base UI none of them waits for anything.
+function typedInField(hold: EscapeHold): KeptKey[] {
+  const field = hold.choices.find((choice) => choice.field != null)?.field;
+  if (field == null || !isTypeableElement(field) || activeElement(hold.doc) !== field || isInClosingPopup(field)) {
+    return [];
+  }
+  return hold.keys.map(({ key }) => key).filter(({ key }) => !ACTS_ON_LIST.has(key));
 }
 
 /**
@@ -3354,7 +4766,8 @@ function endEscapeHold(hold: EscapeHold): void {
  * @param keys The keys still down.
  */
 export function swallowKeyUps(win: Window, keys: KeptKey[]): void {
-  const pending = [...keys];
+  // A key held until it repeats is let go once.
+  const pending = keys.filter((key, index) => keys.findIndex(({ code, key: name }) => code === key.code && name === key.key) === index);
   const stop = (): void => {
     win.removeEventListener('keyup', onKeyUp, true);
     win.removeEventListener('blur', stop);
@@ -3380,55 +4793,169 @@ export function swallowKeyUps(win: Window, keys: KeptKey[]): void {
 
 // Runs the held keys on the element with the focus, in order, each a microtask after the one before, as a menu bar moves the
 // focus a microtask after its key. A key that starts another hold (an Escape that closes the next popup) hands it the keys
-// after it.
+// after it. So does one that closed a popup at once, as WebAssembly's do: at typing speed the popup has gone by the next key, and has
+// given a Combobox's input its text back (ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script").
 function runKeysBehindEscape(hold: EscapeHold): void {
   if (escapeHolds.get(hold.doc) !== hold) {
     return;
   }
   const keys = hold.keys.map(({ key }) => key);
-  endEscapeHold(hold);
+  endEscapeHold(hold, true);
+  runInOrder(hold.doc, keys, hold.outside);
+}
+
+function runInOrder(doc: Document, keys: KeptKey[], pressed: Element | null = null): void {
   const next = (): void => {
-    const later = escapeHolds.get(hold.doc);
+    const later = escapeHolds.get(doc);
     if (later !== undefined) {
-      later.keys.push(...keys.splice(0).map((key) => ({ key, up: true })));
+      handOver(later, keys.splice(0).map((key) => ({ key, up: true })));
       return;
     }
     const key = keys.shift();
     if (key !== undefined) {
-      runKeyBehindEscape(hold.doc, key);
+      const run = (): void => runKeyBehindEscape(doc, key, pressed);
+      if (keys.length > 0) {
+        runBeforeKeys(doc, run);
+      } else {
+        run();
+      }
       queueMicrotask(next);
     }
   };
   next();
 }
 
+/**
+ * Runs keys a list held on the element that has the focus, in order: those behind a Tab that has left the list.
+ * @param doc The document.
+ * @param events The keydowns, in the order they were pressed.
+ */
+export function runKeysAtFocus(doc: Document, events: readonly KeyboardEvent[]): void {
+  runInOrder(doc, events.map(keptKeyOf));
+}
+
+/**
+ * Runs a key that waited, with others behind it. On WebAssembly it can close a popup at once: those behind it then wait for the end of that close,
+ * in the hold it starts (`holdBehindEscape`).
+ * @param doc The document.
+ * @param run Runs the key.
+ */
+export function runBeforeKeys(doc: Document, run: () => void): void {
+  const open = [...sessions.values()].filter((record) => record.open && popupOf(record, doc)?.ownerDocument === doc);
+  const focused = open.filter((record) => takesFocusAlong(record, doc));
+  run();
+  const closing = open.filter((record) => !record.open && sessions.get(record.token) === record);
+  if (closing.length > 0 && !escapeHolds.has(doc)) {
+    holdBehindAnswer(closing, { pending: () => false, holds: () => true, returning: closing.find((record) => focused.includes(record)) });
+  }
+}
+
+/**
+ * Runs kept keys on the element that has the focus as each comes, a Tab with its move.
+ * @param doc The document.
+ * @param keys The keys, in the order they were pressed.
+ */
+export function runKeptKeysAtFocus(doc: Document, keys: readonly KeptKey[]): void {
+  runInOrder(doc, [...keys]);
+}
+
+// Where the browser's Tab goes from an element; `focus-manager`, which imports this module, knows the page's order.
+let nextTabStop: (from: HTMLElement, backwards: boolean) => HTMLElement | SVGElement | null = () => null;
+
+/**
+ * Sets what finds the control a Tab that is run again goes to.
+ * @param next Finds it from an element, the one before it when `backwards`; `null` where the browser's Tab leaves the page.
+ */
+export function setNextTabStop(next: (from: HTMLElement, backwards: boolean) => HTMLElement | SVGElement | null): void {
+  nextTabStop = next;
+}
+
+/** The most frames the keys behind a Tab wait on a focus guard, and those behind an Escape for the return of the focus. */
+const MAX_GUARD_FRAMES = 30;
+
+/**
+ * Moves the focus from an element as the browser's Tab does, for one that is run again. A modal popup's focus guard sends the focus on a
+ * frame later, so the keys behind the Tab wait there (`keepBehindEscape`, `holdBehindEscape`).
+ * @param from The element.
+ * @param backwards Whether it is Shift+Tab.
+ */
+export function moveByTab(from: HTMLElement, backwards: boolean): void {
+  const next = nextTabStop(from, backwards);
+  next?.focus();
+  const doc = ownerDocument(from);
+  if (next instanceof HTMLInputElement && activeElement(doc) === next && isTypeableElement(next)) {
+    next.select();
+  }
+  const guard = activeElement(doc);
+  if (guard?.hasAttribute(FOCUS_GUARD_ATTRIBUTE) !== true || escapeHolds.has(doc)) {
+    return;
+  }
+  const win = ownerWindow(from);
+  const hold = escapeHoldAt(doc, win);
+  hold.guard = guard;
+  hold.answered = true;
+  let frames = 0;
+  const look = (): void => {
+    if (escapeHolds.get(doc) !== hold) {
+      return;
+    }
+    if (activeElement(doc) !== guard) {
+      runKeysBehindEscape(hold);
+    } else if ((frames += 1) === MAX_GUARD_FRAMES) {
+      endEscapeHold(hold);
+    } else {
+      win.requestAnimationFrame(look);
+    }
+  };
+  win.requestAnimationFrame(look);
+}
+
 // One held key, as a keydown and a keyup on the focused element, with the default action a typed key has: an edit or an
-// implicit submission in a field, a click of a button or a link on Enter, and of a native button on Space.
+// implicit submission in a field, a click of a button or a link on Enter, and of a native button on Space, and the move of a Tab.
 /**
  * Runs a held key on the element that has the focus, as a keydown and a keyup with the default action of a typed key; the
  * hold of the keys behind an Escape never holds it again. Issue 547: also the keys behind a press that waited for a Select's
  * choice (`select`).
  * @param doc The document.
  * @param key The key.
+ * @param pressed What the person pressed before it: with the focus on the page, the browser's Tab goes on from there.
  */
-export function runKeyBehindEscape(doc: Document, key: KeptKey): void {
+export function runKeyBehindEscape(doc: Document, key: KeptKey, pressed: Element | null = null): void {
   const focused = activeElement(doc);
   const target = isHTMLElement(focused) ? focused : doc.body;
+  // No key made this text, which can come from the clipboard: no one hears of one.
+  if (key.pasted !== undefined) {
+    if (takesText(target)) {
+      insertText(target, key.pasted);
+    }
+    return;
+  }
+  // A Space held down until it repeats presses once, on its keyup; only a field takes each repeat, as text.
+  if (key.repeat && key.key === ' ' && !takesText(target)) {
+    return;
+  }
   const init: KeyboardEventInit = { ...key, bubbles: true, cancelable: true, composed: true };
   const down = new (ownerWindow(target).KeyboardEvent)('keydown', init);
   runBehindEscape.add(down);
+  endCloseTask();
   const runs = target.dispatchEvent(down);
-  if (runs && isTypeableElement(target)) {
-    runKeyDefault(target, key);
-  } else if (runs && key.key === 'Enter' && (isButtonElement(target) || isValidLinkElement(target))) {
+  if (runs && key.key === 'Tab') {
+    moveByTab(target === doc.body && isHTMLElement(pressed) ? pressed : target, key.shiftKey);
+  } else if (runs && key.key === 'Enter' && (isNativeButton(target) || isDetailsSummary(target) || isButtonElement(target) || isValidLinkElement(target))) {
     target.click();
+  } else if (runs && isTypeableElement(target)) {
+    runKeyDefault(target, key);
   }
   const up = new (ownerWindow(target).KeyboardEvent)('keyup', init);
   runBehindEscape.add(up);
   const clicks = target.dispatchEvent(up) && runs;
-  if (clicks && key.key === ' ' && isNativeButton(target)) {
+  if (clicks && key.key === ' ' && (isNativeButton(target) || isDetailsSummary(target) || (target instanceof HTMLInputElement && ['checkbox', 'radio'].includes(target.type)))) {
     target.click();
   }
+}
+
+function isDetailsSummary(element: Element): boolean {
+  return element.parentElement instanceof HTMLDetailsElement && element.parentElement.querySelector(':scope > summary') === element;
 }
 
 function isNativeButton(element: Element): boolean {
@@ -3437,7 +4964,7 @@ function isNativeButton(element: Element): boolean {
 
 // Dialog's `outsidePress` function (dialog/root/useDialogRoot.ts:43-80) as data: each predicate set narrows the presses
 // that dismiss; with none set every press passes, as without a function.
-function passesOutsidePressGuard(record: SessionRecord, event: MouseEvent | PointerEvent | TouchEvent): boolean {
+function passesOutsidePressGuard(record: SessionRecord, event: MouseEvent | PointerEvent | TouchEvent, recorded: boolean): boolean {
   // The gate comes first, as `outsidePressEnabledRef` does (useDialogRoot.ts:43-45).
   if (!record.outsidePressEnabled) {
     return false;
@@ -3454,7 +4981,8 @@ function passesOutsidePressGuard(record: SessionRecord, event: MouseEvent | Poin
   if (exemptIds != null && exemptIds.length > 0) {
     const target = getTarget(event) as Element | null;
     const doc = ownerDocument(record.floatingElement ?? (target as Element | null));
-    if (exemptIds.some((id) => contains(doc.getElementById(id), target))) {
+    // A recorded press can have taken its target away, as a chip's remove button does: its path tells where it was.
+    if (exemptIds.map((id) => doc.getElementById(id)).some((exempt) => contains(exempt, target) || (recorded && isEventTargetWithin(event, exempt)))) {
       return false;
     }
   }
@@ -3484,13 +5012,24 @@ function passesOutsidePressGuard(record: SessionRecord, event: MouseEvent | Poin
   // Only a press on one of the popup's own backdrops, or on an ancestor of the popup other than a portal node.
   const backdropIds = options.ownBackdropIds;
   if (backdropIds != null && backdropIds.length > 0) {
-    const target = getTarget(event);
-    if (!isElement(target)) {
+    const covering = recorded ? elementAtPress(record, event) : null;
+    const target = covering ?? getTarget(event);
+    if (!isElement(target) || contains(record.floatingElement, covering)) {
       return false;
     }
     return (target.id !== '' && backdropIds.includes(target.id)) || (contains(target, record.floatingElement) && !target.hasAttribute(PORTAL_ATTRIBUTE));
   }
   return true;
+}
+
+// ADR 04 Amendments 2026-12-24, "a press on the page behind the press that opens a popup": Base UI's backdrop covers the page from the
+// opening press's commit. On Server the press behind it met the page, so a recorded one is judged by what lies at its point now.
+function elementAtPress(record: SessionRecord, event: MouseEvent | PointerEvent | TouchEvent): Element | null {
+  const point = 'changedTouches' in event ? event.changedTouches[0] : event;
+  // A click a key or an assistive technology made is at no point.
+  return point === undefined || (event.type === 'click' && isVirtualClick(event as MouseEvent))
+    ? null
+    : getElementAtPoint(record.floatingElement?.getRootNode(), point.clientX, point.clientY);
 }
 
 function nodeNameOf(node: Node): string {
@@ -3550,8 +5089,11 @@ function createSessionDismissController(context: HandleContext): Controller {
   // the closing half ends it, since a redundant open (hovering an inactive trigger) must not drop a press mid-gesture.
   const onOpenChange = (details: SessionOpenChangeDetails) => {
     if (!details.open) {
-      // A recorded press belongs to the open it was made in (issue 367's replay too).
-      state.pendingPresses = [];
+      // A recorded press belongs to the open it was made in (issue 367's replay too). Behind a press that asked for the popup again it is
+      // that open's, which C# has still to commit (`leaveCloseBehind` ended the ones before).
+      if (!isCloseAhead(record)) {
+        state.pendingPresses = [];
+      }
       state.sawPressWhileOpen = false;
       state.graceTimeout.clear();
     } else {
@@ -3703,9 +5245,13 @@ function createSessionDismissController(context: HandleContext): Controller {
 
       const target = getTarget(event);
       const targetRoot = isElement(target) ? target.getRootNode() : null;
+      // The popup's own backdrop is marked from its render, the page around it only once the popup's focus manager has attached: a press
+      // recorded before found the page unmarked, as an element injected after the popup is (the same amendment).
+      const portal = judgingRecorded ? closest(record.floatingElement, `[${PORTAL_ATTRIBUTE}]`) : null;
+      const ownPortal = isElement(target) && !contains(portal, target) ? portal : null;
       const markers = Array.from(
         (isShadowRootNode(targetRoot) ? targetRoot : ownerDocument(record.floatingElement)).querySelectorAll(INERT_MARKER_SELECTOR),
-      );
+      ).filter((marker) => !contains(ownPortal, marker));
 
       // FLT-DIS-05: a press on another trigger does not close the popup.
       const triggers = record.triggerElements;
@@ -3780,7 +5326,7 @@ function createSessionDismissController(context: HandleContext): Controller {
       }
 
       // FLT-DIS-09.
-      if (!passesOutsidePressGuard(record, event)) {
+      if (!passesOutsidePressGuard(record, event, judgingRecorded)) {
         return;
       }
 
@@ -3793,12 +5339,16 @@ function createSessionDismissController(context: HandleContext): Controller {
       // so a press's compatibility `mousedown` does not request again before the commit arrives. While that close is in
       // flight a second one is kept as a drop (ADR 04 Amendments 2026-12-04): Base UI's sloppy `mousedown` closes again
       // after a canceled `pointerdown` close (useDismiss.ts:368-374, 586-612), and the drop is sent once C# answers so.
-      if (!state.disarmed || record.closeInFlight !== null) {
+      const close = (): void => {
         const answeredBefore = record.answered;
-        if (requestOpenChange(record, context.channel, false, 'outside-press', event) && record.answered === answeredBefore) {
+        if ((!state.disarmed || record.closeInFlight !== null) && requestOpenChange(record, context.channel, false, 'outside-press', event) && record.answered === answeredBefore) {
           state.disarmed = true;
         }
-      }
+        if (!context.channel.synchronous && record.closeInFlight !== null) {
+          holdKeysBehindClose(record, null, event);
+        }
+      };
+      closeBehindKeptKeys(record, () => (record.open ? close() : undefined));
       clearInsideReactTree(record);
     }
 
@@ -3896,7 +5446,7 @@ function createSessionDismissController(context: HandleContext): Controller {
         return;
       }
       // Avoid suppressing when the guard ignores this target.
-      if (!passesOutsidePressGuard(record, event)) {
+      if (!passesOutsidePressGuard(record, event, judgingRecorded)) {
         return;
       }
       preventedPressSuppressionTimeout.clear();
@@ -4125,6 +5675,27 @@ function createSessionDismissController(context: HandleContext): Controller {
   };
 }
 
+// ADR 04 Amendments 2026-12-24, "the keys behind a popup's Close": in Base UI the popup is closed by the next key, which meets what the focus
+// went back to. C# hears of the click from Blazor, so the page asks behind it, as it does for a menu's item (`composite`).
+function createClosePartController(context: HandleContext): Controller {
+  const { record, channel, element } = context;
+  const isClosePart = (target: Element): boolean =>
+    context.options.closeParts?.split(' ').some((name) => target.closest(name.startsWith('#') ? `[id="${CSS.escape(name.slice(1))}"]` : `[_bl_${name}]`) !== null) === true;
+  const onClick = (event: MouseEvent): void => {
+    const target = getTarget(event);
+    if (channel.synchronous || !record.open || !isElement(target) || !isClosePart(target)) {
+      return;
+    }
+    let delivery: Delivery | null = null;
+    const hold = holdBehindAnswer([record], { pending: () => delivery?.received !== true, holds: () => true });
+    setTimeout(() => {
+      delivery = channel.report('OnClosePress', {});
+      channel.whenLost(delivery, hold.drop);
+    }, 0);
+  };
+  return { dispose: listen(element as HTMLElement, 'click', onClick) };
+}
+
 /**
  * The floating element's half: Escape on the floating element, and the inside-press marks of its capture and bubble
  * handlers, run for its session and for every enclosing session.
@@ -4329,7 +5900,16 @@ function createClickController(context: HandleContext): Controller {
   // orchestrator 2026-10-27); iOS's empty type is touch.
   const classify = (event: MouseEvent): PressInteractionType => classifyClick(event, lastPressPointerType) || (platform.os.ios ? 'touch' : '');
 
-  const press = (nextOpen: boolean, event: MouseEvent, target: HTMLElement, deferred: boolean) => {
+  const press = (nextOpen: boolean, event: MouseEvent, target: HTMLElement, deferred: boolean, interactionType = classify(event)): void => {
+    // Behind a close that is on its way, or keys that wait, the press meets what they leave (ADR 04 Amendments 2026-12-24).
+    const again = (): void => {
+      if (cleanup !== null) {
+        press(nextOpenFor(event), event, target, true, interactionType);
+      }
+    };
+    if (!channel.synchronous && (holdPress(record, again) || (!nextOpen && holdBehindRecordedPress(record, channel, element, again)))) {
+      return;
+    }
     const options = clickOptions();
     const reason = options?.reason ?? 'trigger-press';
     const pressed = target === element ? element : target;
@@ -4339,7 +5919,7 @@ function createClickController(context: HandleContext): Controller {
       open: nextOpen,
       reason,
       triggerId: triggerIdOf(record, pressed),
-      interactionType: classify(event),
+      interactionType,
       ...(deferred ? { deferred } : {}),
       request: number,
     };
@@ -4351,7 +5931,8 @@ function createClickController(context: HandleContext): Controller {
       noteBarMenuOpenRequest(record);
     }
     // ADR 04 Amendments 2026-11-11: before the call, which WebAssembly answers inside.
-    if (nextOpen && !record.open) {
+    const opens = nextOpen && (!record.open || isCloseAhead(record));
+    if (opens) {
       setPressOpen(record, request);
     }
     if (channel.synchronous) {
@@ -4360,18 +5941,34 @@ function createClickController(context: HandleContext): Controller {
       // C# ran the press inside the decision: committed (the commit-path update ended the count) or not. The press stays in
       // flight until C# answers it (`ran`): with a consumer callback that awaits, its commit comes after the decision.
       setPressOpen(record, null);
+      if (opens && record.open) {
+        holdKeysBehindOpening(record, () => false, element);
+      }
       return;
+    }
+    if (opens) {
+      holdKeysBehindOpening(record, () => record.pressOpen === request, element);
+    } else if (!nextOpen) {
+      holdKeysBehindClosing(record, number, element);
     }
     decide(channel, PRESS_POINT, event, 'run');
     const call = channel.invoke('OnPress', { ...payload, event: eventInfo(event) });
     awaitAnswer(record, channel, deliveryOf(call));
-    void call.catch(() => forgetRequest(record, number));
+    void call.catch(() => {
+      forgetRequest(record, number);
+      if (record.pressOpen === request) {
+        setPressOpen(record, null);
+        rollBackOptimisticOpenEvent(record);
+        record.events.emit(OPEN_DECLINED_EVENT, true);
+      }
+    });
   };
 
-  // FLT-PTR-04: a touch open waits `touchOpenDelay`; a close never waits.
+  // FLT-PTR-04: a touch open waits `touchOpenDelay`; a close never waits. A tap that waited behind a choice has waited already, and the
+  // keys behind it meet the popup it opens (ADR 04 Amendments 2026-12-24, "a tap waits as a press does").
   const setOpenWithTouchDelay = (nextOpen: boolean, event: MouseEvent, target: HTMLElement, type: string | undefined, deferred = false) => {
     const touchOpenDelay = clickOptions()?.touchOpenDelay ?? 0;
-    if (nextOpen && type === 'touch' && touchOpenDelay > 0) {
+    if (nextOpen && type === 'touch' && touchOpenDelay > 0 && !isMadeAgain(event)) {
       touchOpenTimeout.start(touchOpenDelay, () => press(true, event, target, true));
     } else {
       press(nextOpen, event, target, deferred);
@@ -4390,7 +5987,10 @@ function createClickController(context: HandleContext): Controller {
     const options = clickOptions();
     const openEvent = effectiveOpenEvent(record);
     const tookReference = options?.takesReference === true && event.type === 'mousedown';
-    const hasClickedOnInactiveTrigger = !tookReference && effectiveReference(record) !== currentTarget;
+    // Such a trigger's open leaves the reference the input, also while it is on its way (ADR 04 Amendments 2026-12-30, "a second Enter on a
+    // Combobox's trigger beside its input").
+    const reference = options?.takesReference === true ? record.domReferenceElement : effectiveReference(record);
+    const hasClickedOnInactiveTrigger = !tookReference && reference !== currentTarget;
     if (open && hasClickedOnInactiveTrigger) {
       return true;
     }
@@ -4410,8 +6010,17 @@ function createClickController(context: HandleContext): Controller {
     return false;
   };
 
+  // useClick.ts:125-160: a click also closes what a key opened.
+  const nextOpenFor = (event: MouseEvent): boolean =>
+    getNextOpen(
+      openForPress(record),
+      element,
+      event,
+      (type) => type === 'click' || type === 'mousedown' || (event.type === 'click' && (type === 'keydown' || type === 'keyup')),
+    );
+
   // Base UI's `isOpenedByThisTrigger`, from the effective state: C#'s options say it a round trip after the change.
-  const openedHere = () => effectiveOpen(record) && effectiveReference(record) === element;
+  const openedHere = () => openForPress(record) && effectiveReference(record) === element;
 
   // MBR-PTR-02 (MenuTrigger.tsx:197-203): a bar trigger presses on `click` while it is the trigger of its open menu and on
   // `mousedown` otherwise.
@@ -4438,7 +6047,7 @@ function createClickController(context: HandleContext): Controller {
     if (event.button !== 0 || eventOption === 'click' || (isMouseLikePointerType(type, true) && options?.ignoreMouse)) {
       return;
     }
-    const nextOpen = getNextOpen(effectiveOpen(record), element, event, (openEventType) => openEventType === 'click' || openEventType === 'mousedown');
+    const nextOpen = nextOpenFor(event);
     markPressRequest(record, event);
     const target = getTarget(event);
     const isTypeable = isTypeableElement(target);
@@ -4488,12 +6097,7 @@ function createClickController(context: HandleContext): Controller {
     if (isMouseLikePointerType(type, true) && options?.ignoreMouse) {
       return;
     }
-    const nextOpen = getNextOpen(
-      effectiveOpen(record),
-      element,
-      event,
-      (openEventType) => openEventType === 'click' || openEventType === 'mousedown' || openEventType === 'keydown' || openEventType === 'keyup',
-    );
+    const nextOpen = nextOpenFor(event);
     markPressRequest(record, event);
     setOpenWithTouchDelay(nextOpen, event, element, type);
     lastPressPointerType = '';
@@ -4553,7 +6157,7 @@ function createClickController(context: HandleContext): Controller {
   const earlyPress = takeEarlyPress(element);
   if (earlyPress !== null && clickOptions() !== null) {
     earlyPressTimer.start(0, () => {
-      if (!effectiveOpen(record)) {
+      if (!openForPress(record)) {
         markPressRequest(record, earlyPress);
         press(true, earlyPress, element, true);
       }
@@ -5271,6 +6875,32 @@ function isBarMenu(record: SessionRecord): boolean {
   return parent !== undefined && menuForestRoots.has(parent);
 }
 
+/**
+ * Makes what the pointer does over a menu bar's trigger wait for a choice in the bar's open menu, on Server. In Base UI the Enter that
+ * chooses has closed that menu by the time the pointer is there, and the trigger opens nothing and takes no focus (ADR 04 Amendments
+ * 2026-12-24, "a press on another trigger of the bar behind a choice").
+ * @param trigger The trigger under the pointer.
+ * @param run Runs once the choice has been answered, if it left the bar open and the pointer is still there.
+ * @returns Stops the wait, or `null` when the trigger is not a bar's or no choice is under way.
+ */
+export function hoverBehindBarChoice(trigger: Element, run: () => void): (() => void) | null {
+  const record = [...sessions.values()].find((session) => session.triggerElements.hasElement(trigger) && isBarMenu(session));
+  if (record === undefined || !waitsBehindChoice(trigger)) {
+    return null;
+  }
+  const win = ownerWindow(trigger);
+  const isBarOpen = () => [...sessions.values()].some((sibling) => sibling.parentToken === record.parentToken && effectiveOpen(sibling));
+  const look = () => {
+    if (waitsBehindChoice(trigger)) {
+      frame = win.requestAnimationFrame(look);
+    } else if (takeHoverEntry(trigger, false) !== null && isBarOpen()) {
+      run();
+    }
+  };
+  let frame = win.requestAnimationFrame(look);
+  return () => win.cancelAnimationFrame(frame);
+}
+
 /** Whether an element is inside a trigger of a menu of the session's bar, its own included. */
 function isOnBarTrigger(record: SessionRecord, target: Element | null): boolean {
   if (target === null || record.parentToken === null) {
@@ -5672,6 +7302,8 @@ function createHoverReferenceController(context: HandleContext): Controller {
     }
   };
 
+  let stopBarWait: (() => void) | null = null;
+
   // An open the trigger reports: the hovered line recomputed first, the delay group's instant phase carried with it.
   const requestHoverOpen = (event: MouseEvent, trigger: Element | null) => {
     // ADR 04 Amendments 2026-10-28 (design point 13.4 (3) of M4 track 6; TIP-PTR-23): a timer whose trigger left the
@@ -5680,10 +7312,22 @@ function createHoverReferenceController(context: HandleContext): Controller {
       return;
     }
     recordHoveredLineBeforeOpen(context, event);
+    stopBarWait?.();
+    stopBarWait = channel.synchronous
+      ? null
+      : hoverBehindBarChoice(trigger ?? element, () => {
+          if (hoverOptions() !== null && !effectiveOpen(record)) {
+            requestHoverOpen(event, trigger);
+          }
+        });
+    if (stopBarWait !== null) {
+      return;
+    }
     const token = hoverOptions()?.delayGroupToken;
     const instant = token != null && delayGroupInstantPhase(record, token);
     requestOpenChange(record, channel, true, 'trigger-hover', event, trigger, instant ? { instant: true } : undefined);
   };
+
 
   // FLT-PTR-17 (useHoverReferenceInteraction.ts:163-187): runs when the relay brings the commit.
   const onOpenChange = (details: SessionOpenChangeDetails) => {
@@ -6211,6 +7855,7 @@ function createHoverReferenceController(context: HandleContext): Controller {
       if (hoverOptions()?.blockPointerEventsOnEnter === true && instance.pointerEventsReferenceElement === element) {
         clearPointerEvents();
       }
+      stopBarWait?.();
       gateCleanup?.();
       uninstallHover();
       uninstallPress();
@@ -6723,7 +8368,7 @@ function createMenuTriggerController(context: HandleContext): Controller {
     if (isMouseWithinBounds(event, element)) {
       return;
     }
-    requestOpenChange(record, channel, false, 'cancel-open', event);
+    closeBehindKeptKeys(record, () => requestOpenChange(record, channel, false, 'cancel-open', event));
   };
 
   // One listener for both paths, as Base UI adds the same function for both and the document keeps one.
@@ -7418,6 +9063,9 @@ function createFocusController(context: HandleContext): Controller {
   };
 
   const onFocus = (event: FocusEvent) => {
+    if (!channel.synchronous && isBarMenu(record) && !hasOpenBarMenu(record)) {
+      return;
+    }
     const delay = focusOptions()?.delay ?? 0;
     // Tooltip's nested triggers (tooltip/trigger/TooltipTrigger.tsx:234-238): a focus inside an enabled nested tooltip
     // trigger is that trigger's, so the outer trigger's focus handling is skipped (its preventBaseUIHandler()).
@@ -7567,6 +9215,7 @@ export function clearSessionOpenEvent(token: string): void {
   const record = sessions.get(token);
   if (record !== undefined) {
     record.dataRef.current.openEvent = undefined;
+    record.keptOpenEvent = undefined;
   }
 }
 
@@ -8210,8 +9859,26 @@ function attachSession(token: string, initialOptions: InteractionsOptions, twinR
   return handle;
 }
 
+// ADR 04 Amendments 2026-12-25, "a page's first popup finds its scripts loaded": the modules every popup needs, fetched once the page has a
+// popup's trigger. The URLs are the ones C# imports them by, so an import map gives both the same module.
+const POPUP_MODULES = ['popup', 'portal', 'positioning', 'focus-manager', 'transitions'];
+let popupModulesAsked = false;
+
+function fetchPopupModules(): void {
+  if (popupModulesAsked) {
+    return;
+  }
+  popupModulesAsked = true;
+  for (const name of POPUP_MODULES) {
+    import(/* @vite-ignore */ new URL(`./_content/Iodine.Headless.Blazor/js/${name}.js`, document.baseURI).href).catch(() => {
+      // C# imports the module again with the first popup, and reports one that is missing.
+    });
+  }
+}
+
 function attachTrigger(element: HTMLElement, token: string, initialOptions: InteractionsOptions, twinReference: DotNetTwin): TwinHandle {
   const record = acquireRecord(token);
+  fetchPopupModules();
   let triggerId = initialOptions.trigger?.triggerId ?? element.id;
   record.triggers.set(triggerId, element);
   const handle = composeHandle(
@@ -8229,6 +9896,7 @@ function attachTrigger(element: HTMLElement, token: string, initialOptions: Inte
       createHoveredLineController,
       createMenuTriggerController,
       createAnchorFocusOutController,
+      createListKeysController,
     ],
     (options) => {
       const nextId = options.trigger?.triggerId ?? element.id;
@@ -8253,22 +9921,92 @@ function attachTrigger(element: HTMLElement, token: string, initialOptions: Inte
   return handle;
 }
 
+// ADR 04 Amendments 2026-12-25, "a press in a popup before its focus manager came": on Server the page shows a popup up to a round trip
+// before its session has its element. The last press inside a portal's node, with the element that had the focus before the presses there. Both
+// weakly: the popup can go with its page, and no press may come after it.
+let portalPress: { readonly portal: WeakRef<Element>; readonly active: WeakRef<Element> } | null = null;
+let notesPortalPresses = false;
+
+/**
+ * The element that had the focus before the last presses in a popup, for one whose session has not come to its element or is gone.
+ * @param popup The popup's element.
+ * @returns The element, or `null` where the last press was not in that popup.
+ */
+export function focusBeforePressIn(popup: Element | null): Element | null {
+  const portal = portalPress?.portal.deref();
+  const active = portalPress?.active.deref();
+  return portal !== undefined && active !== undefined && popup?.closest(`[${PORTAL_ATTRIBUTE}]`) === portal && !contains(popup, active) ? active : null;
+}
+
+/**
+ * Finds a popup that has left the page, where the last press was in it.
+ * @param captureId The capture id of its element.
+ * @returns The element, or `null`.
+ */
+export function findPressedPopup(captureId: string): Element | null {
+  return portalPress?.portal.deref()?.querySelector(`[_bl_${captureId}]`) ?? null;
+}
+
+function notePortalPresses(): void {
+  if (notesPortalPresses) {
+    return;
+  }
+  notesPortalPresses = true;
+  listen(
+    document,
+    'pointerdown',
+    (event: PointerEvent) => {
+      const target = getTarget(event);
+      const portal = isElement(target) ? target.closest(`[${PORTAL_ATTRIBUTE}]`) : null;
+      const active = activeElement(document);
+      if (portal === null || active === null) {
+        portalPress = null;
+      } else if (portalPress?.portal.deref() !== portal || !contains(portal, active)) {
+        portalPress = { portal: new WeakRef(portal), active: new WeakRef(active) };
+      }
+    },
+    { capture: true, passive: true },
+  );
+}
+
 function attachFloating(element: HTMLElement, token: string, initialOptions: InteractionsOptions, twinReference: DotNetTwin): TwinHandle {
   const record = acquireRecord(token);
   record.floatingElement = element;
+  record.shown = true;
+  endPopupLook(record);
+  record.focusBeforePress = focusBeforePressIn(element) ?? record.focusBeforePress;
   record.hasNode = initialOptions.floating?.node !== false;
   // FLT-STR-05, FLT-STR-08: the latest floating context, never cleared once published (FLT §10 Q13, replicated).
   record.dataRef.current.floatingContext = record.context;
+  const stopNotingFocus = listen(element, 'focusout', (event: FocusEvent) => {
+    const target = getTarget(event);
+    if (record.open && record.initialFocusToCome === null && event.relatedTarget === null && isElement(target)) {
+      record.focusLost = target;
+    }
+  });
+  const stopNotingPress = listen(
+    element,
+    'pointerdown',
+    () => {
+      const active = activeElement(ownerDocument(element));
+      if (record.open && record.initialFocusToCome === null && active !== null && !contains(element, active)) {
+        record.focusBeforePress ??= active;
+      }
+    },
+    true,
+  );
   const handle = composeHandle(
     record,
     element,
     initialOptions,
     twinReference,
-    [createFloatingDismissController, createHoverFloatingController, createMenuFloatingController],
+    [createFloatingDismissController, createClosePartController, createHoverFloatingController, createMenuFloatingController],
     (options) => {
       record.hasNode = options.floating?.node !== false;
     },
     () => {
+      stopNotingFocus();
+      stopNotingPress();
       if (record.floatingElement === element) {
         record.floatingElement = null;
         record.hasNode = false;
@@ -8396,6 +10134,8 @@ export interface KeptKey {
   readonly altKey: boolean;
   readonly ctrlKey: boolean;
   readonly metaKey: boolean;
+  /** A text no key typed (a paste, a drop, what an input method writes at once), which waits among the keys and is none. */
+  readonly pasted?: string;
 }
 
 /**
@@ -8420,6 +10160,15 @@ export function keptKindOf(event: KeyboardEvent): 'keep' | 'leave' | 'pass' {
   return !event.ctrlKey && !event.metaKey && !event.altKey && KEPT_NAMED_KEYS.has(event.key) ? 'keep' : 'pass';
 }
 
+/**
+ * A text no key typed, in its place among the kept keys.
+ * @param text The text.
+ * @returns What waits.
+ */
+export function keptTextOf(text: string): HeldKeptKey {
+  return { key: { key: '', code: '', location: 0, repeat: false, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, pasted: text }, up: true };
+}
+
 export function keptKeyOf(event: KeyboardEvent): KeptKey {
   return {
     key: event.key,
@@ -8434,21 +10183,32 @@ export function keptKeyOf(event: KeyboardEvent): KeptKey {
 }
 
 // The text edit typing a key makes, which a dispatched keydown does not run. `execCommand` makes it through the browser's
-// editing, as typing does (its `beforeinput` and `input` with the `inputType`, the undo history); without it (jsdom), or once
-// the focus has left the field, the text is written at the selection and an `input` event of the same `inputType` follows,
-// which the input's handle classifies as typed.
+// editing, as typing does (its `input` with the `inputType`, the undo history); without it (jsdom), or once the focus has left
+// the field, the text is written at the selection and an `input` event of the same `inputType` follows, which the input's
+// handle classifies as typed. The `beforeinput` of typing, by which a field can hold the text or know where the edit begins,
+// comes from the command in WebKit alone (measured in three engines on 2026-12-30), so it is made here for the others.
 function editText(field: HTMLElement, inputType: 'insertText' | 'deleteContentBackward' | 'deleteContentForward', data: string | null): void {
   const doc = field.ownerDocument;
   const command = inputType === 'insertText' ? 'insertText' : inputType === 'deleteContentBackward' ? 'delete' : 'forwardDelete';
-  if (activeElement(doc) === field && typeof doc.execCommand === 'function' && doc.queryCommandSupported(command)) {
+  const isTextControl = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
+  if (isTextControl && (field.readOnly || field.disabled)) {
+    return;
+  }
+  const hasCommand = (): boolean => activeElement(doc) === field && typeof doc.execCommand === 'function' && doc.queryCommandSupported(command);
+  const tellsItself = platform.engine.webkit && hasCommand();
+  if (!tellsItself && !field.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true, inputType, data }))) {
+    return;
+  }
+  if (hasCommand()) {
     doc.execCommand(command, false, data ?? undefined);
     return;
   }
-  if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) || field.readOnly || field.disabled) {
+  // An `email` or a `number` tells no selection, and throws where one is written.
+  if (!isTextControl || field.selectionStart === null) {
     return;
   }
   const length = field.value.length;
-  let from = field.selectionStart ?? length;
+  let from = field.selectionStart;
   let to = field.selectionEnd ?? from;
   if (from === to && inputType === 'deleteContentBackward') {
     from = Math.max(0, from - 1);
@@ -8462,8 +10222,26 @@ function editText(field: HTMLElement, inputType: 'insertText' | 'deleteContentBa
   field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType, data }));
 }
 
+/**
+ * Inserts a text at the caret, over the selection, as typing it would.
+ * @param field The text field.
+ * @param text The text.
+ */
+export function insertText(field: HTMLElement, text: string): void {
+  editText(field, 'insertText', text);
+}
+
+// The inputs a letter or an edit changes nothing in. Chromium's edit command writes into the field that had the caret before them, and
+// gives it the focus back.
+const TEXTLESS_INPUTS: ReadonlySet<string> = new Set(['button', 'checkbox', 'color', 'file', 'image', 'radio', 'range', 'reset', 'submit']);
+
+function takesText(target: HTMLElement): boolean {
+  return isTypeableElement(target) && !(target instanceof HTMLInputElement && TEXTLESS_INPUTS.has(target.type));
+}
+
 // The default action of a kept key that its keydown left alone: a character, Backspace and Delete edit a text field, Home
-// and End move its caret; Enter in an input submits its form as the browser's implicit submission would (CMB-FRM-07).
+// and End move its caret; Enter in an input submits its form as the browser's implicit submission would (CMB-FRM-07), and in a
+// textarea adds a new line.
 export function runKeyDefault(target: HTMLElement, key: KeptKey): void {
   if (!isTypeableElement(target)) {
     return;
@@ -8471,7 +10249,15 @@ export function runKeyDefault(target: HTMLElement, key: KeptKey): void {
   if (key.key === 'Enter') {
     if (target instanceof HTMLInputElement) {
       submitImplicitly(target);
+    } else if (target instanceof HTMLTextAreaElement) {
+      insertText(target, '\n');
     }
+  } else if (target instanceof HTMLInputElement && target.type === 'radio' && ARROWS.has(key.key)) {
+    chooseRadio(target, key.key === 'ArrowDown' || key.key === forwardArrow(target));
+  } else if (target instanceof HTMLInputElement && (target.type === 'range' ? RANGE_KEYS : target.type === 'number' ? NUMBER_KEYS : null)?.has(key.key) === true) {
+    stepValue(target, key.key);
+  } else if (!takesText(target)) {
+    return;
   } else if (key.key === 'Backspace') {
     editText(target, 'deleteContentBackward', null);
   } else if (key.key === 'Delete') {
@@ -8479,7 +10265,9 @@ export function runKeyDefault(target: HTMLElement, key: KeptKey): void {
   } else if (key.key === 'Home' || key.key === 'End') {
     // The caret's move, which a dispatched keydown does not make (an input the `combobox` handle owns moves it itself and
     // prevents the key, CMB-KEY-06).
-    if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+    if (hidesSelection(target)) {
+      moveHiddenCaret(target, key.key === 'Home' ? 'backward' : 'forward', 'lineboundary', key.shiftKey);
+    } else if ((target instanceof HTMLInputElement && target.selectionStart !== null) || target instanceof HTMLTextAreaElement) {
       const caret = key.key === 'Home' ? 0 : target.value.length;
       if (key.shiftKey) {
         // With Shift the selection grows from its anchor, the end the caret did not move last, to the start or the end.
@@ -8489,9 +10277,136 @@ export function runKeyDefault(target: HTMLElement, key: KeptKey): void {
         target.setSelectionRange(caret, caret);
       }
     }
+  } else if ((key.key === 'ArrowLeft' || key.key === 'ArrowRight') && !hasModifier(key)) {
+    moveCaret(target, key.key === 'ArrowLeft');
   } else if (Array.from(key.key).length === 1) {
     editText(target, 'insertText', key.key);
   }
+}
+
+// ADR 04 Amendments 2026-12-29, "the keys the browser acts on itself": what Chromium does with them, measured that day. A date's arrows step the
+// part of it that has the caret, which no script can tell.
+const ARROWS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight']);
+const NUMBER_KEYS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp']);
+const RANGE_KEYS: ReadonlySet<string> = new Set([...ARROWS, 'PageUp', 'PageDown', 'Home', 'End']);
+
+// Safari leaves the arrows of a radio group and a slider as they are in a right-to-left page.
+function forwardArrow(input: HTMLInputElement): string {
+  return !platform.engine.webkit && ownerWindow(input).getComputedStyle(input).direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight';
+}
+
+// The next radio of the group that takes the focus, from the last one on to the first, except in Safari.
+function chooseRadio(radio: HTMLInputElement, forward: boolean): void {
+  const group = Array.from((radio.getRootNode() as ParentNode).querySelectorAll<HTMLInputElement>('input[type="radio"]')).filter(
+    ({ name, form }) => name === radio.name && form === radio.form,
+  );
+  if (!forward) {
+    group.reverse();
+  }
+  const at = group.indexOf(radio);
+  for (const next of [...group.slice(at + 1), ...(platform.engine.webkit ? [] : group.slice(0, at))]) {
+    next.focus();
+    if (activeElement(ownerDocument(radio)) === next) {
+      next.click();
+      return;
+    }
+  }
+}
+
+function numberOf(text: string, otherwise: number): number {
+  const number = parseFloat(text);
+  return Number.isFinite(number) ? number : otherwise;
+}
+
+// The keys of a number field and of the browser's own slider. The input itself keeps to its limits and its steps.
+function stepValue(input: HTMLInputElement, key: string): void {
+  const slides = input.type === 'range';
+  if (input.readOnly && !slides) {
+    return;
+  }
+  const before = input.value;
+  const min = numberOf(input.min, 0);
+  const max = numberOf(input.max, 100);
+  // `step="any"`, measured on 2026-12-30: 1 in Firefox. Elsewhere an arrow goes a hundredth of the range, and a page has no least step.
+  const free = input.step.toLowerCase() === 'any';
+  const stepless = free && !platform.engine.gecko;
+  const moveBy = (step: number): void => {
+    input.value = String(Number((input.valueAsNumber + step).toPrecision(15)));
+  };
+  if (key === 'Home' || key === 'End') {
+    input.value = String(key === 'Home' ? min : max);
+  } else if (key === 'PageUp' || key === 'PageDown') {
+    const step = Math.max((max - min) / 10, stepless ? 0 : numberOf(input.step, 1));
+    moveBy(key === 'PageUp' ? step : -step);
+  } else {
+    const forward = key === 'ArrowUp' || key === forwardArrow(input);
+    if (!free) {
+      input[forward ? 'stepUp' : 'stepDown']();
+    } else if (slides) {
+      const step = stepless ? (max - min) / 100 : 1;
+      moveBy(forward ? step : -step);
+    } else {
+      stepFreely(input, forward);
+    }
+  }
+  if (input.value !== before) {
+    input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+}
+
+// ADR 04 Amendments 2026-12-30, "an arrow in a number field without a step": every Blazor InputNumber has `step="any"`, where `stepUp` throws and the
+// browser's arrow goes by 1. It ends at `min` and at the last whole step below `max`, counted from `min` or the value in the markup. Firefox goes to
+// the next number so counted; in the others a value outside the limits goes to the nearer one.
+function stepFreely(input: HTMLInputElement, up: boolean): void {
+  const { gecko } = platform.engine;
+  const min = numberOf(input.min, -Infinity);
+  const max = numberOf(input.max, Infinity);
+  const start = Number.isFinite(min) ? min : numberOf(input.defaultValue, 0);
+  // 2.01 - 0.01 is a little less than 2 in binary fractions.
+  const from = (value: number): number => Number((value - start).toFixed(12));
+  const last = Number.isFinite(max) ? start + Math.floor(from(max)) : max;
+  const at = numberOf(input.value, 0);
+  const past = gecko ? from(at) - Math.floor(from(at)) : 0;
+  let next = Number(Math.max(min, Math.min(last, up ? at + 1 - past : at - (past || 1))).toFixed(12));
+  if (!gecko && (up ? at < min : at > max)) {
+    next = up ? min : max;
+  }
+  if (!(gecko && min > last) && (input.value === '' || (up ? next > at : next < at))) {
+    input.value = String(next);
+  }
+}
+
+// The text fields that tell no selection and throw where a script sets one. A Tab selects their text, so an End that did nothing would let the
+// letter behind it replace all of it.
+function hidesSelection(field: HTMLElement): boolean {
+  return field instanceof HTMLInputElement && (field.type === 'email' || field.type === 'number');
+}
+
+function moveHiddenCaret(field: HTMLElement, direction: 'backward' | 'forward' | 'left' | 'right', by: 'character' | 'lineboundary', grows = false): void {
+  ownerDocument(field).getSelection()?.modify?.(grows ? 'extend' : 'move', direction, by);
+}
+
+// ArrowLeft and ArrowRight in a field: the caret goes one character on, or to that end of the selection.
+function moveCaret(field: HTMLElement, left: boolean): void {
+  if (hidesSelection(field)) {
+    moveHiddenCaret(field, left ? 'left' : 'right', 'character');
+    return;
+  }
+  if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) || field.selectionStart === null || field.selectionEnd === null) {
+    return;
+  }
+  const back = left === (ownerWindow(field).getComputedStyle(field).direction !== 'rtl');
+  let caret = back ? field.selectionStart : field.selectionEnd;
+  if (field.selectionStart === field.selectionEnd) {
+    const characters = Array.from(new Intl.Segmenter().segment(back ? field.value.slice(0, caret) : field.value.slice(caret)), ({ segment }) => segment.length);
+    caret += back ? -(characters.at(-1) ?? 0) : (characters[0] ?? 0);
+  }
+  field.setSelectionRange(caret, caret);
+}
+
+function hasModifier({ shiftKey, ctrlKey, altKey, metaKey }: Pick<KeyboardEvent, 'shiftKey' | 'ctrlKey' | 'altKey' | 'metaKey'>): boolean {
+  return shiftKey || ctrlKey || altKey || metaKey;
 }
 
 // Each kept key, in order, as a keydown and a keyup on the target, with the keydown's default action when no listener
@@ -8504,9 +10419,12 @@ export function runKeptKeys(target: HTMLElement, keys: readonly KeptKey[]): void
       return;
     }
     const init: KeyboardEventInit = { ...key, bubbles: true, cancelable: true, composed: true };
-    if (target.dispatchEvent(new KeyboardEvent('keydown', init))) {
+    const down = new KeyboardEvent('keydown', init);
+    const up = new KeyboardEvent('keyup', init);
+    runKept.add(down).add(up);
+    if (target.dispatchEvent(down)) {
       runKeyDefault(target, key);
     }
-    target.dispatchEvent(new KeyboardEvent('keyup', init));
+    target.dispatchEvent(up);
   }
 }

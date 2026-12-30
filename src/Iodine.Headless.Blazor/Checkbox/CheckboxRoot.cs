@@ -95,7 +95,7 @@ public static class CheckboxRootDataAttributes
 /// rendered as a <c>span</c> with <c>role="checkbox"</c> followed by the hidden inputs that take part in forms, native
 /// validation and label activation.
 /// </summary>
-public sealed partial class CheckboxRoot : PartBase<CheckboxRootState>
+public sealed partial class CheckboxRoot : PartBase<CheckboxRootState>, IControlledValueOwner
 {
     private const string DefaultTag = "span";
     private const string CheckboxType = "checkbox";
@@ -171,9 +171,7 @@ public sealed partial class CheckboxRoot : PartBase<CheckboxRootState>
     private bool IsDerivedParent => group is not null && Parent && group.AllValues is not null;
 
     // CHK-STA-04/07/08: the value the hidden input's `checked` property mirrors.
-    private bool IsChecked => IsMember
-        ? ContainsOrdinal(group!.Value, Identity!)
-        : IsDerivedParent ? CheckboxGroupParent.IsChecked(group!.Value, group.AllValues!) : checkedState!.Value;
+    private bool IsChecked => IsCheckedIn(group?.Value, checkedState!.Value);
 
     // CHK-STA-08/09: the indeterminate rendering never changes the underlying value; a parent adds the group's mixed state.
     private bool EffectiveIndeterminate => Indeterminate || (IsDerivedParent && CheckboxGroupParent.IsIndeterminate(group!.Value, group.AllValues!));
@@ -397,12 +395,14 @@ public sealed partial class CheckboxRoot : PartBase<CheckboxRootState>
         // CHK-DOM-15: the labelable control id, drawn after the root's own, in render order (ADR 02 decision 5).
         controlId = IdGenerator.Next();
         fieldBehavior = new CheckableFieldBehavior(controlId, Formless, JSRuntime, fieldStateChanged, InvokeAsync, DispatchExceptionAsync);
+        behavior.ToggleSettler = fieldBehavior.SettleInputsAsync;
         fieldBehavior.Initialize(FieldContext, ItemContext);
         group = GroupContext;
         if (group is not null)
         {
             group.AddListener(groupChanged);
             fieldBehavior.GroupRefresh = group.RefreshMembersAsync;
+            fieldBehavior.GroupInputSync = group.SyncBoxInputs;
             fieldBehavior.GroupValueReaction = group.FlushValueReaction;
         }
 
@@ -546,7 +546,8 @@ public sealed partial class CheckboxRoot : PartBase<CheckboxRootState>
             attributes.Set("id", RootId);
         }
 
-        if (fieldBehavior!.InField)
+        fieldBehavior!.InputRendered();
+        if (fieldBehavior.InField)
         {
             fieldBehavior.Rendered();
             attributes.Set("onfocus", onFocus);
@@ -657,16 +658,21 @@ public sealed partial class CheckboxRoot : PartBase<CheckboxRootState>
         builder.CloseElement();
     }
 
+    /// <inheritdoc />
+    Task IControlledValueOwner.ReachAnswerAsync(object state) => fieldBehavior!.ReachRenderAsync();
+
     // CHK-STA-04/05/09, CHK-EVT-01..07: the request of one toggle of the hidden input. `reported` is the input's new value
     // from the module's report; on WebAssembly the toggle is decided inside the click and the next value is the opposite of
     // the box's, which the `dom` primitive keeps on the input. The result says whether the box now holds what the input
     // shows; when it does not, the module reverts the input (WebAssembly) or the part restores it (RestoreInput).
     private async Task<bool> RequestToggleAsync(bool? reported, EventSnapshot snapshot)
     {
-        bool next = reported ?? !IsChecked;
+        // ADR 04 Amendments 2026-12-25, "every press of a box counts": the page writes C#'s answers between the presses, so what the input
+        // shows after one says nothing about what was asked for.
+        bool next = !IsCheckedIn(group?.Latest, checkedState!.Latest);
         if (ReadOnly || EffectiveDisabled)
         {
-            return IsChecked == next;
+            return IsChecked == (reported ?? next);
         }
 
         ChangeEventDetails details = new(EventReason.None, snapshot);
@@ -689,8 +695,12 @@ public sealed partial class CheckboxRoot : PartBase<CheckboxRootState>
             StateHasChanged();
         }
 
-        return IsChecked == next;
+        return IsChecked == (reported ?? next);
     }
+
+    private bool IsCheckedIn(IReadOnlyList<string>? groupValue, bool own) => IsMember
+        ? ContainsOrdinal(groupValue!, Identity!)
+        : IsDerivedParent ? CheckboxGroupParent.IsChecked(groupValue!, group!.AllValues!) : own;
 
     private async Task RequestGroupAsync(bool next, ChangeEventDetails details)
     {
@@ -698,7 +708,7 @@ public sealed partial class CheckboxRoot : PartBase<CheckboxRootState>
         if (IsMember)
         {
             // CKG-STA-03, CKG-STA-08: a committed member toggle also replaces the parent's snapshot.
-            IReadOnlyList<string> proposed = CheckboxGroupParent.ProposeMemberToggle(current.Value, Identity!, next);
+            IReadOnlyList<string> proposed = CheckboxGroupParent.ProposeMemberToggle(current.Latest, Identity!, next);
             if (await current.Request(proposed, details) && current.AllValues is not null)
             {
                 current.Parent.CommitMemberToggle(proposed);
@@ -708,7 +718,7 @@ public sealed partial class CheckboxRoot : PartBase<CheckboxRootState>
         }
 
         // CKG-STA-07: the parent's proposal; the cycle advances only when it was not canceled.
-        ParentProposal proposal = current.Parent.ProposeParentToggle(current.Value, current.AllValues!);
+        ParentProposal proposal = current.Parent.ProposeParentToggle(current.Latest, current.AllValues!);
         if (await current.Request(proposal.Value, details))
         {
             current.Parent.CommitParentToggle(proposal);
@@ -766,6 +776,11 @@ public sealed partial class CheckboxRoot : PartBase<CheckboxRootState>
         if (UpdateState() || !string.Equals(AriaControls, renderedAriaControls, StringComparison.Ordinal))
         {
             StateHasChanged();
+        }
+
+        if (group.SyncingInputs)
+        {
+            SyncInput();
         }
     }
 

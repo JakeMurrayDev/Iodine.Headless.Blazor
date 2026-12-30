@@ -30,8 +30,6 @@ public sealed class AutocompleteFormTests : IDisposable
         IElement visible = cut.Find("[data-testid=input]");
         Assert.Equal("email", visible.GetAttribute("autocomplete"));
         Assert.Equal("tag", visible.GetAttribute("name"));
-        // The hidden input's name and id follow the Input's registration after its first render; the nameless hidden input
-        // is asserted through native FormData at L4 ("submits the typed input value when name is provided on Autocomplete.Root").
         Assert.False(cut.Find("input[aria-hidden=true]").HasAttribute("autocomplete"));
     }
 
@@ -52,6 +50,38 @@ public sealed class AutocompleteFormTests : IDisposable
         // The hidden input's value is the form module's to write after the first render (C# -> JS, autocomplete.md §5.5).
         Assert.Equal("cherry", cut.Instance.Root!.Store.State.InputValue);
         Assert.Contains("cherry", (string)test.FormHandle.Invocations["update"][^1].Arguments[0]!, StringComparison.Ordinal);
+    }
+
+    // The hidden input renders before an Input further down has registered, and nothing here renders the root again.
+    [Theory(DisplayName = "port: the visible input alone has the name, however deep it stands, so a form sends the text once")]
+    [Trait("Requirement", "AUT-API-13")]
+    [Trait("Requirement", "AUT-FRM-02")]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(4)]
+    public void The_visible_input_alone_has_the_name(int depth)
+    {
+        RenderFragment content = Nested(depth);
+
+        IRenderedComponent<AutocompleteRoot<string>> cut = test.Context.Render<AutocompleteRoot<string>>(p => p.Add(x => x.Name, "tag").Add(x => x.ChildContent, content));
+
+        Assert.False(Assert.Single(cut.FindAll("input[name=tag]")).HasAttribute("aria-hidden"));
+        Assert.EndsWith("-hidden-input", cut.Find("input[aria-hidden=true]").Id, StringComparison.Ordinal);
+
+        static RenderFragment Nested(int depth) => builder =>
+        {
+            if (depth == 0)
+            {
+                builder.OpenComponent<AutocompleteInput>(0);
+                builder.CloseComponent();
+                return;
+            }
+
+            builder.OpenComponent<CascadingValue<int>>(1);
+            builder.AddComponentParameter(2, nameof(CascadingValue<>.Value), depth);
+            builder.AddComponentParameter(3, nameof(CascadingValue<>.ChildContent), Nested(depth - 1));
+            builder.CloseComponent();
+        };
     }
 
     [Fact(DisplayName = "sets `required` on the visible input")]

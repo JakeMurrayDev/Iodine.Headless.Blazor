@@ -85,6 +85,7 @@ public sealed partial class DrawerViewport : PartBase<DrawerViewportState>
     private int receivedSnap;
     private bool dropNextDismissal;
     private bool deciding;
+    private bool rendered;
     private ElementReference? sentPopup;
     private ElementReference? sentBackdrop;
     private ElementReference?[]? sentAncestors;
@@ -123,6 +124,9 @@ public sealed partial class DrawerViewport : PartBase<DrawerViewportState>
 
     /// <inheritdoc />
     protected override StateAttributesMapping<DrawerViewportState>? StateAttributesMapping => s_mapping;
+
+    /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => Context as IConsumerTaskOwner;
 
     // For the fixtures: completes once the transitions handle is attached.
     internal Task TwinAttached => behavior?.TwinAttached ?? Task.CompletedTask;
@@ -182,6 +186,7 @@ public sealed partial class DrawerViewport : PartBase<DrawerViewportState>
     /// <inheritdoc />
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        rendered = true;
         await behavior!.OnAfterRenderAsync(Enabled, Element, Portal);
         await SyncTwinAsync();
     }
@@ -252,10 +257,11 @@ public sealed partial class DrawerViewport : PartBase<DrawerViewportState>
     protected override void FinishAttributes(AttributeList attributes) => attributes.Remove("data-nested-dialog-open");
 
     // M6 track 8b, slice 1: attaches the Viewport's handle once the Viewport renders, then sends each change of its
-    // options or of the elements it writes on.
+    // options or of the elements it writes on. A change can come before the first render has reached a page, and a prerender's
+    // never does: a script call fails there.
     private async Task SyncTwinAsync()
     {
-        if (deciding || !Enabled || Element is not { } element || twin is null)
+        if (!rendered || deciding || !Enabled || Element is not { } element || twin is null)
         {
             return;
         }

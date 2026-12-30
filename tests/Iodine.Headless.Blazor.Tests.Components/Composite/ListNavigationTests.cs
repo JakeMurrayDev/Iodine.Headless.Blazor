@@ -158,6 +158,31 @@ public sealed class ListNavigationTests : IDisposable
         Assert.True(cut.FindComponents<TestListItem>()[2].Instance.Highlighted);
     }
 
+    // ADR 04 Amendments 2026-12-25, "a highlight newer than the clear of a trigger's blur": the module drops a request that is older than the
+    // user's last highlight, so the report of that highlight is no stale one. The clear of a close yields to none: the list has closed.
+    [Theory(DisplayName = "port: a report of a newer act is taken while a request that yields is on its way, and one of an older act is not")]
+    [InlineData(true)]
+    [InlineData(false)]
+    [Trait("Requirement", "CMP-STA-32")]
+    public void A_report_of_a_newer_act_is_taken_while_a_request_that_yields_is_on_its_way(bool yields)
+    {
+        IRenderedComponent<TestListRoot> cut = Context.Render<TestListRoot>(p => p.AddChildContent(Handles(3)));
+        cut.WaitForAssertion(() => Assert.Equal(2, host.Attaches.Count));
+        IReadOnlyList<string> ids = CompositeTestContext.RenderedItemIds(cut);
+        void Report(int index, int revision, int act) =>
+            cut.InvokeAsync(() => FloatingTwin().OnListHighlight($$"""{"index":{{index}},"itemId":"{{ids[index]}}","event":null,"revision":{{revision}},"act":{{act}}}"""));
+
+        Report(0, 0, 4);
+        cut.InvokeAsync(() => cut.Instance.List.RequestHighlightAsync(null, yields));
+        // Made before the module had the request, with no act of the person since.
+        Report(1, 0, 4);
+        Assert.Equal(0, cut.Instance.List.HighlightedIndex);
+
+        Report(2, 0, 5);
+        Assert.Equal(yields ? 2 : 0, cut.Instance.List.HighlightedIndex);
+        Assert.Equal(yields, cut.FindComponents<TestListItem>()[2].Instance.Highlighted);
+    }
+
     // The audit of 2026-12-01 (Composite F3; ADR 04 §3's one message per state change, ADR 16 rule 7): the item registrations go
     // out only when they changed. A C# highlight request (Combobox's automatic highlight, Select's selected item) and an
     // option change send the options alone, which keep the registrations the module has; an item change sends them all.

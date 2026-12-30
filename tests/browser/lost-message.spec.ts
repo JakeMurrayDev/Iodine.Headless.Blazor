@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { busyCircuit, droppingCircuit, expect, stallingCircuit, test, type DroppingCircuit, type StallingCircuit } from './helpers';
+import { busyCircuit, droppingCircuit, expect, markOf, stallingCircuit, test, waitForSwipeArea, type DroppingCircuit, type StallingCircuit } from './helpers';
 import { openScenario, popupScripts } from './scenarios.helpers';
 import { gotoPopupFixture } from './suites/popupFixture';
 
@@ -130,6 +130,7 @@ test('port: a click chooses a tab after the connection took the first one', asyn
 test('port: a swipe opens a drawer after the connection took the first one', async ({ page }) => {
   const circuit = await droppingCircuit(page, DELAY);
   await gotoPopupFixture(page, 'server', 'drawer-swipe-area', { parts: true });
+  await waitForSwipeArea(page);
   await page.waitForTimeout(1_000);
   const popup = page.getByTestId('popup');
   const swipe = async (): Promise<void> => {
@@ -156,13 +157,14 @@ test('port: a swipe opens a drawer after the connection took the first one', asy
   await expect.poll(async () => (await popup.boundingBox())?.y).toBe(0);
 });
 
-test('port: the next letter opens the list and an item can be chosen after the connection took the first two', { tag: ['@coverage'] }, async ({ page }) => {
+test('port: the next letter opens the list and an item can be chosen after the connection took the first two', async ({ page }) => {
   const circuit = await open(page, 'scenario-keys');
   const input = page.locator('#combobox');
   await input.focus();
 
   await loseOne(page, circuit, () => input.pressSequentially('li'));
-  await expect(shown(page)).toHaveCount(0);
+  // The text is sent again (ADR 21 Amendments 2026-12-23).
+  await expect(shown(page).getByRole('option')).toHaveText(['Berlin', 'Lima', 'Lisbon']);
 
   await input.pressSequentially('s');
   await expect(shown(page).getByRole('option')).toHaveText(['Lisbon']);
@@ -175,9 +177,10 @@ test('port: the next letter opens the list and an item can be chosen after the c
 
 // The third review of these fixes, 2026-12-17. Where the page has a reconnect dialog, the dialog takes the focus and gives it back;
 // Blazor's own display leaves it where it is. Either way the keys typed behind a lost text must not choose from the list of another.
-for (const [display, keys, popups] of [
-  ['a dialog', ['ArrowDown', 'ArrowDown', 'Enter'], 1],
-  ['no dialog', ['ArrowDown', 'Enter', 'ArrowDown', 'Enter'], 0],
+// Since 2026-12-23 the text is sent again and opens its own list; the keys behind it are still dropped (ADR 21 Amendments).
+for (const [display, keys] of [
+  ['a dialog', ['ArrowDown', 'ArrowDown', 'Enter']],
+  ['no dialog', ['ArrowDown', 'Enter', 'ArrowDown', 'Enter']],
 ] as const) {
   test(`port: the keys behind a text that was lost choose nothing, and the item chosen next shows, on a page that reconnects with ${display}`, async ({ page }) => {
     const circuit = await open(page, 'scenario-keys');
@@ -199,17 +202,81 @@ for (const [display, keys, popups] of [
     }
     await page.waitForTimeout(PAST_QUESTION + PAST_NEXT_QUESTION);
     await expect(page.getByLabel('Ran')).toHaveText('');
-    await expect(shown(page)).toHaveCount(popups);
+    await expect(shown(page).getByRole('option')).toHaveText(['Berlin', 'Lima', 'Lisbon']);
     await expect(input).toHaveValue('li');
 
-    if (popups === 0) {
-      await page.keyboard.press('ArrowDown');
-    }
-    await shown(page).getByRole('option', { name: 'Paris' }).click();
-    await expect(page.getByLabel('Ran')).toHaveText('Paris');
-    await expect(input).toHaveValue('Paris');
+    await shown(page).getByRole('option', { name: 'Lisbon' }).click();
+    await expect(page.getByLabel('Ran')).toHaveText('Lisbon');
+    await expect(input).toHaveValue('Lisbon');
   });
 }
+
+// Issue 550's review (findings 4 and 5), settled by the owner on 2026-12-23: a Combobox sends its lost text again, as an Input does
+// (ADR 21 Amendments). Until then "li" became "l" five to eight seconds later, or stayed in the field although the application never
+// had it. Each row ends as WebAssembly does with the same keys. `before` reaches C#, `lost` does not, `after` follows the reconnect.
+const lists = { fixture: 'combobox-input', texts: 'data-input-changes' } as const;
+const cities = { fixture: 'autocomplete-root', texts: 'data-value-changes' } as const;
+for (const [title, part, query, keys, end] of [
+  ['the second letter of a controlled Combobox stays', lists, { case: 'controlled-input' }, { before: ['l'], lost: ['i'] }, { text: 'li', last: 'li:input-change' }],
+  ['a text opens the list of its items', lists, { case: 'type-open' }, { lost: ['b', 'a', 'n'] }, { text: 'ban', last: 'ban:input-change', options: ['banana'] }],
+  ['an emptied text clears the value', lists, { case: 'escape-clear' }, { lost: ['ControlOrMeta+a', 'Backspace'] }, { text: '', value: 'null:input-clear' }],
+  ['a text gives way to the value when the person leaves the Combobox', lists, { case: 'tab' }, { lost: ['b', 'a'], after: ['Tab'] }, { text: '', options: [] }],
+  ['an Escape behind the text keeps the value', lists, { case: 'escape-clear' }, { lost: ['End', 'x'], after: ['Escape'] }, { text: 'apple', value: null, options: [] }],
+  ["a text stays in an Autocomplete the person leaves and opens nothing", cities, { items: 'cities' }, { lost: ['l', 'i'], after: ['Tab'] }, { text: 'li', last: 'li:input-change', options: [] }],
+] as const satisfies readonly (readonly [string, typeof lists | typeof cities, Record<string, string>, { before?: readonly string[]; lost: readonly string[]; after?: readonly string[] }, { text: string; last?: string; value?: string | null; options?: readonly string[] }])[]) {
+  test(`port: ${title} after the connection took it`, async ({ page }) => {
+    const circuit = await droppingCircuit(page, DELAY);
+    const fixture = await gotoPopupFixture(page, 'server', part.fixture, query);
+    await page.waitForTimeout(1_500);
+    const input = page.getByTestId('input');
+    await input.focus();
+    const press = async (some: readonly string[] = []): Promise<void> => {
+      for (const key of some) {
+        await page.keyboard.press(key);
+        await page.waitForTimeout(40);
+      }
+    };
+    await press('before' in keys ? keys.before : []);
+
+    circuit.lose('report');
+    await press(keys.lost);
+    await page.waitForTimeout(500);
+    await circuit.drop();
+    await page.waitForTimeout(500);
+    if ('after' in keys) {
+      await input.focus();
+      await press(keys.after);
+    }
+    await page.waitForTimeout(PAST_QUESTION + PAST_NEXT_QUESTION);
+
+    await expect(input).toHaveValue(end.text);
+    if ('last' in end) {
+      await expect(fixture).toHaveAttribute(part.texts, new RegExp(`(^| )${end.last}$`));
+    }
+    if ('value' in end) {
+      await (end.value === null ? expect(fixture).not.toHaveAttribute('data-value-changes') : expect(fixture).toHaveAttribute('data-value-changes', end.value));
+    }
+    if ('options' in end) {
+      await expect(page.getByRole('option')).toHaveText([...end.options]);
+    }
+  });
+}
+
+// Before, the Enter found no list and submitted the form.
+test('port: Enter chooses the first item of a text the connection took, once it was sent again', async ({ page }) => {
+  const circuit = await droppingCircuit(page, DELAY);
+  const fixture = await gotoPopupFixture(page, 'server', 'combobox-root-b', { items: 'Bern|Oslo|Lima|Lisbon', form: 'true', autoHighlight: 'true' });
+  await page.waitForTimeout(1_500);
+  const input = page.getByTestId('input');
+  await input.focus();
+
+  await loseOne(page, circuit, () => input.pressSequentially('li'));
+  await page.keyboard.press('Enter');
+
+  await expect(input).toHaveValue('Lima');
+  await expect(fixture).toHaveAttribute('data-value-changes', 'Lima:item-press');
+  await expect(fixture).not.toHaveAttribute('data-submits', /./);
+});
 
 test('port: a list stays open for a person who came back to its input after a lost Escape and a press beside it', { tag: ['@coverage'] }, async ({ page }) => {
   const circuit = await open(page, 'scenario-keys');
@@ -411,7 +478,8 @@ for (const [name, opening] of [
   ['a dialog', 'dialog'],
 ] as const) {
   for (const after of [150, 350, 500, 800]) {
-    test(`port: ${name} works after the connection dropped ${after} ms into its opening`, async ({ page }) => {
+    const title = `port: ${name} works after the connection dropped ${after} ms into its opening`;
+    test(title, { tag: markOf(title, []) }, async ({ page }) => {
       const circuit = await open(page, opening === 'dialog' ? 'scenario-overlays' : 'scenario-keys');
       const popup = opening === 'dialog' ? page.getByRole('dialog', { name: 'New project' }) : shown(page);
       const openIt = async (): Promise<void> => {
@@ -440,7 +508,7 @@ for (const [name, opening] of [
 }
 
 // Issue 550: an edit the connection took is sent again, and the app takes it once.
-test('port: the text typed into an Input reaches the app after the connection took it', async ({ page }) => {
+test('port: the text typed into an Input reaches the app after the connection took it', { tag: '@coverage' }, async ({ page }) => {
   const circuit = await droppingCircuit(page, DELAY);
   await page.goto('/server/input-showcase', { waitUntil: 'commit' });
   await expect(page.locator('[data-fixture="input-showcase"][data-interactive="true"]')).toBeVisible();
@@ -515,6 +583,69 @@ test('port: the item a click chose shows in the input of a Combobox whose text t
   await page.waitForTimeout(PAST_QUESTION + PAST_NEXT_QUESTION);
 
   await expect(input).toHaveValue('Paris');
+  await expect(page.getByLabel('Ran')).toHaveText('Paris');
+});
+
+// The dialog Blazor shows while the connection is away takes the focus, for which the list asks to close. The person closed nothing, and still
+// sees the list once the dialog has gone (ADR 04 Amendments 2026-12-24, "what waits runs in the order it was made").
+for (const [list, item] of [['select', 'Paris'], ['menu', 'Two'], ['combobox', 'Paris'], ['autocomplete', 'Paris']] as const) {
+  test(`port: an item clicked in the list of ${list} that was open while the connection dropped is chosen`, { tag: ['@coverage'] }, async ({ page }) => {
+    const circuit = await open(page, 'scenario-keys');
+    await page.locator(`#${list}`).focus();
+    await page.keyboard.press('ArrowDown');
+    await expect(shown(page)).toBeVisible();
+    await page.waitForTimeout(800);
+
+    await circuit.drop();
+    await shown(page).getByText(item, { exact: true }).click();
+
+    if (list === 'autocomplete') {
+      await expect(page.locator('#autocomplete')).toHaveValue(item, { timeout: 15_000 });
+    } else {
+      await expect(page.getByLabel('Ran', { exact: true })).toHaveText(list === 'menu' ? 'two' : item, { timeout: 15_000 });
+    }
+    await expect(shown(page)).toHaveCount(0);
+  });
+}
+
+// The independent review of 2026-12-23. A Select's list shows on its first item, and C# sends the chosen item's place once the page
+// has reported the items' order, for which the keys wait. The connection took that report, nothing made it again, and past the
+// bound the arrow began at the first item: Bergen, where WebAssembly chooses Lima.
+test('port: the keys that wait for the place of the item chosen in a Select begin there after the connection dropped', async ({ page }) => {
+  const circuit = await open(page, 'scenario-keys');
+  await page.locator('#select').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'option', undefined, { polling: 'raf' });
+  circuit.lose('answer');
+  await expect(shown(page).getByRole('option', { name: 'Berlin' })).toBeFocused();
+
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await circuit.drop();
+
+  await expect(page.getByLabel('Ran', { exact: true })).toHaveText('Lima', { timeout: 15_000 });
+  await expect(page.locator('#select')).toHaveText('Lima');
+});
+
+// The same review: C# had opened the list, and the focus that Blazor's dialog of the lost connection gave back to the button closed
+// it again before the page heard of either. The keys took that for an open the app refused: the first arrow opened the list again,
+// and the Enter chose Lima, one short of WebAssembly's Lisbon. Now they go with the list, and the next letter acts.
+test('port: the keys typed for a Select that opened and closed while the connection was away choose nothing', { tag: '@coverage' }, async ({ page }) => {
+  const circuit = await open(page, 'scenario-keys');
+  await page.locator('#select').focus();
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(DELAY + 30);
+  circuit.lose('answer');
+  for (const key of ['ArrowDown', 'ArrowDown', 'Enter']) {
+    await page.keyboard.press(key);
+  }
+  await circuit.drop();
+  await page.waitForTimeout(PAST_QUESTION);
+
+  await expect(page.getByLabel('Ran', { exact: true })).toHaveText('');
+  await expect(shown(page)).toHaveCount(0);
+  await page.keyboard.press('p');
+  await expect(page.locator('#select')).toHaveText('Paris');
 });
 
 // The review of issue 547's fix, 2026-12-21 (F1). A press right behind the Enter that chooses waits for C#'s acknowledgement of
@@ -539,7 +670,7 @@ const cases = [
 for (const [list, target, lost] of cases) {
   const where = target === 'trigger' ? 'on its button' : 'elsewhere';
   const what = lost === 'report' ? 'activation' : 'answer';
-  test(`port: a press ${where} held behind the Enter that chooses on ${list}, whose ${what} the connection took, chooses no other item`, lost === 'answer' ? { tag: ['@coverage'] } : {}, async ({ page }) => {
+  test(`port: a press ${where} held behind the Enter that chooses on ${list}, whose ${what} the connection took, chooses no other item`, { tag: '@coverage' }, async ({ page }) => {
     const circuit = await open(page, 'scenario-keys');
     const trigger = page.locator(`#${list}`);
     const box = (await page.locator(target === 'trigger' ? `#${list}` : '#notes').boundingBox())!;
@@ -577,7 +708,7 @@ for (const [list, target, lost] of cases) {
 // are dropped, and nothing is made again after the reconnect, whenever it comes.
 for (const target of ['trigger', 'backdrop'] as const) {
   const where = target === 'trigger' ? 'on its button' : 'elsewhere';
-  test(`port: a press ${where} held behind the Enter that chooses, whose answer the connection gave back a second later, is dropped with the letters after it`, async ({ page }) => {
+  test(`port: a press ${where} held behind the Enter that chooses, whose answer the connection gave back a second later, is dropped with the letters after it`, { tag: '@coverage' }, async ({ page }) => {
     const circuit = await open(page, 'scenario-keys');
     const trigger = page.locator('#select');
     const box = (await page.locator(target === 'trigger' ? '#select' : '#notes').boundingBox())!;
@@ -609,3 +740,227 @@ for (const target of ['trigger', 'backdrop'] as const) {
     await expect(page.locator('body')).not.toHaveAttribute('data-made');
   });
 }
+
+// The independent review of 2026-12-23: the page passed over a chip whose removal it had reported, also once the connection had
+// lost that report, so the next Delete took out the chip before it.
+for (const keys of ['ArrowLeft Delete', 'Backspace'] as const) {
+  test(`port: a chip whose removal by ${keys} the connection took is the next one to go`, { tag: '@coverage' }, async ({ page }) => {
+    const circuit = await droppingCircuit(page, DELAY);
+    await page.goto(`/server/combobox-root-b?${new URLSearchParams({ case: 'chips', items: 'Bern|Oslo|Lima', defaultValues: 'Bern,Oslo,Lima' })}`);
+    await expect(page.locator('[data-fixture="combobox-root-b"][data-interactive="true"][data-attached="true"]')).toBeAttached();
+    await popupScripts(page);
+    await page.waitForTimeout(1_000);
+    const chips = page.locator('[aria-label^="Remove "]');
+    const input = page.getByTestId('input');
+    const press = async (): Promise<void> => {
+      await input.focus();
+      for (const key of keys.split(' ')) {
+        await page.keyboard.press(key);
+      }
+    };
+
+    await loseOne(page, circuit, press);
+    await expect(chips).toHaveCount(3);
+
+    await press();
+    await expect(chips).toHaveCount(2);
+    await expect(page.getByLabel('Remove Lima')).toHaveCount(0);
+  });
+}
+
+// ADR 04 Amendments 2026-12-30, "C# asks the page about a command": the letter's render is on its way as the press comes.
+test('port: a press on a command whose question the connection took runs nothing, and the next press runs its command', async ({ page }) => {
+  const circuit = await droppingCircuit(page, DELAY);
+  await page.goto('/server/combobox-comparison?commands=true');
+  const fixture = page.locator('[data-fixture="combobox-comparison"][data-interactive="true"]');
+  await expect(fixture).toBeAttached();
+  await page.waitForTimeout(1_000);
+  await page.getByTestId('input').focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('option', { name: 'Oslo' })).toBeVisible();
+  await page.waitForTimeout(1_000);
+
+  await page.keyboard.press('l');
+  await page.getByRole('option', { name: 'Oslo' }).click();
+  circuit.lose('answer');
+  await page.waitForTimeout(600);
+  await circuit.drop();
+  await expect(page.getByRole('option', { name: 'Bern' })).toHaveCount(0);
+  await page.waitForTimeout(PAST_QUESTION);
+  expect(await fixture.getAttribute('data-app') ?? '').toBe('');
+
+  await page.getByRole('option', { name: 'Lima' }).click();
+  await expect(fixture).toHaveAttribute('data-app', 'run=Lima');
+});
+
+// ADR 04 Amendments 2026-12-29, "a held press while the connection is away". A press right behind an Enter that chooses, or behind a submission,
+// waits for C#. With the connection gone it waited for good, and the presses on Blazor's own dialog with it.
+for (const behind of ['a choice', 'a submission'] as const) {
+  test(`port: the dialog of a lost connection takes a click and a key at once behind a press that waits for ${behind}, and the page's button works again`, async ({ page }) => {
+    const circuit = await droppingCircuit(page, DELAY);
+    const [url, name, button] = behind === 'a choice'
+      ? ['combobox-root-b?items=Bern|Oslo|Lima&form=true&behind=true', 'combobox-root-b', 'empty']
+      : ['form-comparison?case=number&own=true', 'form-comparison', 'set'];
+    await page.goto(`/server/${url}`);
+    const fixture = page.locator(`[data-fixture="${name}"][data-interactive="true"][data-attached="true"]`);
+    await expect(fixture).toBeAttached();
+    await page.waitForTimeout(500);
+    // The template shows the button once Blazor gives up, minutes later.
+    await page.addStyleTag({ content: '#components-reconnect-button { display: block !important; }' });
+    await page.evaluate((id) => {
+      for (const element of [document.querySelector<HTMLElement>(`[data-testid="${id}"]`)!, document.getElementById('components-reconnect-button')!]) {
+        element.dataset['clicks'] = '0';
+        element.addEventListener('click', () => (element.dataset['clicks'] = `${Number(element.dataset['clicks']) + 1}`));
+      }
+    }, button);
+    const own = page.getByTestId(button);
+    const retry = page.locator('#components-reconnect-button');
+    const box = (await own.boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2] as const;
+    const input = page.getByTestId('input');
+    await input.focus();
+    if (behind === 'a choice') {
+      await page.keyboard.press('l');
+      await expect(page.getByRole('option', { name: 'Oslo' })).toBeVisible();
+      await page.waitForTimeout(500);
+      await page.keyboard.press('ArrowDown');
+      await page.waitForTimeout(500);
+    } else {
+      await page.keyboard.press('End');
+    }
+
+    circuit.lose('report');
+    for (const key of behind === 'a choice' ? ['Enter'] : ['7', 'Enter']) {
+      await page.keyboard.press(key);
+    }
+    await page.mouse.click(x, y);
+    const pressed = Date.now();
+    await circuit.cut();
+    await expect(page.locator('#components-reconnect-modal')).toBeVisible();
+    await page.waitForTimeout(1_000);
+    await expect(own).toHaveAttribute('data-clicks', '0');
+
+    await retry.click();
+    await expect(retry).toHaveAttribute('data-clicks', '1', { timeout: 500 });
+    await page.keyboard.press('Enter');
+    await expect(retry).toHaveAttribute('data-clicks', '2', { timeout: 500 });
+    // The press waits still.
+    expect(Date.now() - pressed).toBeLessThan(4_500);
+    await expect(own).toHaveAttribute('data-clicks', '0');
+
+    // Five seconds after it was made the press has ended: what comes behind a submission runs then, and behind a choice nothing does.
+    await page.waitForTimeout(6_000 - (Date.now() - pressed));
+    const made = behind === 'a choice' ? 0 : 1;
+    await expect(own).toHaveAttribute('data-clicks', `${made}`);
+
+    await circuit.mend();
+    // Blazor's own next attempt. A press on its button in between makes a second one, which finds no circuit, and the dialog stays.
+    await expect(page.locator('#components-reconnect-modal')).toBeHidden({ timeout: 15_000 });
+    await page.mouse.click(x, y);
+
+    await expect(own).toHaveAttribute('data-clicks', `${made + 1}`, { timeout: 1_000 });
+    if (behind === 'a choice') {
+      await expect(fixture).toHaveAttribute('data-value-changes', 'null:empty');
+    } else {
+      await expect(input).toHaveValue('40');
+      await expect(fixture).toHaveAttribute('data-saved', '57');
+    }
+  });
+}
+
+/** Cuts the connection for longer, until the page has just sent its lost report in vain: it does so again two seconds later. */
+async function cutUntilSentInVain(page: Page, circuit: DroppingCircuit): Promise<void> {
+  await circuit.cut();
+  await expect(page.locator('#components-reconnect-modal')).toBeVisible();
+  // Blazor's next attempt waits here until the page has just sent the digit in vain once more.
+  let letThrough: (() => void) | undefined;
+  await page.route(/_blazor\/negotiate/, async (route) => {
+    await new Promise<void>((resolve) => (letThrough = resolve));
+    await route.continue();
+  });
+  await expect.poll(() => letThrough !== undefined, { timeout: 10_000 }).toBe(true);
+  await page.waitForEvent('pageerror', (error) => error.message.includes('Cannot send data'));
+  letThrough!();
+  await page.waitForFunction(() => document.querySelector('#components-reconnect-modal')?.checkVisibility() !== true);
+}
+
+// ADR 21 Amendments 2026-12-30, "a lost edit comes ahead of what the person does next". The page sends a report without an answer again every two
+// seconds, and each time in vain while the connection is away; the press comes right behind one of those. The person has left the field before: a
+// later report of the field, as of a focus that leaves, settles the lost one.
+for (const away of ['shortly', 'for longer'] as const) {
+  test(`port: number: a digit and a Tab the connection took, gone ${away}, and a press on a button that sets the number: the button has the last word`, async ({ page }) => {
+    const circuit = await droppingCircuit(page, DELAY);
+    await page.goto('/server/form-comparison?case=number&own=true');
+    await expect(page.locator('[data-fixture="form-comparison"][data-interactive="true"][data-attached="true"]')).toBeAttached();
+    await page.waitForTimeout(500);
+    const input = page.getByTestId('input');
+    await input.focus();
+    await page.keyboard.press('End');
+
+    circuit.lose('report');
+    await page.keyboard.press('7');
+    await page.keyboard.press('Tab');
+    if (away === 'shortly') {
+      await circuit.drop();
+    } else {
+      await cutUntilSentInVain(page, circuit);
+    }
+    await page.getByTestId('set').click();
+
+    await expect(input).toHaveValue('40');
+    await page.waitForTimeout(3_000);
+    await expect(input).toHaveValue('40');
+  });
+}
+
+// ADR 21 Amendments 2026-12-30, "a lost edit comes ahead of the field's own acts". A stepper tells C# of its step itself, and the digit was typed
+// into the number the step left.
+test("port: number: a digit the connection took, and a press on the field's own +: the step is made on the number with the digit", async ({ page }) => {
+  const circuit = await droppingCircuit(page, DELAY);
+  await page.goto('/server/number-field-hold?case=basic');
+  const fixture = page.locator('[data-fixture="number-field-hold"][data-interactive="true"][data-attached="true"]');
+  await expect(fixture).toBeAttached();
+  await page.waitForTimeout(500);
+  const input = page.getByTestId('input');
+  await input.fill('4');
+  await expect(fixture).toHaveAttribute('data-changes', '4/input-change/none');
+  await page.keyboard.press('End');
+  await page.waitForTimeout(500);
+
+  circuit.lose('report');
+  await page.keyboard.press('7');
+  await page.waitForTimeout(600);
+  await cutUntilSentInVain(page, circuit);
+  await page.getByTestId('increment').click();
+
+  await expect(input).toHaveValue('48');
+  await expect(fixture).toHaveAttribute('data-changes', '4/input-change/none 47/input-change/none 48/increment-press/1');
+  // The digit goes again after two seconds as well, where no answer has come.
+  await page.waitForTimeout(3_000);
+  await expect(input).toHaveValue('48');
+  await expect(fixture).toHaveAttribute('data-changes', '4/input-change/none 47/input-change/none 48/increment-press/1');
+});
+
+// ADR 21 Amendments 2026-12-30, "a key the connection took is the application's too": the field's reports are sent again, Blazor's keydowns are not.
+test('port: number: two arrow keys the application prevents, lost as the connection drops, step nothing', async ({ page }) => {
+  const circuit = await droppingCircuit(page, DELAY);
+  await page.goto('/server/number-field-input?case=veto');
+  const fixture = page.locator('[data-fixture="number-field-input"][data-interactive="true"][data-attached="true"]');
+  await expect(fixture).toBeAttached();
+  await page.waitForTimeout(500);
+  const input = page.getByTestId('input');
+  await input.focus();
+  await page.waitForTimeout(500);
+
+  circuit.lose('report');
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await page.waitForTimeout(600);
+  await circuit.drop();
+  await input.fill('8');
+
+  await expect(fixture).toHaveAttribute('data-changes', '8/input-change');
+  await expect(input).toHaveValue('8');
+  // Blazor's dialog can have taken the focus meanwhile, and the application's word on that blur counts here too.
+  expect(Number(await fixture.getAttribute('data-vetoes'))).toBeGreaterThanOrEqual(2);
+});

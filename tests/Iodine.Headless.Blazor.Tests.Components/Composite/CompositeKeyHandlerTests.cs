@@ -60,6 +60,38 @@ public sealed class CompositeKeyHandlerTests : IDisposable
         Assert.Equal(["item a: ArrowDown", "root: ArrowDown"], runs);
     }
 
+    // The rest of ADR 05 Amendments 2026-12-01 (2026-12-29): as the navigate decision runs them on WebAssembly.
+    [Theory(DisplayName = "port: a handled-key report runs the root's consumer onkeydown while the item's still runs, and where the item's failed")]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Requirement", "CMP-EVT-12")]
+    [Trait("Requirement", "ADR16-8")]
+    public async Task A_handled_key_report_runs_the_roots_handler_while_the_items_still_runs(bool fails)
+    {
+        TaskCompletionSource save = new();
+        IRenderedComponent<RecordingErrorBoundary> cut = Context.Render<RecordingErrorBoundary>(b => b.AddChildContent<TestCompositeRoot>(p => p
+            .AddUnmatched("onkeydown", RootHandler(veto: false))
+            .AddChildContent<TestCompositeItem>(item => item
+                .AddUnmatched("data-item", "a")
+                .AddUnmatched("onkeydown", EventCallback.Factory.Create<KeyboardEventArgs>(this, async (KeyboardEventArgs e) =>
+                {
+                    runs.Add($"item a: {e.Key}");
+                    if (fails)
+                    {
+                        throw new InvalidOperationException("The item's handler failed on purpose.");
+                    }
+
+                    await save.Task;
+                })))));
+        string first = cut.Find("[data-item]").Id!;
+
+        await cut.InvokeAsync(() => host.Twin.OnKeyHandled($$"""{"event":{{KeyDownJson("ArrowDown", first)}}}"""));
+
+        Assert.Equal(["item a: ArrowDown", "root: ArrowDown"], runs);
+        Assert.Equal(fails ? 1 : 0, cut.Instance.Errors.Count);
+        await cut.InvokeAsync(save.SetResult);
+    }
+
     [Fact(DisplayName = "the navigate decision runs the item's consumer onkeydown, then the root's, on one event")]
     [Trait("Requirement", "CMP-EVT-12")]
     [Trait("Requirement", "EVD-EVT-26")]

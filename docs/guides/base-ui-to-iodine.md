@@ -251,6 +251,8 @@ Everything Base UI v1.9.0 exports as a component is ported. `useMediaQuery` and 
 
 ## Further reading
 
-- The behaviour contract of each component, with every requirement: `docs/components/<family>.md`.
-- The sample application has a page per family in both render modes: `samples/README.md`.
-- Glossary of the port's own terms: `CONTEXT.md`.
+On GitHub:
+
+- [The behaviour contract of each component](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/tree/main/docs/components), with every requirement.
+- [The sample application](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/blob/main/samples/README.md), with a page per family in both render modes.
+- [The glossary](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/blob/main/CONTEXT.md) of the port's own terms.

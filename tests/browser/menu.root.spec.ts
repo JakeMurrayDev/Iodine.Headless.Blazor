@@ -1550,4 +1550,56 @@ test.describe('<Menu.Popup /> before its focus manager attaches', () => {
     await settle(fixture);
     expect(await openChanges(fixture)).toEqual(['true:trigger-press', 'false:focus-out']);
   });
+
+  // Issue 552 (ADR 04 Amendments 2026-12-23): the guards render with the open menu, before js/popup.js has loaded on a page's
+  // first popup. A Tab in that time stood on a guard that nobody heard; the menu stayed open and took the focus back.
+  // ADR 04 Amendments 2026-12-25, "the keys behind the click that opens a menu, before its focus manager attaches": the Tab waits, and
+  // acts from the popup as it does with every script there, where a Shift+Tab goes to the trigger.
+  for (const key of ['Tab', 'Shift+Tab']) {
+    for (const last of ['popup', 'focus-manager']) {
+      test(`port: a ${key} right behind the click, before the scripts of its focus have loaded, closes the menu as it does once they have: js/${last}.js loads last`, async ({ page, mode }) => {
+        const stalls = { popup: await stallModule(page, 'popup'), 'focus-manager': await stallModule(page, 'focus-manager') };
+        const fixture = await render(page, mode, { inputs: true });
+
+        await trigger(page).click();
+        await expect(popup(page)).toBeVisible();
+        await expect.poll(stalls.popup.hits).toBeGreaterThan(0);
+        await expect.poll(stalls['focus-manager'].hits).toBeGreaterThan(0);
+        await page.keyboard.press(key);
+        await stalls[last === 'popup' ? 'focus-manager' : 'popup'].release();
+        // Both orders end the same; this only gives the first script the time to attach.
+        await page.waitForTimeout(100);
+        await stalls[last === 'popup' ? 'popup' : 'focus-manager'].release();
+
+        await expect(popup(page)).toHaveCount(0);
+        await expect(page.getByTestId(key === 'Tab' ? 'after' : 'trigger')).toBeFocused();
+        await settle(fixture);
+        expect(await openChanges(fixture)).toEqual(['true:trigger-press', 'false:focus-out']);
+      });
+    }
+  }
+});
+
+// ADR 04 Amendments 2026-12-30, "more than 64 keys behind an Escape": on Server the keys wait for the close. The 65th dropped the others, and the rest
+// met the closing menu: the Enter was lost.
+test('port: an Enter behind an Escape and more than 64 letters opens the menu again and runs no item, 400 ms each way', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+  const circuit = await delayCircuit(page, 0);
+  await page.goto(`/${mode}/form-comparison?case=menu`);
+  const fixture = page.locator('[data-fixture="form-comparison"][data-interactive="true"][data-attached="true"][data-trigger-attached="true"]');
+  await expect(fixture).toBeAttached();
+  const trigger = page.getByTestId('trigger');
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menuitem', { name: 'New' })).toBeFocused();
+  // The menu's scripts and its first highlight have come both ways.
+  await page.waitForTimeout(500);
+  circuit.oneWayMs = 400;
+
+  await page.keyboard.press('Escape');
+  await page.keyboard.type('x'.repeat(70));
+  await page.keyboard.press('Enter');
+
+  // Each key has had its way to C# and back.
+  await page.waitForTimeout(3000);
+  expect({ ran: (await fixture.getAttribute('data-clicks')) ?? '', open: await trigger.getAttribute('aria-expanded') }).toEqual({ ran: '', open: 'true' });
 });

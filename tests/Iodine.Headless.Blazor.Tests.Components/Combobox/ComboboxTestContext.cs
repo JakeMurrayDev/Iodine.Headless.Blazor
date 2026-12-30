@@ -118,6 +118,12 @@ internal sealed class ComboboxTestContext : IDisposable
         return ((DotNetObjectReference<ComboboxTwin>)attach.Arguments[2]!).Value;
     }
 
+    /// <summary>Gets the options of every update a part's handle received, in order.</summary>
+    /// <param name="part">The part.</param>
+    /// <returns>The options' JSON.</returns>
+    public IEnumerable<string> Updates(string part) =>
+        Snap(ComboboxHandle, "update").Select(static update => update.Arguments[0]).OfType<string>().Where(json => json.Contains("\"part\":\"" + part + "\"", StringComparison.Ordinal));
+
     /// <summary>Gets the options a part's <c>combobox</c> handle sent last.</summary>
     /// <param name="part">The part literal, such as <c>input-group</c>.</param>
     public string LastOptions(string part)

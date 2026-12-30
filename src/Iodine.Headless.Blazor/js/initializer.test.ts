@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { takeEarlyPress } from './early-press';
+import { hasEarlyInput, takeEarlyInput, takeEarlyPress } from './early-press';
 import { attach } from './form';
 import * as initializer from './initializer';
 import { beforeServerStart, guardFormSubmissions } from './initializer';
@@ -98,6 +98,35 @@ describe('the press recorder', () => {
       }
       add.mockRestore();
       marks[recorderInstalled] = installed;
+    }
+  });
+});
+
+describe('the input recorder', () => {
+  // ADR 04 Amendments 2026-12-25, "a Combobox's keys before its script".
+  it.each(['beforeWebStart', 'beforeServerStart', 'beforeStart'] as const)('port: %s keeps the last text typed into a field before its module', async (hook) => {
+    document.body.innerHTML = '<input>';
+    const field = document.querySelector('input')!;
+    vi.resetModules();
+    const fresh = await import('./initializer');
+    const add = vi.spyOn(document, 'addEventListener');
+    const host = globalThis as unknown as Record<symbol, unknown>;
+    const recorder = Symbol.for('iodine.earlyInputs');
+    const installed = host[recorder];
+    host[recorder] = undefined;
+    try {
+      fresh[hook]();
+      field.dispatchEvent(new InputEvent('input', { bubbles: true, data: 'a' }));
+      field.dispatchEvent(new InputEvent('input', { bubbles: true, data: 'b' }));
+      expect(hasEarlyInput(field)).toBe(true);
+      expect((takeEarlyInput(field) as InputEvent).data).toBe('b');
+      expect([hasEarlyInput(field), takeEarlyInput(field)]).toEqual([false, null]);
+    } finally {
+      for (const [type, listener, options] of add.mock.calls) {
+        document.removeEventListener(type, listener as EventListener, options);
+      }
+      add.mockRestore();
+      host[recorder] = installed;
     }
   });
 });

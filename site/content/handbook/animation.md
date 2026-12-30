@@ -84,7 +84,7 @@ Use the following attributes for creating CSS animations when a component become
 
 When a popup closes, its open state becomes `false` right away, but the popup stays rendered in a closing phase, with `data-ending-style`, until its closing animation finishes. The components read the animations running on the popup element itself: CSS transitions and CSS animations are always detected, and so is an animation your own JavaScript starts on that element with the Web Animations API (`element.animate()`). Animations that never end, such as an infinite loop, are not waited for.
 
-Once the animation ends, the popup is removed from the DOM, or hidden if its Portal has `KeepMounted`, and the Root's `OnOpenChangeComplete` fires with `false`.
+Once the animation ends, the popup is removed from the DOM, or hidden if its Portal has `KeepMounted` or it is the popup of a `Select` or of a `Combobox` without `Items`, once its trigger has had the focus, and the Root's `OnOpenChangeComplete` fires with `false`.
 
 The port has no integration with a JavaScript animation library such as Base UI's examples with [Motion](https://motion.dev), which compose the popup with a React component. In Blazor, animate with CSS, or with your own JavaScript on the element; for an exit the components cannot detect, use [manual unmounting](#manual-unmounting).
 

@@ -57,6 +57,8 @@ public sealed partial class SelectBackdrop : PartBase<SelectBackdropState>
     private TwinHandle<TransitionsOptions>? transitionsHandle;
     private TransitionsOptions? sentTransitions;
     private Task? attaching;
+    private IDisposable? retainRegistration;
+    private bool announcedRetain;
     private bool disposed;
 
     [Inject]
@@ -104,6 +106,9 @@ public sealed partial class SelectBackdrop : PartBase<SelectBackdropState>
     protected override void OnInitialized()
     {
         store = SelectStore.Require(RootStore);
+
+        // ADR 04 Amendments 2026-12-30, "the parts beside the popup hear of a close the application keeps".
+        retainRegistration = store.OnUnmountPreventionChanging(AnnounceRetainExit);
         base.OnInitialized();
     }
 
@@ -149,6 +154,8 @@ public sealed partial class SelectBackdrop : PartBase<SelectBackdropState>
         if (disposing)
         {
             disposed = true;
+            retainRegistration?.Dispose();
+            retainRegistration = null;
             if (transitions is not null)
             {
                 _ = transitions.DisposeAsync().AsTask();
@@ -192,6 +199,18 @@ public sealed partial class SelectBackdrop : PartBase<SelectBackdropState>
         OpenSelector = OpenSelector,
         RetainExit = retainExit!.Value,
     };
+
+    // As the popup's: a twin not created yet, or a backdrop without an element reference, sends the store's value with its options.
+    private void AnnounceRetainExit(bool retain)
+    {
+        if (transitions is null || Element is not { } element || announcedRetain == retain)
+        {
+            return;
+        }
+
+        announcedRetain = retain;
+        _ = transitions.RetainExitAsync(element, retain).AsTask();
+    }
 
     private async Task AttachAsync(TransitionsTwin twin)
     {

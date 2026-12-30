@@ -61,7 +61,7 @@ public static class ToggleGroupDataAttributes
 /// <see cref="Multiple"/> each activation adds or removes one identity. A toggle's identity is its <c>Value</c>, or a
 /// generated id when it has none.
 /// </remarks>
-public sealed partial class ToggleGroup : PartBase<ToggleGroupState>
+public sealed partial class ToggleGroup : PartBase<ToggleGroupState>, IControlledValueOwner
 {
     private const string DefaultTag = "div";
 
@@ -70,6 +70,8 @@ public sealed partial class ToggleGroup : PartBase<ToggleGroupState>
     private readonly EventCallback onKeyDown;
     private readonly Action toolbarChanged;
     private Controlled<IReadOnlyList<string>>? valueState;
+    private RenderTurn? turn;
+    private bool disposed;
     private bool valueInitialized;
     private CompositeRootBehavior? composite;
     private ToolbarRootContext? toolbar;
@@ -227,7 +229,7 @@ public sealed partial class ToggleGroup : PartBase<ToggleGroupState>
             toolbarGroup?.AddListener(toolbarChanged);
         }
 
-        context = new ToggleGroupContext(CurrentValue, RequestAsync);
+        context = new ToggleGroupContext(CurrentValue, RequestAsync) { ValueState = valueState };
     }
 
     /// <inheritdoc />
@@ -266,6 +268,8 @@ public sealed partial class ToggleGroup : PartBase<ToggleGroupState>
     {
         if (disposing)
         {
+            disposed = true;
+            turn?.Rendered();
             composite?.Dispose();
             toolbar?.RemoveListener(toolbarChanged);
             toolbarGroup?.RemoveListener(toolbarChanged);
@@ -278,6 +282,7 @@ public sealed partial class ToggleGroup : PartBase<ToggleGroupState>
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        turn?.Rendered();
         composite?.AddAttributes(attributes, IdParameter ?? GeneratedId);
         attributes.Set("role", "group");
     }
@@ -285,12 +290,15 @@ public sealed partial class ToggleGroup : PartBase<ToggleGroupState>
     /// <inheritdoc />
     protected override bool ForwardsConsumerHandler(string eventName) => composite?.ForwardsConsumerHandler(eventName) ?? true;
 
+    /// <inheritdoc />
+    Task IControlledValueOwner.ReachAnswerAsync(object state) => disposed ? Task.CompletedTask : (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
+
     // TGG §7, TGG-EVT-01..05: the group's half of a toggle's request, with the toggle's details. OnValueChange runs before the
     // commit, and a cancel stops it; the toggles whose state changed render as they are notified, and the group does not.
     private async Task RequestAsync(string identity, bool nextPressed, ChangeEventDetails details)
     {
-        IReadOnlyList<string> next = ToggleGroupValue.Next(CurrentValue, identity, nextPressed, Multiple);
-        if (!await valueState!.NotifyAsync(next, details, OnValueChange))
+        IReadOnlyList<string> next = ToggleGroupValue.Next(valueState!.Latest ?? s_empty, identity, nextPressed, Multiple);
+        if (!await valueState.NotifyAsync(next, details, OnValueChange))
         {
             return;
         }

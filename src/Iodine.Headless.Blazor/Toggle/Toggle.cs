@@ -63,7 +63,7 @@ public static class ToggleDataAttributes
 /// A toggle is never a form control: it renders no input, and the <c>form</c> and <c>type</c> attributes are dropped so
 /// a native button never submits a form.
 /// </remarks>
-public sealed partial class Toggle : PartBase<ToggleState>
+public sealed partial class Toggle : PartBase<ToggleState>, IControlledValueOwner
 {
     private const string DefaultTag = "button";
     private const string ArrowKeyPrefix = "Arrow";
@@ -81,6 +81,8 @@ public sealed partial class Toggle : PartBase<ToggleState>
     private CompositeItemBehavior? item;
     private ToggleGroupContext? group;
     private Controlled<bool>? pressedState;
+    private RenderTurn? turn;
+    private bool disposed;
     private bool pressedSupplied;
     private bool defaultPressedSupplied;
     private ToggleState state = s_unpressed;
@@ -274,6 +276,8 @@ public sealed partial class Toggle : PartBase<ToggleState>
     {
         if (disposing)
         {
+            disposed = true;
+            turn?.Rendered();
             behavior?.Dispose();
             item?.Dispose();
             group?.RemoveListener(groupChanged);
@@ -286,6 +290,7 @@ public sealed partial class Toggle : PartBase<ToggleState>
     /// <inheritdoc />
     protected override void AddPartAttributes(AttributeList attributes)
     {
+        turn?.Rendered();
         attributes.Set("aria-pressed", state.Pressed ? "true" : "false");
         attributes.Set("onclick", onClick);
         behavior!.AddAttributes(attributes, Id, Composite);
@@ -317,6 +322,9 @@ public sealed partial class Toggle : PartBase<ToggleState>
         return behavior!.ForwardsConsumerHandler(eventName) && (item?.ForwardsConsumerHandler(eventName) ?? true);
     }
 
+    /// <inheritdoc />
+    Task IControlledValueOwner.ReachAnswerAsync(object state) => disposed ? Task.CompletedTask : (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
+
     // TGL-PTR-01's seven steps (toggle/Toggle.tsx:82-103): the next state, the details with reason none and the click
     // (TGL-EVT-02/03), OnPressedChange, stop when canceled, then the commit when the toggle owns the state.
     private async Task HandleClickAsync(MouseEventArgs e)
@@ -327,7 +335,7 @@ public sealed partial class Toggle : PartBase<ToggleState>
             return;
         }
 
-        bool next = !IsPressed;
+        bool next = !(group is not null ? group.ContainsLatest(Identity) : pressedState!.Latest);
         ChangeEventDetails details = new(EventReason.None, EventSnapshot.FromEventArgs(e));
         if (group is not null)
         {

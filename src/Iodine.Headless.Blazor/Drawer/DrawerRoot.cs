@@ -306,6 +306,12 @@ public sealed class DrawerRoot<TPayload> : ComponentBase, IAsyncDisposable, ICon
         }
     }
 
+    // ADR 05 Amendments 2026-12-30: the renderer refuses a root it no longer has, in tasks nothing awaits.
+    /// <summary>Hands a failure to the root's error boundary or the renderer, or logs it once the root is gone.</summary>
+    /// <param name="exception">The failure.</param>
+    /// <returns>A task that completes when the failure was dispatched or logged.</returns>
+    private new Task DispatchExceptionAsync(Exception exception) => ConsumerTasks.DispatchOrLogAsync(base.DispatchExceptionAsync, exception, Logger);
+
     // DRW-STA-14: the open state to the nearest provider, once per change; a provider swap moves the registration.
     private void ReportToProvider()
     {
@@ -377,7 +383,8 @@ public sealed class DrawerRoot<TPayload> : ComponentBase, IAsyncDisposable, ICon
     // callback has no receiver, so invoking it renders nothing of the root's.
     private async Task OnOpenChangeAsync(ValueChangeEventArgs<bool> args)
     {
-        await OnOpenChange.InvokeAsync(args);
+        // ADR 05 Amendments 2026-12-01: the store commits the close at the callback's first await, and the reset goes with it.
+        await ConsumerTasks.SynchronousPart(OnOpenChange.InvokeAsync(args), this);
         if (args.Details.IsCanceled || args.Value || SnapPoints is not { Count: > 0 })
         {
             return;

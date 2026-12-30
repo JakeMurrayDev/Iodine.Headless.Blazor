@@ -67,7 +67,7 @@ Use [Field](/components/field) to handle label associations and form integration
 </Form>
 ```
 
-Set `AutoSubmit="true"` to submit the owning form automatically when all slots are filled, or use `OnValueComplete` to react to completion without submitting. A user who also presses Enter after the last digit submits the form a second time, as in Base UI, so make sure your server accepts a code that arrives twice, or ignore submissions while one is being checked. The library's `Form` submits it once.
+Set `AutoSubmit="true"` to submit the owning form automatically when all slots are filled, or use `OnValueComplete` to react to completion without submitting. The form is submitted right after `OnValueComplete` is called; it does not wait for work you await there. A user who also presses Enter after the last digit submits the form a second time, as in Base UI, so make sure your server accepts a code that arrives twice, or ignore submissions while one is being checked. The library's `Form` submits it once.
 
 Bind the code with `@bind-Value`, or set `DefaultValue` and leave the field to keep its own value. Inside an `EditForm`, `@bind-Value` also connects the field to Blazor's `EditContext`, so `DataAnnotationsValidator` and `ValidationMessage` work with it.
 

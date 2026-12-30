@@ -85,6 +85,13 @@ internal sealed class CompositeTwin(IJSRuntime jsRuntime)
     /// </value>
     public Func<EventSnapshot, DecisionPolicy>? LeaveDecider { get; set; }
 
+    /// <summary>Gets or sets what answers a key or a click that closes the list's popup, and a letter that chooses on the closed list.</summary>
+    /// <value>
+    /// A function whose task completes once the renders the close or the choice made are on their way to the page;
+    /// <see langword="null"/> answers at once.
+    /// </value>
+    public Func<Task>? CloseSettler { get; set; }
+
     /// <summary>Receives a change of the highlighted index.</summary>
     /// <param name="payloadJson">The JSON of a <see cref="CompositeHighlightChange"/>.</param>
     /// <exception cref="System.Text.Json.JsonException">The payload is not valid.</exception>
@@ -181,23 +188,33 @@ internal sealed class CompositeTwin(IJSRuntime jsRuntime)
 
     /// <summary>Receives a list's request to open or close its popup.</summary>
     /// <param name="payloadJson">The JSON of a <see cref="CompositeListOpenRequest"/>.</param>
+    /// <returns>A task that completes, for a close, once the renders it made are on their way to the page.</returns>
     /// <exception cref="System.Text.Json.JsonException">The payload is not valid.</exception>
     [JSInvokable]
-    public void OnListOpenRequest(string payloadJson)
+    public Task OnListOpenRequest(string payloadJson)
     {
         CompositeListOpenRequest request = Deserialize(payloadJson, IodineJsonContext.Default.CompositeListOpenRequest);
         ListOpenRequested?.Invoke(request);
+        return request.Open ? Task.CompletedTask : TwinAnswer.BehindRendersAsync(CloseSettler);
     }
 
     /// <summary>Receives a typeahead match of a closed list.</summary>
     /// <param name="payloadJson">The JSON of a <see cref="CompositeListMatch"/>.</param>
+    /// <returns>A task that completes once the renders the match made are on their way to the page.</returns>
     /// <exception cref="System.Text.Json.JsonException">The payload is not valid.</exception>
     [JSInvokable]
-    public void OnListMatch(string payloadJson)
+    public Task OnListMatch(string payloadJson)
     {
         CompositeListMatch match = Deserialize(payloadJson, IodineJsonContext.Default.CompositeListMatch);
         ListMatched?.Invoke(match);
+        return TwinAnswer.BehindRendersAsync(CloseSettler);
     }
+
+    /// <summary>Receives the question behind a click on an item that closes the list's popup, which C# hears of from Blazor.</summary>
+    /// <param name="payloadJson">An empty JSON object.</param>
+    /// <returns>A task that completes once the renders the click made are on their way to the page.</returns>
+    [JSInvokable]
+    public Task OnItemPress(string payloadJson) => TwinAnswer.BehindRendersAsync(CloseSettler);
 
     /// <inheritdoc />
     /// <remarks>

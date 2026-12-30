@@ -377,17 +377,17 @@ test.describe('the circuit', () => {
   // A connection that stalls between an edit and the click on Send: C# runs both before its next render. What the validators
   // saw and what was sent are the same values, with the edit. One edit a page: one that waits for a render holds the form too.
   const unedited = { amount: '1', express: 'False', gift: 'False', note: '', size: 'small', tip: '5', wrap: 'none' };
-  const edits: [edited: Partial<typeof unedited>, edit: (page: Page) => Promise<void>, same?: boolean][] = [
-    [{ note: 'fragile' }, async (page) => { await page.getByRole('textbox', { name: 'Note' }).click(); await page.keyboard.type('fragile', { delay: 10 }); }, true],
+  const edits: [edited: Partial<typeof unedited>, edit: (page: Page) => Promise<void>][] = [
+    [{ note: 'fragile' }, async (page) => { await page.getByRole('textbox', { name: 'Note' }).click(); await page.keyboard.type('fragile', { delay: 10 }); }],
     [{ gift: 'True' }, (page) => page.getByRole('checkbox', { name: 'Gift' }).click()],
     [{ express: 'True' }, (page) => page.getByRole('switch', { name: 'Express' }).click()],
     [{ size: 'large' }, (page) => page.getByRole('radio', { name: 'large' }).click()],
     [{ wrap: 'ribbon' }, (page) => page.getByRole('combobox', { name: 'Wrap' }).press('r')],
     [{ tip: '6' }, (page) => page.getByRole('slider', { name: 'Tip' }).press('ArrowRight')],
-    [{ amount: '2' }, (page) => page.getByRole('textbox', { name: 'Amount' }).press('ArrowUp'), true],
+    [{ amount: '2' }, (page) => page.getByRole('textbox', { name: 'Amount' }).press('ArrowUp')],
   ];
-  for (const [edited, edit, same = false] of edits) {
-    test(`an edit of "${Object.keys(edited)[0]}" sent while the circuit holds its renders back is checked and sent`, sameOnRc2(same), async ({ page, mode }) => {
+  for (const [edited, edit] of edits) {
+    test(`an edit of "${Object.keys(edited)[0]}" sent while the circuit holds its renders back is checked and sent`, sameOnRc2(true), async ({ page, mode }) => {
       const circuit = await watchCircuit(page);
       const scenario = await openScenario(page, mode, 'scenario-order', { query: '?animations=1&interval=50' });
       const output = (name: string) => page.getByRole('status', { name });

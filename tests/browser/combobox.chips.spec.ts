@@ -1,5 +1,5 @@
 import { type Locator } from '@playwright/test';
-import { expect, test, type Page, type RenderMode } from './helpers';
+import { delayCircuit, expect, markOf, test, type Page, type RenderMode } from './helpers';
 import { settle } from './suites/popupFixture';
 import { fire, gotoCombobox, moveTo, recorded, type FixtureOptions } from './combobox.helpers';
 
@@ -705,4 +705,147 @@ test.describe('Combobox part utilities', () => {
     await expect(page.getByTestId('chip-apple')).toHaveCount(0);
     await expect(page.getByTestId('input')).toBeFocused();
   });
+});
+
+// The reviews of 2026-12-23. Blazor skips an application's own chip while the text it is given stays the same, so nothing told the
+// chip of the new value the application had loaded for it: its remove button and its keys then did nothing, or, taken by the
+// place C# knew, removed another chip. The chip now asks for a render of its own.
+test.describe("port: an application's own chips, whose values it loads again", () => {
+  /** The circuit's delay each way. */
+  const DELAY = 50;
+  const names = (page: Page): Promise<string[]> =>
+    page.locator('[aria-label^="Remove "]').evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')!.slice('Remove '.length)));
+
+  /** Opens the page and presses the button that loads the values again. */
+  async function reload(page: Page, mode: RenderMode, order: string): Promise<void> {
+    if (mode === 'server') {
+      await delayCircuit(page, DELAY);
+    }
+    await gotoCombobox(page, mode, 'combobox-root-b', { case: 'chips', defaultValues: 'Bern,Oslo,Lima,Elis', reload: order });
+    // The chips' first renders and the page's report of their order.
+    await page.waitForTimeout(8 * DELAY);
+    await page.getByTestId('reload').click();
+  }
+
+  for (const order of ['same', 'reversed'] as const) {
+    test(`port: the remove button and Backspace remove the chip they are on after a load in the ${order} order`, { tag: '@coverage' }, async ({ page, mode }) => {
+      await reload(page, mode, order);
+      await expect(page.getByTestId('reload')).toHaveAttribute('data-loads', '2');
+      await page.waitForTimeout(6 * DELAY);
+
+      await page.getByLabel('Remove Oslo').click();
+      const left = order === 'same' ? ['Bern', 'Lima', 'Elis'] : ['Elis', 'Lima', 'Bern'];
+      await expect.poll(() => names(page)).toEqual(left);
+      await page.waitForTimeout(6 * DELAY);
+      await page.getByTestId('input').focus();
+      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('Backspace');
+
+      await expect.poll(() => names(page)).toEqual(left.slice(0, 2));
+    });
+
+    for (const wait of [0, 60, 110, 160]) {
+      test(`port: a remove button pressed ${wait} ms after a load in the ${order} order removes no other chip`, { tag: order === 'same' ? '@coverage' : '@coverage-wasm' }, async ({ page, mode }) => {
+        await reload(page, mode, order);
+        await page.waitForTimeout(wait);
+        // At once: between a mouse's aim and its press the chips may move.
+        await page.getByLabel('Remove Oslo').evaluate((button: HTMLButtonElement) => button.click());
+        await page.waitForTimeout(8 * DELAY);
+
+        // WebAssembly removes Oslo. On Server the button may still be about the value the application replaced, and does nothing.
+        expect((await names(page)).filter((name) => name !== 'Oslo' || mode === 'wasm').sort()).toEqual(['Bern', 'Elis', 'Lima']);
+      });
+    }
+  }
+});
+
+// ADR 04 Amendments 2026-12-25, "chips without a key": Blazor then gives a removed chip's element to the next value and takes the last
+// element away. A React child without a `key` in a list is an error to Base UI's consumer; in Blazor it is allowed.
+test.describe('port: the keys and presses on chips with and without a @key', () => {
+  const names = (page: Page): Promise<string[]> =>
+    page.locator('[aria-label^="Remove "]').evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')!.slice('Remove '.length)));
+
+  async function open(page: Page, mode: RenderMode, delay: number, keyed: boolean, query: Record<string, string> = {}): Promise<void> {
+    if (mode === 'server') {
+      await delayCircuit(page, delay);
+    }
+    await gotoCombobox(page, mode, 'combobox-root-b', { case: 'chips', defaultValues: 'Bern,Oslo,Lima,Elis', ...(keyed ? {} : { keyed: 'false' }), ...query });
+    // The chips' first renders and the page's report of their order.
+    await page.waitForTimeout(8 * delay);
+  }
+
+  for (const keyed of [true, false]) {
+    const withKey = keyed ? 'with' : 'without';
+    for (const [pace, delay] of [[20, 50], [120, 50], [400, 50]] as const) {
+      for (const [lefts, left, focused] of [[2, ['Bern', 'Oslo'], 'Oslo'], [4, ['Lima', 'Elis'], 'Lima']] as const) {
+        const title = `port: two Deletes behind ${lefts} ArrowLefts remove that chip and the next one ${withKey} a @key: ${pace} ms a key, ${delay} ms each way`;
+        test(title, { tag: markOf(title, keyed || lefts === 2 ? '@coverage-wasm' : []) }, async ({ page, mode }) => {
+          await open(page, mode, delay, keyed);
+          await page.getByTestId('input').focus();
+          for (const key of [...Array.from({ length: lefts }, () => 'ArrowLeft'), 'Delete', 'Delete']) {
+            await page.keyboard.press(key);
+            await page.waitForTimeout(pace);
+          }
+
+          await expect.poll(() => names(page)).toEqual(left);
+          await page.waitForTimeout(4 * delay);
+          expect(await names(page)).toEqual(left);
+          await expect(page.getByLabel(focused, { exact: true })).toBeFocused();
+        });
+      }
+    }
+
+    for (const [pace, delay] of [[30, 100], [120, 100]] as const) {
+      test(`port: the remove buttons of three chips ${withKey} a @key, pressed one after the other, remove those chips: ${pace} ms a press, ${delay} ms each way`, { tag: '@coverage-wasm' }, async ({ page, mode }) => {
+        await open(page, mode, delay, keyed);
+        for (const name of ['Bern', 'Oslo', 'Lima']) {
+          // At once: between a mouse's aim and its press the chips may move.
+          await page.getByLabel(`Remove ${name}`).evaluate((button: HTMLButtonElement) => button.click());
+          await page.waitForTimeout(pace);
+        }
+
+        await expect.poll(() => names(page)).toEqual(['Elis']);
+        await page.waitForTimeout(4 * delay);
+        expect(await names(page)).toEqual(['Elis']);
+      });
+    }
+
+    // Two changes of the application's on their way: the page shows the first one, and C# is two renders ahead of what it has heard of.
+    // The page shows the second 150 ms after the first, so a press right behind the first, or 40 ms later, is between them.
+    for (const by of ['remove button', 'Delete'] as const) {
+      for (const wait of [0, 40]) {
+        test(`port: a chip's ${by} ${wait} ms after the page shows the first of two new orders removes that chip ${withKey} a @key`, { tag: keyed ? '@coverage' : '@coverage-wasm' }, async ({ page, mode }) => {
+          await open(page, mode, 100, keyed, { turns: 'true' });
+
+          const pressed = await page.evaluate(async ([way, ms, awaits]) => {
+            const pause = (time: number): Promise<void> => new Promise((done) => setTimeout(done, time));
+            const turn = document.querySelector<HTMLButtonElement>('[data-testid=turn]')!;
+            turn.click();
+            await pause(150);
+            turn.click();
+            while (awaits && document.querySelector('[aria-label="Remove Bern"], [aria-label="Remove Elis"]')!.getAttribute('aria-label') === 'Remove Bern') {
+              await pause(1);
+            }
+            await pause(ms);
+            const button = document.querySelector<HTMLButtonElement>('[aria-label^="Remove "]')!;
+            const name = button.getAttribute('aria-label')!.slice('Remove '.length);
+            if (way === 'Delete') {
+              const chip = document.querySelector<HTMLElement>(`[aria-label="${name}"]`)!;
+              chip.focus();
+              chip.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true }));
+            } else {
+              button.click();
+            }
+            return name;
+          }, [by, wait, mode === 'server'] as const);
+
+          expect(pressed).toBe(mode === 'server' ? 'Elis' : 'Bern');
+          const left = ['Bern', 'Oslo', 'Lima', 'Elis'].filter((name) => name !== pressed);
+          await expect.poll(() => names(page)).toEqual(left);
+          await page.waitForTimeout(200);
+          expect(await names(page)).toEqual(left);
+        });
+      }
+    }
+  }
 });

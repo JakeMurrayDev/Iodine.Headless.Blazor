@@ -144,14 +144,17 @@ public sealed class MenuItemTests : BunitContext
         TaskCompletionSource pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
         IRenderedComponent<MenuItemHost> cut = Render<MenuItemHost>(p => p.Add(x => x.PendingClick, pending));
 
+        // The click's own task ends with the handler's, as a plain button's does, so that its failure is the click's (ADR 05 Amendments
+        // 2026-12-30). The menu does not wait for it.
         Task first = Item(cut).ClickAsync(new MouseEventArgs { Detail = 1 });
-        Assert.Same(first, await Task.WhenAny(first, Task.Delay(TimeSpan.FromSeconds(2), Xunit.TestContext.Current.CancellationToken)));
+        cut.WaitForAssertion(() => Assert.Equal("false", cut.Find("[data-testid=trigger]").GetAttribute("aria-expanded")), TimeSpan.FromSeconds(5));
         Assert.False(pending.Task.IsCompleted);
-        Assert.Equal("false", cut.Find("[data-testid=trigger]").GetAttribute("aria-expanded"));
         Assert.Equal(["False:ItemPress"], cut.Instance.OpenChanges);
 
         await Item(cut).ClickAsync(new MouseEventArgs { Detail = 2 });
+        Assert.False(pending.Task.IsCompleted);
         await cut.InvokeAsync(pending.SetResult);
+        await first;
 
         Assert.Equal(1, cut.Instance.Clicks);
         Assert.Equal(["False:ItemPress"], cut.Instance.OpenChanges);

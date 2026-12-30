@@ -86,18 +86,32 @@ internal sealed class MenuFilterModuleAttachment : IAsyncDisposable
         }
     }
 
-    /// <summary>Sends <paramref name="options"/> when the handle is attached and they changed; before the attach, nothing.</summary>
+    // ADR 04 Amendments 2026-12-25, "the keys in a menu's filter before its script": the handle reports the text typed before it ahead of the
+    // attach's answer, and the acknowledgement of that text has no render of its own to follow.
+    /// <summary>
+    /// Sends <paramref name="options"/> when they changed, once the attach under way has ended; before the attach has begun, nothing.
+    /// </summary>
     /// <param name="options">The part's current options.</param>
     /// <returns>A task that completes when the update was sent, or at once.</returns>
     public async Task UpdateIfAttachedAsync(MenuFilterOptions options)
     {
-        if (disposed || handle is null)
+        if (disposed || (handle is null && attaching is null))
         {
             return;
         }
 
-        sentCall = ++calls;
-        if (options != sent)
+        int call = ++calls;
+        if (handle is null)
+        {
+            await attaching!;
+            if (disposed || call < sentCall)
+            {
+                return;
+            }
+        }
+
+        sentCall = call;
+        if (handle is not null && options != sent)
         {
             repeats = repeatsUnanswered && (repeats || options.Open != sent?.Open || options.ValueRevision != sent?.ValueRevision || early is { IsCompleted: false });
             sent = options;

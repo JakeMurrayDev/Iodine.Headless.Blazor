@@ -115,6 +115,7 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
     private readonly Action<SliderGestureReport> onGesture;
     private readonly Action<SliderFocusReport> onFocus;
     private readonly Action<SliderKeyReport> onKey;
+    private readonly Action eventBehind;
     private readonly Action directionChanged;
     private readonly Action labelChanged;
     private readonly TaskCompletionSource attachedSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -145,6 +146,11 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
     private int boxedVersion = -1;
     private bool warnedRange;
     private RenderTurn? turn;
+    private Task? awaitedRender;
+    private SliderValues? taken;
+    private SliderValueRequest? unanswered;
+    private int receivedWork;
+    private int passedWork;
     private bool disposed;
 
     /// <summary>Initializes a new instance of the <see cref="SliderRoot"/> class.</summary>
@@ -156,6 +162,7 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
         onKey = report => _ = InvokeAsync(() => Enqueue(() => HandleKeyAsync(report)));
         directionChanged = OnDirectionChanged;
         labelChanged = OnLabelChanged;
+        eventBehind = MakeRequestsNow;
     }
 
     [Inject]
@@ -170,8 +177,11 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
     [Inject]
     private DefaultFormScope Formless { get; set; } = null!;
 
-    // SLD-API-01: `defaultValue ?? min`; a range slider without a list starts with one thumb at the minimum.
-    private SliderValues RawValue => range ? new SliderValues(valuesState!.Value ?? [Min]) : new SliderValues(valueState!.Value ?? Min);
+    // SLD-API-01: `defaultValue ?? min`; a range slider without a list starts with one thumb at the minimum. The value the consumer took
+    // counts from then on, as in Base UI, though its render, which brings it, is held back.
+    private SliderValues RawValue => taken ?? ParameterValue;
+
+    private SliderValues ParameterValue => range ? new SliderValues(valuesState!.Value ?? [Min]) : new SliderValues(valueState!.Value ?? Min);
 
     [CascadingParameter]
     private FieldRootContext? FieldContext { get; set; }
@@ -393,6 +403,7 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
 
         valueState.SetParameters(parameters, nameof(Value), nameof(DefaultValue));
         valuesState!.SetParameters(parameters, nameof(Values), nameof(DefaultValues));
+        taken = null;
         return base.SetParametersAsync(parameters);
     }
 
@@ -870,17 +881,20 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
         return false;
     }
 
-    // EVD-ALG-03 step 2: the change callback of the mode's triple; a cancel stops the request.
+    // ADR 05 Amendments 2026-12-01: the requests run one at a time, so work a callback awaits would hold the person's next step.
+    private Task SynchronousPart(Task callback) => ConsumerTasks.SynchronousPart(callback, this);
+
+    // EVD-ALG-03 step 2: the change callback of the mode's triple; a cancel in its synchronous part stops the request.
     private async Task<bool> NotifyAsync(SliderValues candidate, SliderChangeEventDetails details)
     {
         if (candidate.TryGetValue(out IReadOnlyList<double>? list))
         {
-            await OnValuesChange.InvokeAsync(new ValueChangeEventArgs<IReadOnlyList<double>>(list, details));
+            await SynchronousPart(OnValuesChange.InvokeAsync(new ValueChangeEventArgs<IReadOnlyList<double>>(list, details)));
         }
         else
         {
             candidate.TryGetValue(out double number);
-            await OnValueChange.InvokeAsync(new ValueChangeEventArgs<double>(number, details));
+            await SynchronousPart(OnValueChange.InvokeAsync(new ValueChangeEventArgs<double>(number, details)));
         }
 
         return !details.IsCanceled;
@@ -902,11 +916,11 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
     {
         if (value.TryGetValue(out IReadOnlyList<double>? list))
         {
-            return OnValuesCommitted.InvokeAsync(new ValueCommittedEventArgs<IReadOnlyList<double>>(list, details));
+            return SynchronousPart(OnValuesCommitted.InvokeAsync(new ValueCommittedEventArgs<IReadOnlyList<double>>(list, details)));
         }
 
         value.TryGetValue(out double number);
-        return OnValueCommitted.InvokeAsync(new ValueCommittedEventArgs<double>(number, details));
+        return SynchronousPart(OnValueCommitted.InvokeAsync(new ValueCommittedEventArgs<double>(number, details)));
     }
 
     // Issue 550: the module sends its last request again when the connection took it or the answer to its call, and the request
@@ -926,11 +940,53 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
     // Requests run one at a time, in the order the module sent them, each after the previous one finished.
     private Task Enqueue(Func<Task> work)
     {
-        requests = RunAfterAsync(requests, work);
+        requests = RunAfterAsync(requests, ++receivedWork, work);
         return requests;
     }
 
-    private async Task RunAfterAsync(Task previous, Func<Task> work)
+    // ADR 04 Amendments 2026-12-25, "the application's event behind edits that wait for a render": Blazor calls the application's handler for a
+    // press or a key right after this, and in Base UI every change before that event has been made by then.
+    private void MakeRequestsNow()
+    {
+        passedWork = receivedWork;
+        turn?.GoAhead();
+    }
+
+    private async Task AnswerOnceRenderedAsync(Task reached)
+    {
+        await reached;
+        if (!disposed && ReferenceEquals(awaitedRender, reached))
+        {
+            TakeRenderedValue();
+        }
+    }
+
+    // The render brought the consumer's value, or kept the one before: the page is told now what became of its requests.
+    private void TakeRenderedValue()
+    {
+        awaitedRender = null;
+        taken = null;
+        SliderStoreState current = context!.State;
+        Publish();
+        RenderIfChanged(current);
+        AfterRenderField();
+        if (unanswered is { } request)
+        {
+            unanswered = null;
+            if (!SameRaw(CandidateOf(request, context.State.Range), RawValue))
+            {
+                Refuse(request, context.State);
+            }
+
+            bool stale = stalePending;
+            Answered(request);
+            stalePending = stale;
+        }
+
+        Flush();
+    }
+
+    private async Task RunAfterAsync(Task previous, int number, Func<Task> work)
     {
         try
         {
@@ -939,6 +995,15 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
         catch (Exception)
         {
             // The previous request's exception was dispatched already; this one runs regardless.
+        }
+
+        if (awaitedRender is not null && number > passedWork && !disposed)
+        {
+            await turn!.ReachOrGoAheadAsync();
+            if (awaitedRender is not null && number > passedWork && !disposed)
+            {
+                TakeRenderedValue();
+            }
         }
 
         if (disposed)
@@ -992,7 +1057,7 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
         }
 
         SliderValues raw = RawValue;
-        SliderValues candidate = current.Range ? new SliderValues(CopyOf(request.Values)) : new SliderValues(request.Values.Count > 0 ? request.Values[0] : double.NaN);
+        SliderValues candidate = CandidateOf(request, current.Range);
 
         bool applied = false;
         bool dropped = (!current.Range && candidate.TryGetValue(out double number) && double.IsNaN(number)) || SameRaw(candidate, raw);
@@ -1025,14 +1090,24 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
             }
         }
 
-        if (applied && !SameRaw(candidate, RawValue))
+        if (applied && (awaitedRender is not null || !SameRaw(candidate, ParameterValue)))
         {
             // A busy circuit runs the consumer's render after this point (RenderTurn), so its value is read once that render
-            // ran; the requests behind this one wait for it too.
-            await (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
+            // ran; the requests behind this one wait for it too (RunAfterAsync).
+            Task reached = (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
             if (disposed)
             {
                 return;
+            }
+
+            if (!reached.IsCompleted)
+            {
+                taken = candidate;
+                if (!ReferenceEquals(awaitedRender, reached))
+                {
+                    awaitedRender = reached;
+                    _ = AnswerOnceRenderedAsync(reached);
+                }
             }
         }
 
@@ -1096,6 +1171,14 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
     // whose send was held back never rides on the answer to a request C# judged (the module also checks, by the act's base).
     private void Answered(SliderValueRequest request)
     {
+        if (awaitedRender is not null)
+        {
+            // The render says what became of the value.
+            unanswered = request;
+            stalePending = false;
+            return;
+        }
+
         revision = Math.Max(revision, request.Revision);
         stalePending = false;
     }
@@ -1110,6 +1193,9 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
             refusedRevision = Math.Max(refusedRevision, request.Revision);
         }
     }
+
+    private static SliderValues CandidateOf(SliderValueRequest request, bool range) =>
+        range ? new SliderValues(CopyOf(request.Values)) : new SliderValues(request.Values.Count > 0 ? request.Values[0] : double.NaN);
 
     private static double[] CopyOf(IReadOnlyList<double> values)
     {
@@ -1171,7 +1257,7 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
             AttributeValue handler = report.Focused ? thumb.Focus : thumb.Blur;
             if (handler.IsHandler)
             {
-                await handler.InvokeAsync(new FocusEventArgs { Type = report.Focused ? "focus" : "blur" });
+                await SynchronousPart(handler.InvokeAsync(new FocusEventArgs { Type = report.Focused ? "focus" : "blur" }));
             }
         }
 
@@ -1194,7 +1280,7 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
         }
 
         // SLD-FRM-06: the current normalized value in the raw value's shape.
-        await field!.HandleBlurOutsideAsync(thumb.Owner, thumbDisabled, BoxedFieldValue());
+        field!.HandleBlurOutside(thumb.Owner, thumbDisabled, BoxedFieldValue());
     }
 
     // SLD-API-22 on Server: the consumer's C# onkeydown runs a round trip after the module handled the key.
@@ -1203,7 +1289,7 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
         SliderThumbEntry? thumb = context!.FindThumb(report.Index);
         if (thumb is { KeyDown.IsHandler: true })
         {
-            await thumb.KeyDown.InvokeAsync(report.Event.ToKeyboardEventArgs());
+            await SynchronousPart(thumb.KeyDown.InvokeAsync(report.Event.ToKeyboardEventArgs()));
         }
     }
 
@@ -1354,6 +1440,7 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
             twin.GestureChanged += onGesture;
             twin.FocusChanged += onFocus;
             twin.KeyReported += onKey;
+            twin.EventBehind += eventBehind;
         }
 
         // The handover (ADR 04 Amendments 2026-10-18): the parts keep the style and the input value they last rendered from
@@ -1384,7 +1471,7 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
     // field behaviors' Observe pattern: a fault is dispatched, and its options count as unsent (PR 398's lesson).
     private void Flush()
     {
-        if (handle is null || disposed)
+        if (handle is null || disposed || awaitedRender is not null)
         {
             return;
         }
@@ -1537,6 +1624,7 @@ public sealed partial class SliderRoot : PartBase<SliderRootState>
         attached.GestureChanged -= onGesture;
         attached.FocusChanged -= onFocus;
         attached.KeyReported -= onKey;
+        attached.EventBehind -= eventBehind;
         attached.KeyDecider = null;
         attached.PressDecider = null;
     }

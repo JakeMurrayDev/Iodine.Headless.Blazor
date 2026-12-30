@@ -33,31 +33,31 @@ public sealed class ComboboxChipsRegistryScalingTests
     }
 
     // A guard of what the container reads from its registry (ADR 11 Amendments 2026-11-19, a coverage title): the ids of the
-    // chips the list indexed, in index order, an unindexed or removed chip left out.
-    [Fact(DisplayName = "port: the chips' ordered ids leave out a removed or unindexed chip")]
+    // chips the list indexed, in index order, then of those it has not reported yet (ADR 04 Amendments 2026-12-23).
+    [Fact(DisplayName = "port: the chips' ordered ids leave out a removed chip and end with those the page has not reported")]
     [Trait("Requirement", "CMB-STR-09")]
     [Trait("Coverage", "registry-2026-12-02")]
-    public void The_chips_ordered_ids_leave_out_a_removed_or_unindexed_chip()
+    public void The_chips_ordered_ids_leave_out_a_removed_chip_and_end_with_the_unreported_ones()
     {
         ComboboxChipsContext chips = new(new CompositeListBehavior(null!, new PartIdGenerator(), static () => { }).Context, static () => { });
         ComboboxChipContext[] mounted = new ComboboxChipContext[12];
         for (int i = 0; i < mounted.Length; i++)
         {
-            mounted[i] = new ComboboxChipContext { Id = "chip-" + i };
-            mounted[i].SetIndex(mounted.Length - 1 - i);
+            mounted[i] = new ComboboxChipContext { Id = "chip-" + i, Index = mounted.Length - 1 - i };
             chips.Add(mounted[i]);
         }
 
-        mounted[3].SetIndex(-1);
+        mounted[3].Index = -1;
+        chips.Changed();
         for (int i = 0; i < mounted.Length; i += 2)
         {
             chips.Remove(mounted[i]);
         }
 
-        Assert.Equal(["chip-11", "chip-9", "chip-7", "chip-5", "chip-1"], chips.OrderedIds());
+        Assert.Equal(["chip-11", "chip-9", "chip-7", "chip-5", "chip-1", "chip-3"], chips.OrderedIds());
 
         chips.Add(mounted[0]);
-        Assert.Equal(["chip-11", "chip-9", "chip-7", "chip-5", "chip-1", "chip-0"], chips.OrderedIds());
+        Assert.Equal(["chip-11", "chip-9", "chip-7", "chip-5", "chip-1", "chip-0", "chip-3"], chips.OrderedIds());
     }
 
     // Every chip joins its container, as a selection's chips mount, then leaves; the last added first, as Blazor disposes a

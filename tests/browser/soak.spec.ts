@@ -253,3 +253,26 @@ test('port: a control whose element went before its modules loaded leaves a work
   await expect(control).toHaveAttribute('aria-checked', 'true');
   expect((await readDiagnostics(page, mode, container)).filter((entry) => entry.level === 'Error' || entry.level === 'Critical')).toEqual([]);
 });
+
+// ADR 04 Amendments 2026-12-25, "the portal of the last press is held weakly": the module that notes the last press in a popup kept the popup,
+// and with it the page it was removed with, until the next press.
+test('port: a popup that goes with its page behind a press in it stays in no memory', { tag: '@coverage' }, async ({ page, mode }) => {
+  await gotoFixture(page, mode, 'soak');
+  await page.getByTestId('mount').click();
+  await expect(page.locator('[data-fixture="soak"]')).toHaveAttribute('data-ready', '1');
+  await open(page, 'popover');
+  await page.getByTestId('popover-popup').click({ position: { x: 3, y: 3 } });
+  await page.getByTestId('popover-popup').evaluate((popup) => {
+    Object.assign(window, { portalRef: new WeakRef(popup.closest('[data-base-ui-portal]')!) });
+  });
+
+  // As a link the application follows by itself: no other press comes.
+  await page.getByTestId('mount').dispatchEvent('click');
+  await expect(page.getByTestId('popover-popup')).toHaveCount(0);
+  await page.mouse.move(2, 2);
+
+  await expect.poll(async () => {
+    await held(page);
+    return page.evaluate(() => (window as unknown as { portalRef: WeakRef<Element> }).portalRef.deref() === undefined);
+  }).toBe(true);
+});

@@ -2,9 +2,9 @@ name: ci
 
 # ADR 11 sections 1 to 5. The jobs and what triggers them are described in .github/CONTEXT.md.
 #   every pull request: changes (classifies the paths), docs-lint, build-and-test, site (the documentation site, ADR 18),
-#   scoped or full L4 in both render modes (browser-server over two shards, browser-wasm over four, browser-report),
+#   scoped or full L4 in both render modes (browser-server, browser-wasm, browser-report),
 #   red-check; gate collects them into one required check.
-#   push to main: all of the above with full L4 over four shards in both modes, plus pack (the package as an artifact).
+#   push to main: all of the above with full L4 in both modes, plus pack (the package as an artifact).
 # The nightly full L4 run is nightly.yml; the IodineSkipJsBuild check is skip-js-build.yml (manual).
 on:
   pull_request:
@@ -195,8 +195,8 @@ jobs:
           retention-days: 7
 
   # L4 (ADR 06 section 2, ADR 11 sections 1 and 2): one job per render mode against the fixture host that Playwright's
-  # webServer starts with `dotnet run`. browser-server has eight shards and browser-wasm six, on pull requests and on main
-  # (ADR 11 Amendments 2026-11-04, issue 158, and 2026-12-16). A scoped run passes the spec files
+  # webServer starts with `dotnet run`. browser-server has sixteen shards and browser-wasm ten, on pull requests and on main
+  # (ADR 11 Amendments 2026-11-04, issue 158, 2026-12-16 and 2026-12-25). A scoped run passes the spec files
   # of the changed families; a full run passes none. The steps live in .github/actions/browser-tests.
   browser-server:
     needs: changes
@@ -206,9 +206,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Eight (ADR 11 Amendments 2026-12-16): the titles that wait on a slow circuit lie side by side in the file order, so
-        # at four shards one of them reached the 30 minutes.
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        # Sixteen (ADR 11 Amendments 2026-12-16 and 2026-12-25): the titles that wait on a slow circuit lie side by side in the file
+        # order, so at eight shards the longest would pass the 30 minutes.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -217,7 +217,7 @@ jobs:
         with:
           project: server
           shard: ${{ matrix.shard }}
-          shards: 8
+          shards: 16
           specs: ${{ needs.changes.outputs.specs }}
 
   # As many shards on pull requests as on main: a worker's trace volume grows with the square of its test count, and at two shards
@@ -231,13 +231,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       # Issue 158: the free space and the volume of test-results/ every 15 s while the shard runs, summarized after it,
-      # so the margin the four shards leave shows in each run's step summary.
+      # so the margin the shards leave shows in each run's step summary.
       - uses: ./.github/actions/disk-sampler
         with:
           stage: start
@@ -245,7 +245,7 @@ jobs:
         with:
           project: wasm
           shard: ${{ matrix.shard }}
-          shards: 6
+          shards: 10
           specs: ${{ needs.changes.outputs.specs }}
       - uses: ./.github/actions/disk-sampler
         if: always()
@@ -281,9 +281,25 @@ jobs:
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-26.04
-    # 90, not 45 (ADR 11 Amendments 2026-12-16): the 1.0.0 readiness work adds 732 browser titles per render mode, which take
-    # 38 to 48 minutes here. It bounds the job alone; no test waits longer.
+    # 90, not 45 (ADR 11 Amendments 2026-12-16). It bounds the job alone; no test waits longer.
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # The layers without a browser, then the added browser titles in equal shares (ADR 11 Amendments 2026-12-25 and 2026-12-30).
+        # A share repeats at most 20 runs with the wrong result; with ten, one is expected to have about half as many.
+        part:
+          - "--layers l1,l2,generators,l3"
+          - "--layers l4 --share 1/10"
+          - "--layers l4 --share 2/10"
+          - "--layers l4 --share 3/10"
+          - "--layers l4 --share 4/10"
+          - "--layers l4 --share 5/10"
+          - "--layers l4 --share 6/10"
+          - "--layers l4 --share 7/10"
+          - "--layers l4 --share 8/10"
+          - "--layers l4 --share 9/10"
+          - "--layers l4 --share 10/10"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -309,7 +325,7 @@ jobs:
       - name: Run the added tests against the base branch's src/
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
-        run: node .github/scripts/red-check.mjs --base-sha "$BASE_SHA" --base-dir ../base
+        run: node .github/scripts/red-check.mjs --base-sha "$BASE_SHA" --base-dir ../base ${{ matrix.part }}
 
   # ADR 10 decision 5, ADR 11 section 1: every build of main attaches the package, after asserting its content, and the
   # JavaScript build output that the manual skip-js-build workflow reuses.

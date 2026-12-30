@@ -102,6 +102,21 @@ export async function touchDrag(
 }
 
 /**
+ * Taps with one finger, down for as long as a person's is. Chromium then makes the mouse events and the click together, once the finger has
+ * lifted, and only the click where a listener prevented the `pointerdown`.
+ * @param page A page whose context has touch.
+ * @param point Where, in viewport coordinates.
+ */
+export async function tapAt(page: Page, { x, y }: TouchPoint): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send('Input.synthesizeTapGesture', { x: Math.round(x), y: Math.round(y), duration: 40, gestureSourceType: 'touch' });
+  } finally {
+    await cdp.detach();
+  }
+}
+
+/**
  * The point of a locator's box: its centre, or an offset from its top-left corner.
  * @param target The element.
  * @param offset The offset from the top-left corner, in CSS pixels; the centre when omitted.

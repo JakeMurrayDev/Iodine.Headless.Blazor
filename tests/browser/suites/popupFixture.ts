@@ -65,6 +65,18 @@ export async function settle(fixture: Locator): Promise<void> {
   await expect(fixture).toHaveAttribute('data-sync', String(before + 1));
 }
 
+/**
+ * Waits until one of a module's handles is on an element. On WebAssembly the scripts of a page's first popup, and those of a page that has just
+ * loaded on a busy computer, can arrive after the element shows: a key or a move before that finds nothing to answer it (known limitations).
+ * @param element The element.
+ * @param handles The descriptions of the symbols the module keeps the handles under.
+ */
+export async function waitForHandle(element: Locator, ...handles: string[]): Promise<void> {
+  await expect
+    .poll(() => element.evaluate((node, names) => Object.getOwnPropertySymbols(node).some((symbol) => names.includes(symbol.description ?? '')), handles))
+    .toBe(true);
+}
+
 /** The root's recorded open changes, as `open:reason` entries. */
 export async function openChanges(fixture: Locator): Promise<string[]> {
   return splitList(await fixture.getAttribute('data-open-changes'));

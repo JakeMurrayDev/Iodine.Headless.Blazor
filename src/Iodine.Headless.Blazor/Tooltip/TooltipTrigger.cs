@@ -326,7 +326,7 @@ public sealed partial class TooltipTrigger<TPayload> : PartBase<TooltipTriggerSt
         }
     }
 
-    private Task<bool> RequestAsync(OpenChangeRequest request) => popup.Store.RequestAsync(request);
+    private Task<bool> RequestAsync(OpenChangeRequest request) => popup.DeclineIfRemoved(request) ?? popup.Store.RequestAsync(request);
 
     private readonly record struct OptionInputs(
         string? Id,

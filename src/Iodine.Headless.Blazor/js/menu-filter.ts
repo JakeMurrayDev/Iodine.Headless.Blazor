@@ -19,17 +19,23 @@ import {
   isCrossOrientationCloseKey,
   isCrossOrientationOpenKey,
   isMainOrientationKey,
+  listHighlightActs,
   moveListHighlightFrom,
+  noteFilterTriggerListens,
+  resolveListItems,
   skipListNavigation,
 } from './composite';
-import { eventInfo } from './event-info';
-import { getCommittedOpen, isVirtualPointerEvent } from './interactions';
+import { isKeyless } from './dom';
+import { hasEarlyInput, takeEarlyInput } from './early-press';
+import { eventInfo, type EventInfo } from './event-info';
+import { behindEscapeKindOf, getCommittedOpen, getSession, holdKeysBehindReturn, holdKeysBehindSubmenuOpen, holdKeysFrom, holdTextFrom, insertText, isClosingAt, isInNestedPopup, isSessionCloseInFlight, isVirtualPointerEvent, keepBehindEscape, keptTextOf, keysBehindChoice, noteFieldSubmenuTrigger, requestListClose, runAheadOfHeldKeys, setOwnKeyHold, type ChoiceHold, type InteractionSession } from './interactions';
 import { platform } from './platform';
 import {
   createTwinChannel,
   disposeOnLost,
   parseOptions,
   resolveElement,
+  type Delivery,
   type DotNetTwin,
   type TwinCaptures,
   type TwinChannel,
@@ -61,7 +67,7 @@ export interface MenuFilterOptions extends TwinOptions {
   keyboardOpen?: boolean | null;
   /** The axis of the menu's list; the Input's. */
   orientation?: 'horizontal' | 'vertical' | null;
-  /** Whether the reading direction is right to left; the Input's. */
+  /** Whether the reading direction is right to left; the Input's, the submenu trigger's and the Popup's. */
   rtl?: boolean | null;
   /** Whether the menu is a submenu; the Input's. */
   submenu?: boolean | null;
@@ -190,21 +196,42 @@ interface FocusOwner {
   options: () => MenuFilterOptions;
   /** Ends the keyboard modality the input's `data-highlighted` reads: a pointer on the input or the list. */
   endKeyboardModality: () => void;
+  /** Reports the text typed before the list's handle had reported the texts of its items. */
+  reportEarlyText: () => void;
+  /** Makes the keys behind a press on the Clear wait for the text and the items it leaves. */
+  clears: () => void;
 }
 
 const owners = new Map<string, FocusOwner>();
 
-// The Lists by menu key, each as its handling of the item changes its observer has seen and not yet delivered (MNU-STA-20):
-// the Input runs it before it replays a navigation key, so the key follows the item change as Base UI's follows the commit.
-const listItemChanges = new Map<string, () => void>();
+// What the Input asks of its menu's List before it runs a navigation key again.
+interface FilterList {
+  /** Handles the item changes the observer has seen and not yet delivered (MNU-STA-20), which in Base UI come before the key. */
+  handleItemChanges: () => void;
+  /** The items, in the order of the page. */
+  items: () => readonly Element[];
+  /** Whether the query highlights its first item (MNU-STA-19). */
+  autoHighlights: () => boolean;
+  /** Whether an item the list has shown opens a submenu. */
+  hasSubmenus: () => boolean;
+}
+
+// The Lists by menu key.
+const lists = new Map<string, FilterList>();
 
 // The trigger of each filterable submenu, by the submenu's session token: its popup's close key returns there
 // (MenuFilterSubmenuRoot.tsx:203, `activeTriggerElement`).
 const submenuTriggers = new Map<string, HTMLElement>();
 
-// The filterable submenus whose close the module reported and C# has not yet confirmed, by session token: Base UI's store
-// is closed at once, so a focus or key on the trigger in between treats the submenu as closed.
-const closingMenus = new Set<string>();
+// The filterable submenus a key has closed, by session token, each with its report: Base UI's store is closed at once, so a focus or key on
+// the trigger treats the submenu as closed. Once C# has answered, the submenu's session tells, which hears of a close ahead of the answer:
+// where it is open, the application refused the close, or C# opened it again.
+const closingMenus = new Map<string, Delivery>();
+
+function isSubmenuClosing(menuKey: string | null | undefined): boolean {
+  const close = menuKey ? closingMenus.get(menuKey) : undefined;
+  return close !== undefined && (!close.received || getCommittedOpen(menuKey) === false);
+}
 
 // MenuFilterPopup.tsx (MNU-PTR-19): the menus whose trigger a screen reader pressed (`virtualPress`, read at the trigger's
 // `pointerdown`), by session token. Such a press reads as a touch, which moves no focus, yet the popup focuses its input.
@@ -230,11 +257,21 @@ function recordPress(menuKey: string | null | undefined, event: PointerEvent): v
 // to the trigger when focus is still inside the popup at its unmount. A close the consumer cancels leaves the submenu open
 // with focus already back in the parent (Base UI leaves only after an uncanceled close).
 function closeSubmenu(channel: TwinChannel, menuKey: string | null | undefined, event: KeyboardEvent, exit: () => void): void {
+  const leaving: Delivery = { received: false };
   if (menuKey) {
-    closingMenus.add(menuKey);
+    closingMenus.set(menuKey, leaving);
   }
   exit();
-  channel.report('OnSubmenuKey', { open: false, event: eventInfo(event) });
+  const close = channel.report('OnSubmenuKey', { open: false, event: eventInfo(event) });
+  // On WebAssembly the submenu can have closed by now.
+  if (menuKey && closingMenus.get(menuKey) === leaving) {
+    closingMenus.set(menuKey, close);
+  }
+  channel.whenLost(close, () => {
+    if (menuKey && closingMenus.get(menuKey) === close) {
+      closingMenus.delete(menuKey);
+    }
+  });
 }
 
 // The keys the Input keeps for its caret (the router's `edit`), which Base UI stops from reaching the popup
@@ -336,6 +373,8 @@ const HIGHLIGHTED = 'data-highlighted';
 // The keys the list navigation moves the highlight with.
 const NAVIGATION_KEYS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown']);
 
+const ARROW_KEYS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight']);
+
 // The Input (filter-dropdown/input/FilterDropdownInput.tsx; menu/input/MenuInput.tsx).
 // The review of the issue 549 fixes, 2026-12-20, finding 3 (issue 553): a part given another element by `Render` keeps its C#
 // half and gets a new handle here. Numbered from one again, the new handle's edits passed for ones C# had run (`inputAck`), so
@@ -343,11 +382,16 @@ const NAVIGATION_KEYS: ReadonlySet<string> = new Set(['ArrowDown', 'ArrowUp', 'A
 // composite numbers its acts (`actSequence`), so a handle numbers after the one it replaces.
 let inputSeqs = 0;
 
+// The texts no key typed.
+const TEXT_INPUTS: ReadonlySet<string> = new Set(['insertText', 'insertFromPaste', 'insertFromDrop']);
+
 function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channel: TwinChannel): TwinHandle {
   let options = initial;
   let disposed = false;
   // EVT-19, KEY-31 (FilterDropdownInput.tsx:84-103): IME text is not committed until the composition ends.
   let composing = false;
+  // The text and the selection that a composition behind the Clear, or behind keys that wait, began on, whose text is still to come.
+  let composesBehind: { readonly text: string; readonly from: number; readonly to: number } | null = null;
   // STA-22 (FilterDropdownRoot.tsx:49-58): both seeded from a keyboard open on every open.
   let focusVisible = input.ownerDocument.activeElement === input || options.keyboardOpen === true;
   let keyboardModality = options.keyboardOpen === true;
@@ -356,18 +400,169 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   let lastRevision = options.valueRevision ?? null;
 
   // The text the input last showed as the query: what it reported, or what C# wrote.
-  let shownValue = input.value;
+  let shownValue = hasEarlyInput(input) ? (options.value ?? '') : input.value;
 
   // MNU-STA-18 (FilterDropdownRoot.tsx:98-184): Base UI filters in the input's change event, so a navigation key always
   // moves through the items of the query typed before it. Here the query reaches C# and its filtered items render a round
   // trip later on Server; a key pressed in between acts at once on the items shown (issue 271: a user's key never waits for
   // the circuit), and when that query's render then removes the item the key highlighted, the key is lost
   // (menu.filter.spec.ts:1837 on CI, 2026-12-01). Each reported edit is numbered and C# echoes the number once the edit's
-  // request has run and its items have rendered (`inputAck`); the navigation keys pressed before the echo are kept, and if
-  // the item they highlighted is gone by then, the query's reset and the keys are applied again, in order.
+  // request has run and its items have rendered (`inputAck`). The navigation keys pressed before the echo are kept, and then
+  // applied again from the query's reset, in order. ADR 04 Amendments 2026-12-24, "the keys behind a letter in a menu's
+  // filter": an Enter and a submenu's key wait for the echo, and every key behind them, as they ran the item from before.
   let seq = 0;
-  const pendingKeys: { readonly event: KeyboardEvent; readonly seq: number }[] = [];
+  let answered = 0;
+  let actsAtEdit = 0;
+  const pendingKeys: KeyboardEvent[] = [];
+  // The highlight and the items the first of them met.
+  let shownBefore: { readonly highlight: string | null; readonly items: readonly Element[] } | null = null;
+  let keyHold: ChoiceHold | null = null;
+  let stopWaitBound: (() => void) | null = null;
   const replays = new WeakSet<Event>();
+  const listOf = (): FilterList | undefined => (options.menuKey ? lists.get(options.menuKey) : undefined);
+  const awaitsItems = (): boolean => !channel.synchronous && !disposed && options.open === true && Math.max(options.inputAck ?? 0, answered) < seq;
+  // The number of the last press on the Clear, whose text and items C# has still to send, and the revision of C#'s text it was made on.
+  let clearSeq = 0;
+  let clearedRevision: number | null = null;
+  const awaitsClear = (): boolean => awaitsItems() && Math.max(options.inputAck ?? 0, answered) < clearSeq;
+  // What waits comes ahead of a text that is being composed, and nothing can be written into that one.
+  const isComposingBehind = (): boolean => !disposed && options.open === true && composesBehind !== null;
+  const holdsKeys = (): boolean => awaitsItems() || isComposingBehind();
+  // Whether a text that comes now goes behind what waits.
+  const waitsBehind = (): boolean => awaitsClear() || isComposingBehind() || keysBehindChoice(input.ownerDocument) !== null;
+  // Whether C# has still to say what the last edit left as the value; not for an edit the connection lost.
+  let lostSeq = 0;
+  // `first` is the number it had before it was sent again behind a press on the Clear.
+  let lastEdit: { readonly value: string; readonly event: EventInfo; readonly first: number; delivery: Delivery } | null = null;
+  let stopEditWatch = (): void => {};
+  const awaitsValue = (): boolean => !channel.synchronous && options.open === true && Math.max(options.inputAck ?? 0, lostSeq) < seq;
+
+  const stopBound = (): void => {
+    stopWaitBound?.();
+    stopWaitBound = null;
+  };
+  const dropKeys = (text = true): void => {
+    stopBound();
+    pendingKeys.length = 0;
+    keyHold?.drop(text);
+    keyHold = null;
+  };
+  // The connection can have taken the edit or the press: its items never come then, the keys are dropped, and the next ones do not wait.
+  const boundWait = (): void => {
+    stopBound();
+    const edit = seq;
+    stopWaitBound = channel.whenAnswering(() => {
+      if (awaitsClear() && seq === clearSeq) {
+        loseClear();
+        return;
+      }
+      answered = Math.max(answered, edit);
+      dropKeys();
+    });
+  };
+  // Starts the wait of an Enter or a submenu's key, or of any key or text behind the Clear, whose bound runs from the press on.
+  const holdFrom = (hold: (session: InteractionSession) => ChoiceHold, waits = awaitsItems): boolean => {
+    const session = options.menuKey ? getSession(options.menuKey) : undefined;
+    if (session === undefined || !waits()) {
+      return false;
+    }
+    keyHold = hold(session);
+    if (!awaitsClear() || stopWaitBound === null) {
+      boundWait();
+    }
+    return true;
+  };
+  // `again` sends an edit the connection took once more (ADR 21, decision 4): C# makes each number once.
+  const watchAnswer = (delivery: Delivery, again: () => Delivery): void => {
+    const edit = seq;
+    stopEditWatch();
+    stopEditWatch = channel.whenUnanswered(delivery, () => {
+      // The end of a composition sends its own text.
+      if (!delivery.received && !composing) {
+        // The keys behind the lost text are long past; the next ones wait for this one's items.
+        dropKeys();
+        answered = Math.min(answered, edit - 1);
+        watchAnswer(again(), again);
+        return;
+      }
+      // What C# last sent is older than this text: only a value it commits from now on is written.
+      lostSeq = edit;
+      lastRevision = options.valueRevision ?? null;
+    });
+  };
+  const sendEdit = (value: string, event: EventInfo, first?: number): void => {
+    seq = ++inputSeqs;
+    actsAtEdit = listHighlightActs(input);
+    // The new query resets what they highlighted.
+    pendingKeys.length = 0;
+    const change = { value, reason: value === '' ? 'input-clear' : 'input-change', seq, event, again: first };
+    const edit = { value, event, first: first ?? seq, delivery: channel.report('OnValueChange', change) };
+    lastEdit = edit;
+    watchAnswer(edit.delivery, () => (edit.delivery = channel.report('OnValueChange', change, true)));
+  };
+  // The connection can have taken a letter typed ahead of the Clear too. Where the Clear has changed nothing, the input still shows it. It has a
+  // new number, for which the keys wait. Behind a Clear that ran it would bring the text back: so it would where C# held an empty text already,
+  // which a Clear it has answered (`cleared`) leaves as it is.
+  const sendLostEdit = (cleared = false): void => {
+    if (!disposed && options.open === true && seq === clearSeq && (options.valueRevision ?? null) === clearedRevision && lastEdit?.delivery.received === false && !composing && input.value === lastEdit.value) {
+      if (cleared && (options.value ?? '') === '') {
+        shownValue = input.value = '';
+        return;
+      }
+      sendEdit(lastEdit.value, lastEdit.event, lastEdit.first);
+      boundWait();
+    }
+  };
+  // The answer to the Clear never comes. It typed nothing, so a text C# has sent since is the one it left; without one it has changed nothing.
+  const loseClear = (): void => {
+    stopEditWatch();
+    answered = lostSeq = seq;
+    if ((options.valueRevision ?? null) === clearedRevision) {
+      lastRevision = clearedRevision;
+    }
+    writeValue();
+    dropKeys();
+    sendLostEdit();
+  };
+  // MNU-EVT-17: in Base UI the Clear empties the text and brings the items back in its click. On Server C# is asked to say when it has, also
+  // where the application cancels it. Blazor hears of the click on the document, so the question goes behind it.
+  const clears = (): void => {
+    if (channel.synchronous || options.open !== true) {
+      return;
+    }
+    if (!awaitsClear()) {
+      clearedRevision = options.valueRevision ?? null;
+    }
+    // A press waits behind the keys that wait. A click without one, such as a script's, does not: it empties the text they would type into.
+    dropKeys(false);
+    const press = (clearSeq = seq = ++inputSeqs);
+    actsAtEdit = listHighlightActs(input);
+    boundWait();
+    // An application that stops the click keeps it from both.
+    const asked: Delivery = { received: false };
+    stopEditWatch();
+    stopEditWatch = channel.whenUnanswered(asked, loseClear);
+    const ask = (): void => {
+      if (!disposed) {
+        channel.report('OnKeysWait', { seq: press }).onReceived = () => {
+          asked.received = true;
+        };
+      }
+    };
+    (input.ownerDocument.defaultView ?? window).addEventListener('click', ask, { once: true });
+  };
+  // Behind the Clear every key waits that types, edits, moves the caret or acts on the list; an Escape and a Tab leave the menu. One that runs again
+  // while a text is being composed behind it waits on, as a text does.
+  const waitsForClear = (event: KeyboardEvent): boolean =>
+    (awaitsClear() || isComposingBehind()) &&
+    event.key !== 'Escape' &&
+    event.key !== 'Tab' &&
+    (behindEscapeKindOf(event) === 'keep' || ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !(event.shiftKey || event.ctrlKey || event.altKey || event.metaKey)));
+  // A text no key typed: behind the keys that wait already, or as the first of them.
+  const holdText = (text: string): boolean => {
+    const kept = keptTextOf(text);
+    return keepBehindEscape(input.ownerDocument, [kept]) || holdFrom((session) => holdTextFrom(session, input, kept, holdsKeys), holdsKeys);
+  };
 
   // FilterDropdownInput.tsx:45-53: an edit made while the popup animates out would land after the close reset the query,
   // so it is dropped; React's controlled input then shows the query again, which the port restores itself (MNU-STA-21).
@@ -380,8 +575,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     }
     const value = input.value;
     shownValue = value;
-    seq = ++inputSeqs;
-    channel.report('OnValueChange', { value, reason: value === '' ? 'input-clear' : 'input-change', seq, event: eventInfo(event) });
+    sendEdit(value, eventInfo(event));
   };
 
   // ARIA-15 (MenuStore.ts:107-111, useMenuItemCommonProps.ts:63-68; design point 5 (c)): WebKit only, while the input has
@@ -412,10 +606,12 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   };
 
   // C# -> JS (ADR 04 Amendments 2026-10-22, the Input/Field.Control precedent): a committed value is written when its
-  // revision moves and the live text differs, which also re-asserts a controlled value the consumer did not apply.
+  // revision moves and the live text differs, which also re-asserts a controlled value the consumer did not apply. As in the
+  // Combobox (`resolveCommittedValue`), a value from before the last edit is not written over it. That edit's answer brings the
+  // value to write, whose revision can have come ahead of it.
   const writeValue = (): void => {
     const revision = options.valueRevision ?? null;
-    if (revision === lastRevision) {
+    if (revision === lastRevision || awaitsValue() || composesBehind !== null) {
       return;
     }
     lastRevision = revision;
@@ -426,7 +622,18 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     }
   };
 
+  const controlledList = (): HTMLElement | null => {
+    const id = input.getAttribute('aria-controls');
+    return id ? input.ownerDocument.getElementById(id) : null;
+  };
+  // C# compares a text with those of the items. Until the list's handle has reported them the text stays noted as an early one, for which the keys wait.
+  const staysEarly = (): boolean => hasEarlyInput(input) && listOf() === undefined && controlledList() !== null;
+
   const onInput = (event: Event): void => {
+    if (staysEarly()) {
+      return;
+    }
+    takeEarlyInput(input);
     // React's value tracker: an event that leaves the text as it was is no change. Firefox sends one after compositionend.
     if (composing || input.value === shownValue) {
       return;
@@ -439,13 +646,37 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
       return;
     }
     composing = true;
+    if (waitsBehind()) {
+      const from = input.selectionStart ?? input.value.length;
+      composesBehind = { text: input.value, from, to: input.selectionEnd ?? from };
+    }
   };
   const onCompositionEnd = (event: Event): void => {
     if (!composing) {
       return;
     }
     composing = false;
+    if (composesBehind !== null) {
+      const { text, from, to } = composesBehind;
+      composesBehind = null;
+      const { data } = event as CompositionEvent;
+      if (options.open === true && input.value === text.slice(0, from) + data + text.slice(to)) {
+        input.value = text;
+        input.setSelectionRange(from, to);
+        writeValue();
+        if (data !== '' && !holdText(data)) {
+          insertText(input, data);
+        }
+        return;
+      }
+    }
     commit(event);
+  };
+  const onBeforeInput = (event: InputEvent): void => {
+    // The browser puts a paste of several lines on the one line of an input.
+    if (waitsBehind() && !event.isComposing && event.cancelable && event.data !== null && TEXT_INPUTS.has(event.inputType) && holdText(event.data.replace(/\r\n|[\r\n]/g, ' '))) {
+      event.preventDefault();
+    }
   };
   const onFocus = (event: FocusEvent): void => {
     focusVisible = true;
@@ -453,8 +684,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
     // the item, so focus coming back from an item is the user's, and the highlight no longer says where they are; the
     // module's own refocus and an "always" highlight keep it.
     const from = event.relatedTarget;
-    const listId = input.getAttribute('aria-controls');
-    const list = listId ? input.ownerDocument.getElementById(listId) : null;
+    const list = controlledList();
     if (!refocusing && options.autoHighlight !== 'always' && from instanceof Element && list !== null && list.contains(from) && from.closest('[role^="menuitem"]') !== null) {
       highlightListEdge(input, null, undefined);
     }
@@ -486,27 +716,29 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
       skipListNavigation(event);
       return;
     }
+    if (isKeyless(event)) {
+      skipListNavigation(event);
+      return;
+    }
     // A replayed key is the router's and the list navigation's again, not the consumer's (it had the original).
     const replay = replays.has(event);
+    if (!replay && (waitsForClear(event) || actsOnItem(event)) && holdFrom((session) => holdKeysFrom(session, event, holdsKeys), holdsKeys)) {
+      return;
+    }
     // Design point 6 (a): while C# holds the consumer's onKeyDown, it runs first and may veto the router and the list
     // navigation (Base UI's preventBaseUIHandler). On Server the point falls back to `run`.
     if (!replay && options.decidesKeyDown === true && isStopVerdict(channel.decide(NAVIGATE_POINT, event, 'run'))) {
       skipListNavigation(event);
       return;
     }
-    if (!replay && (options.inputAck ?? 0) < seq && navigatesItems(event)) {
-      pendingKeys.push({ event, seq });
+    if (!replay && awaitsItems() && navigatesItems(event)) {
+      if (pendingKeys.length === 0) {
+        shownBefore = { highlight: input.getAttribute('aria-activedescendant'), items: listOf()?.items() ?? [] };
+      }
+      pendingKeys.push(event);
     }
-    const activeId = input.getAttribute('aria-activedescendant');
-    const activeItem = activeId ? input.ownerDocument.getElementById(activeId) : null;
-    const action = getMenuFilterKeyAction(event, {
-      orientation: options.orientation ?? 'vertical',
-      rtl: options.rtl === true,
-      hasActiveItem: activeItem !== null,
-      activeItemOpensSubmenu: activeItem?.hasAttribute('aria-haspopup') ?? false,
-      hasValue: input.value !== '',
-    });
-    switch (action) {
+    const activeItem = activeItemOf();
+    switch (actionOf(event, activeItem)) {
       case 'edit':
         inputOwnedKeys.add(event);
         skipListNavigation(event);
@@ -543,59 +775,85 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
         break;
       }
       // KEY-26 (:179-192): Shift+Tab closes with focus-out; C# requests the close and the focus manager returns focus.
-      case 'close':
+      case 'close': {
         skipListNavigation(event);
         event.preventDefault();
-        channel.report('OnFocusOut', { event: eventInfo(event) });
+        const session = options.menuKey ? getSession(options.menuKey) : undefined;
+        const report = () => channel.report('OnFocusOut', { event: eventInfo(event) });
+        if (session === undefined) {
+          report();
+          break;
+        }
+        // ADR 04 Amendments 2026-12-26, "the keys behind a Shift+Tab out of a list": the input has the focus until C# has answered.
+        requestListClose(session, channel, 'focus-out', report);
+        if (isSessionCloseInFlight(session)) {
+          holdKeysBehindReturn(session, () => isSessionCloseInFlight(session), () => true);
+        }
         break;
+      }
       default:
         break;
     }
   };
-  // Whether the key moves the highlight through the items: the list navigation's keys and `enter-list`, not the keys the
-  // input keeps for its caret, Enter (it presses the item the user sees) or a submenu's key.
-  const navigatesItems = (event: KeyboardEvent): boolean => {
-    if (!NAVIGATION_KEYS.has(event.key)) {
-      return false;
-    }
+  // Whether the last edit has left no item highlighted, which the page shows only once C# has answered it: neither the query nor
+  // the user has highlighted one since.
+  const isHighlightReset = (): boolean => awaitsItems() && listOf()?.autoHighlights() !== true && listHighlightActs(input) === actsAtEdit;
+  const activeItemOf = (): HTMLElement | null => {
     const activeId = input.getAttribute('aria-activedescendant');
-    const activeItem = activeId ? input.ownerDocument.getElementById(activeId) : null;
-    const action = getMenuFilterKeyAction(event, {
+    return activeId && !isHighlightReset() ? input.ownerDocument.getElementById(activeId) : null;
+  };
+  const actionOf = (event: KeyboardEvent, activeItem: HTMLElement | null): MenuFilterKeyAction =>
+    getMenuFilterKeyAction(event, {
       orientation: options.orientation ?? 'vertical',
       rtl: options.rtl === true,
       hasActiveItem: activeItem !== null,
       activeItemOpensSubmenu: activeItem?.hasAttribute('aria-haspopup') ?? false,
       hasValue: input.value !== '',
     });
+  // Whether the key moves the highlight through the items: the list navigation's keys and `enter-list`, not the keys the
+  // input keeps for its caret, Enter (it presses the item the user sees) or a submenu's key.
+  const navigatesItems = (event: KeyboardEvent): boolean => {
+    if (!NAVIGATION_KEYS.has(event.key)) {
+      return false;
+    }
+    const action = actionOf(event, activeItemOf());
     return action === 'navigate' || action === 'enter-list';
   };
-  // Once C# has echoed the edits the kept keys followed, their highlight stands if its item is still there; otherwise the
-  // query removed it, so the highlight is reset, as the query's change resets it before the key in Base UI, and the keys
-  // run again in order, each as a fresh keydown on the input. A close drops them.
+  // Whether the key acts on the highlighted item: Enter, and an arrow across the list's axis, which opens the item's submenu or
+  // closes its own, or moves the caret where the item has none. With none highlighted, and in a list without submenus, the arrow
+  // is the caret's or the menu's.
+  const actsOnItem = (event: KeyboardEvent): boolean =>
+    event.which !== 229 &&
+    (event.key === 'Enter' ||
+      (ARROW_KEYS.has(event.key) &&
+        !(event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) &&
+        !isMainOrientationKey(event.key, options.orientation ?? 'vertical') &&
+        listOf()?.hasSubmenus() === true &&
+        !isHighlightReset() &&
+        !(options.orientation === 'horizontal' && navigatesItems(event))));
+  // Once C# has echoed the last edit, the kept keys run again from the query's reset, in order, each as a fresh keydown on the
+  // input: Base UI's query resets the highlight before the key. Their highlight stands where that gives the same.
   const reconcileKeys = (): void => {
-    const ack = options.inputAck ?? 0;
-    let count = 0;
-    while (count < pendingKeys.length && pendingKeys[count]!.seq <= ack) {
-      count += 1;
-    }
-    const keys = pendingKeys.splice(0, options.open === true ? count : pendingKeys.length);
-    if (disposed || options.open !== true || keys.length === 0) {
+    if (pendingKeys.length === 0 || awaitsItems()) {
       return;
     }
+    const keys = pendingKeys.splice(0);
     // MNU-STA-20 first: Base UI handles the item change in the commit that filtered the items, before the key. A busy
     // server flushes the query's render and this echo in one frame, which the page handles in one task; the List's
     // observer would then deliver the item change after the replay, judge the replay's highlight by the items it replaced
     // and clear it (CI's browser-server run of 2026-12-01, menu.filter.spec.ts:180). Its pending records are handled now.
-    if (options.menuKey) {
-      listItemChanges.get(options.menuKey)?.();
-    }
+    const list = listOf();
+    list?.handleItemChanges();
+    const items = list?.items() ?? [];
+    const first = list?.autoHighlights() === true && items.length > 0;
     const activeId = input.getAttribute('aria-activedescendant');
-    if (activeId && input.ownerDocument.getElementById(activeId) !== null) {
+    const shown = activeId !== null && input.ownerDocument.getElementById(activeId) !== null;
+    if (shown && !first && shownBefore?.highlight === null && items.length === shownBefore.items.length && items.every((item, index) => item === shownBefore?.items[index])) {
       return;
     }
-    highlightListEdge(input, null, undefined);
+    highlightListEdge(input, first ? 'first' : null, undefined);
     const KeyboardEventConstructor = input.ownerDocument.defaultView?.KeyboardEvent ?? KeyboardEvent;
-    for (const { event } of keys) {
+    for (const event of keys) {
       const replay = new KeyboardEventConstructor('keydown', {
         key: event.key,
         code: event.code,
@@ -610,6 +868,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
         composed: true,
       });
       replays.add(replay);
+      runAheadOfHeldKeys(replay);
       input.dispatchEvent(replay);
     }
   };
@@ -624,6 +883,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   });
   observer.observe(input, { attributes: true, attributeFilter: ['aria-activedescendant'] });
 
+  input.addEventListener('beforeinput', onBeforeInput);
   input.addEventListener('input', onInput);
   input.addEventListener('compositionstart', onCompositionStart);
   input.addEventListener('compositionend', onCompositionEnd);
@@ -634,7 +894,19 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
   input.addEventListener('pointerdown', onPointer);
   input.addEventListener('mouseenter', onPointer);
   const ownerKey = options.menuKey ?? null;
-  const owner: FocusOwner = { input, options: () => options, endKeyboardModality: onPointer };
+  // ADR 04 Amendments 2026-12-25, "the keys in a menu's filter before its script": the keys that wait for this handle wait for the report of the
+  // text typed before it too.
+  const reportEarlyText = (): void => {
+    if (hasEarlyInput(input)) {
+      queueMicrotask(() => {
+        const event = disposed || staysEarly() ? null : takeEarlyInput(input);
+        if (event !== null) {
+          onInput(event);
+        }
+      });
+    }
+  };
+  const owner: FocusOwner = { input, options: () => options, endKeyboardModality: onPointer, reportEarlyText, clears };
   if (ownerKey !== null) {
     owners.set(ownerKey, owner);
     // MNU-PTR-19: a virtual press the popup took before this handle attached focuses the input now.
@@ -642,6 +914,8 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
       refocusOwner(input);
     }
   }
+  const removeKeyHold = setOwnKeyHold(input, () => false);
+  reportEarlyText();
   syncHighlighted();
   // MNU-A11Y-02 (MenuInput.tsx:32-55): the mount-time check; focus and aria-activedescendant can both precede the handle.
   syncSelected();
@@ -652,6 +926,7 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
         return;
       }
       const wasOpen = options.open === true;
+      const awaitedClear = awaitsClear();
       const wasKeyboardOpen = options.keyboardOpen === true;
       options = parseOptions<MenuFilterOptions>(optionsJson);
       // FilterDropdownRoot.tsx:60-68: both follow a change of the keyboard open too, as when a key moves an open menu to another trigger.
@@ -659,18 +934,36 @@ function attachInput(input: HTMLInputElement, initial: MenuFilterOptions, channe
         focusVisible = input.ownerDocument.activeElement === input || options.keyboardOpen === true;
         keyboardModality = options.keyboardOpen === true;
       }
+      if (!awaitsValue()) {
+        stopEditWatch();
+      }
       writeValue();
       syncHighlighted();
-      reconcileKeys();
+      if (options.open !== true) {
+        dropKeys();
+        // The close has reset the text and the items. A kept popup's next opening waits for no edit of this one.
+        answered = lostSeq = seq;
+      } else if (!awaitsItems()) {
+        stopBound();
+        if (awaitedClear) {
+          // C# took what came before the Clear first, and the page hears of that behind this packet.
+          queueMicrotask(() => sendLostEdit(true));
+        }
+        resolveListItems(input);
+        reconcileKeys();
+      }
     },
     dispose(): void {
       if (disposed) {
         return;
       }
       disposed = true;
-      pendingKeys.length = 0;
+      stopEditWatch();
+      dropKeys();
+      removeKeyHold();
       observer.disconnect();
       syncSelected();
+      input.removeEventListener('beforeinput', onBeforeInput);
       input.removeEventListener('input', onInput);
       input.removeEventListener('compositionstart', onCompositionStart);
       input.removeEventListener('compositionend', onCompositionEnd);
@@ -759,7 +1052,14 @@ function attachList(list: HTMLElement, initial: MenuFilterOptions, channel: Twin
   // first item under the automatic highlight, else it is cleared; an item set that leaves the highlighted item in place
   // keeps it.
   let previousItems: Element[] | null = null;
-  const itemsOf = (): Element[] => Array.from(list.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]'));
+  let hasSubmenus = false;
+  const itemsOf = (): Element[] => {
+    const items = Array.from(list.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]'));
+    hasSubmenus ||= items.some((item) => item.hasAttribute('aria-haspopup'));
+    return items;
+  };
+  // FilterDropdownRoot.tsx:89-90: from the query the input holds now.
+  const autoHighlights = (): boolean => options.autoHighlight === 'always' || (options.autoHighlight === 'true' && (ownerOf()?.value ?? '').trim() !== '');
   const onItemsChange = (): void => {
     const items = itemsOf();
     const previous = previousItems;
@@ -777,8 +1077,7 @@ function attachList(list: HTMLElement, initial: MenuFilterOptions, channel: Twin
     if (activeIndex !== -1 && items[activeIndex] === previous[activeIndex]) {
       return;
     }
-    // FilterDropdownRoot.tsx:89-90: from the query the input holds now.
-    const autoHighlight = options.autoHighlight === 'always' || (options.autoHighlight === 'true' && owner.value.trim() !== '');
+    const autoHighlight = autoHighlights();
     if (activeIndex === -1 && !autoHighlight) {
       return;
     }
@@ -792,7 +1091,7 @@ function attachList(list: HTMLElement, initial: MenuFilterOptions, channel: Twin
   const observer = new MutationObserver(onMutations);
   observer.observe(list, { subtree: true, childList: true, characterData: true });
   previousItems = itemsOf();
-  // The Input's replay of a navigation key handles the records the observer holds first (`listItemChanges`); taken here,
+  // The Input's replay of a navigation key handles the records the observer holds first (`FilterList`); taken here,
   // they are not delivered again.
   const handleItemChanges = (): void => {
     if (!disposed && observer.takeRecords().length > 0) {
@@ -800,8 +1099,9 @@ function attachList(list: HTMLElement, initial: MenuFilterOptions, channel: Twin
     }
   };
   const listKey = options.menuKey ?? null;
+  const known: FilterList = { handleItemChanges, items: itemsOf, autoHighlights, hasSubmenus: () => hasSubmenus };
   if (listKey !== null) {
-    listItemChanges.set(listKey, handleItemChanges);
+    lists.set(listKey, known);
   }
   // FilterDropdownList.tsx:45-50 (MNU-STA-22): a pointer moving or pressing on the list ends the keyboard modality, so the
   // input shows its own highlight again while it has visible focus.
@@ -815,6 +1115,9 @@ function attachList(list: HTMLElement, initial: MenuFilterOptions, channel: Twin
   list.addEventListener('pointermove', onPointer);
   list.addEventListener('pointerdown', onPointer);
   reportTexts();
+  if (listKey !== null) {
+    owners.get(listKey)?.reportEarlyText();
+  }
 
   return {
     update(optionsJson: string): void {
@@ -830,8 +1133,8 @@ function attachList(list: HTMLElement, initial: MenuFilterOptions, channel: Twin
       }
       disposed = true;
       observer.disconnect();
-      if (listKey !== null && listItemChanges.get(listKey) === handleItemChanges) {
-        listItemChanges.delete(listKey);
+      if (listKey !== null && lists.get(listKey) === known) {
+        lists.delete(listKey);
       }
       list.removeEventListener('mousedown', onMouseDown);
       list.removeEventListener('focus', onFocus);
@@ -854,6 +1157,7 @@ function attachClear(clear: HTMLElement, initial: MenuFilterOptions): TwinHandle
   const onClick = (): void => {
     const owner = options.menuKey ? owners.get(options.menuKey) : undefined;
     if (owner !== undefined) {
+      owner.clears();
       refocusOwner(owner.input);
     }
   };
@@ -889,8 +1193,9 @@ function attachTrigger(trigger: HTMLElement, initial: MenuFilterOptions, channel
     const owner = options.menuKey ? owners.get(options.menuKey) : undefined;
     // MNU-KEY-28's note of 2026-12-17: every trigger of the menu reads the same open state, and it changes with the commit.
     // This trigger's own options follow its render, a round trip later on Server, and an inactive trigger has no render.
-    const isOpen = getCommittedOpen(options.menuKey) ?? options.open === true;
-    if (!isOpen || options.inBar === true || owner === undefined) {
+    // A press before the key has closed it: on Server the menu is open until C# has answered.
+    const isOpen = (getCommittedOpen(options.menuKey) ?? options.open === true) && !isClosingAt(trigger);
+    if (!isOpen || options.inBar === true || owner === undefined || isKeyless(event)) {
       return;
     }
     // Design point 6 (a): the consumer's onKeyDown may keep the key on the trigger (MenuFilterDropdown.tsx:131-150 runs
@@ -941,14 +1246,28 @@ function attachTrigger(trigger: HTMLElement, initial: MenuFilterOptions, channel
 function attachSubmenuTrigger(trigger: HTMLElement, initial: MenuFilterOptions, channel: TwinChannel): TwinHandle {
   let options = initial;
   let disposed = false;
-  const isOpen = (): boolean => options.open === true && !(options.menuKey && closingMenus.has(options.menuKey));
+  const isClosing = (): boolean => isSubmenuClosing(options.menuKey);
+  const isOpen = (): boolean => options.open === true && !isClosing();
+  // Whether the key goes back into the submenu or opens it anew, only C#'s answer to the close before it says.
+  const waitsForClose = (event: KeyboardEvent): boolean => {
+    const menuKey = options.menuKey ?? '';
+    const close = closingMenus.get(menuKey);
+    // The focus is in the parent, on the trigger or in the filter.
+    const session = getSession(options.parentKey ?? '') ?? getSession(menuKey);
+    if (close === undefined || close.received || session === undefined) {
+      return false;
+    }
+    holdKeysFrom(session, event, () => !disposed && !close.received && closingMenus.get(menuKey) === close);
+    return true;
+  };
 
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.isComposing || event.keyCode === 229) {
       return;
     }
     const parent = options.parentKey ? owners.get(options.parentKey) : undefined;
-    const rtl = parent?.options().rtl === true;
+    // Its own direction (MenuFilterSubmenuRoot.tsx:157): a plain parent has no input that says one.
+    const rtl = options.rtl === true;
     const parentOrientation = options.parentOrientation ?? 'vertical';
     if (isOpen() && isCrossOrientationCloseKey(event.key, options.orientation ?? 'vertical', rtl, false)) {
       skipListNavigation(event);
@@ -958,6 +1277,9 @@ function attachSubmenuTrigger(trigger: HTMLElement, initial: MenuFilterOptions, 
       return;
     }
     if (!isCrossOrientationOpenKey(event.key, parentOrientation, rtl)) {
+      return;
+    }
+    if (waitsForClose(event)) {
       return;
     }
     skipListNavigation(event);
@@ -973,7 +1295,12 @@ function attachSubmenuTrigger(trigger: HTMLElement, initial: MenuFilterOptions, 
       }
       return;
     }
-    channel.report('OnSubmenuKey', { open: true, event: eventInfo(event) });
+    const request = channel.report('OnSubmenuKey', { open: true, event: eventInfo(event) });
+    const session = options.menuKey ? getSession(options.menuKey) : undefined;
+    if (session !== undefined) {
+      const hold = holdKeysBehindSubmenuOpen(session, trigger, () => !request.received, () => trigger.hasAttribute('data-popup-open'));
+      channel.whenLost(request, hold.drop);
+    }
   };
 
   // useMenuFilterSubmenuTrigger.ts:66-75 (MNU-PTR-22): a plain parent moves real focus to the item the pointer crosses.
@@ -1018,6 +1345,8 @@ function attachSubmenuTrigger(trigger: HTMLElement, initial: MenuFilterOptions, 
     }
   };
   register();
+  const stopHolding = noteFieldSubmenuTrigger(trigger);
+  const stopListening = noteFilterTriggerListens(trigger, isClosing);
 
   return {
     update(optionsJson: string): void {
@@ -1043,6 +1372,11 @@ function attachSubmenuTrigger(trigger: HTMLElement, initial: MenuFilterOptions, 
     dispose(): void {
       if (!disposed) {
         disposed = true;
+        stopListening();
+        stopHolding();
+        if (options.menuKey && submenuTriggers.get(options.menuKey) === trigger) {
+          closingMenus.delete(options.menuKey);
+        }
         unregister();
         trigger.removeEventListener('keydown', onKeyDown, true);
         trigger.removeEventListener('focus', onFocus, true);
@@ -1065,7 +1399,8 @@ function attachPopup(popup: HTMLElement, initial: MenuFilterOptions, channel: Tw
   let pointerType = 'mouse';
   // useMenuFilterPopup.ts:25-28: focus that entered a nested popup by keyboard or click stays there while the pointer
   // crosses this popup; focus that merely followed the pointer in (a refocus) follows it back out. The nested popup is
-  // portaled outside this one, so its focus is seen on the document.
+  // portaled outside this one, so its focus is seen on the document, where every other popup's is too: a plain parent menu
+  // takes the focus as the pointer leaves its item for this popup.
   let nestedFocus: Element | null = null;
 
   const ownerOf = (): FocusOwner | undefined => (options.menuKey ? owners.get(options.menuKey) : undefined);
@@ -1115,8 +1450,11 @@ function attachPopup(popup: HTMLElement, initial: MenuFilterOptions, channel: Tw
     const target = event.target;
     if (owner !== undefined && target === owner.input) {
       nestedFocus = null;
-    } else if (target instanceof Element && !popup.contains(target) && !refocusing && target.closest('[role="dialog"], [data-rootownerid]') !== null) {
-      nestedFocus = target;
+    } else if (target instanceof Element && !popup.contains(target) && !refocusing) {
+      const session = options.menuKey ? getSession(options.menuKey) : undefined;
+      if (session !== undefined && isInNestedPopup(session, target)) {
+        nestedFocus = target;
+      }
     }
   };
   const onFocusIn = (event: FocusEvent): void => {
@@ -1180,7 +1518,7 @@ function attachPopup(popup: HTMLElement, initial: MenuFilterOptions, channel: Tw
   let keyClose = false;
   const onHandoffKeyDown = (event: KeyboardEvent): void => {
     const orientation = popup.getAttribute('aria-orientation') === 'horizontal' ? 'horizontal' : 'vertical';
-    keyClose = event.key === 'Escape' || isCrossOrientationCloseKey(event.key, orientation, parentOwner()?.options().rtl === true, false);
+    keyClose = event.key === 'Escape' || isCrossOrientationCloseKey(event.key, orientation, options.rtl === true, false);
   };
   const onHandoffPointer = (): void => {
     keyClose = false;
@@ -1335,7 +1673,7 @@ function attachPopup(popup: HTMLElement, initial: MenuFilterOptions, channel: Tw
         const trigger = options.menuKey ? submenuTriggers.get(options.menuKey) : undefined;
         if (wasOpen && options.open !== true && escape !== null && trigger !== undefined) {
           if (options.menuKey) {
-            closingMenus.add(options.menuKey);
+            closingMenus.set(options.menuKey, { received: true });
           }
           exitSubmenu(trigger, options.parentKey, options.parentOrientation ?? 'vertical', escape);
         }

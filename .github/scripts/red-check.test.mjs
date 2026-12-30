@@ -154,6 +154,25 @@ describe('added names', () => {
   });
 });
 
+// ADR 11 Amendments 2026-12-25: the added browser titles of a large pull request over several jobs.
+describe('a share of the added names', () => {
+  const names = ['a', 'b', 'c', 'd', 'e', 'f', 'g'];
+
+  it('is every name exactly once over all the shares, neighbours apart', () => {
+    const shares = [1, 2, 3].map((part) => redCheck.shareOf(names, `${part}/3`));
+    expect(shares).toEqual([['a', 'd', 'g'], ['b', 'e'], ['c', 'f']]);
+    expect(shares.flat().toSorted()).toEqual(names);
+  });
+
+  it('is all of them without a share', () => {
+    expect(redCheck.shareOf(names, undefined)).toEqual(names);
+  });
+
+  it.each(['0/3', '4/3', '1', '1/0', 'x/3', '1/3/5', ''])('refuses "%s", which would leave names out in silence', (share) => {
+    expect(() => redCheck.shareOf(names, share)).toThrow('--share');
+  });
+});
+
 describe('exempt tests', () => {
   it('lint tests verify the repository, not the base branch\'s src, so the check leaves them to their own planted-violation run', () => {
     expect(isExempt('l1', 'Iodine.Headless.Blazor.Tests.Lints.OwnershipLintTests.Flags_a_js_row_without_an_entry')).toBe(true);
@@ -748,6 +767,128 @@ describe('render modes that disagree', () => {
   it('name no title when the modes agree', () => {
     const { markdown } = summarize([layer({ added: [key('both red'), key('one mode')] })]);
     expect(markdown).not.toContain('fails on');
+  });
+});
+
+// ADR 11 Amendments 2026-12-26 (chosen by the user): against the base an L4 title that types faster than a slow circuit
+// answers can come out either way by a few milliseconds. A run with the wrong result is repeated ten times on the base's
+// src/, and fails the check only when no repeat comes out as its mark says.
+describe('a browser run with the wrong result, repeated against the base', () => {
+  const key = (title) => `tests/browser/form.spec.ts::${title}`;
+  const [steady, other, ported] = ['steady', 'other', 'ported'].map(key);
+  const input = (results) => ({ added: [steady, other], coverage: [ported], projectCoverage: new Map([[other, new Set(['wasm'])]]), results: new Map(results) });
+  const wrong = input([
+    [steady, new Map([['server', 'passed'], ['wasm', 'failed']])],
+    [other, new Map([['server', 'failed'], ['wasm', 'failed']])],
+    [ported, new Map([['server', 'failed'], ['wasm', 'passed']])],
+  ]);
+  const layerOf = (judged, repeated) => {
+    const split = redCheck.splitByProject(judged);
+    return {
+      layer: 'l4',
+      ...split,
+      exempt: [],
+      repeated,
+      verdict: judge(split.added, split.outcomes),
+      coverageVerdict: judgeCoverage(split.coverage, split.outcomes),
+      disagreeing: redCheck.disagreeingModes(judged),
+    };
+  };
+  const repeats = (entries) => new Map(entries.map(([name, project, statuses]) => [`${name} [${project}]`, statuses]));
+
+  it('is an added run that passes, or a coverage run that fails; one that was skipped or never started is not repeated', () => {
+    expect(redCheck.wrongRuns(wrong)).toEqual([
+      { name: steady, project: 'server', expected: 'failed' },
+      { name: other, project: 'wasm', expected: 'passed' },
+      { name: ported, project: 'server', expected: 'passed' },
+    ]);
+    expect(redCheck.wrongRuns(input([[steady, new Map([['server', 'skipped'], ['wasm', 'notrun']])], [ported, new Map([['server', 'notrun']])]]))).toEqual([]);
+  });
+
+  it('is listed for Playwright with its render mode, so the other mode is not repeated', () => {
+    const list = JSON.stringify({
+      suites: [{ file: 'form.spec.ts', specs: [{ title: 'steady', tests: [] }, { title: 'other', tests: [] }], suites: [{ title: 'group', specs: [{ title: 'ported', tests: [] }] }] }],
+    });
+    expect(
+      redCheck.playwrightRepeatList(list, [
+        { name: steady, project: 'server' },
+        { name: steady, project: 'wasm' },
+        { name: key('group > ported'), project: 'server' },
+      ]),
+    ).toEqual(['[server] › form.spec.ts › steady', '[server] › form.spec.ts › group › ported', '[wasm] › form.spec.ts › steady']);
+  });
+
+  it('has every result of its repeats read, whether the report puts them in one spec or in one each', () => {
+    const run = (projectName, status) => ({ projectName, results: status === undefined ? [] : [{ status }] });
+    const report = JSON.stringify({
+      suites: [
+        {
+          file: 'form.spec.ts',
+          specs: [
+            { title: 'steady', tests: [run('server', 'passed'), run('server', 'timedOut')] },
+            { title: 'steady', tests: [run('server', 'passed')] },
+            { title: 'steady', tests: [run('wasm', 'failed'), run('server', undefined)] },
+          ],
+        },
+      ],
+    });
+    expect(Object.fromEntries(redCheck.playwrightRepeatOutcomes(report))).toEqual({
+      [`${steady} [server]`]: ['passed', 'failed', 'passed', 'notrun'],
+      [`${steady} [wasm]`]: ['failed'],
+    });
+  });
+
+  it('varies when one repeat comes out as its mark says: it proves nothing either way, and does not fail the check', () => {
+    const { results, repeated } = redCheck.settleRepeats(
+      wrong.results,
+      redCheck.wrongRuns(wrong),
+      repeats([
+        [steady, 'server', ['passed', 'passed', 'failed']],
+        [other, 'wasm', ['passed', 'passed', 'passed']],
+        [ported, 'server', ['failed', 'passed', 'failed']],
+      ]),
+    );
+    const layer = layerOf({ ...wrong, results }, repeated);
+    expect(layer.verdict).toMatchObject({ red: [`${steady} [wasm]`, `${other} [server]`], varies: [`${steady} [server]`], passed: [], ok: true });
+    expect(layer.coverageVerdict).toMatchObject({ passed: [`${ported} [wasm]`], varies: [`${other} [wasm]`, `${ported} [server]`], red: [], ok: true });
+
+    const { ok, markdown } = summarize([layer]);
+    expect(ok).toBe(true);
+    expect(markdown).toContain('| layer | added | red | passes | varies |');
+    expect(markdown).toContain('| l4 | 3 | 2 | 0 | 1 |');
+    expect(markdown).toContain(`- \`${steady} [server]\`: passed at first, then failed in 1 of 3 repeats`);
+    expect(markdown).toContain(`- \`${other} [wasm]\`: failed at first, then passed in 3 of 3 repeats`);
+    expect(markdown).toContain(`- \`${ported} [server]\`: failed at first, then passed in 1 of 3 repeats`);
+    // Neither mode of a run that varies is a mode that disagrees: there is nothing to tag.
+    expect(markdown).not.toContain('or tag');
+    expect(markdown).not.toContain('Every added test fails');
+  });
+
+  it('fails the check when every repeat comes out wrong again, and when no repeat ran', () => {
+    const { results, repeated } = redCheck.settleRepeats(
+      wrong.results,
+      redCheck.wrongRuns(wrong),
+      repeats([
+        [steady, 'server', ['passed', 'passed', 'skipped']],
+        [ported, 'server', ['failed', 'failed', 'notrun']],
+      ]),
+    );
+    expect(results).toEqual(wrong.results);
+    const layer = layerOf({ ...wrong, results }, repeated);
+    expect(layer.verdict).toMatchObject({ passed: [`${steady} [server]`], varies: [], ok: false });
+    expect(layer.coverageVerdict).toMatchObject({ red: [`${other} [wasm]`, `${ported} [server]`], varies: [], ok: false });
+
+    const { ok, markdown } = summarize([layer]);
+    expect(ok).toBe(false);
+    expect(markdown).toContain(`- \`${steady} [server]\`: passed at first, then failed in 0 of 2 repeats`);
+    expect(markdown).toContain(`- \`${other} [wasm]\`: failed at first, then passed in 0 of 0 repeats`);
+    expect(markdown).toContain(`- \`${ported} [server]\`: failed at first, then passed in 0 of 2 repeats`);
+  });
+
+  it('is not repeated when there are more than chance explains, and the summary says so', () => {
+    const { ok, markdown } = summarize([{ ...layerOf(wrong, []), unrepeated: 21 }]);
+    expect(ok).toBe(false);
+    expect(markdown).toContain(`21 browser runs gave the wrong result, more than the ${redCheck.MAX_REPEATED_RUNS} the check repeats, so none was repeated`);
   });
 });
 

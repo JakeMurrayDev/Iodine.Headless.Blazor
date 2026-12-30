@@ -40,7 +40,7 @@ public static class MenuCheckboxItemDataAttributes
 // (MNU-API-41/42, DOM-16, ARIA-08, EVT-08). A thin shell over MenuItemBehavior and MenuCheckboxItemBehavior; the checked
 // state is held above the element (API-41).
 /// <summary>Represents a menu item that toggles a setting on or off, Base UI's <c>Menu.CheckboxItem</c>, rendered as a <c>div</c>.</summary>
-public sealed partial class MenuCheckboxItem : PartBase<MenuCheckboxItemState>
+public sealed partial class MenuCheckboxItem : PartBase<MenuCheckboxItemState>, IControlledValueOwner
 {
     private static readonly StateAttributesMapping<MenuCheckboxItemState> s_mapping = MenuItemStateMapping.Create<MenuCheckboxItemState>();
 
@@ -49,6 +49,8 @@ public sealed partial class MenuCheckboxItem : PartBase<MenuCheckboxItemState>
     private readonly EventCallback onKeyUp;
     private readonly MenuCheckboxItemBehavior checkable;
     private MenuItemBehavior? behavior;
+    private RenderTurn? turn;
+    private bool disposed;
     private MenuCheckboxItemState state = new(false, false, false);
 
     /// <summary>Initializes a new instance of the <see cref="MenuCheckboxItem"/> class.</summary>
@@ -153,6 +155,9 @@ public sealed partial class MenuCheckboxItem : PartBase<MenuCheckboxItemState>
     protected override bool UsesGeneratedId => true;
 
     /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => RootContext?.FailureOwner;
+
+    /// <inheritdoc />
     public override Task SetParametersAsync(ParameterView parameters)
     {
         // The part replaces ChildContent with its own cascade, so a parameter set without content must not keep it.
@@ -183,6 +188,7 @@ public sealed partial class MenuCheckboxItem : PartBase<MenuCheckboxItemState>
     /// <inheritdoc />
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
+        turn?.Rendered();
         Enabled = !behavior!.FilteredOut;
         base.BuildRenderTree(builder);
     }
@@ -195,6 +201,8 @@ public sealed partial class MenuCheckboxItem : PartBase<MenuCheckboxItemState>
     {
         if (disposing)
         {
+            disposed = true;
+            turn?.Rendered();
             behavior?.Dispose();
         }
 
@@ -211,4 +219,7 @@ public sealed partial class MenuCheckboxItem : PartBase<MenuCheckboxItemState>
 
     /// <inheritdoc />
     protected override bool ForwardsConsumerHandler(string eventName) => behavior!.ForwardsConsumerHandler(eventName);
+
+    /// <inheritdoc />
+    Task IControlledValueOwner.ReachAnswerAsync(object state) => disposed ? Task.CompletedTask : (turn ??= new RenderTurn(StateHasChanged)).ReachAsync();
 }

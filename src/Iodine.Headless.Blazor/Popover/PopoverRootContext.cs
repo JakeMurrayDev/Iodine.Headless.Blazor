@@ -18,11 +18,18 @@ internal abstract class PopoverRootContext
     /// <summary>Gets the session token of the popover, which its browser-side behaviors join; never rendered.</summary>
     public abstract string? SessionToken { get; }
 
+    /// <summary>Gets the popover's close parts.</summary>
+    public CloseParts CloseParts { get; } = new();
+
     /// <summary>Gets the root's logger, or <see langword="null"/>.</summary>
     public abstract ILogger? Logger { get; }
 
     /// <summary>Gets a value indicating whether the root was given a handle.</summary>
     public abstract bool HasHandle { get; }
+
+    // ADR 05 Amendments 2026-12-30.
+    /// <summary>Gets the root's store, which takes the failure of a part that has left the page with the popup.</summary>
+    public abstract IConsumerTaskOwner FailureOwner { get; }
 
     // ADR 04 Amendments 2026-12-03: the popup's transitions handle stamps its completions with it.
     /// <summary>Gets the number of times the popup's effective open state has changed.</summary>
@@ -154,6 +161,9 @@ internal sealed class PopoverRootContext<TPayload>(PopoverStore<TPayload> store)
 {
     /// <summary>Gets the root's store.</summary>
     public PopoverStore<TPayload> Store => store;
+
+    /// <inheritdoc />
+    public override IConsumerTaskOwner FailureOwner => store;
 
     /// <inheritdoc />
     public override IPopoverState State => store.State;

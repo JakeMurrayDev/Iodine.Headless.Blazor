@@ -258,6 +258,58 @@ public sealed class AccordionPortTests : IDisposable
         Assert.True(cut.Find("[data-testid=panel1]").HasAttribute("data-open"));
     }
 
+    // The rest of ADR 05 Amendments 2026-12-01 (2026-12-29): an item that loads its content in OnOpenChange opened once it had it.
+    [Fact(DisplayName = "port: an item opens and closes while its asynchronous OnOpenChange still runs, and a Cancel() behind the first await does nothing")]
+    [Trait("Requirement", "ACC-EVT-01")]
+    [Trait("Requirement", "EVD-ALG-03")]
+    public async Task An_item_opens_and_closes_while_its_asynchronous_OnOpenChange_still_runs()
+    {
+        TaskCompletionSource load = new();
+        List<string> calls = [];
+        IRenderedComponent<AccordionScenarios> cut = host.Render(AccordionScenario.OneItem, p => p
+            .Add(x => x.OnValueChange, args => calls.Add($"root {args.Value.Count}"))
+            .Add(x => x.OnOpenChange, async (ValueChangeEventArgs<bool> args) =>
+            {
+                calls.Add($"item {args.Value}");
+                await load.Task;
+                args.Details.Cancel();
+            }));
+
+        // The press isn't awaited, as its callback is still running: on a busy computer it can begin behind a render.
+        Task opened = cut.Find("button").ClickAsync(new());
+        cut.WaitForAssertion(() => Assert.Equal("true", cut.Find("button").GetAttribute("aria-expanded")));
+        Task closed = cut.Find("button").ClickAsync(new());
+        cut.WaitForAssertion(() => Assert.Equal("false", cut.Find("button").GetAttribute("aria-expanded")));
+        Task again = cut.Find("button").ClickAsync(new());
+        cut.WaitForAssertion(() => Assert.Equal("true", cut.Find("button").GetAttribute("aria-expanded")));
+        load.SetResult();
+        await Task.WhenAll(opened, closed, again);
+
+        Assert.Equal("true", cut.Find("button").GetAttribute("aria-expanded"));
+        Assert.Equal(["item True", "root 1", "item False", "root 0", "item True", "root 1"], calls);
+    }
+
+    [Theory(DisplayName = "port: the failure of an item's OnOpenChange reaches the error boundary, before its first await and behind it")]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    [Trait("Requirement", "ACC-EVT-01")]
+    [Trait("Requirement", "ADR16-8")]
+    public async Task The_failure_of_an_items_OnOpenChange_reaches_the_error_boundary(bool behind, int requests)
+    {
+        int changes = 0;
+        IRenderedComponent<RecordingErrorBoundary> cut = Context.Render<RecordingErrorBoundary>(b => b.AddChildContent<AccordionScenarios>(p => p
+            .Add(x => x.Scenario, AccordionScenario.OneItem)
+            .Add(x => x.OnValueChange, _ => changes++)
+            .Add(x => x.OnOpenChange, (ValueChangeEventArgs<bool> _) => behind
+                ? ReportFailureProbes.FailAfterAwait("The load failed on purpose.")
+                : throw new InvalidOperationException("The load failed on purpose."))));
+
+        await cut.Find("button").ClickAsync(new());
+
+        cut.WaitForAssertion(() => Assert.Equal("The load failed on purpose.", Assert.Single(cut.Instance.Errors).Message), TimeSpan.FromSeconds(5));
+        Assert.Equal(requests, changes);
+    }
+
     [Fact(DisplayName = "port: with a controlled root that does not pass the value back the item stays closed after its request")]
     [Trait("Requirement", "ACC-STA-07")]
     [Trait("Requirement", "ACC-API-01")]

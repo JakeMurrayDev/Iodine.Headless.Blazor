@@ -555,11 +555,11 @@ public sealed class NumberFieldRootTests : IDisposable
         Assert.StartsWith("""{"value":"1,234.5","revision":0,"input":{""", Assert.Single(test.NumberFieldOptions), StringComparison.Ordinal);
 
         await test.ClickAsync(cut, cut.FindComponent<NumberFieldIncrement>().Instance);
-        Assert.Equal("""{"value":"1,235.5","revision":0,"version":1}""", test.NumberFieldOptions[^1]);
+        Assert.Equal("""{"value":"1,235.5","revision":0,"version":1,"hidden":"1235.5"}""", test.NumberFieldOptions[^1]);
         Assert.Equal("1,234.5", Input(cut).GetAttribute("value"));
 
         // Since 2026-12-01 (audit finding F7) an answer to a report also carries the hidden input's value when it changed
-        // since the last one sent, which a submit held for C#'s answer waits for; a stepper's update does not.
+        // since the last one sent, which a submit held for C#'s answer waits for; since 2026-12-25 a stepper's update does too.
         await test.BlurAsync(cut, "1,235.5");
         Assert.Equal("""{"value":"1,235.5","revision":1,"hidden":"1235.5"}""", test.NumberFieldOptions[^1]);
     }
@@ -629,6 +629,46 @@ public sealed class NumberFieldRootTests : IDisposable
         veto = true;
         await cut.Find("button").TriggerEventAsync("onpointerdown", new Microsoft.AspNetCore.Components.Web.PointerEventArgs { Type = "pointerdown" });
         Assert.Contains("\"stop\":1", test.ButtonUpdates[^1], StringComparison.Ordinal);
+    }
+
+    // The rest of ADR 05 Amendments 2026-12-01 (2026-12-29): the veto waited for the whole handler, and the hold went on stepping.
+    [Theory(DisplayName = "port: a veto in the synchronous part of an asynchronous onpointerdown stops the hold while the handler still runs, one behind its first await does nothing")]
+    [InlineData(true, 1)]
+    [InlineData(false, 0)]
+    [Trait("Requirement", "NUM-PTR-02")]
+    [Trait("Requirement", "RND-EVT-04")]
+    public async Task A_veto_in_the_synchronous_part_of_an_asynchronous_onpointerdown_stops_the_hold(bool synchronous, int stops)
+    {
+        TaskCompletionSource save = new();
+        TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        IRenderedComponent<NumberFieldRoot> cut = test.Context.Render<NumberFieldRoot>(p => p
+            .Add(x => x.Culture, s_enUs)
+            .Add(x => x.DefaultValue, 0)
+            .Add(x => x.ChildContent, (RenderFragment)(b =>
+            {
+                b.OpenComponent<NumberFieldIncrement>(0);
+                b.AddComponentParameter(1, "onpointerdown", EventCallback.Factory.Create<Microsoft.AspNetCore.Components.Web.PointerEventArgs>(this, async e =>
+                {
+                    if (synchronous)
+                    {
+                        e.PreventPartHandler();
+                    }
+
+                    started.SetResult();
+                    await save.Task;
+                    e.PreventPartHandler();
+                }));
+                b.CloseComponent();
+            })));
+
+        Task press = cut.Find("button").TriggerEventAsync("onpointerdown", new Microsoft.AspNetCore.Components.Web.PointerEventArgs { Type = "pointerdown" });
+
+        // The press isn't awaited, as its callback is still running: on a busy computer it can begin behind a render.
+        await started.Task;
+        cut.WaitForAssertion(() => Assert.Equal(stops, test.ButtonUpdates.Count(update => update.Contains("\"stop\":1", StringComparison.Ordinal))));
+        save.SetResult();
+        await press;
+        Assert.Equal(stops, test.ButtonUpdates.Count(update => update.Contains("\"stop\":1", StringComparison.Ordinal)));
     }
 
     private static RenderFragment Parts => builder =>

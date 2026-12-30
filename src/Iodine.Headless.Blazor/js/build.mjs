@@ -75,7 +75,7 @@ const runtimeExports = {
   'js/composite.ts': ['attach'],
   'js/form.ts': ['attach'],
   'js/tabs.ts': ['attach'],
-  'js/portal.ts': ['attach'],
+  'js/portal.ts': ['attach', 'returnFocus'],
   'js/positioning.ts': ['attach'],
   'js/popup.ts': ['attach'],
   'js/navigation-menu.ts': ['attach'],

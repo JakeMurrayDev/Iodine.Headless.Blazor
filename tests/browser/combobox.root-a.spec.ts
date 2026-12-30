@@ -77,8 +77,7 @@ test.describe('<Combobox.Root />', () => {
   });
 
   test.describe('manual unmount lifecycle', () => {
-    // ADR 01 relaxation (CMB-STA-29, Server): a popup held mounted by `preventUnmountOnClose` carries the convergent `hidden`, so Base UI's
-    // `queryByRole('listbox')` (accessible elements only) becomes a presence check that includes hidden elements.
+    // A popup that has gone is looked for among the hidden elements too: one that is only hidden is still mounted.
     const mountedListbox = (target: Page) => target.getByRole('listbox', { includeHidden: true });
     const completedClosings = async (fixture: Locator) => (await openChangeCompletes(fixture)).filter((open) => open === 'false');
 
@@ -104,7 +103,7 @@ test.describe('<Combobox.Root />', () => {
 
       await pressOption(page.getByRole('option'));
       await settle(fixture);
-      await expect(mountedListbox(page)).toHaveCount(1);
+      await expect(page.getByRole('listbox')).toHaveCount(1);
       expect(await openChangeCompletes(fixture)).not.toContain('false');
       await pressControl(fixture.locator('[data-unmount]'));
       await expect(mountedListbox(page)).toHaveCount(0);
@@ -124,7 +123,7 @@ test.describe('<Combobox.Root />', () => {
 
       await pressOption(page.getByRole('option'));
       await settle(fixture);
-      await expect(mountedListbox(page)).toHaveCount(1);
+      await expect(page.getByRole('listbox')).toHaveCount(1);
       expect(await openChangeCompletes(fixture)).not.toContain('false');
       await pressControl(fixture.locator('[data-set-open="true"]'));
       await expect(page.getByRole('combobox')).toHaveAttribute('aria-expanded', 'true');
@@ -140,7 +139,7 @@ test.describe('<Combobox.Root />', () => {
       await pressOption(page.getByRole('option'));
       await settle(fixture);
       await expect(page.getByRole('combobox')).toHaveAttribute('aria-expanded', 'true');
-      await expect(mountedListbox(page)).toHaveCount(1);
+      await expect(page.getByRole('listbox')).toHaveCount(1);
 
       await pressControl(fixture.locator('[data-set-cancel="false"]'));
       await pressOption(page.getByRole('option'));
@@ -155,7 +154,7 @@ test.describe('<Combobox.Root />', () => {
       await pressOption(page.getByRole('option'));
       await expect(page.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false');
       await settle(fixture);
-      await expect(mountedListbox(page)).toHaveCount(1);
+      await expect(page.getByRole('listbox')).toHaveCount(1);
       expect(await openChangeCompletes(fixture)).not.toContain('false');
 
       await pressControl(fixture.locator('[data-unmount]'));
@@ -172,7 +171,7 @@ test.describe('<Combobox.Root />', () => {
       await expect(page.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false');
       await settle(fixture);
       expect(await openChanges(fixture)).toEqual(['false:imperative-action']);
-      await expect(mountedListbox(page)).toHaveCount(1);
+      await expect(page.getByRole('listbox')).toHaveCount(1);
 
       await pressControl(fixture.locator('[data-unmount]'));
       await expect(mountedListbox(page)).toHaveCount(0);
@@ -183,7 +182,7 @@ test.describe('<Combobox.Root />', () => {
 
       await pressOption(page.getByRole('option'));
       await settle(fixture);
-      await expect(mountedListbox(page)).toHaveCount(1);
+      await expect(page.getByRole('listbox')).toHaveCount(1);
 
       await pressControl(fixture.locator('[data-unmount-twice]'));
       await expect(mountedListbox(page)).toHaveCount(0);
@@ -593,7 +592,7 @@ test.describe('<Combobox.Root />', () => {
       // waited for the page's answer was overtaken by the emptied text: its second clear wrote over the restored item, and the
       // restore, equal to the highlight the page had last reported, was not sent while the clear was still on its way. Here the
       // page answers C#'s calls 400 ms late, so the emptied text always overtakes the typed ones. WebAssembly has no circuit.
-      test('port: restores the selected item through an externally virtualized list while the page answers late', async ({ page, mode }) => {
+      test('port: restores the selected item through an externally virtualized list while the page answers late', { tag: '@coverage-wasm' }, async ({ page, mode }) => {
         await delayCircuitMessages(page, 0, 'EndInvokeJSFromDotNet', 400);
         const fixture = await gotoRoot(page, mode, { case: 'external-virtualized', gen: '100|item-|3', defaultValue: 'item-080' });
 

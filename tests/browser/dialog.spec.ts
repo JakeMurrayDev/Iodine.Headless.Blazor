@@ -311,7 +311,7 @@ for (const { name, triggers } of triggerModes) {
 
       // Issue 166: the popup's handles attach after its portal moved it into the shadow root, a round trip or more after it
       // shows there on Server, and a press before them is lost. The focus manager's initial focus lands a frame after its
-      // own handle attached, beside the others, so the modal titles press once focus is in the popup (a stable end state,
+      // own handle attached, beside the others, so these titles press once focus is in the popup (a stable end state,
       // ADR 06 §2), with the circuit delayed 100 ms each way on Server, which loses the press without that wait.
       const focusInShadow = (page: Page, selector: string) =>
         page.evaluate((s) => (globalThis as unknown as { iodineFixtureDom: { lastClosedShadowRoot: ShadowRoot | null } }).iodineFixtureDom.lastClosedShadowRoot?.activeElement?.closest(s) != null, selector);
@@ -333,6 +333,7 @@ for (const { name, triggers } of triggerModes) {
       test('closing via outside press: works when clicking another element inside the same shadow root', async ({ page, mode }) => {
         const fixture = await root(page, mode, { defaultOpen: true, modal: false, container: 'shadow' });
         await expect.poll(() => inShadow(page, '[role="dialog"]')).toBe(true);
+        await expect.poll(() => focusInShadow(page, '[role="dialog"]')).toBe(true);
         await page.evaluate(() => {
           const shadow = (globalThis as unknown as { iodineFixtureDom: { lastClosedShadowRoot: ShadowRoot } }).iodineFixtureDom.lastClosedShadowRoot;
           const button = document.createElement('button');
@@ -491,7 +492,8 @@ for (const { name, triggers } of triggerModes) {
       await page.getByRole('button', { name: 'Open nested 1' }).dispatchEvent('click');
       await expect(page.getByRole('button', { name: 'Open nested 2' })).toBeFocused();
       await page.getByRole('button', { name: 'Open nested 2' }).dispatchEvent('click');
-      await expect(page.getByTestId('level-3')).toHaveCount(1);
+      // Before its portal has moved it behind the others, the third backdrop in the page is the second dialog's.
+      await expect(page.getByTestId('level-3')).toBeFocused();
       const backdrops = page.locator('[role="presentation"]');
       await expect(backdrops).toHaveCount(3);
 
@@ -788,7 +790,10 @@ test('returns focus into the dialog when a close confirmation opened by an outsi
   await page.getByTestId('trigger').click();
   await expect(page.getByRole('dialog')).toBeVisible();
 
+  // Base UI's title opens the dialog inside act(), which flushes its initial focus. Without it, the presses below come before the dialog's
+  // focus manager has attached, on a page whose first popup still loads its scripts, and it never hears what had the focus.
   const textarea = page.getByTestId('textarea');
+  await expect(textarea).toBeFocused();
   await textarea.click();
   await page.keyboard.type('x');
   await expect(textarea).toBeFocused();
@@ -1403,6 +1408,30 @@ test.describe('attach order', () => {
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(trigger).toBeFocused();
+  });
+
+  // ADR 04 Amendments 2026-12-25, "the focus a popup lost before its focus manager came": the title "returns focus into the dialog when a close
+  // confirmation opened by an outside press closes" on a page whose first dialog still loads its script. Nobody had noted the textarea.
+  test('port: with js/focus-manager.js stalled a close confirmation takes the focus, and returns it to the field the backdrop press took it from', async ({ page, mode }) => {
+    const focusManager = await stall(page, 'focus-manager');
+    await gotoPopupFixture(page, mode, 'dialog-confirmation', { case: 'outside-press' });
+    await page.getByTestId('trigger').click();
+    const textarea = page.getByTestId('textarea');
+    await textarea.click();
+    await page.keyboard.type('x');
+    await expect(textarea).toHaveValue('x');
+    await page.getByTestId('backdrop').click();
+    const goBack = page.getByTestId('go-back');
+    await expect(goBack).toBeVisible();
+    expect(focusManager.hits()).toBeGreaterThan(0);
+
+    await focusManager.release();
+    await expect(goBack).toBeFocused();
+    await page.keyboard.press('Enter');
+
+    await expect(goBack).toHaveCount(0);
+    await expect(textarea).toBeFocused();
+    await expect(textarea).toHaveValue('x');
   });
 
   // Issue 139 (design point 10-139b (a'), "Portal order", chosen by the user 2026-11-28): Base UI marks a modal's outside

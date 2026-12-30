@@ -66,7 +66,7 @@ internal sealed record SelectOptions : TwinOptions
     /// <summary>Gets the index of the list's element in the references.</summary>
     public int? List { get; init; }
 
-    /// <summary>Gets the index of the value part's element in the references.</summary>
+    /// <summary>Gets the index of the value part's element in the references; the trigger's names the hidden input, where the root names a form.</summary>
     public int? Value { get; init; }
 
     /// <summary>Gets the index of the positioner's element in the references, for a scroll arrow or a trigger.</summary>
@@ -78,7 +78,10 @@ internal sealed record SelectOptions : TwinOptions
 
     // Issue 547: a press on the Select behind a choice a key made waits for it (the module's held press).
     /// <summary>Gets the number of the last item activation C# ran, in an update that follows the renders it made.</summary>
-    /// <value>The <see cref="SelectActivation.Number"/> of that activation; the default 0, none yet, is not sent.</value>
+    /// <value>
+    /// The <see cref="SelectActivation.Number"/> of that activation; the trigger's is the <see cref="SelectValueAwait.Number"/> of the last
+    /// question it answered, behind the value the hidden input takes. The default 0, none yet, is not sent.
+    /// </value>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int ActivationAck { get; init; }
 }
@@ -111,6 +114,10 @@ internal sealed record SelectAlignedChange(bool Aligned);
 /// <param name="Up">Whether the scroll-up arrow is visible.</param>
 /// <param name="Down">Whether the scroll-down arrow is visible.</param>
 internal sealed record SelectArrowsVisibility(bool Up, bool Down);
+
+/// <summary>The question behind a choice, which C# answers once the hidden input has the value.</summary>
+/// <param name="Number">The number of the question, higher than that of the one before.</param>
+internal sealed record SelectValueAwait(int Number);
 
 /// <summary>A blur of the trigger.</summary>
 /// <param name="IntoPopup">Whether focus moved into the popup.</param>

@@ -1,5 +1,6 @@
 @namespace Iodine.Headless.Blazor.Fixtures.Client.MenuFixtures
 @using Iodine.Headless.Blazor
+@using Iodine.Headless.Blazor.Fixtures.Client.HeldPresses
 @using Microsoft.AspNetCore.Components.Web
 
 @*
@@ -11,7 +12,8 @@
     and `data-popup-keydowns`; `keepMounted=true` keeps the closed popup mounted; `cancelOpen=true` cancels every open request; `exitAnimation=true` gives the popup a 10 s exit animation (open the
     page with `animations=1`); `query` seeds the provider's DefaultValue; each query request is recorded as `value:reason`
     in `data-value-changes`, and each open request as `true` or `false` in `data-open-changes`; `controlled=true` holds
-    the open state on this page, which the buttons "page close" and "page open" after the menu set; each highlight report
+    the open state on this page, which the buttons "page close" and "page open" after the menu set; `busy=true` adds the
+    `held-presses` fixture's clock, which renders all the time; each highlight report
     is recorded as the item's label, or "none", in `data-highlights` (`|`-separated; issue 261)), an input, Empty reading
     "No actions found.", and a list of a disabled Unavailable, Rename and Delete. `data-attached` turns "true" once the
     menu's session and the trigger's `menu-filter` handle have attached, and `data-input-attached` once the open popup's
@@ -46,6 +48,10 @@
     @if (After)
     {
         <input data-testid="after" aria-label="After" />
+    }
+    @if (Busy)
+    {
+        <HeldPressesClock />
     }
     @if (Controlled)
     {
@@ -88,6 +94,9 @@
 
     [SupplyParameterFromQuery(Name = "controlled")]
     public bool Controlled { get; set; }
+
+    [SupplyParameterFromQuery(Name = "busy")]
+    public bool Busy { get; set; }
 
     private bool open;
 

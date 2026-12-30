@@ -38,6 +38,7 @@ internal sealed class MenuBackdropBehavior : IAsyncDisposable
     private Task? attaching;
     private ElementReference? element;
     private bool announcedRetain;
+    private UnseenOpen unseenOpen;
     private bool disposed;
 
     /// <summary>Initializes a new instance of the <see cref="MenuBackdropBehavior"/> class.</summary>
@@ -128,7 +129,7 @@ internal sealed class MenuBackdropBehavior : IAsyncDisposable
     public void AddAttributes(AttributeList attributes)
     {
         attributes.Set("role", "presentation");
-        if (!mounted!.Value)
+        if (unseenOpen.Hides(open!.Value, mounted!.Value, retainExit!.Value))
         {
             attributes.Set("hidden", true);
         }
@@ -141,7 +142,7 @@ internal sealed class MenuBackdropBehavior : IAsyncDisposable
     private TransitionsOptions TransitionsOptions() => new()
     {
         Open = open!.Value,
-        Mounted = mounted!.Value,
+        Mounted = mounted!.Value && !unseenOpen.IsCurrent,
         Status = status!.Value,
         UnmountRequests = unmountRequests!.Value,
         OpenSelector = OpenSelector,

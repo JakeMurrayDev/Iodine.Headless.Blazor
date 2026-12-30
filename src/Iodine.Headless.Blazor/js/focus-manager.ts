@@ -11,17 +11,22 @@
 import { activeElement, closest, contains, getTarget, isElementVisible, isHTMLElement, isShadowRoot, ownerDocument, ownerWindow, platform, PART_OPEN_SELECTOR } from './dom';
 import { eventInfo, type EventInfo } from './event-info';
 import {
+  CLICK_TRIGGER_ATTRIBUTE,
   acquireSession,
   awaitSessionAnswer,
   claimSessionClose,
   COLLAPSED_REOPEN_KEY,
   type CollapsedReopen,
+  findPressedPopup,
+  focusBeforePressIn,
   getNodeAncestors,
   getNodeChildren,
   getSession,
   hasDroppedCloseBefore,
   hasListFloating,
   hasMovedOn,
+  holdTabBackBehindLeave,
+  isNextBarMenuFocused,
   isSessionCloseInFlight,
   isSessionCloseLost,
   isVirtualClick,
@@ -32,11 +37,15 @@ import {
   LIST_QUEUED_FOCUS_KEY,
   manageReferenceFocusOut,
   noteDroppedClose,
+  noteInitialFocus,
   noteInitialFocusArmed,
   POPUP_INITIAL_FOCUS_KEY,
   releaseSession,
+  setNextTabStop,
   subscribeCloseSettled,
   subscribeListFloating,
+  takeFocusBeforePress,
+  takeFocusLostBefore,
   takeReferenceFocusOut,
   type CloseBehindKeptKeys,
   type InteractionSession,
@@ -49,6 +58,7 @@ import { cancelFrame, observeOpenInput, requestFrame } from './transitions';
 import {
   createTwinChannel,
   disposeOnLost,
+  findCaptured,
   parseOptions,
   resolveElement,
   resolveReference as resolveTwinReference,
@@ -286,6 +296,32 @@ function getTabbableIn(container: HTMLElement, dir: 1 | -1): FocusableElement | 
 
   return list[nextIndex];
 }
+
+const MAX_TAB_INDEX = 32767;
+
+// ADR 04 Amendments 2026-12-24, "a Tab behind keys that wait": the move the browser makes on a Tab, for one the page held and runs again. A
+// focus guard is in the order, and sends the focus on. From the page's last control the browser's own Tab leaves the page, which no
+// script can do: the focus stays.
+setNextTabStop((from, backwards) => {
+  // On Server a closed popup is there until C# has removed it, with its guards.
+  const inClosedPortal = (element: Element): boolean => {
+    const portal = element.closest(`[${PORTAL_ATTRIBUTE}]`);
+    return portal !== null && portal.querySelector(PART_OPEN_SELECTOR) === null;
+  };
+  const { body } = ownerDocument(from);
+  // Backwards before the radios are told apart: the browser enters a group with none chosen at the radio it meets first.
+  const candidates = backwards ? focusable(body).reverse() : focusable(body);
+  const places = candidates.filter((element) => getTabIndex(element) >= 0 && isTabbableRadio(element, candidates) && !(isFocusGuard(element) && inClosedPortal(element)));
+  // The positive tabindexes come before the page's own order, the lowest first.
+  const rank = (element: FocusableElement): number => getTabIndex(element) || MAX_TAB_INDEX + 1;
+  const order = [...places].sort((a, b) => (backwards ? rank(b) - rank(a) : rank(a) - rank(b)));
+  // An item of a list is in no such order: the Tab goes on from its place in the page. So does one behind a press on the page, or from the
+  // page's end where a closed popup's backdrop took the press (ADR 04 Amendments 2026-12-26, "the keys behind a press outside a popup").
+  const wanted = backwards ? Node.DOCUMENT_POSITION_PRECEDING : Node.DOCUMENT_POSITION_FOLLOWING;
+  const at = order.indexOf(from as FocusableElement);
+  const nowhere = at === -1 && (from === body || !from.isConnected || inClosedPortal(from));
+  return (at === -1 && !nowhere ? places.find((element) => (from.compareDocumentPosition(element) & wanted) !== 0) : order[at + 1]) ?? null;
+});
 
 /**
  * Finds the tabbable element after the focused one in the reference element's document body.
@@ -731,7 +767,6 @@ export function resetFocusManagerState(): void {
 
 const FOCUSABLE_ATTRIBUTE = 'data-base-ui-focusable';
 const FOCUS_GUARD_ATTRIBUTE = 'data-base-ui-focus-guard';
-const CLICK_TRIGGER_ATTRIBUTE = 'data-base-ui-click-trigger';
 const PORTAL_ATTRIBUTE = 'data-base-ui-portal';
 const TYPEABLE_SELECTOR =
   "input:not([type='hidden']):not([disabled]),[contenteditable]:not([contenteditable='false']),textarea:not([disabled])";
@@ -989,6 +1024,33 @@ function isInsideGuard(element: Element | null): element is HTMLElement {
   );
 }
 
+/** Whether an element is the sibling right before or after another. */
+function isBeside(element: Element, other: Element | null): boolean {
+  return other !== null && (other.previousElementSibling === element || other.nextElementSibling === element);
+}
+
+// The guards of a trigger whose handle listens to them.
+const heardTriggerGuards = new WeakSet<Element>();
+
+/**
+ * Marks a trigger's focus guard as one its handle listens to, so that nobody waits for that handle to run it.
+ * @param guard The guard.
+ */
+export function hearTriggerGuard(guard: Element): void {
+  heardTriggerGuards.add(guard);
+}
+
+/**
+ * Whether an element is the trigger's own guard whose handle has not loaded yet. The portal's guard, which stands beside the
+ * trigger where that has none (a Select's), and a guard that has run are left to the initial focus.
+ * @param element The element.
+ * @param trigger The trigger.
+ * @returns `true` for a guard nobody listens to.
+ */
+export function awaitsTriggerHandle(element: Element | null, trigger: Element | null): boolean {
+  return isFocusGuard(element) && isBeside(element, trigger) && element.getAttribute('data-type') !== 'outside' && !heardTriggerGuards.has(element);
+}
+
 function isFocusGuard(element: Element | null | undefined): element is HTMLElement {
   return isHTMLElement(element) && element.hasAttribute(FOCUS_GUARD_ATTRIBUTE);
 }
@@ -1006,7 +1068,7 @@ function nearestInsideGuard(element: Element, direction: 'previousElementSibling
 // CMB-STA-21), generalized by the review of 2026-12-03 (ADR 04 Amendments 2026-12-03): a focus-out of a popup's anchor that
 // no live handle observes is noted in the `interactions` module, by each trigger handle and by the combobox input, and the
 // next handle's first open sync takes the note. Re-exported for the combobox input, which imports them from here.
-export { dropReferenceFocusOut, noteReferenceFocusOut } from './interactions';
+export { dropAwaitedFocusOut, dropReferenceFocusOut, noteReferenceFocusOut, returnReferenceFocus } from './interactions';
 
 // Feature-detects `focus({ preventScroll })` by focusing a detached element with a getter (FLT-FOC-08).
 function supportsPreventScroll(doc: Document): boolean {
@@ -1053,13 +1115,37 @@ export function noteGuardFocus(popup: Element, guard: Element, from: Element | n
   }
 }
 
+/**
+ * Moves the focus from a focus guard to an element. When that element is another guard, the module that listens on it may
+ * not have loaded yet, so the guard the focus came from is kept for it while the focus stands there (issue 552, ADR 04
+ * Amendments 2026-12-23).
+ * @param element The element to focus, or none.
+ * @param from The guard the focus leaves.
+ */
+export function focusFromGuard(element: FocusableElement | null | undefined, from: Element | null): void {
+  if (isFocusGuard(element)) {
+    unheardGuardFocus.set(element, from);
+    element.addEventListener('focusout', () => unheardGuardFocus.delete(element), { once: true });
+  }
+  element?.focus();
+}
+
+/**
+ * The guard {@link focusFromGuard} took the focus from, for a guard that still has it.
+ * @param guard The guard that has the focus.
+ * @returns The guard the focus came from; nothing when the focus came another way.
+ */
+export function guardFocusOrigin(guard: Element): Element | null {
+  return unheardGuardFocus.get(guard) ?? null;
+}
+
 // Issue 552 (ADR 04 Amendments 2026-12-20): Base UI arms its return focus in the commit that shows the popup
 // (FloatingFocusManager.tsx:771-952), so a popup closed before this module's handle attached returns the focus all the
-// same. The element focused before the open is not known here: the default target is the anchor, else the element focused
-// last (that one first when the open was programmatic, as `preferPreviousFocus` gives). The focus moves where the effect's
-// cleanup would move it: to an explicit target always; to the default one from the page itself, from that target or from
-// inside the closed popup. C# sends no request for a close on the anchor's hover or through a focus guard, after which
-// Base UI returns no focus.
+// same. The element focused before the open is known here only where a press in the popup took the focus from it: the default
+// target is the anchor, else that element or the one focused last (those first when the open was programmatic, as
+// `preferPreviousFocus` gives). The focus moves where the effect's cleanup would move it: to an explicit target always; to
+// the default one from the page itself, from that target or from inside the closed popup. C# sends no request for a close on
+// the anchor's hover or through a focus guard, after which Base UI returns no focus.
 function returnFocusBeforeAttach(
   doc: Document,
   options: FocusManagerOptions,
@@ -1073,11 +1159,14 @@ function returnFocusBeforeAttach(
   const explicitTarget = options.returnFocusElement != null || !!options.returnFocusId;
   const anchor = reference?.isConnected ? reference : null;
   const isGone = (element: Element): boolean => element.closest('[hidden]') !== null || contains(popup, element);
+  const session = options.sessionToken ? getSession(options.sessionToken) : null;
+  addPreviouslyFocusedElement((session ? takeFocusBeforePress(session) : null) ?? focusBeforePressIn(popup));
   const previous = getPreviouslyFocusedElement(isGone) ?? null;
   const defaultElement = options.openInteractionType === null ? previous || anchor : anchor || previous;
   const returnElement = explicitTarget ? resolveTarget(options.returnFocusElement, options.returnFocusId) || defaultElement : defaultElement;
   const active = activeElement(doc);
-  const insidePopup = contains(popup, active);
+  // The popup's guards are beside it, in its portal.
+  const insidePopup = contains(popup?.closest(`[${PORTAL_ATTRIBUTE}]`) ?? popup, active);
   queueMicrotask(() => {
     const tabbable = getFirstTabbableElement(returnElement);
     const hasExplicitReturnFocus = options.explicitReturnFocus ?? explicitTarget;
@@ -1095,13 +1184,20 @@ function returnFocusBeforeAttach(
 }
 
 /**
- * Issue 552 (ADR 04 Amendments 2026-12-20): returns the focus for a popup that was shown and closed again before its attach
- * arrived, and had left the document by then, so that no handle attached.
+ * Issue 552 (ADR 04 Amendments 2026-12-20): returns the focus for a popup that was shown and goes before C# has a handle for it. Its element is
+ * gone already, or on Server still there with the focus in it: the request is ahead of the render that takes it away (2026-12-30).
  * @param optionsJson The `FocusManagerOptions` JSON of the close.
  * @param references The elements the options name by index, revived by Blazor.
- * @param captures The capture ids, the element's slot empty, as a handle's `update` receives them.
+ * @param captures The capture ids, the popup's first, as `attach` receives them.
  */
 export function returnFocus(optionsJson: string, references?: TwinReferences, captures?: TwinCaptures): void {
+  const captured = captures?.[0];
+  const popup = captured ? ((document.querySelector(`[_bl_${captured}]`) ?? findCaptured(captured) ?? findPressedPopup(captured)) as AttachedElement | null) : null;
+  if (popup?.[attachedHandle]) {
+    // The attach came first, and its answer is on its way to C#: the handle's end returns the focus.
+    popup[attachedHandle].dispose();
+    return;
+  }
   const options = parseOptions<FocusManagerOptions>(optionsJson);
   const doc = document;
   const resolveId = (id: string | null | undefined): HTMLElement | null => {
@@ -1113,7 +1209,7 @@ export function returnFocus(optionsJson: string, references?: TwinReferences, ca
     return isHTMLElement(element) ? element : resolveId(id);
   };
   const anchor = options.sessionToken ? (getSession(options.sessionToken)?.domReferenceElement ?? null) : null;
-  returnFocusBeforeAttach(doc, options, resolveTarget, isHTMLElement(anchor) ? anchor : resolveId(options.domReferenceId), null);
+  returnFocusBeforeAttach(doc, options, resolveTarget, isHTMLElement(anchor) ? anchor : resolveId(options.domReferenceId), popup);
 }
 
 function attachHandle(
@@ -1372,15 +1468,28 @@ function attachHandle(
     }
   };
 
+  // An Enter the list still holds came before the focus left: its item runs first, and the close comes behind it.
+  const waitsForKeptKeys = (to: Element | null, close: () => void): boolean =>
+    (session?.dataRef.current[LIST_KEPT_KEYS_KEY] as CloseBehindKeptKeys | undefined)?.(to, close) === true;
+
+  // A Tab out of the popup through the portal's guard: the guard has moved the focus on already.
+  const closeFromGuard = (snapshot: EventInfo): void => {
+    if (waitsForKeptKeys(activeElement(ownerDocument(popup)), () => closeFromGuard(snapshot))) {
+      return;
+    }
+    requestClose(snapshot, true);
+    if (session !== null && !twin.synchronous) {
+      holdTabBackBehindLeave(session, activeElement(ownerDocument(popup)), true);
+    }
+  };
+
   // The browser fires `focusout` with the body as the active element and focuses the related target after the microtask
   // checkpoint. WebAssembly answers a request inside the call, so a focus-out close requested in that window would commit
   // and release return focus before focus lands, where Base UI's commit waits for React's render and Server's for the
   // round trip (M4 track 5's Gap 12, settled by the orchestrator 2026-10-28): the request waits for the next `focusin`,
   // or the next task when focus lands nowhere.
   const requestFocusOutClose = (snapshot: EventInfo, to: Element | null, fromPopup: boolean): void => {
-    // An Enter the list still holds came before the focus left: its item runs first.
-    const waits = session?.dataRef.current[LIST_KEPT_KEYS_KEY] as CloseBehindKeptKeys | undefined;
-    if (waits?.(to, () => requestFocusOutClose(snapshot, to, fromPopup)) === true) {
+    if (waitsForKeptKeys(to, () => requestFocusOutClose(snapshot, to, fromPopup))) {
       return;
     }
     cancelPendingFocusOutClose?.();
@@ -1672,6 +1781,12 @@ function attachHandle(
     };
   };
 
+  // Whether the open popup's initial focus is still to come, for the keys that wait for it (`noteInitialFocus`).
+  let isInitialFocusToCome = (): boolean => false;
+  // The element that lost the focus to the page before this handle was there, until the open's first sync has read it.
+  let focusLostBefore: Element | null = null;
+  const initialFocusToCome = (): boolean => isInitialFocusToCome();
+
   // Initial focus on open (FLT-FOC-06, A11Y-04), :679-769.
   const initialFocusEffect = (floatingFocusElement: HTMLElement) => {
     // Issue 367 (design point 10-367a (1), chosen by the user 2026-11-27): the arm ends a press-opened bar menu's window,
@@ -1688,7 +1803,9 @@ function attachHandle(
     // Server, onto the relayed stand-in of the reopen's event), so the open it names is the one whose recorded event it
     // holds.
     const collapsed = dataRef().current[COLLAPSED_REOPEN_KEY] as CollapsedReopen | undefined;
-    if (collapsed !== undefined) {
+    // ADR 04 Amendments 2026-12-25, "a collapsed reopen asked for before the first open's focus manager": on Server this effect can
+    // be that of the open before, whose reopen is still on its way.
+    if (collapsed !== undefined && collapsed.awaited !== true) {
       delete dataRef().current[COLLAPSED_REOPEN_KEY];
       if (dataRef().current.openEvent === collapsed.event) {
         return;
@@ -1699,15 +1816,35 @@ function attachHandle(
     recordInteractionType('');
 
     const previouslyFocusedElement = activeElement(doc);
+    const lostFocus = focusLostBefore !== null;
+
+    // A close C# has committed reaches the session before the batch that hides the popup, whose `data-open` `open` follows. In
+    // Base UI both are one commit, so a frame after it finds the popup closed (ADR 04 Amendments 2026-12-23).
+    let closeCommitted = false;
+    const onCommitted = (details: SessionOpenChangeDetails): void => {
+      closeCommitted = !details.open;
+    };
+    const joined = session;
+    joined?.events.on('openchange', onCommitted);
 
     let ended = false;
     let initialFocusMark: PopupInitialFocus | null = null;
+    // Whether the focus has been handed to the queue, or none comes.
+    let decided = false;
+    isInitialFocusToCome = () => !decided || isFocusQueued() || heldInitialFocus !== null;
     const takeInitialFocus = (hadFocusInside = contains(floatingFocusElement, activeElement(doc))): void => {
+      decided = true;
       if (disposed || options.initialFocus === false) {
         return;
       }
 
       if (contains(floatingFocusElement, previouslyFocusedElement)) {
+        return;
+      }
+
+      // ADR 04 Amendments 2026-12-25, "the focus a popup lost before its focus manager came": this open's initial focus is spent, and what
+      // opened since, such as a dialog over this one, takes its own.
+      if (lostFocus) {
         return;
       }
 
@@ -1731,6 +1868,7 @@ function attachHandle(
       // 10-433 (a), chosen by the user 2026-11-30).
       const waiting = session?.dataRef.current;
       if (!target && waiting?.[LIST_QUEUED_FOCUS_KEY] === true && isFocusQueued()) {
+        decided = false;
         requestFrame(() => {
           if (ended) {
             return;
@@ -1739,6 +1877,7 @@ function attachHandle(
           // keeps it. With a focus still queued, the list moved its own, or another came since: wait for that one too.
           if (waiting[LIST_QUEUED_FOCUS_KEY] === true && !isFocusQueued()) {
             delete waiting[LIST_QUEUED_FOCUS_KEY];
+            decided = true;
             return;
           }
           takeInitialFocus(hadFocusInside);
@@ -1774,7 +1913,7 @@ function attachHandle(
       const preventScroll = elToFocus === floatingFocusElement;
       const shouldFocus = (element: FocusableElement = elToFocus): boolean => {
         // A popup that closed before this runs (tabbing out of a kept-mounted popup) does not pull focus back.
-        if (!open || disposed || (session !== null && hasMovedOn(session))) {
+        if (!open || disposed || closeCommitted || (session !== null && hasMovedOn(session))) {
           return false;
         }
 
@@ -1783,6 +1922,11 @@ function attachHandle(
         }
 
         const currentActiveElement = activeElement(doc);
+        // Issue 552 (ADR 04 Amendments 2026-12-23): a Tab out of the trigger that stands on the trigger's own guard waits for
+        // the trigger's handle, which runs the guard's focus once it has loaded.
+        if (awaitsTriggerHandle(currentActiveElement, domReferenceElement())) {
+          return false;
+        }
         const focusMovedInside =
           currentActiveElement !== element && contains(floatingFocusElement, currentActiveElement);
 
@@ -1843,6 +1987,8 @@ function attachHandle(
 
     return () => {
       ended = true;
+      isInitialFocusToCome = () => false;
+      joined?.events.off('openchange', onCommitted);
       stopRepick?.();
       heldInitialFocus = null;
       clearListWait();
@@ -1852,8 +1998,9 @@ function attachHandle(
     };
   };
 
-  // Whether a close this handle sent, or one the session claimed for another of its modules, awaits C#'s answer.
-  const closeInFlight = (): boolean => closeRequested || (session !== null && isSessionCloseInFlight(session));
+  // Whether a close this handle sent, or one the session claimed for another of its modules, awaits C#'s answer. The next menu of
+  // a bar closes this one as it opens.
+  const closeInFlight = (): boolean => closeRequested || (session !== null && (isSessionCloseInFlight(session) || isNextBarMenuFocused(session, activeElement(doc))));
 
   // Whether the popup's list floating handle, which handles the popup's keys, has yet to attach (ADR 04 Amendments
   // 2026-12-05), within the wait's bound.
@@ -1961,11 +2108,17 @@ function attachHandle(
     // open focus moved in is replaced by the element it came from, which Base UI's layout effect records before that focus.
     const active = activeElement(doc);
     const listFocus = rearmed ? undefined : (session?.dataRef.current[LIST_OPEN_FOCUS_KEY] as ListOpenFocus | undefined);
-    const elementFocusedBeforeOpen = listFocus !== undefined && active === listFocus.element ? listFocus.origin : active;
+    // The press of a person who was quicker than this script has moved the focus into the popup (ADR 04 Amendments 2026-12-25).
+    const beforePress = session !== null && contains(floating, active) ? takeFocusBeforePress(session) : null;
+    const elementFocusedBeforeOpen = listFocus !== undefined && active === listFocus.element ? listFocus.origin : (beforePress ?? active);
     // Only `null` is a programmatic open; an absent value is Base UI's `''`.
     const preferPreviousFocus = options.openInteractionType === null;
 
     addPreviouslyFocusedElement(elementFocusedBeforeOpen);
+    if (options.modal !== false) {
+      // As `handleFocusOutside` records it from now on.
+      addPreviouslyFocusedElement(focusLostBefore);
+    }
 
     // The batch that removes the popup, or any of its ancestors, releases return focus pre-paint, before C# disposes
     // the handle. Each ancestor's own child list is observed, not the document's subtree; a move (the portal's) is
@@ -2129,7 +2282,7 @@ function attachHandle(
       open,
       domReference: reference,
       insideGuards: { before: beforeGuard(), after: afterGuard() },
-      close: (event: Event) => requestClose(eventInfo(event), true),
+      close: (event: Event) => closeFromGuard(eventInfo(event)),
     };
     return () => {
       state.focusManager = null;
@@ -2175,10 +2328,14 @@ function attachHandle(
     const nextFocusable = nextFocusableElement(reference);
     const triggerGuard = triggerBeforeGuard(reference);
 
+    focusLostBefore = session !== null && open && !disabled ? takeFocusLostBefore(session) : null;
     // Cleanups first, in declaration order, then setups: a teardown and re-arm in one sync is one commit.
     runEffect('initialFocus', open && !disabled && isHTMLElement(floatingFocusElement), [floatingFocusElement], () =>
       initialFocusEffect(floatingFocusElement!),
     );
+    if (session !== null) {
+      noteInitialFocus(session, initialFocusToCome, open && !disposed);
+    }
     runEffect('returnFocus', !disabled && !!floatingFocusElement, [floating, floatingFocusElement, reference, session], () =>
       returnFocusEffect(floating, floatingFocusElement!, reference),
     );
@@ -2220,7 +2377,7 @@ function attachHandle(
     // The first open sync consumes the note whether or not it replays it. It replays what Base UI's listener would have
     // closed (FLT-FOC-11, the review of 2026-12-03, item 3): a non-modal manager or an untrapped combobox, a focus-out
     // whose related target is unrelated to the popup (FLT-ALG-22: a registered trigger, the tree, an inside element are
-    // not), and the focus still outside. Base UI's previously-focused exception is not read: the return-focus effect of
+    // not), and the focus still outside, or back at an input whose note stands (ADR 04 Amendments 2026-12-24). Base UI's previously-focused exception is not read: the return-focus effect of
     // this late attach has just recorded the element the focus moved to, which Base UI's commit-time effect never saw.
     const pendingFocusOut = open && reference !== null ? takeReferenceFocusOut(reference) : undefined;
     if (pendingFocusOut !== undefined && reference !== null) {
@@ -2232,12 +2389,10 @@ function attachHandle(
         (untrapped || !modal) &&
         relatedTarget !== null &&
         isUnrelatedTarget(relatedTarget, reference, floating, portal) &&
-        !contains(reference, focused) &&
-        !contains(floating, focused) &&
-        !contains(portal, focused)
+        (pendingFocusOut.returned || (!contains(reference, focused) && !contains(floating, focused) && !contains(portal, focused)))
       ) {
         preventReturnFocus = true;
-        requestFocusOutClose(pendingFocusOut.event, focused, false);
+        requestFocusOutClose(pendingFocusOut.event, pendingFocusOut.returned ? relatedTarget : focused, false);
       }
     }
   };
@@ -2287,21 +2442,22 @@ function attachHandle(
     }
     const reference = domReferenceElement();
     const [beforeOutside, afterOutside] = outsideGuards(portal);
+    const guard = before ? beforeGuard() : afterGuard();
     if (before) {
       preventReturnFocus = false;
       if (isOutsideEvent(event, portal)) {
-        getNextTabbable(reference)?.focus();
+        focusFromGuard(getNextTabbable(reference), guard);
       } else {
-        (previousFocusableElement(reference) ?? beforeOutside)?.focus();
+        focusFromGuard(previousFocusableElement(reference) ?? beforeOutside, guard);
       }
     } else {
       if (options.closeOnFocusOut !== false) {
         preventReturnFocus = true;
       }
       if (isOutsideEvent(event, portal)) {
-        getPreviousTabbable(reference)?.focus();
+        focusFromGuard(getPreviousTabbable(reference), guard);
       } else {
-        (nextFocusableElement(reference) ?? afterOutside)?.focus();
+        focusFromGuard(nextFocusableElement(reference) ?? afterOutside, guard);
       }
     }
   };

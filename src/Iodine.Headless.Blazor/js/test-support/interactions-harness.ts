@@ -228,6 +228,7 @@ export function createPopupHarness(options: HarnessOptions = {}): PopupHarness {
       answered += 1;
     }
     runRequest(payload);
+    const closes = open && !next;
     open = next || options.keepOpen === true;
     revision += 1;
     if (next && change.triggerId !== null) {
@@ -248,6 +249,7 @@ export function createPopupHarness(options: HarnessOptions = {}): PopupHarness {
       eventType: change.event?.type ?? null,
       pointerType: change.event?.pointerType ?? null,
       triggerId: change.triggerId,
+      ...(closes ? { closes } : {}),
       ...(batching && next && batchClose !== null ? { coalescedCloseRevision: batchClose.revision, coalescedCloseReason: batchClose.reason } : {}),
     };
     sendSession();

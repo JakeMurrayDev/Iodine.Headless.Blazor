@@ -3,20 +3,27 @@ import type { RenderMode } from './test';
 
 const textOf = (message: string | Buffer): string => (typeof message === 'string' ? message : message.toString('latin1'));
 
+/** The one-way delay of a circuit, which a test may raise while the page runs (`delayCircuit`). */
+export interface CircuitDelay {
+  oneWayMs: number;
+}
+
 /**
  * Adds a one-way delay to the Blazor Server circuit's WebSocket in each direction (ADR 06 §2: CDP network emulation
- * does not delay it). Messages keep their order in each direction.
+ * does not delay it). Messages keep their order in each direction, also when the delay is raised later.
  */
-export async function delayCircuit(page: Page, oneWayMs: number): Promise<void> {
+export async function delayCircuit(page: Page, oneWayMs: number): Promise<CircuitDelay> {
+  const delay: CircuitDelay = { oneWayMs };
   await page.routeWebSocket(/_blazor/, (socket) => {
     const server = socket.connectToServer();
     socket.onMessage((message) => {
-      setTimeout(() => server.send(message), oneWayMs);
+      setTimeout(() => server.send(message), delay.oneWayMs);
     });
     server.onMessage((message) => {
-      setTimeout(() => socket.send(message), oneWayMs);
+      setTimeout(() => socket.send(message), delay.oneWayMs);
     });
   });
+  return delay;
 }
 
 /**
@@ -95,15 +102,23 @@ export interface StallingCircuit {
 
 /**
  * A server that stops for a while, as one does that collects garbage or waits for a thread: the connection stays, nothing is
- * lost, and every message is only late. Call it before the page's first navigation.
+ * lost, and every message is only late. `oneWayMs` is the way to it and back, as `delayCircuit` adds it. Call it before the page's
+ * first navigation.
  */
-export async function stallingCircuit(page: Page): Promise<StallingCircuit> {
+export async function stallingCircuit(page: Page, oneWayMs = 0): Promise<StallingCircuit> {
+  const travel = (arrive: () => void): void => {
+    if (oneWayMs === 0) {
+      arrive();
+    } else {
+      setTimeout(arrive, oneWayMs);
+    }
+  };
   let began = 0;
   let until = 0;
   await page.routeWebSocket(/_blazor/, (socket) => {
     const server = socket.connectToServer();
     let waiting: (string | Buffer)[] = [];
-    socket.onMessage((message) => {
+    const arrive = (message: string | Buffer): void => {
       if (waiting.length === 0 && Date.now() >= until) {
         server.send(message);
         return;
@@ -116,8 +131,9 @@ export async function stallingCircuit(page: Page): Promise<StallingCircuit> {
           all.forEach((late) => server.send(late));
         }, until - Date.now());
       }
-    });
-    server.onMessage((message) => socket.send(message));
+    };
+    socket.onMessage((message) => travel(() => arrive(message)));
+    server.onMessage((message) => travel(() => socket.send(message)));
   });
   return {
     stall(ms) {
@@ -562,7 +578,14 @@ export interface DroppingCircuit {
   lose(what: 'report' | 'answer'): void;
   /** Closes the connection and waits for the circuit's next one, as a person does who sees the dialog. */
   drop(): Promise<void>;
+  /** Closes the connection and keeps it closed: none of Blazor's attempts gets through until `mend()`. */
+  cut(): Promise<void>;
+  /** Lets Blazor's next attempt through. */
+  mend(): Promise<void>;
 }
+
+/** The request every attempt to connect begins with, whatever carries the messages then. */
+const NEGOTIATION = /_blazor\/negotiate/;
 
 /**
  * `delayCircuit` with a connection that can be dropped. A drop takes the messages under way with it; Blazor sends the render
@@ -604,6 +627,13 @@ export async function droppingCircuit(page: Page, delay: number): Promise<Droppi
       close();
       await expect.poll(() => sockets, { timeout: 15_000 }).toBeGreaterThan(before);
       await expect(page.locator('#components-reconnect-modal')).toBeHidden({ timeout: 15_000 });
+    },
+    async cut() {
+      await page.route(NEGOTIATION, (route) => route.abort());
+      close();
+    },
+    async mend() {
+      await page.unroute(NEGOTIATION);
     },
   };
 }

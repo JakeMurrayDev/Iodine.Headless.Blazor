@@ -1,0 +1,34 @@
+@namespace Iodine.Headless.Blazor.Tests.Components
+@* An application whose tab saves something in its onclick, and which takes the tab, or all of its tabs, off the page meanwhile. *@
+<RecordingErrorBoundary @ref="Boundary">
+    @if (Root)
+    {
+        <TabsRoot TValue="int" DefaultValue="0">
+            <TabsList TValue="int">
+                <TabsTab TValue="int" Value="0">0</TabsTab>
+                @if (Tab)
+                {
+                    <TabsTab TValue="int" Value="1" @onclick="SaveAsync">1</TabsTab>
+                }
+            </TabsList>
+        </TabsRoot>
+    }
+</RecordingErrorBoundary>
+
+@code {
+    [Parameter]
+    public bool Root { get; set; } = true;
+
+    [Parameter]
+    public bool Tab { get; set; } = true;
+
+    public RecordingErrorBoundary? Boundary { get; private set; }
+
+    public TaskCompletionSource Save { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private async Task SaveAsync()
+    {
+        await Save.Task;
+        throw new InvalidOperationException("The save failed.");
+    }
+}

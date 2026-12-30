@@ -258,6 +258,38 @@ public sealed class OtpFieldInteractionTests : IDisposable
         Assert.Equal("12", test.OtpOptions[^1].Value);
     }
 
+    // The rest of ADR 05 Amendments 2026-12-01 (2026-12-29): Base UI's onValueInvalid returns nothing the field waits for
+    // (OTPFieldInput.tsx:101-133), so a message shown for seconds, or one that never ends, holds no digit.
+    [Fact(DisplayName = "port: a digit behind a rejected character whose OnValueInvalid still runs is taken (OTP-EVT-07)")]
+    [Trait("Requirement", "OTP-EVT-07")]
+    [Trait("Requirement", "EVD-ALG-03")]
+    public async Task DigitsAreTakenWhileAnOnValueInvalidRuns()
+    {
+        TaskCompletionSource message = new();
+        List<string> calls = [];
+        IRenderedComponent<OtpFieldRoot> cut = test.RenderSix(p => p
+            .Add(r => r.OnValueInvalid, (OtpFieldInvalidEventArgs e) =>
+            {
+                calls.Add($"invalid {e.Value}");
+                return message.Task;
+            })
+            .Add(r => r.OnValueChange, (ValueChangeEventArgs<string> e) => calls.Add($"change {e.Value}")));
+        FormTwin form = ((DotNetObjectReference<FormTwin>)test.FormModule.Invocations["attach"]
+            .First(i => ((string)i.Arguments[1]!).Contains("\"reportAutofill\":true", StringComparison.Ordinal)).Arguments[2]!).Value;
+
+        await test.EditAsync(cut, 0, "input", "x", 1);
+        await test.EditAsync(cut, 0, "input", "1", 2);
+        await test.EditAsync(cut, 1, "input", "2", 3);
+        Assert.Equal(("12", 3), (test.OtpOptions[^1].Value, test.OtpOptions[^1].Revision));
+
+        await cut.InvokeAsync(() => form.OnAutofill($$"""{"text":"34x","event":{{OtpFieldTestContext.EventJson("input")}}}"""));
+        await test.EditAsync(cut, 2, "input", "5", 4);
+
+        Assert.Equal(["invalid x", "change 1", "change 12", "invalid 34x", "change 34", "change 345"], calls);
+        Assert.Equal("345", test.OtpOptions[^1].Value);
+        await cut.InvokeAsync(message.SetResult);
+    }
+
     [Fact(DisplayName = "port: completing the code raises onValueComplete once, after onValueChange, and AutoSubmit raises the submit revision")]
     public async Task CompletionAndAutoSubmit()
     {
@@ -273,6 +305,74 @@ public sealed class OtpFieldInteractionTests : IDisposable
 
         Assert.Equal(["change 123456", "complete 123456 InputChange"], calls);
         Assert.Equal(submitBefore + 1, test.OtpOptions[^1].SubmitRevision);
+    }
+
+    // OTP-API-12, OTP-EVT-13 (OTPFieldRoot.tsx:192-199): onValueComplete is called, then the form is submitted, whatever the
+    // callback's promise does.
+    [Theory(DisplayName = "port: AutoSubmit submits right after the synchronous part of OnValueComplete (OTP-API-12, OTP-EVT-13)")]
+    [InlineData("input", "12345", "6")]
+    [InlineData("paste", "123456", "123456")]
+    [Trait("Requirement", "OTP-API-12")]
+    [Trait("Requirement", "OTP-EVT-13")]
+    public async Task AutoSubmitGoesBehindTheSynchronousPartOfOnValueComplete(string kind, string value, string raw)
+    {
+        TaskCompletionSource check = new();
+        IRenderedComponent<OtpFieldRoot> cut = null!;
+        List<int> submitsAtCall = [];
+        cut = test.RenderSix(p => p
+            .Add(r => r.DefaultValue, value)
+            .Add(r => r.AutoSubmit, true)
+            .Add(r => r.OnValueComplete, (OtpFieldCompleteEventArgs _) =>
+            {
+                submitsAtCall.Add(test.OtpOptions[^1].SubmitRevision);
+                return check.Task;
+            }));
+
+        await test.EditAsync(cut, kind == "paste" ? 0 : 5, kind, raw, 1);
+
+        Assert.Equal([0], submitsAtCall);
+        Assert.Equal((1, "123456"), (test.OtpOptions[^1].SubmitRevision, test.OtpOptions[^1].SubmitValue));
+        await cut.InvokeAsync(check.SetResult);
+        Assert.Equal(1, test.OtpOptions[^1].SubmitRevision);
+    }
+
+    [Fact(DisplayName = "port: an edit behind a code pasted again is made while its OnValueComplete still runs (OTP-EVT-10)")]
+    [Trait("Requirement", "OTP-EVT-10")]
+    [Trait("Requirement", "EVD-ALG-03")]
+    public async Task AnEditBehindARepastedCodeIsMadeWhileItsOnValueCompleteRuns()
+    {
+        TaskCompletionSource check = new();
+        IRenderedComponent<OtpFieldRoot> cut = test.RenderSix(p => p
+            .Add(r => r.DefaultValue, "123456")
+            .Add(r => r.OnValueComplete, (OtpFieldCompleteEventArgs _) => check.Task));
+
+        await test.EditAsync(cut, 0, "paste", "123456", 1);
+        await test.EditAsync(cut, 5, "backspace", string.Empty, 2);
+
+        Assert.Equal(("12345", 2), (test.OtpOptions[^1].Value, test.OtpOptions[^1].Revision));
+        await cut.InvokeAsync(check.SetResult);
+    }
+
+    [Theory(DisplayName = "port: an OnValueComplete that fails reaches the error boundary, and submits nothing where it fails before its first await")]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    [Trait("Requirement", "OTP-EVT-13")]
+    [Trait("Requirement", "ADR16-8")]
+    public async Task AnOnValueCompleteThatFailsReachesTheErrorBoundary(bool behind, int submits)
+    {
+        IRenderedComponent<RecordingErrorBoundary> cut = test.Context.Render<RecordingErrorBoundary>(b => b.AddChildContent<OtpFieldRoot>(p => p
+            .Add(r => r.Length, 6)
+            .Add(r => r.DefaultValue, "123456")
+            .Add(r => r.AutoSubmit, true)
+            .Add(r => r.OnValueComplete, (OtpFieldCompleteEventArgs _) => behind
+                ? ReportFailureProbes.FailAfterAwait("The check failed on purpose.")
+                : throw new InvalidOperationException("The check failed on purpose."))
+            .AddChildContent(OtpFieldTestContext.Slots(6))));
+
+        await test.EditAsync(cut, 0, "paste", "123456", 1);
+
+        cut.WaitForAssertion(() => Assert.Equal("The check failed on purpose.", Assert.Single(cut.Instance.Errors).Message), TimeSpan.FromSeconds(5));
+        Assert.Equal(submits, test.OtpOptions.Max(options => options.SubmitRevision));
     }
 
     [Fact(DisplayName = "port: pasting the complete value again raises onValueComplete without a change")]

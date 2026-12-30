@@ -15,7 +15,7 @@ An unofficial Blazor (C#) port of [MUI Base UI](https://base-ui.com/) v1.9.0: he
 > [!NOTE]
 > **Release candidate.** The versions on NuGet are release candidates of `1.0.0`, and the API may still change before it. Please report bugs, and any difference from Base UI v1.9.0's behaviour, in the [issue tracker](https://github.com/JakeMurrayDev/Iodine.Headless.Blazor/issues).
 
-All 38 component families of Base UI v1.9.0 are implemented and verified across four test layers (xUnit, bUnit, vitest, and Playwright on both Server and WebAssembly). The port is built documentation-first against 47 requirement documents (6,040 traceable requirements) and 19 accepted decision records; start at [docs/README.md](docs/README.md).
+All 38 component families of Base UI v1.9.0 are implemented and verified across four test layers (xUnit, bUnit, vitest, and Playwright on both Server and WebAssembly). The port is built documentation-first against 47 requirement documents (6,040 traceable requirements) and 20 accepted decision records; start at [docs/README.md](docs/README.md).
 
 | | |
 |---|---|
@@ -25,7 +25,7 @@ All 38 component families of Base UI v1.9.0 are implemented and verified across 
 | Documentation | [jakemurraydev.github.io/Iodine.Headless.Blazor](https://jakemurraydev.github.io/Iodine.Headless.Blazor/) |
 | Package | `Iodine.Headless.Blazor` (library, source generator, and bundled JS static web assets) |
 | Specification | [docs/README.md](docs/README.md) — 9 architecture docs, 38 implemented component docs |
-| Decisions | [docs/decisions/](docs/decisions/) — 19 accepted records |
+| Decisions | [docs/decisions/](docs/decisions/) — 20 accepted records |
 | Glossary | [CONTEXT.md](CONTEXT.md) |
 
 ## Getting started

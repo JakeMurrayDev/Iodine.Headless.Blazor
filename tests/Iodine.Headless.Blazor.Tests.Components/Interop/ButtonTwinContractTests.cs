@@ -305,14 +305,43 @@ public sealed class ButtonTwinContractTests
         List<ButtonToggle> reported = [];
         twin.Toggled += reported.Add;
 
-        twin.OnToggle($$"""{"checked":true,"event":{{InputClickJson}}}""");
+        Task answer = twin.OnToggle($$"""{"checked":true,"event":{{InputClickJson}}}""");
 
+        Assert.True(answer.IsCompletedSuccessfully);
         ButtonToggle toggle = Assert.Single(reported);
         Assert.True(toggle.Checked);
         Assert.Equal("click", toggle.Event.Type);
         Assert.Equal(0, toggle.Event.Detail);
         Assert.True(toggle.Event.CtrlKey);
         Assert.Equal("INPUT", toggle.Event.Target?.TagName);
+    }
+
+    // ADR 04 Amendments 2026-12-24, "a submission waits for a box C# has yet to answer".
+    [Fact(DisplayName = "port: the answer to a toggle the page awaits comes once the settler, called behind the event, completes; one it does not await has none")]
+    [Trait("Requirement", "CHK-FRM-01")]
+    public void An_awaited_toggle_is_answered_behind_its_settler()
+    {
+        using BunitContext context = new();
+        TaskCompletionSource settled = new();
+        List<string> order = [];
+        ButtonTwin twin = new(context.JSInterop.JSRuntime)
+        {
+            ToggleSettler = () =>
+            {
+                order.Add("settle");
+                return settled.Task;
+            },
+        };
+        twin.Toggled += toggle => order.Add(toggle.Awaited ? "awaited" : "told");
+
+        Task told = twin.OnToggle($$"""{"checked":true,"event":{{InputClickJson}}}""");
+        Task awaited = twin.OnToggle($$"""{"checked":false,"event":{{InputClickJson}},"awaited":true}""");
+
+        Assert.Equal(["told", "awaited", "settle"], order);
+        Assert.True(told.IsCompletedSuccessfully);
+        Assert.False(awaited.IsCompleted);
+        settled.SetResult();
+        Assert.True(awaited.IsCompletedSuccessfully);
     }
 
     [Fact]

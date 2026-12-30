@@ -1,7 +1,7 @@
 import { type Locator } from '@playwright/test';
 import { delayCircuit, expect, test, waitForPositioned, type Page } from './helpers';
 import { center, fire, gotoCombobox, moveTo, positionerOf, recorded, waitMs } from './combobox.helpers';
-import { settle, pressInPage, pressControl } from './suites/popupFixture';
+import { settle, pressInPage, pressControl, waitForHandle } from './suites/popupFixture';
 
 // ComboboxTrigger.test.tsx's titles (and createItems.test.tsx's closed trigger typeahead title) at L4 (M5 track 10, issue 174),
 // every title on both render modes, on the `combobox-trigger` fixture. Titles are Base UI's verbatim. Not ported:
@@ -135,6 +135,33 @@ test.describe('<Combobox.Trigger />', () => {
       await settle(fixture);
       expect((await recorded(fixture, 'data-open-changes')).length).toBe(1);
     });
+
+    // ADR 04 Amendments 2026-12-30, "a second Enter on a Combobox's trigger beside its input": the input is the popup's reference (useClick.ts:100-103),
+    // and only a mousedown makes the trigger that. On Server a second Enter before the answer to the first closed the list.
+    for (const [title, keys, asked, tag] of [
+      ['a second Enter right behind the Enter that opens the list leaves it open', 'Enter Enter', ['true:trigger-press'], '@coverage-wasm'],
+      ['a second Space right behind the Space that opens the list leaves it open', 'Space Space', ['true:trigger-press'], '@coverage'],
+      ['a press of the mouse right behind the Enter that opens the list closes it', 'Enter @', ['true:trigger-press', 'false:trigger-press'], '@coverage-server'],
+    ] as const) {
+      test(`port: ${title}`, { tag }, async ({ page, mode }) => {
+        const circuit = mode === 'server' ? await delayCircuit(page, 0) : null;
+        const fixture = await gotoCombobox(page, mode, 'combobox-trigger', { input: 'after', items: 'alpha|beta|gamma' });
+        const { x, y } = await center(trigger(page), { unanchored: true });
+        await trigger(page).focus();
+        if (circuit !== null) {
+          circuit.oneWayMs = 150;
+        }
+        for (const key of keys.split(' ')) {
+          await (key === '@' ? page.mouse.click(x, y) : page.keyboard.press(key));
+          await page.waitForTimeout(40);
+        }
+
+        await expect.poll(() => recorded(fixture, 'data-open-changes')).toEqual(asked);
+        await page.waitForTimeout(1_000);
+        expect(await recorded(fixture, 'data-open-changes')).toEqual(asked);
+        await expect(listbox(page)).toHaveCount(asked.length === 1 ? 1 : 0);
+      });
+    }
 
     test('opens popup when pressing ArrowDown or ArrowUp', async ({ page, mode }) => {
       await gotoCombobox(page, mode, 'combobox-trigger', { input: 'after', items: '' });
@@ -335,6 +362,7 @@ test.describe('<Combobox.Trigger />', () => {
       await gotoCombobox(page, mode, 'combobox-trigger', { case: 'typeahead-items' });
 
       await expect(trigger(page)).not.toContainText('apple');
+      await waitForHandle(trigger(page), 'iodine.composite.handle');
 
       await trigger(page).focus();
       await page.keyboard.press('a');

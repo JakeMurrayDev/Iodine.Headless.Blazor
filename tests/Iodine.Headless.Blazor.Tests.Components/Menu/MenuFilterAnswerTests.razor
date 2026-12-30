@@ -1,0 +1,356 @@
+@namespace Iodine.Headless.Blazor.Tests.Components
+@inherits BunitContext
+@using System.Text.Json
+@using Bunit
+@using Iodine.Headless.Blazor.Interop
+@using Microsoft.Extensions.DependencyInjection
+@using Microsoft.JSInterop
+@*
+    ADR 04 Amendments 2026-12-24, "the keys behind a letter in a menu's filter", at L2: on Server the page holds the keys behind an edit of
+    the filter until C# has answered the edit's number. They then act on the items the edit left, so the page must have those by then. The
+    rows are in popup.reopen.spec.ts.
+*@
+
+@code {
+    private readonly BunitJSModuleInterop filter;
+    private readonly BunitJSModuleInterop filterHandle;
+    private readonly BunitJSModuleInterop composite;
+    private readonly List<string> sent = [];
+    private readonly List<string> highlights = [];
+
+    public MenuFilterAnswerTests()
+    {
+        JSInterop.Mode = JSRuntimeMode.Loose;
+        Services.AddIodineHeadlessBlazor();
+        filter = JSInterop.SetupModule("./_content/Iodine.Headless.Blazor/js/menu-filter.js");
+        filterHandle = filter.SetupModule("attach", _ => true);
+        filterHandle.SetupVoid("update", call => Note(call, "\"part\":\"input\"", "\"inputAck\":1", "number")).SetVoidResult();
+        composite = JSInterop.SetupModule("./_content/Iodine.Headless.Blazor/js/composite.js");
+        composite.SetupModule("attach", _ => true)
+            .SetupVoid("update", call => Note(call, "\"floating\":{", "\"items\":[{", "items") || NoteHighlight(call)).SetVoidResult();
+    }
+
+    [Fact(DisplayName = "port: the number of an edit goes out behind the items it brings back")]
+    [Trait("Requirement", "MNU-STA-18")]
+    public async Task The_number_goes_out_behind_the_items()
+    {
+        (IRenderedComponent<BusyScreen<string>> cut, MenuFilterTwin twin) = await FilteredAsync();
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            sent.Clear();
+            twin.OnValueChange("""{"value":"re","reason":"input-change","seq":1,"event":null}""");
+            sent.Add("held back");
+        });
+
+        // The list names the item once ahead of its element, which the page finds none for, and again behind it.
+        cut.WaitForAssertion(() => Assert.Contains("number", sent));
+        Assert.Single(cut.FindAll("[role=menuitem]"));
+        Assert.Equal(["items", "held back", "items", "number"], sent);
+    }
+
+    // The render of an earlier edit sends the input's options too; so does the menu's close, which a test can place.
+    [Fact(DisplayName = "port: the input's options, sent for another reason meanwhile, carry no number whose items are still to come")]
+    [Trait("Requirement", "MNU-STA-18")]
+    public async Task Options_sent_meanwhile_carry_no_number()
+    {
+        (IRenderedComponent<BusyScreen<string>> cut, MenuFilterTwin twin) = await FilteredAsync();
+        string[]? meanwhile = null;
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() =>
+        {
+            sent.Clear();
+            twin.OnValueChange("""{"value":"re","reason":"input-change","seq":1,"event":null}""");
+            twin.OnFocusOut("""{"event":null}""");
+            meanwhile = [.. sent];
+        });
+
+        Assert.DoesNotContain("number", meanwhile!);
+        cut.WaitForAssertion(() => Assert.Equal("false", cut.Find("button").GetAttribute("aria-expanded")));
+    }
+
+    // ADR 04 Amendments 2026-12-25, "the keys in a menu's filter before its script": the input reports the text typed before its script ahead of
+    // its attach's answer, and the number of that text was never sent.
+#pragma warning disable BL0016 // A test double, not interop.
+    [Fact(DisplayName = "port: a text the filter's input reports as it attaches is answered once it has")]
+    [Trait("Requirement", "MNU-STA-18")]
+    public async Task A_text_reported_during_the_attach_is_answered()
+    {
+        HeldAttachRuntime runtime = new(JSInterop.JSRuntime, "menu-filter.js", dispatcher: () => Renderer.Dispatcher, holdAnswer: true);
+        Services.AddSingleton<IJSRuntime>(runtime);
+        IRenderedComponent<BusyScreen<string>> cut = Render<BusyScreen<string>>(Filterable(null));
+        await runtime.WaitForHeldAttachAsync(options => options.Contains("\"part\":\"input\"", StringComparison.Ordinal));
+
+        await cut.InvokeAsync(() => TwinOf("input").OnValueChange("""{"value":"re","reason":"input-change","seq":1,"event":null}"""));
+        await cut.InvokeAsync(() => { });
+        Assert.DoesNotContain("number", sent);
+        runtime.Release();
+
+        Assert.True(await HeldAttachRuntime.SentUpdateAsync(Renderer.Dispatcher, filterHandle, options => options.Contains("\"inputAck\":1", StringComparison.Ordinal) && options.Contains("\"value\":\"re\"", StringComparison.Ordinal)));
+    }
+#pragma warning restore BL0016
+
+    [Fact(DisplayName = "port: a filter's input, whose own handle decides its keys, says so to its list, and no other reference does")]
+    [Trait("Requirement", "MNU-KEY-22")]
+    public void The_filters_input_says_that_its_own_handle_decides_its_keys()
+    {
+        Render<BusyScreen<string>>(Filterable(null));
+        Render<BusyScreen<string>>(
+            @<BusyScreen TValue="string">
+                <MenuRoot TPayload="NoPayload" DefaultOpen="true">
+                    <MenuTrigger TPayload="NoPayload">Actions</MenuTrigger>
+                    <MenuPortal><MenuPositioner><MenuPopup><MenuItem>Rename</MenuItem></MenuPopup></MenuPositioner></MenuPortal>
+                </MenuRoot>
+                <ComboboxRoot TValue="string" Items="@(["one"])"><ComboboxInput /></ComboboxRoot>
+            </BusyScreen>);
+
+        string[] references = [.. composite.Invocations["attach"].Select(attach => (string)attach.Arguments[1]!).Where(options => options.Contains("\"reference\":{", StringComparison.Ordinal))];
+        Assert.Equal([true, false, false], references.Select(options => options.Contains("\"reference\":{\"field\":true}", StringComparison.Ordinal)));
+    }
+
+    // FilterDropdownRoot.tsx:98-107. The letter kept the highlight, and the Enter behind it ran the item (the comparison of 2026-12-26).
+    [Fact(DisplayName = "port: an edit that leaves the same items clears the highlight")]
+    [Trait("Requirement", "MNU-STA-18")]
+    public async Task An_edit_that_leaves_the_same_items_clears_the_highlight() =>
+        Assert.Equal("none", await HighlightAfterEditAsync("ren", cancels: false, autoHighlight: false));
+
+    [Theory(DisplayName = "port: an edit that changes the items clears the highlight, one that is canceled keeps it, and autoHighlight sets it")]
+    [Trait("Requirement", "MNU-STA-18")]
+    [Trait("Coverage", "release-readiness")]
+    [InlineData("x", false, false, "none")]
+    [InlineData("ren", true, false, "")]
+    [InlineData("ren", false, true, "0")]
+    public async Task What_other_edits_do_to_the_highlight(string text, bool cancels, bool autoHighlight, string expected) =>
+        Assert.Equal(expected, await HighlightAfterEditAsync(text, cancels, autoHighlight));
+
+    // The same of a Combobox's text is in ComboboxHeldBackValueTests.
+    [Fact(DisplayName = "port: the number of an edit goes out with no text older than the one the application gives the filter for it")]
+    [Trait("Requirement", "MNU-STA-18")]
+    [Trait("Coverage", "release-readiness")]
+    public async Task The_number_goes_out_with_the_applications_text()
+    {
+        IRenderedComponent<BusyScreen<string>> cut = Render<BusyScreen<string>>(p => p.Add(x => x.Value, "r").Add(x => x.ChildContent, screen =>
+            @<MenuFilterProvider Value="@screen.Value" ValueChanged="@screen.ValueChanged">
+                <MenuRoot TPayload="NoPayload" DefaultOpen="true">
+                    <MenuTrigger TPayload="NoPayload">Actions</MenuTrigger>
+                    <MenuPortal><MenuPositioner><MenuPopup><MenuInput /><MenuList><MenuItem>Rename</MenuItem></MenuList></MenuPopup></MenuPositioner></MenuPortal>
+                </MenuRoot>
+            </MenuFilterProvider>));
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() => TwinOf("input").OnValueChange("""{"value":"re","reason":"input-change","seq":1,"event":null}"""));
+        await cut.Instance.WhileRendersAreHeldBackAsync(() => TwinOf("input").OnValueChange("""{"value":"ren","reason":"input-change","seq":2,"event":null}"""));
+
+        List<string> answers = [];
+        cut.WaitForAssertion(() => Assert.Contains("2:ren", answers = [.. AnswersOfInput()]));
+        Assert.DoesNotContain("1:r", answers);
+        Assert.DoesNotContain("2:re", answers);
+    }
+
+    // ADR 04 Amendments 2026-12-29, "what follows a press on the Clear of a menu's filter". The page asks right behind the click.
+    [Fact(DisplayName = "port: the number of a press on the Clear goes out behind the items it brings back, with the text it leaves")]
+    [Trait("Requirement", "MNU-EVT-17")]
+    public async Task The_number_of_a_clear_goes_out_behind_the_items()
+    {
+        (IRenderedComponent<BusyScreen<string>> cut, MenuFilterTwin twin) = await FilteredAsync();
+        sent.Clear();
+
+        await cut.Find("[data-testid=clear]").ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+        await cut.InvokeAsync(() => twin.OnKeysWait("""{"seq":1}"""));
+
+        cut.WaitForAssertion(() => Assert.Contains("number", sent));
+        Assert.Single(cut.FindAll("[role=menuitem]"));
+        Assert.Equal(["items", "number"], sent.Distinct());
+        Assert.Equal(["1:"], AnswersOfInput());
+    }
+
+    [Fact(DisplayName = "port: a press on the Clear that the application cancels is answered too, with the text that stays")]
+    [Trait("Requirement", "MNU-EVT-17")]
+    public async Task A_canceled_clear_is_answered()
+    {
+        IRenderedComponent<BusyScreen<string>> cut = Render<BusyScreen<string>>(Filterable("re", changing: details => details.Cancel()));
+
+        await cut.Find("[data-testid=clear]").ClickAsync(new Microsoft.AspNetCore.Components.Web.MouseEventArgs());
+        await cut.InvokeAsync(() => TwinOf("input").OnKeysWait("""{"seq":1}"""));
+
+        cut.WaitForAssertion(() => Assert.Equal(["1:re"], AnswersOfInput()));
+    }
+
+    // MNU-I18N-01 (MenuFilterSubmenuRoot.tsx:157): a plain parent has no input to read the direction from.
+    [Theory(DisplayName = "port: a submenu's trigger and popup tell the page the submenu's own direction, also once it has changed")]
+    [Trait("Requirement", "MNU-I18N-01")]
+    [InlineData("submenu-trigger", true)]
+    [InlineData("popup", true)]
+    [InlineData("popup", false)]
+    public async Task A_submenu_tells_the_page_its_direction(string part, bool filterable)
+    {
+        RenderFragment submenu =
+            @<MenuSubmenuRoot DefaultOpen="true">
+                <MenuSubmenuTrigger>More</MenuSubmenuTrigger>
+                <MenuPortal><MenuPositioner><MenuPopup>@if (filterable) { <MenuInput /> }<MenuItem>Copy</MenuItem></MenuPopup></MenuPositioner></MenuPortal>
+            </MenuSubmenuRoot>;
+        RenderFragment menu =
+            @<MenuRoot TPayload="NoPayload" DefaultOpen="true">
+                <MenuPortal><MenuPositioner><MenuPopup>
+                    @if (filterable)
+                    {
+                        <MenuFilterProvider>@submenu</MenuFilterProvider>
+                    }
+                    else
+                    {
+                        <MenuInput />
+                        @submenu
+                    }
+                </MenuPopup></MenuPositioner></MenuPortal>
+            </MenuRoot>;
+        RenderFragment<BusyScreen<TextDirection>> page = screen =>
+            @<DirectionProvider Direction="screen.Value">
+                @if (filterable)
+                {
+                    @menu
+                }
+                else
+                {
+                    <MenuFilterProvider>@menu</MenuFilterProvider>
+                }
+            </DirectionProvider>;
+        IRenderedComponent<BusyScreen<TextDirection>> cut = Render<BusyScreen<TextDirection>>(@<BusyScreen TValue="TextDirection" Value="TextDirection.Rtl" ChildContent="page" />);
+        bool IsOfSubmenu(string options) => options.Contains($"\"part\":\"{part}\"", StringComparison.Ordinal) && options.Contains(filterable ? "\"parentKey\":" : "\"handoff\":true", StringComparison.Ordinal);
+        string attached = Assert.Single(filter.Invocations["attach"].Select(attach => (string)attach.Arguments[1]!), IsOfSubmenu);
+        Assert.Contains("\"rtl\":true", attached, StringComparison.Ordinal);
+
+        await cut.InvokeAsync(() => cut.Instance.ValueChanged.InvokeAsync(TextDirection.Ltr));
+
+        cut.WaitForAssertion(() => Assert.DoesNotContain("\"rtl\":true", filterHandle.Invocations["update"].SelectMany(update => update.Arguments.OfType<string>()).Last(IsOfSubmenu), StringComparison.Ordinal));
+    }
+
+    // ADR 21, decision 4. The page can't tell whether the connection took the edit or only C#'s word that it came.
+    [Theory(DisplayName = "port: an edit sent again behind a press on the Clear, under a new number, is made once and answered")]
+    [Trait("Requirement", "MNU-STA-18")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_edit_sent_again_under_a_new_number_is_made_once(bool arrived)
+    {
+        List<string> changes = [];
+        IRenderedComponent<BusyScreen<string>> cut = Render<BusyScreen<string>>(Filterable("re", changing: details => changes.Add($"{details.Reason}")));
+        MenuFilterTwin twin = TwinOf("input");
+        if (arrived)
+        {
+            await cut.InvokeAsync(() => twin.OnValueChange("""{"value":"ren","reason":"input-change","seq":1,"event":null}"""));
+        }
+
+        await cut.InvokeAsync(() => twin.OnKeysWait("""{"seq":2}"""));
+        await cut.InvokeAsync(() => twin.OnValueChange("""{"value":"ren","reason":"input-change","seq":3,"again":1,"event":null}"""));
+
+        cut.WaitForAssertion(() => Assert.Contains("3:ren", AnswersOfInput()));
+        Assert.Single(changes);
+    }
+
+    private string[] AnswersOfInput() => [.. filterHandle.Invocations["update"]
+        .SelectMany(call => call.Arguments.OfType<string>())
+        .Select(options => JsonDocument.Parse(options).RootElement)
+        .Where(options => options.TryGetProperty("inputAck", out _))
+        .Select(options => $"{options.GetProperty("inputAck")}:{options.GetProperty("value")}")
+        .Distinct()];
+
+    /// <summary>What C# asks of the list's highlight ("none", an index, or nothing) for an edit behind "re", with "Rename" highlighted.</summary>
+    private async Task<string> HighlightAfterEditAsync(string text, bool cancels, bool autoHighlight)
+    {
+        IRenderedComponent<BusyScreen<string>> cut = Render<BusyScreen<string>>(Filterable("re", autoHighlight, details => { if (cancels) { details.Cancel(); } }));
+        string id = cut.Find("[role=menuitem]").Id!;
+        await cut.InvokeAsync(() => TwinOf("list").OnTexts($$"""{"ids":["{{id}}"],"texts":["Rename"]}"""));
+        CompositeTwin list = ((DotNetObjectReference<CompositeTwin>)composite.Invocations["attach"]
+            .Last(attach => ((string)attach.Arguments[1]!).Contains("\"reference\":{\"field\":true}", StringComparison.Ordinal)).Arguments[2]!).Value;
+        await cut.InvokeAsync(() => list.OnListHighlight($$"""{"index":0,"itemId":"{{id}}","act":1,"revision":9,"event":null}"""));
+        highlights.Clear();
+
+        await cut.InvokeAsync(() => TwinOf("input").OnValueChange($$"""{"value":"{{text}}","reason":"input-change","seq":1,"event":null}"""));
+        await cut.InvokeAsync(() => { });
+        return string.Join(' ', highlights.Distinct());
+    }
+
+    // MNU-STA-03: MenuFilterDropdown.tsx:84-90 forgets a keyboard open as the menu closes. While a busy circuit holds the application's render
+    // of the open back, the menu was closed still, and each write to its store forgot the open under way: it highlighted no item.
+    [Fact(DisplayName = "port: a filterable menu keeps its keyboard open while the application's render of it is held back")]
+    [Trait("Requirement", "MNU-STA-03")]
+    [Trait("Requirement", "MNU-STA-22")]
+    public async Task A_keyboard_open_is_kept_while_the_applications_render_of_it_is_held_back()
+    {
+        RenderFragment<BusyScreen<bool>> menu = screen =>
+            @<MenuFilterProvider>
+                <MenuRoot TPayload="NoPayload" Open="screen.Value" OpenChanged="screen.ValueChanged">
+                    <MenuTrigger TPayload="NoPayload">Actions</MenuTrigger>
+                    <MenuPortal><MenuPositioner><MenuPopup><MenuInput /><MenuList><MenuItem>Rename</MenuItem></MenuList></MenuPopup></MenuPositioner></MenuPortal>
+                </MenuRoot>
+            </MenuFilterProvider>;
+        IRenderedComponent<BusyScreen<bool>> cut = Render<BusyScreen<bool>>(@<BusyScreen TValue="bool" ChildContent="menu" />);
+        MenuStore<NoPayload> store = cut.FindComponent<MenuRoot<NoPayload>>().Instance.Store;
+
+        await cut.Instance.WhileRendersAreHeldBackAsync(() => _ = store.RequestOpenAsync(true, new OpenChangeEventDetails(EventReason.ListNavigation)));
+        Assert.Equal((true, true), (store.State.Popup.EffectiveOpen, store.State.KeyboardOpen));
+
+        // The application closes and opens it by itself.
+        cut.Render(p => p.Add(x => x.Value, false));
+        cut.Render(p => p.Add(x => x.Value, true));
+        Assert.Equal((true, false), (store.State.Popup.EffectiveOpen, store.State.KeyboardOpen));
+    }
+
+    /// <summary>An open menu whose query, "x", has left out its only item.</summary>
+    private async Task<(IRenderedComponent<BusyScreen<string>> Cut, MenuFilterTwin Input)> FilteredAsync()
+    {
+        IRenderedComponent<BusyScreen<string>> cut = Render<BusyScreen<string>>(Filterable("x"));
+
+        // The page reads what an item says once it has rendered.
+        string id = cut.Find("[role=menuitem]").Id!;
+        await cut.InvokeAsync(() => TwinOf("list").OnTexts($$"""{"ids":["{{id}}"],"texts":["Rename"]}"""));
+        cut.WaitForAssertion(() => Assert.Empty(cut.FindAll("[role=menuitem]")));
+        return (cut, TwinOf("input"));
+    }
+
+    private RenderFragment Filterable(string? query, bool autoHighlight = false, Action<ChangeEventDetails>? changing = null) =>
+            @<BusyScreen TValue="string">
+                <MenuFilterProvider DefaultValue="@query" AutoHighlight="@autoHighlight" OnValueChange="@(change => changing?.Invoke(change.Details))">
+                    <MenuRoot TPayload="NoPayload" DefaultOpen="true">
+                        <MenuTrigger TPayload="NoPayload">Actions</MenuTrigger>
+                        <MenuPortal>
+                            <MenuPositioner>
+                                <MenuPopup>
+                                    <MenuInput aria-label="Filter actions" />
+                                    <MenuClear data-testid="clear">Clear</MenuClear>
+                                    <MenuList>
+                                        <MenuItem>Rename</MenuItem>
+                                    </MenuList>
+                                </MenuPopup>
+                            </MenuPositioner>
+                        </MenuPortal>
+                    </MenuRoot>
+                </MenuFilterProvider>
+            </BusyScreen>;
+
+    private MenuFilterTwin TwinOf(string part) =>
+        ((DotNetObjectReference<MenuFilterTwin>)filter.Invocations["attach"].Last(attach => ((string)attach.Arguments[1]!).Contains($"\"part\":\"{part}\"", StringComparison.Ordinal)).Arguments[2]!).Value;
+
+    private bool Note(JSRuntimeInvocation call, string part, string field, string name)
+    {
+        bool matches = call.Arguments.OfType<string>().Any(options => options.Contains(part, StringComparison.Ordinal) && options.Contains(field, StringComparison.Ordinal));
+        if (matches)
+        {
+            sent.Add(name);
+        }
+
+        return matches;
+    }
+
+    private bool NoteHighlight(JSRuntimeInvocation call)
+    {
+        foreach (string options in call.Arguments.OfType<string>())
+        {
+            using JsonDocument document = JsonDocument.Parse(options);
+            if (document.RootElement.TryGetProperty("list", out JsonElement list) && list.TryGetProperty("highlight", out JsonElement highlight))
+            {
+                highlights.Add(highlight.TryGetProperty("index", out JsonElement index) && index.ValueKind == JsonValueKind.Number ? $"{index}" : "none");
+            }
+        }
+
+        return true;
+    }
+}

@@ -188,6 +188,19 @@ export function closest<E extends Element = Element>(node: Node | null | undefin
 }
 
 /**
+ * Whether a node is in the dialog Blazor shows while the connection is away. An application can give it an id of its own: Blazor marks an
+ * element of the application's with a class for each state, and builds the dialog in a shadow root otherwise.
+ * @param node The node.
+ * @returns Whether it is.
+ */
+export function isInConnectionDialog(node: Node | null | undefined): boolean {
+  return (
+    closest(node, '#components-reconnect-modal, [class*="components-reconnect-"]') !== null ||
+    (isElement(node) && node.shadowRoot?.querySelector('.components-reconnect-overlay') != null)
+  );
+}
+
+/**
  * Returns the real target of an event: the first node of its composed path while it is dispatched, which lies inside
  * shadow roots, and `event.target` once the dispatch has completed.
  * @param event The event.
@@ -944,6 +957,83 @@ export function claimKey(event: Event): void {
  */
 export function isKeyClaimed(event: Event): boolean {
   return (event as ClaimableEvent)[claimedKey] === true && !event.defaultPrevented;
+}
+
+// Since when a list has held a key. Not the key's own time: on a busy page a key can be pressed before, and heard after, a submission.
+const heldSince = new WeakMap<Event, number>();
+
+/**
+ * Notes that a list holds a keydown from now on, unless it is held already.
+ * @param event The keydown.
+ */
+export function noteHeldKey(event: Event): void {
+  if (!heldSince.has(event)) {
+    heldSince.set(event, performance.now());
+  }
+}
+
+/**
+ * Notes that a new keydown stands for another, which a list may have held.
+ * @param again The new keydown.
+ * @param event The other keydown.
+ */
+export function noteHeldKeyRun(again: Event, event: Event): void {
+  const since = heldSince.get(event);
+  if (since !== undefined) {
+    heldSince.set(again, since);
+  }
+}
+
+/**
+ * Tells whether a keydown runs a key that a list has held since a time or longer.
+ * @param event The keydown.
+ * @param time The time, from `performance.now()`.
+ * @returns Whether it does; `false` for a key no list held.
+ */
+export function wasHeldBy(event: Event, time: number): boolean {
+  return (heldSince.get(event) ?? Infinity) <= time;
+}
+
+/**
+ * Tells whether a keyboard event stands for no key. The browser's autofill fires a `keydown` that is a plain `Event`, without a `key`; React
+ * gives its handlers "Unidentified" there, the port's modules leave the event alone.
+ * @param event The event.
+ * @returns Whether it does.
+ */
+export function isKeyless(event: KeyboardEvent): boolean {
+  return typeof event.key !== 'string';
+}
+
+/**
+ * Tells whether a key came by itself: a repeat of one held down that types nothing. Past the most keys a hold keeps, these alone are left out.
+ * @param key The key.
+ * @returns Whether it did.
+ */
+export function isIdleRepeat({ key, repeat }: { readonly key: string; readonly repeat: boolean }): boolean {
+  return repeat && Array.from(key).length !== 1;
+}
+
+// The clicks a module makes for a press or a key of the person's.
+const personsClicks = new WeakSet<Event>();
+
+/**
+ * Notes that a click stands for a press or a key of the person's, and is none of the application's own script.
+ * @param click The click.
+ * @returns The click.
+ */
+export function forPerson<T extends Event>(click: T): T {
+  personsClicks.add(click);
+  return click;
+}
+
+/**
+ * Tells whether the application's own script made a click, as `element.click()` does. One with a count ends a press the script made as a whole,
+ * as Cypress and user-event do, and belongs to that.
+ * @param click The click.
+ * @returns Whether it did; `false` in jsdom, which has no event of the person's to tell it from.
+ */
+export function isScriptsClick(click: Event): boolean {
+  return !click.isTrusted && !platform.env.jsdom && (click as UIEvent).detail === 0 && !personsClicks.has(click);
 }
 
 /** Whether an IME composition is in progress in a text control, from its composition events. */

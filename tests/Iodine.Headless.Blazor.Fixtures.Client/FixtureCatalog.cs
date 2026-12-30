@@ -19,6 +19,7 @@ using Iodine.Headless.Blazor.Fixtures.Client.FieldsetFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.FloatingFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.FocusManagerFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.FormFixtures;
+using Iodine.Headless.Blazor.Fixtures.Client.HeldPresses;
 using Iodine.Headless.Blazor.Fixtures.Client.InputFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.ListValuesFixtures;
 using Iodine.Headless.Blazor.Fixtures.Client.Interactions;
@@ -71,6 +72,7 @@ public static class FixtureCatalog
         ["interactions-mousedown"] = new(typeof(InteractionsMouseDownFixture)),
         ["interactions-platform-flags"] = new(typeof(InteractionsPlatformFlagsFixture)),
         ["keep-alive"] = new(typeof(KeepAliveFixture)),
+        ["held-presses"] = new(typeof(HeldPressesFixture)),
         ["soak"] = new(typeof(SoakFixtures.SoakFixture)),
         ["element-change"] = new(typeof(ElementChangeFixtures.ElementChangeFixture)),
         ["button-behavior"] = new(typeof(ButtonBehaviorFixture)),
@@ -233,6 +235,7 @@ public static class FixtureCatalog
         ["popup-conformance"] = new(typeof(PopupConformanceFixture)),
         ["popup-triggers"] = new(typeof(PopupTriggersFixture)),
         ["popup-unmount"] = new(typeof(PopupUnmountFixture)),
+        ["popup-unseen-open"] = new(typeof(PopupUnseenOpenFixture)),
         ["popup-lifecycle"] = new(typeof(PopupLifecycleFixture)),
         ["popover-conformance"] = new(typeof(PopoverConformanceFixture)),
         ["popover-focus"] = new(typeof(PopoverFocusFixture)),
@@ -402,6 +405,8 @@ public static class FixtureCatalog
         // combobox.root-a.spec.ts
         ["combobox-root-a"] = new(typeof(ComboboxRootAL4Fixture)),
         // combobox.root-b.spec.ts
+        ["combobox-comparison"] = new(typeof(ComboboxComparisonL4Fixture)),
+        ["form-comparison"] = new(typeof(FormComparisonFixture)),
         ["combobox-root-b"] = new(typeof(ComboboxRootBL4Fixture)),
         // combobox.root-c.spec.ts
         ["combobox-root-c"] = new(typeof(ComboboxRootCL4Fixture)),

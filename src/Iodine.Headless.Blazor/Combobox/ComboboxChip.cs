@@ -1,5 +1,6 @@
 using Iodine.Headless.Blazor.Rendering;
 using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Rendering;
 using Microsoft.Extensions.Logging;
 using Microsoft.JSInterop;
 
@@ -57,6 +58,9 @@ public sealed partial class ComboboxChip : PartBase<ComboboxChipState>
     protected override bool UsesGeneratedId => true;
 
     /// <inheritdoc />
+    private protected override IConsumerTaskOwner? OutlivingOwner => Root;
+
+    /// <inheritdoc />
     public override Task SetParametersAsync(ParameterView parameters)
     {
         // The part replaces ChildContent with its own cascade, so a parameter set without content must not keep it.
@@ -78,6 +82,13 @@ public sealed partial class ComboboxChip : PartBase<ComboboxChipState>
         chip.Apply(Id, AdditionalAttributes);
         RenderFragment? content = ChildContent;
         ChildContent = builder => chip.BuildContent(builder, content);
+    }
+
+    /// <inheritdoc />
+    protected override void BuildRenderTree(RenderTreeBuilder builder)
+    {
+        behavior!.BeforeRender();
+        base.BuildRenderTree(builder);
     }
 
     /// <inheritdoc />

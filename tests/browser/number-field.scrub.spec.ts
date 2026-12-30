@@ -80,6 +80,10 @@ test('port: holds the circuit after a scrub step, scrubs again and releases, and
   await waitForLock(page);
   hold.arm();
   await dispatchMove(area, 10);
+  if (mode === 'server') {
+    // The first step's answer is on its way, and held; without this the hold could begin behind the release.
+    await hold.opened();
+  }
   await dispatchMove(area, 10);
   await page.mouse.up();
   if (mode === 'server') {

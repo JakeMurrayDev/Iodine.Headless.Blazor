@@ -66,6 +66,13 @@ internal sealed class ButtonTwin(IJSRuntime jsRuntime)
     /// </value>
     public Func<EventSnapshot, DecisionPolicy>? ToggleDecider { get; set; }
 
+    // ADR 04 Amendments 2026-12-24, "a submission waits for a box C# has yet to answer".
+    /// <summary>Gets or sets what the answer to an awaited toggle waits for.</summary>
+    /// <value>
+    /// A function called behind <see cref="Toggled"/>, whose task completes once the hidden inputs the toggle leaves are on their way to the page;
+    /// <see langword="null"/> answers at once.
+    /// </value>
+    public Func<Task>? ToggleSettler { get; set; }
 
     /// <summary>Receives the module's classification of a press.</summary>
     /// <param name="payloadJson">The JSON of a <see cref="ButtonInteraction"/>.</param>
@@ -109,12 +116,14 @@ internal sealed class ButtonTwin(IJSRuntime jsRuntime)
 
     /// <summary>Receives a toggle of the bridged hidden input.</summary>
     /// <param name="payloadJson">The JSON of a <see cref="ButtonToggle"/>.</param>
+    /// <returns>A task that completes once the toggle was handled and, for an awaited one, the hidden inputs it leaves are on their way to the page.</returns>
     /// <exception cref="System.Text.Json.JsonException">The payload is not valid.</exception>
     [JSInvokable]
-    public void OnToggle(string payloadJson)
+    public Task OnToggle(string payloadJson)
     {
         ButtonToggle toggle = Deserialize(payloadJson, IodineJsonContext.Default.ButtonToggle);
         Toggled?.Invoke(toggle);
+        return toggle.Awaited && ToggleSettler is { } settle ? settle() : Task.CompletedTask;
     }
 
     /// <summary>Receives the result of the development check of the declared mode.</summary>
