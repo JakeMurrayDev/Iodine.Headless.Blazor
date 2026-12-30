@@ -805,7 +805,7 @@ describe('typeahead before the list attaches (port)', () => {
       await answer();
     }
     if (late) {
-      expect(harness.matches).toEqual([]);
+      expect(harness.popup.open).toBe(keys[0] === 'Enter');
       attaches = true;
       mount();
     }
