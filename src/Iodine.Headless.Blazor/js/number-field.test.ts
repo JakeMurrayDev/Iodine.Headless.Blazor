@@ -2,9 +2,9 @@
 // the orchestrator 2026-11-18; ADR 04 Amendments 2026-11-18): the visible input's `value` handover with the revision rule,
 // and the focus and blur reports with their `defaultPrevented` checks and the `input-focus` / `input-blur` decision points
 // (fallback run). 6b adds the gate, paste, wheel and scrub.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { attach, HELD_SUBMIT_BOUND_MS, resetInputRevisionsForTest, type NumberFieldInputOptions, type NumberFieldOptions } from './number-field';
-import type { TwinHandle } from './twin';
+import type { DotNetTwin, TwinHandle } from './twin';
 import { createFakeTwin, type FakeTwin, type FakeTwinOptions } from './test-support/fake-twin';
 import { errorsOfKeylessEvents } from './test-support/keyless-events';
 
@@ -656,6 +656,117 @@ describe('number-field module: the input role', () => {
       key(input, { key: 'ArrowUp' });
       type('2134');
       expect(sent()).toEqual([['OnInputChange', 4, undefined], ['OnInputChange', 5, undefined], ['OnKeyStep', 6, 5], ['OnInputChange', 7, 6]]);
+    });
+  });
+
+  // 2026-12-30: C# leaves a report that names one it has not had. Behind one the page did not send again it left every later one, and the field was
+  // dead: no step was made and its form never went.
+  describe('behind a report the connection took, with a C# that leaves what comes ahead of it', () => {
+    /** A number of 5 in a form, C#'s side of it, and a scrub area with a twin of its own; `shown` is what the person made of it before the module listened. */
+    function serve(shown = '5') {
+      // A key's step waits for the end of its dispatch, here on the test's clock.
+      vi.stubGlobal('MessageChannel', undefined);
+      vi.useFakeTimers();
+      onTestFinished(() => {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+      });
+      const line = { up: true, scrubs: true };
+      const done: string[] = [];
+      let received = 0;
+      let value = 5;
+      const answer = () => {
+        const [text, revision] = [String(value), received];
+        setTimeout(() => {
+          hidden.value = text;
+          handle.update(optionsJson({ value: text, revision, hidden: text }));
+        }, 20);
+      };
+      const serverTwin = (isScrub: boolean): DotNetTwin => ({
+        invokeMethod() {
+          throw new Error('The current dispatcher does not support synchronous calls from JS to .NET.');
+        },
+        invokeMethodAsync<T>(method: string, message = 'null') {
+          if (isScrub && !line.scrubs) {
+            return Promise.reject<T>(new Error("There is no tracked object with id '3'. Perhaps the DotNetObjectReference instance was already disposed."));
+          }
+          const { revision = 0, after = 0 } = (JSON.parse(message as string) ?? {}) as { revision?: number; after?: number };
+          // A message over the limit goes with the connection.
+          if (line.up && (message as string).length < 32_000 && revision > 0 && after <= received) {
+            if (revision > received) {
+              received = revision;
+              value += method === 'OnKeyStep' ? 1 : 0;
+              done.push(method);
+            }
+            answer();
+          }
+          return Promise.resolve(undefined as T);
+        },
+      });
+      document.body.innerHTML = '<form><input value="5"><input type="number"></form><span></span>';
+      const form = document.querySelector('form')!;
+      const [input, hidden] = form.querySelectorAll('input') as unknown as [HTMLInputElement, HTMLInputElement];
+      const area = document.querySelector('span')!;
+      input.value = shown;
+      const handle = attach(input, optionsJson({ ...EN_US, value: '5', hidden: '5' }), serverTwin(false), [hidden]);
+      const scrub = attach(area, JSON.stringify({ part: 'scrub' }), serverTwin(true), [input]);
+      handles.push(handle, scrub);
+      const posts: string[] = [];
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        posts.push(hidden.value);
+      });
+      /** The application's own update, which answers no report. */
+      const update = () => handle.update(optionsJson({ value: String(value), revision: received, hidden: String(value) }));
+      return { line, done, posts, form, input, area, scrub, update };
+    }
+
+    it.each<[string, () => ReturnType<typeof serve>, string[], string]>([
+      [
+        'while the application changes the value several times a second',
+        () => {
+          const page = serve();
+          page.line.up = false;
+          key(page.input, { key: 'ArrowUp' });
+          vi.advanceTimersByTime(10);
+          page.line.up = true;
+          setInterval(page.update, 400);
+          return page;
+        },
+        ['OnKeyStep', 'OnKeyStep'],
+        '7',
+      ],
+      [
+        'which was too long for a message',
+        // The person has left the field too: the blur names the text.
+        () => serve(`5${'1'.repeat(40_000)}`),
+        ['OnInputBlur', 'OnKeyStep'],
+        '6',
+      ],
+      [
+        'which was the step of a scrub area that has gone',
+        () => {
+          const page = serve();
+          page.line.up = false;
+          page.area.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+          page.area.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true, movementX: 4 }));
+          page.line.up = true;
+          page.line.scrubs = false;
+          page.scrub.dispose();
+          return page;
+        },
+        ['OnKeyStep'],
+        '6',
+      ],
+    ])('port: a step is made and the form goes, %s', async (_, lose, done, value) => {
+      const page = lose();
+      await vi.advanceTimersByTimeAsync(100);
+      key(page.input, { key: 'ArrowUp' });
+      await vi.advanceTimersByTimeAsync(3_000);
+      page.form.requestSubmit();
+      await vi.advanceTimersByTimeAsync(3_000);
+
+      expect([page.done, page.input.value, page.posts]).toEqual([done, value, [value]]);
     });
   });
 

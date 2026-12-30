@@ -41,7 +41,7 @@ export interface OpenReports {
 /**
  * Sends one report.
  * @param again Whether it was sent before.
- * @param after The number of the report before it, where that one had no answer yet.
+ * @param after The number of the report before it, where that one had no answer yet and this one goes for the first time.
  */
 export type Deliver = (again: boolean, after?: number) => void;
 
@@ -198,20 +198,24 @@ export function openReports(watch: EventWatch | null): OpenReports {
       if (open.length === 0) {
         heardAt = Date.now();
       }
-      // Sent again in vain a moment ago, that one does not go ahead of this: C# leaves this one until it has had both, in their order.
+      // Sent again in vain a moment ago, that one does not go ahead of this: C# leaves this one until it has had both, in their order. Sent again
+      // it names none: all that still go have gone right ahead of it, and one that never goes again, whatever the reason, would hold it back for good.
       const after = open.at(-1)?.revision;
-      const report = { revision, deliver: (again: boolean) => deliver(again, after) };
-      open.push(report);
+      open.push({ revision, deliver });
       watch?.reported();
       watch?.before(() => resend(RESEND_BEFORE_ACT_MS));
       timer ??= setInterval(() => resend(), RESEND_AFTER_MS / 4);
-      report.deliver(false);
+      deliver(false, after);
     },
     answer(revision) {
       const sentAgain = resent;
+      const waiting = open.length;
       open = open.filter((report) => report.revision > revision);
       resent = open.length > 0 ? resent : null;
-      heardAt = Date.now();
+      if (open.length < waiting) {
+        // An update of the application's own answers nothing, and one several times a second put the next copy off without end.
+        heardAt = Date.now();
+      }
       if (open.length === 0) {
         rest();
         watch?.answered();

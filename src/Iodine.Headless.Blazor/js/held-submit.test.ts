@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { attach as attachButton, dispatchClickWithModifiers } from './button';
 import { noteHeldKey, noteHeldKeyRun, platform } from './dom';
 import { attach as attachFormModule, resetInputRevisionsForTest as resetFormRevisionsForTest } from './form';
-import { BEHIND_SUBMIT_BOUND_MS } from './held-submit';
+import { BEHIND_SUBMIT_BOUND_MS, openReports } from './held-submit';
 import { HELD_SUBMIT_BOUND_MS, attach as attachNumberField, resetInputRevisionsForTest as resetNumberFieldRevisionsForTest } from './number-field';
 import { attach as attachOtpField } from './otp-field';
 import { createFakeTwin } from './test-support/fake-twin';
@@ -631,6 +631,22 @@ describe('held-submit: the fields of one form', () => {
     vi.advanceTimersByTime(HELD_SUBMIT_BOUND_MS);
 
     expect(posts).toEqual(['form a=8 action=save']);
+  });
+
+  // 2026-12-30: C# leaves a report that names one it has not had. One that never goes again, for whatever reason, held back all behind it for good.
+  it('port: a report names the one without an answer before it the first time it goes, and not again', () => {
+    vi.useFakeTimers();
+    const sent: string[] = [];
+    const reports = openReports(null);
+    const send = (revision: number) => reports.send(revision, (again, after) => void sent.push([revision, again ? 'again' : 'first', after ?? '-'].join(' ')));
+    send(1);
+    send(2);
+    send(3);
+    vi.advanceTimersByTime(2_000);
+    send(4);
+    reports.stop();
+
+    expect(sent).toEqual(['1 first -', '2 first 1', '3 first 2', '1 again -', '2 again -', '3 again -', '4 first 3']);
   });
 
   it('port: a report that is answered is not sent again while a person types on', () => {
