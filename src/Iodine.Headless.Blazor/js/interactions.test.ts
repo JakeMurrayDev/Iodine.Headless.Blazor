@@ -8924,6 +8924,44 @@ describe("the keys behind a click in a popup, on Server", () => {
     expect(heard).toEqual(behind === null ? [] : ['Enter on body']);
     expect(keyOn(document.body, 'End')).toBe(false);
   });
+
+  // The popup does not know what the application opened it with, a button of its own. The focus is back there a frame or two before the keys run.
+  it.each(['taken away', 'closed'])('port: run before the next key on the button the application opened the popup with, which has the focus back once the popup is %s', async (how) => {
+    vi.useFakeTimers();
+    const opener = element('button');
+    const popup = harness({ channelAnswers: true });
+    popup.attachSession();
+    popup.setOpen(true, 'none');
+    const floating = element('div');
+    floating.setAttribute('data-open', '');
+    floating.innerHTML = '<button _bl_7="">Close</button>';
+    popup.attachFloating(floating, { closeParts: '7' });
+    const close = floating.firstElementChild as HTMLElement;
+    const heard: string[] = [];
+    opener.addEventListener('keydown', ({ key }) => heard.push(key));
+    const keyOn = (target: Element, key: string): boolean => !target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+    close.focus();
+    popup.line.set('down');
+    close.click();
+    expect(keyOn(close, 'End')).toBe(true);
+    popup.line.set('up');
+    if (how === 'closed') {
+      popup.setOpen(false, 'close-press');
+      floating.removeAttribute('data-open');
+      floating.setAttribute('data-ending-style', '');
+      await vi.advanceTimersByTimeAsync(100);
+      floating.hidden = true;
+    } else {
+      floating.remove();
+      popup.dispose();
+    }
+    opener.focus();
+    keyOn(opener, 'Home');
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(heard).toEqual(['End', 'Home']);
+    expect(keyOn(opener, 'End')).toBe(false);
+  });
 });
 
 // ADR 04 Amendments 2026-12-24, "a Tab behind keys that wait": on a Mac, Option+Tab moves the focus too, except in Firefox, and in Safari it is
