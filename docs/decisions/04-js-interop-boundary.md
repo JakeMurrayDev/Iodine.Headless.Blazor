@@ -2930,6 +2930,12 @@ Tests: [L3] `held-press.test.ts` "with a second button pressed behind the first"
 
 Tests: [L3] `held-submit.test.ts` "port: a button's submission pressed behind another button stays ahead of one the application asks for after it" and "port: and so it does where C# answers after the bound", red before; [L4] `form.submit.spec.ts` "port: number: End 7, the submit button, a plain button, the draft's and a submission the application asks for: the form sends them in this order" (`@coverage-wasm`), red before 5 of 5. (Commit `eee248d53`.)
 
+**2026-12-30, the third of three submissions (FRM-EVT-01; Server; from `eee248d53`, not in rc.2; settled by the fix, not by the owner, who may overturn it).** Amends 2026-12-30, "a submission a waiting press makes". A person typed a number and pressed Save, Draft and Save, and C# answered after more than five seconds. Past that bound the line runs, and Draft's submission goes on waiting in it for the first. The last Save, made there, looked at no submission in the line. It had the button of the first, so it passed for that one: Save and Draft went, and the form ended as a draft.
+
+- *A press that is made again in the line comes behind the submissions of its form that are ahead of it.* Those behind it don't count, so a submission still has the place of the press that makes it.
+
+Tests: [L3] `held-submit.test.ts` "port: a third submission with the button of the first stays the last one where C# answers after the bound, %s" (two), red before. No browser row. (Commit `ff392916f`.)
+
 **2026-12-30, a text typed behind a button that waits for a submission (every form with a NumberField, an OtpField, a Combobox or a Select; Server; also before this round; not changed; settled by the fix, not by the owner, who may overturn it).** Extends 2026-12-25, "what comes behind a submission that waits": texts and native selects wait for nothing. A person typed a number, pressed "Save", then a plain "Clear", and typed into another text, all before C# had answered. "Clear" runs once the form has gone, and takes the new text with it. On WebAssembly the text stays.
 
 - *The text is not put back.* The application has heard of it by then. Told again, it could do the same thing twice, as a list that adds an entry on `change` does. Kept from the application until "Clear" has run, the text would come behind the <kbd>Enter</kbd> or the leaving of the field that was meant for it, and one the application had just taken and cleared would come back.
